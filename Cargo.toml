@@ -27,6 +27,12 @@ rand = "0.9"
 roxmltree = "0.21"
 
 [[test]]
+name = "golden"
+path = "tests/golden/main.rs"
+harness = false
+required-features = ["incremental"]
+
+[[test]]
 name = "conformance"
 path = "tests/conformance/main.rs"
 harness = false

@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_FRAMES: usize = 120;
 const WARMUP_FRAMES: usize = 24;
-const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--batch-pilot] [--phase-timings [--runs N]]";
+const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--batch-pilot] [--phase-timings [--runs N]] [--golden | --record-golden]";
+const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/workloads.txt");
 
 type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<f32>;
 
@@ -196,6 +197,64 @@ fn run(
     );
 }
 
+/// FNV-1a over a frame's tree shape and exact rectangle bits.
+fn frame_hash(tree: &LayoutTree<String>) -> u64 {
+    let mut state = 0xcbf2_9ce4_8422_2325u64;
+    for node in snapshot(tree) {
+        let edges = node.edges.map_or([u32::MAX; 4], |edges| edges);
+        for word in std::iter::once(node.children as u32).chain(edges) {
+            for byte in word.to_le_bytes() {
+                state ^= u64::from(byte);
+                state = state.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    state
+}
+
+/// Records the forced-full layout of every warmup and default measured frame,
+/// or checks the current solver against that recording.
+fn golden(record: bool, batch: bool) -> Result<(), String> {
+    let frames = WARMUP_FRAMES + DEFAULT_FRAMES;
+    let mut out = String::new();
+    let expected = if record { String::new() } else { std::fs::read_to_string(GOLDEN).map_err(|e| format!("{GOLDEN}: {e}"))? };
+    let mut expected = expected.lines();
+    let mut mismatches = 0;
+    for mut case in cases() {
+        for frame in 0..=frames {
+            if frame > 0 {
+                case.apply_frame(frame - 1);
+            }
+            if record {
+                case.tree.invalidate();
+            }
+            case.layout(batch && !record);
+            if !case.tree.warnings().is_empty() {
+                return Err(format!("{} frame {frame}: warnings {:?}", case.name, case.tree.warnings()));
+            }
+            let line = format!("{} {frame} {:016x}", case.name, frame_hash(&case.tree));
+            if record {
+                out.push_str(&line);
+                out.push('\n');
+            } else if expected.next() != Some(line.as_str()) {
+                mismatches += 1;
+                if mismatches <= 10 {
+                    println!("golden mismatch: {line}");
+                }
+            }
+        }
+    }
+    if record {
+        std::fs::write(GOLDEN, out).map_err(|e| e.to_string())?;
+        println!("recorded {GOLDEN}");
+    } else if mismatches > 0 {
+        return Err(format!("{mismatches} frames differ from {GOLDEN}"));
+    } else {
+        println!("workload goldens match");
+    }
+    Ok(())
+}
+
 fn cases() -> impl Iterator<Item = Case> {
     browser::cases()
         .into_iter()
@@ -211,6 +270,7 @@ fn execute() -> Result<(), String> {
     let mut batch = false;
     let mut telemetry = false;
     let mut runs: Option<NonZeroUsize> = None;
+    let mut golden_mode: Option<bool> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // Cargo appends this argument to custom benchmark executables.
@@ -224,6 +284,8 @@ fn execute() -> Result<(), String> {
             "--filter" => filter = args.next().ok_or("--filter expects a workload name")?,
             "--verify-only" => verify_only = true,
             "--phase-timings" => telemetry = true,
+            "--golden" => golden_mode = Some(false),
+            "--record-golden" => golden_mode = Some(true),
             "--runs" => {
                 runs = Some(
                     args.next()
@@ -245,6 +307,9 @@ fn execute() -> Result<(), String> {
         }
     }
 
+    if let Some(record) = golden_mode {
+        return golden(record, batch);
+    }
     if telemetry {
         if batch || verify_only {
             return Err("--phase-timings already runs all three solver modes".into());

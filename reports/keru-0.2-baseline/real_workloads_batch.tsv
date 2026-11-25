@@ -1,0 +1,7 @@
+workload	initial_nodes	frames	full_p50_us	full_p95_us	incremental_p50_us	incremental_p95_us	fallback_frames
+browser/article_reflow	97	480	33.873	54.197	6.146	8.870	0
+browser/product_catalog	521	480	104.413	119.289	8.241	12.851	0
+compositor/tiled_split_resize	218	480	38.623	39.531	4.260	4.819	0
+compositor/floating_drag_and_raise	162	480	25.771	26.610	1.955	2.445	0
+cad/docked_viewport	132	480	35.270	36.038	9.428	10.057	0
+cad/assembly_inspector	266	480	35.724	41.067	6.775	9.499	0

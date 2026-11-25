@@ -1,0 +1,276 @@
+//! Golden layouts recorded from the full solver before keru 0.2 removed it.
+//!
+//! Each corpus replays the original fuzzers' random trees and edits. A frame
+//! is the FNV-1a hash of every reachable node's disabled flag and exact
+//! rectangle bits in a fixed order, or `CYCLE` when the solve reported a
+//! sizing cycle. Verification solves the same frames with the current solver
+//! and requires identical hashes.
+//!
+//! ```sh
+//! cargo test --test golden              # verify
+//! cargo test --test golden -- --record  # rewrite (only meaningful with the full solver)
+//! ```
+
+mod corpus;
+
+use corpus::*;
+use keru_layout::*;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Frame {
+    Layout(u64),
+    Cycle,
+}
+
+impl Frame {
+    fn token(self) -> String {
+        match self {
+            Self::Layout(hash) => format!("{hash:016x}"),
+            Self::Cycle => "CYCLE".into(),
+        }
+    }
+
+    fn parse(token: &str) -> Self {
+        if token == "CYCLE" { Self::Cycle } else { Self::Layout(u64::from_str_radix(token, 16).expect("golden hash")) }
+    }
+}
+
+fn hash(tree: &Tree) -> u64 {
+    let mut state = 0xcbf2_9ce4_8422_2325u64;
+    let mut feed = |word: u32| {
+        for byte in word.to_le_bytes() {
+            state ^= u64::from(byte);
+            state = state.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for node in reachable(tree) {
+        let disabled = tree.params(&node).unwrap().disabled;
+        feed(u32::from(disabled));
+        if !disabled {
+            let rect = tree.layout(&node).unwrap();
+            for value in [rect.x[0], rect.x[1], rect.y[0], rect.y[1]] {
+                feed(value.to_bits());
+            }
+        }
+    }
+    state
+}
+
+/// The solver under test. Recording uses the full solver on a clone, so the
+/// recorded frame never depends on retained state.
+trait Solver {
+    fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame;
+}
+
+fn has_cycle(tree: &Tree) -> bool {
+    tree.warnings().iter().any(|warning| matches!(warning, LayoutWarning::Cycle { .. }))
+}
+
+struct FullSolve;
+impl Solver for FullSolve {
+    fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
+        let mut full = tree.clone();
+        full.invalidate();
+        full.solve_layout_with_measure(window, measure);
+        if has_cycle(&full) { Frame::Cycle } else { Frame::Layout(hash(&full)) }
+    }
+}
+
+/// The solver that keru currently ships, solving the tree in place so warm
+/// frames reuse retained state.
+struct Current;
+impl Solver for Current {
+    fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
+        tree.solve_layout_with_measure(window, measure);
+        if has_cycle(tree) { Frame::Cycle } else { Frame::Layout(hash(tree)) }
+    }
+}
+
+/// Records or checks frames in order.
+enum Tape {
+    Record(String),
+    Verify { expected: Vec<String>, at: usize, mismatches: Vec<String> },
+}
+
+impl Tape {
+    fn frame<S: Solver>(&mut self, label: impl FnOnce() -> String, tree: &mut Tree, window: Xy<f32>) {
+        match self {
+            Self::Record(out) => {
+                let frame = S::solve(tree, window);
+                writeln!(out, "{} {}", label(), frame.token()).unwrap();
+            }
+            Self::Verify { expected, at, mismatches } => {
+                let line = expected.get(*at).unwrap_or_else(|| panic!("golden file ends before frame {at}"));
+                *at += 1;
+                let (name, token) = line.rsplit_once(' ').expect("golden line");
+                let label = label();
+                assert_eq!(name, label, "golden files and generator disagree on frame order");
+                let actual = S::solve(tree, window);
+                if actual != Frame::parse(token) && mismatches.len() < 100_000 {
+                    mismatches.push(format!("{label}: expected {token}, got {}", actual.token()));
+                }
+            }
+        }
+    }
+
+    /// A value the generator derived from a solve, such as how many cyclic
+    /// trees it skipped. Recording stores it; verification replays it.
+    fn decision(&mut self, label: &str, record: impl FnOnce() -> usize) -> usize {
+        match self {
+            Self::Record(out) => {
+                let value = record();
+                writeln!(out, "{label} ={value}").unwrap();
+                value
+            }
+            Self::Verify { expected, at, .. } => {
+                let line = &expected[*at];
+                *at += 1;
+                let (name, value) = line.rsplit_once(" =").expect("golden decision");
+                assert_eq!(name, label);
+                value.parse().unwrap()
+            }
+        }
+    }
+}
+
+fn single_edits<S: Solver>(tape: &mut Tape) {
+    let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d);
+    for &mutation in VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS) {
+        for case in 0..1000 {
+            let mut window = Xy::new(800.0, 600.0);
+            let mut tree = random_tree(&mut rng);
+            tape.frame::<S>(|| format!("{mutation:?}.{case}.before"), &mut tree, window);
+            mutate(&mut tree, &mut window, &mut rng, mutation, &[]);
+            tape.frame::<S>(|| format!("{mutation:?}.{case}.after"), &mut tree, window);
+        }
+    }
+}
+
+fn sequences<S: Solver>(tape: &mut Tape) {
+    let mut rng = StdRng::seed_from_u64(0x9e37_79b9_7f4a_7c15);
+    for sequence in 0..200 {
+        let mut window = Xy::new(800.0, 600.0);
+        // The original fuzzer starts each sequence from the first acyclic tree.
+        let mut probe = rng.clone();
+        let attempts = tape.decision(&format!("seq{sequence}.attempts"), || {
+            let mut attempts = 0;
+            loop {
+                attempts += 1;
+                let mut tree = random_tree(&mut probe);
+                if FullSolve::solve(&mut tree, window) != Frame::Cycle {
+                    return attempts;
+                }
+            }
+        });
+        let mut tree = random_tree(&mut rng);
+        for _ in 1..attempts {
+            tree = random_tree(&mut rng);
+        }
+        tape.frame::<S>(|| format!("seq{sequence}.start"), &mut tree, window);
+        let nodes = reachable(&tree);
+        let hot: Vec<NodeId> = (0..3).map(|_| nodes[rng.random_range(0..nodes.len())].clone()).collect();
+        for frame in 0..50 {
+            let n_mutations = rng.random_range(1..=4);
+            let mut mutations: Vec<Mutation> =
+                (0..n_mutations).map(|_| VALUE_MUTATIONS[rng.random_range(0..VALUE_MUTATIONS.len())]).collect();
+            if rng.random_bool(0.05) {
+                mutations.push(STRUCTURAL_MUTATIONS[rng.random_range(0..STRUCTURAL_MUTATIONS.len())]);
+            }
+            for &mutation in &mutations {
+                mutate(&mut tree, &mut window, &mut rng, mutation, &hot);
+            }
+            tape.frame::<S>(|| format!("seq{sequence}.{frame}"), &mut tree, window);
+        }
+    }
+}
+
+fn rounding<S: Solver>(tape: &mut Tape) {
+    let mut rng = StdRng::seed_from_u64(0x8e47_35ca_ec51_2f90);
+    let window = Xy::new(640.0, 480.0);
+    for (index, scale) in [None, Some(PixelScale::ONE), Some(PixelScale::new(1.25).unwrap())].into_iter().enumerate() {
+        let mut tree = Tree::new();
+        tree.set_pixel_scale(scale);
+        let root = tree.root();
+        let mut root_params = *tree.params(&root).unwrap();
+        root_params.children_layout = ChildrenLayout::Free;
+        tree.update_node_params(&root, root_params).unwrap();
+        let mut groups = [
+            ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.25 },
+            ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.25, line_spacing: 0.5 },
+            ChildrenLayout::Block,
+            ChildrenLayout::Grid {
+                columns: MainAxisCellSize::Width(20.0), spacing_x: 0.25, spacing_y: 0.5,
+                main_axis: Axis::X, backfill: true,
+            },
+        ]
+        .map(|children_layout| {
+            let group = tree
+                .add_node(&root, LayoutParams { children_layout, size: Xy::new(Size::Pixels(120.0), Size::Pixels(90.0)), ..LayoutParams::DEFAULT })
+                .unwrap();
+            let children = std::array::from_fn::<_, 4, _>(|_| {
+                tree.add_node_with_context(&group, random_params(&mut rng), rng.random_range(0..80)).unwrap()
+            });
+            (group, children)
+        });
+        tape.frame::<S>(|| format!("scale{index}.start"), &mut tree, window);
+        for frame in 0..100 {
+            for (group, children) in &mut groups {
+                let slot = frame % children.len();
+                let old = &children[slot];
+                let mut params = *tree.params(old).unwrap();
+                params.margin.x = [Margin::px(-0.5).unwrap(), Margin::px(0.5).unwrap()];
+                params.margin.y = [Margin::px(1.5).unwrap(), Margin::px(-0.25).unwrap()];
+                if frame % 3 == 0 {
+                    params.size.x = Size::Pixels(-0.0);
+                    tree.update_node_params(old, params).unwrap();
+                    tree.move_node(old, Destination::Before(&children[(slot + 1) % children.len()])).unwrap();
+                } else {
+                    tree.remove(old).unwrap();
+                    children[slot] = tree.add_node_with_context(group, params, rng.random_range(0..80)).unwrap();
+                }
+            }
+            tape.frame::<S>(|| format!("scale{index}.{frame}"), &mut tree, window);
+        }
+    }
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.txt"))
+}
+
+fn main() {
+    let record = std::env::args().any(|arg| arg == "--record");
+    let corpora: [(&str, fn(&mut Tape), fn(&mut Tape)); 3] = [
+        ("single_edits", single_edits::<FullSolve>, single_edits::<Current>),
+        ("sequences", sequences::<FullSolve>, sequences::<Current>),
+        ("rounding", rounding::<FullSolve>, rounding::<Current>),
+    ];
+    let mut failed = 0;
+    for (name, record_corpus, verify_corpus) in corpora {
+        let path = golden_path(name);
+        if record {
+            let mut tape = Tape::Record(String::new());
+            record_corpus(&mut tape);
+            let Tape::Record(out) = tape else { unreachable!() };
+            std::fs::write(&path, &out).unwrap();
+            println!("{name}: recorded {} lines", out.lines().count());
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing {}", path.display()));
+        let mut tape = Tape::Verify { expected: expected.lines().map(String::from).collect(), at: 0, mismatches: Vec::new() };
+        verify_corpus(&mut tape);
+        let Tape::Verify { at, mismatches, expected } = tape else { unreachable!() };
+        assert_eq!(at, expected.len(), "{name}: golden file has extra frames");
+        let cycles = mismatches.iter().filter(|m| m.contains("expected CYCLE") || m.ends_with("got CYCLE")).count();
+        println!("{name}: {} frames, {} mismatches ({} on cycle reporting)", at, mismatches.len(), cycles);
+        for mismatch in mismatches.iter().take(20) {
+            println!("  {mismatch}");
+        }
+        failed += mismatches.len();
+    }
+    assert_eq!(failed, 0, "{failed} frames differ from the golden layouts");
+}
