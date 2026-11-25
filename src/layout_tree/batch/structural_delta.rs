@@ -6,7 +6,7 @@ use super::super::LayoutNode;
 use super::{
     ABSENT, Adjacency, Axis, BatchLayoutError, CaptureTask, ChildrenLayout, Dependencies, Frame,
     Host, Kind, N_SLOTS, Node, NodeKey, NodeLayoutData, Request, Requests, RustFloat, SOLVED, Size,
-    State, TreeAdapter, WalkNode, enqueue, push, refill, sizing_requests, slot_index,
+    State, Kernel, WalkNode, enqueue, push, refill, sizing_requests, slot_index,
 };
 use crate::SameInput;
 use slotmap::SlotMap;
@@ -146,7 +146,7 @@ impl State {
         self.graph_dirty = false;
     }
 
-    pub(super) fn apply_tail_edit<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn apply_tail_edit<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         population: usize,
@@ -222,7 +222,7 @@ impl State {
 }
 
 impl Frame {
-    fn anchor<A: TreeAdapter<NodeId = NodeKey>>(
+    fn anchor<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
         tail: Tail,
@@ -284,7 +284,7 @@ impl Frame {
         Ok((parent, previous))
     }
 
-    fn append_tail<A: TreeAdapter<NodeId = NodeKey>>(
+    fn append_tail<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         population: usize,
@@ -480,7 +480,7 @@ impl Frame {
         }
     }
 
-    fn remove_tail<A: TreeAdapter<NodeId = NodeKey>>(
+    fn remove_tail<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
         tail: Tail,
@@ -556,7 +556,7 @@ impl TailCapture {
         }
     }
 
-    fn walk<A: TreeAdapter<NodeId = NodeKey>>(
+    fn walk<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
         root: NodeKey,
@@ -617,7 +617,7 @@ impl TailCapture {
         Ok(())
     }
 
-    fn capture<A: TreeAdapter<NodeId = NodeKey>>(
+    fn capture<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         host: &Host<'_, A>,
         first_row: usize,

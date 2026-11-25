@@ -1,7 +1,6 @@
 //! Link updates for the owned arena. The SlotMap adapter supplies live records.
 #![allow(unexpected_cfgs)]
 
-use crate::node_data::NodeLayoutData;
 #[cfg(not(verus_keep_ghost))]
 use super::records::Node;
 #[cfg(verus_keep_ghost)]
@@ -10,7 +9,6 @@ use crate::node_flags::NodeFlags;
 #[cfg(verus_keep_ghost)]
 use crate::owned_guard::{RECT_PUBLISHED, incarnation, publish_rect};
 #[cfg(verus_keep_ghost)]
-use crate::structural_changes::StructuralChange;
 #[cfg(not(verus_keep_ghost))]
 use super::structural_guard::publish_rect;
 #[cfg(verus_keep_ghost)]
@@ -383,40 +381,19 @@ pub(super) fn detach<A: LinkStore>(store: &mut A, node: A::Id, parent: A::Id) ->
 }
 
 /// Apply inherited visibility to one record without changing its incarnation.
+/// A disabled node stops publishing its rectangle.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     ensures *final(flag) == disabled,
         *final(identity) == (if disabled { *old(identity) & !RECT_PUBLISHED } else { *old(identity) }),
         incarnation(*final(identity)) == incarnation(*old(identity)),
-        final(record).has_dormant_grid() == (is_root && old(record).has_dormant_grid()),
-        final(record).fixed_leaf_summary.is_empty(),
-        final(record).values == old(record).values,
-        final(record).levels == old(record).levels,
-        final(record).parent_flow == old(record).parent_flow,
-        !is_root && *old(flag) && !disabled && !old(record).hidden_epoch_matches(epoch)
-            ==> final(record).flags == NodeFlags::EMPTY && final(record).structural_change == StructuralChange::Subtree,
-        disabled && !*old(flag) && (!is_root || !old(record).has_dormant_grid())
-            ==> final(record).topology_index() == epoch as u64,
     no_unwind
 ))]
-pub(super) fn apply_visibility(
-    flag: &mut bool, identity: &mut u64, record: &mut NodeLayoutData, is_root: bool, disabled: bool, epoch: u32,
-) {
-    let was_disabled = *flag;
-    let stale = !is_root && was_disabled && !disabled && !record.hidden_epoch_matches(epoch);
-    if !is_root { record.clear_dormant_grid(); }
+pub(super) fn apply_visibility(flag: &mut bool, identity: &mut u64, disabled: bool) {
     *flag = disabled;
-    record.forget_fixed_pixels();
-    if stale {
-        // Full sizing may have skipped this hidden descendant. Clearing its
-        // readiness also prevents a later move from retaining its old sizes.
-        record.flags = NodeFlags::EMPTY;
-        record.mark_subtree_changed();
-    }
     if disabled {
-        if !was_disabled && !record.has_dormant_grid() { record.set_topology_index(epoch as u64); }
-        *identity = publish_rect(*identity, false);
+        *identity = super::structural_guard::publish_rect(*identity, false);
     }
 }
 
@@ -547,7 +524,7 @@ pub(super) trait VisibilityWalk: VisibilityModel {
             } else { old(self).visibility() },
         no_unwind
     ))]
-    fn change_visibility(&mut self, root: Self::Id, node: Self::Id, disabled: bool, epoch: u32) -> Option<Self::Id>;
+    fn change_visibility(&mut self, root: Self::Id, node: Self::Id, disabled: bool) -> Option<Self::Id>;
 }
 
 /// Apply visibility along the reverse preorder. The arena count bounds the
@@ -561,7 +538,7 @@ pub(super) trait VisibilityWalk: VisibilityModel {
     no_unwind
 ))]
 pub(super) fn set_subtree_visibility<A: VisibilityWalk>(
-    store: &mut A, root: A::Id, disabled: bool, epoch: u32, #[cfg(verus_keep_ghost)] path: Ghost<Seq<A::Id>>,
+    store: &mut A, root: A::Id, disabled: bool, #[cfg(verus_keep_ghost)] path: Ghost<Seq<A::Id>>,
 ) {
     let mut next = Some(root);
     let total = store.node_count();
@@ -590,7 +567,7 @@ pub(super) fn set_subtree_visibility<A: VisibilityWalk>(
         #[cfg(verus_keep_ghost)]
         let before = remember_visibility(store);
         remaining -= 1;
-        next = store.change_visibility(root, node, disabled, epoch);
+        next = store.change_visibility(root, node, disabled);
         #[cfg(verus_keep_ghost)]
         proof! {
             if complete@ {

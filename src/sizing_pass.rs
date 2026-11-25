@@ -29,7 +29,7 @@ use root_requests::visit_sizing_roots;
 #[cfg(verus_keep_ghost)]
 use crate::production_schedule::kernel::visit_sizing_roots;
 #[cfg(not(verus_keep_ghost))]
-use crate::{IncrementalRelayoutOutcome, StructuralChange, region_policy, solve::grid_state};
+use crate::{StructuralChange, region_policy, solve::grid_state};
 #[cfg(verus_keep_ghost)]
 use crate::{grid::frame::state as grid_state, publication::IncrementalRelayoutOutcome,
     margin_storage::kernel as margin_storage, structural_plan::policy as region_policy, structural::kernel::StructuralChange};
@@ -322,7 +322,7 @@ pub(crate) trait Access: StartActions {
     fn margin_scratch(&mut self) -> &mut Vec<Self::Margin>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
-    fn sizing_flags(&mut self) -> (&mut bool, &mut bool, &mut Option<IncrementalRelayoutOutcome>);
+    fn sizing_flags(&mut self) -> (&mut bool, &mut bool);
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn prepared_nodes(&mut self) -> &mut u32;
@@ -1026,10 +1026,9 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PI
     *tree.sizing_window() = window;
     M::clear(tree.margins());
     {
-        let (cycle, flow, pending) = tree.sizing_flags();
+        let (cycle, flow) = tree.sizing_flags();
         *cycle = false;
         *flow = false;
-        *pending = None;
     }
     let root = tree.root_id();
     let _summary = prepare_nodes::prepare::<T, M, false, REGISTERED_PIXELS>(tree, root, None, &mut prepare_nodes::empty_retained());

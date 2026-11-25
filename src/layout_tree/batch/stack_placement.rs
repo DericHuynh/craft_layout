@@ -4,7 +4,7 @@ use crate::placement_adapter::{stable_edges, stack_style};
 use crate::placement_geometry::{RustFloat, inner_range};
 use crate::placement_work::PlacementWork;
 use crate::solve::{Kind, slot_index};
-use crate::{Arrange, Axis, ChildrenLayout, NodeLayoutData, Pos, TreeAdapter, Xy};
+use crate::{Arrange, Axis, ChildrenLayout, NodeLayoutData, Pos, Kernel, Xy};
 
 type Edges = [[f32; 2]; 2];
 
@@ -43,7 +43,7 @@ impl StackPlacement {
 impl Frame {
     /// A forward, start-aligned Stack needs only its next item and cursor.
     /// Keep just the pending branches for this common unsnapped geometry.
-    pub(super) fn place_start_stacks<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn place_start_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         partial: bool,
@@ -171,7 +171,7 @@ fn size(record: &NodeLayoutData) -> [f32; 2] {
 }
 
 #[inline(always)]
-fn publish<A: TreeAdapter<NodeId = NodeKey>>(
+fn publish<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     row: usize,
     edges: Edges,
@@ -202,7 +202,7 @@ fn publish<A: TreeAdapter<NodeId = NodeKey>>(
     })
 }
 impl Frame {
-    fn place_snapped_stacks<A: TreeAdapter<NodeId = NodeKey>>(
+    fn place_snapped_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         scale: f32,

@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 use crate::{declarations::{X, Y}, prepare_nodes::Records};
 #[cfg(not(verus_keep_ghost))]
-use crate::{incremental::SubtreeCounts, region_policy, solve::cycle_rules};
+use crate::{region_policy, solve::cycle_rules};
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -284,4 +284,29 @@ pub(crate) fn counts<T: Records + ?Sized>(tree: &mut T, node: T::Id) -> Option<(
         }
         Some((counts.nodes, counts.blocks, counts.has_flow))
     } else { None }
+}
+
+#[cfg(not(verus_keep_ghost))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubtreeCounts {
+    pub(crate) nodes: u32,
+    pub(crate) blocks: usize,
+    pub(crate) has_flow: bool,
+    pub(crate) has_cycle: bool,
+}
+#[cfg(not(verus_keep_ghost))]
+impl SubtreeCounts {
+    #[inline(always)]
+    pub(crate) fn empty() -> Self { SubtreeCounts { nodes: 0, blocks: 0, has_flow: false, has_cycle: false } }
+
+    #[inline]
+    pub(crate) fn include(&mut self, flags: crate::node_flags::NodeFlags) {
+        // A disabled node has no solved slots. An enabled node has both final sizes.
+        if flags.0 != 0 {
+            self.nodes = cycle_rules::add_count(self.nodes, 1);
+            self.blocks = self.blocks.saturating_add(if flags.is_block_container() { 1 } else { 0 });
+            self.has_flow |= flags.has_flow();
+            self.has_cycle |= flags.has_cycle();
+        }
+    }
 }

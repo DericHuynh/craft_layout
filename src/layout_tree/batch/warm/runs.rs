@@ -1,6 +1,6 @@
 //! Group adjacent producers in the retained topological order.
 
-use super::{Host, LayoutParams, NodeKey, TreeAdapter, WarmSlot, fill_axis, flex, ratio};
+use super::{Host, LayoutParams, NodeKey, Kernel, WarmSlot, fill_axis, flex, ratio};
 
 #[derive(Debug, Default)]
 pub(in crate::layout_tree::batch) struct Runs {
@@ -70,7 +70,7 @@ impl Operation {
 }
 
 impl Group {
-    pub(super) fn execute<A: TreeAdapter<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
+    pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         match &self.operation {
             Operation::FillAxis(fill) => fill.execute(host),
             Operation::Flex(fill) => fill.execute(host),

@@ -100,11 +100,11 @@ pub(crate) struct WrapRecords<'a, T: ?Sized> {
     pub(crate) tree: &'a mut T,
 }
 
-impl<T: TreeAdapter + ?Sized> wrap_metrics::CacheModel for WrapRecords<'_, T> {
+impl<T: Kernel + ?Sized> wrap_metrics::CacheModel for WrapRecords<'_, T> {
     type Id = T::NodeId;
 }
 
-impl<T: TreeAdapter + ?Sized> wrap_metrics::LineCache for WrapRecords<'_, T> {
+impl<T: Kernel + ?Sized> wrap_metrics::LineCache for WrapRecords<'_, T> {
     #[inline]
     fn same_cursor(&self, next: Option<Self::Id>, stop: Option<Self::Id>) -> bool {
         next == stop
@@ -122,7 +122,7 @@ impl<T: TreeAdapter + ?Sized> wrap_metrics::LineCache for WrapRecords<'_, T> {
     }
 }
 
-impl<T: TreeAdapter + ?Sized> wrap_metrics::LineRecordAccess for WrapRecords<'_, T> {
+impl<T: Kernel + ?Sized> wrap_metrics::LineRecordAccess for WrapRecords<'_, T> {
     #[inline(always)]
     fn finish(self) {}
 }

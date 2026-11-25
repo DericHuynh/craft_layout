@@ -1,7 +1,7 @@
 //! The owned node record and its exact sizing and placement projections.
 #![allow(unexpected_cfgs)]
 
-use crate::{declarations::{LayoutParams, Xy, XyRect}, node_data::NodeLayoutData};
+use crate::declarations::{LayoutParams, Xy, XyRect};
 #[cfg(not(verus_keep_ghost))]
 use super::structural_guard::HandleLookup;
 #[cfg(verus_keep_ghost)]
@@ -18,7 +18,6 @@ pub(crate) struct Node<I, C> {
     pub(crate) next_sibling: Option<I>,
     pub(crate) first_child: Option<I>,
     pub(crate) parent: Option<I>,
-    pub(crate) layout: NodeLayoutData,
     pub(crate) params: LayoutParams,
     pub(crate) last_child: Option<I>,
     pub(crate) prev_sibling: Option<I>,
@@ -28,28 +27,12 @@ pub(crate) struct Node<I, C> {
     pub(crate) identity: u64,
 }
 
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(count =>
-    ensures count <= population,
-        count as int == if first <= last && last - first < population {
-            last - first + 1
-        } else { 0 },
-    no_unwind
-))]
-pub(super) fn leaf_count_hint(first: u64, last: u64, population: u32) -> u32 {
-    let Some(distance) = last.checked_sub(first) else { return 0; };
-    if distance >= population as u64 { return 0; }
-    distance as u32 + 1
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) struct Fields<'a, I> {
     pub parent: Option<I>,
     pub first: Option<I>,
     pub next: Option<I>,
     pub params: &'a LayoutParams,
-    pub layout: &'a NodeLayoutData,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -88,10 +71,10 @@ impl<I: Copy, C> Node<I, C> {
         }),
         no_unwind
     ))]
-    pub(super) fn initialized(params: LayoutParams, identity: u64, layout: NodeLayoutData) -> Self {
+    pub(super) fn initialized(params: LayoutParams, identity: u64) -> Self {
         Self {
             next_sibling: None, first_child: None, parent: None,
-            layout, rect: Xy::new([0.0, 0.0], [0.0, 0.0]), params,
+            rect: Xy::new([0.0, 0.0], [0.0, 0.0]), params,
             last_child: None, prev_sibling: None, context: None, identity,
         }
     }
@@ -100,18 +83,9 @@ impl<I: Copy, C> Node<I, C> {
     #[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures matches_fields(fields, self), no_unwind))]
     fn fields(&self) -> Fields<'_, I> {
         Fields { parent: self.parent, first: self.first_child, next: self.next_sibling,
-            params: &self.params, layout: &self.layout }
+            params: &self.params }
     }
 
-    /// Changes to sizing words cannot change the node's declared inputs,
-    /// identity, links or last published geometry.
-    #[inline(always)]
-    #[cfg_attr(verus_keep_ghost, verus_spec(layout =>
-        ensures *layout == old(self).layout,
-            *final(self) == (Node { layout: *final(layout), ..*old(self) }),
-        no_unwind
-    ))]
-    pub(super) fn sizing_mut(&mut self) -> &mut NodeLayoutData { &mut self.layout }
 }
 
 #[inline(always)]

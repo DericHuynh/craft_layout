@@ -2,7 +2,7 @@
 
 use super::{Frame, Host, Node, NodeKey};
 use crate::solve::Kind;
-use crate::{Arrange, Axis, ChildrenLayout, LayoutParams, NodeLayoutData, Pos, Size, TreeAdapter};
+use crate::{Arrange, Axis, ChildrenLayout, LayoutParams, NodeLayoutData, Pos, Size, Kernel};
 
 impl Frame {
     pub(super) fn prepare_wrap_placement(&mut self) {
@@ -53,7 +53,7 @@ impl Frame {
     }
 }
 
-impl<A: TreeAdapter<NodeId = NodeKey>> Host<'_, A> {
+impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     #[inline(always)]
     pub(super) fn reset_wrap_output(&mut self, node: usize) {
         crate::sizing_pass::reset_wrap_items(self, node);

@@ -3,7 +3,7 @@
 
 use super::{
     Axis, ChildrenLayout, Edges, Frame, NodeKey, NodeLayoutData, PlacementWork, Pos, RustFloat,
-    TreeAdapter, Xy, size, stable_edges,
+    Kernel, Xy, size, stable_edges,
 };
 use crate::flow::margins;
 use crate::place::stack_line::{after_item, with_margin};
@@ -371,7 +371,7 @@ impl FullPlan {
         Some(())
     }
 
-    fn place<A: TreeAdapter<NodeId = NodeKey>>(&mut self, frame: &mut Frame, source: &mut A) {
+    fn place<A: Kernel<NodeId = NodeKey>>(&mut self, frame: &mut Frame, source: &mut A) {
         if self.margins.is_empty() {
             self.place_rows::<A, false>(frame, source);
         } else {
@@ -379,7 +379,7 @@ impl FullPlan {
         }
     }
 
-    fn place_rows<A: TreeAdapter<NodeId = NodeKey>, const MARGINS: bool>(
+    fn place_rows<A: Kernel<NodeId = NodeKey>, const MARGINS: bool>(
         &mut self,
         frame: &mut Frame,
         source: &mut A,
@@ -508,7 +508,7 @@ impl FullPlan {
 }
 
 #[inline]
-fn margin_run<A: TreeAdapter<NodeId = NodeKey>, const X: bool, const CLEAN: bool>(
+fn margin_run<A: Kernel<NodeId = NodeKey>, const X: bool, const CLEAN: bool>(
     source: &mut A,
     keys: &[NodeKey],
     records: &mut [NodeLayoutData],
@@ -532,7 +532,7 @@ fn margin_run<A: TreeAdapter<NodeId = NodeKey>, const X: bool, const CLEAN: bool
 
 #[inline]
 fn fixed_run<
-    A: TreeAdapter<NodeId = NodeKey>,
+    A: Kernel<NodeId = NodeKey>,
     const X: bool,
     const CLEAN: bool,
     const MARGINS: bool,
@@ -578,7 +578,7 @@ fn fixed_run<
 }
 
 #[inline(always)]
-fn emit<A: TreeAdapter<NodeId = NodeKey>>(
+fn emit<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     key: NodeKey,
     record: &mut NodeLayoutData,
@@ -592,7 +592,7 @@ fn emit<A: TreeAdapter<NodeId = NodeKey>>(
 }
 
 #[inline(always)]
-fn emit_edges<A: TreeAdapter<NodeId = NodeKey>>(
+fn emit_edges<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     key: NodeKey,
     raw: Edges,
@@ -607,7 +607,7 @@ fn emit_edges<A: TreeAdapter<NodeId = NodeKey>>(
 }
 
 impl Frame {
-    pub(in crate::layout_tree::batch) fn place_full_plan<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(in crate::layout_tree::batch) fn place_full_plan<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
     ) -> bool {

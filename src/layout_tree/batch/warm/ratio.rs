@@ -94,7 +94,7 @@ pub(crate) fn publish_run(records: &mut [NodeLayoutData], size: [f32; 2]) {
 
 #[cfg(not(verus_keep_ghost))]
 use super::{
-    DirectSize, Host, Kind, LayoutParams, NodeKey, RustFloat, Size, TreeAdapter, WarmSlot,
+    DirectSize, Host, Kind, LayoutParams, NodeKey, RustFloat, Size, Kernel, WarmSlot,
 };
 #[cfg(not(verus_keep_ghost))]
 use std::ops::Range;
@@ -144,7 +144,7 @@ impl RatioRun {
 
     /// A warm run has no Block items. The caller discards cached recipes
     /// on declaration changes. Nonfinite outputs replay the old scalar slice.
-    pub(super) fn execute<A: TreeAdapter<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
+    pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         let Some(size) = finite_sizes::<RustFloat>(
             self.axis,
             host.parent_inner(self.parent, self.axis),

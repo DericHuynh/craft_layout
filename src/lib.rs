@@ -11,7 +11,6 @@ mod declarations;
 mod batch_order;
 mod fill_budget;
 mod flow;
-mod full_layout;
 mod input_words;
 mod margin_storage;
 mod node_data;
@@ -29,12 +28,11 @@ mod sizing_pass;
 mod tree_walk;
 mod vec_memory;
 mod work_stack;
-mod fixed_leaf_cache;
 mod incremental;
-mod topology;
-mod structural_changes;
+mod fixed_leaf_cache;
 mod region_policy;
 mod retained_branch;
+mod structural_changes;
 mod layout_tree;
 
 
@@ -47,32 +45,18 @@ pub use solve::NodeLayoutData;
 pub(crate) use solve::*;
 pub(crate) use flow::*;
 pub(crate) use incremental::*;
-pub(crate) use topology::{Topology, TopologySnapshot};
+pub(crate) use structural_changes::StructuralChange;
+pub(crate) use placement_work::PlacementWork;
 pub(crate) use place::Place;
 pub use place::FreePlacementError;
-pub use incremental::IncrementalRelayoutOutcome;
 pub use layout_tree::{ChildId, Destination, LayoutTree, NodeId, TreeError, measure_monospace_text};
 pub use layout_tree::{BatchLayoutError, BatchLayoutStats};
 pub use tree_walk::AttachmentError;
 
-/// The adapter trait that allows the layout algorithm to read your UI tree and compute the layout for it.
-/// 
-/// See the crate documentation for an example of implementing this trait.
-#[doc = "The built-in [`LayoutTree`] tracks edits automatically."]
-/// Supply a finite tree with consistent parent and sibling links, and keep its
-/// layout inputs stable throughout a solve. Measurement callbacks may maintain
-/// caches, but their result bits must depend only on the node, the supplied
-/// constraints, and its current content. Incremental solves may skip callbacks
-/// and reuse their previous results. Report changes to that content before the
-/// next incremental solve, and keep output and warning callbacks from changing
-/// the inputs or the solver's records during a solve. Initialize new node
-/// records with [`NodeLayoutData::new`] and keep a distinct record for each live ID.
-/// The read and mutable accessors for an ID address that node's record.
-/// Preserve the solver state in those records and in [`LayoutData`] between
-/// incremental calls. The registration methods update that state for edits.
-/// Adapters can forward measurement callbacks to a [`measurement::Measurer`]
-/// whose implementation is checked by Verus.
-pub trait TreeAdapter {
+/// The solver kernels' view of a tree: links, declarations, per-node records,
+/// measurement callbacks and output. The batch scheduler implements it over its
+/// own dense frame.
+pub(crate) trait Kernel {
     /// An id type that can be used to refer to nodes in your UI tree.
     type NodeId: Copy + Eq + Debug;
     /// The `NodeId` that refers to the root node.
@@ -129,93 +113,6 @@ pub trait TreeAdapter {
     /// Depending on the use case, this can be reported to the user.
     fn layout_warning(&mut self, _warning: LayoutWarning<Self::NodeId>) {}
 
-    /// Solves the layout on all nodes. `window_size` is the size of the window, in logical pixels.
-    /// The default unchecked incremental solve calls this method when it falls back.
-    fn solve_layout(&mut self, window_size: Xy<f32>) {
-        self.solve_full::<false>(window_size);
-    }
-
-    /// Reuses measurements from the previous solve after registered changes.
-    /// Report edits with [`Self::register_node_change`], [`Self::register_content_change`],
-    /// [`Self::register_children_change`], or [`Self::register_child_attached`]. The checked
-    /// variant compares the resulting sizes and emitted view with a full solve.
-    ///
-    /// Structural edits rebuild the affected sizing dependencies, including groups
-    /// sharing space at the root. Unchanged intrinsic measurements can be reused
-    /// within those groups. Adapters with persistent output can opt into partial
-    /// placement through [`Self::retains_output_rects`].
-    fn solve_layout_incremental(&mut self, window_size: Xy<f32>) -> IncrementalRelayoutOutcome {
-        self.solve_incremental(window_size, false)
-    }
-
-    /// After successful incremental measurement, compares its sizing slots and
-    /// complete view against the engine's canonical full solve. Checks node order
-    /// and the exact bits of both rectangles. Publishes the engine's full result,
-    /// including when incremental measurement falls back. Reports
-    /// `IncrementalRelayoutOutcome::CheckedIncrementalRelayoutMismatch` if the compared views differ.
-    fn solve_layout_incremental_checked(&mut self, window_size: Xy<f32>) -> IncrementalRelayoutOutcome {
-        self.solve_incremental(window_size, true)
-    }
-
-    /// Records that the params of a node changed for incremental relayouts. Call it after the tree has the new params. Changes to sizing rules also refresh the affected part of the dependency graph.
-    fn register_node_change(&mut self, i: Self::NodeId, old: &LayoutParams) {
-        self.incr_register_node_change(i, old);
-        self.update_remembered_params(i, old);
-    }
-
-    /// Records that the text or other intrinsic content of a node changed for incremental relayouts.
-    fn register_content_change(&mut self, i: Self::NodeId) {
-        self.incr_register_content_change(i);
-    }
-
-    /// Records a removal or a reorder within `parent` after updating the tree links.
-    /// For a move, call this with the old parent and [`Self::register_child_attached`]
-    /// with the moved child.
-    fn register_children_change(&mut self, parent: Self::NodeId) {
-        self.incr_register_children_change(parent, None);
-    }
-
-    /// Records an insertion after updating the tree links. The child's current
-    /// parent receives the child-list change, and the attached subtree is refreshed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AttachmentError`] before recording a change if the child is the
-    /// root or its parent chain ends outside the active tree. Supply a live ID
-    /// accepted by the adapter's accessors.
-    fn register_child_attached(&mut self, child: Self::NodeId) -> Result<(), AttachmentError> {
-        let parent = tree_walk::registered_parent(self, self.root(), child)?;
-        self.incr_register_children_change(parent, Some(child));
-        Ok(())
-    }
-
-    /// Reports changes to the tree or its layout parameters whose locations are unknown.
-    /// The next incremental solve scans the live links and parameters to find the affected
-    /// subtrees. Initialize replacement nodes with [`NodeLayoutData::new`], even when
-    /// reusing a node ID. Report changes inside measurement callbacks with
-    /// [`Self::register_content_change`]. Use [`Self::register_children_change`]
-    /// and [`Self::register_child_attached`] for edits at known locations.
-    fn register_structural_change(&mut self) {
-        if self.layout_data().start_children_change() {
-            self.layout_data().unknown_structure = true;
-        }
-    }
-
-    /// Repositions a subtree using its solved sizes and its parent's unrounded
-    /// rectangle in logical pixels. A child can be placed independently when
-    /// its parent uses [`ChildrenLayout::Free`] or its own `free_placement` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FreePlacementError`] before writing output if the target is
-    /// the root, is detached, participates in its parent's flow, belongs to
-    /// a disabled subtree, or has visible nodes without the sizing values used
-    /// by placement. A wrapping container also needs each in-flow child's
-    /// cross-axis base size and applicable bounds. Supply a live ID accepted
-    /// by the adapter's accessors.
-    fn place_free_placed_subtree(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError> {
-        self.place_free_node(node, parent_rect)
-    }
 }
 
 impl std::fmt::Display for AttachmentError {
@@ -342,7 +239,7 @@ pub struct ContentMeasureInput {
 }
 
 impl measurement::Request {
-    /// Encodes the width argument of `TreeAdapter::measure_text_height`.
+    /// Encodes the width argument of `Kernel::measure_text_height`.
     #[inline]
     pub fn text_height(wrap_width: Option<f32>) -> Self {
         Self::TextHeight { wrap_width: wrap_width.map(f32::to_bits) }
@@ -364,7 +261,7 @@ impl From<ContentMeasureInput> for measurement::Request {
 }
 
 impl measurement::SizeBits {
-    /// Decodes the result for a `TreeAdapter` measurement callback.
+    /// Decodes the result for a `Kernel` measurement callback.
     #[inline]
     pub fn to_size(self) -> Xy<f32> {
         Xy::new(f32::from_bits(self.x), f32::from_bits(self.y))
@@ -423,32 +320,13 @@ pub struct LayoutData<I> {
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
     pub(crate) sizing_stack: Vec<SizingTask<I>>,
 
-    pub(crate) node_changes: Vec<(I, NodeChange)>,
-    pub(crate) content_changes: Vec<I>,
-    // The pending fallback was raised by edit intake, before any sizing ran.
-    pub(crate) replay_pending: bool,
-    pub(crate) children_changed: bool,
-    pub(crate) unknown_structure: bool,
-    // Preserve the declarations/links once an adapter uses incremental layout,
-    // retains output, or measures host content that can be reused by a later edit.
-    pub(crate) track_topology: bool,
-    pub(crate) topology: Option<TopologySnapshot<I>>,
-    pub(crate) regions: Vec<I>,
-    pub(crate) plan_spill: Vec<incremental::Suspended<I>>,
     pub(crate) margin_scratch: Vec<BlockMargins>,
-    pub(crate) checked_values: Vec<(I, [u32; N_SLOTS])>,
     pub(crate) packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves<I>,
-    pub(crate) checked_view: Vec<incremental::OutputRecord<I>>,
-    pub(crate) pending_full_solve: Option<IncrementalRelayoutOutcome>,
     pub(crate) has_cycle: bool,
     pub(crate) has_flow: bool,
     pub(crate) n_nodes_solved: u32,
     /// During a full solve, 1 + the highest level of the dependencies of the slot that is being solved.
     pub(crate) current_level: u16,
-    pub(crate) numeric_touched: Vec<I>,
-    pub(crate) queue: WorkQueue<Slot<I>>,
-    pub(crate) numeric_tape: incremental::tape::Tape<I, NodeChange, incremental::tape_plan::Ranked<I>>,
-    pub(crate) numeric_wrap: Option<bool>,
     pub(crate) sizing_warned: bool,
 
     #[cfg(any())]
@@ -459,28 +337,12 @@ impl<I> LayoutData<I> {
     /// Creates a new [`LayoutData`].
     pub const fn new() -> Self {
         LayoutData {
-            node_changes: Vec::new(),
-            content_changes: Vec::new(),
-            replay_pending: false,
-            children_changed: false,
-            unknown_structure: false,
-            track_topology: false,
-            topology: Some(TopologySnapshot::new()),
-            regions: Vec::new(),
-            plan_spill: Vec::new(),
             margin_scratch: Vec::new(),
-            checked_values: Vec::new(),
             packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves::new(),
-            checked_view: Vec::new(),
-            pending_full_solve: Some(IncrementalRelayoutOutcome::FallbackNeverSolved),
             has_cycle: false,
             has_flow: false,
             n_nodes_solved: 0,
             current_level: 0,
-            numeric_touched: Vec::new(),
-            queue: WorkQueue::new(),
-            numeric_tape: incremental::tape::Tape::new(),
-            numeric_wrap: None,
             sizing_warned: false,
             fills_scratch: Vec::new(),
             occupied_scratch: Vec::new(),

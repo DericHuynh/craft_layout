@@ -40,11 +40,11 @@ impl<T: ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'_, T, S, 
     fn snapper(&self) -> Option<&Snapper> { if UNSNAPPED { None } else { self.snapper.as_ref().map(Borrow::borrow) } }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_node::NodeModel<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_node::NodeModel<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     type PublicationFloat = RustFloat;
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_node::NodeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_node::NodeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn read_work(&self, _node: T::NodeId) -> Option<crate::placement_work::PlacementWork> {
         { Some(crate::placement_adapter::read_work(self.tree, _node)) }
@@ -82,10 +82,10 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
     }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool>
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool>
     placement_modes::FreePlacementInputs<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {}
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::SiblingTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::SiblingTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn next_sibling(&self, id: T::NodeId) -> Option<T::NodeId> { self.tree.next_sibling(id) }
 
@@ -147,9 +147,9 @@ impl placement_modes::StackData for NodeLayoutData {
     }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::OutputModel<T::NodeId, [f32; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {}
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::OutputModel<T::NodeId, [f32; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {}
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [f32; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [f32; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline]
     fn snap(&mut self, edges: &mut [[f32; 4]]) {
         if let Some(snapper) = self.snapper() { snapper.snap_many(edges); }
@@ -161,7 +161,7 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
     }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::StackTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::StackTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     type Data = NodeLayoutData;
 
     #[inline(always)]
@@ -189,7 +189,7 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
     fn full_unsnapped(&self) -> bool { UNSNAPPED }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::WrapTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::WrapTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn ready_wrap_lines(&self, id: T::NodeId) -> bool {
         {
@@ -231,7 +231,7 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::BlockTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::BlockTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     type Flow = BlockFlow;
     type Item = BlockItem;
     type Nested = BlockMargins;
@@ -288,7 +288,7 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
     fn block_from_parent(before: bool, after: bool) -> Self::Flow { BlockFlow::from_edges(before, after) }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::GridTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::GridTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn grid_lines(&self, id: T::NodeId) -> [f32; 2] {
         crate::placement_adapter::grid_lines(self.tree, id)
@@ -311,7 +311,7 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
     }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::ParentTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::ParentTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn ready_pair(&self, id: T::NodeId) -> bool {
         {
@@ -394,7 +394,7 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::RootTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::RootTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn clear_scale_changed(&mut self) {
         { self.tree.layout_data().placement_scale_changed = false; }
@@ -407,12 +407,12 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
     fn pixel_scale(&mut self) -> Option<f32> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
 }
 
-impl<T: TreeAdapter + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
+impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
     fn prepare_rounding(&mut self, scale: Option<f32>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn mark_repositioned(&mut self, _node: T::NodeId) {
         self.tree.node_layout_data_mut(_node).mark_placement_changed();
@@ -442,11 +442,11 @@ impl placement_modes::StackMath for RustFloat {
     }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> crate::tree_walk::LinkModel for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> crate::tree_walk::LinkModel for NodeOutput<'_, T, S, UNSNAPPED> {
     type Id = T::NodeId;
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> crate::tree_walk::AncestorLinks for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> crate::tree_walk::AncestorLinks for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn following(&self, node: Self::Id) -> Option<Self::Id> { self.tree.next_sibling(node) }
 
@@ -457,11 +457,11 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> crate::
     fn same(&self, node: Self::Id, root: Self::Id) -> bool { node == root }
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placement::PreflightModel for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placement::PreflightModel for NodeOutput<'_, T, S, UNSNAPPED> {
     type Axis = Axis;
 }
 
-impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placement::PreflightHost for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placement::PreflightHost for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn style(&self, node: Self::Id) -> free_placement::PreflightStyle<Self::Axis> {
         let params = self.tree.node_layout_params(node);
@@ -497,38 +497,8 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_pl
     }
 }
 
-impl<T: Place + ?Sized> full_layout::Access for T {
-    type Change = (T::NodeId, NodeChange);
-
-    #[inline(always)]
-    fn changes(&mut self) -> (&mut bool, &mut bool, &mut Vec<Self::Change>, &mut Vec<Self::Id>) {
-        let data = self.layout_data();
-        data.replay_pending = false;
-        data.numeric_tape.invalidate::<RustVec>();
-        data.numeric_wrap = None;
-        data.sizing_warned = false;
-        (&mut data.children_changed, &mut data.unknown_structure, &mut data.node_changes, &mut data.content_changes)
-    }
-
-    #[inline(always)]
-    fn place_full(&mut self) -> placement_entry::RootPlacement<T::NodeId> { self.place_nodes_with::<false>(true) }
-
-    #[inline(always)]
-    fn keeps_rectangles(&self) -> bool { self.retains_output_rects() }
-
-    #[inline(always)]
-    fn tracking_topology(&mut self) -> &mut bool { &mut self.layout_data().track_topology }
-
-    #[inline(always)]
-    fn save_topology(&mut self) { self.remember_topology(); }
-}
-
-/// The placement part of the layout. Every `TreeAdapter` gets it from the blanket impl.
+/// The placement part of the layout. Every `Kernel` gets it from the blanket impl.
 pub(crate) trait Place: Solve {
-    fn solve_full<const REGISTERED_PIXELS: bool>(&mut self, window_size: Xy<f32>) {
-        full_layout::run::<_, RustVec, REGISTERED_PIXELS>(self, window_size);
-    }
-
     fn place_nodes<const PARTIAL: bool>(&mut self) -> placement_entry::RootPlacement<Self::NodeId> {
         self.place_nodes_with::<PARTIAL>(false)
     }
@@ -567,7 +537,7 @@ pub(crate) trait Place: Solve {
     }
 }
 
-impl<T: TreeAdapter + ?Sized> Place for T {}
+impl<T: Kernel + ?Sized> Place for T {}
 
 #[inline]
 fn grid_start_rect(origin: Xy<f32>, step: Xy<f32>, cell: Xy<f32>, size: Xy<f32>) -> XyRect {

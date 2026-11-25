@@ -790,7 +790,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
 #[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
-    use crate::{LayoutData, TreeAdapter, Xy, XyRect, place::Place, sizing_pass, vec_memory::RustVec};
+    use crate::{LayoutData, Kernel, Xy, XyRect, place::Place, sizing_pass, vec_memory::RustVec};
 
     const LEAVES: usize = 128;
 
@@ -806,7 +806,7 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
         [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(f32::to_bits)
     }
 
-    impl TreeAdapter for Fixture {
+    impl Kernel for Fixture {
         type NodeId = usize;
         fn root(&self) -> usize { 0 }
         fn parent(&self, node: usize) -> Option<usize> { (node != 0).then_some(0) }

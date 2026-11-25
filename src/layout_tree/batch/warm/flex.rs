@@ -3,7 +3,7 @@
 use super::{DirectSize, Host, Kind, NodeKey, UNSOLVED, WarmSlot, sizing_finish, sizing_requests};
 use crate::placement_geometry::RustFloat;
 use crate::solve::{Solve, slot_index};
-use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, TreeAdapter};
+use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, Kernel};
 
 #[derive(Debug)]
 pub(super) struct FlexRun {
@@ -48,7 +48,7 @@ impl FlexRun {
         ))
     }
 
-    pub(super) fn execute<A: TreeAdapter<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
+    pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         let start = self.start as usize;
         let end = self.end as usize;
         let parent = self.parent as usize;
@@ -97,7 +97,7 @@ fn fill_box(slots: &[WarmSlot]) -> Option<(u32, u32, Axis)> {
     Some((rx.row, rx.parent, main))
 }
 
-fn finish<A: TreeAdapter<NodeId = NodeKey>, const VERTICAL: bool>(
+fn finish<A: Kernel<NodeId = NodeKey>, const VERTICAL: bool>(
     host: &mut Host<'_, A>,
     parent: usize,
     start: usize,

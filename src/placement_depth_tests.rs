@@ -35,7 +35,7 @@ impl DeepTree {
     }
 }
 
-impl TreeAdapter for DeepTree {
+impl Kernel for DeepTree {
     type NodeId = usize;
     fn root(&self) -> usize { 0 }
     fn parent(&self, i: usize) -> Option<usize> {

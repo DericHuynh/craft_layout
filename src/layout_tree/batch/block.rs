@@ -6,7 +6,7 @@ use crate::solve::sizing_requests;
 use crate::solve::{Kind, N_SLOTS, NodeFlags, Slot, Solve, slot_index};
 use crate::{
     Axis, BlockMargins, ChildrenLayout, ContentMeasure, LayoutWarning, Size, TextContent,
-    TreeAdapter,
+    Kernel,
 };
 
 impl Frame {
@@ -25,7 +25,7 @@ impl Frame {
     }
 }
 
-impl<A: TreeAdapter<NodeId = NodeKey>> Host<'_, A> {
+impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     pub(super) fn finish_block_flow(&mut self, node: usize, rebuilt: bool, compare: bool) -> bool {
         let index = self.records[node].block_margin_index::<RustFloat>();
         let before = if compare {
@@ -154,7 +154,7 @@ impl Frame {
         }
     }
 
-    pub(super) fn measure_block_resize<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn measure_block_resize<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
     ) -> Option<usize> {

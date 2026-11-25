@@ -194,9 +194,9 @@ impl<T: Solve + ?Sized> sizing_pass::Access for T {
     fn margin_scratch(&mut self) -> &mut Vec<Self::Margin> { &mut self.layout_data().margin_scratch }
 
     #[inline(always)]
-    fn sizing_flags(&mut self) -> (&mut bool, &mut bool, &mut Option<IncrementalRelayoutOutcome>) {
+    fn sizing_flags(&mut self) -> (&mut bool, &mut bool) {
         let data = self.layout_data();
-        (&mut data.has_cycle, &mut data.has_flow, &mut data.pending_full_solve)
+        (&mut data.has_cycle, &mut data.has_flow)
     }
 
     #[inline(always)]
@@ -245,7 +245,7 @@ fn inner(size: f32, padding: f32) -> f32 {
     sizing_finish::inner::<RustFloat>(size, padding)
 }
 
-pub(crate) trait Solve: TreeAdapter {
+pub(crate) trait Solve: Kernel {
     #[inline(always)]
     fn tree_traversal_next(&self, i: Self::NodeId) -> Option<Self::NodeId> {
         self.traversal_next(self.root(), i, !self.node_layout_params(i).disabled)
@@ -664,9 +664,7 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicContent for SizingFinisher<'_, T
     }
 
     #[inline(always)]
-    fn track_content(&mut self) {
-        { self.tree.layout_data().track_topology = true; }
-    }
+    fn track_content(&mut self) {}
 
     #[inline(always)]
     fn text_width(&mut self, node: Self::Id) -> f32 {
@@ -852,7 +850,7 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
 
     #[inline(always)]
     fn parent(&self, node: Self::Id) -> Option<Self::Id> {
-        TreeAdapter::parent(self, node)
+        Kernel::parent(self, node)
     }
 
     #[inline(always)]
@@ -887,7 +885,7 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
 
     #[inline(always)]
     fn first_child(&self, parent: Self::Id) -> Option<Self::Id> {
-        TreeAdapter::first_child(self, parent)
+        Kernel::first_child(self, parent)
     }
 
     #[inline(always)]
@@ -921,7 +919,7 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     }
 }
 
-impl<T: TreeAdapter + ?Sized> Solve for T {}
+impl<T: Kernel + ?Sized> Solve for T {}
 
 #[inline]
 fn read_fill_row<T: Solve + ?Sized>(tree: &T, axis: Axis, child: T::NodeId, end: Option<T::NodeId>)
@@ -1024,7 +1022,7 @@ mod tests {
             warnings: Vec<LayoutWarning<usize>>,
         }
 
-        impl TreeAdapter for DependencyTree {
+        impl Kernel for DependencyTree {
             type NodeId = usize;
             fn root(&self) -> usize { 0 }
             fn parent(&self, id: usize) -> Option<usize> { [None, Some(0), Some(0), Some(2)][id] }

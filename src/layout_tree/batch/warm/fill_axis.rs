@@ -1,7 +1,7 @@
 //! Consecutive unbounded Fill pairs with the same parent and sizing input.
 
 use super::{
-    Axis, DirectSize, Host, Kind, LayoutParams, NodeKey, RustFloat, TreeAdapter, WarmSlot,
+    Axis, DirectSize, Host, Kind, LayoutParams, NodeKey, RustFloat, Kernel, WarmSlot,
     sizing_finish, slot_index,
 };
 
@@ -60,7 +60,7 @@ impl FillAxis {
         ))
     }
 
-    pub(super) fn execute<A: TreeAdapter<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
+    pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         let value = match self.input {
             Input::Parent(margin) => {
                 let inner = host.parent_inner(self.parent, self.axis);

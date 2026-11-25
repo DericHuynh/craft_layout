@@ -1,11 +1,11 @@
 use super::{Frame, NodeKey};
-use crate::{LayoutParams, NodeLayoutData, SameInput, TreeAdapter, Xy, XyRect};
+use crate::{LayoutParams, NodeLayoutData, SameInput, Kernel, Xy, XyRect};
 
 const MAX_FRAMES: usize = 8;
 const MAX_RECORD_BYTES: usize = 512 * 1024;
 
 pub(in crate::layout_tree) trait MemoSource:
-    TreeAdapter<NodeId = NodeKey>
+    Kernel<NodeId = NodeKey>
 {
     fn batch_rectangle(&self, key: NodeKey) -> Option<XyRect>;
     fn restore_batch_rectangle(&mut self, key: NodeKey, rectangle: XyRect);

@@ -343,7 +343,7 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
 #[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn ready_fill_pair_preserves_resolver_values_and_ranks() {
-    use crate::{Arrange, LayoutData, TreeAdapter, XyRect, declarations::{Margin, X, Xy, Y},
+    use crate::{Arrange, LayoutData, Kernel, XyRect, declarations::{Margin, X, Xy, Y},
         prepare_nodes::RetainedSizing, solve::Solve};
 
     #[derive(Clone)]
@@ -353,7 +353,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
         layout: LayoutData<usize>,
     }
 
-    impl TreeAdapter for Fixture {
+    impl Kernel for Fixture {
         type NodeId = usize;
         fn root(&self) -> usize { 0 }
         fn parent(&self, node: usize) -> Option<usize> { (node != 0).then_some(0) }
@@ -407,7 +407,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
 #[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
-    use crate::{Arrange, LayoutData, PixelScale, Place, TreeAdapter, XyRect, declarations::{X, Xy, Y}};
+    use crate::{Arrange, LayoutData, PixelScale, Place, Kernel, XyRect, declarations::{X, Xy, Y}};
 
     struct Fixture {
         params: [LayoutParams; 6],
@@ -416,7 +416,7 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
         writes: Vec<(usize, Xy<[u32; 2]>, Xy<[u32; 2]>)>,
     }
 
-    impl TreeAdapter for Fixture {
+    impl Kernel for Fixture {
         type NodeId = usize;
 
         fn root(&self) -> usize { 0 }

@@ -2,7 +2,7 @@
 
 use super::{
     Axis, ChildrenLayout, DirectSize, Frame, Host, Kind, LayoutData, N_SLOTS, Node, NodeFlags,
-    NodeKey, NodeLayoutData, Size, TreeAdapter, slot_index, warm::WarmSlot,
+    NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot,
 };
 use crate::flow::wrap_lines;
 use crate::packed_stack_leaf::{PackedStackLeaves, PreparedStackLeaf, StackLeafGroup};
@@ -191,7 +191,7 @@ impl Program {
         let _ = workspace.groups.try_reserve_exact(self.runs.len());
     }
 
-    pub(super) fn run<A: TreeAdapter<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>, run: usize) {
+    pub(super) fn run<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>, run: usize) {
         let run = &self.runs[run];
         let leaves = &self.leaves[run.start..run.end];
         let main_slot = slot_index(run.axis, Kind::EvenShare);

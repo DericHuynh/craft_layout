@@ -1,7 +1,7 @@
-use super::super::{LayoutNode, solve_frame};
+use super::super::LayoutNode;
 use super::{Frame, Host, Node, NodeKey, State};
 use crate::placement_work::PlacementWork;
-use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, SameInput, Size, TreeAdapter};
+use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, SameInput, Size, Kernel};
 use slotmap::SlotMap;
 
 impl State {
@@ -24,7 +24,7 @@ impl State {
             disabled: new.disabled,
             ..*old
         };
-        if !solve_frame::same_sizing_inputs(old_with_new_visibility, *new) {
+        if !same_sizing_inputs(old_with_new_visibility, *new) {
             return false;
         }
         if self.visibility_roots.try_reserve(1).is_err() {
@@ -50,7 +50,7 @@ impl State {
         old: &LayoutParams,
         new: &LayoutParams,
     ) -> bool {
-        if !solve_frame::same_sizing_inputs(*old, *new) {
+        if !same_sizing_inputs(*old, *new) {
             return false;
         }
         self.queue_placement(key);
@@ -141,7 +141,7 @@ pub(super) fn has_intrinsic_declaration(params: &LayoutParams) -> bool {
 }
 
 impl Frame {
-    pub(super) fn visibility_reuse<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn visibility_reuse<A: Kernel<NodeId = NodeKey>>(
         &self,
         source: &A,
         roots: &[NodeKey],
@@ -170,7 +170,7 @@ impl Frame {
         )
     }
 
-    pub(super) fn mark_visibility_change<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn mark_visibility_change<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
         row: usize,
@@ -223,7 +223,7 @@ impl Frame {
         Some((row, links))
     }
 
-    pub(super) fn place_dirty<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn place_dirty<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         edits: &[NodeKey],
@@ -247,7 +247,7 @@ impl Frame {
     }
 }
 
-impl<A: TreeAdapter<NodeId = NodeKey>> Host<'_, A> {
+impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     pub(super) fn mark_sized_output(&mut self, node: usize, affects_siblings: bool) {
         self.mark_output(node, affects_siblings, None);
     }
@@ -711,4 +711,15 @@ mod tests {
         assert_ne!(tree.layout(&fill).unwrap(), before);
         assert_fresh_bits(&tree, viewport);
     }
+}
+
+/// Compare declarations with the four placement fields held constant.
+fn same_sizing_inputs(old: LayoutParams, new: LayoutParams) -> bool {
+    old.same_input(&LayoutParams {
+        position: old.position,
+        anchor: old.anchor,
+        children_origin_flipped: old.children_origin_flipped,
+        window_overflow: old.window_overflow,
+        ..new
+    })
 }

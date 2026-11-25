@@ -35,7 +35,7 @@ impl<T> LayoutTree<T> {
         writeln!(svg, "<rect width=\"100%\" height=\"100%\" fill=\"#faf8f5\"/>")?;
         paint_nodes(self.root, self.nodes.len(), fmt::Error, &mut |i| {
             let node = self.nodes.get(i).ok_or(fmt::Error)?;
-            let size_px = self.published_size(i, node);
+            let size_px = self.published_size(i);
             let next = self.next_in_subtree(self.root, i, !node.params.disabled);
             if !node.has_published_rect() {
                 return Ok(next);
@@ -82,11 +82,7 @@ impl<T> LayoutTree<T> {
     fn svg_string(&self, text: impl Fn(&T) -> &str) -> String {
         // Each visible node emits a rectangle and its size label. Use the measured count
         // only while it is current; a structural change may have hidden a whole subtree.
-        let visible = if self.layout_data.pending_full_solve.is_none() {
-            self.layout_data.n_nodes_solved as usize
-        } else {
-            0
-        };
+        let visible = self.nodes.len();
         let mut svg = SvgString(String::new());
         // About 240 bytes of markup per node plus the header. A failed estimate
         // leaves the String free to grow as individual tags are written.

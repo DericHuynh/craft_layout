@@ -230,7 +230,7 @@ pub enum ChildrenLayout {
     },
 }
 
-/// The text content of a node, if any. The solver will measure it with `TreeAdapter::measure_text_width()` and `TreeAdapter::measure_text_height()`.
+/// The text content of a node, if any. The solver will measure it with `Kernel::measure_text_width()` and `Kernel::measure_text_height()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TextContent {
@@ -350,7 +350,7 @@ pub struct LayoutParams {
     pub grid_span: Xy<u16>,
     /// The text content of this node, if any.
     pub text: TextContent,
-    /// Optional content measured by `TreeAdapter::measure_content()`.
+    /// Optional content measured by `Kernel::measure_content()`.
     pub content_measure: ContentMeasure,
     /// The image or fixed-size content of a node, if any.
     pub image: Option<Xy<f32>>,

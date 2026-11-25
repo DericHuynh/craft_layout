@@ -36,7 +36,7 @@ pub(crate) trait BoundRecords: Records {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> BoundRecords for T {
+impl<T: crate::Kernel + ?Sized> BoundRecords for T {
     type BoundFloat = fill::RustFloat;
 }
 

@@ -3,7 +3,7 @@
 
 use super::NodeKey;
 use crate::batch_order::{Adjacency, RepairError, RepairScratch};
-use crate::incremental::{NodeChange, readers, tape_plan};
+use crate::incremental::{NodeChange, readers};
 use crate::place::Place;
 use crate::placement_geometry::RustFloat;
 use crate::solve::sizing_requests::{self, Request, RequestAccess, RequestModel};
@@ -11,7 +11,7 @@ use crate::solve::{Kind, N_SLOTS, NodeFlags, SOLVED, Slot, Solve, UNSOLVED, slot
 use crate::solve::{block_schedule, sizing_finish};
 use crate::{
     Axis, ChildrenLayout, ContentMeasureInput, LayoutData, LayoutParams, LayoutWarning,
-    MainAxisCellSize, NodeLayoutData, SameInput, Size, TreeAdapter, Xy, XyRect,
+    MainAxisCellSize, NodeLayoutData, SameInput, Size, Kernel, Xy, XyRect,
 };
 use std::collections::{HashMap, TryReserveError};
 use std::num::NonZeroU32;
@@ -381,7 +381,7 @@ impl State {
         self.output_dirty = false;
     }
 
-    fn rebuild<A: TreeAdapter<NodeId = NodeKey>>(
+    fn rebuild<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         population: usize,
@@ -797,7 +797,7 @@ struct Frame {
 }
 
 impl Frame {
-    fn collect<A: TreeAdapter<NodeId = NodeKey>>(
+    fn collect<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
         population: usize,
@@ -1003,7 +1003,7 @@ impl Frame {
         true
     }
 
-    fn refresh_visibility<A: TreeAdapter<NodeId = NodeKey>>(
+    fn refresh_visibility<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
         roots: &[NodeKey],
@@ -1150,7 +1150,7 @@ impl Frame {
         }
     }
 
-    fn capture<A: TreeAdapter<NodeId = NodeKey>>(
+    fn capture<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         scratch: &mut CaptureScratch,
@@ -1295,7 +1295,7 @@ impl Frame {
         }
     }
 
-    fn seed_edits<A: TreeAdapter<NodeId = NodeKey>>(
+    fn seed_edits<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         viewport: Xy<bool>,
@@ -1355,20 +1355,17 @@ impl Frame {
                     }
                 }
             }
-            tape_plan::dispatch_declaration(
-                &mut DirtySlots {
-                    host: &host,
-                    dirty: &mut self.dirty,
-                    ranks: &self.execution_ranks,
-                },
-                node,
-                change,
-                true,
-            );
+            let mut slots = DirtySlots {
+                host: &host,
+                dirty: &mut self.dirty,
+                ranks: &self.execution_ranks,
+            };
+            readers::edited(&mut slots, node, change);
+            readers::wrap_edit(&mut slots, node, change);
         }
     }
 
-    fn evaluate<A: TreeAdapter<NodeId = NodeKey>>(
+    fn evaluate<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         rebuilt: bool,
@@ -1584,14 +1581,14 @@ impl Frame {
         computed
     }
 
-    fn place<A: TreeAdapter<NodeId = NodeKey>>(&mut self, source: &mut A, prepared_wrap: bool) {
+    fn place<A: Kernel<NodeId = NodeKey>>(&mut self, source: &mut A, prepared_wrap: bool) {
         if self.place_full_plan(source) || self.place_start_stacks(source, false) {
             return;
         }
         self.place_general::<_, false>(source, prepared_wrap);
     }
 
-    fn place_general<A: TreeAdapter<NodeId = NodeKey>, const PARTIAL: bool>(
+    fn place_general<A: Kernel<NodeId = NodeKey>, const PARTIAL: bool>(
         &mut self,
         source: &mut A,
         prepared_wrap: bool,
@@ -1677,7 +1674,7 @@ fn direct_size(
     }
 }
 
-fn breadth_first<A: TreeAdapter<NodeId = NodeKey>>(
+fn breadth_first<A: Kernel<NodeId = NodeKey>>(
     source: &A,
     population: usize,
     keys: &mut Vec<WalkNode>,
@@ -2083,7 +2080,7 @@ const ABSENT: LayoutParams = LayoutParams {
     ..LayoutParams::DEFAULT
 };
 
-impl<A: TreeAdapter<NodeId = NodeKey>, const GRID_OUTPUT: bool> TreeAdapter
+impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     for Host<'_, A, GRID_OUTPUT>
 {
     type NodeId = usize;

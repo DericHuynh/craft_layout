@@ -79,10 +79,10 @@ pub(crate) trait Output<I, W>: OutputModel<I, W> {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> OutputModel<T::NodeId, f32> for T {}
+impl<T: crate::Kernel + ?Sized> OutputModel<T::NodeId, f32> for T {}
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> Output<T::NodeId, f32> for T {
+impl<T: crate::Kernel + ?Sized> Output<T::NodeId, f32> for T {
     #[inline(always)]
     fn write_output(&mut self, id: T::NodeId, absolute: Xy<[f32; 2]>, local: Xy<[f32; 2]>) {
         self.write_output_rect(id, absolute, local);

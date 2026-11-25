@@ -1,6 +1,6 @@
 use super::{Adjacency, Frame, Host, Node, NodeKey, mark_dirty};
 use crate::solve::{Kind, N_SLOTS, slot_index};
-use crate::{ChildrenLayout, MainAxisCellSize, NodeLayoutData, SameInput, TreeAdapter, Xy, XyRect};
+use crate::{ChildrenLayout, MainAxisCellSize, NodeLayoutData, SameInput, Kernel, Xy, XyRect};
 
 const MAX_FRAMES: usize = 8;
 const MAX_BYTES: usize = 768 * 1024;
@@ -143,7 +143,7 @@ impl GridMemo {
         true
     }
 
-    pub(super) fn restore<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn restore<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         host: &mut Host<'_, A>,
         dirty: &mut [u64],
@@ -190,7 +190,7 @@ impl GridMemo {
         true
     }
 
-    pub(super) fn save<A: TreeAdapter<NodeId = NodeKey>>(&mut self, host: &Host<'_, A>) {
+    pub(super) fn save<A: Kernel<NodeId = NodeKey>>(&mut self, host: &Host<'_, A>) {
         let Some(key) = self.pending.take() else {
             return;
         };
@@ -310,7 +310,7 @@ pub(super) struct GridOutput<'a> {
 }
 
 impl GridOutput<'_> {
-    pub(super) fn write<A: TreeAdapter<NodeId = NodeKey>>(
+    pub(super) fn write<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         row: usize,

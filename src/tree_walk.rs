@@ -162,12 +162,12 @@ pub(crate) fn next<L: AncestorLinks + ?Sized>(
 struct Forward<'a, T: ?Sized>(&'a T);
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> LinkModel for Forward<'_, T> {
+impl<T: crate::Kernel + ?Sized> LinkModel for Forward<'_, T> {
     type Id = T::NodeId;
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> AncestorLinks for Forward<'_, T> {
+impl<T: crate::Kernel + ?Sized> AncestorLinks for Forward<'_, T> {
     #[inline(always)]
     fn following(&self, node: Self::Id) -> Option<Self::Id> { self.0.next_sibling(node) }
 
@@ -180,7 +180,7 @@ impl<T: crate::TreeAdapter + ?Sized> AncestorLinks for Forward<'_, T> {
 
 #[cfg(not(verus_keep_ghost))]
 #[inline(always)]
-pub(crate) fn next_forward<T: crate::TreeAdapter + ?Sized>(
+pub(crate) fn next_forward<T: crate::Kernel + ?Sized>(
     tree: &T, root: T::NodeId, node: T::NodeId, child: Option<T::NodeId>,
 ) -> Option<T::NodeId> {
     next(&Forward(tree), root, node, child)
@@ -188,7 +188,7 @@ pub(crate) fn next_forward<T: crate::TreeAdapter + ?Sized>(
 
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-pub(crate) fn registered_parent<T: crate::TreeAdapter + ?Sized>(
+pub(crate) fn registered_parent<T: crate::Kernel + ?Sized>(
     tree: &T, root: T::NodeId, child: T::NodeId,
 ) -> Result<T::NodeId, AttachmentError> {
     attachment_parent(&Forward(tree), root, child)

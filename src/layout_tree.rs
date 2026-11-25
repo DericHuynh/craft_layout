@@ -1,6 +1,4 @@
 mod svg;
-mod stack_tail;
-pub(crate) mod solve_frame;
 mod removal;
 mod links;
 mod text_scan;
@@ -14,10 +12,7 @@ mod batch;
 mod ascii_width;
 
 use crate::*;
-use crate::node_data::next_dormant_grid_epoch;
 use slotmap::{DefaultKey, Key, SlotMap, new_key_type};
-use stack_tail::StackTail;
-use solve_frame::TailEdits;
 use std::sync::Arc;
 use std::collections::HashMap;
 use id::TreeIdentity;
@@ -37,28 +32,13 @@ const ROOT_INCARNATION: u64 = 0;
 
 pub(crate) type LayoutNode = records::Node<NodeKey, DefaultKey>;
 
-#[derive(Debug, Clone, Copy)]
-enum BatchStart {
-    First,
-    Default(Option<f32>),
-    Handoff,
-}
-
-impl BatchStart {
-    fn changed(&mut self) {
-        if matches!(self, Self::Default(_)) {
-            *self = Self::Handoff;
-        }
-    }
-}
-
-/// Which solver produced the published rectangles. The Batch scheduler keeps
-/// its window and node sizes in its own frame, so readers of the published
-/// layout such as the SVG writer must look there instead of in `layout_data`.
+/// Where the published layout's window and node sizes live. The batch
+/// scheduler keeps them in its own frame; a clone keeps a snapshot because it
+/// does not carry the scheduler state.
 #[derive(Debug, Clone, Default)]
 enum Published {
     #[default]
-    Default,
+    Nothing,
     Batch,
     /// A clone of a Batch-published tree, which does not carry the Batch state.
     Snapshot(Arc<BatchSnapshot>),
@@ -84,16 +64,12 @@ pub struct LayoutTree<T = ()> {
     pub(crate) nodes: SlotMap<NodeKey, LayoutNode>,
     contexts: Option<SlotMap<DefaultKey, T>>,
     text_heights: text_measure_cache::Cache,
-    dormant_grid_epoch: u32,
     root: NodeKey,
     owner: Arc<TreeIdentity>,
     next_incarnation: u64,
-    pub(crate) layout_data: LayoutData<NodeKey>,
+    pixel_scale: Option<f32>,
     warnings: Vec<LayoutWarning<NodeId>>,
-    tail_edits: TailEdits<NodeKey>,
-    tail_stack: Option<StackTail>,
-    batch_start: BatchStart,
-    // Allocate the Batch workspace when the first changed solve needs it.
+    // Allocated by the first solve.
     batch: Vec<batch::State>,
     published: Published,
 }
@@ -104,22 +80,17 @@ impl<T: Clone> Clone for LayoutTree<T> {
         let warnings = self.warnings.iter().cloned().map(|warning| {
             warning.map_node(|id| NodeId::new(&owner, id.key(), id.incarnation()))
         }).collect();
-        let mut layout_data = self.layout_data.clone();
-        // Measurement callbacks may use the full public ID as an input.
-        layout_data.request_full_solve(IncrementalRelayoutOutcome::FallbackInvalidated);
+        // The clone starts without scheduler state, so its first solve
+        // measures again. Measurement callbacks may use the public ID.
         Self {
             nodes: self.nodes.clone(),
             contexts: self.contexts.clone(),
             text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
-            dormant_grid_epoch: next_dormant_grid_epoch(self.dormant_grid_epoch),
             root: self.root,
             owner,
             next_incarnation: self.next_incarnation,
-            layout_data,
+            pixel_scale: self.pixel_scale,
             warnings,
-            tail_edits: TailEdits::Other,
-            tail_stack: None,
-            batch_start: BatchStart::First,
             batch: Vec::new(),
             published: self.published_snapshot(),
         }
@@ -149,61 +120,40 @@ impl<T> LayoutTree<T> {
 
     fn from_arena(mut nodes: SlotMap<NodeKey, LayoutNode>) -> Self {
         let root = nodes.insert_reserved(LayoutNode::new(LayoutParams::DEFAULT, ROOT_INCARNATION));
-        // All mutations pass through this tree's localized registration methods.
-        let layout_data = LayoutData { topology: None, ..LayoutData::new() };
         LayoutTree {
             nodes, contexts: None, text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
-            dormant_grid_epoch: 1,
             root, owner: Arc::new(TreeIdentity { root }),
-            next_incarnation: 1, layout_data, warnings: Vec::new(),
-            tail_edits: TailEdits::Other, tail_stack: None,
-            batch_start: BatchStart::First,
+            next_incarnation: 1, pixel_scale: None, warnings: Vec::new(),
             batch: Vec::new(),
-            published: Published::Default,
+            published: Published::Nothing,
         }
     }
 
     /// The window of the published layout.
     pub(crate) fn published_window(&self) -> Xy<f32> {
         match &self.published {
-            Published::Default => {}
-            Published::Batch => {
-                if let Some(window) = self.batch.first().and_then(batch::State::published_window) {
-                    return window;
-                }
-            }
-            Published::Snapshot(snapshot) => return snapshot.window,
+            Published::Nothing => Xy::new_symm(0.0),
+            Published::Batch => self.batch.first().and_then(batch::State::published_window).unwrap_or(Xy::new_symm(0.0)),
+            Published::Snapshot(snapshot) => snapshot.window,
         }
-        self.layout_data.window_size
     }
 
     /// The unsnapped size of a node in the published layout.
-    pub(crate) fn published_size(&self, key: NodeKey, node: &LayoutNode) -> Xy<f32> {
+    pub(crate) fn published_size(&self, key: NodeKey) -> Xy<f32> {
         match &self.published {
-            Published::Default => {}
-            Published::Batch => {
-                if let Some(size) = self.batch.first().and_then(|batch| batch.published_size(key)) {
-                    return size;
-                }
-            }
-            Published::Snapshot(snapshot) => {
-                if let Some(&size) = snapshot.sizes.get(&key) {
-                    return size;
-                }
-            }
+            Published::Nothing => None,
+            Published::Batch => self.batch.first().and_then(|batch| batch.published_size(key)),
+            Published::Snapshot(snapshot) => snapshot.sizes.get(&key).copied(),
         }
-        let _ = key;
-        node.layout.size()
+        .unwrap_or(Xy::new_symm(0.0))
     }
 
     fn published_snapshot(&self) -> Published {
         match &self.published {
-            Published::Default => Published::Default,
+            Published::Nothing => Published::Nothing,
             Published::Snapshot(snapshot) => Published::Snapshot(Arc::clone(snapshot)),
             Published::Batch => {
-                let sizes = self.nodes.iter()
-                    .map(|(key, node)| (key, self.published_size(key, node)))
-                    .collect();
+                let sizes = self.nodes.keys().map(|key| (key, self.published_size(key))).collect();
                 Published::Snapshot(Arc::new(BatchSnapshot { window: self.published_window(), sizes }))
             }
         }
@@ -287,36 +237,6 @@ impl<T> LayoutTree<T> {
         result
     }
 
-    fn invalidate_dormant_grid(&mut self) {
-        self.dormant_grid_epoch = next_dormant_grid_epoch(self.dormant_grid_epoch);
-    }
-
-    fn invalidate_hidden_grid_edit(&mut self, id: NodeKey) {
-        let Some(node) = self.nodes.get_mut(id) else { return; };
-        if node.params.disabled {
-            if node.layout.has_dormant_grid() { node.layout = NodeLayoutData::new(); }
-            // The hidden edit can affect an ancestor. Expire parked records
-            // without searching for that ancestor.
-            self.invalidate_dormant_grid();
-        }
-    }
-
-    fn dormant_grid_axis(&self, id: NodeKey, parent: NodeKey) -> Option<Axis> {
-        let node = self.nodes.get(id)?;
-        let ChildrenLayout::Grid { main_axis, columns: MainAxisCellSize::Width(_), .. } =
-            self.nodes.get(parent)?.params.children_layout
-        else { return None; };
-        if node.first_child.is_none() || node.params.free_placement
-            || !matches!(*node.params.size.component(main_axis), Size::Fill)
-            || !matches!(*node.params.size.component(main_axis.other()), Size::Pixels(_) | Size::FitContent)
-            || !matches!(node.layout.structural_change, StructuralChange::Clean)
-            || node.layout.flags.has_cycle() || node.layout.flags.is_block_item()
-            || node.layout.flags.check_state(Axis::X, crate::solve::Kind::Final) != crate::solve::cycle_rules::SOLVED
-            || node.layout.flags.check_state(Axis::Y, crate::solve::Kind::Final) != crate::solve::cycle_rules::SOLVED
-        { return None; }
-        Some(main_axis)
-    }
-
     /// Changes the params of a node. If the parent is disabled, the node stays disabled. A change of `disabled` also applies to all the descendants. Equal params cause no relayout.
     pub fn update_node_params(&mut self, node: &NodeId, mut params: LayoutParams) -> Result<(), TreeError> {
         let i = node.key();
@@ -324,59 +244,17 @@ impl<T> LayoutTree<T> {
         if let Some(parent) = parent {
             params.disabled |= self.nodes.get(parent).ok_or(TreeError::StaleNode)?.params.disabled;
         }
-        let node = self.nodes.get(i).ok_or(TreeError::StaleNode)?;
+        let node = self.nodes.get_mut(i).ok_or(TreeError::StaleNode)?;
         if node.params.same_input(&params) {
             return Ok(());
         }
-        {
-            self.batch_start.changed();
-            if let Some(batch) = self.batch.first_mut() {
-                batch.parameters_changed(i, &node.params, &params);
-            }
+        if let Some(batch) = self.batch.first_mut() {
+            batch.parameters_changed(i, &node.params, &params);
         }
-        let placement_only = matches!(self.tail_edits, TailEdits::None | TailEdits::Placement)
-            && solve_frame::same_sizing_inputs(node.params, params);
-        self.tail_edits = if placement_only { TailEdits::Placement } else { TailEdits::Other };
-        let was_disabled = node.params.disabled;
-        let disabled_changed = was_disabled != params.disabled;
-        let visibility_only = disabled_changed
-            && LayoutParams { disabled: params.disabled, ..node.params }.same_input(&params);
-        let epoch = self.dormant_grid_epoch;
-        let keep_dormant = node.layout.can_restore_dormant_grid(
-            visibility_only, params.disabled, self.layout_data.pending_full_solve.is_none(), epoch,
-        );
-        let park = if visibility_only && params.disabled && epoch != 0 && self.layout_data.pending_full_solve.is_none() {
-            parent.and_then(|id| self.dormant_grid_axis(i, id))
-        } else { None };
-        if was_disabled && !visibility_only { self.invalidate_hidden_grid_edit(i); }
-        let node = self.nodes.get_mut(i).ok_or(TreeError::StaleNode)?;
-        if !keep_dormant { node.layout.clear_dormant_grid(); }
-        if let Some(axis) = park { node.layout.park_grid(axis, epoch); }
-        let structural = self.layout_data.record_node_change(i, &node.params, &params, &mut node.layout);
-        if keep_dormant { node.layout.structural_change = StructuralChange::DormantGrid; }
-        node.layout.forget_fixed_pixels();
+        let disabled_changed = node.params.disabled != params.disabled;
         node.params = params;
-        if placement_only {
-            solve_frame::mark_parents(self, parent);
-        } else if !structural && self.layout_data.pending_full_solve.is_none() {
-            // A declaration can change placement even when a size bound
-            // keeps its solved dimension identical.
-            let affected = match parent {
-                Some(parent) if !params.free_placement && self.nodes.get(parent)
-                    .is_some_and(|node| !matches!(node.params.children_layout, ChildrenLayout::Free)) => parent,
-                _ => i,
-            };
-            if let Some(node) = self.nodes.get_mut(affected) {
-                node.layout.mark_placement_changed();
-                let above = node.parent;
-                solve_frame::mark_parents(self, above);
-            }
-        }
         if disabled_changed {
             self.set_subtree_disabled(i, params.disabled);
-        }
-        if structural && let Some(parent) = self.nodes.get_mut(parent.unwrap_or(i)) {
-            self.layout_data.record_children_change(&mut parent.layout);
         }
         Ok(())
     }
@@ -388,7 +266,6 @@ impl<T> LayoutTree<T> {
         let (i, parent, record) = self.resolve_child(node)?;
         let retired_leaf = if self.contexts.is_some() && record.first_child.is_none() { record.context } else { None };
         let local_tail = self.batch.first().and_then(|batch| batch.removable_tail(i));
-        self.record_tail_edit(i, parent, false);
         self.unlink(i, parent)?;
         if let Some(key) = retired_leaf {
             // A detached leaf has no remaining removal steps. Retire its
@@ -458,33 +335,22 @@ impl<T> LayoutTree<T> {
     }
 
     fn mark_content_dirty(&mut self, i: NodeKey) {
-        self.invalidate_hidden_grid_edit(i);
-        self.tail_edits = TailEdits::Other;
-        if let Some(node) = self.nodes.get_mut(i) {
-            {
-                self.batch_start.changed();
-                if let Some(batch) = self.batch.first_mut() { batch.content_changed(i); }
-            }
+        if let Some(node) = self.nodes.get(i) {
+            if let Some(batch) = self.batch.first_mut() { batch.content_changed(i); }
             self.text_heights.invalidate_node(incarnation(node.identity));
-            self.layout_data.record_content_change(i, &mut node.layout);
         }
     }
 
-    /// Makes the next `solve_layout` a full solve. Use it when the measure function changes, for example after a font change.
+    /// Makes the next `solve_layout` measure and size every node again. Use it when the measure function changes, for example after a font change.
     pub fn invalidate(&mut self) {
-        {
-            self.batch_start.changed();
-            if let Some(batch) = self.batch.first_mut() { batch.invalidate(); }
-        }
-        self.invalidate_dormant_grid();
+        if let Some(batch) = self.batch.first_mut() { batch.invalidate(); }
         self.text_heights.clear::<crate::vec_memory::RustVec>();
-        self.layout_data.request_full_solve(IncrementalRelayoutOutcome::FallbackInvalidated);
     }
 
     /// Enable pixel-grid rounding for output, or disable it with `None`.
     /// The scale is the number of physical pixels per logical pixel.
     pub fn set_pixel_scale(&mut self, pixels_per_logical_pixel: Option<PixelScale>) {
-        self.layout_data.set_pixel_scale(pixels_per_logical_pixel);
+        self.pixel_scale = pixels_per_logical_pixel.map(PixelScale::get);
     }
 
     /// The parent of a node. Only the root has no parent.
@@ -515,22 +381,25 @@ impl<T> LayoutTree<T> {
         output::lookup(self, node.belongs_to(&self.owner), node.key(), node.incarnation())
     }
 
-    /// The warnings from the last `solve_layout`. An incremental relayout reports only the warnings of the slots that it computes again.
+    /// The warnings from the last `solve_layout`. A rejected solve keeps the previous warnings and adds a cycle warning.
     pub fn warnings(&self) -> &[LayoutWarning<NodeId>] {
         &self.warnings
     }
 
     /// Solves the layout. `window_size` is the size of the window, in logical pixels. The text of all nodes measures as zero.
-    pub fn solve_layout(&mut self, window_size: Xy<f32>) -> IncrementalRelayoutOutcome {
-        self.solve_owned(window_size, zero_text::<T>, zero_content::<T>, false)
+    pub fn solve_layout(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError> {
+        self.solve(window_size, zero_text::<T>, zero_content::<T>)
     }
 
     /// Solves the layout. `window_size` is the size of the window, in logical pixels. `measure` gives the size of the text of a node, with its width optionally fixed to a wrap width.
     /// An unchanged node and width must produce the same measurement bits until
     /// its content or measurer is invalidated. The solver can reuse a measurement
     /// without calling `measure` again.
-    pub fn solve_layout_with_measure(&mut self, window_size: Xy<f32>, measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>) -> IncrementalRelayoutOutcome {
-        self.solve_layout_with_measurers(window_size, measure, zero_content::<T>)
+    pub fn solve_layout_with_measure(
+        &mut self, window_size: Xy<f32>,
+        measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
+    ) -> Result<BatchLayoutStats, BatchLayoutError> {
+        self.solve(window_size, measure, zero_content::<T>)
     }
 
     /// Solves the layout using a custom intrinsic content callback and zero text measurements.
@@ -539,135 +408,49 @@ impl<T> LayoutTree<T> {
         &mut self,
         window_size: Xy<f32>,
         measure: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-    ) -> IncrementalRelayoutOutcome {
-        self.solve_owned(window_size, zero_text::<T>, measure, false)
+    ) -> Result<BatchLayoutStats, BatchLayoutError> {
+        self.solve(window_size, zero_text::<T>, measure)
     }
 
     /// Solves the layout using callbacks for both text and custom intrinsic content.
     /// For unchanged content, each callback must return the same result bits for
     /// the same node and inputs. Call [`Self::mark_content_changed`] after in-place
     /// content edits and [`Self::invalidate`] when a measurer changes.
+    ///
+    /// A layout whose sizes depend on each other in a cycle is rejected: the
+    /// previously published rectangles stay in place and the warnings name the cycle.
     pub fn solve_layout_with_measurers(
         &mut self,
         window_size: Xy<f32>,
         text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
         content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-    ) -> IncrementalRelayoutOutcome {
-        self.solve_owned(window_size, text, content, true)
-    }
-
-    /// Solves an acyclic layout with the experimental batch scheduler and
-    /// zero intrinsic measurements.
-    pub fn solve_layout_batch(&mut self, window: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve_batch_owned(window, zero_text::<T>, zero_content::<T>, false)
-    }
-
-    /// Solves an acyclic layout with the experimental batch scheduler and
-    /// a text measurer.
-    pub fn solve_layout_batch_with_measure(
-        &mut self, window: Xy<f32>,
-        text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve_layout_batch_with_measurers(window, text, zero_content::<T>)
+        self.solve(window_size, text, content)
     }
 
-    /// Solves an acyclic layout with the experimental batch scheduler.
-    /// Applies the measurement requirements of [Self::solve_layout_with_measurers].
-    /// The first solve uses the default solver and reports zero Batch work.
-    /// The first subsequent call that needs work builds the Batch graph.
-    /// A rejected graph leaves the previously published rectangle data and warnings in place.
-    /// The default solver may call the measurers while checking the first graph.
-    pub fn solve_layout_batch_with_measurers(
-        &mut self, window: Xy<f32>,
-        text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-        content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-    ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve_batch_owned(window, text, content, true)
-    }
-
-    fn solve_batch_owned(
+    fn solve(
         &mut self,
         window: Xy<f32>,
         text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
         content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-        cache_text: bool,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        let scale = self.layout_data.pixel_scale;
-        match self.batch_start {
-            BatchStart::First => {
-                let registered_pixels = self.layout_data.n_nodes_solved != 0;
-                let population = if registered_pixels {
-                    0
-                } else {
-                    u32::try_from(self.nodes.len()).unwrap_or(u32::MAX)
-                };
-                let previous_warnings = std::mem::take(&mut self.warnings);
-                let mut adapter = Adapter::new(self, text, content);
-                adapter.cache_text = WrappedHeightCache::for_flow(cache_text);
-                adapter.first_stack_population = population;
-                let accepted = crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(
-                    &mut adapter, window, registered_pixels, true,
-                );
-                self.tail_stack = None;
-                if accepted {
-                    self.batch_start = BatchStart::Default(scale);
-                    self.published = Published::Default;
-                    self.tail_edits = TailEdits::None;
-                    return Ok(BatchLayoutStats::default());
-                }
-                self.layout_data.request_full_solve(IncrementalRelayoutOutcome::FallbackInvalidated);
-                self.tail_edits = TailEdits::Other;
-                self.warnings = previous_warnings;
-                return Err(BatchLayoutError::Cycle);
-            }
-            BatchStart::Default(last_scale)
-                if self.layout_data.window_size.same_input(&window) && last_scale.same_input(&scale) =>
-            {
-                self.warnings.clear();
-                return Ok(BatchLayoutStats::default());
-            }
-            _ => {}
-        }
-
         if self.batch.is_empty() {
             self.batch.try_reserve_exact(1)?;
             self.batch.push(batch::State::default());
-            self.batch_start = BatchStart::Handoff;
         }
+        let scale = self.pixel_scale;
         let mut batch = std::mem::take(&mut self.batch);
         let previous_warnings = std::mem::take(&mut self.warnings);
         let population = self.nodes.len();
         let mut adapter = Adapter::new(self, text, content);
-        adapter.cache_text = WrappedHeightCache::Batch;
         let result = batch[0].solve(&mut adapter, population, window, scale);
         self.batch = batch;
         if result.is_ok() {
             self.published = Published::Batch;
-            self.layout_data.request_full_solve(IncrementalRelayoutOutcome::FallbackInvalidated);
-            self.tail_edits = TailEdits::Other;
-            self.tail_stack = None;
         } else {
             self.warnings = previous_warnings;
         }
         result
-    }
-
-    fn solve_owned(
-        &mut self,
-        window: Xy<f32>,
-        text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-        content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-        cache_text: bool,
-    ) -> IncrementalRelayoutOutcome {
-        {
-            self.batch_start.changed();
-            if let Some(batch) = self.batch.first_mut() { batch.output_changed(); }
-            self.published = Published::Default;
-        }
-        self.warnings.clear();
-        let mut adapter = Adapter::new(self, text, content);
-        adapter.cache_text = WrappedHeightCache::for_flow(cache_text);
-        solve_frame::run(&mut adapter, window).outcome
     }
 
     fn insert_context(&mut self, value: T) -> Result<DefaultKey, TreeError> {
@@ -686,20 +469,7 @@ impl<T> LayoutTree<T> {
         if let Some(batch) = self.batch.first_mut() {
             batch.record_local_append(batch_was_clean, &self.nodes, i, parent, last);
         }
-        self.record_tail_edit(i, parent, true);
-        self.record_attachment(i, parent);
         Ok(ChildId(NodeId::new(&self.owner, i, id)))
-    }
-
-    fn record_attachment(&mut self, i: NodeKey, parent: NodeKey) {
-        if self.layout_data.tracks_structure() {
-            if let Some(parent) = self.nodes.get_mut(parent) {
-                self.layout_data.record_children_change(&mut parent.layout);
-            }
-            if let Some(node) = self.nodes.get_mut(i) {
-                node.layout.mark_subtree_changed();
-            }
-        }
     }
 
     fn link(&mut self, i: NodeKey, parent: NodeKey, prev: Option<NodeKey>, next: Option<NodeKey>) {
@@ -717,10 +487,7 @@ impl<T> LayoutTree<T> {
     }
 
     fn set_subtree_disabled(&mut self, root: NodeKey, disabled: bool) {
-        // With an outstanding full solve the active slots can still belong
-        // to the previous measurer. Zero cannot certify hidden reuse.
-        let epoch = if self.layout_data.pending_full_solve.is_none() { self.dormant_grid_epoch } else { 0 };
-        links::set_subtree_visibility(self, root, disabled, epoch);
+        links::set_subtree_visibility(self, root, disabled);
     }
 
     // Visit siblings last-to-first, the same order used to paint the SVG.
@@ -730,27 +497,14 @@ impl<T> LayoutTree<T> {
     }
 }
 
-impl<T> solve_frame::MarkModel for LayoutTree<T> {
-    type Id = NodeKey;
-}
-
-impl<T> solve_frame::MarkAncestors for LayoutTree<T> {
-    #[inline]
-    fn mark_ancestor(&mut self, id: NodeKey) -> Option<NodeKey> {
-        let record = self.nodes.get_mut(id)?;
-        record.layout.placement = record.layout.placement.with_child(PlacementWork::Subtree, false);
-        record.parent
-    }
-}
-
 impl<T> links::VisibilityModel for LayoutTree<T> {}
 
 impl<T> links::VisibilityWalk for LayoutTree<T> {
     fn node_count(&self) -> usize { self.nodes.len() }
 
-    fn change_visibility(&mut self, root: NodeKey, id: NodeKey, disabled: bool, epoch: u32) -> Option<NodeKey> {
+    fn change_visibility(&mut self, root: NodeKey, id: NodeKey, disabled: bool) -> Option<NodeKey> {
         let node = self.nodes.get_mut(id)?;
-        links::apply_visibility(&mut node.params.disabled, &mut node.identity, &mut node.layout, root == id, disabled, epoch);
+        links::apply_visibility(&mut node.params.disabled, &mut node.identity, disabled);
         self.next_in_subtree(root, id, true)
     }
 }
@@ -820,22 +574,18 @@ impl<T> links::LinkModel for LayoutTree<T> {
 
 impl<T> links::relocate::MoveEffects for LayoutTree<T> {
     #[inline]
-    fn begin_move(&mut self) { self.tail_edits = TailEdits::Other; }
+    fn begin_move(&mut self) {}
 
     #[inline]
     fn same_link(&self, left: Option<NodeKey>, right: Option<NodeKey>) -> bool { left == right }
 
     #[inline]
-    fn after_detach(&mut self, i: NodeKey, parent: NodeKey) -> Result<(), TreeError> {
-        if let Some(node) = self.nodes.get_mut(i) { node.layout.clear_dormant_grid(); }
-        self.invalidate_hidden_grid_edit(parent);
-        let parent = self.nodes.get_mut(parent).ok_or(TreeError::StaleNode)?;
-        self.layout_data.record_children_change(&mut parent.layout);
-        Ok(())
+    fn after_detach(&mut self, _: NodeKey, parent: NodeKey) -> Result<(), TreeError> {
+        self.nodes.get(parent).map(|_| ()).ok_or(TreeError::StaleNode)
     }
 
     #[inline]
-    fn before_attach(&mut self, parent: NodeKey) { self.invalidate_hidden_grid_edit(parent); }
+    fn before_attach(&mut self, _: NodeKey) {}
 
     #[inline]
     fn after_attach(&mut self, i: NodeKey, parent: NodeKey) {
@@ -845,16 +595,7 @@ impl<T> links::relocate::MoveEffects for LayoutTree<T> {
     }
 
     #[inline]
-    fn finish_move(&mut self, i: NodeKey, parent: NodeKey) {
-        if self.layout_data.tracks_structure() {
-            if let Some(parent) = self.nodes.get_mut(parent) {
-                self.layout_data.record_children_change(&mut parent.layout);
-            }
-            if let Some(node) = self.nodes.get_mut(i) {
-                node.layout.mark_moved();
-            }
-        }
-    }
+    fn finish_move(&mut self, _: NodeKey, _: NodeKey) {}
 }
 
 impl<T> links::LinkStore for LayoutTree<T> {
@@ -867,10 +608,7 @@ impl<T> links::LinkStore for LayoutTree<T> {
     fn edit_links(&mut self, key: NodeKey, edit: links::Edit<NodeKey>) {
         if let Some(node) = self.nodes.get_mut(key) {
             links::apply(node, edit);
-            {
-                self.batch_start.changed();
-                if let Some(batch) = self.batch.first_mut() { batch.graph_changed(); }
-            }
+            if let Some(batch) = self.batch.first_mut() { batch.graph_changed(); }
         }
     }
 }
@@ -881,7 +619,7 @@ impl LayoutNode {
     }
 
     fn new(params: LayoutParams, identity: u64) -> Self {
-        Self::initialized(params, identity, NodeLayoutData::new())
+        Self::initialized(params, identity)
     }
 }
 
@@ -898,124 +636,27 @@ struct Adapter<'a, T, M, C> {
     tree: &'a mut LayoutTree<T>,
     text: M,
     content: C,
-    cache_text: WrappedHeightCache,
-    first_stack_population: u32,
     // The solver's borrowed-data interface is total. A missing internal key
     // has no links or callbacks and its writes stay in this adapter.
     missing_layout: NodeLayoutData,
 }
 
-#[derive(Clone, Copy)]
-enum WrappedHeightCache {
-    Disabled,
-    Flow,
-    Batch,
-}
-
-impl WrappedHeightCache {
-    fn for_flow(enabled: bool) -> Self {
-        if enabled { Self::Flow } else { Self::Disabled }
-    }
-
-    fn enabled(self, has_flow: bool) -> bool {
-        match self {
-            Self::Disabled => false,
-            Self::Flow => has_flow,
-            // The batch solver's sizing records live outside the default
-            // solver, so its layout data cannot classify a batch frame.
-            Self::Batch => true,
-        }
-    }
-}
-
 impl<'a, T, M, C> Adapter<'a, T, M, C> {
     fn new(tree: &'a mut LayoutTree<T>, text: M, content: C) -> Self {
-        Self {
-            tree, text, content, cache_text: WrappedHeightCache::Disabled,
-            first_stack_population: 0,
-            missing_layout: NodeLayoutData::new(),
-        }
+        Self { tree, text, content, missing_layout: NodeLayoutData::new() }
     }
 }
 
 const MISSING_NODE_PARAMS: LayoutParams = LayoutParams { disabled: true, ..LayoutParams::DEFAULT };
 
-impl<T, M, C> solve_frame::FrameModel for Adapter<'_, T, M, C> {
-    type Id = NodeKey;
-}
-
-impl<T, M, C> solve_frame::Frame for Adapter<'_, T, M, C>
-where
-    M: FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-    C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-{
-    fn take_edits(&mut self) -> TailEdits<NodeKey> {
-        std::mem::take(&mut self.tree.tail_edits)
-    }
-
-    fn try_tail(&mut self, parent: NodeKey, delta: structural_changes::TailDelta<NodeKey>, window: Xy<f32>) -> Option<u32> {
-        self.solve_stack_tail(parent, delta, window)
-    }
-
-    fn idle_inputs(&self, window: Xy<f32>) -> solve_frame::IdleState {
-        let data = &self.tree.layout_data;
-        solve_frame::IdleState {
-            same_viewport: data.window_size.same_input(&window),
-            needs_full_solve: data.pending_full_solve.is_some(),
-            sizing_dirty: data.children_changed || !data.node_changes.is_empty() || !data.content_changes.is_empty(),
-            scale_changed: data.placement_scale_changed,
-            has_cycle: data.has_cycle,
-        }
-    }
-
-    fn clear_tail(&mut self) { self.tree.tail_stack = None; }
-
-    fn place_retained(&mut self, _window: Xy<f32>) -> crate::place::placement_entry::RootPlacement<NodeKey> {
-        self.clear_tail();
-        self.place_nodes::<true>()
-    }
-
-    fn solve_incremental(&mut self, window: Xy<f32>) -> crate::incremental::FrameResult<NodeKey> {
-        crate::incremental::enter_frame(self, window, false)
-    }
-}
-
-impl<T, M, C> TreeAdapter for Adapter<'_, T, M, C>
+impl<T, M, C> Kernel for Adapter<'_, T, M, C>
 where
     M: FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
     C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
 {
     type NodeId = NodeKey;
 
-    fn solve_layout(&mut self, window_size: Xy<f32>) {
-        // Fresh trees can use the full solver's unregistered preparation.
-        let registered_pixels = self.tree.layout_data.n_nodes_solved != 0;
-        crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(
-            self, window_size, registered_pixels, false,
-        );
-    }
-
     fn retains_output_rects(&self) -> bool { true }
-
-    #[inline]
-    fn stack_leaf_count_hint(&self, id: NodeKey) -> u32 {
-        let Some(parent) = self.tree.nodes.get(id) else { return 0; };
-        let recorded = parent.layout.n_placed_children;
-        let capacity = self.first_stack_population;
-        if recorded != 0 || capacity == 0 { return recorded; }
-        if parent.first_child == parent.last_child { return 0; }
-        // Adjacent fresh allocations often describe a complete leaf group.
-        // The preparation kernels still check the actual sibling count.
-        let Some(first) = parent.first_child.and_then(|id| self.tree.nodes.get(id)) else { return 0; };
-        let Some(last) = parent.last_child.and_then(|id| self.tree.nodes.get(id)) else { return 0; };
-        if first.first_child.is_some() || last.first_child.is_some() { return 0; }
-        let first = incarnation(first.identity);
-        let last = incarnation(last.identity);
-        records::leaf_count_hint(first, last, capacity)
-    }
-
-    #[inline(always)]
-    fn first_stack_population_hint(&self) -> u32 { self.first_stack_population }
 
     #[inline(always)]
     fn root(&self) -> NodeKey {
@@ -1045,25 +686,15 @@ where
         }
     }
 
+    // The batch scheduler keeps its own per-node records and frame data.
     #[inline(always)]
-    fn node_layout_data(&self, i: NodeKey) -> &NodeLayoutData {
-        match records::lookup(self.tree, i) {
-            Some(node) => node.layout,
-            None => &self.missing_layout,
-        }
-    }
+    fn node_layout_data(&self, _: NodeKey) -> &NodeLayoutData { &self.missing_layout }
 
     #[inline(always)]
-    fn node_layout_data_mut(&mut self, i: NodeKey) -> &mut NodeLayoutData {
-        match self.tree.nodes.get_mut(i) {
-            Some(node) => node.sizing_mut(),
-            None => &mut self.missing_layout,
-        }
-    }
+    fn node_layout_data_mut(&mut self, _: NodeKey) -> &mut NodeLayoutData { &mut self.missing_layout }
 
-    #[inline(always)]
     fn layout_data(&mut self) -> &mut LayoutData<NodeKey> {
-        &mut self.tree.layout_data
+        unreachable!("the batch scheduler reads its source only through tree links, params and callbacks")
     }
 
     fn measure_text_width(&mut self, i: NodeKey) -> f32 {
@@ -1072,9 +703,7 @@ where
     }
 
     fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<f32>) -> f32 {
-        if let Some(width) = wrap_width
-            && self.cache_text.enabled(self.tree.layout_data.has_flow)
-        {
+        if let Some(width) = wrap_width {
             let Some(node) = self.tree.nodes.get(i) else { return 0.0; };
             let identity = incarnation(node.identity);
             let owner = &self.tree.owner;

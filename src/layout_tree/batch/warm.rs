@@ -11,7 +11,7 @@ use super::stack_shares::StackShares;
 use super::wrap_leaves;
 use super::{
     Axis, ChildrenLayout, DirectSize, Frame, GridFillTrack, Host, Kind, LayoutParams,
-    MainAxisCellSize, N_SLOTS, Node, NodeFlags, NodeKey, ScheduledSlot, Size, TreeAdapter,
+    MainAxisCellSize, N_SLOTS, Node, NodeFlags, NodeKey, ScheduledSlot, Size, Kernel,
     UNSOLVED, Xy, sizing_finish, sizing_requests, slot_index,
 };
 use crate::placement_geometry::{FloatBounds, RustFloat};
@@ -141,7 +141,7 @@ fn scalar_declaration(style: &LayoutParams, axis: Axis, kind: Kind) -> Option<Si
     }
 }
 
-pub(super) fn execute<A: TreeAdapter<NodeId = NodeKey>>(
+pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(
     host: &mut Host<'_, A>,
     warm: &[WarmSlot],
     shares: &StackShares,
@@ -182,7 +182,7 @@ pub(super) fn execute<A: TreeAdapter<NodeId = NodeKey>>(
     );
 }
 
-fn execute_slots<A: TreeAdapter<NodeId = NodeKey>>(
+fn execute_slots<A: Kernel<NodeId = NodeKey>>(
     host: &mut Host<'_, A>,
     warm: &[WarmSlot],
     shares: &StackShares,

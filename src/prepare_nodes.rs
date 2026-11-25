@@ -268,13 +268,13 @@ pub(crate) trait StartActions: BoundRecords {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> RecordModel for T {
+impl<T: crate::Kernel + ?Sized> RecordModel for T {
     type Id = T::NodeId;
     type Float = crate::placement_geometry::RustFloat;
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::TreeAdapter + ?Sized> Records for T {
+impl<T: crate::Kernel + ?Sized> Records for T {
     #[inline(always)]
     fn params(&self, node: Self::Id) -> &LayoutParams { self.node_layout_params(node) }
 
@@ -283,7 +283,7 @@ impl<T: crate::TreeAdapter + ?Sized> Records for T {
 
     #[inline(always)]
     fn stack_leaf_count_hint(&self, node: Self::Id) -> u32 {
-        { crate::TreeAdapter::stack_leaf_count_hint(self, node) }
+        { crate::Kernel::stack_leaf_count_hint(self, node) }
         #[cfg(any())]
         { self.node_layout_data(node).n_placed_children }
     }
