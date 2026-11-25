@@ -9,7 +9,7 @@ use crate::prepare_nodes::Records;
 use crate::sizing_pass;
 #[cfg(not(verus_keep_ghost))]
 use super::{cycle_rules, fill_compaction as fill, sizing_finish};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use super::dependency_rules;
 #[cfg(not(verus_keep_ghost))]
 use crate::{fill_budget, flow::wrap_metrics};
@@ -86,9 +86,8 @@ fn bound<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, kind: Kind) -> O
     no_unwind
 ))]
 fn dependency_level(data: &NodeLayoutData, axis: Axis, kind: Kind) -> u16 {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { dependency_rules::next_level(data.levels[slot_index(axis, kind)]) }
-    #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+    #[cfg(any())]
     { let _ = (data, axis, kind); 0 }
 }
 
@@ -99,7 +98,6 @@ fn publish_share(data: &mut NodeLayoutData, axis: Axis, share: f32) -> u16 {
     let index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(index, share);
     let level = dependency_level(data, axis, Kind::Final);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { data.levels[index] = level; }
     level
 }
@@ -406,7 +404,6 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
             };
             if flags.check_state(axis, Kind::Regular) != SOLVED { return None; }
             let regular_index = slot_index(axis, Kind::Regular);
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             if data.levels[regular_index] != 0 { return None; }
             let regular = data.values[regular_index];
             if !A::Float::finite(regular) { return None; }
@@ -436,9 +433,8 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: f32, final_size: f32, _share_level: u16) {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let level = dependency_rules::next_level(_share_level);
-    #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+    #[cfg(any())]
     let level = 0;
     match size {
         LocalSize::Pixels { capped, .. } => {
@@ -446,7 +442,6 @@ fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: 
             let bound_index = slot_index(axis, bound);
             let final_index = slot_index(axis, Kind::Final);
             cycle_rules::publish_finished_pair(&mut data.flags.0, &mut data.values, (bound_index, value), (final_index, final_size));
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             {
                 data.levels[bound_index] = level;
                 data.levels[final_index] = dependency_rules::next_level(level);
@@ -456,13 +451,11 @@ fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: 
             if let Some(minimum) = min {
                 let index = slot_index(axis, Kind::Min);
                 data.publish_slot(index, minimum);
-                #[cfg(any(feature = "incremental", verus_keep_ghost))]
                 { data.levels[index] = 0; }
             }
             if let Some(maximum) = max {
                 let index = slot_index(axis, Kind::Max);
                 data.publish_slot(index, maximum);
-                #[cfg(any(feature = "incremental", verus_keep_ghost))]
                 { data.levels[index] = 0; }
             }
             data.publish_axis(axis, value, final_size, level);
@@ -623,7 +616,6 @@ fn seed_bound<A: Access + ?Sized>(tree: &mut A, node: A::Id, axis: Axis, kind: K
     let data = tree.edit(node);
     let index = slot_index(axis, kind);
     data.publish_slot(index, pixels);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { data.levels[index] = 0; }
     true
 }
@@ -700,9 +692,8 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
             tree.slot(child, Y, Kind::Final);
             continue;
         }
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let level = dependency_rules::next_level(share_level);
-        #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+        #[cfg(any())]
         let level = { let _ = share_level; 0 };
         let data = tree.edit(child);
         data.publish_axis(axis, regular, final_size, level);

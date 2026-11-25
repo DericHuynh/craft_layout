@@ -1,6 +1,5 @@
 // This module is included directly by the retained-view proof.
 #![allow(unexpected_cfgs)]
-#![cfg_attr(not(feature = "incremental"), allow(dead_code))]
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 

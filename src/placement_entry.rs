@@ -13,7 +13,6 @@ use crate::vec_memory::VecMemory;
 use free_placement::{FreePlacementError, PreflightHost};
 use modes::{Frame, ParentTarget, RootTarget, StackMath};
 use node::Edges;
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use modes::Branch;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -437,7 +436,6 @@ fn free_admitted<
     tree.mark_repositioned(node);
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires old(tree).links().finite(), old(tree).links().cost(Some(parent)) > 0,
@@ -455,7 +453,6 @@ pub(crate) fn children<
     modes::walk::<_, _, M, V, N>(tree, Branch { parent, first, rect, origin, partial: PARTIAL });
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(placed =>
     ensures final(tree).links() == old(tree).links(),

@@ -47,13 +47,11 @@ impl NodeFlags {
         self.0 & Self::BLOCK_ITEM != 0
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(cycle => ensures cycle == (self.0 & (cycle_rules::CYCLE_X | cycle_rules::CYCLE_Y) != 0), no_unwind))]
     pub(crate) fn has_cycle(self) -> bool {
         self.0 & (cycle_rules::CYCLE_X | cycle_rules::CYCLE_Y) != 0
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     pub(crate) fn has_flow(self) -> bool {
         self.0 & (Self::BLOCK_CONTAINER | Self::WRAP_CONTAINER) != 0
@@ -88,7 +86,6 @@ impl NodeFlags {
         cycle_rules::read_state(self.0, slot_index(axis, kind) as u32)
     }
 
-    #[cfg(any(feature = "incremental", test, verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires state < 4,

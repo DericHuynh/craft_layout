@@ -2,13 +2,11 @@
 
 #![warn(missing_docs)]
 
-#[cfg(feature = "incremental")]
 #[macro_use]
 mod child_walk;
 #[macro_use]
 mod solve;
 mod declarations;
-#[cfg(feature = "batch-pilot")]
 #[allow(dead_code)] // The standalone experiment also uses the slice-based kernel API.
 mod batch_order;
 mod fill_budget;
@@ -31,19 +29,12 @@ mod sizing_pass;
 mod tree_walk;
 mod vec_memory;
 mod work_stack;
-#[cfg(feature = "incremental")]
 mod fixed_leaf_cache;
-#[cfg(feature = "incremental")]
 mod incremental;
-#[cfg(feature = "incremental")]
 mod topology;
-#[cfg(feature = "incremental")]
 mod structural_changes;
-#[cfg(feature = "incremental")]
 mod region_policy;
-#[cfg(feature = "incremental")]
 mod retained_branch;
-#[cfg(feature = "incremental")]
 mod layout_tree;
 
 
@@ -55,25 +46,19 @@ pub use placement_geometry::{Anchor, Arrange, Pos, WindowOverflow};
 pub use solve::NodeLayoutData;
 pub(crate) use solve::*;
 pub(crate) use flow::*;
-#[cfg(feature = "incremental")]
 pub(crate) use incremental::*;
-#[cfg(feature = "incremental")]
 pub(crate) use topology::{Topology, TopologySnapshot};
 pub(crate) use place::Place;
 pub use place::FreePlacementError;
-#[cfg(feature = "incremental")]
 pub use incremental::IncrementalRelayoutOutcome;
-#[cfg(feature = "incremental")]
 pub use layout_tree::{ChildId, Destination, LayoutTree, NodeId, TreeError, measure_monospace_text};
-#[cfg(feature = "batch-pilot")]
 pub use layout_tree::{BatchLayoutError, BatchLayoutStats};
-#[cfg(feature = "incremental")]
 pub use tree_walk::AttachmentError;
 
 /// The adapter trait that allows the layout algorithm to read your UI tree and compute the layout for it.
 /// 
 /// See the crate documentation for an example of implementing this trait.
-#[cfg_attr(feature = "incremental", doc = "The built-in [`LayoutTree`] tracks edits automatically.")]
+#[doc = "The built-in [`LayoutTree`] tracks edits automatically."]
 /// Supply a finite tree with consistent parent and sibling links, and keep its
 /// layout inputs stable throughout a solve. Measurement callbacks may maintain
 /// caches, but their result bits must depend only on the node, the supplied
@@ -127,19 +112,16 @@ pub trait TreeAdapter {
     /// Whether the adapter keeps the last written bits of both rectangles for
     /// each live node until it receives a replacement write. Return true to
     /// skip writes to unchanged subtrees during structural relayout.
-    #[cfg(feature = "incremental")]
     fn retains_output_rects(&self) -> bool { false }
 
     /// Capacity hint for the checked Stack leaf preparation paths.
     #[doc(hidden)]
-    #[cfg(feature = "batch-pilot")]
     fn stack_leaf_count_hint(&self, node: Self::NodeId) -> u32 {
         self.node_layout_data(node).n_placed_children
     }
 
     /// Estimated population available for reserving prepared leaf rows.
     #[doc(hidden)]
-    #[cfg(feature = "batch-pilot")]
     fn first_stack_population_hint(&self) -> u32 { 0 }
 
     /// Called when the layout solver finds a problem in a node's layout.
@@ -162,7 +144,6 @@ pub trait TreeAdapter {
     /// sharing space at the root. Unchanged intrinsic measurements can be reused
     /// within those groups. Adapters with persistent output can opt into partial
     /// placement through [`Self::retains_output_rects`].
-    #[cfg(feature = "incremental")]
     fn solve_layout_incremental(&mut self, window_size: Xy<f32>) -> IncrementalRelayoutOutcome {
         self.solve_incremental(window_size, false)
     }
@@ -172,20 +153,17 @@ pub trait TreeAdapter {
     /// and the exact bits of both rectangles. Publishes the engine's full result,
     /// including when incremental measurement falls back. Reports
     /// `IncrementalRelayoutOutcome::CheckedIncrementalRelayoutMismatch` if the compared views differ.
-    #[cfg(feature = "incremental")]
     fn solve_layout_incremental_checked(&mut self, window_size: Xy<f32>) -> IncrementalRelayoutOutcome {
         self.solve_incremental(window_size, true)
     }
 
     /// Records that the params of a node changed for incremental relayouts. Call it after the tree has the new params. Changes to sizing rules also refresh the affected part of the dependency graph.
-    #[cfg(feature = "incremental")]
     fn register_node_change(&mut self, i: Self::NodeId, old: &LayoutParams) {
         self.incr_register_node_change(i, old);
         self.update_remembered_params(i, old);
     }
 
     /// Records that the text or other intrinsic content of a node changed for incremental relayouts.
-    #[cfg(feature = "incremental")]
     fn register_content_change(&mut self, i: Self::NodeId) {
         self.incr_register_content_change(i);
     }
@@ -193,7 +171,6 @@ pub trait TreeAdapter {
     /// Records a removal or a reorder within `parent` after updating the tree links.
     /// For a move, call this with the old parent and [`Self::register_child_attached`]
     /// with the moved child.
-    #[cfg(feature = "incremental")]
     fn register_children_change(&mut self, parent: Self::NodeId) {
         self.incr_register_children_change(parent, None);
     }
@@ -206,7 +183,6 @@ pub trait TreeAdapter {
     /// Returns [`AttachmentError`] before recording a change if the child is the
     /// root or its parent chain ends outside the active tree. Supply a live ID
     /// accepted by the adapter's accessors.
-    #[cfg(feature = "incremental")]
     fn register_child_attached(&mut self, child: Self::NodeId) -> Result<(), AttachmentError> {
         let parent = tree_walk::registered_parent(self, self.root(), child)?;
         self.incr_register_children_change(parent, Some(child));
@@ -219,7 +195,6 @@ pub trait TreeAdapter {
     /// reusing a node ID. Report changes inside measurement callbacks with
     /// [`Self::register_content_change`]. Use [`Self::register_children_change`]
     /// and [`Self::register_child_attached`] for edits at known locations.
-    #[cfg(feature = "incremental")]
     fn register_structural_change(&mut self) {
         if self.layout_data().start_children_change() {
             self.layout_data().unknown_structure = true;
@@ -243,7 +218,6 @@ pub trait TreeAdapter {
     }
 }
 
-#[cfg(feature = "incremental")]
 impl std::fmt::Display for AttachmentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -253,7 +227,6 @@ impl std::fmt::Display for AttachmentError {
     }
 }
 
-#[cfg(feature = "incremental")]
 impl std::error::Error for AttachmentError {}
 
 impl std::fmt::Display for FreePlacementError {
@@ -318,7 +291,6 @@ pub enum LayoutWarning<Id> {
     },
 }
 
-#[cfg(feature = "incremental")]
 impl<Id> LayoutWarning<Id> {
     pub(crate) fn map_node<Other>(self, map: impl FnOnce(Id) -> Other) -> LayoutWarning<Other> {
         match self {
@@ -446,64 +418,40 @@ pub struct LayoutData<I> {
     /// The `window_size` of the last solve.
     pub(crate) window_size: Xy<f32>,
     pub(crate) pixel_scale: Option<f32>,
-    #[cfg(feature = "incremental")]
     pub(crate) placement_scale_changed: bool,
     pub(crate) block_margins: Vec<BlockMargins>,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
     pub(crate) sizing_stack: Vec<SizingTask<I>>,
 
-    #[cfg(feature = "incremental")]
     pub(crate) node_changes: Vec<(I, NodeChange)>,
-    #[cfg(feature = "incremental")]
     pub(crate) content_changes: Vec<I>,
-    #[cfg(feature = "incremental")]
     // The pending fallback was raised by edit intake, before any sizing ran.
     pub(crate) replay_pending: bool,
-    #[cfg(feature = "incremental")]
     pub(crate) children_changed: bool,
-    #[cfg(feature = "incremental")]
     pub(crate) unknown_structure: bool,
-    #[cfg(feature = "incremental")]
     // Preserve the declarations/links once an adapter uses incremental layout,
     // retains output, or measures host content that can be reused by a later edit.
     pub(crate) track_topology: bool,
-    #[cfg(feature = "incremental")]
     pub(crate) topology: Option<TopologySnapshot<I>>,
-    #[cfg(feature = "incremental")]
     pub(crate) regions: Vec<I>,
-    #[cfg(feature = "incremental")]
     pub(crate) plan_spill: Vec<incremental::Suspended<I>>,
-    #[cfg(feature = "incremental")]
     pub(crate) margin_scratch: Vec<BlockMargins>,
-    #[cfg(feature = "incremental")]
     pub(crate) checked_values: Vec<(I, [u32; N_SLOTS])>,
-    #[cfg(feature = "incremental")]
     pub(crate) packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves<I>,
-    #[cfg(feature = "incremental")]
     pub(crate) checked_view: Vec<incremental::OutputRecord<I>>,
-    #[cfg(feature = "incremental")]
     pub(crate) pending_full_solve: Option<IncrementalRelayoutOutcome>,
-    #[cfg(feature = "incremental")]
     pub(crate) has_cycle: bool,
-    #[cfg(feature = "incremental")]
     pub(crate) has_flow: bool,
-    #[cfg(feature = "incremental")]
     pub(crate) n_nodes_solved: u32,
     /// During a full solve, 1 + the highest level of the dependencies of the slot that is being solved.
-    #[cfg(feature = "incremental")]
     pub(crate) current_level: u16,
-    #[cfg(feature = "incremental")]
     pub(crate) numeric_touched: Vec<I>,
-    #[cfg(feature = "incremental")]
     pub(crate) queue: WorkQueue<Slot<I>>,
-    #[cfg(feature = "incremental")]
     pub(crate) numeric_tape: incremental::tape::Tape<I, NodeChange, incremental::tape_plan::Ranked<I>>,
-    #[cfg(feature = "incremental")]
     pub(crate) numeric_wrap: Option<bool>,
-    #[cfg(feature = "incremental")]
     pub(crate) sizing_warned: bool,
 
-    #[cfg(not(feature = "incremental"))]
+    #[cfg(any())]
     _marker: std::marker::PhantomData<I>,
 }
 
@@ -511,62 +459,38 @@ impl<I> LayoutData<I> {
     /// Creates a new [`LayoutData`].
     pub const fn new() -> Self {
         LayoutData {
-            #[cfg(feature = "incremental")]
             node_changes: Vec::new(),
-            #[cfg(feature = "incremental")]
             content_changes: Vec::new(),
-            #[cfg(feature = "incremental")]
             replay_pending: false,
-            #[cfg(feature = "incremental")]
             children_changed: false,
-            #[cfg(feature = "incremental")]
             unknown_structure: false,
-            #[cfg(feature = "incremental")]
             track_topology: false,
-            #[cfg(feature = "incremental")]
             topology: Some(TopologySnapshot::new()),
-            #[cfg(feature = "incremental")]
             regions: Vec::new(),
-            #[cfg(feature = "incremental")]
             plan_spill: Vec::new(),
-            #[cfg(feature = "incremental")]
             margin_scratch: Vec::new(),
-            #[cfg(feature = "incremental")]
             checked_values: Vec::new(),
-            #[cfg(feature = "incremental")]
             packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves::new(),
-            #[cfg(feature = "incremental")]
             checked_view: Vec::new(),
-            #[cfg(feature = "incremental")]
             pending_full_solve: Some(IncrementalRelayoutOutcome::FallbackNeverSolved),
-            #[cfg(feature = "incremental")]
             has_cycle: false,
-            #[cfg(feature = "incremental")]
             has_flow: false,
-            #[cfg(feature = "incremental")]
             n_nodes_solved: 0,
-            #[cfg(feature = "incremental")]
             current_level: 0,
-            #[cfg(feature = "incremental")]
             numeric_touched: Vec::new(),
-            #[cfg(feature = "incremental")]
             queue: WorkQueue::new(),
-            #[cfg(feature = "incremental")]
             numeric_tape: incremental::tape::Tape::new(),
-            #[cfg(feature = "incremental")]
             numeric_wrap: None,
-            #[cfg(feature = "incremental")]
             sizing_warned: false,
             fills_scratch: Vec::new(),
             occupied_scratch: Vec::new(),
             window_size: Xy::new(0.0, 0.0),
             pixel_scale: None,
-            #[cfg(feature = "incremental")]
             placement_scale_changed: false,
             block_margins: Vec::new(),
             prepare_stack: Vec::new(),
             sizing_stack: Vec::new(),
-            #[cfg(not(feature = "incremental"))]
+            #[cfg(any())]
             _marker: std::marker::PhantomData,
         }
     }
@@ -577,11 +501,10 @@ impl<I> LayoutData<I> {
     /// The setting applies at the next placement. Pass `None` for fractional output.
     pub fn set_pixel_scale(&mut self, scale: Option<PixelScale>) {
         let scale = scale.map(PixelScale::get);
-        #[cfg(feature = "incremental")]
         placement_adapter::set_scale::<placement_geometry::RustFloat>(
             &mut self.pixel_scale, &mut self.placement_scale_changed, scale,
         );
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { self.pixel_scale = scale; }
     }
 }

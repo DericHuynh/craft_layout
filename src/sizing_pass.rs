@@ -12,7 +12,7 @@ use crate::sizing_fill;
 use crate::vec_memory::VecMemory;
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::cycle_rules;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::margin_storage;
 #[cfg(not(verus_keep_ghost))]
 use crate::tree_walk::{self as walk, AncestorLinks, LinkModel};
@@ -28,7 +28,7 @@ mod root_requests;
 use root_requests::visit_sizing_roots;
 #[cfg(verus_keep_ghost)]
 use crate::production_schedule::kernel::visit_sizing_roots;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::{IncrementalRelayoutOutcome, StructuralChange, region_policy, solve::grid_state};
 #[cfg(verus_keep_ghost)]
 use crate::{grid::frame::state as grid_state, publication::IncrementalRelayoutOutcome,
@@ -318,15 +318,12 @@ pub(crate) trait Access: StartActions {
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn margins(&mut self) -> &mut Vec<Self::Margin>;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn margin_scratch(&mut self) -> &mut Vec<Self::Margin>;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool, &mut Option<IncrementalRelayoutOutcome>);
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn prepared_nodes(&mut self) -> &mut u32;
 
@@ -355,7 +352,6 @@ pub(crate) trait Access: StartActions {
     #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (left == right), no_unwind))]
     fn same_id(&self, left: Self::Id, right: Self::Id) -> bool;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out <= 32, no_unwind))]
     fn ones(word: u32) -> u32;
 }
@@ -478,7 +474,6 @@ fn following_in_subtree<T: Access + ?Sized>(tree: &T, root: T::Id, node: T::Id, 
 /// A simple wrapping parent has no in-flow child reading its line share or
 /// cross metric. Its remaining sizing dependencies keep the same ranks when
 /// the line boundaries move.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -512,7 +507,6 @@ fn independent_wrap_items<T: Access + ?Sized>(tree: &T, wrap: T::Id) -> bool {
 
 /// Inspect only live, enabled branches. The result can be retained until a
 /// registered change alters the declaration forms or child membership.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -544,7 +538,6 @@ pub(crate) fn numeric_wrap_shape<T: Access + ?Sized>(tree: &T) -> bool {
     true
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct ResetWrap<I> {
     #[cfg(verus_keep_ghost)]
@@ -649,7 +642,6 @@ proof fn extend_child_prefix<I>(order: Order<I>, parent: I, old: Seq<I>, child: 
 }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(reset =>
@@ -743,7 +735,6 @@ pub(crate) fn reset_wrap_items<T: prepare_nodes::Records + ?Sized>(tree: &mut T,
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(ensures *final(data) == cleared_wrap(*old(data)), no_unwind))]
@@ -955,7 +946,6 @@ pub(crate) fn solve_subtree<T: Access + ?Sized, const RETAIN: bool>(tree: &mut T
         decreases remaining(tree.order(), root, next),
     ))]
     while let Some(node) = next {
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if RETAIN && matches!(tree.record(node).structural_change, StructuralChange::Retained) {
             next = following_in_subtree(tree, root, node, false);
             continue;
@@ -1035,7 +1025,6 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PI
 ) -> FullSizing<T::Id> {
     *tree.sizing_window() = window;
     M::clear(tree.margins());
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         let (cycle, flow, pending) = tree.sizing_flags();
         *cycle = false;
@@ -1044,7 +1033,6 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PI
     }
     let root = tree.root_id();
     let _summary = prepare_nodes::prepare::<T, M, false, REGISTERED_PIXELS>(tree, root, None, &mut prepare_nodes::empty_retained());
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { *tree.prepared_nodes() = _summary.0; }
     if !_summary.1 {
         return full_sizing(#[cfg(verus_keep_ghost)] prepared_evidence(root));
@@ -1059,7 +1047,6 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PI
 }
 
 /// Reindex explicit margins in visible preorder after a regional solve.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires old(tree).order().ordered(), old(tree).order().closed_subtrees(),
@@ -1144,7 +1131,6 @@ fn region_prepared<I: Copy>(root: I, parent: Option<I>, parent_layout: Option<Ch
 }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct RegionMeasure<I> {
     pub nodes: u32,
@@ -1156,7 +1142,6 @@ pub(crate) struct RegionMeasure<I> {
     id: core::marker::PhantomData<I>,
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     requires live(old(tree), root), old(tree).order().ordered(), old(tree).order().closed_subtrees(),

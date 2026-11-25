@@ -1,4 +1,3 @@
-#![cfg(feature = "batch-pilot")]
 //! Checks that the Batch solver produces the geometry a layout author would
 //! expect, using hand-computed rectangles rather than comparing against the
 //! default solver. Every scenario runs the Batch scheduler itself: the first

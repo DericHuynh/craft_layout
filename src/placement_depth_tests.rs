@@ -71,7 +71,6 @@ fn deep_placement_keeps_preorder_on_a_small_thread_stack() {
         // The root and its last child are outside this subtree.
         assert_eq!(tree.order, expected[1..expected.len() - 1]);
 
-        #[cfg(feature = "incremental")]
         {
             tree.order.clear();
             for data in &mut tree.data[..depth] { data.placement = PlacementWork::Descendants; }

@@ -1,7 +1,6 @@
 mod browser;
 mod cad;
 mod compositor;
-#[cfg(feature = "batch-pilot")]
 mod telemetry;
 
 use keru_layout::{
@@ -21,7 +20,6 @@ type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<f32>;
 
 struct Case {
     name: &'static str,
-    #[cfg_attr(not(feature = "batch-pilot"), allow(dead_code))]
     period: usize,
     tree: LayoutTree<String>,
     viewport: Xy<f32>,
@@ -33,7 +31,6 @@ impl Case {
         self.viewport = (self.edit)(&mut self.tree, frame);
     }
 
-    #[cfg(feature = "batch-pilot")]
     fn layout_batch(&mut self) -> keru_layout::BatchLayoutStats {
         self.tree
             .solve_layout_batch_with_measure(self.viewport, measure_monospace_text)
@@ -41,13 +38,12 @@ impl Case {
     }
 
     fn layout(&mut self, batch: bool) -> IncrementalRelayoutOutcome {
-        #[cfg(feature = "batch-pilot")]
         if batch {
             let result = self.layout_batch();
             let computed = u32::try_from(result.computed).unwrap_or(u32::MAX);
             return IncrementalRelayoutOutcome::Success { computed };
         }
-        #[cfg(not(feature = "batch-pilot"))]
+        #[cfg(any())]
         let _ = batch;
         self.tree
             .solve_layout_with_measure(self.viewport, measure_monospace_text)
@@ -294,7 +290,7 @@ fn execute() -> Result<(), String> {
                 );
             }
             "--batch-pilot" => {
-                if !cfg!(feature = "batch-pilot") {
+                if !true {
                     return Err("--batch-pilot requires --features batch-pilot".into());
                 }
                 batch = true;
@@ -314,9 +310,8 @@ fn execute() -> Result<(), String> {
         if batch || verify_only {
             return Err("--phase-timings already runs all three solver modes".into());
         }
-        #[cfg(feature = "batch-pilot")]
         return telemetry::run(&filter, frames.get(), runs.map_or(5, NonZeroUsize::get));
-        #[cfg(not(feature = "batch-pilot"))]
+        #[cfg(any())]
         return Err("--phase-timings requires --features batch-pilot".into());
     }
     if runs.is_some() {

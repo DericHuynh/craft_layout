@@ -49,7 +49,6 @@ pub(crate) trait AncestorLinks: LinkModel {
 }
 
 /// Reason why a node cannot be registered as a newly attached child.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -60,7 +59,6 @@ pub enum AttachmentError {
     Detached,
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
@@ -160,15 +158,15 @@ pub(crate) fn next<L: AncestorLinks + ?Sized>(
     }
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 struct Forward<'a, T: ?Sized>(&'a T);
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl<T: crate::TreeAdapter + ?Sized> LinkModel for Forward<'_, T> {
     type Id = T::NodeId;
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl<T: crate::TreeAdapter + ?Sized> AncestorLinks for Forward<'_, T> {
     #[inline(always)]
     fn following(&self, node: Self::Id) -> Option<Self::Id> { self.0.next_sibling(node) }
@@ -180,7 +178,7 @@ impl<T: crate::TreeAdapter + ?Sized> AncestorLinks for Forward<'_, T> {
     fn same(&self, node: Self::Id, root: Self::Id) -> bool { node == root }
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 #[inline(always)]
 pub(crate) fn next_forward<T: crate::TreeAdapter + ?Sized>(
     tree: &T, root: T::NodeId, node: T::NodeId, child: Option<T::NodeId>,
@@ -188,7 +186,7 @@ pub(crate) fn next_forward<T: crate::TreeAdapter + ?Sized>(
     next(&Forward(tree), root, node, child)
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 #[inline]
 pub(crate) fn registered_parent<T: crate::TreeAdapter + ?Sized>(
     tree: &T, root: T::NodeId, child: T::NodeId,
@@ -196,12 +194,12 @@ pub(crate) fn registered_parent<T: crate::TreeAdapter + ?Sized>(
     attachment_parent(&Forward(tree), root, child)
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl<T> LinkModel for crate::LayoutTree<T> {
     type Id = crate::layout_tree::NodeKey;
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl<T> AncestorLinks for crate::LayoutTree<T> {
     #[inline(always)]
     fn following(&self, node: Self::Id) -> Option<Self::Id> {

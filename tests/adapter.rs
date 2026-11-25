@@ -13,7 +13,6 @@ struct Adapter<const N: usize = 4> {
     measurements: usize,
     writes: [usize; N],
     write_order: Vec<usize>,
-    #[cfg(feature = "incremental")]
     retained: bool,
 }
 
@@ -31,7 +30,6 @@ impl Default for Adapter {
             measurements: 0,
             writes: [0; 4],
             write_order: Vec::new(),
-            #[cfg(feature = "incremental")]
             retained: false,
         }
     }
@@ -63,7 +61,6 @@ impl<const N: usize> TreeAdapter for Adapter<N> {
         self.write_order.push(node);
     }
 
-    #[cfg(feature = "incremental")]
     fn retains_output_rects(&self) -> bool { self.retained }
 }
 
@@ -83,7 +80,6 @@ fn rounded_stack_and_grid_keep_preorder_and_parent_local_bits() {
         measurements: 0,
         writes: [0; N],
         write_order: Vec::new(),
-        #[cfg(feature = "incremental")]
         retained: false,
     };
     tree.params[0].padding = Xy::new([0.2, 0.0], [0.125, 0.0]);
@@ -200,7 +196,6 @@ fn measurement_requests_and_results_preserve_binary32_words() {
     assert_eq!(size.y.to_bits(), NEGATIVE_ZERO);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn a_retained_width_grid_supplies_a_nonzero_cell_to_a_rebuilt_subtree() {
     let window = Xy::new(60.0, 80.0);
@@ -251,7 +246,6 @@ fn a_retained_width_grid_supplies_a_nonzero_cell_to_a_rebuilt_subtree() {
     );
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn grid_replay_keeps_the_clean_spanned_cell_and_publishes_the_edited_subtree() {
     let viewport = Xy::new(94.25, 82.5);
@@ -314,7 +308,6 @@ fn grid_replay_keeps_the_clean_spanned_cell_and_publishes_the_edited_subtree() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn a_retained_fractional_parent_supplies_its_size_to_a_rebuilt_subtree() {
     let window = Xy::new(80.5, 64.5);
@@ -419,10 +412,8 @@ fn partial_placement_rejects_a_new_wrap_bound_until_it_is_solved() {
     tree.solve_layout(window);
     tree.write_order.clear();
 
-    #[cfg(feature = "incremental")]
     let old = tree.params[2];
     tree.params[2].min_size.y = Some(Size::Pixels(20.0));
-    #[cfg(feature = "incremental")]
     tree.register_node_change(2, &old);
 
     assert_eq!(tree.place_free_placed_subtree(1, rect), Err(FreePlacementError::Unsolved));
@@ -479,7 +470,6 @@ fn rounded_local_coordinates_share_the_absolute_edges() {
     );
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn incremental_layout_restores_a_manually_placed_free_subtree() {
     let window = Xy::new_symm(100.0);
@@ -526,7 +516,6 @@ fn incremental_layout_restores_a_manually_placed_free_subtree() {
     assert_eq!(view(&tree), view(&fresh));
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn signed_zero_edits_match_full_layout_for_registered_and_unlocalized_changes() {
     let window = Xy::new_symm(100.0);
@@ -564,7 +553,6 @@ fn signed_zero_edits_match_full_layout_for_registered_and_unlocalized_changes() 
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn a_signed_zero_viewport_change_reaches_the_root() {
     let mut tree = Adapter { retained: true, ..Adapter::default() };
@@ -577,7 +565,6 @@ fn a_signed_zero_viewport_change_reaches_the_root() {
     assert_eq!(incremental[1], (-0.0f32).to_bits());
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn numeric_width_grid_reuses_cells_only_while_columns_agree() {
     const N: usize = 32;
@@ -627,7 +614,6 @@ fn numeric_width_grid_reuses_cells_only_while_columns_agree() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn checked_solve_recovers_after_an_unregistered_edit() {
     let mut tree = Adapter::default();
@@ -645,7 +631,6 @@ fn checked_solve_recovers_after_an_unregistered_edit() {
     assert_eq!(tree.solve_layout_incremental_checked(window), unchanged);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn checked_initial_fallback_publishes_the_engine_reference() {
     #[derive(Default)]
@@ -697,7 +682,6 @@ fn checked_initial_fallback_publishes_the_engine_reference() {
     assert_eq!(ordinary.full_calls, 1);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn checked_solve_compares_placement_even_when_every_size_agrees() {
     let mut tree = Adapter::default();
@@ -732,7 +716,6 @@ fn checked_solve_compares_placement_even_when_every_size_agrees() {
     assert_eq!(tree.writes, [1, 1, 1, 0]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn attachment_rejects_the_root_and_detached_subtrees() {
     let mut tree = Adapter { retained: true, ..Adapter::default() };
@@ -747,7 +730,6 @@ fn attachment_rejects_the_root_and_detached_subtrees() {
     assert_eq!(tree.solve_layout_incremental_checked(window), IncrementalRelayoutOutcome::Success { computed: 0 });
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn localized_reparent_and_unspecified_structure_notifications() {
     let mut tree = Adapter::default();
@@ -775,7 +757,6 @@ fn localized_reparent_and_unspecified_structure_notifications() {
     assert_eq!(tree.output[2].unwrap().1.x, [0.0, 40.0]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn unspecified_child_list_edits_handle_reorder_removal_and_reused_ids() {
     let mut tree = Adapter::default();
@@ -829,7 +810,6 @@ fn unspecified_child_list_edits_handle_reorder_removal_and_reused_ids() {
     assert_eq!(tree.output[1].unwrap().1.x, [51.5, 100.0]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn an_existing_subtree_can_become_the_adapter_root() {
     let mut tree = Adapter::default();
@@ -852,7 +832,6 @@ fn an_existing_subtree_can_become_the_adapter_root() {
     assert_eq!(tree.output[0].unwrap().1.x, [0.0, 30.0]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn retained_rectangles_refresh_on_placement_edits_resize_and_scale() {
     let mut tree = Adapter { retained: true, ..Adapter::default() };
@@ -908,7 +887,6 @@ fn retained_rectangles_refresh_on_placement_edits_resize_and_scale() {
     assert_eq!(tree.output[2].unwrap().0.x, [190.0, 200.5]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn leaving_a_stack_flow_repositions_retained_siblings() {
     let mut tree = Adapter { retained: true, ..Adapter::default() };
@@ -929,7 +907,6 @@ fn leaving_a_stack_flow_repositions_retained_siblings() {
     assert_eq!(tree.output[2].unwrap().0.x, [0.0, 21.0]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn reenabled_subtrees_measure_changes_made_while_hidden() {
     for localized in [false, true] {
@@ -962,7 +939,6 @@ fn reenabled_subtrees_measure_changes_made_while_hidden() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn reattaching_a_detached_subtree_rebuilds_its_block_and_descendant_caches() {
     let mut tree = Adapter::default();
@@ -992,7 +968,6 @@ fn reattaching_a_detached_subtree_rebuilds_its_block_and_descendant_caches() {
     assert_eq!(bottom - top, 32.0);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn reparenting_a_live_leaf_reuses_its_intrinsic_measurement() {
     for localized in [false, true] {
@@ -1024,7 +999,6 @@ fn reparenting_a_live_leaf_reuses_its_intrinsic_measurement() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn localized_parameter_registration_preserves_an_unlocalized_edit() {
     let mut tree = Adapter::default();
@@ -1039,7 +1013,6 @@ fn localized_parameter_registration_preserves_an_unlocalized_edit() {
     assert_eq!(tree.output[2].unwrap().1.x, [0.0, 24.0]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn first_unlocalized_edit_after_full_solves_reuses_unchanged_pixel_sizes() {
     let mut tree = Adapter::default();
@@ -1067,7 +1040,6 @@ fn first_unlocalized_edit_after_full_solves_reuses_unchanged_pixel_sizes() {
     assert_eq!(incremental, tree.output);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn reordering_fixed_root_stack_children_only_repositions_them() {
     let mut tree = Adapter::default();
@@ -1102,7 +1074,6 @@ fn reordering_fixed_root_stack_children_only_repositions_them() {
     assert_eq!(tree.measurements, 1);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn retained_view_matches_a_fresh_full_build_across_edits() {
     fn bits((absolute, local): (XyRect, XyRect)) -> [[u32; 2]; 4] {
@@ -1203,7 +1174,6 @@ fn retained_view_matches_a_fresh_full_build_across_edits() {
     check(&mut tree, Xy::new(120.625, 60.25), Some(PixelScale::new(2.0).unwrap()), &[0, 3, 2, 1]);
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn a_disabled_root_publishes_no_rectangles_and_can_be_shown_again() {
     let window = Xy::new_symm(100.0);
@@ -1249,7 +1219,6 @@ fn check_fill_leaf_count(main: Axis, cross: Axis) {
         measurements: 0,
         writes: [0; N],
         write_order: Vec::new(),
-        #[cfg(feature = "incremental")]
         retained: false,
     };
     let window = Xy::new(100.0, 100.0);
@@ -1330,7 +1299,6 @@ fn cross_fill_line_matches_late_fallback() {
             measurements: 0,
             writes: [0; N],
             write_order: Vec::new(),
-            #[cfg(feature = "incremental")]
             retained: false,
         };
         tree.params[0].size[cross] = Size::Pixels(37.625);
@@ -1407,7 +1375,6 @@ fn prepared_stack_rows_are_separate_from_enclosing_grid_and_wrap_metrics() {
             measurements: 0,
             writes: [0; N],
             write_order: Vec::new(),
-            #[cfg(feature = "incremental")]
             retained: false,
         };
         tree.params[0].children_layout = parent_mode;
@@ -1474,7 +1441,6 @@ fn fixed_fraction_ratio_run_preserves_nested_output_and_fallback() {
                 measurements: 0,
                 writes: [0; N],
                 write_order: Vec::new(),
-                #[cfg(feature = "incremental")]
                 retained: false,
             };
             fast.params[0].children_layout = outer;
@@ -1537,7 +1503,6 @@ fn fixed_fraction_ratio_run_preserves_nested_output_and_fallback() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn warm_wrap_rows_keep_preorder_and_exact_edges_after_fallback() {
     const LEAVES: usize = 20;
@@ -1629,7 +1594,6 @@ fn warm_wrap_rows_keep_preorder_and_exact_edges_after_fallback() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn checked_flow_replay_matches_the_full_adapter_view() {
     #[derive(Clone)]
@@ -1759,7 +1723,6 @@ fn checked_flow_replay_matches_the_full_adapter_view() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn flow_replay_publishes_exact_rounded_rectangles_in_document_order() {
     let scale = PixelScale::new(1.25).unwrap();
@@ -1839,7 +1802,6 @@ fn flow_replay_publishes_exact_rounded_rectangles_in_document_order() {
     }
 }
 
-#[cfg(feature = "incremental")]
 #[test]
 fn width_grid_updates_a_fixed_cross_stack_around_ready_intrinsic_leaves() {
     const N: usize = 6;

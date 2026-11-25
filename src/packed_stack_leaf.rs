@@ -17,7 +17,6 @@ pub(crate) struct PreparedStackLeaf<I> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<I> PreparedStackLeaf<I> {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(row =>
         ensures row == (Self {
@@ -34,7 +33,6 @@ impl<I> PreparedStackLeaf<I> {
         Self { id, size, main_leading: margin[0], advance: F::add(footprint, gap), cross_leading }
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(row =>
         ensures row == (Self { id, size, advance: F::sum(if horizontal { size[0] } else { size[1] }, gap),
@@ -60,10 +58,8 @@ impl<I> PreparedStackLeaf<I> {
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::vec_memory::VecMemory;
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[derive(Clone, Copy)]
 #[cfg_attr(not(verus_keep_ghost), derive(Debug))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -73,7 +69,6 @@ pub(crate) struct StackLeafGroup<I> {
     pub span: [u32; 2],
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(not(verus_keep_ghost), derive(Debug))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct PackedStackLeaves<I> {
@@ -85,7 +80,6 @@ pub(crate) struct PackedStackLeaves<I> {
     pub uniform_capture_open: bool,
 }
 
-#[cfg(feature = "incremental")]
 impl<I> PackedStackLeaves<I> {
     #[cfg(not(verus_keep_ghost))]
     pub(crate) const fn new() -> Self {
@@ -96,12 +90,11 @@ impl<I> PackedStackLeaves<I> {
     }
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl<I> Clone for PackedStackLeaves<I> {
     fn clone(&self) -> Self { Self::new() }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 impl<I: Copy> PackedStackLeaves<I> {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -28,7 +28,6 @@ pub(crate) struct Node<I, C> {
     pub(crate) identity: u64,
 }
 
-#[cfg(any(feature = "batch-pilot", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(count =>

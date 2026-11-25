@@ -12,13 +12,12 @@ use crate::declarations::{Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, 
 use crate::node_data::NodeLayoutData;
 use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::{self, FrameFloat, KnownAxis, KnownStack, PrepareFrame};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::Arrange;
 #[cfg(verus_keep_ghost)]
 use crate::placement::geometry::Arrange;
 use crate::prepare_walk::{self, ChildStep, State};
 use crate::vec_memory::VecMemory;
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::{packed_stack_leaf::{PackedStackLeaves, PreparedStackLeaf, StackLeafGroup}, vec_memory::{FallibleVecMemory, try_append}};
 use crate::work_stack;
 use core::marker::PhantomData;
@@ -26,7 +25,6 @@ use core::marker::PhantomData;
 use crate::prepare_frame::{FrameWords, Order, frame_live, remaining};
 #[cfg(verus_keep_ghost)]
 use crate::placement::{node::PlacementLinks, modes::{leaf_path, leaf_path_push, packed_ids, packed_ids_push}};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::{Pos, declarations::{X, Y}};
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::{block_schedule, cycle_rules, sizing_fill::{self, BoundRecords}, sizing_finish};
@@ -36,7 +34,7 @@ use crate::fill_budget;
 use crate::{dependencies::sizing_finish, fill::budget as fill_budget, sizing_pass};
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::FloatBounds;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::{StructuralChange, fixed_leaf_cache, flow::wrap_metrics};
 #[cfg(verus_keep_ghost)]
 use crate::{block_schedule::kernel as block_schedule, cycles::kernel as cycle_rules, sizing_fill::{self, BoundRecords},
@@ -48,7 +46,7 @@ use cycle_rules::Kind;
 
 #[path = "prepare_pair.rs"]
 mod prepare_pair;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::retained_branch as cached_branch;
 #[cfg(verus_keep_ghost)]
 use crate::retained_branch::kernel as cached_branch;
@@ -58,20 +56,14 @@ use vstd::prelude::*;
 #[derive(Default)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct RetainedSizing {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) slots: u32,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) blocks: usize,
     // Ordinary leaves solve their declared bounds in addition to Regular and Final.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) leaf_bounds: u32,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) inspect_descendants: bool,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) leaf_only: bool,
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 impl RetainedSizing {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
@@ -92,15 +84,10 @@ pub(crate) struct Summary {
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn empty_retained() -> RetainedSizing {
     RetainedSizing {
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         slots: 0,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         blocks: 0,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         leaf_bounds: 0,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         inspect_descendants: false,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         leaf_only: false,
     }
 }
@@ -219,10 +206,8 @@ pub(crate) trait Records: RecordModel {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait StartActions: BoundRecords {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     type LeafMemory: FallibleVecMemory + VecMemory;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(packed =>
         ensures final(self).order() == old(self).order(), *packed == old(self).packed_state(),
             final(self).packed_state() == *final(packed),
@@ -232,7 +217,6 @@ pub(crate) trait StartActions: BoundRecords {
     ))]
     fn packed_stack_leaves(&mut self) -> &mut PackedStackLeaves<Self::Id>;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).order() == old(self).order(), final(self).packed_state() == old(self).packed_state(),
             forall |id: Self::Id| #[trigger] final(self).layout_params(id) == old(self).layout_params(id),
@@ -247,7 +231,6 @@ pub(crate) trait StartActions: BoundRecords {
     ))]
     fn warn_both_axes_ratio(&mut self, node: Self::Id);
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires live(old(self), node),
         ensures final(self).order() == old(self).order(),
@@ -257,7 +240,6 @@ pub(crate) trait StartActions: BoundRecords {
     // The width-grid Final still publishes its cell assignment in the normal pass.
     fn known_width_grid(&mut self, node: Self::Id) -> Option<KnownStack>;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires live(old(self), node),
         ensures final(self).order() == old(self).order(),
@@ -265,7 +247,6 @@ pub(crate) trait StartActions: BoundRecords {
     ))]
     fn finish_prepared_axis(&mut self, node: Self::Id, axis: Axis);
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).order() == old(self).order(),
         no_unwind
@@ -302,9 +283,8 @@ impl<T: crate::TreeAdapter + ?Sized> Records for T {
 
     #[inline(always)]
     fn stack_leaf_count_hint(&self, node: Self::Id) -> u32 {
-        #[cfg(feature = "batch-pilot")]
         { crate::TreeAdapter::stack_leaf_count_hint(self, node) }
-        #[cfg(not(feature = "batch-pilot"))]
+        #[cfg(any())]
         { self.node_layout_data(node).n_placed_children }
     }
 
@@ -341,10 +321,9 @@ impl<T: crate::TreeAdapter + ?Sized> Records for T {
 ))]
 pub(crate) fn seed_pixels<F: FrameFloat>(data: &mut NodeLayoutData, params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>) -> bool {
     prepare_frame::seed_pixels::<F>(params, block_item, width_grid_axis, &mut data.flags.0, &mut data.values,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] &mut data.levels)
+        &mut data.levels)
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(summary =>
@@ -404,7 +383,6 @@ pub(crate) fn install_fixed<F: FrameFloat>(record: &mut NodeLayoutData, mut prep
     // Compare exact words, including the sign of zero. Other modes can have written parent_flow.
     let [first, second] = record.parent_flow;
     if record.flags.0 == prepared.flags.0 && first == 0 && second == 0 && identical_fixed_pixels::<F>(record, &prepared) {
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         {
             if record.fixed_leaf_summary.0 != prepared.fixed_leaf_summary.0 {
                 record.fixed_leaf_summary = prepared.fixed_leaf_summary;
@@ -418,7 +396,6 @@ pub(crate) fn install_fixed<F: FrameFloat>(record: &mut NodeLayoutData, mut prep
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(reused =>
@@ -435,7 +412,6 @@ pub(crate) fn reuse_registered_pixels(record: &mut NodeLayoutData) -> bool {
     fixed_leaf_cache::reuse_registered(record.flags.0, flags, &record.parent_flow, &mut record.structural_change)
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
@@ -448,7 +424,6 @@ fn count_bounds(params: &LayoutParams, axis: Axis) -> u32 {
     min + max
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -517,7 +492,6 @@ fn prepare_fill_leaf_line<T: StartActions + ?Sized>(
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(span =>
@@ -562,7 +536,6 @@ fn reserve_leaf_rows<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id, coun
     Some((start, end))
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -610,7 +583,6 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     let gaps = frame.spacing * T::Float::max(expected as f32 - 1.0, 0.0);
     let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), 0.0, expected as f32);
     if !T::Float::finite(size) { return None; }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
     record.publish_axis(axis, size, size, own.rank.saturating_add(3));
@@ -654,13 +626,11 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             let margin = leading + T::Float::margin(end);
             (leading, if margin == 0.0 { pixels } else { pixels + margin })
         };
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let packed_style = matches!(*params.position.component(cross), Pos::Start);
-        #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+        #[cfg(any())]
         let _ = cross_start;
         frame.extent = T::Float::max(frame.extent, extent);
         if (params.grid_span.x | params.grid_span.y) > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let pack = if packed_style && rows.is_some() {
             true
         } else if packed_style && count == 0 {
@@ -672,7 +642,6 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         record.values[regular] = pixels;
         record.values[resolved] = pixels;
         *tree.edit(child) = record;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if pack {
             #[cfg(verus_keep_ghost)]
             proof! { assert(tree.order().child(frame.node, child)); }
@@ -717,10 +686,8 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     frame.n_nodes = count.saturating_add(1);
     frame.flags |= NodeFlags::flex_child(axis);
     frame.known = Some(KnownStack { own, child_space: Some(size) });
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { frame.fit_level = 1; }
     let summary = finish::<T, false>(tree, frame, retained);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     finish_leaf_rows(tree, frame.node, rows, count);
     Some(summary)
 }
@@ -760,9 +727,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     let mut next = frame.next;
     let cross = if VERTICAL { Axis::Y } else { Axis::X };
     let main = cross.other();
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let expected = tree.stack_leaf_count_hint(frame.node);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
     record.publish_axis(cross, inner, inner, 2);
@@ -817,14 +782,12 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             let margin = margins[0] + margins[1];
             (margins, if margin == 0.0 { pixels } else { pixels + margin })
         };
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let packed_style = matches!(*params.position.component(cross), Pos::Start) && count < expected;
-        #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+        #[cfg(any())]
         let _ = (cross_start, main_margins);
 
         frame.extent += extent;
         if (params.grid_span.x | params.grid_span.y) > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let pack = if packed_style && rows.is_some() {
             true
         } else if packed_style && count == 0 {
@@ -838,7 +801,6 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         record.values[main_regular] = pixels;
         record.values[main_resolved] = pixels;
         *tree.edit(child) = record;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if pack {
             #[cfg(verus_keep_ghost)]
             proof! { assert(tree.order().child(frame.node, child)); }
@@ -881,10 +843,8 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     frame.n_placed_children = count;
     frame.n_nodes = count.saturating_add(1);
     frame.flags |= NodeFlags::flex_child(cross);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { frame.fit_level = 1; }
     let summary = finish::<T, false>(tree, frame, retained);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     finish_leaf_rows(tree, frame.node, rows, count);
     Some(summary)
 }
@@ -928,7 +888,6 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
     let params = tree.params(node);
     if params.disabled {
         let record = tree.edit(node);
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if RETAIN && record.has_dormant_grid() {
             record.structural_change = StructuralChange::Clean;
             return State::Done(Summary { nodes: 0, needs_solve: false });
@@ -936,7 +895,6 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
         *record = T::empty_record();
         return State::Done(Summary { nodes: 0, needs_solve: false });
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let retain = if RETAIN {
         let record = tree.record(node);
         let reset_branch = _retained.leaf_only
@@ -951,7 +909,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
     } else {
         false
     };
-    #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+    #[cfg(any())]
     let retain = false;
 
     let children_layout = params.children_layout;
@@ -966,12 +924,10 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
             }
         }
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if retain && matches!(tree.record(node).structural_change, StructuralChange::Moved) {
         // Planning included both parents. This boundary can retain its local slots.
         tree.edit(node).structural_change = StructuralChange::Clean;
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         let params = tree.params(node);
         if retain && !_retained.leaf_only && block_parent.is_none() && !tree.record(node).flags.is_block_item()
@@ -1012,7 +968,6 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
     if matches!(params.size, Xy { x: Size::AspectRatio(_), y: Size::AspectRatio(_) }) {
         tree.warn_both_axes_ratio(node);
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if matches!(children_layout, ChildrenLayout::Block | ChildrenLayout::Wrap { .. }) { tree.note_flow(true); }
 
     if !RETAIN && !REGISTERED_PIXELS && block_parent.is_none()
@@ -1047,7 +1002,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
                         let frame = PrepareFrame {
                             node, next, retain, block_parent, block_children,
                             stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
-                            #[cfg(any(feature = "incremental", verus_keep_ghost))] fit_level: 0,
+                            fit_level: 0,
                             #[cfg(verus_keep_ghost)] order,
                             n_placed_children: 0, n_nodes: 1, flags: 0,
                         };
@@ -1063,7 +1018,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
                         let frame = PrepareFrame {
                             node, next, retain, block_parent, block_children,
                             stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
-                            #[cfg(any(feature = "incremental", verus_keep_ghost))] fit_level: 0,
+                            fit_level: 0,
                             #[cfg(verus_keep_ghost)] order,
                             n_placed_children: 0, n_nodes: 1, flags: 0,
                         };
@@ -1077,7 +1032,6 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
             }
         }
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if known.is_none() && block_parent.is_none() {
         if let (Some(own), Some(main)) = (inherited, stack_axis) {
             let child_space = if own.axis.index() != main.index() {
@@ -1088,7 +1042,6 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
             known = Some(KnownStack { own, child_space });
         }
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if retain && block_parent.is_none() && matches!(children_layout, ChildrenLayout::Grid {
         columns: MainAxisCellSize::Width(_), ..
     }) {
@@ -1098,7 +1051,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
         node, next, retain, block_parent, block_children,
         #[cfg(verus_keep_ghost)] order,
         stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] fit_level: 0,
+        fit_level: 0,
         n_placed_children: 0, n_nodes: 1, flags: 0,
     })
 }
@@ -1120,7 +1073,6 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
 pub(crate) fn leaf<T: Records + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool>(
     tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, f32)>, _retained: &mut RetainedSizing,
 ) -> bool {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if REGISTERED_PIXELS && reuse_registered_pixels(tree.edit(child)) {
         if tree.record(child).fixed_leaf_summary.is_empty() {
             let summary = fixed_leaf_summary(tree.params(child));
@@ -1128,7 +1080,6 @@ pub(crate) fn leaf<T: Records + ?Sized, const RETAIN: bool, const REGISTERED_PIX
         }
         return true;
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if RETAIN {
         let params = tree.params(child);
         let intrinsic = match params.size {
@@ -1154,12 +1105,10 @@ pub(crate) fn leaf<T: Records + ?Sized, const RETAIN: bool, const REGISTERED_PIX
     let params = tree.params(child);
     let mut data = T::empty_record();
     if seed_pixels::<T::Float>(&mut data, params, false, None) {
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if REGISTERED_PIXELS { data.fixed_leaf_summary = fixed_leaf_summary(params); }
         install_fixed::<T::Float>(tree.edit(child), data);
         return true;
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if RETAIN {
         let old = tree.record(child);
         if _retained.can_retain_leaf(old.structural_change) {
@@ -1189,7 +1138,6 @@ pub(crate) fn direct_child<T: Records + ?Sized, const RETAIN: bool, const REGIST
     tree: &mut T, frame: &mut PrepareFrame<T::Id>, child: T::Id, retained: &mut RetainedSizing,
 ) -> bool {
     let no_parent_specialty = frame.pixel_fit_axis.is_none() && frame.block_children.is_none();
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if REGISTERED_PIXELS && !RETAIN && no_parent_specialty && tree.first(child).is_none() {
         let data = tree.edit(child);
         let summary = data.fixed_leaf_summary;
@@ -1243,7 +1191,6 @@ pub(crate) fn direct_child<T: Records + ?Sized, const RETAIN: bool, const REGIST
                                 Some(main) if main.index() == axis.index() => frame.extent + extent,
                                 _ => T::Float::max(frame.extent, extent),
                             };
-                            #[cfg(any(feature = "incremental", verus_keep_ghost))]
                             if frame.fit_level == 0 { frame.fit_level = 1; }
                         }
                     }
@@ -1282,7 +1229,6 @@ pub(crate) fn finish<T: Records + ?Sized, const RETAIN: bool>(tree: &mut T, fram
             if let Some(share) = child_space {
                 let index = slot_index(own.axis, Kind::EvenShare);
                 data.publish_slot(index, share);
-                #[cfg(any(feature = "incremental", verus_keep_ghost))]
                 { data.levels[index] = own.rank.saturating_add(2); }
             }
         }
@@ -1291,23 +1237,21 @@ pub(crate) fn finish<T: Records + ?Sized, const RETAIN: bool>(tree: &mut T, fram
         let [padding_start, padding_end] = *tree.params(node).padding.component(axis);
         prepare_frame::publish_fit::<T::Float>(axis, frame.extent, params.image, frame.stack_axis, frame.spacing,
             frame.n_placed_children, padding_start + padding_end, &mut data.flags.0, &mut data.values,
-            #[cfg(any(feature = "incremental", verus_keep_ghost))] &mut data.levels,
-            #[cfg(any(feature = "incremental", verus_keep_ghost))] frame.fit_level);
+            &mut data.levels,
+            frame.fit_level);
         let regular = slot_index(axis, Kind::Regular);
         let size = data.values[regular];
         if (!frame.retain || frame.known.is_some() && frame.stack_axis.is_some()) && frame.block_parent.is_none()
             && params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()
             && data.flags.0 & NodeFlags::flex_child(axis) == 0 && T::Float::finite(size)
         {
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             let rank = data.levels[regular];
-            #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+            #[cfg(any())]
             let rank = 0;
             data.publish_axis(axis, size, size, rank);
             both_axes_fixed = data.flags.check_state(axis.other(), Kind::Final) == cycle_rules::SOLVED;
         }
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if frame.retain && _retained.can_retain_leaf(tree.record(node).structural_change)
         && !both_axes_fixed && tree.first(node).is_none()
         && matches!(children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
@@ -1403,7 +1347,6 @@ fn include_ready_pair<T: StartActions + ?Sized>(tree: &mut T, frame: &mut Prepar
     true
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns independent_row_leaf(params), no_unwind))]
@@ -1416,7 +1359,6 @@ pub(crate) fn independent_row_leaf(params: &LayoutParams) -> bool {
         && params.max_size.x.is_none() && params.max_size.y.is_none()
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(count =>
@@ -1453,7 +1395,6 @@ fn ready_independent_row<T: Records + ?Sized>(tree: &T, node: T::Id) -> Option<u
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1539,7 +1480,6 @@ fn include_retained_grid_child<T: StartActions + ?Sized>(
     true
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1596,7 +1536,6 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
             assert(frame_live(*frame, order));
             assert(remaining(*frame) < remaining(before@));
         }
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let known_branch = if RETAIN && frame.known.is_some() {
             let is_branch = tree.first(child).is_some();
             let prepared = if is_branch {
@@ -1609,7 +1548,7 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
         } else {
             false
         };
-        #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+        #[cfg(any())]
         let known_branch = false;
         let try_pair = !RETAIN && frame.block_children.is_none();
         let tried_pair = try_pair && match frame.pixel_fit_axis {
@@ -1627,7 +1566,6 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
         };
         if prepared { return ChildStep::Prepared; }
         if try_pair && !tried_pair && include_ready_pair(tree, frame, child) { return ChildStep::Prepared; }
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if frame.retain { self.retained.inspect_descendants = true; }
         let subtree = if retain {
             let inherited = inherited_axis::<T::Float, _>(frame, tree.params(child));
@@ -1660,9 +1598,8 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
                     let data = tree.record(child);
                     if data.flags.check_state(axis, Kind::Regular) == cycle_rules::SOLVED {
                         let index = slot_index(axis, Kind::Regular);
-                        #[cfg(any(feature = "incremental", verus_keep_ghost))]
                         let rank = data.levels[index];
-                        #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+                        #[cfg(any())]
                         let rank = 0;
                         fit_child = Some((data.values[index], rank));
                     }

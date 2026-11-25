@@ -1,5 +1,3 @@
-#![cfg(feature = "batch-pilot")]
-
 use keru_layout::{
     Arrange, Axis, BatchLayoutError, BatchLayoutStats, ChildrenLayout, ContentMeasure,
     ContentMeasureInput, Destination, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId,

@@ -212,7 +212,6 @@ pub(crate) trait StackMath: crate::prepare_frame::FrameFloat {
     ))]
     fn place_start(cursor: &mut f32, cross_start: f32, x: bool, size: [f32; 2], gap: f32) -> Edges;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns stack_advance::<Self>(start, size, trailing, gap), no_unwind))]
     fn after_item(start: f32, size: f32, trailing: f32, gap: f32) -> f32;
 }
@@ -3762,7 +3761,6 @@ pub(crate) fn root_plan<I: Copy, T: RootTarget<I>>(tree: &mut T) -> Option<(I, E
 
 /// Reuse the preceding unrounded edge when an enabled Stack leaf is appended.
 /// The shape is checked before the single write can reach the adapter.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(appended =>
     ensures final(tree).links() == old(tree).links(),

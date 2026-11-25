@@ -8,7 +8,6 @@ mod grid_words;
 mod grid_sparse;
 #[path = "grid_state.rs"]
 pub(crate) mod grid_state;
-#[cfg(feature = "incremental")]
 #[path = "grid_width.rs"]
 mod grid_width;
 #[path = "fill_collection.rs"]
@@ -35,7 +34,6 @@ use crate::prepare_nodes::RetainedSizing;
 use crate::vec_memory::{RustVec, VecMemory};
 #[path = "wrap_schedule.rs"]
 mod wrap_schedule;
-#[cfg(any(feature = "incremental", test))]
 use crate::Axis::X;
 use crate::Axis::Y;
 use crate::placement_geometry::RustFloat;
@@ -48,7 +46,6 @@ pub(crate) mod dependency_rules;
 #[path = "block_schedule.rs"]
 pub(crate) mod block_schedule;
 use dependency_rules::Form;
-#[cfg(feature = "incremental")]
 #[path = "leaf_retention.rs"]
 pub(crate) mod leaf_retention;
 #[path = "cycle_rules.rs"]
@@ -59,7 +56,6 @@ use cycle_rules::Entry;
 pub(crate) const DECLARED_SIZES: [Kind; 3] = cycle_rules::declaration_order(Kind::Regular, Kind::Min, Kind::Max);
 
 pub(crate) use crate::node_flags::NodeFlags;
-#[cfg(any(feature = "incremental", test))]
 pub(crate) use crate::node_flags::slot_index;
 pub use crate::node_data::NodeLayoutData;
 use crate::node_data::EMPTY_VALUES;
@@ -72,14 +68,12 @@ pub(crate) struct Slot<I> {
 }
 
 impl NodeLayoutData {
-    #[cfg(feature = "incremental")]
     #[inline]
     pub(crate) fn cached_stack_start(&self) -> bool {
         self.fixed_leaf_summary.stack_start()
     }
 
     /// Initializes independent pixel slots and returns whether both final sizes are ready.
-    #[cfg(any(feature = "incremental", test))]
     #[inline(always)]
     fn seed_pixels(&mut self, params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>) -> bool {
         prepare_nodes::seed_pixels::<RustFloat>(self, params, block_item, width_grid_axis)
@@ -93,7 +87,6 @@ impl NodeLayoutData {
 
     /// The live declaration proves these four slots independent if both pixel sizes
     /// still match. Recreate the remaining flags from the current children and parent.
-    #[cfg(feature = "incremental")]
     pub(crate) fn unchanged_pixel_box(&self, params: &LayoutParams, leaf: bool) -> Option<Self> {
         if params.disabled || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. }) { return None; }
         let mut data = Self::new();
@@ -105,7 +98,7 @@ impl NodeLayoutData {
         Some(data)
     }
 
-    #[cfg(all(test, feature = "incremental"))]
+    #[cfg(test)]
     fn wrap_line_metric(&self, kind: wrap_metrics::Metric) -> f32 {
         f32::from_bits(wrap_metrics::read_metric(&self.parent_flow, kind))
     }
@@ -119,21 +112,17 @@ impl Default for NodeLayoutData {
 }
 
 impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
-    #[cfg(feature = "incremental")]
     type LeafMemory = RustVec;
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn packed_stack_leaves(&mut self) -> &mut crate::packed_stack_leaf::PackedStackLeaves<Self::Id> {
         &mut self.layout_data().packed_stack_leaves
     }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn stack_leaf_hint(&mut self) -> Option<u32> {
-        #[cfg(feature = "batch-pilot")]
         let first = self.first_stack_population_hint();
-        #[cfg(not(feature = "batch-pilot"))]
+        #[cfg(any())]
         let first = 0;
         let data = self.layout_data();
         let hint = data.n_nodes_solved.max(first);
@@ -145,7 +134,6 @@ impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
         self.warn(LayoutWarning::AspectRatioOnBothAxes { node });
     }
 
-    #[cfg(feature = "incremental")]
     fn known_width_grid(&mut self, node: Self::Id) -> Option<crate::prepare_frame::KnownStack> {
         let parent = self.parent(node)?;
         if self.parent(parent).is_some() { return None; }
@@ -155,7 +143,6 @@ impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
         )
     }
 
-    #[cfg(feature = "incremental")]
     #[inline]
     fn finish_prepared_axis(&mut self, node: Self::Id, axis: Axis) {
         let params = self.node_layout_params(node);
@@ -178,7 +165,6 @@ impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
         self.node_layout_data_mut(node).publish_axis(axis, value, value, rank);
     }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn note_flow(&mut self, has_flow: bool) { self.layout_data().has_flow |= has_flow; }
 
@@ -204,18 +190,15 @@ impl<T: Solve + ?Sized> sizing_pass::Access for T {
     #[inline(always)]
     fn margins(&mut self) -> &mut Vec<Self::Margin> { &mut self.layout_data().block_margins }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn margin_scratch(&mut self) -> &mut Vec<Self::Margin> { &mut self.layout_data().margin_scratch }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool, &mut Option<IncrementalRelayoutOutcome>) {
         let data = self.layout_data();
         (&mut data.has_cycle, &mut data.has_flow, &mut data.pending_full_solve)
     }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn prepared_nodes(&mut self) -> &mut u32 { &mut self.layout_data().n_nodes_solved }
 
@@ -231,7 +214,6 @@ impl<T: Solve + ?Sized> sizing_pass::Access for T {
     #[inline(always)]
     fn same_id(&self, left: Self::Id, right: Self::Id) -> bool { left == right }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn ones(word: u32) -> u32 { word.count_ones() }
 }
@@ -264,13 +246,11 @@ fn inner(size: f32, padding: f32) -> f32 {
 }
 
 pub(crate) trait Solve: TreeAdapter {
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn tree_traversal_next(&self, i: Self::NodeId) -> Option<Self::NodeId> {
         self.traversal_next(self.root(), i, !self.node_layout_params(i).disabled)
     }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn traversal_next(&self, root: Self::NodeId, i: Self::NodeId, descend: bool) -> Option<Self::NodeId> {
         let child = if descend { self.first_child(i) } else { None };
@@ -307,7 +287,6 @@ pub(crate) trait Solve: TreeAdapter {
         (self.stack_axis(parent) == Some(axis) && ! self.node_layout_params(i).free_placement).then_some(parent)
     }
 
-    #[cfg(feature = "incremental")]
     fn size_depends_on_children(&self, i: Self::NodeId) -> bool {
         [X, Y].into_iter().any(|axis| DECLARED_SIZES.into_iter().any(|kind| {
             self.read_size(i, axis, kind).is_some_and(|size| size.dependency_form().reads_children())
@@ -327,7 +306,7 @@ pub(crate) trait Solve: TreeAdapter {
         }
     }
 
-    #[cfg(all(test, feature = "incremental"))]
+    #[cfg(test)]
     fn solve_all_dependencies(&mut self, slot: Slot<Self::NodeId>) {
         self.request_dependencies(slot, &mut |tree: &mut Self, dependency: Slot<Self::NodeId>| {
             tree.solve_slot(dependency.node, dependency.axis, dependency.kind);
@@ -345,7 +324,6 @@ pub(crate) trait Solve: TreeAdapter {
     }
 
     /// Rebuild an isolated sizing region using its already-solved parent.
-    #[cfg(feature = "incremental")]
     fn measure_subtree(&mut self, root: Self::NodeId) -> Option<(u32, u32, usize)> {
         sizing_pass::measure_region::<_, RustVec, false>(self, root)
             .map(|measured| (measured.nodes, measured.slots, measured.blocks))
@@ -376,7 +354,6 @@ pub(crate) trait Solve: TreeAdapter {
     }
 
     /// Numeric work reuses the stable in-flow order of the settled grid.
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn finish_numeric_slot(&mut self, slot: sizing_requests::Request<Self::NodeId>) -> sizing_finish::StoredSize<Self::NodeId> {
         sizing_finish::finish_size(&mut SizingFinisher { tree: self, retain_grid_cells: true }, slot)
@@ -386,7 +363,6 @@ pub(crate) trait Solve: TreeAdapter {
     #[cold]
     #[inline(never)]
     fn warn(&mut self, warning: LayoutWarning<Self::NodeId>) {
-        #[cfg(feature = "incremental")]
         { self.layout_data().sizing_warned = true; }
         self.layout_warning(warning);
     }
@@ -403,7 +379,6 @@ pub(crate) trait Solve: TreeAdapter {
         sizing_child::pre_growth::<_, fill_compaction::RustFloat>(self, child, axis == Y, true)
     }
 
-    #[cfg(feature = "incremental")]
     fn solve_even_share(&mut self, node: Self::NodeId, axis: Axis) -> f32 {
         sizing_finish::measure_share(
             &mut SizingFinisher { tree: self, retain_grid_cells: false },
@@ -547,11 +522,9 @@ impl<T: Solve + ?Sized> phase::PhaseAccess for T {
     #[inline(always)]
     fn initial_values() -> &'static [f32; N_SLOTS] { &EMPTY_VALUES }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn current_level(&mut self) -> &mut u16 { &mut self.layout_data().current_level }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn saw_cycle(&mut self) { self.layout_data().has_cycle = true; }
 
@@ -692,7 +665,6 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicContent for SizingFinisher<'_, T
 
     #[inline(always)]
     fn track_content(&mut self) {
-        #[cfg(feature = "incremental")]
         { self.tree.layout_data().track_topology = true; }
     }
 
@@ -1114,7 +1086,6 @@ mod tests {
                 assert_eq!(recursive.values.map(f32::to_bits), explicit.values.map(f32::to_bits));
                 assert_eq!(recursive.flags, explicit.flags);
                 assert_eq!(recursive.parent_flow, explicit.parent_flow);
-                #[cfg(feature = "incremental")]
                 assert_eq!(recursive.levels, explicit.levels);
             }
             assert!(!tree.measurements.is_empty());
@@ -1124,7 +1095,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "incremental", not(target_family = "wasm")))]
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn deep_intrinsic_layout_fits_a_small_native_stack() {
         std::thread::Builder::new().stack_size(256 * 1024).spawn(|| {
@@ -1168,7 +1139,6 @@ mod tests {
         assert!(!leaf.flags.starts_wrap_line());
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn cyclic_width_grid_rebuilds_track_state_after_an_append() {
         let window = Xy::new(100.0, 100.0);
@@ -1242,7 +1212,6 @@ mod tests {
         assert_eq!(resolve_fill_share(&mut fills, 2e8, 2e8, Some(1.0)), 0.0);
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn spilled_fill_constraints_preserve_child_order_and_share() {
         let mut tree: LayoutTree = LayoutTree::new();
@@ -1272,7 +1241,6 @@ mod tests {
         assert!(tree.layout_data.fills_scratch.capacity() >= 12);
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn grid_fill_leaves_match_ordinary_traversal() {
         for axis in [X, Y] {
@@ -1320,7 +1288,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn cross_axis_pixel_fit_tracks_in_flow_children_and_levels() {
         for main in [X, Y] {
@@ -1359,7 +1326,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn cross_axis_pixel_fit_matches_the_general_path_at_float_edges() {
         for (pixels, margin, padding, image) in [
@@ -1394,7 +1360,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn wrapped_fill_follows_its_line_after_structural_edits() {
         for axis in [X, Y] {
@@ -1428,7 +1393,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn wrap_rebuild_clears_a_retained_childs_old_line_start() {
         for axis in [X, Y] {
@@ -1474,7 +1438,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn cyclic_wrap_does_not_overwrite_its_solved_cross_extent() {
         let mut tree: LayoutTree = LayoutTree::new();
@@ -1530,7 +1493,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn fixed_stack_extent_seeds_fraction_and_ratio_at_their_dependency_levels() {
         for main in [X, Y] {
@@ -1566,7 +1528,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn main_axis_pixel_fit_preserves_sum_order_before_gaps_and_padding() {
         let mut tree: LayoutTree = LayoutTree::new();
@@ -1585,7 +1546,6 @@ mod tests {
         assert_eq!(data.levels[slot_index(X, Kind::Regular)], 1);
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn fill_redistributes_space_after_the_last_constraint_freezes() {
         let mut tree: LayoutTree = LayoutTree::new();
@@ -1611,7 +1571,6 @@ mod tests {
         assert_eq!(bounded.levels[slot_index(X, Kind::Final)], share_level + 2);
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn grids_preserve_large_track_counts_and_cell_coordinates() {
         for main in [X, Y] {
@@ -1664,7 +1623,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn width_grid_reflows_at_the_binary32_integer_boundary() {
         let mut tree = LayoutTree::<()>::new();
@@ -1698,7 +1656,6 @@ mod tests {
         assert_eq!(tree.layout(&last).unwrap(), incremental);
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn sparse_wide_grids_keep_the_full_track_count_without_allocating_unused_columns() {
         for backfill in [true, false] {
@@ -1727,7 +1684,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "incremental")]
     #[test]
     fn wide_tall_grid_uses_sparse_occupancy() {
         let span = u16::MAX;
@@ -1775,7 +1731,6 @@ mod tests {
                 let mut sparse_cursor = grid_sparse::new_cursor();
                 let mut cells = Vec::<Vec<bool>>::new();
                 let mut cursor = (0, 0);
-                #[cfg(feature = "incremental")]
                 let mut placements = Vec::new();
                 for child in 0..150 {
                     let height = rng.random_range(1..=8);
@@ -1807,7 +1762,6 @@ mod tests {
                         (line as u128, pos),
                         "columns={columns} backfill={backfill} cursor={cursor:?} span={width}x{height}",
                     );
-                    #[cfg(feature = "incremental")]
                     placements.push((line, pos, height, width));
                     let end = line + height;
                     if end > cells.len() {
@@ -1823,13 +1777,11 @@ mod tests {
                         cursor = (line, pos + width);
                     }
                 }
-                #[cfg(feature = "incremental")]
                 check_grid_layout(columns, cells.len(), backfill, &placements);
             }
         }
     }
 
-    #[cfg(feature = "incremental")]
     fn check_grid_layout(columns: usize, rows: usize, backfill: bool, placements: &[(usize, usize, usize, usize)]) {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();

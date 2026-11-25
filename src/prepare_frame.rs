@@ -5,7 +5,7 @@ use crate::declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, Ma
 use crate::node_flags::{NodeFlags, slot_index};
 #[cfg(not(verus_keep_ghost))]
 use crate::{placement_geometry::{FloatBounds, RustFloat}, solve::cycle_rules};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::solve::dependency_rules;
 #[cfg(verus_keep_ghost)]
 use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules, placement::geometry::FloatBounds};
@@ -266,7 +266,6 @@ pub(crate) struct PrepareFrame<I> {
     pub(crate) spacing: f32,
     pub(crate) pixel_fit_axis: Option<Axis>,
     pub(crate) extent: f32,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) fit_level: u16,
     pub(crate) fixed_cross: Option<(Axis, f32)>,
     pub(crate) known: Option<KnownStack>,
@@ -313,7 +312,6 @@ impl<I> PrepareFrame<I> {
                             Some(main) if main.index() == axis.index() => self.extent + child_extent,
                             _ => F::max(self.extent, child_extent),
                         };
-                        #[cfg(any(feature = "incremental", verus_keep_ghost))]
                         { self.fit_level = dependency_rules::include_level(self.fit_level, _level); }
                     }
                     _ => self.pixel_fit_axis = None,
@@ -411,7 +409,7 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
 fn seed_axis<F: FrameFloat>(
     params: &LayoutParams, axis: Axis, block_item: bool, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [f32; N_SLOTS],
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] levels: &mut [u16; N_SLOTS],
+    levels: &mut [u16; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
     let regular = slot_index(axis, Kind::Regular);
@@ -436,7 +434,6 @@ fn seed_axis<F: FrameFloat>(
     cycle_rules::publish_finished_slot(flags, values, final_index, pixels);
     #[cfg(verus_keep_ghost)]
     proof! { pixel_write_preserves_upper(previous, *flags, final_index); }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { levels[final_index] = 1; }
     true
 }
@@ -460,12 +457,12 @@ fn seed_axis<F: FrameFloat>(
 pub(crate) fn seed_pixels<F: FrameFloat>(
     params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [f32; N_SLOTS],
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] levels: &mut [u16; N_SLOTS],
+    levels: &mut [u16; N_SLOTS],
 ) -> bool {
     let x = seed_axis::<F>(params, X, block_item, width_grid_axis, flags, values,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] levels);
+        levels);
     let y = seed_axis::<F>(params, Y, block_item, width_grid_axis, flags, values,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] levels);
+        levels);
     #[cfg(verus_keep_ghost)]
     proof! {
         if x && y {
@@ -552,8 +549,8 @@ impl<I> PrepareFrame<I> {
 pub(crate) fn publish_fit<F: FrameFloat>(
     axis: Axis, child_extent: f32, image: Option<Xy<f32>>, stack_axis: Option<Axis>,
     spacing: f32, count: u32, padding: f32, flags: &mut u32, values: &mut [f32; N_SLOTS],
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] levels: &mut [u16; N_SLOTS],
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] level: u16,
+    levels: &mut [u16; N_SLOTS],
+    level: u16,
 ) {
     let own = match image { Some(extent) => F::max(0.0, *extent.component(axis)), None => 0.0 };
     let gaps = match stack_axis {
@@ -562,6 +559,5 @@ pub(crate) fn publish_fit<F: FrameFloat>(
     };
     let index = slot_index(axis, Kind::Regular);
     cycle_rules::publish_finished_slot(flags, values, index, F::max(child_extent, own) + gaps + padding);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { levels[index] = level; }
 }

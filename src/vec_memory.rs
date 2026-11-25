@@ -35,7 +35,6 @@ pub(crate) trait VecMemory {
     ))]
     fn clear<T: Copy>(items: &mut Vec<T>);
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(items)@ == old(items)@.take(vstd::math::min(len as int, old(items).len() as int)),
         no_unwind
@@ -102,7 +101,6 @@ pub(crate) trait CapacityMemory: CapacityModel {
 }
 
 /// Optional storage leaves the current contents intact if allocation fails.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FallibleVecMemory: CapacityMemory {
     #[cfg_attr(verus_keep_ghost, verus_spec(reserved =>
@@ -114,7 +112,6 @@ pub(crate) trait FallibleVecMemory: CapacityMemory {
 }
 
 #[inline(always)]
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(added =>
     ensures final(items)@ == if added { old(items)@.push(item) } else { old(items)@ },
@@ -153,7 +150,6 @@ impl VecMemory for RustVec {
     #[inline(always)]
     fn clear<T: Copy>(items: &mut Vec<T>) { items.clear(); }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn truncate<T: Copy>(items: &mut Vec<T>, len: usize) { items.truncate(len); }
 }
@@ -173,7 +169,7 @@ impl CapacityMemory for RustVec {
     fn push_reserved<T: Copy>(items: &mut Vec<T>, item: T) { items.push(item); }
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl FallibleVecMemory for RustVec {
     #[inline(always)]
     fn try_reserve<T: Copy>(items: &mut Vec<T>, additional: usize) -> bool {

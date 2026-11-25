@@ -85,8 +85,11 @@ impl Solver for FullSolve {
 struct Current;
 impl Solver for Current {
     fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
-        tree.solve_layout_with_measure(window, measure);
-        if has_cycle(tree) { Frame::Cycle } else { Frame::Layout(hash(tree)) }
+        match tree.solve_layout_batch_with_measure(window, measure) {
+            Ok(_) if !has_cycle(tree) => Frame::Layout(hash(tree)),
+            Ok(_) | Err(BatchLayoutError::Cycle) => Frame::Cycle,
+            Err(error) => panic!("batch solve failed: {error}"),
+        }
     }
 }
 

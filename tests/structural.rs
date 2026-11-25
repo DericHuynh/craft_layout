@@ -1,5 +1,3 @@
-#![cfg(feature = "incremental")]
-
 use keru_layout::*;
 
 const WINDOW: Xy<f32> = Xy::new(640.0, 480.0);

@@ -8,16 +8,15 @@ use crate::prepare_frame::FrameFloat;
 use crate::prepare_frame::FrameWords;
 #[cfg(not(verus_keep_ghost))]
 use crate::{flow::wrap_metrics, margin_storage, solve::{cycle_rules, grid_state}};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::solve::dependency_rules;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::{StructuralChange, fixed_leaf_cache, placement_work::PlacementWork};
 #[cfg(verus_keep_ghost)]
 use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules, fixed_leaf_cache::runtime as fixed_leaf_cache,
     grid::frame::state as grid_state, margin_storage::kernel as margin_storage, placement::kernel::PlacementWork, structural::kernel::StructuralChange,
     wrap_metrics::kernel as wrap_metrics};
 use cycle_rules::{Kind, N_SLOTS};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use fixed_leaf_cache::Summary as FixedLeafSummary;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -30,7 +29,6 @@ pub(crate) const EMPTY_VALUES: [f32; N_SLOTS] = {
     values
 };
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 // Use two 32-bit words so the ticket needs only 32-bit alignment.
 #[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, derive(Debug))]
@@ -41,7 +39,6 @@ pub(crate) struct TopologyTicket {
     high: u32,
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl TopologyTicket {
     #[inline(always)]
@@ -67,7 +64,7 @@ impl TopologyTicket {
     }
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl core::fmt::Debug for TopologyTicket {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         core::fmt::Debug::fmt(&self.value(), f)
@@ -75,7 +72,6 @@ impl core::fmt::Debug for TopologyTicket {
 }
 
 // Zero permanently disables the optimization, so a stale epoch never wraps.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>
     ensures next == 0 || epoch < next < 0x8000_0000,
@@ -95,16 +91,12 @@ pub struct NodeLayoutData {
     // together. Keep those fields ahead of the dependency levels and ticket.
     /// The state of every slot.
     pub(crate) flags: NodeFlags,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) placement: PlacementWork,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) structural_change: StructuralChange,
     // Prepared from live declarations only for the owned tree. Declaration and
     // inherited visibility changes clear it along with the fixed-pixel marker.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) fixed_leaf_summary: FixedLeafSummary,
     /// Placement inputs produced from the ready slots of a fresh full solve.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) prepared_placement: u8,
     /// The value of every slot. Mapped by `slot_index()`.
     pub(crate) values: [f32; N_SLOTS],
@@ -116,19 +108,15 @@ pub struct NodeLayoutData {
     /// The dependency level of every slot. Mapped by `slot_index()`.
     ///
     /// The "level" is the longest chain of dependencies of dependencies flowing into a slot. This is used for efficient incremental relayout.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) levels: [u16; N_SLOTS],
     // Identifies this record in a custom adapter's last solved topology.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) topology_index: TopologyTicket,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl NodeLayoutData {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) const DORMANT_GRID: u8 = 8;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.has_dormant_grid(), no_unwind))]
@@ -136,7 +124,6 @@ impl NodeLayoutData {
         self.prepared_placement & Self::DORMANT_GRID != 0
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires epoch < 0x8000_0000,
@@ -175,7 +162,6 @@ impl NodeLayoutData {
         }
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.dormant_grid_epoch(), no_unwind))]
@@ -183,7 +169,6 @@ impl NodeLayoutData {
         (self.topology_index() >> 33) as u32
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(restore =>
         ensures restore == (visibility_only && !disabled && can_retain && epoch != 0
@@ -200,7 +185,6 @@ impl NodeLayoutData {
 
     /// The owned arena uses the otherwise unused topology ticket for hidden
     /// descendants. Parked Grid roots use their own packed ticket format.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.hidden_epoch_matches(epoch), no_unwind))]
@@ -208,7 +192,6 @@ impl NodeLayoutData {
         epoch != 0 && !self.has_dormant_grid() && self.topology_index() == epoch as u64
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.dormant_grid_flags(axis), no_unwind))]
@@ -218,7 +201,6 @@ impl NodeLayoutData {
         else { Some(NodeFlags(saved as u32)) }
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures !final(self).has_dormant_grid(),
@@ -246,22 +228,16 @@ impl NodeLayoutData {
         }
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) const PREPARED_WRAP: u8 = 1;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) const PREPARED_WRAP_START: u8 = 16;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) const PREPARED_PAIR: u8 = 2;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) const PREPARED_UNIFORM_LEAVES: u8 = 4;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     pub(crate) const PREPARED_FIT_LEAVES: u8 = 32;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.topology_index(), no_unwind))]
@@ -269,7 +245,6 @@ impl NodeLayoutData {
         self.topology_index.value()
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).topology_index() == ticket,
@@ -283,7 +258,7 @@ impl NodeLayoutData {
     /// Creates a new empty [`NodeLayoutData`].
     #[cfg(not(verus_keep_ghost))]
     pub const fn new() -> Self {
-        Self::with_initial_words(EMPTY_VALUES, #[cfg(feature = "incremental")] [0; N_SLOTS])
+        Self::with_initial_words(EMPTY_VALUES, [0; N_SLOTS])
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(data =>
@@ -293,22 +268,16 @@ impl NodeLayoutData {
     ))]
     pub(crate) const fn with_initial_words(
         values: [f32; N_SLOTS],
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] levels: [u16; N_SLOTS],
+        levels: [u16; N_SLOTS],
     ) -> Self {
         NodeLayoutData {
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             topology_index: TopologyTicket::new(0),
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             structural_change: StructuralChange::Clean,
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             placement: PlacementWork::Clean,
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             fixed_leaf_summary: FixedLeafSummary::EMPTY,
             values,
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             prepared_placement: 0,
             flags: NodeFlags::EMPTY,
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             levels,
             n_placed_children: 0,
             parent_flow: wrap_metrics::INITIAL_WORDS,
@@ -340,7 +309,6 @@ impl NodeLayoutData {
         }
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).flags.0 == (old(self).flags.0 & !NodeFlags::FIXED_LEAF),
             final(self).fixed_leaf_summary.is_empty(),
@@ -440,7 +408,6 @@ impl NodeLayoutData {
         Xy::new(x, y)
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(bits =>
         ensures bits == (
             F::word(self.values[cycle_rules::slot_index(0, Kind::EvenShare) as int]),
@@ -489,7 +456,6 @@ impl NodeLayoutData {
         cycle_rules::publish_finished_slot(&mut self.flags.0, &mut self.values, index, value);
     }
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(published =>
         ensures if published {
@@ -546,7 +512,6 @@ impl NodeLayoutData {
         cycle_rules::publish_finished_pair(
             &mut self.flags.0, &mut self.values, (regular_index, regular), (final_index, resolved),
         );
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         dependency_rules::publish_levels(&mut self.levels, regular_index, final_index, _regular_level);
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -558,7 +523,6 @@ impl NodeLayoutData {
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl NodeLayoutData {
     #[cfg_attr(verus_keep_ghost, verus_spec(

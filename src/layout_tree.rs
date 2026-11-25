@@ -9,7 +9,6 @@ mod id;
 mod structural_guard;
 mod output;
 mod records;
-#[cfg(feature = "batch-pilot")]
 mod batch;
 #[cfg(target_arch = "x86_64")]
 mod ascii_width;
@@ -20,11 +19,9 @@ use slotmap::{DefaultKey, Key, SlotMap, new_key_type};
 use stack_tail::StackTail;
 use solve_frame::TailEdits;
 use std::sync::Arc;
-#[cfg(feature = "batch-pilot")]
 use std::collections::HashMap;
 use id::TreeIdentity;
 pub use id::{ChildId, Destination, NodeId, TreeError};
-#[cfg(feature = "batch-pilot")]
 pub use batch::{BatchLayoutError, BatchLayoutStats};
 use structural_guard::{BindContext, ContextModel, HandleLookup, HandleModel, InsertionArena, InsertionModel,
     incarnation, insert_optional_entry, insert_record, next_incarnation,
@@ -40,7 +37,6 @@ const ROOT_INCARNATION: u64 = 0;
 
 pub(crate) type LayoutNode = records::Node<NodeKey, DefaultKey>;
 
-#[cfg(feature = "batch-pilot")]
 #[derive(Debug, Clone, Copy)]
 enum BatchStart {
     First,
@@ -48,7 +44,6 @@ enum BatchStart {
     Handoff,
 }
 
-#[cfg(feature = "batch-pilot")]
 impl BatchStart {
     fn changed(&mut self) {
         if matches!(self, Self::Default(_)) {
@@ -60,7 +55,6 @@ impl BatchStart {
 /// Which solver produced the published rectangles. The Batch scheduler keeps
 /// its window and node sizes in its own frame, so readers of the published
 /// layout such as the SVG writer must look there instead of in `layout_data`.
-#[cfg(feature = "batch-pilot")]
 #[derive(Debug, Clone, Default)]
 enum Published {
     #[default]
@@ -70,7 +64,6 @@ enum Published {
     Snapshot(Arc<BatchSnapshot>),
 }
 
-#[cfg(feature = "batch-pilot")]
 #[derive(Debug)]
 struct BatchSnapshot {
     window: Xy<f32>,
@@ -99,12 +92,9 @@ pub struct LayoutTree<T = ()> {
     warnings: Vec<LayoutWarning<NodeId>>,
     tail_edits: TailEdits<NodeKey>,
     tail_stack: Option<StackTail>,
-    #[cfg(feature = "batch-pilot")]
     batch_start: BatchStart,
     // Allocate the Batch workspace when the first changed solve needs it.
-    #[cfg(feature = "batch-pilot")]
     batch: Vec<batch::State>,
-    #[cfg(feature = "batch-pilot")]
     published: Published,
 }
 
@@ -129,11 +119,8 @@ impl<T: Clone> Clone for LayoutTree<T> {
             warnings,
             tail_edits: TailEdits::Other,
             tail_stack: None,
-            #[cfg(feature = "batch-pilot")]
             batch_start: BatchStart::First,
-            #[cfg(feature = "batch-pilot")]
             batch: Vec::new(),
-            #[cfg(feature = "batch-pilot")]
             published: self.published_snapshot(),
         }
     }
@@ -170,18 +157,14 @@ impl<T> LayoutTree<T> {
             root, owner: Arc::new(TreeIdentity { root }),
             next_incarnation: 1, layout_data, warnings: Vec::new(),
             tail_edits: TailEdits::Other, tail_stack: None,
-            #[cfg(feature = "batch-pilot")]
             batch_start: BatchStart::First,
-            #[cfg(feature = "batch-pilot")]
             batch: Vec::new(),
-            #[cfg(feature = "batch-pilot")]
             published: Published::Default,
         }
     }
 
     /// The window of the published layout.
     pub(crate) fn published_window(&self) -> Xy<f32> {
-        #[cfg(feature = "batch-pilot")]
         match &self.published {
             Published::Default => {}
             Published::Batch => {
@@ -196,7 +179,6 @@ impl<T> LayoutTree<T> {
 
     /// The unsnapped size of a node in the published layout.
     pub(crate) fn published_size(&self, key: NodeKey, node: &LayoutNode) -> Xy<f32> {
-        #[cfg(feature = "batch-pilot")]
         match &self.published {
             Published::Default => {}
             Published::Batch => {
@@ -214,7 +196,6 @@ impl<T> LayoutTree<T> {
         node.layout.size()
     }
 
-    #[cfg(feature = "batch-pilot")]
     fn published_snapshot(&self) -> Published {
         match &self.published {
             Published::Default => Published::Default,
@@ -276,9 +257,7 @@ impl<T> LayoutTree<T> {
             Destination::LastChildOf(parent) => MoveDestination::LastChildOf(self.raw_handle(parent)),
             Destination::Before(sibling) => MoveDestination::Before(self.raw_handle(sibling)),
         };
-        #[cfg(feature = "batch-pilot")]
         let key = node.key;
-        #[cfg(feature = "batch-pilot")]
         let retained_reorder = (|| {
             let moved = self.nodes.get(key)?;
             let parent = moved.parent?;
@@ -292,7 +271,6 @@ impl<T> LayoutTree<T> {
         })();
         let live = self.nodes.len();
         let result = links::relocate::move_handles(self, node, destination, live);
-        #[cfg(feature = "batch-pilot")]
         if result.is_ok() && let Some((parent, old_previous, layout)) = retained_reorder
             && let Some(batch) = self.batch.first_mut()
         {
@@ -350,7 +328,6 @@ impl<T> LayoutTree<T> {
         if node.params.same_input(&params) {
             return Ok(());
         }
-        #[cfg(feature = "batch-pilot")]
         {
             self.batch_start.changed();
             if let Some(batch) = self.batch.first_mut() {
@@ -410,7 +387,6 @@ impl<T> LayoutTree<T> {
     pub fn remove(&mut self, node: &ChildId) -> Result<(), TreeError> {
         let (i, parent, record) = self.resolve_child(node)?;
         let retired_leaf = if self.contexts.is_some() && record.first_child.is_none() { record.context } else { None };
-        #[cfg(feature = "batch-pilot")]
         let local_tail = self.batch.first().and_then(|batch| batch.removable_tail(i));
         self.record_tail_edit(i, parent, false);
         self.unlink(i, parent)?;
@@ -419,7 +395,6 @@ impl<T> LayoutTree<T> {
             // payload directly so it drops after the handle becomes stale.
             self.nodes.remove(i).ok_or(TreeError::StaleNode)?;
             let retired = self.contexts.as_mut().and_then(|contexts| contexts.remove(key));
-            #[cfg(feature = "batch-pilot")]
             if let Some(tail) = local_tail && let Some(batch) = self.batch.first_mut() {
                 batch.record_local_removal(tail);
             }
@@ -427,7 +402,6 @@ impl<T> LayoutTree<T> {
             return Ok(());
         }
         let result = removal::remove_owned_tree(self, i);
-        #[cfg(feature = "batch-pilot")]
         if result.is_ok() && let Some(tail) = local_tail && let Some(batch) = self.batch.first_mut() {
             batch.record_local_removal(tail);
         }
@@ -487,7 +461,6 @@ impl<T> LayoutTree<T> {
         self.invalidate_hidden_grid_edit(i);
         self.tail_edits = TailEdits::Other;
         if let Some(node) = self.nodes.get_mut(i) {
-            #[cfg(feature = "batch-pilot")]
             {
                 self.batch_start.changed();
                 if let Some(batch) = self.batch.first_mut() { batch.content_changed(i); }
@@ -499,7 +472,6 @@ impl<T> LayoutTree<T> {
 
     /// Makes the next `solve_layout` a full solve. Use it when the measure function changes, for example after a font change.
     pub fn invalidate(&mut self) {
-        #[cfg(feature = "batch-pilot")]
         {
             self.batch_start.changed();
             if let Some(batch) = self.batch.first_mut() { batch.invalidate(); }
@@ -586,14 +558,12 @@ impl<T> LayoutTree<T> {
 
     /// Solves an acyclic layout with the experimental batch scheduler and
     /// zero intrinsic measurements.
-    #[cfg(feature = "batch-pilot")]
     pub fn solve_layout_batch(&mut self, window: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError> {
         self.solve_batch_owned(window, zero_text::<T>, zero_content::<T>, false)
     }
 
     /// Solves an acyclic layout with the experimental batch scheduler and
     /// a text measurer.
-    #[cfg(feature = "batch-pilot")]
     pub fn solve_layout_batch_with_measure(
         &mut self, window: Xy<f32>,
         text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
@@ -607,7 +577,6 @@ impl<T> LayoutTree<T> {
     /// The first subsequent call that needs work builds the Batch graph.
     /// A rejected graph leaves the previously published rectangle data and warnings in place.
     /// The default solver may call the measurers while checking the first graph.
-    #[cfg(feature = "batch-pilot")]
     pub fn solve_layout_batch_with_measurers(
         &mut self, window: Xy<f32>,
         text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
@@ -616,7 +585,6 @@ impl<T> LayoutTree<T> {
         self.solve_batch_owned(window, text, content, true)
     }
 
-    #[cfg(feature = "batch-pilot")]
     fn solve_batch_owned(
         &mut self,
         window: Xy<f32>,
@@ -691,7 +659,6 @@ impl<T> LayoutTree<T> {
         content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
         cache_text: bool,
     ) -> IncrementalRelayoutOutcome {
-        #[cfg(feature = "batch-pilot")]
         {
             self.batch_start.changed();
             if let Some(batch) = self.batch.first_mut() { batch.output_changed(); }
@@ -714,10 +681,8 @@ impl<T> LayoutTree<T> {
         let next = next_incarnation(self.nodes.len(), id).ok_or(TreeError::Capacity)?;
         let (i, _) = insert_record(&mut self.nodes, &mut self.contexts, LayoutNode::new(params, id), context)?;
         self.next_incarnation = next;
-        #[cfg(feature = "batch-pilot")]
         let batch_was_clean = self.batch.first().is_some_and(batch::State::can_record_tail);
         self.link(i, parent, last, None);
-        #[cfg(feature = "batch-pilot")]
         if let Some(batch) = self.batch.first_mut() {
             batch.record_local_append(batch_was_clean, &self.nodes, i, parent, last);
         }
@@ -902,7 +867,6 @@ impl<T> links::LinkStore for LayoutTree<T> {
     fn edit_links(&mut self, key: NodeKey, edit: links::Edit<NodeKey>) {
         if let Some(node) = self.nodes.get_mut(key) {
             links::apply(node, edit);
-            #[cfg(feature = "batch-pilot")]
             {
                 self.batch_start.changed();
                 if let Some(batch) = self.batch.first_mut() { batch.graph_changed(); }
@@ -935,7 +899,6 @@ struct Adapter<'a, T, M, C> {
     text: M,
     content: C,
     cache_text: WrappedHeightCache,
-    #[cfg(feature = "batch-pilot")]
     first_stack_population: u32,
     // The solver's borrowed-data interface is total. A missing internal key
     // has no links or callbacks and its writes stay in this adapter.
@@ -946,7 +909,6 @@ struct Adapter<'a, T, M, C> {
 enum WrappedHeightCache {
     Disabled,
     Flow,
-    #[cfg(feature = "batch-pilot")]
     Batch,
 }
 
@@ -961,7 +923,6 @@ impl WrappedHeightCache {
             Self::Flow => has_flow,
             // The batch solver's sizing records live outside the default
             // solver, so its layout data cannot classify a batch frame.
-            #[cfg(feature = "batch-pilot")]
             Self::Batch => true,
         }
     }
@@ -971,7 +932,6 @@ impl<'a, T, M, C> Adapter<'a, T, M, C> {
     fn new(tree: &'a mut LayoutTree<T>, text: M, content: C) -> Self {
         Self {
             tree, text, content, cache_text: WrappedHeightCache::Disabled,
-            #[cfg(feature = "batch-pilot")]
             first_stack_population: 0,
             missing_layout: NodeLayoutData::new(),
         }
@@ -1037,7 +997,6 @@ where
 
     fn retains_output_rects(&self) -> bool { true }
 
-    #[cfg(feature = "batch-pilot")]
     #[inline]
     fn stack_leaf_count_hint(&self, id: NodeKey) -> u32 {
         let Some(parent) = self.tree.nodes.get(id) else { return 0; };
@@ -1055,7 +1014,6 @@ where
         records::leaf_count_hint(first, last, capacity)
     }
 
-    #[cfg(feature = "batch-pilot")]
     #[inline(always)]
     fn first_stack_population_hint(&self) -> u32 { self.first_stack_population }
 
@@ -1157,7 +1115,6 @@ where
     }
 }
 
-#[cfg(feature = "batch-pilot")]
 impl<T, M, C> batch::MemoSource for Adapter<'_, T, M, C>
 where
     M: FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
@@ -1281,7 +1238,6 @@ fn max_line_chars(wrap_width: Option<f32>) -> usize {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "batch-pilot")]
     #[test]
     fn batch_workspace_is_deferred_until_a_changed_solve() {
         let scale = PixelScale::new(1.25);

@@ -3,22 +3,19 @@
 
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size, X, Y};
 use crate::fill_budget;
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::{Pos, node_data::NodeLayoutData};
 use crate::node_flags::{NodeFlags, slot_index};
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::FloatBounds;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::Arrange;
 use crate::prepare_frame::FrameFloat;
 use crate::prepare_nodes::{Records, StartActions, Summary};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::prepare_nodes::{install_fixed, seed_pixels};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::placement_work::PlacementWork;
 #[cfg(verus_keep_ghost)]
 use crate::placement::kernel::PlacementWork;
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::vec_memory::{CapacityMemory, FallibleVecMemory, VecMemory};
 #[cfg(verus_keep_ghost)]
 use crate::vec_memory::CapacityModel;
@@ -190,18 +187,16 @@ fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) 
 ))]
 fn finish_parent<T: Records + ?Sized>(
     tree: &mut T, parent: T::Id, axis: Axis, width: f32, height: f32, share: f32, count: u32,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] pair: bool,
+    pair: bool,
 ) -> Summary {
     let mut data = T::empty_record();
     data.publish_axis(X, width, width, 0);
     data.publish_axis(Y, height, height, 0);
     let share_index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(share_index, share);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { data.levels[share_index] = 2; }
     data.flags.0 |= NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y;
     data.n_placed_children = count;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if pair { data.prepared_placement = NodeLayoutData::PREPARED_PAIR; }
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -245,7 +240,7 @@ fn finish_parent<T: Records + ?Sized>(
 ))]
 fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
     tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: f32, height: f32, expected: u32,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] ids: &mut Vec<T::Id>,
+    ids: &mut Vec<T::Id>,
 ) -> Option<Summary> {
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, 0.0, expected as f32);
@@ -258,7 +253,6 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
         assert(final_words::<T::Float>(data) == size_words::<T::Float>(uniform_size(axis, width, height, share)));
         reveal(leaf_path);
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut aligned = true;
     let mut count = 0;
     let mut next = Some(first);
@@ -287,7 +281,6 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
         let prior = save_ids(ids);
         #[cfg(verus_keep_ghost)]
         let accepted = save_declaration(leaf);
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if COLLECT {
             aligned &= matches!(*leaf.position.component(axis.other()), Pos::Start);
             T::LeafMemory::push_reserved(ids, child);
@@ -324,10 +317,9 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
         count += 1;
     }
     if count != expected { return None; }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if COLLECT && !aligned { T::LeafMemory::clear(ids); }
     let summary = finish_parent(tree, parent, axis, width, height, share, count,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] false,
+        false,
     );
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -354,7 +346,6 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
 }
 
 /// Record just the IDs. Both dimensions are shared by the completed run.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(never)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(summary =>
@@ -397,7 +388,6 @@ fn prepare_unit_queue<T: StartActions + ?Sized>(
     summary
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -424,7 +414,6 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
     tree.packed_stack_leaves().uniform_ids = ids;
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(size =>
@@ -449,7 +438,6 @@ fn fixed_size(params: &LayoutParams, cross: Axis) -> Option<[f32; 2]> {
 
 /// The ordinary install still preserves compatible fixed records. Only the
 /// temporary placement inputs are shared, after checking the current leaf.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(never)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(installed =>
@@ -537,7 +525,6 @@ fn install_fixed_run<T: StartActions + ?Sized>(
     count == expected
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(never)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(summary =>
@@ -624,7 +611,6 @@ fn prepare_two<T: Records + ?Sized>(
     let asize = share * aw;
     let bsize = share * bw;
     if !T::Float::finite(total) || !T::Float::finite(asize) || !T::Float::finite(bsize) { return None; }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let pair = matches!(*a.position.component(axis.other()), Pos::Start)
         && matches!(*b.position.component(axis.other()), Pos::Start);
 
@@ -635,7 +621,7 @@ fn prepare_two<T: Records + ?Sized>(
     data.publish_axis(axis, bsize, bsize, 3);
     *tree.edit(second) = data;
     Some(finish_parent(tree, parent, axis, width, height, share, 2,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] pair,
+        pair,
     ))
 }
 
@@ -651,10 +637,9 @@ fn prepare_two<T: Records + ?Sized>(
 pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: bool>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
     let ChildrenLayout::Stack { axis, spacing, arrange } = params.children_layout else { return None; };
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let forward = !params.children_origin_flipped.x && !params.children_origin_flipped.y
         && matches!(arrange, Arrange::Start);
-    #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+    #[cfg(any())]
     let _ = arrange;
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     let [left, right] = params.padding.x;
@@ -669,7 +654,6 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
     proof! { tree.order().node_facts(parent); }
     let first_size = tree.params(first).size;
     if !matches!((first_size.x, first_size.y), (Size::Fill, Size::Fill)) {
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if !REGISTERED_PIXELS && forward
             && matches!((first_size.x, first_size.y), (Size::Pixels(_), Size::Pixels(_)))
         {
@@ -688,17 +672,15 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
     }
     // Summing unit weights up to 2^24 is exact in binary32.
     if expected >= 128 && expected <= 16_777_216 {
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let capture = if forward && matches!(eligible_leaf::<T, true>(tree, first),
             Some(leaf) if matches!(*leaf.position.component(axis.other()), Pos::Start))
         {
             let workspace = tree.packed_stack_leaves();
             workspace.uniform_capture_open && workspace.uniform_run.is_none() && tree.stack_leaf_hint().is_some()
         } else { false };
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let prepared = if capture { prepare_unit_queue(tree, parent, first, axis, width, height, expected) }
             else { prepare_unit::<T, false>(tree, parent, first, axis, width, height, expected, &mut T::LeafMemory::empty()) };
-        #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+        #[cfg(any())]
         let prepared = prepare_unit::<T, false>(tree, parent, first, axis, width, height, expected);
         if prepared.is_some() { return prepared; }
     }
@@ -735,9 +717,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
     // each leaf Regular reads EvenShare and its Final reads Regular.
     let mut base = T::empty_record();
     base.publish_axis(axis.other(), cross, cross, 2);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut pair = count == 2;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let cross_axis = axis.other();
     let mut next = Some(first);
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -764,7 +744,6 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
         }
         let params = tree.params(child);
         let value = share * params.fill_weight;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         { pair = pair && matches!(*params.position.component(cross_axis), Pos::Start); }
         let mut data = base;
         data.publish_axis(axis, value, value, 3);
@@ -804,11 +783,11 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
         }
     }
     Some(finish_parent(tree, parent, axis, width, height, share, count,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] pair,
+        pair,
     ))
 }
 
-#[cfg(all(test, feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
     use crate::{LayoutData, TreeAdapter, Xy, XyRect, place::Place, sizing_pass, vec_memory::RustVec};

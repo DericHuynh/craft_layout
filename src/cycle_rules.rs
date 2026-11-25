@@ -122,11 +122,9 @@ pub fn enter(state: u32) -> Entry {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 pub enum Route { Structural, Cycle, Flow, Queue }
 
 #[inline]
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns route(structural, cyclic, flow, window_changed), no_unwind))]
 pub fn route(structural: bool, cyclic: bool, flow: bool, window_changed: bool) -> Route {
@@ -337,7 +335,7 @@ pub fn same_intrinsic_constraint(opposite_state: u32, resolved_bits: u32, saved_
 
 
 // Binary32 bit access is a total primitive and preserves every representation.
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) trait SlotBits: Copy {
     fn bits(self) -> u32;
 }
@@ -352,13 +350,12 @@ pub(crate) trait SlotBits: Copy {
 }
 }
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 impl SlotBits for f32 {
     #[inline(always)]
     fn bits(self) -> u32 { self.to_bits() }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
@@ -385,7 +382,6 @@ pub(crate) open spec fn solved_pixel_matches<T: SlotBits>(
 
 /// Retention requires both the Regular and Final slots on both axes to be
 /// solved and to match the corresponding freshly seeded binary32 words.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>

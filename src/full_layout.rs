@@ -13,10 +13,8 @@ use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait Access: sizing_pass::Access {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     type Change: Copy;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn changes(&mut self) -> (&mut bool, &mut bool, &mut Vec<Self::Change>, &mut Vec<Self::Id>);
 
@@ -28,15 +26,12 @@ pub(crate) trait Access: sizing_pass::Access {
     ))]
     fn place_full(&mut self) -> RootPlacement<Self::Id>;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn keeps_rectangles(&self) -> bool;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn tracking_topology(&mut self) -> &mut bool;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires old(self).order().ordered(),
         ensures final(self).order() == old(self).order(),
@@ -52,7 +47,6 @@ pub(crate) trait Access: sizing_pass::Access {
     no_unwind
 ))]
 fn begin<T: Access + ?Sized, M: VecMemory>(tree: &mut T) {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         tree.packed_stack_leaves().clear::<M>();
         let (children, unknown, declarations, content) = tree.changes();
@@ -61,7 +55,7 @@ fn begin<T: Access + ?Sized, M: VecMemory>(tree: &mut T) {
         M::clear(declarations);
         M::clear(content);
     }
-    #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+    #[cfg(any())]
     let _ = tree;
 }
 
@@ -76,7 +70,6 @@ fn begin<T: Access + ?Sized, M: VecMemory>(tree: &mut T) {
 ))]
 fn finish<T: Access + ?Sized>(tree: &mut T) -> RootPlacement<T::Id> {
     let placement = tree.place_full();
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         tree.packed_stack_leaves().uniform_capture_open = false;
         if tree.keeps_rectangles() { *tree.tracking_topology() = true; }
@@ -105,7 +98,6 @@ pub(crate) fn run<T: Access + ?Sized, M: VecMemory, const REGISTERED_PIXELS: boo
 
 /// Run the owned full solve with the selected preparation and cycle policies.
 #[inline(never)]
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     requires old(tree).order().ordered(), old(tree).order().closed_subtrees(),

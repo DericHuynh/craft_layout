@@ -76,7 +76,6 @@ pub fn is_start(flags: u32, mask: u32) -> bool {
     flags & mask != 0
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(

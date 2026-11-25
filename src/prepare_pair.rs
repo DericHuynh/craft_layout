@@ -6,7 +6,6 @@ use crate::declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, Si
 use crate::fill_budget;
 use crate::node_data::NodeLayoutData;
 use crate::node_flags::{NodeFlags, slot_index};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::Pos;
 use crate::prepare_frame::{self, FrameFloat};
 use crate::prepare_nodes::Records;
@@ -48,7 +47,6 @@ struct BoundedLeaf {
     weight: f32,
     bound: Kind,
     spans: bool,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     start: bool,
 }
 
@@ -79,7 +77,6 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
     Some(BoundedLeaf {
         main, cross: cross_size, margins, outer_cross, weight: params.fill_weight, bound,
         spans: params.grid_span.x > 1 || params.grid_span.y > 1,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
     })
@@ -111,7 +108,6 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: f32,
     data.publish_axis(axis, leaf.main, size, 0);
     data.publish_axis(axis.other(), leaf.cross, leaf.cross, 0);
     data.publish_slot(bound_index, bound);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         data.levels[bound_index] = 3;
         data.levels[slot_index(axis, Kind::Final)] = 4;
@@ -189,7 +185,6 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     let flags = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };
     #[allow(unused_mut)]
     let mut data = publish_parent::<T>(params, axis, main, spacing, cross_padding, max_cross, flags, share)?;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if a.start && b.start { data.prepared_placement |= NodeLayoutData::PREPARED_PAIR; }
     *tree.edit(first) = publish_leaf::<T>(axis, &a, a_bound, a_size);
     *tree.edit(second) = publish_leaf::<T>(axis, &b, b_bound, b_size);
@@ -215,14 +210,13 @@ fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: 
     data.publish_axis(axis, main, main, 0);
     prepare_frame::publish_fit::<T::Float>(cross, max_cross, params.image, Some(axis), spacing, 2, cross_padding,
         &mut data.flags.0, &mut data.values,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] &mut data.levels,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] 1);
+        &mut data.levels,
+        1);
     let fit = data.values[slot_index(cross, Kind::Regular)];
     if !T::Float::finite(fit) { return None; }
     data.publish_axis(cross, fit, fit, 1);
     let share_index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(share_index, share);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     { data.levels[share_index] = 2; }
     Some(data)
 }
@@ -236,7 +230,6 @@ struct FillLeaf {
     outer_cross: f32,
     weight: f32,
     spans: bool,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     start: bool,
 }
 #[inline(always)]
@@ -275,7 +268,6 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     Some(FillLeaf {
         min, max, cross: cross_size, margins, outer_cross, weight: params.fill_weight,
         spans: params.grid_span.x > 1 || params.grid_span.y > 1,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
     })
@@ -339,7 +331,6 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
     let spans = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };
     #[allow(unused_mut)]
     let mut data = publish_parent::<T>(params, axis, main, spacing, cross_padding, max_cross, spans | NodeFlags::flex_child(axis), share)?;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if a.start && b.start { data.prepared_placement |= NodeLayoutData::PREPARED_PAIR; }
     *tree.edit(first) = filled_leaf::<T>(axis, &a, a_size);
     *tree.edit(second) = filled_leaf::<T>(axis, &b, b_size);
@@ -349,7 +340,7 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
     Some((cross, fit))
 }
 
-#[cfg(all(test, feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn ready_fill_pair_preserves_resolver_values_and_ranks() {
     use crate::{Arrange, LayoutData, TreeAdapter, XyRect, declarations::{Margin, X, Xy, Y},
@@ -413,7 +404,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
     }
 }
 
-#[cfg(all(test, feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
     use crate::{Arrange, LayoutData, PixelScale, Place, TreeAdapter, XyRect, declarations::{X, Xy, Y}};

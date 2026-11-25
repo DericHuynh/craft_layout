@@ -32,7 +32,6 @@ use sizing_requests::{Request, target};
 mod intrinsic;
 use intrinsic::fit_content;
 pub(crate) use intrinsic::{IntrinsicContent, IntrinsicRows};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 pub(crate) use intrinsic::IntrinsicOracle;
 #[cfg(verus_keep_ghost)]
 pub(crate) use intrinsic::{flow_intrinsic, flow_intrinsic_value, free_intrinsic, free_intrinsic_value,
@@ -41,7 +40,6 @@ pub(crate) use intrinsic::{flow_intrinsic, flow_intrinsic_value, free_intrinsic,
     stack_intrinsic_value, stack_intrinsic_warnings, stack_rows};
 #[cfg(verus_keep_ghost)]
 use intrinsic::{intrinsic_effects_stable, measurement_inputs_stable, text_request};
-#[cfg(feature = "incremental")]
 pub(crate) use intrinsic::intrinsic_content;
 
 #[path = "sizing_finish/flow.rs"]
@@ -753,7 +751,6 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
 
 /// A numeric Final can publish its Regular directly when no bound or grid
 /// assignment has to run. Report whether the intrinsic warning check applies.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>

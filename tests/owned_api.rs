@@ -1,5 +1,3 @@
-#![cfg(feature = "incremental")]
-
 use keru_layout::{ChildrenLayout, Destination, IncrementalRelayoutOutcome, LayoutParams, LayoutTree, Size, TextContent, TreeError, Xy};
 
 #[test]

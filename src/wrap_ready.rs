@@ -7,21 +7,20 @@ use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::FrameFloat;
 use crate::prepare_nodes::Records;
 use crate::prepare_nodes::StartActions;
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::{
     packed_stack_leaf::{PreparedStackLeaf, StackLeafGroup},
     vec_memory::{FallibleVecMemory, VecMemory, try_append},
 };
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::Arrange;
 #[cfg(verus_keep_ghost)]
 use crate::placement::geometry::Arrange;
 
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::Pos;
 #[cfg(not(verus_keep_ghost))]
 use crate::{flow::{wrap_lines, wrap_metrics}, placement_geometry::FloatBounds, solve::cycle_rules};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::solve::dependency_rules;
 #[cfg(verus_keep_ghost)]
 use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules,
@@ -135,7 +134,6 @@ fn independent(params: &LayoutParams, axis: Axis) -> bool {
     params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -225,11 +223,8 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     }
     let mut children = 0u32;
     let mut has_fills = false;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut direct_start = true;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut share_level = dependency_rules::next_level(data.levels[main_final]);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut cross_level = 0;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -269,14 +264,12 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
                 || record.flags.check_state(cross, Kind::Final) != SOLVED))
         { return; }
         has_fills |= fill;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         { direct_start &= starts_on_cross(params, cross); }
         let base = with_margin(record.values[main_final], margin::<T::Float>(params, axis));
         let preferred = if fill { 0.0 } else { record.values[cross_regular] };
         let rise = with_margin(preferred, margin::<T::Float>(params, cross));
         if !T::Float::finite(base) || !T::Float::finite(rise) { return; }
         children = children.saturating_add(1);
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         {
             share_level = dependency_rules::include_level(share_level, record.levels[main_final]);
             if !fill { cross_level = dependency_rules::include_level(cross_level, record.levels[cross_regular]); }
@@ -290,11 +283,9 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         modes::complete_leaf_path_is_enabled(links, hidden(old(tree)), head, accepted@);
     }
     if children != data.n_placed_children { return; }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let flow_level = dependency_rules::include_level(cross_level, share_level);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let fill_level = dependency_rules::next_level(flow_level);
-    #[cfg(not(any(feature = "incremental", verus_keep_ghost)))]
+    #[cfg(any())]
     let fill_level = 0;
 
     let mut head_of_line = head;
@@ -343,7 +334,6 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     proof! { same_wrap_visibility(old(tree), tree); }
     if all_ready {
         data.flags.0 &= !NodeFlags::DESCENDANTS_NEED_SOLVE;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         {
             data.prepared_placement |= NodeLayoutData::PREPARED_WRAP;
             if direct_start { data.prepared_placement |= NodeLayoutData::PREPARED_WRAP_START; }
@@ -351,14 +341,12 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     }
     data.publish_slot(slot_index(axis, Kind::EvenShare), 0.0);
     data.publish_slot(slot_index(cross, Kind::Flow), total);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         data.levels[slot_index(axis, Kind::EvenShare)] = share_level;
         data.levels[slot_index(cross, Kind::Flow)] = flow_level;
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 struct PackedRun<I> {
     rows: Vec<PreparedStackLeaf<I>>,
@@ -428,7 +416,6 @@ fn save_rows<I: Copy>(rows: &Vec<PreparedStackLeaf<I>>) -> (saved: Ghost<Seq<Pre
 { Ghost(rows@) }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(run =>
@@ -486,12 +473,11 @@ fn take_run<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Pac
 ))]
 pub(crate) fn try_leaf_wrap<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<u32> {
     let ChildrenLayout::Wrap { axis, .. } = tree.params(parent).children_layout else { return None; };
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut run = take_run(tree, parent);
     // Keep axis selection outside both child walks.
     let result = match axis {
-        Axis::X => prepare_leaf_wrap::<T, true>(tree, parent, #[cfg(any(feature = "incremental", verus_keep_ghost))] &mut run),
-        Axis::Y => prepare_leaf_wrap::<T, false>(tree, parent, #[cfg(any(feature = "incremental", verus_keep_ghost))] &mut run),
+        Axis::X => prepare_leaf_wrap::<T, true>(tree, parent, &mut run),
+        Axis::Y => prepare_leaf_wrap::<T, false>(tree, parent, &mut run),
     };
     #[cfg(verus_keep_ghost)]
     let prepared = wrap_projection(tree);
@@ -500,7 +486,6 @@ pub(crate) fn try_leaf_wrap<T: StartActions + ?Sized>(tree: &mut T, parent: T::I
         let (links, hidden) = prepared@;
         assert(result.is_some() ==> modes::enabled_siblings(links, hidden, links.first(parent)));
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     if let Some(mut run) = run {
         #[cfg(verus_keep_ghost)]
         let before_packed = wrap_projection(tree);
@@ -560,7 +545,7 @@ pub(crate) fn try_leaf_wrap<T: StartActions + ?Sized>(tree: &mut T, parent: T::I
 ))]
 fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     tree: &mut T, parent: T::Id,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] run: &mut Option<PackedRun<T::Id>>,
+    run: &mut Option<PackedRun<T::Id>>,
 ) -> Option<u32> {
     let params = tree.params(parent);
     let ChildrenLayout::Wrap { spacing, line_spacing, .. } = params.children_layout else { return None; };
@@ -600,7 +585,6 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     let mut has_fills = false;
     // A run of zero margins can publish its cross Fill sizes without rereading them.
     let mut line_zero_margins = true;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut direct_start = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant tree.order() == old(tree).order(), tree.order().ordered(),
@@ -648,7 +632,6 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         let zero_margins = left.is_zero() && right.is_zero() && top.is_zero() && bottom.is_zero();
         #[cfg(verus_keep_ghost)]
         let admitted_rows = save_run(run);
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         {
             direct_start = direct_start && zero_margins && matches!(p.position.component(cross), Pos::Start);
             if !direct_start {
@@ -674,8 +657,8 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         if count != 0 && wrap_lines::beyond_limit(combined, limit) {
             if !write_leaf_line::<T, HORIZONTAL>(
                 tree, parent, head, count, height, later_line, line_zero_margins,
-                #[cfg(any(feature = "incremental", verus_keep_ghost))] run,
-                #[cfg(any(feature = "incremental", verus_keep_ghost))] spacing,
+                run,
+                spacing,
             ) { return None; }
             #[cfg(verus_keep_ghost)]
             proof! {
@@ -726,8 +709,8 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     if population < 4 { return None; }
     if !write_leaf_line::<T, HORIZONTAL>(
         tree, parent, head, count, height, later_line, line_zero_margins,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] run,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))] spacing,
+        run,
+        spacing,
     ) { return None; }
     #[cfg(verus_keep_ghost)]
     proof! { if recording(run) { assert(run_ids(run) =~= accepted@); } }
@@ -738,12 +721,10 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     parent_data.n_placed_children = population;
     parent_data.publish_slot(slot_index(axis, Kind::EvenShare), 0.0);
     parent_data.publish_slot(slot_index(cross, Kind::Flow), total);
-    #[cfg(feature = "incremental")]
     {
         parent_data.levels[slot_index(axis, Kind::EvenShare)] = 2;
         parent_data.levels[slot_index(cross, Kind::Flow)] = 3;
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         parent_data.prepared_placement |= NodeLayoutData::PREPARED_WRAP;
         if direct_start { parent_data.prepared_placement |= NodeLayoutData::PREPARED_WRAP_START; }
@@ -770,21 +751,18 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
 fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32,
     cross: f32, mut line_start: bool, zero_margins: bool,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] run: &mut Option<PackedRun<T::Id>>,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))] spacing: f32,
+    run: &mut Option<PackedRun<T::Id>>,
+    spacing: f32,
 ) -> bool {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut first = true;
     #[cfg(verus_keep_ghost)]
     let expected = save_line(tree, next, count);
     use crate::declarations::{X, Y};
     let cross_axis = if HORIZONTAL { Y } else { X };
     let metrics = [0, T::Float::bits(cross)];
-    #[cfg(feature = "incremental")]
     use crate::StructuralChange;
     #[cfg(verus_keep_ghost)]
     use crate::structural::kernel::StructuralChange;
-    #[cfg(feature = "incremental")]
     use crate::fixed_leaf_cache;
     #[cfg(verus_keep_ghost)]
     use crate::fixed_leaf_cache::runtime as fixed_leaf_cache;
@@ -855,7 +833,6 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
                 desired.parent_flow = metrics;
                 *tree.edit(child) = desired;
             } else {
-                #[cfg(any(feature = "incremental", verus_keep_ghost))]
                 if !matches!(record.structural_change, StructuralChange::Clean) || !record.fixed_leaf_summary.is_empty() {
                     let edited = tree.edit(child);
                     edited.structural_change = StructuralChange::Clean;
@@ -863,7 +840,6 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
                 }
             }
         }
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if let Some(run) = run {
             if run.recording {
                 #[cfg(not(verus_keep_ghost))]

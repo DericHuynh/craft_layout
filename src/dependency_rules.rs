@@ -14,7 +14,6 @@ pub enum Input<I = ()> { None, OppositeFinal, ParentFinal, ParentShare(I), Intri
 impl Form {
     /// Primary source of a resolved size declaration. Intrinsic content may
     /// additionally read the opposite Final for its constraints or grid tracks.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.input(stack_item), no_unwind))]
@@ -41,14 +40,12 @@ impl Form {
     }
 
     /// An intrinsic parent may read its children while computing this declaration.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.reads_children(), no_unwind))]
     pub fn reads_children(self) -> bool { matches!(self, Self::Intrinsic) }
 
     /// A single pass finds both aspect ratios and cross-constrained intrinsic slots.
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.reads_opposite_final(constrained), no_unwind))]
@@ -87,7 +84,6 @@ pub fn reads_parent_axis(same_axis: bool, in_flow: bool, grid_main: bool) -> boo
     same_axis || (in_flow && grid_main)
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns next_level(level), no_unwind))]
@@ -96,7 +92,6 @@ pub fn next_level(level: u16) -> u16 {
 }
 
 /// Start measuring a slot with a fresh dependency level.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(previous =>
@@ -110,7 +105,6 @@ pub(crate) fn capture_level(current: &mut u16) -> u16 {
 }
 
 /// Record a dependency of the enclosing slot, saturating at the rank sentinel.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -122,7 +116,6 @@ pub(crate) fn include_level(current: u16, dependency: u16) -> u16 {
     if current >= next { current } else { next }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -135,7 +128,6 @@ pub(crate) fn publish_level(levels: &mut [u16], index: usize, level: u16) {
 }
 
 /// A specialized Final consumes its Regular, so its rank is one step later.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -151,14 +143,12 @@ pub fn publish_levels(levels: &mut [u16], regular: usize, resolved: usize, level
 
 /// The final bucket is a sentinel. It forces fresh measurement before the
 /// queue would need to order two inputs whose mathematical ranks are larger.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns queueable(level), no_unwind))]
 pub fn queueable(level: u16) -> bool { level != u16::MAX }
 
 /// Charge the next queued slot before attempting to compute it.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>

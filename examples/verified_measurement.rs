@@ -151,7 +151,6 @@ fn main() {
         content.sample_height
     );
 
-    #[cfg(feature = "incremental")]
     {
         use keru_layout::{ContentMeasure, LayoutParams, LayoutTree, Pos, Size, Xy};
         let mut tree = LayoutTree::new();

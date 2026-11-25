@@ -6,9 +6,7 @@ use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::FrameFloat;
 use crate::prepare_leaf::aspect_size;
 use crate::prepare_nodes::{StartActions, Summary};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::{Pos, packed_stack_leaf::PreparedStackLeaf, vec_memory::try_append};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use super::{reserve_leaf_rows, finish_leaf_rows};
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::{cycle_rules::Kind, sizing_finish::{inner, padding}};
@@ -71,9 +69,7 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
     let main_final = slot_index(main, Kind::Final);
     let cross_regular = slot_index(cross, Kind::Regular);
     let cross_final = slot_index(cross, Kind::Final);
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let expected = tree.record(parent).n_placed_children;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let mut rows: Option<(u32, u32)> = None;
     let mut next = Some(first);
     let mut count = 0u32;
@@ -102,7 +98,6 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         record.values[cross_final] = cross_size;
         record.values[main_regular] = main_size;
         record.values[main_final] = main_size;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         let row = if count < expected && matches!(*params.position.component(cross), Pos::Start) {
             let [leading, trailing] = *params.margin.component(main);
             let [cross_leading, _] = *params.margin.component(cross);
@@ -118,7 +113,6 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         } else { None };
         next = tree.sibling(child);
         *tree.edit(child) = record;
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         if let Some(row) = row {
             if count == 0 { rows = reserve_leaf_rows(tree, parent, expected); }
             if rows.is_some() && !try_append::<_, T::LeafMemory>(&mut tree.packed_stack_leaves().rows, row) {
@@ -134,7 +128,6 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
     parent_record.flags.0 |= flags;
     parent_record.n_placed_children = count;
     *tree.edit(parent) = parent_record;
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     finish_leaf_rows(tree, parent, rows, count);
     Some(Summary { nodes: count.saturating_add(1), needs_solve: false })
 }

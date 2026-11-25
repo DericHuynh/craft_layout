@@ -10,7 +10,7 @@ use crate::place::placement_modes::{FreeStyle, GridStyle, ParentStyle, StackStyl
 use crate::placement::modes::{FreeStyle, GridStyle, ParentStyle, StackStyle, zero_margins};
 #[cfg(verus_keep_ghost)]
 use crate::prepare_frame::FrameWords;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::placement_work::{PlacementWork, update_scale_dirty};
 #[cfg(verus_keep_ghost)]
 use crate::{placement::{PlacementWork, kernel::update_scale_dirty}, prepare_nodes::live};
@@ -266,7 +266,6 @@ pub(crate) fn parent_style(params: &LayoutParams) -> ParentStyle {
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(mark =>
@@ -278,7 +277,6 @@ pub(crate) fn read_work<T: Records + ?Sized>(tree: &T, id: T::Id) -> PlacementWo
     tree.record(id).placement
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -302,7 +300,6 @@ pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<
 }
 
 /// A sequence of scale edits keeps the placement flag set until placement.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(

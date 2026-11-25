@@ -1,5 +1,3 @@
-#![cfg(feature = "incremental")]
-
 use keru_layout::*;
 
 fn px(x: f32, y: f32) -> Xy<Size> {

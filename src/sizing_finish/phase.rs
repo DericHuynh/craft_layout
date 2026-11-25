@@ -9,7 +9,7 @@ use crate::prepare_frame::FrameFloat;
 #[cfg(verus_keep_ghost)]
 use crate::prepare_frame::FrameWords;
 use cycle_rules::{Entry, N_SLOTS};
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::solve::dependency_rules;
 #[cfg(verus_keep_ghost)]
 use crate::dependencies::rules as dependency_rules;
@@ -23,7 +23,6 @@ use vstd::prelude::*;
 pub(crate) struct OpenSlot<I> {
     pub(crate) slot: Request<I>,
     previous: f32,
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     outer_level: u16,
 }
 
@@ -101,7 +100,6 @@ pub(crate) trait PhaseAccess: PhaseModel<Self::Id> {
     #[cfg_attr(verus_keep_ghost, verus_spec(values => ensures *values == Self::provisional(), no_unwind))]
     fn initial_values() -> &'static [f32; N_SLOTS];
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(level =>
         ensures *level == old(self).dependency_level(), final(self).dependency_level() == *final(level),
             final(self).phase_records() == old(self).phase_records(),
@@ -109,7 +107,6 @@ pub(crate) trait PhaseAccess: PhaseModel<Self::Id> {
     ))]
     fn current_level(&mut self) -> &mut u16;
 
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).phase_records() == old(self).phase_records(),
             final(self).dependency_level() == old(self).dependency_level(),
@@ -142,7 +139,6 @@ pub(crate) trait PhaseAccess: PhaseModel<Self::Id> {
     no_unwind
 ))]
 fn record_cycle<A: PhaseAccess + ?Sized>(host: &mut A, slot: Request<A::Id>) {
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     host.saw_cycle();
     let flags = &mut host.edit_record(slot.node).flags;
     let first = cycle_rules::record_cycle_flag(&mut flags.0, slot.vertical);
@@ -181,7 +177,6 @@ pub(crate) fn enter_slot<A: PhaseAccess + ?Sized>(host: &mut A, slot: Request<A:
     let entry = cycle_rules::enter_packed_slot(record.flags.0, axis, slot.kind);
     match entry {
         Entry::Reuse => {
-            #[cfg(any(feature = "incremental", verus_keep_ghost))]
             {
                 let level = cycle_rules::read_slot(&record.levels, axis, slot.kind);
                 let current = host.current_level();
@@ -193,7 +188,7 @@ pub(crate) fn enter_slot<A: PhaseAccess + ?Sized>(host: &mut A, slot: Request<A:
             record_cycle(host, slot);
             None
         }
-        Entry::CheckIntrinsic => Some(cfg!(any(feature = "incremental", verus_keep_ghost))),
+        Entry::CheckIntrinsic => Some(true),
         Entry::Compute => Some(false),
     }
 }
@@ -226,12 +221,10 @@ pub(crate) fn open_slot<A: PhaseAccess + ?Sized, const CHECK: bool>(
             if req.node != slot.node { assert(host.phase_records()(req.node) == old(host).phase_records()(req.node)); }
         }
     }
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     let outer_level = dependency_rules::capture_level(host.current_level());
     OpenSlot {
         slot,
         previous,
-        #[cfg(any(feature = "incremental", verus_keep_ghost))]
         outer_level,
     }
 }
@@ -287,7 +280,6 @@ pub(crate) fn finish_open_slot<A: PhaseAccess + ?Sized, const CHECK: bool>(host:
     } else {
         host.recompute(slot)
     };
-    #[cfg(any(feature = "incremental", verus_keep_ghost))]
     {
         #[cfg(verus_keep_ghost)]
         let prior = save_phases::<A::Id, A>(host);

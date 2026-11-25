@@ -28,7 +28,6 @@ pub fn writes_width_grid(final_slot: bool, main_axis: bool) -> bool {
 }
 
 /// Compare the published track words, including the width used by the search.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns count_changed(old, new), no_unwind))]
@@ -312,7 +311,6 @@ pub fn reuse_width_cells(retained: Option<u32>, key: u32) -> bool {
 
 /// A regional solve of an in-flow grid item reuses the enclosing assignment.
 /// Creating fresh slot data must preserve the cell assigned by that parent.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns preserve_parent_cell(in_flow, grid_parent, cell), no_unwind))]

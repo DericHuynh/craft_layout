@@ -12,13 +12,12 @@ use crate::{prepare_frame::FrameWords, placement::geometry::FloatClassification,
 
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::cycle_rules;
-#[cfg(all(feature = "incremental", not(verus_keep_ghost)))]
+#[cfg(not(verus_keep_ghost))]
 use crate::{StructuralChange, flow::wrap_metrics, solve::{dependency_rules::Form, leaf_retention}};
 #[cfg(verus_keep_ghost)]
 use crate::{cycles::kernel as cycle_rules, dependencies::rules::Form, leaf::kernel as leaf_retention,
     structural::kernel::StructuralChange, wrap_metrics::kernel as wrap_metrics};
 use cycle_rules::{Kind, SOLVED};
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 use crate::node_flags::{NodeFlags, slot_index};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -309,7 +308,6 @@ impl NodeLayoutData {
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -322,7 +320,6 @@ fn declaration(params: &LayoutParams, axis: Axis, kind: Kind) -> Option<Size> {
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -330,7 +327,6 @@ fn block_auto(size: Size, axis: Axis, kind: Kind, block_item: bool) -> bool {
     matches!(size, Size::Auto) && matches!(axis, X) && matches!(kind, Kind::Regular) && block_item
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -339,7 +335,6 @@ fn stable(params: &LayoutParams, axis: Axis, kind: Kind, size: Size, block_item:
     leaf_retention::input(form, matches!(form, Form::Intrinsic) && params.intrinsic_reads_other_axis(axis)).stable(other_known)
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -350,7 +345,6 @@ fn independent_decl(params: &LayoutParams, axis: Axis, kind: Kind, block_item: b
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl NodeLayoutData {
     /// Keep declarations whose complete dependency chain stays inside this leaf.
@@ -472,7 +466,6 @@ impl NodeLayoutData {
     }
 }
 
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(bits => ensures bits == solved_axis_bits(axis), no_unwind))]
@@ -507,7 +500,6 @@ mod tests {
                 assert_eq!(pixels.to_bits(), (-0.0f32).to_bits());
                 assert_eq!(actual.flags, expected.flags);
                 assert_eq!(actual.values.map(f32::to_bits), expected.values.map(f32::to_bits));
-                #[cfg(feature = "incremental")]
                 assert_eq!(actual.levels, expected.levels);
             }
         }

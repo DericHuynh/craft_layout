@@ -58,7 +58,6 @@ pub fn margin_words(index: Option<usize>, child_word: u32) -> (u32, u32) {
 }
 
 /// Copy one live entry in traversal order. The result is its new index.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(next =>

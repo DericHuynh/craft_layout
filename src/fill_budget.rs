@@ -33,7 +33,6 @@ pub fn share(budget: f32, frozen: f32, weight: f32) -> f32 {
 }
 
 /// The caller checks that no bound may freeze a Fill child.
-#[cfg(any(feature = "incremental", verus_keep_ghost))]
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]

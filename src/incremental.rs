@@ -23,7 +23,6 @@ use readers::Filter;
 pub(crate) use readers::NodeChange;
 use numeric::{QueueActions, QueueModel, QueuePoll};
 mod regional;
-#[cfg(feature = "batch-pilot")]
 pub(crate) use regional::block::{accepts_declarations as accepts_block_declarations, width as resolve_block_width};
 mod plan;
 pub(crate) use plan::{SubtreeCounts, Suspended};

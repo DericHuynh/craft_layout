@@ -5,7 +5,6 @@ use crate::*;
 use crate::placement_geometry as geometry;
 use crate::placement_geometry::RustFloat;
 use crate::vec_memory::RustVec;
-#[cfg(feature = "incremental")]
 use crate::vec_memory::VecMemory;
 use crate::packed_stack_leaf::PreparedStackLeaf;
 
@@ -48,15 +47,13 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_node::NodeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn read_work(&self, _node: T::NodeId) -> Option<crate::placement_work::PlacementWork> {
-        #[cfg(feature = "incremental")]
         { Some(crate::placement_adapter::read_work(self.tree, _node)) }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { None }
     }
 
     #[inline(always)]
     fn clear_work(&mut self, _node: T::NodeId) {
-        #[cfg(feature = "incremental")]
         { crate::placement_adapter::clear_work(self.tree, _node); }
     }
 
@@ -137,17 +134,15 @@ impl placement_modes::StackData for NodeLayoutData {
 
     #[inline(always)]
     fn cached_start(&self) -> bool {
-        #[cfg(feature = "incremental")]
         { self.cached_stack_start() }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { false }
     }
 
     #[inline(always)]
     fn dirty(&self) -> bool {
-        #[cfg(feature = "incremental")]
         { self.placement != PlacementWork::Clean }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { false }
     }
 }
@@ -182,9 +177,8 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 
     #[inline(always)]
     fn prepared_styles(&self) -> bool {
-        #[cfg(feature = "incremental")]
         { self.tree.retains_output_rects() }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { false }
     }
 
@@ -198,20 +192,18 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::WrapTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn ready_wrap_lines(&self, id: T::NodeId) -> bool {
-        #[cfg(feature = "incremental")]
         {
             self.fresh_placement && self.snapper().is_none()
                 && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_WRAP != 0
         }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { let _ = (self.fresh_placement, id); false }
     }
 
     #[inline(always)]
     fn ready_wrap_start(&self, id: T::NodeId) -> bool {
-        #[cfg(feature = "incremental")]
         { self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0 }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { let _ = id; false }
     }
 
@@ -322,18 +314,16 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::ParentTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn ready_pair(&self, id: T::NodeId) -> bool {
-        #[cfg(feature = "incremental")]
         {
             self.fresh_placement && self.snapper().is_none()
                 && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_PAIR != 0
         }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { let _ = id; false }
     }
 
     #[inline(always)]
     fn packed_leaf_span(&mut self, id: T::NodeId) -> Option<[usize; 2]> {
-        #[cfg(feature = "incremental")]
         {
             if !self.fresh_placement || self.snapper().is_some() { return None; }
             let record = self.tree.node_layout_data(id);
@@ -343,13 +333,12 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
             if prepared.next_parent() != Some(id) { return None; }
             prepared.take_span()
         }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { let _ = id; None }
     }
 
     #[inline(always)]
     fn take_uniform_leaves(&mut self, id: T::NodeId) -> Option<([f32; 2], Vec<T::NodeId>)> {
-        #[cfg(feature = "incremental")]
         if self.fresh_placement && UNSNAPPED
             && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_UNIFORM_LEAVES != 0
         {
@@ -367,9 +356,8 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 
     #[inline(always)]
     fn recycle_uniform_leaves(&mut self, ids: Vec<T::NodeId>) {
-        #[cfg(feature = "incremental")]
         { self.tree.layout_data().packed_stack_leaves.uniform_ids = ids; }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { let _ = ids; }
     }
 
@@ -378,17 +366,15 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 
     #[inline]
     fn take_packed_leaves(&mut self) -> Vec<PreparedStackLeaf<T::NodeId>> {
-        #[cfg(feature = "incremental")]
         { RustVec::take(&mut self.tree.layout_data().packed_stack_leaves.rows) }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { Vec::new() }
     }
 
     #[inline]
     fn put_packed_leaves(&mut self, rows: Vec<PreparedStackLeaf<T::NodeId>>) {
-        #[cfg(feature = "incremental")]
         { self.tree.layout_data().packed_stack_leaves.rows = rows; }
-        #[cfg(not(feature = "incremental"))]
+        #[cfg(any())]
         { let _ = rows; }
     }
 
@@ -411,7 +397,6 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placeme
 impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::RootTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn clear_scale_changed(&mut self) {
-        #[cfg(feature = "incremental")]
         { self.tree.layout_data().placement_scale_changed = false; }
     }
 
@@ -430,7 +415,6 @@ impl<T: TreeAdapter + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacem
 impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn mark_repositioned(&mut self, _node: T::NodeId) {
-        #[cfg(feature = "incremental")]
         self.tree.node_layout_data_mut(_node).mark_placement_changed();
     }
 }
@@ -452,7 +436,6 @@ impl placement_modes::StackMath for RustFloat {
         stack_line::place_start(cursor, cross_start, x, size, gap)
     }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn after_item(start: f32, size: f32, trailing: f32, gap: f32) -> f32 {
         stack_line::after_item(start, size, trailing, gap)
@@ -515,10 +498,8 @@ impl<T: TreeAdapter + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_pl
 }
 
 impl<T: Place + ?Sized> full_layout::Access for T {
-    #[cfg(feature = "incremental")]
     type Change = (T::NodeId, NodeChange);
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn changes(&mut self) -> (&mut bool, &mut bool, &mut Vec<Self::Change>, &mut Vec<Self::Id>) {
         let data = self.layout_data();
@@ -532,15 +513,12 @@ impl<T: Place + ?Sized> full_layout::Access for T {
     #[inline(always)]
     fn place_full(&mut self) -> placement_entry::RootPlacement<T::NodeId> { self.place_nodes_with::<false>(true) }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn keeps_rectangles(&self) -> bool { self.retains_output_rects() }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn tracking_topology(&mut self) -> &mut bool { &mut self.layout_data().track_topology }
 
-    #[cfg(feature = "incremental")]
     #[inline(always)]
     fn save_topology(&mut self) { self.remember_topology(); }
 }
@@ -551,7 +529,6 @@ pub(crate) trait Place: Solve {
         full_layout::run::<_, RustVec, REGISTERED_PIXELS>(self, window_size);
     }
 
-    #[cfg(any(feature = "incremental", test))]
     fn place_nodes<const PARTIAL: bool>(&mut self) -> placement_entry::RootPlacement<Self::NodeId> {
         self.place_nodes_with::<PARTIAL>(false)
     }
@@ -566,7 +543,6 @@ pub(crate) trait Place: Solve {
         placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target)
     }
 
-    #[cfg(feature = "incremental")]
     fn place_children<const PARTIAL: bool>(&mut self, parent: Self::NodeId, first: Self::NodeId, rect: XyRect, origin: Xy<f32>, snapper: Option<&Snapper>) {
         let mut target = NodeOutput::<_, _, false> { tree: self, snapper, fresh_placement: false };
         placement_entry::children::<_, _, RustFloat, RustVec, 4, PARTIAL>(
@@ -582,7 +558,6 @@ pub(crate) trait Place: Solve {
     /// Place an appended leaf when the preceding stack items retain their sizes and
     /// positions. Both cached rectangles must be unrounded. The previous item, if
     /// present, is the last enabled, in-flow sibling.
-    #[cfg(feature = "incremental")]
     fn place_appended_stack_leaf(&mut self, parent: Self::NodeId, child: Self::NodeId, parent_rect: XyRect,
         previous: Option<(Self::NodeId, XyRect)>) -> bool
     {
