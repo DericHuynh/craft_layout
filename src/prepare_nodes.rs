@@ -1,6 +1,8 @@
 //! Native preparation operations over individual initialized layout records.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[path = "prepare_fill_stack.rs"]
 mod fill_stack;
 #[path = "prepare_ratio_stack.rs"]
@@ -25,7 +27,9 @@ use core::marker::PhantomData;
 use crate::prepare_frame::{FrameWords, Order, frame_live, remaining};
 #[cfg(verus_keep_ghost)]
 use crate::placement::{node::PlacementLinks, modes::{leaf_path, leaf_path_push, packed_ids, packed_ids_push}};
-use crate::{Pos, declarations::{X, Y}};
+use crate::Pos;
+#[cfg(verus_keep_ghost)]
+use crate::declarations::{X, Y};
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::{block_schedule, cycle_rules, sizing_fill::{self, BoundRecords}, sizing_finish};
 #[cfg(not(verus_keep_ghost))]
@@ -34,62 +38,23 @@ use crate::fill_budget;
 use crate::{dependencies::sizing_finish, fill::budget as fill_budget, sizing_pass};
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::FloatBounds;
-#[cfg(not(verus_keep_ghost))]
-use crate::{StructuralChange, fixed_leaf_cache, flow::wrap_metrics};
 #[cfg(verus_keep_ghost)]
 use crate::{block_schedule::kernel as block_schedule, cycles::kernel as cycle_rules, sizing_fill::{self, BoundRecords},
-    fixed_leaf_cache::runtime as fixed_leaf_cache, placement::geometry::FloatBounds, structural::kernel::StructuralChange,
-    wrap_metrics::kernel as wrap_metrics};
+    placement::geometry::FloatBounds};
 #[cfg(verus_keep_ghost)]
-use crate::prepare_leaf::{no_bounds, intrinsic_fill_axis, intrinsic_fill_admitted, reset_keeps_intrinsic};
+use crate::prepare_leaf::no_bounds;
 use cycle_rules::Kind;
 
 #[path = "prepare_pair.rs"]
 mod prepare_pair;
-#[cfg(not(verus_keep_ghost))]
-use crate::retained_branch as cached_branch;
-#[cfg(verus_keep_ghost)]
-use crate::retained_branch::kernel as cached_branch;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-
-#[derive(Default)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) struct RetainedSizing {
-    pub(crate) slots: u32,
-    pub(crate) blocks: usize,
-    // Ordinary leaves solve their declared bounds in addition to Regular and Final.
-    pub(crate) leaf_bounds: u32,
-    pub(crate) inspect_descendants: bool,
-    pub(crate) leaf_only: bool,
-}
-
-impl RetainedSizing {
-    #[inline(always)]
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.can_retain_leaf(mark), no_unwind))]
-    pub(crate) fn can_retain_leaf(&self, mark: StructuralChange) -> bool {
-        !self.leaf_only || matches!(mark, StructuralChange::Clean)
-    }
-}
 
 #[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct Summary {
     pub(crate) nodes: u32,
     pub(crate) needs_solve: bool,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn empty_retained() -> RetainedSizing {
-    RetainedSizing {
-        slots: 0,
-        blocks: 0,
-        leaf_bounds: 0,
-        inspect_descendants: false,
-        leaf_only: false,
-    }
 }
 
 #[cfg(verus_keep_ghost)]
@@ -232,22 +197,6 @@ pub(crate) trait StartActions: BoundRecords {
     fn warn_both_axes_ratio(&mut self, node: Self::Id);
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        requires live(old(self), node),
-        ensures final(self).order() == old(self).order(),
-        no_unwind
-    ))]
-    // Exact main-axis track from the current declarations and window.
-    // The width-grid Final still publishes its cell assignment in the normal pass.
-    fn known_width_grid(&mut self, node: Self::Id) -> Option<KnownStack>;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        requires live(old(self), node),
-        ensures final(self).order() == old(self).order(),
-        no_unwind
-    ))]
-    fn finish_prepared_axis(&mut self, node: Self::Id, axis: Axis);
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).order() == old(self).order(),
         no_unwind
     ))]
@@ -283,9 +232,7 @@ impl<T: crate::Kernel + ?Sized> Records for T {
 
     #[inline(always)]
     fn stack_leaf_count_hint(&self, node: Self::Id) -> u32 {
-        { crate::Kernel::stack_leaf_count_hint(self, node) }
-        #[cfg(any())]
-        { self.node_layout_data(node).n_placed_children }
+        crate::Kernel::stack_leaf_count_hint(self, node)
     }
 
     #[inline(always)]
@@ -312,38 +259,12 @@ impl<T: crate::Kernel + ?Sized> Records for T {
             &&& prepare_frame::pixel_slots::<F>(final(data).values, X) == (x, x)
             &&& prepare_frame::pixel_slots::<F>(final(data).values, Y) == (y, y)
             &&& final(data).flags.0 == (old(data).flags.0 & !0xffu32) | 0xaau32
-            &&& final(data).levels@[0] == old(data).levels@[0] && final(data).levels@[1] == old(data).levels@[1]
-            &&& final(data).levels@[2] == 1 && final(data).levels@[3] == 1
         }),
-        *final(data) == (NodeLayoutData { flags: final(data).flags, values: final(data).values,
-            levels: final(data).levels, ..*old(data) }),
+        *final(data) == (NodeLayoutData { flags: final(data).flags, values: final(data).values, ..*old(data) }),
     no_unwind
 ))]
 pub(crate) fn seed_pixels<F: FrameFloat>(data: &mut NodeLayoutData, params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>) -> bool {
-    prepare_frame::seed_pixels::<F>(params, block_item, width_grid_axis, &mut data.flags.0, &mut data.values,
-        &mut data.levels)
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(summary =>
-    ensures summary.describes(params.free_placement, params.grid_span.x > 1 || params.grid_span.y > 1,
-        params.position.x is Start && params.position.y is Start
-        && params.margin.x[0].is_zero() && params.margin.x[1].is_zero()
-        && params.margin.y[0].is_zero() && params.margin.y[1].is_zero()),
-    no_unwind
-))]
-pub(crate) fn fixed_leaf_summary(params: &LayoutParams) -> fixed_leaf_cache::Summary {
-    if params.free_placement {
-        fixed_leaf_cache::record(true, false, false)
-    } else {
-        let spans = params.grid_span.x > 1 || params.grid_span.y > 1;
-        let [left, right] = params.margin.x;
-        let [top, bottom] = params.margin.y;
-        let simple_start = matches!(params.position.x, Pos::Start) && matches!(params.position.y, Pos::Start)
-            && left.is_zero() && right.is_zero() && top.is_zero() && bottom.is_zero();
-        fixed_leaf_cache::record(false, spans, simple_start)
-    }
+    prepare_frame::seed_pixels::<F>(params, block_item, width_grid_axis, &mut data.flags.0, &mut data.values)
 }
 
 #[inline(always)]
@@ -370,66 +291,19 @@ fn identical_fixed_pixels<F: FrameFloat>(left: &NodeLayoutData, right: &NodeLayo
     ensures final(record).flags.0 == prepared.flags.0 | NodeFlags::FIXED_LEAF,
         prepare_frame::pixel_slots::<F>(final(record).values, X) == prepare_frame::pixel_slots::<F>(prepared.values, X),
         prepare_frame::pixel_slots::<F>(final(record).values, Y) == prepare_frame::pixel_slots::<F>(prepared.values, Y),
-        final(record).fixed_leaf_summary == prepared.fixed_leaf_summary,
         old(record).placement is Clean && prepared.placement is Clean ==> final(record).placement is Clean,
-        prepared.structural_change is Clean ==> final(record).structural_change is Clean,
         prepared.parent_flow@[0] == 0 && prepared.parent_flow@[1] == 0 ==>
             final(record).parent_flow@[0] == 0 && final(record).parent_flow@[1] == 0,
-        old(record).levels == prepared.levels ==> final(record).levels == prepared.levels,
     no_unwind
 ))]
 pub(crate) fn install_fixed<F: FrameFloat>(record: &mut NodeLayoutData, mut prepared: NodeLayoutData) {
     prepared.flags.0 |= NodeFlags::FIXED_LEAF;
     // Compare exact words, including the sign of zero. Other modes can have written parent_flow.
     let [first, second] = record.parent_flow;
-    if record.flags.0 == prepared.flags.0 && first == 0 && second == 0 && identical_fixed_pixels::<F>(record, &prepared) {
-        {
-            if record.fixed_leaf_summary.0 != prepared.fixed_leaf_summary.0 {
-                record.fixed_leaf_summary = prepared.fixed_leaf_summary;
-            }
-            if !matches!(record.structural_change, StructuralChange::Clean) {
-                record.structural_change = StructuralChange::Clean;
-            }
-        }
-    } else {
+    // Identical words need no write.
+    if !(record.flags.0 == prepared.flags.0 && first == 0 && second == 0 && identical_fixed_pixels::<F>(record, &prepared)) {
         *record = prepared;
     }
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(reused =>
-    ensures reused == fixed_leaf_cache::matches_fixed_pixels(old(record).flags.0,
-            fixed_leaf_cache::registered_flags(NodeFlags::FIXED_LEAF, cycle_rules::SOLVED), old(record).parent_flow),
-        *final(record) == (NodeLayoutData {
-            structural_change: if reused { StructuralChange::Clean } else { old(record).structural_change },
-            ..*old(record)
-        }),
-    no_unwind
-))]
-pub(crate) fn reuse_registered_pixels(record: &mut NodeLayoutData) -> bool {
-    let flags = fixed_leaf_cache::registered_flags(NodeFlags::FIXED_LEAF, cycle_rules::SOLVED);
-    fixed_leaf_cache::reuse_registered(record.flags.0, flags, &record.parent_flow, &mut record.structural_change)
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures out <= 2, (out == 0) == no_bounds(*params, axis),
-    no_unwind
-))]
-fn count_bounds(params: &LayoutParams, axis: Axis) -> u32 {
-    let min = if params.min_size.component(axis).is_some() { 1 } else { 0 };
-    let max = if params.max_size.component(axis).is_some() { 1 } else { 0 };
-    min + max
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn independent_pixel<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> bool {
-    matches!(*params.size.component(axis), Size::Pixels(value) if F::finite(value))
-        && count_bounds(params, axis) == 0
 }
 
 
@@ -484,11 +358,11 @@ fn plain_fill_share<T: Records + ?Sized>(
     no_unwind
 ))]
 fn prepare_fill_leaf_line<T: StartActions + ?Sized>(
-    tree: &mut T, frame: PrepareFrame<T::Id>, own: KnownAxis, inner: f32, retained: &mut RetainedSizing,
+    tree: &mut T, frame: PrepareFrame<T::Id>, own: KnownAxis, inner: f32,
 ) -> Option<Summary> {
     match own.axis {
-        Axis::X => prepare_fill_leaf_line_axis::<T, false>(tree, frame, own, inner, retained),
-        Axis::Y => prepare_fill_leaf_line_axis::<T, true>(tree, frame, own, inner, retained),
+        Axis::X => prepare_fill_leaf_line_axis::<T, false>(tree, frame, own, inner),
+        Axis::Y => prepare_fill_leaf_line_axis::<T, true>(tree, frame, own, inner),
     }
 }
 
@@ -570,7 +444,7 @@ fn finish_leaf_rows<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, mut frame: PrepareFrame<T::Id>, own: KnownAxis, inner: f32, retained: &mut RetainedSizing,
+    tree: &mut T, mut frame: PrepareFrame<T::Id>, own: KnownAxis, inner: f32,
 ) -> Option<Summary> {
     let parent = frame.node;
     let expected = tree.stack_leaf_count_hint(parent);
@@ -627,8 +501,6 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             (leading, if margin == 0.0 { pixels } else { pixels + margin })
         };
         let packed_style = matches!(*params.position.component(cross), Pos::Start);
-        #[cfg(any())]
-        let _ = cross_start;
         frame.extent = T::Float::max(frame.extent, extent);
         if (params.grid_span.x | params.grid_span.y) > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
         let pack = if packed_style && rows.is_some() {
@@ -687,7 +559,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     frame.flags |= NodeFlags::flex_child(axis);
     frame.known = Some(KnownStack { own, child_space: Some(size) });
     { frame.fit_level = 1; }
-    let summary = finish::<T, false>(tree, frame, retained);
+    let summary = finish(tree, frame);
     finish_leaf_rows(tree, frame.node, rows, count);
     Some(summary)
 }
@@ -700,11 +572,11 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     no_unwind
 ))]
 fn prepare_cross_fill_line<T: StartActions + ?Sized>(
-    tree: &mut T, frame: PrepareFrame<T::Id>, cross: Axis, inner: f32, retained: &mut RetainedSizing,
+    tree: &mut T, frame: PrepareFrame<T::Id>, cross: Axis, inner: f32,
 ) -> Option<Summary> {
     match cross {
-        Axis::X => prepare_cross_fill_line_axis::<T, false>(tree, frame, inner, retained),
-        Axis::Y => prepare_cross_fill_line_axis::<T, true>(tree, frame, inner, retained),
+        Axis::X => prepare_cross_fill_line_axis::<T, false>(tree, frame, inner),
+        Axis::Y => prepare_cross_fill_line_axis::<T, true>(tree, frame, inner),
     }
 }
 
@@ -718,7 +590,7 @@ fn prepare_cross_fill_line<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, mut frame: PrepareFrame<T::Id>, inner: f32, retained: &mut RetainedSizing,
+    tree: &mut T, mut frame: PrepareFrame<T::Id>, inner: f32,
 ) -> Option<Summary> {
     if !T::Float::finite(inner) { return None; }
     #[cfg(verus_keep_ghost)]
@@ -783,8 +655,6 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             (margins, if margin == 0.0 { pixels } else { pixels + margin })
         };
         let packed_style = matches!(*params.position.component(cross), Pos::Start) && count < expected;
-        #[cfg(any())]
-        let _ = (cross_start, main_margins);
 
         frame.extent += extent;
         if (params.grid_span.x | params.grid_span.y) > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
@@ -844,7 +714,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     frame.n_nodes = count.saturating_add(1);
     frame.flags |= NodeFlags::flex_child(cross);
     { frame.fit_level = 1; }
-    let summary = finish::<T, false>(tree, frame, retained);
+    let summary = finish(tree, frame);
     finish_leaf_rows(tree, frame.node, rows, count);
     Some(summary)
 }
@@ -882,68 +752,23 @@ fn inherited_axis<F: FrameFloat, I>(frame: &PrepareFrame<I>, params: &LayoutPara
         },
     no_unwind
 ))]
-pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool>(
-    tree: &mut T, node: T::Id, block_parent: Option<bool>, _retained: &mut RetainedSizing, inherited: Option<KnownAxis>,
+pub(crate) fn begin<T: StartActions + ?Sized>(
+    tree: &mut T, node: T::Id, block_parent: Option<bool>, inherited: Option<KnownAxis>,
 ) -> State<PrepareFrame<T::Id>, Summary> {
     let params = tree.params(node);
     if params.disabled {
         let record = tree.edit(node);
-        if RETAIN && record.has_dormant_grid() {
-            record.structural_change = StructuralChange::Clean;
-            return State::Done(Summary { nodes: 0, needs_solve: false });
-        }
         *record = T::empty_record();
         return State::Done(Summary { nodes: 0, needs_solve: false });
     }
-    let retain = if RETAIN {
-        let record = tree.record(node);
-        let reset_branch = _retained.leaf_only
-            && matches!(record.structural_change, StructuralChange::Moved | StructuralChange::Retained);
-        if reset_branch || record.flags.check_state(X, Kind::Final) != cycle_rules::SOLVED {
-            // A newly enabled or newly allocated region can contain formerly unreachable state.
-            _retained.inspect_descendants = true;
-            false
-        } else {
-            true
-        }
-    } else {
-        false
-    };
-    #[cfg(any())]
-    let retain = false;
-
     let children_layout = params.children_layout;
     let block_parent = block_schedule::in_flow_parent(block_parent, params.free_placement);
-    if !RETAIN && block_parent.is_none() {
-        if let Some(summary) = fill_stack::try_prepare::<T, REGISTERED_PIXELS>(tree, node) {
+    if block_parent.is_none() {
+        if let Some(summary) = fill_stack::try_prepare(tree, node) {
             return State::Done(summary);
         }
-        if !REGISTERED_PIXELS {
-            if let Some(summary) = ratio_stack::try_prepare(tree, node) {
-                return State::Done(summary);
-            }
-        }
-    }
-    if retain && matches!(tree.record(node).structural_change, StructuralChange::Moved) {
-        // Planning included both parents. This boundary can retain its local slots.
-        tree.edit(node).structural_change = StructuralChange::Clean;
-    }
-    {
-        let params = tree.params(node);
-        if retain && !_retained.leaf_only && block_parent.is_none() && !tree.record(node).flags.is_block_item()
-            && matches!(tree.record(node).structural_change, StructuralChange::Clean)
-            && independent_pixel::<T::Float>(params, X) && independent_pixel::<T::Float>(params, Y)
-            && tree.first(node).is_some()
-        {
-            if let Some((nodes, blocks, has_flow)) = cached_branch::counts(tree, node) {
-                let data = tree.edit(node);
-                data.structural_change = StructuralChange::Retained;
-                wrap_metrics::clear_parent_line(&mut data.flags.0, NodeFlags::WRAP_LINE_START, &mut data.parent_flow);
-                _retained.slots = cycle_rules::add_count(_retained.slots, nodes.saturating_mul(4));
-                _retained.blocks = _retained.blocks.saturating_add(blocks);
-                tree.note_flow(has_flow);
-                return State::Done(Summary { nodes, needs_solve: true });
-            }
+        if let Some(summary) = ratio_stack::try_prepare(tree, node) {
+            return State::Done(summary);
         }
     }
     let params = tree.params(node);
@@ -958,7 +783,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
         _ => (None, 0.0),
     };
     let pixel_fit_axis = prepare_frame::pixel_fit(params, stack_axis);
-    let fixed_cross = match prepare_frame::stack_cross_pixels::<T::Float>(params, children_layout, retain, block_parent) {
+    let fixed_cross = match prepare_frame::stack_cross_pixels::<T::Float>(params, children_layout, block_parent) {
         Some((axis, size)) => {
             let [start, end] = *tree.params(node).padding.component(axis);
             Some((axis, T::Float::max(size - (start + end), 0.0)))
@@ -970,7 +795,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
     }
     if matches!(children_layout, ChildrenLayout::Block | ChildrenLayout::Wrap { .. }) { tree.note_flow(true); }
 
-    if !RETAIN && !REGISTERED_PIXELS && block_parent.is_none()
+    if block_parent.is_none()
         && matches!(children_layout, ChildrenLayout::Wrap { .. })
     {
         if let Some(nodes) = wrap_ready::try_leaf_wrap(tree, node) {
@@ -983,7 +808,7 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
     #[cfg(verus_keep_ghost)]
     proof! { order@.node_facts(node); }
     let mut known = None;
-    if !RETAIN && block_parent.is_none() {
+    if block_parent.is_none() {
         if let (Some(fit), Some(main)) = (pixel_fit_axis, stack_axis) {
             let axis = fit.other();
             let params = tree.params(node);
@@ -1000,13 +825,13 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
                 let children = if prepared.axis.index() == main.index() {
                     if matches!(next, Some(child) if tree.first(child).is_none()) {
                         let frame = PrepareFrame {
-                            node, next, retain, block_parent, block_children,
+                            node, next, block_parent, block_children,
                             stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
                             fit_level: 0,
                             #[cfg(verus_keep_ghost)] order,
                             n_placed_children: 0, n_nodes: 1, flags: 0,
                         };
-                        if let Some(summary) = prepare_fill_leaf_line(tree, frame, prepared, inner, _retained) {
+                        if let Some(summary) = prepare_fill_leaf_line(tree, frame, prepared, inner) {
                             return State::Done(summary);
                         }
                         None
@@ -1016,13 +841,13 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
                 } else {
                     if let (Some((cross, available)), Some(_)) = (fixed_cross, next) {
                         let frame = PrepareFrame {
-                            node, next, retain, block_parent, block_children,
+                            node, next, block_parent, block_children,
                             stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
                             fit_level: 0,
                             #[cfg(verus_keep_ghost)] order,
                             n_placed_children: 0, n_nodes: 1, flags: 0,
                         };
-                        if let Some(summary) = prepare_cross_fill_line(tree, frame, cross, available, _retained) {
+                        if let Some(summary) = prepare_cross_fill_line(tree, frame, cross, available) {
                             return State::Done(summary);
                         }
                     }
@@ -1042,13 +867,8 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
             known = Some(KnownStack { own, child_space });
         }
     }
-    if retain && block_parent.is_none() && matches!(children_layout, ChildrenLayout::Grid {
-        columns: MainAxisCellSize::Width(_), ..
-    }) {
-        known = tree.known_width_grid(node);
-    }
     State::Children(PrepareFrame {
-        node, next, retain, block_parent, block_children,
+        node, next, block_parent, block_children,
         #[cfg(verus_keep_ghost)] order,
         stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known,
         fit_level: 0,
@@ -1060,70 +880,23 @@ pub(crate) fn begin<T: StartActions + ?Sized, const RETAIN: bool, const REGISTER
 #[cfg_attr(verus_keep_ghost, verus_spec(ready =>
     requires live(old(tree), child),
     ensures final(tree).order() == old(tree).order(),
-        RETAIN && !REGISTERED_PIXELS ==> forall |axis: Axis|
-            #[trigger] intrinsic_fill_admitted::<T::Float>(
-                old(tree).layout_record(child), old(tree).layout_params(child), axis,
-            ) ==> {
-                &&& !ready
-                &&& final(_retained).slots == vstd::math::min(old(_retained).slots as int + 2, u32::MAX as int)
-                &&& reset_keeps_intrinsic(old(tree).layout_record(child), final(tree).layout_record(child), axis)
-            },
     no_unwind
 ))]
-pub(crate) fn leaf<T: Records + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool>(
-    tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, f32)>, _retained: &mut RetainedSizing,
+pub(crate) fn leaf<T: Records + ?Sized>(
+    tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, f32)>,
 ) -> bool {
-    if REGISTERED_PIXELS && reuse_registered_pixels(tree.edit(child)) {
-        if tree.record(child).fixed_leaf_summary.is_empty() {
-            let summary = fixed_leaf_summary(tree.params(child));
-            tree.edit(child).fixed_leaf_summary = summary;
-        }
-        return true;
-    }
-    if RETAIN {
-        let params = tree.params(child);
-        let intrinsic = match params.size {
-            Xy { x: Size::FitContent, y: Size::Fill } => Some(X),
-            Xy { x: Size::Fill, y: Size::FitContent } => Some(Y),
-            _ => None,
-        };
-        #[cfg(verus_keep_ghost)]
-        proof! { assert(intrinsic == intrinsic_fill_axis(*params)); }
-        if let Some(axis) = intrinsic {
-            if !params.intrinsic_reads_other_axis(axis) && count_bounds(params, X) == 0 && count_bounds(params, Y) == 0
-                && tree.edit(child).reset_intrinsic_fill_leaf::<T::Float>(axis)
-            {
-                _retained.slots = cycle_rules::add_count(_retained.slots, 2);
-                return false;
-            }
-        }
-        if !_retained.inspect_descendants {
-            let p = tree.params(child);
-            _retained.leaf_bounds = cycle_rules::add_count(_retained.leaf_bounds, count_bounds(p, X) + count_bounds(p, Y));
-        }
-    }
     let params = tree.params(child);
     let mut data = T::empty_record();
     if seed_pixels::<T::Float>(&mut data, params, false, None) {
-        if REGISTERED_PIXELS { data.fixed_leaf_summary = fixed_leaf_summary(params); }
         install_fixed::<T::Float>(tree.edit(child), data);
         return true;
-    }
-    if RETAIN {
-        let old = tree.record(child);
-        if _retained.can_retain_leaf(old.structural_change) {
-            let slots = data.retain_leaf_slots::<T::Float>(old, params);
-            _retained.slots = cycle_rules::add_count(_retained.slots, slots);
-        }
     }
     let ready = match fixed_cross {
         Some((axis, inner)) => data.seed_stack_leaf::<T::Float>(params, axis, inner),
         None => false,
     };
     *tree.edit(child) = data;
-    ready || RETAIN
-        && data.flags.check_state(Axis::X, Kind::Final) == cycle_rules::SOLVED
-        && data.flags.check_state(Axis::Y, Kind::Final) == cycle_rules::SOLVED
+    ready
 }
 
 #[inline]
@@ -1134,24 +907,13 @@ pub(crate) fn leaf<T: Records + ?Sized, const RETAIN: bool, const REGISTERED_PIX
         final(frame).node == old(frame).node, final(frame).next == old(frame).next, final(frame).order@ == old(frame).order@,
     no_unwind
 ))]
-pub(crate) fn direct_child<T: Records + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool>(
-    tree: &mut T, frame: &mut PrepareFrame<T::Id>, child: T::Id, retained: &mut RetainedSizing,
+pub(crate) fn direct_child<T: Records + ?Sized>(
+    tree: &mut T, frame: &mut PrepareFrame<T::Id>, child: T::Id,
 ) -> bool {
     let no_parent_specialty = frame.pixel_fit_axis.is_none() && frame.block_children.is_none();
-    if REGISTERED_PIXELS && !RETAIN && no_parent_specialty && tree.first(child).is_none() {
-        let data = tree.edit(child);
-        let summary = data.fixed_leaf_summary;
-        if summary.is_ready() && reuse_registered_pixels(data) {
-            frame.n_nodes = cycle_rules::add_count(frame.n_nodes, 1);
-            let in_flow = if summary.in_flow() { 1 } else { 0 };
-            frame.n_placed_children = cycle_rules::add_count(frame.n_placed_children, in_flow);
-            if summary.spans() { frame.flags |= NodeFlags::GRID_SPANS; }
-            return true;
-        }
-    }
     let params = tree.params(child);
     // Fixed leaves in a full solve need no child frame or flex flags.
-    if !RETAIN && !REGISTERED_PIXELS && no_parent_specialty
+    if no_parent_specialty
         && matches!(params.size, Xy { x: Size::Pixels(_), y: Size::Pixels(_) })
         && !params.disabled && matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
         && tree.first(child).is_none()
@@ -1172,7 +934,7 @@ pub(crate) fn direct_child<T: Records + ?Sized, const RETAIN: bool, const REGIST
         && tree.first(child).is_none()
         && !matches!(params.size, Xy { x: Size::AspectRatio(_), y: Size::AspectRatio(_) })
     {
-        if let (false, Some((cross, inner))) = (RETAIN, frame.fixed_cross) {
+        if let Some((cross, inner)) = frame.fixed_cross {
             let mut data = T::empty_record();
             if let Some((size, independent)) = data.seed_ready_stack_leaf::<T::Float>(params, cross, inner) {
                 frame.n_nodes = cycle_rules::add_count(frame.n_nodes, 1);
@@ -1199,7 +961,7 @@ pub(crate) fn direct_child<T: Records + ?Sized, const RETAIN: bool, const REGIST
                 return true;
             }
         }
-        let ready = leaf::<T, RETAIN, REGISTERED_PIXELS>(tree, child, frame.fixed_cross, retained);
+        let ready = leaf(tree, child, frame.fixed_cross);
         frame.include_child::<T::Float>(tree.params(child), 1, !ready, None);
         return true;
     }
@@ -1212,7 +974,7 @@ pub(crate) fn direct_child<T: Records + ?Sized, const RETAIN: bool, const REGIST
     ensures final(tree).order() == old(tree).order(),
     no_unwind
 ))]
-pub(crate) fn finish<T: Records + ?Sized, const RETAIN: bool>(tree: &mut T, frame: PrepareFrame<T::Id>, _retained: &mut RetainedSizing) -> Summary {
+pub(crate) fn finish<T: Records + ?Sized>(tree: &mut T, frame: PrepareFrame<T::Id>) -> Summary {
     let node = frame.node;
     let params = tree.params(node);
     let mut data = T::empty_record();
@@ -1229,37 +991,26 @@ pub(crate) fn finish<T: Records + ?Sized, const RETAIN: bool>(tree: &mut T, fram
             if let Some(share) = child_space {
                 let index = slot_index(own.axis, Kind::EvenShare);
                 data.publish_slot(index, share);
-                { data.levels[index] = own.rank.saturating_add(2); }
+                // (dependency levels are no longer stored)
             }
         }
     }
     if let Some(axis) = frame.pixel_fit_axis {
         let [padding_start, padding_end] = *tree.params(node).padding.component(axis);
         prepare_frame::publish_fit::<T::Float>(axis, frame.extent, params.image, frame.stack_axis, frame.spacing,
-            frame.n_placed_children, padding_start + padding_end, &mut data.flags.0, &mut data.values,
-            &mut data.levels,
-            frame.fit_level);
+            frame.n_placed_children, padding_start + padding_end, &mut data.flags.0, &mut data.values);
         let regular = slot_index(axis, Kind::Regular);
         let size = data.values[regular];
-        if (!frame.retain || frame.known.is_some() && frame.stack_axis.is_some()) && frame.block_parent.is_none()
+        if frame.block_parent.is_none()
             && params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()
             && data.flags.0 & NodeFlags::flex_child(axis) == 0 && T::Float::finite(size)
         {
-            let rank = data.levels[regular];
-            #[cfg(any())]
-            let rank = 0;
+            let rank = 0u16;
             data.publish_axis(axis, size, size, rank);
             both_axes_fixed = data.flags.check_state(axis.other(), Kind::Final) == cycle_rules::SOLVED;
         }
     }
-    if frame.retain && _retained.can_retain_leaf(tree.record(node).structural_change)
-        && !both_axes_fixed && tree.first(node).is_none()
-        && matches!(children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
-    {
-        let slots = data.retain_leaf_slots::<T::Float>(tree.record(node), params);
-        _retained.slots = cycle_rules::add_count(_retained.slots, slots);
-    }
-    if !RETAIN && matches!(children_layout, ChildrenLayout::Wrap { .. }) {
+    if matches!(children_layout, ChildrenLayout::Wrap { .. }) {
         wrap_ready::try_prepare(tree, node, &mut data);
     }
     *tree.edit(node) = data;
@@ -1269,15 +1020,14 @@ pub(crate) fn finish<T: Records + ?Sized, const RETAIN: bool>(tree: &mut T, fram
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-struct Engine<'a, T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool> {
-    retained: &'a mut RetainedSizing,
+struct Engine<T: StartActions + ?Sized> {
     adapter: PhantomData<T>,
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
-impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool> prepare_walk::Model
-    for Engine<'_, T, RETAIN, REGISTERED_PIXELS>
+impl<T: StartActions + ?Sized> prepare_walk::Model
+    for Engine<T>
 {
     type Child = T::Id;
     type Frame = PrepareFrame<T::Id>;
@@ -1320,8 +1070,8 @@ proof fn transferred_progress<I>(order: Order<I>, before: PrepareFrame<I>, after
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool> prepare_walk::Model
-    for Engine<'_, T, RETAIN, REGISTERED_PIXELS>
+impl<T: StartActions + ?Sized> prepare_walk::Model
+    for Engine<T>
 {
     type Child = T::Id;
     type Frame = PrepareFrame<T::Id>;
@@ -1347,180 +1097,9 @@ fn include_ready_pair<T: StartActions + ?Sized>(tree: &mut T, frame: &mut Prepar
     true
 }
 
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns independent_row_leaf(params), no_unwind))]
-pub(crate) fn independent_row_leaf(params: &LayoutParams) -> bool {
-    !params.disabled
-        && matches!(params.children_layout, ChildrenLayout::Free)
-        && matches!(params.size.x, Size::Pixels(_) | Size::FitContent)
-        && matches!(params.size.y, Size::Pixels(_) | Size::FitContent)
-        && params.min_size.x.is_none() && params.min_size.y.is_none()
-        && params.max_size.x.is_none() && params.max_size.y.is_none()
-}
-
-#[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(count =>
-    requires live(tree, node), tree.order().ordered(),
-    ensures count.is_some() ==> 2 <= count.unwrap() <= 9,
-    no_unwind
-))]
-fn ready_independent_row<T: Records + ?Sized>(tree: &T, node: T::Id) -> Option<u32> {
-    let Some(mut child) = tree.first(node) else { return None; };
-    let mut nodes = 1u32;
-    #[cfg(verus_keep_ghost)]
-    proof! { tree.order().node_facts(node); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant live(tree, child), 1 <= nodes <= 9,
-        decreases 9 - nodes,
-    ))]
-    loop {
-        if nodes == 9 { return None; }
-        let params = tree.params(child);
-        let record = tree.record(child);
-        if !independent_row_leaf(params) || tree.first(child).is_some()
-            || !matches!(record.structural_change, StructuralChange::Clean)
-            || record.flags.has_cycle() || record.flags.is_block_item()
-            || record.flags.check_state(X, Kind::Final) != cycle_rules::SOLVED
-            || record.flags.check_state(Y, Kind::Final) != cycle_rules::SOLVED
-            || !T::Float::finite(record.values[slot_index(X, Kind::Final)])
-            || !T::Float::finite(record.values[slot_index(Y, Kind::Final)])
-        {
-            return None;
-        }
-        nodes += 1;
-        let Some(following) = tree.sibling(child) else { return Some(nodes); };
-        child = following;
-    }
-}
-
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires live(old(tree), child), live(old(tree), frame.node), old(tree).order().ordered(),
-    ensures final(tree).order() == old(tree).order(), final(frame).node == old(frame).node,
-        final(frame).next == old(frame).next, final(frame).order@ == old(frame).order@,
-    no_unwind
-))]
-fn include_retained_grid_child<T: StartActions + ?Sized>(
-    tree: &mut T, frame: &mut PrepareFrame<T::Id>, child: T::Id, retained: &mut RetainedSizing,
-) -> bool {
-    let Some(grid) = frame.known else { return false; };
-    let axis = grid.own.axis;
-    let Some(space) = grid.child_space else { return false; };
-    let params = tree.params(child);
-    if params.disabled || params.free_placement
-        || !matches!(*params.size.component(axis), Size::Fill)
-        || !matches!(*params.size.component(axis.other()), Size::FitContent | Size::Pixels(_))
-        || params.min_size.x.is_some() || params.min_size.y.is_some()
-        || params.max_size.x.is_some() || params.max_size.y.is_some()
-        || *params.grid_span.component(axis) > 1
-        || matches!(params.children_layout, ChildrenLayout::Block | ChildrenLayout::Wrap { .. })
-    {
-        return false;
-    }
-    let old = tree.record(child);
-    let parked = if matches!(old.structural_change, StructuralChange::DormantGrid)
-        && matches!(tree.params(frame.node).children_layout, ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Width(_), main_axis, ..
-        } if main_axis.index() == axis.index())
-    {
-        old.dormant_grid_flags(axis)
-    } else {
-        None
-    };
-    if (!matches!(old.structural_change, StructuralChange::Clean) && parked.is_none()) || old.flags.is_block_item()
-    {
-        return false;
-    }
-    let [before, after] = *params.margin.component(axis);
-    let next = sizing_finish::inside_margins::<T::Float>(space, [T::Float::margin(before), T::Float::margin(after)]);
-    let regular = slot_index(axis, Kind::Regular);
-    let completed = slot_index(axis, Kind::Final);
-    let rank = grid.own.rank.saturating_add(2);
-    if old.levels[regular] != rank || old.levels[completed] != rank.saturating_add(1) {
-        return false;
-    }
-    let changed = T::Float::bits(old.values[regular]) != T::Float::bits(next)
-        || T::Float::bits(old.values[completed]) != T::Float::bits(next);
-    let nodes = if changed {
-        if !T::Float::finite(next) || old.flags.has_cycle() || old.flags.0 & NodeFlags::WRAP_LINE_START != 0
-            || !matches!(*params.size.component(axis.other()), Size::Pixels(size) if T::Float::finite(size))
-            || !matches!(params.children_layout, ChildrenLayout::Stack { .. })
-            || old.flags.check_state(axis, Kind::Final) != cycle_rules::SOLVED
-            || old.flags.check_state(axis.other(), Kind::Final) != cycle_rules::SOLVED
-        {
-            return false;
-        }
-        let Some(nodes) = ready_independent_row(tree, child) else { return false; };
-        tree.edit(child).publish_axis(axis, next, next, rank);
-        nodes
-    } else {
-        if let Some(flags) = parked {
-            let data = tree.edit(child);
-            data.flags = flags;
-            data.structural_change = StructuralChange::Clean;
-        }
-        let Some((nodes, 0, false)) = cached_branch::counts(tree, child) else {
-            if parked.is_some() {
-                let data = tree.edit(child);
-                *data = T::empty_record();
-                data.mark_subtree_changed();
-            }
-            return false;
-        };
-        tree.edit(child).clear_dormant_grid();
-        nodes
-    };
-    tree.edit(child).flags.0 &= !NodeFlags::DESCENDANTS_NEED_SOLVE;
-    let slots = nodes.saturating_mul(4).saturating_sub(if changed { 2 } else { 0 });
-    retained.slots = cycle_rules::add_count(retained.slots, slots);
-    frame.include_child::<T::Float>(tree.params(child), nodes, false, None);
-    true
-}
-
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires live(old(tree), child),
-    ensures final(tree).order() == old(tree).order(), final(frame).node == old(frame).node,
-        final(frame).next == old(frame).next, final(frame).order@ == old(frame).order@,
-    no_unwind
-))]
-fn include_known_grid_leaf<T: StartActions + ?Sized>(
-    tree: &mut T, frame: &mut PrepareFrame<T::Id>, child: T::Id, retained: &mut RetainedSizing,
-) -> bool {
-    let params = tree.params(child);
-    let Some(known) = inherited_axis::<T::Float, _>(frame, params) else { return false; };
-    let cross = known.axis.other();
-    if !matches!(*params.size.component(cross), Size::FitContent | Size::Pixels(_))
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
-        || (*params.min_size.component(cross)).is_some() || (*params.max_size.component(cross)).is_some()
-    {
-        return false;
-    }
-    let mut data = T::empty_record();
-    seed_pixels::<T::Float>(&mut data, params, false, None);
-    data.publish_axis(known.axis, known.size, known.size, known.rank);
-    let old = tree.record(child);
-    if frame.retain && retained.can_retain_leaf(old.structural_change) {
-        let slots = data.retain_leaf_slots::<T::Float>(old, params);
-        retained.slots = cycle_rules::add_count(retained.slots, slots);
-    }
-    let cross_ready = data.flags.check_state(cross, Kind::Final) == cycle_rules::SOLVED;
-    *tree.edit(child) = data;
-    if !cross_ready { tree.finish_prepared_axis(child, cross); }
-    let index = slot_index(cross, Kind::Regular);
-    let data = tree.record(child);
-    let fit_child = Some((data.values[index], data.levels[index]));
-    frame.include_child::<T::Float>(tree.params(child), 1, false, fit_child);
-    true
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool> prepare_walk::Driver
-    for Engine<'_, T, RETAIN, REGISTERED_PIXELS>
+impl<T: StartActions + ?Sized> prepare_walk::Driver
+    for Engine<T>
 {
     #[inline(always)]
     fn advance(&mut self, tree: &mut T, frame: &mut Self::Frame,
@@ -1536,44 +1115,16 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
             assert(frame_live(*frame, order));
             assert(remaining(*frame) < remaining(before@));
         }
-        let known_branch = if RETAIN && frame.known.is_some() {
-            let is_branch = tree.first(child).is_some();
-            let prepared = if is_branch {
-                frame.retain && include_retained_grid_child(tree, frame, child, self.retained)
-            } else {
-                include_known_grid_leaf(tree, frame, child, self.retained)
-            };
-            if prepared { return ChildStep::Prepared; }
-            is_branch
-        } else {
-            false
-        };
-        #[cfg(any())]
-        let known_branch = false;
-        let try_pair = !RETAIN && frame.block_children.is_none();
+        let try_pair = frame.block_children.is_none();
         let tried_pair = try_pair && match frame.pixel_fit_axis {
             Some(axis) => matches!(*tree.params(child).size.component(axis), Size::FitContent),
             None => false,
         };
         if tried_pair && include_ready_pair(tree, frame, child) { return ChildStep::Prepared; }
-        let retain = RETAIN && frame.retain;
-        let prepared = if known_branch {
-            false
-        } else if retain {
-            direct_child::<T, true, REGISTERED_PIXELS>(tree, frame, child, self.retained)
-        } else {
-            direct_child::<T, false, REGISTERED_PIXELS>(tree, frame, child, self.retained)
-        };
-        if prepared { return ChildStep::Prepared; }
+        if direct_child(tree, frame, child) { return ChildStep::Prepared; }
         if try_pair && !tried_pair && include_ready_pair(tree, frame, child) { return ChildStep::Prepared; }
-        if frame.retain { self.retained.inspect_descendants = true; }
-        let subtree = if retain {
-            let inherited = inherited_axis::<T::Float, _>(frame, tree.params(child));
-            begin::<T, true, REGISTERED_PIXELS>(tree, child, frame.block_children, self.retained, inherited)
-        } else {
-            let inherited = inherited_axis::<T::Float, _>(frame, tree.params(child));
-            begin::<T, false, REGISTERED_PIXELS>(tree, child, frame.block_children, self.retained, inherited)
-        };
+        let inherited = inherited_axis::<T::Float, _>(frame, tree.params(child));
+        let subtree = begin(tree, child, frame.block_children, inherited);
         match subtree {
             State::Done(summary) => {
                 self.include(tree, frame, child, summary, #[cfg(verus_keep_ghost)] suspended);
@@ -1592,17 +1143,12 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
         #[cfg(verus_keep_ghost)] suspended: Ghost<Seq<(Self::Frame, Self::Child)>>) {
         let params = tree.params(child);
         let mut fit_child = None;
-        if !RETAIN || parent.known.is_some() && parent.stack_axis.is_some() {
-            if let Some(axis) = parent.pixel_fit_axis {
-                if matches!(*params.size.component(axis), Size::FitContent) && !params.disabled && !params.free_placement {
-                    let data = tree.record(child);
-                    if data.flags.check_state(axis, Kind::Regular) == cycle_rules::SOLVED {
-                        let index = slot_index(axis, Kind::Regular);
-                        let rank = data.levels[index];
-                        #[cfg(any())]
-                        let rank = 0;
-                        fit_child = Some((data.values[index], rank));
-                    }
+        if let Some(axis) = parent.pixel_fit_axis {
+            if matches!(*params.size.component(axis), Size::FitContent) && !params.disabled && !params.free_placement {
+                let data = tree.record(child);
+                if data.flags.check_state(axis, Kind::Regular) == cycle_rules::SOLVED {
+                    let index = slot_index(axis, Kind::Regular);
+                    fit_child = Some((data.values[index], 0u16));
                 }
             }
         }
@@ -1613,11 +1159,11 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
     fn finish(&mut self, tree: &mut T, frame: Self::Frame,
         #[cfg(verus_keep_ghost)] suspended: Ghost<Seq<(Self::Frame, Self::Child)>>) -> Self::Summary {
         let children_layout = tree.params(frame.node).children_layout;
-        let mut summary = finish::<T, RETAIN>(tree, frame, self.retained);
+        let mut summary = finish(tree, frame);
         if let ChildrenLayout::Grid { columns: MainAxisCellSize::Count(columns), main_axis, backfill, .. } = children_layout {
             tree.assign_fixed_grid(frame.node, if columns == 0 { 1 } else { columns }, main_axis, backfill);
         }
-        if !RETAIN && frame.flags & NodeFlags::DESCENDANTS_NEED_SOLVE != 0
+        if frame.flags & NodeFlags::DESCENDANTS_NEED_SOLVE != 0
             && frame.flags & (NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y) == 0
             && frame.n_placed_children <= 4 && frame.block_parent.is_none()
             && matches!(children_layout, ChildrenLayout::Stack { .. })
@@ -1641,12 +1187,12 @@ impl<T: StartActions + ?Sized, const RETAIN: bool, const REGISTERED_PIXELS: bool
     ensures final(tree).order() == old(tree).order(),
     no_unwind
 ))]
-pub(crate) fn finish_tree<T: StartActions + ?Sized, M: VecMemory, const RETAIN: bool, const REGISTERED_PIXELS: bool>(
-    tree: &mut T, start: State<PrepareFrame<T::Id>, Summary>, retained: &mut RetainedSizing,
+pub(crate) fn finish_tree<T: StartActions + ?Sized, M: VecMemory>(
+    tree: &mut T, start: State<PrepareFrame<T::Id>, Summary>,
     spill: Vec<(PrepareFrame<T::Id>, T::Id)>,
 ) -> (Summary, Vec<(PrepareFrame<T::Id>, T::Id)>) {
     let mut parents = work_stack::work_stack::<_, 8, M>(spill);
-    let mut engine = Engine::<T, RETAIN, REGISTERED_PIXELS> { retained, adapter: PhantomData };
+    let mut engine = Engine::<T> { adapter: PhantomData };
     let result = prepare_walk::run::<_, 8, M>(&mut engine, tree, start, &mut parents);
     (result, parents.into_spill())
 }
@@ -1657,12 +1203,12 @@ pub(crate) fn finish_tree<T: StartActions + ?Sized, M: VecMemory, const RETAIN: 
     ensures final(tree).order() == old(tree).order(),
     no_unwind
 ))]
-pub(crate) fn prepare<T: StartActions + ?Sized, M: VecMemory, const RETAIN: bool, const REGISTERED_PIXELS: bool>(
-    tree: &mut T, node: T::Id, block_parent: Option<bool>, retained: &mut RetainedSizing,
+pub(crate) fn prepare<T: StartActions + ?Sized, M: VecMemory>(
+    tree: &mut T, node: T::Id, block_parent: Option<bool>,
 ) -> (u32, bool) {
-    let start = begin::<T, RETAIN, REGISTERED_PIXELS>(tree, node, block_parent, retained, None);
+    let start = begin(tree, node, block_parent, None);
     let spill = M::take(tree.prepare_scratch());
-    let (summary, spill) = finish_tree::<T, M, RETAIN, REGISTERED_PIXELS>(tree, start, retained, spill);
+    let (summary, spill) = finish_tree::<T, M>(tree, start, spill);
     *tree.prepare_scratch() = spill;
     (summary.nodes, summary.needs_solve)
 }

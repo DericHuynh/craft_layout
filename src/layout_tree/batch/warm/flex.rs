@@ -3,9 +3,9 @@
 use super::{DirectSize, Host, Kind, NodeKey, UNSOLVED, WarmSlot, sizing_finish, sizing_requests};
 use crate::placement_geometry::RustFloat;
 use crate::solve::{Solve, slot_index};
-use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, Kernel};
+use crate::{Axis, ChildrenLayout, Kernel, LayoutParams, NodeLayoutData};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct FlexRun {
     start: u32,
     end: u32,
@@ -15,7 +15,8 @@ pub(super) struct FlexRun {
 }
 
 impl FlexRun {
-    pub(super) fn compile(slots: &[WarmSlot], params: &[LayoutParams]) -> Option<(usize, Self)> {
+    #[inline]
+    pub(super) fn compile(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(usize, Self)> {
         let (start, parent, main) = fill_box(slots)?;
         if !matches!(
             params.get(parent as usize)?.children_layout,
@@ -29,13 +30,18 @@ impl FlexRun {
             end = end.checked_add(1)?;
             consumed += 4;
         }
-        let styles = params.get(start as usize..end as usize)?;
+        let (start_row, end_row) = (start as usize, end as usize);
+        if start_row > end_row || end_row > params.len() {
+            return None;
+        }
         let cross = main.other();
-        let uniform = styles.len() > 1
-            && styles[1..].iter().all(|style| {
-                style.fill_weight.to_bits() == styles[0].fill_weight.to_bits()
-                    && style.margin[cross] == styles[0].margin[cross]
-            });
+        let uniform = end_row - start_row > 1 && {
+            let first = &params[start_row];
+            params.range(start_row + 1..end_row).all(|style| {
+                style.fill_weight.to_bits() == first.fill_weight.to_bits()
+                    && style.margin[cross] == first.margin[cross]
+            })
+        };
         Some((
             consumed,
             Self {

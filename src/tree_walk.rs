@@ -179,14 +179,6 @@ impl<T: crate::Kernel + ?Sized> AncestorLinks for Forward<'_, T> {
 }
 
 #[cfg(not(verus_keep_ghost))]
-#[inline(always)]
-pub(crate) fn next_forward<T: crate::Kernel + ?Sized>(
-    tree: &T, root: T::NodeId, node: T::NodeId, child: Option<T::NodeId>,
-) -> Option<T::NodeId> {
-    next(&Forward(tree), root, node, child)
-}
-
-#[cfg(not(verus_keep_ghost))]
 #[inline]
 pub(crate) fn registered_parent<T: crate::Kernel + ?Sized>(
     tree: &T, root: T::NodeId, child: T::NodeId,
@@ -203,7 +195,7 @@ impl<T> LinkModel for crate::LayoutTree<T> {
 impl<T> AncestorLinks for crate::LayoutTree<T> {
     #[inline(always)]
     fn following(&self, node: Self::Id) -> Option<Self::Id> {
-        self.nodes.get(node).and_then(|entry| entry.prev_sibling)
+        self.previous_of(node)
     }
 
     #[inline(always)]

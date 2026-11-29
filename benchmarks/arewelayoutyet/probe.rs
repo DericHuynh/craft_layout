@@ -1,7 +1,7 @@
 mod adapter;
 mod pangui_template;
 
-use adapter::KeruLayoutTree;
+use adapter::CraftLayoutTree;
 use pangui_template::{BenchmarkSize, SizeMode, parse_test_case};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::PathBuf;
@@ -69,7 +69,7 @@ fn main() {
         let name = path.file_stem().unwrap().to_str().unwrap();
         let content = std::fs::read_to_string(&path).unwrap();
         let template = parse_test_case(name, &content).unwrap().root_node.unwrap();
-        let mut tree = KeruLayoutTree::new(
+        let mut tree = CraftLayoutTree::new(
             &template, window_extent(template.width), window_extent(template.height),
         ).unwrap_or_else(|| panic!("unsupported workload {name}"));
         let nodes = tree.node_count();

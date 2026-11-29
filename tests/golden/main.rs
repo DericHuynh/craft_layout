@@ -1,10 +1,10 @@
-//! Golden layouts recorded from the full solver before keru 0.2 removed it.
+//! Golden layouts recorded from the full solver before craft 0.2 removed it.
 //!
 //! Each corpus replays the original fuzzers' random trees and edits. A frame
 //! is the FNV-1a hash of every reachable node's disabled flag and exact
-//! rectangle bits in a fixed order, or `CYCLE` when the solve reported a
+//! rectangle bits in a fixed order, marked `CYCLE:` when the solve reported a
 //! sizing cycle. Verification solves the same frames with the current solver
-//! and requires identical hashes.
+//! and requires identical hashes, cyclic layouts included.
 //!
 //! ```sh
 //! cargo test --test golden              # verify
@@ -14,7 +14,7 @@
 mod corpus;
 
 use corpus::*;
-use keru_layout::*;
+use craft_layout::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::fmt::Write as _;
@@ -23,19 +23,22 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Frame {
     Layout(u64),
-    Cycle,
+    Cycle(u64),
 }
 
 impl Frame {
     fn token(self) -> String {
         match self {
             Self::Layout(hash) => format!("{hash:016x}"),
-            Self::Cycle => "CYCLE".into(),
+            Self::Cycle(hash) => format!("CYCLE:{hash:016x}"),
         }
     }
 
     fn parse(token: &str) -> Self {
-        if token == "CYCLE" { Self::Cycle } else { Self::Layout(u64::from_str_radix(token, 16).expect("golden hash")) }
+        match token.strip_prefix("CYCLE:") {
+            Some(hash) => Self::Cycle(u64::from_str_radix(hash, 16).expect("golden hash")),
+            None => Self::Layout(u64::from_str_radix(token, 16).expect("golden hash")),
+        }
     }
 }
 
@@ -75,19 +78,19 @@ impl Solver for FullSolve {
     fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
         let mut full = tree.clone();
         full.invalidate();
-        full.solve_layout_with_measure(window, measure);
-        if has_cycle(&full) { Frame::Cycle } else { Frame::Layout(hash(&full)) }
+        full.solve_layout_with_measure(window, measure).unwrap();
+        if has_cycle(&full) { Frame::Cycle(hash(&full)) } else { Frame::Layout(hash(&full)) }
     }
 }
 
-/// The solver that keru currently ships, solving the tree in place so warm
+/// The solver that craft currently ships, solving the tree in place so warm
 /// frames reuse retained state.
 struct Current;
 impl Solver for Current {
     fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
-        match tree.solve_layout_batch_with_measure(window, measure) {
+        match tree.solve_layout_with_measure(window, measure) {
             Ok(_) if !has_cycle(tree) => Frame::Layout(hash(tree)),
-            Ok(_) | Err(BatchLayoutError::Cycle) => Frame::Cycle,
+            Ok(_) => Frame::Cycle(hash(tree)),
             Err(error) => panic!("batch solve failed: {error}"),
         }
     }
@@ -164,7 +167,7 @@ fn sequences<S: Solver>(tape: &mut Tape) {
             loop {
                 attempts += 1;
                 let mut tree = random_tree(&mut probe);
-                if FullSolve::solve(&mut tree, window) != Frame::Cycle {
+                if !matches!(FullSolve::solve(&mut tree, window), Frame::Cycle(_)) {
                     return attempts;
                 }
             }
@@ -268,7 +271,7 @@ fn main() {
         verify_corpus(&mut tape);
         let Tape::Verify { at, mismatches, expected } = tape else { unreachable!() };
         assert_eq!(at, expected.len(), "{name}: golden file has extra frames");
-        let cycles = mismatches.iter().filter(|m| m.contains("expected CYCLE") || m.ends_with("got CYCLE")).count();
+        let cycles = mismatches.iter().filter(|m| m.contains("CYCLE")).count();
         println!("{name}: {} frames, {} mismatches ({} on cycle reporting)", at, mismatches.len(), cycles);
         for mismatch in mismatches.iter().take(20) {
             println!("  {mismatch}");

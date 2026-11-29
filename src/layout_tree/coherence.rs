@@ -344,7 +344,7 @@ pub(super) proof fn detach_keeps_coherent<I: Copy>(links: Map<I, Links<I>>, pare
 }
 
 
-/// SlotMap insertion contributes one empty detached position. Existing
+/// Arena insertion contributes one empty detached position. Existing
 /// reciprocal fields continue to refer only to the surviving keys.
 pub(super) proof fn insert_empty_keeps_coherent<I>(links: Map<I, Links<I>>, fresh: I)
     requires coherent(links), !links.contains_key(fresh),

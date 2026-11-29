@@ -1,4 +1,4 @@
-//! Scores keru_layout against the browser-generated layout fixtures from Taffy.
+//! Scores craft_layout against the browser-generated layout fixtures from Taffy.
 //!
 //! Each fixture holds a CSS tree and the rectangles Chrome computed for it.
 //! Fetch the fixtures with `benchmarks/conformance/fetch.sh`, then run:
@@ -16,7 +16,7 @@ mod ahem;
 mod css;
 mod translate;
 
-use keru_layout::{NodeId, PixelScale, Xy};
+use craft_layout::{NodeId, PixelScale, Xy};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use translate::{Built, Parent, Tree};
@@ -87,7 +87,7 @@ fn run(path: &Path) -> Outcome {
         tree.set_pixel_scale(Some(PixelScale::ONE));
     }
     let window = Xy::new(window.x.unwrap_or(UNBOUNDED), window.y.unwrap_or(UNBOUNDED));
-    tree.solve_layout_with_measure(window, measure);
+    tree.solve_layout_with_measure(window, measure).unwrap();
     if let Some(warning) = tree.warnings().first() {
         return Outcome::Fail(format!("warning: {warning}"));
     }
@@ -118,7 +118,7 @@ fn compare(tree: &Tree, built: &Built, expected: &Expected, origin: [f32; 2], pa
 }
 
 fn fixture_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("KERU_CONFORMANCE_DIR")
+    let dir = std::env::var_os("CRAFT_CONFORMANCE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/taffy-fixtures/tests/xml"));
     dir.is_dir().then_some(dir)

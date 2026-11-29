@@ -93,14 +93,12 @@ pub(crate) fn publish_run(records: &mut [NodeLayoutData], size: [f32; 2]) {
 }
 
 #[cfg(not(verus_keep_ghost))]
-use super::{
-    DirectSize, Host, Kind, LayoutParams, NodeKey, RustFloat, Size, Kernel, WarmSlot,
-};
+use super::{DirectSize, Host, Kernel, Kind, NodeKey, RustFloat, Size, WarmSlot};
 #[cfg(not(verus_keep_ghost))]
-use std::ops::Range;
+use core::ops::Range;
 
 #[cfg(not(verus_keep_ghost))]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct RatioRun {
     rows: Range<usize>,
     parent: usize,
@@ -114,7 +112,8 @@ impl RatioRun {
     /// Keep exactly the original sequence of independent leaf operations.
     /// Every row reads the same already-available parent Final and then its
     /// own percentage-axis size. Matching bits preserve signed zeros.
-    pub(super) fn compile(slots: &[WarmSlot], params: &[LayoutParams]) -> Option<(usize, Self)> {
+    #[inline]
+    pub(super) fn compile(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(usize, Self)> {
         let (first, fraction, ratio) = recipe(slots, params)?;
         let mut used = 4;
         let row = first.row as usize;
@@ -162,7 +161,7 @@ impl RatioRun {
 }
 
 #[cfg(not(verus_keep_ghost))]
-fn recipe(slots: &[WarmSlot], params: &[LayoutParams]) -> Option<(WarmSlot, f32, f32)> {
+fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, f32, f32)> {
     let [f, cross, r, main, ..] = slots else {
         return None;
     };

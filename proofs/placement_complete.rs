@@ -38,15 +38,6 @@ pub proof fn unchanged_scale_gate_keeps_bits(previous:Option<u32>, edits:Seq<Opt
     if edits.len()>0 { unchanged_scale_gate_keeps_bits(previous,edits.drop_last()); }
 }
 
-pub proof fn dispatch_partial_keeps_ambient(previous:Ambient,current:Ambient,structural:bool,
-    needs_topology:bool, edits:Seq<Option<u32>>, retains:bool)
-    requires current.pixel_scale == (if edits.len()==0 {previous.pixel_scale} else {edits.last()}),
-        retains, marks::partial_placement(structural,needs_topology,
-            current.viewport==previous.viewport,scale_dirty(previous.pixel_scale,edits)),
-    ensures previous==current, structural, !needs_topology,
-{
-    unchanged_scale_gate_keeps_bits(previous.pixel_scale,edits);
-}
 
 /// Per-child inputs of coupled positioning. Free placement reads no row from
 /// this group. Stack and Wrap use sibling extents and margins, Block uses
@@ -82,7 +73,7 @@ impl GroupStep {
             let prior=self.before[i];
             let child=self.facts[i];
             &&& self.edge.children[i] == (child.placement,
-                marks::coupled_child_changed(self.edge.coupled,child.affects_parent,current.free))
+                self.edge.coupled && child.affects_parent && !current.free)
             &&& !self.edge.children_changed ==> {
                 &&& prior.child==current.child
                 &&& prior.free==current.free

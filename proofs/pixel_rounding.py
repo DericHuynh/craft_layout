@@ -11,6 +11,9 @@ import re
 import struct
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+from crate_prelude import STD, prelude
 
 ROOT = Path(__file__).resolve().parents[1]
 PRELUDE = """
@@ -504,18 +507,19 @@ def main():
         tmp = Path(directory)
         # Include the very function called by snap_rect and parent-local placement.
         (tmp / 'kernel.rs').write_text(
+            prelude() +
             f'#[path=r"{ROOT}/src/pixel_grid.rs"] mod pixel_grid;\n'
             '#[unsafe(no_mangle)] pub fn kernel(edge: f32, scale: f32) -> f32 '
             '{ pixel_grid::snap_edge(edge, pixel_grid::Scale::new(scale)) }\n')
         for backend, feature in [('SSE2', '-sse4.1'), ('SSE4.1', '+sse4.1')]:
             subprocess.run(['rustc', '--edition=2024', '--crate-type=lib', '--emit=llvm-ir',
                             '--target=x86_64-unknown-linux-gnu', '-Copt-level=3', '-Ctarget-cpu=x86-64',
-                            '-Adead_code', f'-Ctarget-feature={feature}', 'kernel.rs', '-o', 'kernel.ll'],
+                            '-Adead_code', *STD, f'-Ctarget-feature={feature}', 'kernel.rs', '-o', 'kernel.ll'],
                            cwd=tmp, check=True)
             verify((tmp / 'kernel.ll').read_text(), backend, args.z3)
 
         backends = {'sse2': 'sse2', 'avx2': 'avx2', 'avx512': 'avx512f'}
-        production = f'include!(r"{ROOT}/src/pixel_grid.rs");\n'
+        production = prelude() + f'include!(r"{ROOT}/src/pixel_grid.rs");\n'
         wrapper = [production]
         for backend, feature in backends.items():
             entry = 'sse2_scaled' if backend == 'sse2' else backend
@@ -536,7 +540,7 @@ def main():
         (tmp / 'vector.rs').write_text(''.join(wrapper))
         compile_vector = ['rustc', '--edition=2024', '--crate-type=lib', '--emit=llvm-ir',
                           '--target=x86_64-unknown-linux-gnu', '-Copt-level=3', '-Ctarget-cpu=x86-64',
-                          '-Adead_code', '--cfg', 'keru_avx512']
+                          '-Adead_code', '--cfg', 'craft_avx512', *STD]
         for unit_backend, feature in [('SSE2', '-sse4.1'), ('SSE4.1', '+sse4.1')]:
             subprocess.run([*compile_vector, f'-Ctarget-feature={feature}', 'vector.rs', '-o', 'vector.ll'],
                            cwd=tmp, check=True)

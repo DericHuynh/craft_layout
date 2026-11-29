@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::{Frame, NodeKey};
 use crate::{LayoutParams, NodeLayoutData, SameInput, Kernel, Xy, XyRect};
 
@@ -75,7 +77,7 @@ impl ViewportMemo {
         // A second varying node invalidates earlier snapshots. The only
         // declaration that can differ inside this history is compared exactly.
         let style = match self.owner {
-            Some(owner) => Some(frame.params[*frame.indices.get(&owner)?]),
+            Some(owner) => Some(frame.params[frame.indices.get(&owner)?]),
             None => None,
         };
         Some(Input {

@@ -1,14 +1,14 @@
 use super::{LineWidths, NativeBitLanes, WrappedWords, Xy, whitespace_avx2};
 use super::windows::{MixedBlockWidth, WINDOW, append_character_tail, lookahead_vector, pad_mixed_tail, scan_mixed_windows};
 use super::windows::native::{load_avx, pack_lanes};
-use std::arch::x86_64::*;
+use core::arch::x86_64::*;
 
 /// Measures logical character widths across ASCII and UTF-8.
 ///
-/// # Safety
-/// The CPU and operating system must support AVX2, POPCNT, and BMI2.
+/// Calling it needs AVX2, POPCNT and BMI2 on the executing CPU and
+/// operating system (it is a `target_feature` function).
 #[target_feature(enable = "avx2,popcnt,bmi2")]
-pub(in crate::layout_tree) unsafe fn measure_mixed_avx2(text: &str, lines: LineWidths) -> Xy<f32> {
+pub(in crate::layout_tree) fn measure_mixed_avx2(text: &str, lines: LineWidths) -> Xy<f32> {
     let mut scan = WrappedWords::new(lines);
     let (base, tail) = scan_mixed_windows(text.as_bytes(), &mut Avx2Words(&mut scan));
     let base = append_character_tail(tail, base, &mut scan.lines, &mut scan.word_start, &mut scan.previous_space);
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn unicode_space_leads_match_rust_at_vector_boundaries() {
-        if !is_x86_feature_detected!("avx2") {
+        if !cpu_has!("avx2") {
             return;
         }
 
@@ -113,7 +113,7 @@ mod tests {
             let block = window.first_chunk::<34>().unwrap();
             // SAFETY: AVX2 was detected and the array supplies a full vector.
             let mask = unsafe {
-                let input = _mm256_loadu_si256(block.as_ptr().cast());
+                let input = load_avx(block.first_chunk::<32>().unwrap());
                 _mm256_movemask_epi8(unicode_whitespace_leads(block, input)) as u32
             };
             assert_eq!(mask, expected, "character {c:?} in lane {lane}");

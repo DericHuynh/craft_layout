@@ -1,9 +1,11 @@
+#[allow(unused_imports)]
+use alloc::string::String;
 use super::*;
 use super::text_scan::AsciiWords;
 use super::text_scan::windows::{SVG_NUMBER_CACHE_BITS, next_svg_escape, separated_by_space, svg_color_bytes, svg_color_suffix, svg_number_index};
 use arrayvec::ArrayString;
-use std::fmt::{self, Write};
-use std::ops::Range;
+use core::fmt::{self, Write};
+use core::ops::Range;
 
 #[path = "svg_number_format.rs"]
 mod number_format;
@@ -35,28 +37,29 @@ impl<T> LayoutTree<T> {
         writeln!(svg, "<rect width=\"100%\" height=\"100%\" fill=\"#faf8f5\"/>")?;
         paint_nodes(self.root, self.nodes.len(), fmt::Error, &mut |i| {
             let node = self.nodes.get(i).ok_or(fmt::Error)?;
+            let params = self.params_table.get(node.params);
             let size_px = self.published_size(i);
-            let next = self.next_in_subtree(self.root, i, !node.params.disabled);
+            let next = self.next_in_subtree(self.root, i, !node.disabled());
             if !node.has_published_rect() {
                 return Ok(next);
             }
             let color = node_color(i);
             let color = color.as_str();
-            let rect = node.rect;
-            let size = node.params.size;
+            let rect = self.rects.get(i.index()).copied().unwrap_or(ZERO_RECT);
+            let size = params.size;
 
             numbers.write_fields(svg, [
                 ("<rect x=\"", rect.x[0]), ("\" y=\"", rect.y[0]),
                 ("\" width=\"", rect.x[1] - rect.x[0]), ("\" height=\"", rect.y[1] - rect.y[0]),
             ])?;
             writeln!(svg, "\" fill=\"{color}\" fill-opacity=\"0.06\" stroke=\"{color}\"/>")?;
-            if node.params.text != TextContent::None && let Some(context) = self.context(node) {
-                let [left, right] = node.params.padding.x;
-                let wraps = node.params.text == TextContent::Wrapping && !matches!(node.params.size.x, Size::AspectRatio(_));
+            if params.text != TextContent::None && let Some(context) = self.record_context(node) {
+                let [left, right] = params.padding.x;
+                let wraps = params.text == TextContent::Wrapping && !matches!(params.size.x, Size::AspectRatio(_));
                 let wrap_width = wraps.then(|| (size_px.x - left - right).max(0.0));
                 let mut n = 0usize;
                 for line in wrapped_lines(text(context), wrap_width) {
-                    let y = rect.y[0] + node.params.padding.y[0] + (n as f32 + 0.75) * LINE_HEIGHT;
+                    let y = rect.y[0] + params.padding.y[0] + (n as f32 + 0.75) * LINE_HEIGHT;
                     let length = line.width_in_chars as f32 * CHAR_WIDTH;
                     numbers.write_fields(svg, [
                         ("<text x=\"", rect.x[0] + left), ("\" y=\"", y),
@@ -241,9 +244,9 @@ fn wrapped_lines(text: &str, wrap_width: Option<f32>) -> impl Iterator<Item = Wr
     let mut pending = None;
     let mut after = 0;
     let mut yielded = false;
-    std::iter::from_fn(move || {
+    core::iter::from_fn(move || {
         if let Some((source, chars, needs_escaping)) = plain {
-            if std::mem::replace(&mut yielded, true) { return None; }
+            if core::mem::replace(&mut yielded, true) { return None; }
             return Some(WrappedLine {
                 source,
                 width_in_chars: chars,
@@ -271,15 +274,16 @@ fn wrapped_lines(text: &str, wrap_width: Option<f32>) -> impl Iterator<Item = Wr
 /// For ASCII text that needs no wrapping or whitespace normalization, detect
 /// whether it can be emitted directly or still needs entity escaping.
 #[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
 fn plain_ascii_line(bytes: &[u8]) -> Option<bool> {
-    use std::arch::x86_64::*;
+    use core::arch::x86_64::*;
 
     let last = bytes.last_chunk::<16>()?;
     if last[15] == b' ' { return None; }
     let (prefix, tail) = partition_windows::<16>(bytes, false);
     let mut rest = prefix;
-    // SAFETY: SSE2 is available on x86-64, and every load uses a complete array.
-    unsafe {
+    // Every load uses a complete array.
+    {
         let space = _mm_set1_epi8(b' ' as i8);
         let amp = _mm_set1_epi8(b'&' as i8);
         let lt = _mm_set1_epi8(b'<' as i8);
@@ -315,13 +319,14 @@ fn plain_line(text: &str) -> Option<(usize, bool)> {
     if !text.as_bytes().first()?.is_ascii() {
         return None;
     }
-    plain_ascii_line(text.as_bytes()).map(|needs_escaping| (text.len(), needs_escaping))
+    // SAFETY: SSE2 is part of the x86-64 baseline.
+    unsafe { plain_ascii_line(text.as_bytes()) }.map(|needs_escaping| (text.len(), needs_escaping))
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn plain_line_avx2(text: &str) -> Option<(usize, bool)> {
-    use std::arch::x86_64::*;
+fn plain_line_avx2(text: &str) -> Option<(usize, bool)> {
+    use core::arch::x86_64::*;
 
     const WIDTH: usize = 32;
     let bytes = text.as_bytes();
@@ -404,8 +409,7 @@ fn write_escaped(svg: &mut (impl Write + ?Sized), text: &str) -> fmt::Result {
 }
 
 fn node_color(i: NodeKey) -> SvgColor {
-    use slotmap::Key;
-    let mut hash = i.data().as_ffi().wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut hash = i.word().wrapping_add(0x9e37_79b9_7f4a_7c15);
     hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     hash ^= hash >> 31;
@@ -426,8 +430,9 @@ impl SvgColor {
 
     fn as_str(&self) -> &str {
         let suffix = svg_color_suffix(&self.bytes, self.start);
-        // SAFETY: svg_color_bytes establishes the suffix's verified ASCII precondition.
-        unsafe { std::str::from_utf8_unchecked(suffix) }
+        // svg_color_bytes makes the suffix ASCII (verified), so this always
+        // succeeds; checking a few bytes costs next to nothing.
+        core::str::from_utf8(suffix).unwrap_or_default()
     }
 }
 
@@ -482,19 +487,21 @@ impl SvgNumbers {
                 (value, "")
             }
         };
-        self.write_number(svg, (value * 100.0).round() / 100.0)?;
+        self.write_number(svg, crate::float::round_f32(value * 100.0) / 100.0)?;
         svg.write_str(suffix)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
     use super::*;
 
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn plain_unicode_lines_keep_width_and_reject_whitespace() {
-        if !is_x86_feature_detected!("avx2") {
+        if !cpu_has!("avx2") {
             return;
         }
         let whitespace = (128..=0x10ffff).filter_map(char::from_u32).filter(|ch| ch.is_whitespace());
@@ -613,6 +620,13 @@ mod tests {
         }
     }
 
+    /// The SSE2 kernel, entered as `plain_line` enters it.
+    #[cfg(target_arch = "x86_64")]
+    fn plain_ascii(bytes: &[u8]) -> Option<bool> {
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        unsafe { plain_ascii_line(bytes) }
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn ascii_line_scan_handles_space_and_entity_masks_across_blocks() {
@@ -627,13 +641,13 @@ mod tests {
                         b'&' | b'<' => Some(true),
                         _ => Some(false),
                     };
-                    assert_eq!(plain_ascii_line(&bytes[..len]), expected, "{len}: {index} {byte}");
+                    assert_eq!(plain_ascii(&bytes[..len]), expected, "{len}: {index} {byte}");
                 }
                 bytes[index] = b'a';
             }
             for index in 0..len - 1 {
                 bytes[index..=index + 1].fill(b' ');
-                assert_eq!(plain_ascii_line(&bytes[..len]), None, "{len}: {index}");
+                assert_eq!(plain_ascii(&bytes[..len]), None, "{len}: {index}");
                 bytes[index..=index + 1].fill(b'a');
             }
         }
@@ -690,7 +704,7 @@ mod tests {
         tree.add_node_with_context(&root, params, "painted last").unwrap();
         tree.add_node_with_context(&root, params, text.as_str()).unwrap();
         tree.add_node_with_context(&root, LayoutParams { disabled: true, ..params }, "hidden").unwrap();
-        tree.solve_layout_with_measure(Xy::new_symm(120.0), measure_monospace_text);
+        tree.solve_layout_with_measure(Xy::new_symm(120.0), measure_monospace_text).unwrap();
         tree.add_node_with_context(&root, params, "unplaced").unwrap();
         let mut svg = String::from("prefix");
         tree.write_svg_with_text(&mut svg).unwrap();

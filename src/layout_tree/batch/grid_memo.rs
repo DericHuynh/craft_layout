@@ -1,5 +1,7 @@
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::{Adjacency, Frame, Host, Node, NodeKey, mark_dirty};
-use crate::solve::{Kind, N_SLOTS, slot_index};
+use crate::solve::{Kind, slot_index};
 use crate::{ChildrenLayout, MainAxisCellSize, NodeLayoutData, SameInput, Kernel, Xy, XyRect};
 
 const MAX_FRAMES: usize = 8;
@@ -19,6 +21,8 @@ struct Snapshot {
 #[derive(Debug, Default)]
 pub(super) struct GridMemo {
     pub(super) boundary: Option<usize>,
+    /// The boundary's row and slot index.
+    boundary_slot: (usize, usize),
     members: Vec<bool>,
     rows: Vec<usize>,
     mask: Vec<u64>,
@@ -33,15 +37,15 @@ pub(super) struct GridMemo {
 impl Frame {
     pub(super) fn invalidate_grid_memo(&mut self, key: NodeKey) {
         if let Some(boundary) = self.grid_memo.boundary
-            && let Some(&node) = self.indices.get(&key)
-            && (boundary / N_SLOTS == node || self.grid_memo.members[node])
+            && let Some(node) = self.indices.get(&key)
+            && (self.vertices.row(boundary) == node || self.grid_memo.members[node])
         {
             self.grid_memo.invalidate();
         }
     }
 
     pub(super) fn prepare_grid_memo(&mut self) {
-        let mut memo = std::mem::take(&mut self.grid_memo);
+        let mut memo = core::mem::take(&mut self.grid_memo);
         memo.clear();
         if self.has_width_grid && self.covers_visibility && !self.has_block {
             for &row in &self.visible {
@@ -50,11 +54,8 @@ impl Frame {
                     main_axis,
                     ..
                 } = self.params[row].children_layout
-                    && memo.compile(
-                        self,
-                        row,
-                        row * N_SLOTS + slot_index(main_axis, Kind::Final),
-                    )
+                    && let Some(boundary) = self.vertices.of(row, slot_index(main_axis, Kind::Final))
+                    && memo.compile(self, row, boundary)
                 {
                     break;
                 }
@@ -119,12 +120,12 @@ impl GridMemo {
             return false;
         }
         for (rank, slot) in frame.execution.iter().enumerate() {
-            let inside = self.members[slot.vertex / N_SLOTS];
+            let inside = self.members[slot.node(&frame.vertices)];
             if inside {
                 mark_dirty(&mut self.mask, rank);
             }
             for &reader in frame.graph.successors(slot.vertex) {
-                let reader_inside = self.members[reader / N_SLOTS];
+                let reader_inside = frame.vertices.row(reader) < self.members.len() && self.members[frame.vertices.row(reader)];
                 if reader_inside && !inside && slot.vertex != boundary {
                     return false;
                 }
@@ -140,6 +141,7 @@ impl GridMemo {
         self.readers.sort_unstable();
         self.readers.dedup();
         self.boundary = Some(boundary);
+        self.boundary_slot = (parent, frame.vertices.slot(boundary));
         true
     }
 
@@ -149,14 +151,14 @@ impl GridMemo {
         dirty: &mut [u64],
         place: bool,
     ) -> bool {
-        let Some(boundary) = self.boundary else {
+        if self.boundary.is_none() {
             return false;
-        };
-        let parent = boundary / N_SLOTS;
+        }
+        let (parent, index) = self.boundary_slot;
         let record = &host.records[parent];
         let tracks = record.grid_lines();
         let key = [
-            record.values[boundary % N_SLOTS].to_bits(),
+            record.values[index].to_bits(),
             tracks.x.to_bits(),
             tracks.y.to_bits(),
         ];
@@ -247,7 +249,8 @@ impl GridMemo {
         if scale.is_some() || !window.x.is_finite() || !window.y.is_finite() {
             return None;
         }
-        let parent = self.boundary? / N_SLOTS;
+        self.boundary?;
+        let parent = self.boundary_slot.0;
         let snapshot = self.frames.get_mut(index)?;
         snapshot.input?;
         let geometry = &mut snapshot.geometry;

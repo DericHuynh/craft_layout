@@ -1,0 +1,37 @@
+[package]
+name = "craft_ui_gallery"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A gallery of craft_ui patterns: a dashboard, a task list, async data, overlays and a 10,000-row list."
+
+[workspace]
+
+[lib]
+# `cdylib` for the browser, `rlib` so the tests can drive it natively.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Draw with WebGPU (Vello on wgpu) where the browser has it. A std build
+# through wasm-bindgen; without it the module is no_std with no imports and
+# draws with the 2D canvas.
+gpu = ["dep:craft_ui_gpu"]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen"] }
+craft_ui_gpu = { path = "../gpu", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# A general allocator: the page runs indefinitely.
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[dev-dependencies]
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "std"] }
+
+[profile.release]
+# Debug sections only: wasm-bindgen reads the target_features section.
+strip = "debuginfo"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

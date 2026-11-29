@@ -433,7 +433,7 @@ pub(super) proof fn remove_leaf<I: Copy>(links: Map<I, Links<I>>, parent: I, nod
 }
 
 /// Detach the physical leaf. The ghost deletion map describes the subsequent
-/// SlotMap retirement, or the temporary forest into which a move reattaches it.
+/// arena retirement, or the temporary forest into which a move reattaches it.
 pub(super) fn detach_leaf<A: LinkStore>(
     arena: &mut A, parent: A::Id, node: A::Id,
     prior: Ghost<Map<A::Id, Links<A::Id>>>, before: Ghost<Order<A::Id>>,

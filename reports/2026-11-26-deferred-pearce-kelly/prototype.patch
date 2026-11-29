@@ -1,0 +1,581 @@
+--- a/src/layout_tree/batch.rs
++++ b/src/layout_tree/batch.rs
+@@ -17,6 +17,174 @@
+     MainAxisCellSize, NodeLayoutData, SameInput, Size, Kernel, Xy, XyRect,
+ };
+ use std::collections::TryReserveError;
++
++/// Prototype: batch Pearce-Kelly with the single-edge PK reorder (forward and
++/// backward search, reassignment over the pool of the discovered vertices'
++/// own indices), processing invalidating edges in decreasing tail rank.
++pub mod pool_pk {
++    pub struct Result {
++        pub order: Vec<usize>,
++        pub positions: Vec<usize>,
++        pub steps: usize,
++        pub moved: usize,
++        pub skipped: usize,
++    }
++
++    pub fn repair(
++        n: usize,
++        successors: impl Fn(usize) -> &'static [usize],
++        edges: &[(usize, usize)],
++        backward: &[(usize, usize)],
++    ) -> std::result::Result<Result, ()> {
++        let t = std::time::Instant::now();
++        let mut positions: Vec<usize> = (0..n).collect();
++        let mut order: Vec<usize> = (0..n).collect();
++        super::probe::add(12+0, t); let t = std::time::Instant::now();
++        // Predecessors by reader: a counting sort of the captured edges.
++        let mut start = vec![0u32; n + 1];
++        for &(_, r) in edges { start[r + 1] += 1; }
++        for v in 0..n { start[v + 1] += start[v]; }
++        let mut fill: Vec<u32> = start[..n].to_vec();
++        let mut preds = vec![0u32; edges.len()];
++        for &(p, r) in edges { preds[fill[r] as usize] = p as u32; fill[r] += 1; }
++        super::probe::add(13, t); let t = std::time::Instant::now();
++        let mut seeds: Vec<(usize, usize)> = backward.to_vec();
++        seeds.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
++        super::probe::add(14, t); let t = std::time::Instant::now();
++        let mut mark = vec![0u32; n];
++        let mut generation = 0u32;
++        super::probe::add(15, t); let t = std::time::Instant::now();
++        let (mut fwd, mut bwd, mut stack) = (Vec::new(), Vec::new(), Vec::new());
++        let mut pool = Vec::new();
++        let (mut steps, mut moved, mut skipped) = (0, 0, 0);
++        for &(x, y) in &seeds {
++            let (lb, ub) = (positions[y], positions[x]);
++            if ub < lb { skipped += 1; continue; }
++            steps += 1;
++            generation += 1;
++            fwd.clear(); bwd.clear();
++            // Forward search from y over forward edges below ub.
++            stack.push(y); mark[y] = generation;
++            while let Some(v) = stack.pop() {
++                fwd.push(v);
++                for &s in successors(v) {
++                    let ps = positions[s];
++                    if s == x { return Err(()); }
++                    if ps > positions[v] && ps < ub && mark[s] != generation { mark[s] = generation; stack.push(s); }
++                }
++            }
++            // Backward search from x over forward edges above lb.
++            stack.push(x); mark[x] = generation;
++            while let Some(v) = stack.pop() {
++                bwd.push(v);
++                for &p in &preds[start[v] as usize..start[v + 1] as usize] {
++                    let p = p as usize;
++                    let pp = positions[p];
++                    if pp < positions[v] && pp > lb && mark[p] != generation { mark[p] = generation; stack.push(p); }
++                }
++            }
++            bwd.sort_unstable_by_key(|&v| positions[v]);
++            fwd.sort_unstable_by_key(|&v| positions[v]);
++            pool.clear();
++            pool.extend(bwd.iter().chain(fwd.iter()).map(|&v| positions[v]));
++            pool.sort_unstable();
++            for (i, &v) in bwd.iter().chain(fwd.iter()).enumerate() {
++                positions[v] = pool[i];
++                order[pool[i]] = v;
++            }
++            moved += bwd.len() + fwd.len();
++        }
++        super::probe::add(16, t);
++        Ok(Result { order, positions, steps, moved, skipped })
++    }
++}
++
++/// Prototype: PK2 discovery only (Algorithm 3) on the identity order, with
++/// the shift (Algorithm 2) deferred into one merge over the captured slots.
++pub static INSTALL_SAME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static SAME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++
++pub mod deferred_pk2 {
++    #[derive(Debug)]
++    /// A deferred PK2 shift of the identity order: discovery's moved
++    /// vertices in increasing vertex order, and each destination's group.
++    pub struct Shift {
++        pub moved: Vec<usize>,
++        /// Moved vertices grouped by increasing destination, each group in
++        /// topological order.
++        pub groups: Vec<usize>,
++        /// `(destination, end of its group in `groups`)`.
++        pub ends: Vec<(usize, usize)>,
++    }
++
++    pub fn plan(
++        n: usize,
++        successors: impl Fn(usize) -> &'static [usize],
++        backward: &[(usize, usize)],
++    ) -> Result<Shift, ()> {
++        // Pack emits backward edges grouped by increasing tail. Take the
++        // groups from the highest tail, heads increasing within a group.
++        let ascending = backward.windows(2).all(|pair| pair[0].0 <= pair[1].0);
++        let mut seeds: Vec<(usize, usize)> = Vec::with_capacity(backward.len());
++        if ascending {
++            let mut end = backward.len();
++            while end > 0 {
++                let tail = backward[end - 1].0;
++                let mut start = end - 1;
++                while start > 0 && backward[start - 1].0 == tail { start -= 1; }
++                let group = seeds.len();
++                seeds.extend_from_slice(&backward[start..end]);
++                if end - start > 1 { seeds[group..].sort_unstable_by_key(|&(_, head)| head); }
++                end = start;
++            }
++        } else {
++            seeds.extend_from_slice(backward);
++            seeds.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
++        }
++        let mut state = vec![0u8; n];
++        let mut queue: Vec<(usize, usize)> = Vec::new();
++        let mut stack: Vec<(usize, usize)> = Vec::new();
++        for &(x, y) in &seeds {
++            if state[y] != 0 { continue; }
++            state[y] = 1;
++            stack.push((y, 0));
++            while let Some(top) = stack.last_mut() {
++                let (v, i) = *top;
++                let succ = successors(v);
++                if i < succ.len() {
++                    top.1 += 1;
++                    let s = succ[i];
++                    if s == x || state[s] == 1 { return Err(()); }
++                    if state[s] == 0 && s < x { state[s] = 1; stack.push((s, 0)); }
++                } else {
++                    state[v] = 2;
++                    queue.push((v, x));
++                    stack.pop();
++                }
++            }
++        }
++        let mut moved: Vec<usize> = queue.iter().map(|&(v, _)| v).collect();
++        moved.sort_unstable();
++        let mut groups = Vec::with_capacity(queue.len());
++        let mut ends: Vec<(usize, usize)> = Vec::new();
++        for &(v, d) in queue.iter().rev() {
++            if ends.last().is_none_or(|&(last, _)| last != d) { ends.push((d, groups.len())); }
++            groups.push(v);
++            ends.last_mut().unwrap().1 = groups.len();
++        }
++        Ok(Shift { moved, groups, ends })
++    }
++}
++
++pub mod probe {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    pub static T: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
++    #[inline(always)]
++    pub fn add(i: usize, start: std::time::Instant) { T[i].fetch_add(start.elapsed().as_nanos() as u64, Relaxed); }
++    #[inline(always)]
++    pub fn count(i: usize, n: usize) { T[i].fetch_add(n as u64, Relaxed); }
++    pub fn take() -> [u64; 20] { core::array::from_fn(|i| T[i].swap(0, Relaxed)) }
++}
+ use std::num::NonZeroU32;
+ 
+ mod block;
+@@ -388,6 +556,7 @@
+             self.clear_edits();
+             return Ok(stats);
+         }
++        let mut t_eval = std::time::Instant::now();
+         if rebuilt || sizing_changed {
+             let refresh_visibility = self.visibility_dirty && !rebuilt;
+             frame.dirty.fill(0);
+@@ -423,6 +592,8 @@
+                     !full_placement,
+                 );
+             }
++            let t_eval0 = std::time::Instant::now();
++            t_eval = t_eval0;
+             stats.computed = if !all_dirty && !previous_window.x.same_input(&window.x) {
+                 frame.measure_block_resize(source).unwrap_or_else(|| {
+                     frame.evaluate(
+@@ -441,6 +612,8 @@
+                 )
+             };
+         }
++        if rebuilt || sizing_changed { probe::add(6, t_eval); }
++        let t = std::time::Instant::now();
+         if full_placement && rebuilt {
+             // A rebuild places every node once. The retained stack plans are
+             // built lazily by the first later full placement that reuses them.
+@@ -450,6 +623,7 @@
+         } else if sizing_changed || !self.placement_edits.is_empty() {
+             frame.place_dirty(source, &self.placement_edits);
+         }
++        probe::add(7, t);
+         if let Some(input) = memo_input {
+             self.viewport_memo.save(frame, source, input);
+         }
+@@ -481,13 +655,34 @@
+         frame.graph.tail.forget();
+         frame.tail = None;
+         let previous_nodes = self.order.len() / N_SLOTS;
++        probe::count(11, 1);
++        let t = std::time::Instant::now();
+         frame.collect(source, population, previous_nodes, &mut self.capture)?;
+         frame.prepare_block_margins()?;
+         let mut all_visible = frame.begin_all_visible_capture(population);
++        probe::add(0, t);
+         frame.back_edges.clear();
+         frame.cycle_warnings.clear();
+         let stats = loop {
++            let t = std::time::Instant::now();
+             frame.capture(source, &mut self.capture)?;
++            probe::add(1, t);
++            probe::count(8, self.capture.edges.len());
++            if crate::probe_flag!("KERU_EDGES") {
++                let mut kinds = std::collections::BTreeMap::<String, usize>::new();
++                for &(p, r) in &self.capture.edges {
++                    let (pn, ps) = (p / N_SLOTS, p % N_SLOTS);
++                    let (rn, rs) = (r / N_SLOTS, r % N_SLOTS);
++                    let rel = if pn == rn { if ps < rs { "same:lo->hi" } else { "same:hi->lo" } } else if pn > rn { "node:later->earlier" } else { "node:earlier->later" };
++                    let parent = |n: usize| frame.nodes[n].and_then(Node::parent);
++                    let fam = if pn == rn { "" } else if parent(pn) == Some(rn) { " (child->parent)" } else if parent(rn) == Some(pn) { " (parent->child)" } else { " (other)" };
++                    *kinds.entry(format!("{rel}{fam} slot{ps}->slot{rs}")).or_default() += 1;
++                }
++                let mut v: Vec<_> = kinds.into_iter().collect();
++                v.sort_by(|a, b| b.1.cmp(&a.1));
++                for (k, n) in v.iter().take(14) { eprintln!("  {n:6} {k}"); }
++            }
++            probe::count(10, self.capture.tasks.len());
+             let result = frame.order_graph(&mut self.order, &mut self.capture, &mut self.repair)?;
+             let cyclic = matches!(result, Err(RepairError::Cycle | RepairError::OrderViolation { .. }));
+             if all_visible && cyclic {
+@@ -504,6 +699,7 @@
+                 break result?;
+             }
+         };
++        let t = std::time::Instant::now();
+         if !frame.back_edges.is_empty() {
+             frame.warn_cycles(&self.capture.tasks);
+         }
+@@ -516,6 +712,7 @@
+         if all_visible {
+             frame.refresh_visibility(source, &[], false, false);
+         }
++        probe::add(5, t);
+         Ok(stats.regions)
+     }
+ }
+@@ -991,9 +1188,123 @@
+         capture: &mut CaptureScratch,
+         repair: &mut RepairScratch,
+     ) -> Result<Result<crate::batch_order::RepairStats, RepairError>, BatchLayoutError> {
++        if order.len() == 0 && let Some(seed) = std::env::var_os("KERU_SEED") {
++            let t = std::time::Instant::now();
++            let n = capture.tasks.len();
++            let mut perm: Vec<usize> = Vec::with_capacity(n);
++            let mut placed = vec![false; n];
++            match seed.to_str().unwrap() {
++                "compact" => {
++                    for v in 0..n { if capture.tasks[v].is_some() { perm.push(v); placed[v] = true; } }
++                }
++                "revpending" => {
++                    for &v in capture.pending.iter().rev() { perm.push(v); placed[v] = true; }
++                }
++                "dfs" => {
++                    let mut start = vec![0u32; n + 1];
++                    for &(_, r) in &capture.edges { start[r + 1] += 1; }
++                    for v in 0..n { start[v + 1] += start[v]; }
++                    let mut fill: Vec<u32> = start[..n].to_vec();
++                    let mut preds = vec![0u32; capture.edges.len()];
++                    for &(p, r) in &capture.edges { preds[fill[r] as usize] = p as u32; fill[r] += 1; }
++                    let mut state = vec![0u8; n];
++                    let mut stack: Vec<(usize, usize)> = Vec::new();
++                    for &root in &capture.pending[..capture.roots] {
++                        if state[root] != 0 { continue; }
++                        state[root] = 1;
++                        stack.push((root, start[root] as usize));
++                        while let Some(top) = stack.last_mut() {
++                            let (v, at) = *top;
++                            if at == start[v + 1] as usize { state[v] = 2; perm.push(v); placed[v] = true; stack.pop(); continue; }
++                            top.1 += 1;
++                            let p = preds[at] as usize;
++                            if state[p] == 0 { state[p] = 1; stack.push((p, start[p] as usize)); }
++                        }
++                    }
++                    for &v in &capture.pending { if !placed[v] { perm.push(v); placed[v] = true; } }
++                }
++                _ => panic!("seed"),
++            }
++            for v in 0..n { if !placed[v] { perm.push(v); } }
++            *order = order::Order::ranked(perm).expect("permutation");
++            probe::add(17, t);
++        }
++        let t = std::time::Instant::now();
+         self.graph.pack(&capture.edges, order.positions(), &mut capture.backward)?;
++        probe::add(2, t);
++        probe::count(9, capture.backward.len());
++        let t = std::time::Instant::now();
+         self.prepare_execution(capture.tasks.len(), capture.pending.len())?;
+-        Ok(order.repair_with_appended(&self.graph, &capture.backward, repair))
++        probe::add(3, t);
++        if order.len() == 0 && crate::probe_flag!("KERU_DEFER") {
++            let t = std::time::Instant::now();
++            let n = capture.tasks.len();
++            let graph: &'static Dependencies = unsafe { &*(&self.graph as *const Dependencies) };
++            let result = deferred_pk2::plan(n, |v| graph.successors(v), &capture.backward);
++            probe::add(4, t);
++            probe::count(19, 1);
++            return match result {
++                Ok(shift) => {
++                    let moved = shift.moved.len();
++                    probe::count(18, moved);
++                    *order = order::Order::deferred(n, shift);
++                    if crate::probe_flag!("KERU_SAME") {
++                        let mut reference = order::Order::default();
++                        let mut scratch = RepairScratch::default();
++                        reference.repair_with_appended(&self.graph, &capture.backward, &mut scratch).expect("pk2");
++                        let ours: Vec<usize> = order.suffix(0).collect();
++                        let theirs: Vec<usize> = reference.suffix(0).collect();
++                        if ours != theirs {
++                            let first = ours.iter().zip(&theirs).position(|(a, b)| a != b);
++                            panic!("deferred order differs from PK2 at {first:?} of {}", ours.len());
++                        }
++                        SAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    }
++                    if crate::probe_flag!("KERU_CHECK") {
++                        let positions = order.positions();
++                        for &(p, r) in &capture.edges {
++                            assert!(positions[p] < positions[r], "deferred order violates {p}->{r}");
++                        }
++
++                    }
++                    Ok(Ok(crate::batch_order::RepairStats { regions: usize::from(moved > 0), backward_edges: capture.backward.len(), ..Default::default() }))
++                }
++                Err(()) => Ok(Err(RepairError::Cycle)),
++            };
++        }
++        let t = std::time::Instant::now();
++        if order.len() == 0 && crate::probe_flag!("KERU_POOL") {
++            let n = capture.tasks.len();
++            let graph: &'static Dependencies = unsafe { &*(&self.graph as *const Dependencies) };
++            let result = pool_pk::repair(n, |v| graph.successors(v), &capture.edges, &capture.backward);
++            probe::add(4, t);
++            let t = std::time::Instant::now();
++            return match result {
++                Ok(result) => {
++                    probe::count(17, result.steps);
++                    probe::count(18, result.moved);
++                    if crate::probe_flag!("KERU_CHECK") {
++                        for &(p, r) in &capture.edges {
++                            assert!(result.positions[p] < result.positions[r], "pool order violates {p}->{r}");
++                        }
++                    }
++                    *order = order::Order::ranked(result.order).expect("permutation");
++                    probe::add(19, t);
++                    Ok(Ok(crate::batch_order::RepairStats::default()))
++                }
++                Err(()) => Ok(Err(RepairError::Cycle)),
++            };
++        }
++        let r = order.repair_with_appended(&self.graph, &capture.backward, repair);
++        probe::add(4, t);
++        probe::count(12, capture.pending.len());
++        if let Ok(stats) = &r {
++            probe::count(13, stats.regions);
++            probe::count(14, stats.interval_vertices);
++            probe::count(15, stats.discovered_vertices);
++            probe::count(16, stats.examined_edges);
++        }
++        Ok(r)
+     }
+ 
+     /// Drop the back edges of the full solver's depth-first search from the
+@@ -1321,6 +1632,50 @@
+     /// Rank the scheduled vertices of `order` from position `start` after
+     /// the installed slots. `tasks[0]` is the request of vertex `start`.
+     fn install_ranks(&mut self, order: &order::Order, start: usize, tasks: &[Option<CaptureTask>]) {
++        if let Some(shift) = order.shift() {
++            debug_assert_eq!(start, 0);
++            let plan = SlotPlan {
++                nodes: &self.nodes,
++                params: &self.params,
++                records: &self.records,
++                ready: &self.ready,
++                tasks,
++                base: 0,
++            };
++            let total = order.len();
++            let (mut cursor, mut next_moved, mut next_group, mut group_start) = (0, 0, 0, 0);
++            loop {
++                let moved = shift.moved.get(next_moved).copied().unwrap_or(total);
++                let destination = shift.ends.get(next_group).map_or(total, |&(d, _)| d);
++                if moved <= destination && moved < total {
++                    crate::dirty_sweep::install(&plan, cursor, moved, &[], &mut self.execution_ranks, &mut self.execution);
++                    cursor = moved + 1;
++                    next_moved += 1;
++                } else if destination < total {
++                    crate::dirty_sweep::install(&plan, cursor, destination + 1, &[], &mut self.execution_ranks, &mut self.execution);
++                    let end = shift.ends[next_group].1;
++                    crate::dirty_sweep::install(&plan, 0, 0, &shift.groups[group_start..end], &mut self.execution_ranks, &mut self.execution);
++                    group_start = end;
++                    cursor = destination + 1;
++                    next_group += 1;
++                } else {
++                    crate::dirty_sweep::install(&plan, cursor, total, &[], &mut self.execution_ranks, &mut self.execution);
++                    if crate::probe_flag!("KERU_SAME") {
++                        let full: Vec<usize> = order.suffix(0).collect();
++                        let mut ranks = self.execution_ranks.clone();
++                        ranks.iter_mut().for_each(|rank| *rank = usize::MAX);
++                        let mut execution = Vec::new();
++                        crate::dirty_sweep::install(&plan, 0, 0, &full, &mut ranks, &mut execution);
++                        let same = execution.len() == self.execution.len()
++                            && execution.iter().zip(&self.execution).all(|(a, b)| a.vertex == b.vertex)
++                            && ranks == self.execution_ranks;
++                        assert!(same, "run install differs from installing the full order");
++                        INSTALL_SAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    }
++                    return;
++                }
++            }
++        }
+         let (identity, ranked) = order.parts(start);
+         let plan = SlotPlan {
+             nodes: &self.nodes,
+--- a/src/layout_tree/batch/order.rs
++++ b/src/layout_tree/batch/order.rs
+@@ -17,6 +17,11 @@
+ pub(super) struct Order {
+     vertices: usize,
+     ranked: Option<TopologicalOrder>,
++    // Prototype: a deferred PK2 shift, the captured slots in order. Slots
++    // without a task follow in any order when it is materialized.
++    planned: Option<Vec<usize>>,
++    shift: Option<super::deferred_pk2::Shift>,
++    lazy: std::cell::OnceCell<TopologicalOrder>,
+ }
+ 
+ #[cfg(verus_keep_ghost)]
+@@ -64,7 +69,39 @@
+             order.positions_view() == identity_positions(vertices as int),
+     ))]
+     pub(super) fn identity(vertices: usize) -> Self {
+-        Self { vertices, ranked: None }
++        Self { vertices, ranked: None, planned: None, shift: None, lazy: std::cell::OnceCell::new() }
++    }
++
++    pub(super) fn deferred(vertices: usize, shift: super::deferred_pk2::Shift) -> Self {
++        Self { vertices, ranked: None, planned: Some(Vec::new()), shift: Some(shift), lazy: std::cell::OnceCell::new() }
++    }
++
++    pub(super) fn shift(&self) -> Option<&super::deferred_pk2::Shift> {
++        if self.planned.is_some() { self.shift.as_ref() } else { None }
++    }
++
++    /// PK2's shift of the identity order over every vertex.
++    fn full(vertices: usize, shift: &super::deferred_pk2::Shift) -> TopologicalOrder {
++        let mut order = Vec::with_capacity(vertices);
++        let (mut next_moved, mut next_group, mut group_start) = (0, 0, 0);
++        for v in 0..vertices {
++            if shift.moved.get(next_moved) == Some(&v) { next_moved += 1; } else { order.push(v); }
++            if shift.ends.get(next_group).is_some_and(|&(d, _)| d == v) {
++                let end = shift.ends[next_group].1;
++                order.extend_from_slice(&shift.groups[group_start..end]);
++                group_start = end;
++                next_group += 1;
++            }
++        }
++        TopologicalOrder::new(order).expect("permutation")
++    }
++
++    fn take_plan(&mut self) {
++        if self.planned.take().is_some() {
++            let vertices = self.vertices;
++            let shift = self.shift.take().unwrap();
++            self.ranked = Some(self.lazy.take().unwrap_or_else(|| Self::full(vertices, &shift)));
++        }
+     }
+ 
+     /// An order given as its permutation of vertices.
+@@ -75,7 +112,7 @@
+     pub(super) fn ranked(order: Vec<usize>) -> Result<Self, RepairError> {
+         let vertices = order.len();
+         match TopologicalOrder::new(order) {
+-            Ok(ranked) => Ok(Self { vertices, ranked: Some(ranked) }),
++            Ok(ranked) => Ok(Self { vertices, ranked: Some(ranked), planned: None, shift: None, lazy: std::cell::OnceCell::new() }),
+             Err(error) => Err(error),
+         }
+     }
+@@ -92,6 +129,9 @@
+             !self.is_identity() ==> positions@ == self.positions_view(),
+     ))]
+     pub(super) fn positions(&self) -> &[usize] {
++        if self.planned.is_some() {
++            return self.lazy.get_or_init(|| Self::full(self.vertices, self.shift.as_ref().unwrap())).positions();
++        }
+         match &self.ranked {
+             Some(ranked) => ranked.positions(),
+             None => &[],
+@@ -126,6 +166,7 @@
+         backward: &[(usize, usize)],
+         scratch: &mut RepairScratch,
+     ) -> Result<RepairStats, RepairError> {
++        self.take_plan();
+         let total = graph.vertex_count();
+         if total < self.vertices {
+             return Err(RepairError::WrongVertexCount {
+@@ -173,6 +214,10 @@
+ #[cfg(not(verus_keep_ghost))]
+ impl Order {
+     pub(super) fn suffix(&self, start: usize) -> impl Iterator<Item = usize> + '_ {
++        if self.planned.is_some() {
++            let full = self.lazy.get_or_init(|| Self::full(self.vertices, self.shift.as_ref().unwrap())).order();
++            return (0..0).chain(full[start..].iter().copied());
++        }
+         let (identity, order) = self.parts(start);
+         identity.chain(order.iter().copied())
+     }
+@@ -180,6 +225,9 @@
+     /// The order from position `start`: an identity run, then ranked vertices.
+     /// One of the two is empty.
+     pub(super) fn parts(&self, start: usize) -> (std::ops::Range<usize>, &[usize]) {
++        if let Some(plan) = &self.planned {
++            return (0..0, &plan[start.min(plan.len())..]);
++        }
+         match &self.ranked {
+             Some(ranked) => (0..0, &ranked.order()[start..]),
+             None => (start..self.vertices, &[][..]),
+--- a/src/layout_tree.rs
++++ b/src/layout_tree.rs
+@@ -492,7 +492,9 @@
+         // which needs no dependency graph. A loaded compiled layout gives the
+         // scheduler its frame without a capture.
+         let batch_running = self.batch.first().is_some_and(|batch| batch.published_window().is_some());
+-        if !batch_running {
++        static COLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        let cold = *COLD.get_or_init(|| std::env::var_os("KERU_COLD_BATCH").is_some());
++        if !batch_running && !cold {
+             let first_frame = self.first_frame;
+             if let FirstFrame::Clean { window: w, scale: s } = first_frame
+                 && w.same_input(&window) && s.same_input(&scale)
+@@ -1514,3 +1516,9 @@
+         assert_eq!(query(&mut tree, new_node.key(), 0.0, 5), (52, 1));
+     }
+ }
++
++/// Probe counters.
++pub fn cold_probe_take() -> [u64; 20] { batch::probe::take() }
++
++/// Probe: deferred orders that matched PK2.
++pub fn cold_probe_same() -> usize { batch::SAME.load(std::sync::atomic::Ordering::Relaxed) * 1000 + batch::INSTALL_SAME.load(std::sync::atomic::Ordering::Relaxed) }
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3,6 +3,8 @@
+ #![warn(missing_docs)]
+ 
+ #[macro_use]
++#[macro_export]
++macro_rules! probe_flag { ($name:literal) => {{ static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *FLAG.get_or_init(|| std::env::var_os($name).is_some()) }} }
+ mod child_walk;
+ #[macro_use]
+ mod solve;
+@@ -518,3 +520,5 @@
+         assert_eq!(INVALID, None);
+     }
+ }
++
++pub use layout_tree::{cold_probe_take, cold_probe_same};

@@ -1,6 +1,8 @@
 //! Rectangle-based first-fit search for grids with a large packed footprint.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]

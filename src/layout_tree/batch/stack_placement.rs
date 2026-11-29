@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::{Frame, Node, NodeKey};
 use crate::place::placement_modes::{Frame as ParentFrame, StackMath, stack_item, zero_margins};
 use crate::placement_adapter::{stable_edges, stack_style};
@@ -53,7 +55,7 @@ impl Frame {
         }
         let placement = &mut self.stack_placement;
         let supported = *placement.eligible.get_or_insert_with(|| {
-            self.nodes.iter().zip(&self.params).all(|(node, params)| {
+            self.nodes.iter().zip(self.params.iter()).all(|(node, params)| {
                 node.is_none_or(|node| {
                     !params.free_placement
                         && (node.first().is_none()
@@ -209,7 +211,7 @@ impl Frame {
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
-            self.nodes.iter().zip(&self.params).all(|(node, params)| {
+            self.nodes.iter().zip(self.params.iter()).all(|(node, params)| {
                 node.is_none_or(|node| {
                     !params.free_placement
                         && (node.first().is_none()

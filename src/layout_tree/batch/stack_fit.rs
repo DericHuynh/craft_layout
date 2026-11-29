@@ -1,17 +1,17 @@
 //! Compact input lists for intrinsic sizing in settled Free and Stack graphs.
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::{ChildrenLayout, ContentMeasure, LayoutParams, NodeLayoutData, Size, TextContent};
 
-use super::{
-    Axis, BatchLayoutError, Frame, Kind, Node, RustFloat, push, sizing_finish, slot_index,
-};
+use super::{Axis, BatchLayoutError, Frame, Kind, Node, RustFloat, push, sizing_finish, slot_index};
 
 const REGULAR: u8 = 1;
 const MIN: u8 = 2;
 const MAX: u8 = 4;
 const LITERAL: u8 = 8;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct StackFit {
     built: bool,
     by_axis: Vec<u32>,
@@ -19,7 +19,7 @@ pub(super) struct StackFit {
     inputs: Vec<Input>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Recipe {
     lo: u32,
     hi: u32,
@@ -288,7 +288,7 @@ impl Frame {
         if self.stack_fit.built {
             return;
         }
-        let mut program = std::mem::take(&mut self.stack_fit);
+        let mut program = core::mem::take(&mut self.stack_fit);
         if program.build(self).is_err() {
             program.by_axis.clear();
         }

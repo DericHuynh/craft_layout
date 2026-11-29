@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>craft_ui repaint check</title>
+  <style>html, body { margin: 0; height: 100%; } canvas { display: block; width: 100vw; height: 100vh; }</style>
+</head>
+<body>
+  <canvas id="app" tabindex="0"></canvas>
+  <pre id="result">running</pre>
+  <script type="module">
+    // Incremental frames against a full repaint, pixel for pixel, in a real
+    // canvas. The demo runs through pointer events (each frame repaints only
+    // what changed); at every checkpoint the page reads the canvas, forces a
+    // full repaint of the same state, reads it again, and counts the channels
+    // that differ. Zero means the renderer paints each operation within its
+    // footprint, the premise ui/proofs/repaint.rs takes for the canvas.
+    //
+    //   pixels.html?checkpoints=40   scripted run, then 40 random batches
+    //   &every                       compare after every frame instead
+    //   &images                      dump the first differing pair as PNGs
+    //
+    // Run it in headless Chromium, for example
+    //   chromium --headless=new --disable-gpu --force-device-scale-factor=2 \
+    //     --virtual-time-budget=300000 --dump-dom http://127.0.0.1:8000/pixels.html?checkpoints=40
+    // tests/repaint.rs replays the same events natively.
+    import { run } from './craft-canvas.js';
+    const params = new URLSearchParams(location.search);
+    const report = (text) => { document.getElementById('result').textContent = text; };
+    window.addEventListener('error', (e) => report(`ERROR ${e.message}`));
+    window.addEventListener('unhandledrejection', (e) => report(`ERROR ${e.reason}`));
+
+    const canvas = document.getElementById('app');
+    const app = await run(canvas, './craft_ui_wasm_demo.wasm', { manual: true });
+    // Let the resize observer's first callback (which resets the canvas) run
+    // before the frames under test.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const ctx = canvas.getContext('2d');
+    let now = 0;
+    // `every`: compare after each frame instead of at checkpoints, to find
+    // the frame that first differs (its damage is reported).
+    const every = params.has('every');
+    let frameNo = 0, lastDamage = '';
+    const frame = () => {
+      const len = app.tick((now += 16));
+      if (len) {
+        frameNo++;
+        const u = new Uint32Array(app.exports.memory.buffer, app.exports.craft_frame_ptr(), len);
+        const rects = [];
+        for (let p = 0, at = 4; p < u[3]; p++) { rects.push([u[at], u[at + 1], u[at + 2], u[at + 3]].map((v) => v | 0).join(',')); at += 5 + u[at + 4]; }
+        lastDamage = `frame ${frameNo} full=${u[2]} rects=${rects.join(' ')}`;
+        if (every && failed < 0) compare(frameNo);
+      }
+      return len;
+    };
+    const at = (x, y) => ({ clientX: x, clientY: y, bubbles: true, pointerId: 1, button: 0, isPrimary: true });
+    const move = (x, y) => {
+      canvas.dispatchEvent(new PointerEvent('pointermove', at(x, y)));
+      frame();
+    };
+    const click = (x, y) => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', at(x, y)));
+      canvas.dispatchEvent(new PointerEvent('pointerup', at(x, y)));
+      frame();
+    };
+    const wheel = (x, y, dy) => {
+      canvas.dispatchEvent(new WheelEvent('wheel', { clientX: x, clientY: y, deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+      frame();
+    };
+    const pixels = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+
+    // Compare the canvas with a full repaint of the same state (at the same
+    // instant, so no timer fires in between).
+    let differing = 0, worst = 0, failed = -1, failedDamage = '';
+    const tiles = new Map();
+    const compare = (checkpoint) => {
+      const incremental = pixels().slice();
+      const before = params.has('images') && failed < 0 ? canvas.toDataURL('image/png') : null;
+      app.exports.craft_repaint_all();
+      app.tick(now);
+      const full = pixels();
+      let here = 0;
+      for (let i = 0; i < full.length; i++) {
+        const delta = Math.abs(full[i] - incremental[i]);
+        if (delta) {
+          here++;
+          worst = Math.max(worst, delta);
+          // 32-pixel tiles with differences, to say where.
+          const p = i >> 2;
+          const key = `${((p % canvas.width) >> 5) << 5},${(Math.floor(p / canvas.width) >> 5) << 5}`;
+          tiles.set(key, (tiles.get(key) || 0) + 1);
+        }
+      }
+      differing += here;
+      if (here && failed < 0) {
+        failed = checkpoint;
+        failedDamage = lastDamage;
+        if (before) {
+          const out = document.createElement('pre');
+          out.textContent = `INCREMENTAL ${before}\nFULL ${canvas.toDataURL('image/png')}`;
+          document.body.append(out);
+        }
+      }
+    };
+
+    // Checkpoint 0: hover sweeps across the buttons and clicks.
+    frame();
+    for (const x of [72, 177, 409, 507, 604, 685, 773, 177, 72]) move(x, 201);
+    for (let i = 0; i < 4; i++) click(177, 201);
+    click(72, 201);
+    for (const x of [300, 500, 700, 900]) move(x, 320);
+    // Ticks under the cover, the cover toggled, the bars resized and moved.
+    for (let i = 0; i < 3; i++) click(284, 470);
+    click(355, 470);
+    click(284, 470);
+    click(355, 470);
+    // Scrolling the list, with the pointer over its rows.
+    for (const dy of [40, 40, -20, 100, 300, -500]) wheel(600, 550, dy);
+    move(1300, 700);
+    compare(0);
+
+    // Random batches of 25 events, mostly over the controls: moves anywhere,
+    // moves and clicks over the buttons, Tick and Cover, hovering the list
+    // and wheeling it. xorshift32, exact in 32-bit integer operations, as
+    // tests/repaint.rs replays it.
+    const checkpoints = Number(params.get('checkpoints') || 0);
+    let seed = 12345;
+    const random = (n) => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      seed >>>= 0;
+      return seed % n;
+    };
+    for (let k = 1; k <= checkpoints; k++) {
+      for (let e = 0; e < 25; e++) {
+        switch (random(8)) {
+          case 0: case 1: move(random(canvas.clientWidth), random(canvas.clientHeight)); break;
+          case 2: case 3: {
+            const [x, y] = [30 + random(800), 185 + random(70)];
+            if (random(4) === 0) click(x, y); else move(x, y);
+            break;
+          }
+          case 4: click(276 + random(16), 462 + random(16)); break;
+          case 5: if (random(3) === 0) click(345 + random(20), 462 + random(16)); else move(470 + random(260), 495 + random(120)); break;
+          case 6: wheel(470 + random(260), 495 + random(120), random(161) - 80); break;
+          default: move(470 + random(260), 495 + random(120));
+        }
+      }
+      compare(k);
+    }
+
+    const where = [...tiles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => `${k}:${n}`).join(' ');
+    report(`RESULT failing_frame=[${failedDamage}] checkpoints=${checkpoints + 1} frames=${app.frames()} size=${canvas.width}x${canvas.height} ` +
+      `differing_channels=${differing} max_delta=${worst} first_failure=${failed} tiles=${where}`);
+  </script>
+</body>
+</html>

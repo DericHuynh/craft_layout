@@ -14,6 +14,13 @@ pub use kernel::PlacementWork;
 
 verus! {
 
+/// The mark a parent starts its child fold from: its whole subtree when it
+/// was itself marked so, or when a coupled child list changed; otherwise
+/// clean, so only its children's marks can raise it.
+pub open spec fn parent_start(previous: PlacementWork, children_changed: bool, coupled: bool) -> PlacementWork {
+    if previous is Subtree || children_changed && coupled { PlacementWork::Subtree } else { PlacementWork::Clean }
+}
+
 /// The child summary pairs its placement mark with whether its size can reposition siblings.
 pub open spec fn fold_children(initial: PlacementWork, children: Seq<(PlacementWork, bool)>) -> PlacementWork
     decreases children.len(),
@@ -65,13 +72,13 @@ pub proof fn lemma_parent_fold(
     previous: PlacementWork, children_changed: bool, coupled: bool, children: Seq<(PlacementWork, bool)>, force: bool,
 )
     ensures
-        fold_children(previous.for_parent(children_changed, coupled), children).writes(force)
+        fold_children(parent_start(previous, children_changed, coupled), children).writes(force)
             == (force || previous == PlacementWork::Subtree || children_changed && coupled || any_coupled_size_change(children)),
-        fold_children(previous.for_parent(children_changed, coupled), children).visits(force)
+        fold_children(parent_start(previous, children_changed, coupled), children).visits(force)
             == (force || previous == PlacementWork::Subtree || children_changed && coupled
                 || any_coupled_size_change(children) || any_child_work(children)),
 {
-    lemma_fold(previous.for_parent(children_changed, coupled), children, force);
+    lemma_fold(parent_start(previous, children_changed, coupled), children, force);
 }
 
 /// A partial pass reaches each child that requested work. A coupled change forces
@@ -82,7 +89,7 @@ pub proof fn lemma_child_reached(
 )
     requires 0 <= i < children.len(),
     ensures ({
-        let parent = fold_children(previous.for_parent(children_changed, coupled), children);
+        let parent = fold_children(parent_start(previous, children_changed, coupled), children);
         let child = children[i].0;
         &&& child.visits(false) ==> (parent.visits(force) && child.visits(parent.writes(force)))
         &&& child.writes(false) ==> (parent.visits(force) && child.writes(parent.writes(force)))
@@ -109,7 +116,7 @@ pub struct PathEdge {
 
 impl PathEdge {
     pub open spec fn parent_mark(self) -> PlacementWork {
-        fold_children(self.previous.for_parent(self.children_changed, self.coupled), self.children)
+        fold_children(parent_start(self.previous, self.children_changed, self.coupled), self.children)
     }
 }
 

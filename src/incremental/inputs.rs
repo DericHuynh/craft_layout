@@ -44,7 +44,7 @@ impl SameInput for Pos {
     fn same_input(&self, other: &Self) -> bool {
         use Pos::*;
         match (self, other) {
-            (Pixels(a), Pixels(b)) | (Frac(a), Frac(b)) => a.same_input(b),
+            (Pixels(a), Pixels(b)) | (PixelsFromEnd(a), PixelsFromEnd(b)) | (Frac(a), Frac(b)) => a.same_input(b),
             (Start, Start) | (Center, Center) | (End, End) => true,
             _ => false,
         }

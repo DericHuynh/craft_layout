@@ -1,6 +1,6 @@
 use super::text_scan::{text_avx2_supported, whitespace_bytes, windows::{TextAvx2, partition_windows, short_ascii_width}};
 use super::text_scan::windows::native::load_sse2;
-use std::arch::x86_64::*;
+use core::arch::x86_64::*;
 
 mod avx2;
 
@@ -13,10 +13,12 @@ pub(super) fn width(bytes: &[u8]) -> Option<usize> {
         return unsafe { avx2::normalized_width(bytes, last) };
     }
     if let Some(last) = bytes.last_chunk::<WIDTH>() {
-        return normalized_width(bytes, last);
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        return unsafe { normalized_width(bytes, last) };
     }
     if bytes.len() >= 4 {
-        return short_width(bytes);
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        return unsafe { short_width(bytes) };
     }
 
     short_ascii_width(bytes)
@@ -44,10 +46,11 @@ static SHORT_WINDOW_MASKS: [[u8; WIDTH]; WIDTH] = short_window_masks();
 
 /// Count a label between four and fifteen bytes in a single vector.
 #[inline]
+#[target_feature(enable = "sse2")]
 fn short_width(bytes: &[u8]) -> Option<usize> {
-    // SAFETY: SSE2 is part of the x86-64 baseline. Short loads are expressed
-    // as checked array references. The mask row always supplies 16 bytes.
-    unsafe {
+    // Short loads are expressed as checked array references. The mask row
+    // always supplies 16 bytes.
+    {
         let input = if let Some(first) = bytes.first_chunk::<8>() {
             let low = i64::from_ne_bytes(*first);
             let high = i64::from_ne_bytes(*bytes.last_chunk()?);
@@ -73,14 +76,14 @@ fn short_width(bytes: &[u8]) -> Option<usize> {
 /// Count whitespace preceded by whitespace. A virtual space before byte zero
 /// includes all leading spaces in that count. Subtract it and a trailing
 /// separator from the input length to get the normalized width.
+#[target_feature(enable = "sse2")]
 fn normalized_width(bytes: &[u8], last: &[u8; WIDTH]) -> Option<usize> {
     // Leave the final window to the same masked operation at every length.
     let (prefix, tail) = partition_windows::<WIDTH>(bytes, true);
     let (blocks, _) = prefix.as_chunks::<WIDTH>();
     let final_lanes = tail.len();
-    // SAFETY: SSE2 is part of the x86-64 baseline. Every unaligned load reads
-    // exactly one complete WIDTH-byte array.
-    unsafe {
+    // Every load reads exactly one complete WIDTH-byte array.
+    {
         let zero = _mm_setzero_si128();
         let mut sums = zero;
         // Treat the byte preceding the input as whitespace.
@@ -114,9 +117,9 @@ fn normalized_width(bytes: &[u8], last: &[u8; WIDTH]) -> Option<usize> {
 }
 
 #[inline]
+#[target_feature(enable = "sse2")]
 fn finish_width(len: usize, sums: __m128i, last_white: __m128i) -> usize {
-    // SAFETY: SSE2 is part of the x86-64 baseline.
-    unsafe {
+    {
         let count = _mm_add_epi64(sums, _mm_srli_si128::<8>(sums));
         let trailing = _mm_and_si128(last_white, _mm_cvtsi32_si128(1));
         let removed = _mm_add_epi64(count, trailing);
@@ -128,9 +131,9 @@ fn finish_width(len: usize, sums: __m128i, last_white: __m128i) -> usize {
 }
 
 #[inline]
+#[target_feature(enable = "sse2")]
 fn negative_width(white: __m128i, previous: __m128i) -> __m128i {
-    // SAFETY: SSE2 is part of the x86-64 baseline.
-    unsafe {
+    {
         // Each text byte contributes one, with an extra one at word starts.
         // Subtract byte values 0xff or 0xfe to add one or two respectively.
         _mm_andnot_si128(white, _mm_add_epi8(previous, _mm_set1_epi8(-1)))
@@ -141,21 +144,32 @@ fn negative_width(white: __m128i, previous: __m128i) -> __m128i {
 mod tests {
     use super::*;
 
+    // The SSE2 kernels, entered as `width` enters them.
+    fn normalized(bytes: &[u8], last: &[u8; WIDTH]) -> Option<usize> {
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        unsafe { normalized_width(bytes, last) }
+    }
+
+    fn short(bytes: &[u8]) -> Option<usize> {
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        unsafe { short_width(bytes) }
+    }
+
     #[test]
     fn counts_words_across_full_overlapping_and_accumulator_boundaries() {
         let text = b"\tABC\r \x0b12\x0cN\n   xyz\0".repeat(230);
         for start in 0..16 {
             for end in (start + 16..start + 96).chain(start + 4064..start + 4128) {
                 let bytes = &text[start..end];
-                let expected = std::str::from_utf8(bytes).unwrap().split_whitespace()
+                let expected = core::str::from_utf8(bytes).unwrap().split_whitespace()
                     .map(str::len).reduce(|a, b| a + 1 + b).unwrap_or(0);
-                assert_eq!(normalized_width(bytes, bytes.last_chunk().unwrap()), Some(expected), "{start}..{end}");
+                assert_eq!(normalized(bytes, bytes.last_chunk().unwrap()), Some(expected), "{start}..{end}");
             }
         }
         for byte in *b" A" {
             let bytes = [byte; 4097];
             let expected = if byte == b' ' { 0 } else { bytes.len() };
-            assert_eq!(normalized_width(&bytes, bytes.last_chunk().unwrap()), Some(expected));
+            assert_eq!(normalized(&bytes, bytes.last_chunk().unwrap()), Some(expected));
         }
     }
 
@@ -167,10 +181,10 @@ mod tests {
                 for (index, byte) in bytes[..len].iter_mut().enumerate() {
                     *byte = if pattern >> index & 1 != 0 { b'\t' } else { b'A' };
                 }
-                let text = std::str::from_utf8(&bytes[..len]).unwrap();
+                let text = core::str::from_utf8(&bytes[..len]).unwrap();
                 let expected = text.split_whitespace().map(str::len)
                     .reduce(|a, b| a + 1 + b).unwrap_or(0);
-                assert_eq!(short_width(text.as_bytes()), Some(expected), "{len}, mask {pattern}");
+                assert_eq!(short(text.as_bytes()), Some(expected), "{len}, mask {pattern}");
             }
         }
     }

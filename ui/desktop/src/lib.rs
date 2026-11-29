@@ -1,0 +1,456 @@
+//! A craft_ui app in a desktop window, drawn with Vello on wgpu.
+//!
+//! For development it also takes a script of steps (`--do`), run once the
+//! window is up: `click:#id`, `type:text`, `key:Tab`, `hover:#id`,
+//! `scroll:#id:120`, `wait:300`, `resize:900x600`, `shot:out.png`. A
+//! screenshot is the frame the window shows, read back from the GPU.
+//! `--quit` closes the window after the script.
+//!
+//! ```text
+//! cargo run --example gallery -- --do click:#nav-tasks --do shot:tasks.png --quit
+//! ```
+
+use craft_ui::events::{Key, Modifiers, MouseButton};
+use craft_ui::reactive::Cx;
+use craft_ui::view::View;
+use craft_ui::web::WebApp;
+use craft_ui_gpu::wgpu;
+use craft_ui_gpu::{Gpu, Target};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use winit::window::{Window, WindowId};
+
+/// One scripted step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Click(String),
+    Hover(String),
+    Type(String),
+    Key(Key),
+    Scroll(String, f32),
+    Wait(Duration),
+    Resize(f32, f32),
+    Shot(PathBuf),
+}
+
+impl Step {
+    /// A step from its `--do` form.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
+        Ok(match verb {
+            "click" => Step::Click(rest.into()),
+            "hover" => Step::Hover(rest.into()),
+            "type" => Step::Type(rest.into()),
+            "key" => Step::Key(key_named(rest).ok_or_else(|| format!("unknown key {rest:?}"))?),
+            "scroll" => {
+                let (target, dy) = rest.rsplit_once(':').ok_or("scroll:target:pixels")?;
+                Step::Scroll(target.into(), dy.parse().map_err(|_| "scroll pixels must be a number")?)
+            }
+            "wait" => Step::Wait(Duration::from_millis(rest.parse().map_err(|_| "wait takes milliseconds")?)),
+            "resize" => {
+                let (w, h) = rest.split_once('x').ok_or("resize:WIDTHxHEIGHT")?;
+                Step::Resize(w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?)
+            }
+            "shot" => Step::Shot(rest.into()),
+            _ => return Err(format!("unknown step {verb:?}")),
+        })
+    }
+}
+
+fn key_named(name: &str) -> Option<Key> {
+    Some(match name {
+        "Enter" => Key::Enter,
+        "Escape" => Key::Escape,
+        "Tab" => Key::Tab,
+        "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "Space" => Key::Space,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
+        "Up" => Key::Up,
+        "Down" => Key::Down,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        "ContextMenu" => Key::ContextMenu,
+        f if f.len() > 1 && f.starts_with('F') && f[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => Key::F(f[1..].parse().ok()?),
+        _ => {
+            let mut chars = name.chars();
+            let c = chars.next()?;
+            if chars.next().is_some() {
+                return None;
+            }
+            Key::Char(c)
+        }
+    })
+}
+
+/// How to run: the window's title and size, and a script.
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub title: String,
+    pub size: (f32, f32),
+    pub script: Vec<Step>,
+    pub quit: bool,
+}
+
+impl Options {
+    /// Defaults, then the command line: `--size WxH`, `--do STEP` (any
+    /// number), `--quit`.
+    pub fn from_args(title: &str) -> Result<Self, String> {
+        let mut options = Options { title: title.into(), size: (1280.0, 820.0), script: Vec::new(), quit: false };
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--do" => options.script.push(Step::parse(&args.next().ok_or("--do takes a step")?)?),
+                "--quit" => options.quit = true,
+                "--size" => {
+                    let size = args.next().ok_or("--size takes WIDTHxHEIGHT")?;
+                    let (w, h) = size.split_once('x').ok_or("--size takes WIDTHxHEIGHT")?;
+                    options.size = (w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?);
+                }
+                other => return Err(format!("unknown argument {other:?}")),
+            }
+        }
+        Ok(options)
+    }
+}
+
+/// The desktop's services for the app: links open with the system's
+/// opener. A scripted run (`--quit`) prints them instead of opening a
+/// browser.
+struct Desktop {
+    scripted: bool,
+}
+
+impl craft_ui::platform::Platform for Desktop {
+    fn open_url(&self, url: &str) {
+        if self.scripted {
+            eprintln!("open {url}");
+            return;
+        }
+        let opener = if cfg!(target_os = "macos") {
+            std::process::Command::new("open").arg(url).spawn()
+        } else if cfg!(target_os = "windows") {
+            std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+        } else {
+            std::process::Command::new("xdg-open").arg(url).spawn()
+        };
+        if let Err(error) = opener {
+            eprintln!("craft_ui: could not open {url}: {error}");
+        }
+    }
+}
+
+/// Run `app` in a window until it is closed (or the script ends, with
+/// `quit`).
+pub fn run(options: Options, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'static) -> Result<(), String> {
+    craft_ui::platform::set_platform(Desktop { scripted: options.quit });
+    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    let mut runner = Runner { options, app: Some(Box::new(app)), state: None, error: None };
+    event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
+    match runner.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+type AppFn = Box<dyn for<'a> FnOnce(Cx<'a>) -> View<'a>>;
+
+struct Runner {
+    options: Options,
+    app: Option<AppFn>,
+    state: Option<State>,
+    error: Option<String>,
+}
+
+/// The window, its surface and the app it shows.
+struct State {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    gpu: Gpu,
+    target: Target,
+    blitter: wgpu::util::TextureBlitter,
+    app: WebApp,
+    started: Instant,
+    pointer: (f32, f32),
+    modifiers: Modifiers,
+    script: std::collections::VecDeque<Step>,
+    resume_at: Option<Instant>,
+}
+
+impl State {
+    fn new(event_loop: &ActiveEventLoop, options: &Options, app: AppFn) -> Result<Self, String> {
+        let window = Arc::new(
+            event_loop
+                .create_window(Window::default_attributes().with_title(options.title.clone()).with_inner_size(LogicalSize::new(options.size.0, options.size.1)))
+                .map_err(|e| e.to_string())?,
+        );
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle())));
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() })).map_err(|e| e.to_string())?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("craft_ui desktop"), ..Default::default() })).map_err(|e| e.to_string())?;
+        let size = window.inner_size();
+        let capabilities = surface.get_capabilities(&adapter);
+        let format = capabilities.formats.iter().copied().find(|format| !format.is_srgb()).unwrap_or(capabilities.formats[0]);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: capabilities.alpha_modes[0],
+            view_formats: Vec::new(),
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        surface.configure(&device, &config);
+        let blitter = wgpu::util::TextureBlitter::new(&device, format);
+        let gpu = Gpu::with_device(device, queue).ok_or("the renderer could not start")?;
+        let target = Target::new(&gpu.device, config.width, config.height);
+        let scale = window.scale_factor() as f32;
+        let mut app = WebApp::new(config.width as f32 / scale, config.height as f32 / scale, app);
+        app.set_pixel_scale(scale);
+        Ok(Self {
+            window,
+            surface,
+            config,
+            gpu,
+            target,
+            blitter,
+            app,
+            started: Instant::now(),
+            pointer: (0.0, 0.0),
+            modifiers: Modifiers::default(),
+            script: options.script.iter().cloned().collect(),
+            resume_at: None,
+        })
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Resize the surface and the app to the window's size.
+    fn resize(&mut self, width: u32, height: u32) {
+        self.config.width = width.max(1);
+        self.config.height = height.max(1);
+        self.surface.configure(&self.gpu.device, &self.config);
+        self.target = Target::new(&self.gpu.device, self.config.width, self.config.height);
+        let scale = self.scale();
+        self.app.resize(self.config.width as f32 / scale, self.config.height as f32 / scale);
+        self.app.set_pixel_scale(scale);
+        // Draw the new size before the compositor shows the window again.
+        self.present();
+    }
+
+    /// Draw the frame and show it.
+    fn present(&mut self) {
+        let scale = self.scale();
+        self.gpu.draw(&mut self.app, &self.target, scale);
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.gpu.device, &self.config);
+                return;
+            }
+            _ => return,
+        };
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui present") });
+        self.blitter.copy(&self.gpu.device, &mut encoder, &self.target.view, &view);
+        self.gpu.queue.submit([encoder.finish()]);
+        self.window.pre_present_notify();
+        self.gpu.queue.present(frame);
+    }
+
+    /// Advance the app; draw when something changed.
+    fn tick(&mut self) {
+        let now = self.now();
+        if self.app.frame(now).is_some() {
+            self.present();
+        }
+        self.window.set_cursor(if self.app.pointer_cursor() { winit::window::CursorIcon::Pointer } else { winit::window::CursorIcon::Default });
+    }
+
+    /// Run script steps until one waits. Whether the script is finished.
+    fn run_script(&mut self) -> Result<bool, String> {
+        if self.resume_at.is_some_and(|at| Instant::now() < at) {
+            return Ok(false);
+        }
+        self.resume_at = None;
+        while let Some(step) = self.script.pop_front() {
+            let harness = self.app.harness();
+            match step {
+                Step::Click(target) => {
+                    harness.click(target.as_str());
+                }
+                Step::Hover(target) => {
+                    harness.hover(target.as_str());
+                }
+                Step::Type(text) => {
+                    harness.type_text(&text);
+                }
+                Step::Key(key) => {
+                    harness.press(key);
+                }
+                Step::Scroll(target, dy) => {
+                    harness.scroll(target.as_str(), dy);
+                }
+                Step::Wait(duration) => {
+                    self.resume_at = Some(Instant::now() + duration);
+                    return Ok(false);
+                }
+                Step::Resize(width, height) => {
+                    let _ = self.window.request_inner_size(LogicalSize::new(width, height));
+                    self.resume_at = Some(Instant::now() + Duration::from_millis(200));
+                    return Ok(false);
+                }
+                Step::Shot(path) => {
+                    self.tick();
+                    let pixels = {
+                        self.gpu.draw(&mut self.app, &self.target, self.window.scale_factor() as f32);
+                        self.gpu.read(&self.target)
+                    };
+                    craft_ui_gpu::save_png(&path, self.target.width, self.target.height, &pixels).map_err(|e| format!("{}: {e}", path.display()))?;
+                    eprintln!("saved {} ({}x{})", path.display(), self.target.width, self.target.height);
+                }
+            }
+            self.tick();
+        }
+        Ok(true)
+    }
+}
+
+impl ApplicationHandler for Runner {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() {
+            return;
+        }
+        let Some(app) = self.app.take() else { return };
+        match State::new(event_loop, &self.options, app) {
+            Ok(mut state) => {
+                state.present();
+                self.state = Some(state);
+            }
+            Err(error) => {
+                self.error = Some(error);
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(state) = self.state.as_mut() else { return };
+        let scale = state.scale();
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => state.resize(size.width, size.height),
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let size = state.window.inner_size();
+                state.resize(size.width, size.height);
+            }
+            WindowEvent::RedrawRequested => state.present(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let m: ModifiersState = modifiers.state();
+                state.modifiers = Modifiers { shift: m.shift_key(), control: m.control_key(), alt: m.alt_key(), platform: m.super_key() };
+            }
+            WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
+                state.pointer = (x as f32 / scale, y as f32 / scale);
+                state.app.pointer_move(state.pointer.0, state.pointer.1, state.modifiers);
+            }
+            WindowEvent::MouseInput { state: pressed, button, .. } => {
+                let button = match button {
+                    winit::event::MouseButton::Right => MouseButton::Right,
+                    winit::event::MouseButton::Middle => MouseButton::Middle,
+                    _ => MouseButton::Left,
+                };
+                let (x, y) = state.pointer;
+                match pressed {
+                    ElementState::Pressed => state.app.pointer_down(x, y, button, state.modifiers),
+                    ElementState::Released => state.app.pointer_up(x, y, button, state.modifiers),
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (dx, dy) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (-x * 40.0, -y * 40.0),
+                    MouseScrollDelta::PixelDelta(p) => (-(p.x as f32) / scale, -(p.y as f32) / scale),
+                };
+                let (x, y) = state.pointer;
+                state.app.wheel(x, y, dx, dy, state.modifiers);
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let key = match &event.logical_key {
+                    WinitKey::Named(named) => match named {
+                        NamedKey::Enter => Some(Key::Enter),
+                        NamedKey::Escape => Some(Key::Escape),
+                        NamedKey::Tab => Some(Key::Tab),
+                        NamedKey::Backspace => Some(Key::Backspace),
+                        NamedKey::Delete => Some(Key::Delete),
+                        NamedKey::Space => Some(Key::Space),
+                        NamedKey::ArrowLeft => Some(Key::Left),
+                        NamedKey::ArrowRight => Some(Key::Right),
+                        NamedKey::ArrowUp => Some(Key::Up),
+                        NamedKey::ArrowDown => Some(Key::Down),
+                        NamedKey::Home => Some(Key::Home),
+                        NamedKey::End => Some(Key::End),
+                        NamedKey::PageUp => Some(Key::PageUp),
+                        NamedKey::PageDown => Some(Key::PageDown),
+                        NamedKey::ContextMenu => Some(Key::ContextMenu),
+                        NamedKey::F1 => Some(Key::F(1)),
+                        NamedKey::F2 => Some(Key::F(2)),
+                        NamedKey::F3 => Some(Key::F(3)),
+                        NamedKey::F4 => Some(Key::F(4)),
+                        NamedKey::F5 => Some(Key::F(5)),
+                        NamedKey::F6 => Some(Key::F(6)),
+                        NamedKey::F7 => Some(Key::F(7)),
+                        NamedKey::F8 => Some(Key::F(8)),
+                        NamedKey::F9 => Some(Key::F(9)),
+                        NamedKey::F10 => Some(Key::F(10)),
+                        NamedKey::F11 => Some(Key::F(11)),
+                        NamedKey::F12 => Some(Key::F(12)),
+                        _ => None,
+                    },
+                    WinitKey::Character(text) => text.chars().next().map(Key::Char),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    state.app.key_down(key, state.modifiers);
+                }
+            }
+            _ => {}
+        }
+        state.tick();
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(state) = self.state.as_mut() else { return };
+        match state.run_script() {
+            Ok(true) if self.options.quit => {
+                event_loop.exit();
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.error = Some(error);
+                event_loop.exit();
+                return;
+            }
+        }
+        state.tick();
+        // Animations and timers advance about every frame.
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)));
+    }
+}

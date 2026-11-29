@@ -1,10 +1,10 @@
 //! Checks that the Batch solver produces the geometry a layout author would
 //! expect, using hand-computed rectangles rather than comparing against the
 //! default solver. Every scenario runs the Batch scheduler itself: the first
-//! `solve_layout_batch*` call is served by the default solver, so `solve`
+//! `solve_layout*` call is served by the default solver, so `solve`
 //! invalidates and solves again, and asserts that the Batch graph did the work.
 
-use keru_layout::{
+use craft_layout::{
     measure_monospace_text, Anchor, Arrange, Axis, BatchLayoutStats, ChildId, ChildrenLayout,
     Destination, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId, Pos, Size,
     TextContent, Xy,
@@ -18,10 +18,10 @@ const LINE: f32 = 14.4;
 
 /// Solves with the Batch API until the Batch graph has computed the frame.
 fn solve(tree: &mut Tree, window: Xy<f32>) -> BatchLayoutStats {
-    let mut stats = tree.solve_layout_batch_with_measure(window, measure_monospace_text).unwrap();
+    let mut stats = tree.solve_layout_with_measure(window, measure_monospace_text).unwrap();
     if stats == BatchLayoutStats::default() {
         tree.invalidate();
-        stats = tree.solve_layout_batch_with_measure(window, measure_monospace_text).unwrap();
+        stats = tree.solve_layout_with_measure(window, measure_monospace_text).unwrap();
         assert!(stats.rebuilt_graph && stats.computed > 0, "Batch graph did not run: {stats:?}");
     }
     assert!(tree.warnings().is_empty(), "unexpected warnings: {:?}", tree.warnings());
@@ -30,7 +30,7 @@ fn solve(tree: &mut Tree, window: Xy<f32>) -> BatchLayoutStats {
 
 /// Solves an edited frame. It must stay on the Batch path.
 fn resolve(tree: &mut Tree, window: Xy<f32>) -> BatchLayoutStats {
-    let stats = tree.solve_layout_batch_with_measure(window, measure_monospace_text).unwrap();
+    let stats = tree.solve_layout_with_measure(window, measure_monospace_text).unwrap();
     assert!(tree.warnings().is_empty(), "unexpected warnings: {:?}", tree.warnings());
     stats
 }
@@ -505,7 +505,7 @@ fn reflow_tree() -> (Tree, ChildId) {
 fn full_svg(tree: &Tree, window: Xy<f32>) -> String {
     let mut full = tree.clone();
     full.invalidate();
-    full.solve_layout_with_measure(window, measure_monospace_text);
+    full.solve_layout_with_measure(window, measure_monospace_text).unwrap();
     full.to_svg_with_text()
 }
 
@@ -540,7 +540,7 @@ fn default_solver_after_batch_frames_matches_a_full_solve() {
     solve(&mut tree, Xy::new(400.0, 300.0));
     resolve(&mut tree, Xy::new(100.0, 200.0));
     // Return to the original window with the default solver.
-    tree.solve_layout_with_measure(Xy::new(400.0, 300.0), measure_monospace_text);
+    tree.solve_layout_with_measure(Xy::new(400.0, 300.0), measure_monospace_text).unwrap();
     // 400 / 7.2 = 55 chars: the 49-char text fits on one line.
     assert_rect(&tree, &para, [0.0, 0.0, 400.0, LINE]);
     assert_eq!(tree.to_svg_with_text(), full_svg(&tree, Xy::new(400.0, 300.0)));

@@ -10,10 +10,11 @@ use super::stack_fit::StackFit;
 use super::stack_shares::StackShares;
 use super::wrap_leaves;
 use super::{
-    Axis, ChildrenLayout, DirectSize, Frame, GridFillTrack, Host, Kind, LayoutParams,
-    MainAxisCellSize, N_SLOTS, Node, NodeFlags, NodeKey, ScheduledSlot, Size, Kernel,
-    UNSOLVED, Xy, sizing_finish, sizing_requests, slot_index,
+    Axis, ChildrenLayout, DirectSize, Frame, GridFillTrack, Host, Kernel, Kind, LayoutParams,
+    MainAxisCellSize, Node, NodeFlags, NodeKey, ScheduledSlot, Size, UNSOLVED, Xy,
+    sizing_finish, sizing_requests, slot_index,
 };
+use super::{wrap_leaves::Program};
 use crate::placement_geometry::{FloatBounds, RustFloat};
 use crate::solve::Solve;
 
@@ -33,6 +34,38 @@ pub(super) struct WarmSlot {
 }
 
 impl Frame {
+    /// Compile the forced warm sweep's programs as its first sweep needs
+    /// them. Each program keeps its own compiled state in memory.
+    pub(super) fn prepare_warm(&mut self) {
+        if self.warm_needs_compile {
+            self.warm_needs_compile = false;
+            self.compile_warm_execution();
+            self.wrap_leaves = Program::compile(self);
+            if let Some(program) = &self.wrap_leaves {
+                program.reserve_packed(&mut self.data);
+            }
+        }
+        if self.warm_execution.is_none() {
+            return;
+        }
+        self.prepare_stack_fit();
+        // Shares read only declarations and placed child counts.
+        self.stack_shares
+            .compile(&self.execution, &self.vertices, &self.nodes, &self.params, &self.records);
+        // A forced warm sweep prepares wrap output exactly when the frame's
+        // wrap placement is ready, and its runs cover the slots it executes.
+        let wraps = self
+            .wrap_leaves
+            .as_ref()
+            .filter(|_| self.ready_wrap_placement);
+        let executed = match (wraps, &self.warm_execution) {
+            (Some(program), _) => program.slots.as_slice(),
+            (None, Some(warm)) => warm.as_slice(),
+            (None, None) => return,
+        };
+        self.warm_runs.compile(executed, &self.params);
+    }
+
     // Reserve a sweep for a retained graph. An allocation failure leaves
     // the ordinary ordered execution available.
     pub(super) fn compile_warm_execution(&mut self) {
@@ -46,10 +79,7 @@ impl Frame {
             return;
         }
         for slot in self.execution.iter().filter(|slot| !slot.prepared) {
-            let row = match u32::try_from(slot.vertex / N_SLOTS) {
-                Ok(row) => row,
-                Err(_) => return,
-            };
+            let Ok(row) = u32::try_from(self.vertices.row(slot.vertex)) else { return };
             let axis = if slot.vertical { Axis::Y } else { Axis::X };
             let (op, parent) = self.warm_op(row as usize, axis, slot.kind, slot);
             warm.push(WarmSlot {

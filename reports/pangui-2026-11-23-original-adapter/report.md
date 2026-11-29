@@ -1,12 +1,12 @@
 # PanGUI cross-engine results with the original adapter
 
-Across 13 workloads and 11 supported peer engines, Keru’s minimum speedup against the fastest peer was **3.8190×** and the geometric mean was **5.4095×**. Taking the smallest median paired ratio for each workload gave a **3.8480×** minimum and a **5.4387×** geometric mean. [All 126 comparisons](paired-timings.tsv) · [Raw samples](paired-samples.tsv)
+Across 13 workloads and 11 supported peer engines, Craft’s minimum speedup against the fastest peer was **3.8190×** and the geometric mean was **5.4095×**. Taking the smallest median paired ratio for each workload gave a **3.8480×** minimum and a **5.4387×** geometric mean. [All 126 comparisons](paired-timings.tsv) · [Raw samples](paired-samples.tsv)
 
 ## Fastest engine per workload
 
-The fastest peer is the engine with the lowest median time for that workload. The speedup is its median time divided by the median Keru time measured in those same pairs.
+The fastest peer is the engine with the lowest median time for that workload. The speedup is its median time divided by the median Craft time measured in those same pairs.
 
-| Workload | Keru | Fastest peer | Peer | Speedup |
+| Workload | Craft | Fastest peer | Peer | Speedup |
 | --- | ---: | --- | ---: | ---: |
 | `expand_with_max_constraint` | 79.542 µs | Torin | 379.528 µs | 4.7714× |
 | `expand_with_min_constraint` | 78.967 µs | Torin | 377.839 µs | 4.7848× |
@@ -40,7 +40,7 @@ The fastest peer is the engine with the lowest median time for that workload. Th
 
 ## Method
 
-The run used the original array-of-structs Keru adapter, the pinned PanGUI fixtures, and the upstream peer adapters on logical CPU 4 of an Intel Xeon Platinum 8573C. It alternated the order of the two engines across 21 paired samples. Each sample warmed each tree once before measuring its batch of full solves. The timer starts after cache invalidation and ends when the full layout call returns, matching the upstream boundaries. It excludes template parsing and tree construction. The geometric mean weights the 13 workloads equally. [Sampling patch](paired-sampling.patch) · [Build instructions and peer versions](../pangui-2026-11-23-optimized/report.md)
+The run used the original array-of-structs Craft adapter, the pinned PanGUI fixtures, and the upstream peer adapters on logical CPU 4 of an Intel Xeon Platinum 8573C. It alternated the order of the two engines across 21 paired samples. Each sample warmed each tree once before measuring its batch of full solves. The timer starts after cache invalidation and ends when the full layout call returns, matching the upstream boundaries. It excludes template parsing and tree construction. The geometric mean weights the 13 workloads equally. [Sampling patch](paired-sampling.patch) · [Build instructions and peer versions](../pangui-2026-11-23-optimized/report.md)
 
 The run used Rust 1.99.1 and the standard release profile. Native adapters retain the upstream work inside their timed calls, including the declarations and render-command generation in Clay and Ply. The source manifest identifies the measured production code and original adapter. [Source checksums](source-files.sha256) · [Engine and adapter details](../pangui-2026-11-23-optimized/report.md)
 

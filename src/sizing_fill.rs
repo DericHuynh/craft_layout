@@ -82,13 +82,11 @@ fn bound<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, kind: Kind) -> O
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(level =>
-    ensures level == dependency_rules::next_level(data.levels@[axis_lane(axis, kind)]),
+    ensures level == dependency_rules::next_level(0),
     no_unwind
 ))]
-fn dependency_level(data: &NodeLayoutData, axis: Axis, kind: Kind) -> u16 {
-    { dependency_rules::next_level(data.levels[slot_index(axis, kind)]) }
-    #[cfg(any())]
-    { let _ = (data, axis, kind); 0 }
+fn dependency_level(_data: &NodeLayoutData, _axis: Axis, _kind: Kind) -> u16 {
+    dependency_rules::next_level(0u16)
 }
 
 #[inline(always)]
@@ -98,7 +96,7 @@ fn publish_share(data: &mut NodeLayoutData, axis: Axis, share: f32) -> u16 {
     let index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(index, share);
     let level = dependency_level(data, axis, Kind::Final);
-    { data.levels[index] = level; }
+    // (dependency levels are no longer stored)
     level
 }
 
@@ -158,7 +156,7 @@ pub(crate) open spec fn wrapped_fill_at<A: RecordModel + ?Sized>(tree: &A, child
         {
             Some(WrappedFill {
                 parent, child_style: params, parent_style, child_flags: data.flags, flow_flags: parent_data.flags,
-                cross_word, size, level: dependency_rules::next_level(parent_data.levels@[axis_lane(cross, Kind::Flow)]),
+                cross_word, size, level: dependency_rules::next_level(0),
             })
         } else { None }
     } else { None }
@@ -404,7 +402,6 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
             };
             if flags.check_state(axis, Kind::Regular) != SOLVED { return None; }
             let regular_index = slot_index(axis, Kind::Regular);
-            if data.levels[regular_index] != 0 { return None; }
             let regular = data.values[regular_index];
             if !A::Float::finite(regular) { return None; }
             LocalSize::Pixels { regular, capped }
@@ -432,10 +429,8 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: f32, final_size: f32, _share_level: u16) {
-    let level = dependency_rules::next_level(_share_level);
-    #[cfg(any())]
-    let level = 0;
+fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: f32, final_size: f32, share_level: u16) {
+    let level = dependency_rules::next_level(share_level);
     match size {
         LocalSize::Pixels { capped, .. } => {
             let bound = if capped { Kind::Max } else { Kind::Min };
@@ -443,20 +438,20 @@ fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: 
             let final_index = slot_index(axis, Kind::Final);
             cycle_rules::publish_finished_pair(&mut data.flags.0, &mut data.values, (bound_index, value), (final_index, final_size));
             {
-                data.levels[bound_index] = level;
-                data.levels[final_index] = dependency_rules::next_level(level);
+                // (dependency levels are no longer stored)
+                // (dependency levels are no longer stored)
             }
         }
         LocalSize::Fill { min, max } => {
             if let Some(minimum) = min {
                 let index = slot_index(axis, Kind::Min);
                 data.publish_slot(index, minimum);
-                { data.levels[index] = 0; }
+                // (dependency levels are no longer stored)
             }
             if let Some(maximum) = max {
                 let index = slot_index(axis, Kind::Max);
                 data.publish_slot(index, maximum);
-                { data.levels[index] = 0; }
+                // (dependency levels are no longer stored)
             }
             data.publish_axis(axis, value, final_size, level);
         }
@@ -616,7 +611,7 @@ fn seed_bound<A: Access + ?Sized>(tree: &mut A, node: A::Id, axis: Axis, kind: K
     let data = tree.edit(node);
     let index = slot_index(axis, kind);
     data.publish_slot(index, pixels);
-    { data.levels[index] = 0; }
+    // (dependency levels are no longer stored)
     true
 }
 
@@ -693,8 +688,6 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
             continue;
         }
         let level = dependency_rules::next_level(share_level);
-        #[cfg(any())]
-        let level = { let _ = share_level; 0 };
         let data = tree.edit(child);
         data.publish_axis(axis, regular, final_size, level);
         if needs_cross && data.flags.check_state(cross, Kind::Final) != SOLVED {

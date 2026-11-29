@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 #[path = "../src/cycle_rules.rs"]
 pub mod kernel;
-use kernel::{Entry, Route};
+use kernel::Entry;
 
 verus! {
 
@@ -18,16 +18,6 @@ proof fn distinct_slot_indices(
             (first_axis == second_axis || first_kind is EvenShare || first_kind is Flow),
 {}
 
-pub proof fn production_routes(state:u32, structural:bool, cyclic:bool, flow:bool, resized:bool)
-    ensures
-        (kernel::enter(state) is BackEdge) == (state == 1),
-        (kernel::enter(state) is Reuse) == (state == 2),
-        (kernel::enter(state) is CheckIntrinsic) == (state == 3),
-        kernel::enter(0) is Compute,
-        cyclic && !structural ==> kernel::route(structural,cyclic,flow,resized) is Cycle,
-        structural ==> kernel::route(structural,cyclic,flow,resized) is Structural,
-        kernel::route(structural,cyclic,flow,resized) is Queue ==> !cyclic && !structural,
-{}
 
 /// The same seeds enter both fresh and regional DFS. Cached intrinsic slots
 /// expose these bits after the production erase helper and before recursing.
@@ -51,46 +41,6 @@ pub proof fn matching_constraint_reuses_exact_intrinsic(
         state == kernel::IN_PROGRESS ==> !kernel::same_intrinsic_constraint(state,new_bits,old_bits),
 {}
 
-/// Entering an unsolved slot initializes its provisional bits. Finishing a
-/// slot consumes the ordered values currently visible to that invocation. An
-/// in-progress read thus sees exactly the same provisional bits as full DFS.
-pub enum Event {
-    Begin { key:int, provisional:Seq<u32> },
-    Finish { key:int, reads:Seq<int> },
-}
-
-impl Event {
-    pub open spec fn target(self) -> int {
-        match self { Self::Begin {key,..} | Self::Finish {key,..} => key }
-    }
-    pub open spec fn inputs(self) -> Seq<int> {
-        match self { Self::Begin {..} => Seq::empty(), Self::Finish {reads,..} => reads }
-    }
-}
-
-pub type Storage = Map<int,Seq<u32>>;
-pub type Compute = spec_fn(int,Seq<Seq<u32>>) -> Seq<u32>;
-
-pub open spec fn arguments(reads:Seq<int>, state:Storage) -> Seq<Seq<u32>> {
-    Seq::new(reads.len(),|i:int| state[reads[i]])
-}
-pub open spec fn replay(events:Seq<Event>, initial:Storage, eval:Compute) -> Storage
-    decreases events.len(),
-{
-    if events.len() == 0 { initial }
-    else {
-        let prior = replay(events.drop_last(),initial,eval);
-        let event = events.last();
-        let value = match event {
-            Event::Begin { provisional,.. } => provisional,
-            Event::Finish { key,reads } => eval(key,arguments(reads,prior)),
-        };
-        prior.insert(event.target(),value)
-    }
-}
-pub open spec fn wrote(events:Seq<Event>, key:int) -> bool {
-    exists|i:int| 0 <= i < events.len() && (#[trigger] events[i]).target() == key
-}
 /// Slots may differ in the incoming caches. Only an input actually consumed
 /// before the region initializes it must have matching incoming bits.
 pub open spec fn boundaries_agree(events:Seq<Event>, a:Storage, b:Storage) -> bool
@@ -167,8 +117,15 @@ pub proof fn changing_cycle_entry_can_change_results()
 
 }
 
-#[path = "cycle_dfs.rs"]
-pub mod dfs;
+#[path = "cycle_events.rs"]
+mod events;
+pub use events::*;
 
 #[path = "cycle_boundary.rs"]
 pub mod boundary;
+#[path = "cycle_dfs.rs"]
+pub mod dfs;
+
+#[path = "cycle_cut.rs"]
+pub mod cut;
+

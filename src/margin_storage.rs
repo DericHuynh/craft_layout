@@ -1,6 +1,8 @@
 //! Block placement needs only the presence of in-flow children. Use the rest
 //! of the child word and the unused share slot to store a one-based arena index.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::vec_memory::VecMemory;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -55,22 +57,6 @@ pub fn margin_words(index: Option<usize>, child_word: u32) -> (u32, u32) {
         lemma_fundamental_div_mod_converse(new_child_word as int, 2, high as int, (child_word % 2) as int);
     }
     (low, new_child_word)
-}
-
-/// Copy one live entry in traversal order. The result is its new index.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures match next {
-        Some(n) => index < source.len() && n == old(live).len()
-            && final(live)@ == old(live)@.push(source@[index as int]),
-        None => index >= source.len() && final(live)@ == old(live)@,
-    },
-    no_unwind
-))]
-pub(crate) fn copy_margin<T: Copy, M: VecMemory>(source: &[T], live: &mut Vec<T>, index: usize) -> Option<usize> {
-    let margin = read_margin(source, index)?;
-    Some(append_margin::<_, M>(live, margin))
 }
 
 #[inline]

@@ -7,6 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+from crate_prelude import STD, prelude
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +23,7 @@ SSA = r'%[\w.$-]+'
 
 
 def compile_primitives(directory):
-    wrappers = [f'#[path = r"{WINDOWS}"] mod windows;',
+    wrappers = [prelude(), f'#[path = r"{WINDOWS}"] mod windows;',
                 'use windows::{TextAvx2, text_avx2_supported};',
                 'use windows::boundaries::{BitLanes, NativeBitLanes};',
                 'use std::arch::x86_64::{__m128i, __m256i};',
@@ -30,7 +33,9 @@ def compile_primitives(directory):
         wrappers.append(f'#[unsafe(no_mangle)] pub fn {name}(mask: u32) -> u32 '
                         f'{{ NativeBitLanes::{name}(mask) }}')
     for lanes, vector, load in [(16, '__m128i', 'load_sse2'), (32, '__m256i', 'load_avx')]:
-        feature = '#[target_feature(enable = "avx2")]' if lanes == 32 else ''
+        # The loads are target-feature functions (safe bodies, no pointers):
+        # the wrapper enables the same feature to call them.
+        feature = '#[target_feature(enable = "avx2")]' if lanes == 32 else '#[target_feature(enable = "sse2")]'
         wrappers.append(f'#[unsafe(no_mangle)] {feature} pub fn load{lanes}(bytes: &[u8; {lanes}]) '
                         f'-> {vector} {{ windows::native::{load}(bytes) }}')
     for name, (variant, _) in GATES.items():
@@ -45,7 +50,7 @@ def compile_primitives(directory):
                         f'-> (&[[u8; {width}]], &[u8]) {{ bytes.as_chunks() }}')
     (directory / 'text.rs').write_text('\n'.join(wrappers))
     subprocess.run(['rustc', '--edition=2024', '--crate-type=lib', '--emit=llvm-ir',
-                    '-Copt-level=3', '-Coverflow-checks=on', '-Cpanic=unwind', '-Adead_code',
+                    '-Copt-level=3', '-Coverflow-checks=on', '-Cpanic=unwind', '-Adead_code', *STD,
                     'text.rs', '-o', 'text.ll'], cwd=directory, check=True)
     return (directory / 'text.ll').read_text()
 
@@ -83,7 +88,10 @@ def check_loads(ir):
         assert re.search(rf'dereferenceable\({width}\) %bytes', signature), signature
         assert f'sret([{width} x i8]) align {width}' in signature, signature
         vector = rf'<{words} x i64>'
-        operation = (r'start:\s+(?:(?:tail )?call void @llvm\.experimental\.noalias\.scope\.decl\(metadata !\d+\)\s+)+'
+        # Scope declarations are optimizer metadata left by inlining, present
+        # or not depending on how the wrapper is compiled; the load itself is
+        # what is checked.
+        operation = (r'start:\s+(?:(?:tail )?call void @llvm\.experimental\.noalias\.scope\.decl\(metadata !\d+\)\s+)*'
                      rf'({SSA}) = load {vector}, ptr %bytes, align 1(?:, [^\n]+)?\s+'
                      rf'store {vector} \1, ptr %_0, align {width}(?:, [^\n]+)?\s+ret void')
         assert re.fullmatch(operation, body.strip()), body

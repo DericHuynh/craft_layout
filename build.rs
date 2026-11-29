@@ -2,7 +2,7 @@ use std::{env, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rustc-check-cfg=cfg(keru_avx512)");
+    println!("cargo:rustc-check-cfg=cfg(craft_avx512)");
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
         return;
     }
@@ -20,6 +20,6 @@ fn main() {
     if let (Some(major), Some(minor)) = (major, minor)
         && (major > 1 || major == 1 && minor >= 89)
     {
-        println!("cargo:rustc-cfg=keru_avx512");
+        println!("cargo:rustc-cfg=craft_avx512");
     }
 }

@@ -1,6 +1,8 @@
 //! Placement of sibling runs using the host's measured slots and declarations.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry as geometry;
 #[cfg(not(verus_keep_ghost))]
@@ -153,9 +155,6 @@ pub(crate) trait StackData: StackDataModel {
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.pixel_size(), no_unwind))]
     fn stack_size(&self) -> [f32; 2];
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(cached => ensures cached ==> self.enabled(), no_unwind))]
-    fn cached_start(&self) -> bool;
-
     #[cfg_attr(verus_keep_ghost, verus_spec(dirty => ensures dirty == dirty_work(self.placement_mark()), no_unwind))]
     fn dirty(&self) -> bool;
 }
@@ -180,9 +179,6 @@ pub(crate) trait StackTarget<I>: SiblingTarget<I> + batch::BatchTarget<I, [f32; 
 
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn stack_align(params: &LayoutParams) -> StackStyle;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-    fn prepared_styles(&self) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn snapping(&self) -> bool;
@@ -212,8 +208,6 @@ pub(crate) trait StackMath: crate::prepare_frame::FrameFloat {
     ))]
     fn place_start(cursor: &mut f32, cross_start: f32, x: bool, size: [f32; 2], gap: f32) -> Edges;
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns stack_advance::<Self>(start, size, trailing, gap), no_unwind))]
-    fn after_item(start: f32, size: f32, trailing: f32, gap: f32) -> f32;
 }
 
 #[derive(Clone, Copy)]
@@ -2262,15 +2256,12 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
         return None;
     };
     let mut batch = if BATCH && tree.snapping() { Some(batch::empty_buffer(first, [0.0, 0.0, 0.0, 0.0])) } else { None };
-    let use_prepared_styles = !PARTIAL && forward && tree.prepared_styles();
     positioned_siblings!(tree, next, id, PARTIAL;
         [true, batch.is_none() || (BATCH && !PARTIAL),
             batch.is_none() || batch.unwrap().pending.len < batch::CAPACITY && clean_tail(batch.unwrap().pending)]
         [staged_writes(batch), saved_staged_writes(&batch)] {
         let child = tree.stack_data(id);
-        let cached = use_prepared_styles && child.cached_start();
-        // Borrow the declarations and expand the alignment only when needed.
-        let style = if cached { None } else { Some(tree.stack_params(id)) };
+        let style = Some(tree.stack_params(id));
         #[cfg(verus_keep_ghost)]
         proof! {
             assert((tree.hidden())(id) == match style { Some(params) => params.disabled, None => false });
@@ -3757,41 +3748,4 @@ pub(crate) fn root_plan<I: Copy, T: RootTarget<I>>(tree: &mut T) -> Option<(I, E
     if tree.disabled(root) { return None; }
     let [width, height] = tree.size(root);
     Some((root, [[0.0, width], [0.0, height]], tree.pixel_scale()))
-}
-
-/// Reuse the preceding unrounded edge when an enabled Stack leaf is appended.
-/// The shape is checked before the single write can reach the adapter.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(appended =>
-    ensures final(tree).links() == old(tree).links(),
-        final(tree).written() == (if appended { old(tree).written().push(child) } else { old(tree).written() }),
-        appended ==> old(tree).links().first(child).is_none(),
-        !appended ==> final(tree).rectangles() == old(tree).rectangles(),
-        appended ==> final(tree).rectangles() == old(tree).rectangles().insert(child, final(tree).rectangles()[child]),
-    no_unwind
-))]
-pub(crate) fn append_stack_leaf<I: Copy, T: ParentTarget<I>, M: StackMath>(
-    tree: &mut T, parent: I, child: I, rect: Edges, previous: Option<(I, Edges)>, rounded: bool,
-) -> bool {
-    if rounded || tree.first_child(child).is_some() { return false; }
-    let origin = [rect[0][0], rect[1][0]];
-    let ParentStyle { layout, padding, flipped } = tree.parent_style(parent);
-    let ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing } = layout else { return false };
-    let frame = Frame { edges: rect, origin, padding, flipped };
-    let x = matches!(axis, Axis::X);
-    let (main, _) = axes(x);
-    let style = tree.align_style(child);
-    if frame.flipped[main] || style.disabled || style.free { return false; }
-
-    let [begin, _] = geometry::inner_range::<M>(frame.edges[main], frame.padding[main]);
-    let mut cursor = if let Some((prior, edges)) = previous {
-        let style = tree.align_style(prior);
-        if style.disabled || style.free { return false; }
-        // Recompute the advance using the same operation order as a full walk.
-        M::after_item(edges[main][0], tree.size(prior)[main], style.margin[main][1], spacing)
-    } else { begin };
-    let size = tree.size(child);
-    let rect = stack_item::<M>(&frame, style, size, x, &mut cursor, spacing);
-    emit::<_, _, false>(tree, child, rect, origin);
-    true
 }

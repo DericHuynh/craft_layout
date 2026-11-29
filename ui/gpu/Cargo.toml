@@ -1,0 +1,25 @@
+[package]
+name = "craft_ui_gpu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A GPU renderer for craft_ui scenes: Vello on wgpu, in the browser through WebGPU."
+
+[workspace]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["std"] }
+vello = "0.12.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+png = "0.17"
+
+[dev-dependencies]
+craft_ui = { path = "..", default-features = false, features = ["std", "font-inter"] }
+craft_ui_gallery = { path = "../gallery" }

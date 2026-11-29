@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Summarize paired PanGUI timings from a tab-separated file.
 
-Each input row pairs all three Keru modes with one supported peer. For the
+Each input row pairs both Craft solvers (the dense adapter and the batch
+scheduler) with one supported peer. For the
 workload summary, take the median across peers within each sample, then the
 median across samples, so differences in peer coverage do not weight samples.
 The fastest peer has the lowest median peer time for that workload. Its
@@ -17,13 +18,12 @@ from pathlib import Path
 from statistics import geometric_mean, median
 
 
-HEADER = ["workload", "engine", "sample", "dense_ns", "default_ns", "batch_ns", "peer_ns"]
+HEADER = ["workload", "engine", "sample", "dense_ns", "batch_ns", "peer_ns"]
 
 
 @dataclass(frozen=True)
 class Timing:
     dense_ns: float
-    default_ns: float
     batch_ns: float
     peer_ns: float
 
@@ -64,8 +64,8 @@ def sample_median(samples, value):
 
 def print_summary(workloads):
     print(
-        "workload\tdense_ns\tdefault_ns\tbatch_ns\tfastest_peer\tfastest_peer_ns"
-        "\tbatch_over_default\tdense_over_batch\tfastest_peer_over_batch"
+        "workload\tdense_ns\tbatch_ns\tfastest_peer\tfastest_peer_ns"
+        "\tdense_over_batch\tfastest_peer_over_batch"
     )
     engine_ratios = {}
     for workload, peers in sorted(workloads.items()):
@@ -76,32 +76,29 @@ def print_summary(workloads):
             peer_times[engine] = median(row.peer_ns for row in rows)
             engine_ratios.setdefault(engine, []).append((
                 median(row.peer_ns / row.dense_ns for row in rows),
-                median(row.peer_ns / row.default_ns for row in rows),
                 median(row.peer_ns / row.batch_ns for row in rows),
             ))
             for sample, row in pairs.items():
                 samples.setdefault(sample, []).append(row)
         dense = sample_median(samples, lambda row: row.dense_ns)
-        default = sample_median(samples, lambda row: row.default_ns)
         batch = sample_median(samples, lambda row: row.batch_ns)
-        batch_over_default = sample_median(samples, lambda row: row.batch_ns / row.default_ns)
         dense_over_batch = sample_median(samples, lambda row: row.dense_ns / row.batch_ns)
         fastest = min(peer_times, key=lambda peer: (peer_times[peer], peer))
         peer_over_batch = median(row.peer_ns / row.batch_ns for row in peers[fastest].values())
         print(
-            f"{workload}\t{dense:.3f}\t{default:.3f}\t{batch:.3f}\t{fastest}"
-            f"\t{peer_times[fastest]:.3f}\t{batch_over_default:.4f}"
+            f"{workload}\t{dense:.3f}\t{batch:.3f}\t{fastest}"
+            f"\t{peer_times[fastest]:.3f}"
             f"\t{dense_over_batch:.4f}\t{peer_over_batch:.4f}"
         )
 
     print()
     print(
         "engine\tworkloads\ttotal_workloads"
-        "\tpeer_over_dense_gm\tpeer_over_default_gm\tpeer_over_batch_gm"
+        "\tpeer_over_dense_gm\tpeer_over_batch_gm"
     )
     for engine, ratios in sorted(engine_ratios.items()):
-        dense, default, batch = map(geometric_mean, zip(*ratios))
-        print(f"{engine}\t{len(ratios)}\t{len(workloads)}\t{dense:.4f}\t{default:.4f}\t{batch:.4f}")
+        dense, batch = map(geometric_mean, zip(*ratios))
+        print(f"{engine}\t{len(ratios)}\t{len(workloads)}\t{dense:.4f}\t{batch:.4f}")
 
 
 def main():

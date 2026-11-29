@@ -1,12 +1,12 @@
 # PanGUI optimization checkpoint, 23 November 2026
 
-Keru led all 13 workloads across 139 supported engine and workload combinations. The smallest lead measured **2.4995×** and the geometric mean against the fastest peer per workload reached **3.3812×**. The geometric mean over all 126 peer comparisons reached **10.1145×**. This checkpoint keeps 2.5× and 5× as the targets for the fastest-peer metrics. [Timings and confidence intervals](timings.tsv)
+Craft led all 13 workloads across 139 supported engine and workload combinations. The smallest lead measured **2.4995×** and the geometric mean against the fastest peer per workload reached **3.3812×**. The geometric mean over all 126 peer comparisons reached **10.1145×**. This checkpoint keeps 2.5× and 5× as the targets for the fastest-peer metrics. [Timings and confidence intervals](timings.tsv)
 
 ## Fastest peer per workload
 
-The speedup divides the fastest supported peer's Criterion mean by Keru's mean. Each workload has equal weight in the fastest-peer geometric mean.
+The speedup divides the fastest supported peer's Criterion mean by Craft's mean. Each workload has equal weight in the fastest-peer geometric mean.
 
-| Workload | Keru | Fastest peer | Peer time | Speedup |
+| Workload | Craft | Fastest peer | Peer time | Speedup |
 | --- | ---: | --- | ---: | ---: |
 | `expand_with_max_constraint` | 133.935 µs | Torin | 334.776 µs | 2.4995× |
 | `expand_with_min_constraint` | 139.357 µs | Torin | 367.016 µs | 2.6336× |
@@ -24,7 +24,7 @@ The speedup divides the fastest supported peer's Criterion mean by Keru's mean. 
 
 ## Engine comparisons
 
-| Engine | Shared workloads | Geometric mean peer time ÷ Keru |
+| Engine | Shared workloads | Geometric mean peer time ÷ Craft |
 | --- | ---: | ---: |
 | Torin | 12 | 3.69× |
 | Morphorm | 12 | 5.66× |

@@ -1,12 +1,12 @@
 # PanGUI cross-engine benchmarks, 23 November 2026
 
-The optimized `craft_layout` checkout was fastest on **12 of 13** workloads. The geometric mean of the fastest peer time divided by Keru time was **2.10×**. This run measured 139 supported engine and workload combinations. [All timings and 95% confidence intervals](timings.tsv)
+The optimized `craft_layout` checkout was fastest on **12 of 13** workloads. The geometric mean of the fastest peer time divided by Craft time was **2.10×**. This run measured 139 supported engine and workload combinations. [All timings and 95% confidence intervals](timings.tsv)
 
 ## Engine comparisons
 
-Each ratio is the geometric mean of peer time divided by Keru time over that peer’s shared workloads. Each workload has equal weight.
+Each ratio is the geometric mean of peer time divided by Craft time over that peer’s shared workloads. Each workload has equal weight.
 
-| Peer | Shared workloads | Keru wins | Time ÷ Keru |
+| Peer | Shared workloads | Craft wins | Time ÷ Craft |
 | --- | ---: | ---: | ---: |
 | Torin | 12/13 | 11 | 2.24× |
 | Morphorm | 12/13 | 12 | 3.40× |
@@ -24,7 +24,7 @@ Each ratio is the geometric mean of peer time divided by Keru time over that pee
 
 Times are Criterion arithmetic means in milliseconds. Rank includes every supported configuration for that workload.
 
-| Workload | Keru ms | Fastest peer | Peer ms | Keru rank | Peer ÷ Keru |
+| Workload | Craft ms | Fastest peer | Peer ms | Craft rank | Peer ÷ Craft |
 | --- | ---: | --- | ---: | ---: | ---: |
 | `expand_with_max_constraint` | 0.3005 | Torin | 0.3479 | 1/12 | 1.16× |
 | `expand_with_min_constraint` | 0.2572 | Torin | 0.3662 | 1/12 | 1.42× |
@@ -44,7 +44,7 @@ Times are Criterion arithmetic means in milliseconds. Rank includes every suppor
 
 The run used the Rust 1.99.1 release profile pinned to logical CPU 4 on an Intel Xeon Platinum 8573C host. Criterion used ten flat samples, 300 ms of warm-up, a one-second measurement target, and 10,000 bootstrap resamples. The accompanying TSV reports all available estimates. The suite skipped configurations according to its adapter coverage.
 
-All configurations ran the same 13 text-free PanGUI templates from arewelayoutyet revision `b1f5ff86eae840705950ae037f8d397e0f20a0a2`. The local Keru adapter runs full unrounded layout and writes absolute rectangles. The two Taffy versions, Yoga, and Cephal round by default. Taffy 0.3 uses its default cross-line alignment. Clay and Ply include native element declarations and render-command generation in the timer. Other adapters run solver work with construction and cache invalidation outside the timer. Adapter policies and resulting layout geometry can differ across engines. [Upstream suite and adapter notes](https://github.com/DericHuynh/arewelayoutyet/tree/b1f5ff86eae840705950ae037f8d397e0f20a0a2/benchmarks) · [Local adapter](../../benchmarks/arewelayoutyet/adapter.rs)
+All configurations ran the same 13 text-free PanGUI templates from arewelayoutyet revision `b1f5ff86eae840705950ae037f8d397e0f20a0a2`. The local Craft adapter runs full unrounded layout and writes absolute rectangles. The two Taffy versions, Yoga, and Cephal round by default. Taffy 0.3 uses its default cross-line alignment. Clay and Ply include native element declarations and render-command generation in the timer. Other adapters run solver work with construction and cache invalidation outside the timer. Adapter policies and resulting layout geometry can differ across engines. [Upstream suite and adapter notes](https://github.com/DericHuynh/arewelayoutyet/tree/b1f5ff86eae840705950ae037f8d397e0f20a0a2/benchmarks) · [Local adapter](../../benchmarks/arewelayoutyet/adapter.rs)
 
 The Taffy 0.3 adapter uses a small compatibility patch for the pinned main-branch Taffy API. Yoga’s binding generator used the host GCC include directory. The scratch build applied Yoga’s existing `YGUndefined` type correction to unformatted bindgen output because `rustfmt` was unavailable. [Taffy 0.3 compatibility patch](taffy03-compat.patch)
 
@@ -67,7 +67,7 @@ BINDGEN_EXTRA_CLANG_ARGS="-idirafter $(gcc -print-file-name=include)" \
 | Cephal | 0.2.0 | Git `9e77f9100ab3b2f55ade85dd5f24bb987fd28982` |
 | Clay | 0.4.0 | crates.io |
 | hooke | 0.1.0 | crates.io |
-| Keru optimized | 0.1.0 | Optimized local checkout |
+| Craft optimized | 0.1.0 | Optimized local checkout |
 | Morphorm | 0.9.0 | crates.io |
 | Ply | 1.1.1 | crates.io |
 | Taffy 0.3 | 0.3.19 | crates.io |

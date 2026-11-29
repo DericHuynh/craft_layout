@@ -1,12 +1,12 @@
 # Are We Layout Yet Batch Pearce–Kelly comparison, 24 November 2026
 
-Batch Pearce–Kelly took 1.98× as long as the tuned default solver by geometric mean on identical owned trees. Its paired median was faster than the quickest external peer on all 13 PanGUI fixtures, with a 1.62× geometric mean and a 1.02× minimum speedup. The dense full-layout Keru adapter was 4.84× faster by geometric mean and 3.51× at minimum against the fastest peer per fixture. The owned default was 3.22× faster by geometric mean and 1.58× at minimum.
+Batch Pearce–Kelly took 1.98× as long as the tuned default solver by geometric mean on identical owned trees. Its paired median was faster than the quickest external peer on all 13 PanGUI fixtures, with a 1.62× geometric mean and a 1.02× minimum speedup. The dense full-layout Craft adapter was 4.84× faster by geometric mean and 3.51× at minimum against the fastest peer per fixture. The owned default was 3.22× faster by geometric mean and 1.58× at minimum.
 
 ## Warm full recomputation
 
 Times are microseconds. The fastest peer is selected by median solve time on each fixture. Ratios are medians of paired observations, so they can differ from a division of the displayed time columns.
 
-| Workload | Dense Keru | Owned default | Owned batch | Fastest peer | Peer time | Batch ÷ owned default | Peer ÷ batch | Batch wins vs fastest peer |
+| Workload | Dense Craft | Owned default | Owned batch | Fastest peer | Peer time | Batch ÷ owned default | Peer ÷ batch | Batch wins vs fastest peer |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
 | `expand_with_max_constraint` | 69.21 | 91.47 | 282.29 | Torin | 295.10 | 3.066× | 1.021× | 17/21 |
 | `expand_with_min_constraint` | 69.36 | 92.12 | 278.55 | Torin | 297.26 | 3.034× | 1.048× | 18/21 |
@@ -24,7 +24,7 @@ Times are microseconds. The fastest peer is selected by median solve time on eac
 
 ### All peer engines
 
-Each speedup is the geometric mean of that peer's paired ratios on its supported fixtures. Values above 1 mean the Keru mode was faster.
+Each speedup is the geometric mean of that peer's paired ratios on its supported fixtures. Values above 1 mean the Craft mode was faster.
 
 | Peer | Coverage | Peer ÷ dense | Peer ÷ owned default | Peer ÷ owned batch |
 | --- | ---: | ---: | ---: | ---: |
@@ -44,7 +44,7 @@ Each speedup is the geometric mean of that peer's paired ratios on its supported
 
 These medians use seven fresh processes. Trees are built before timing. Batch first solve includes dependency capture and topological ordering. Times are milliseconds.
 
-| Workload | Dense Keru | Owned default | Owned batch |
+| Workload | Dense Craft | Owned default | Owned batch |
 | --- | ---: | ---: | ---: |
 | `expand_with_max_constraint` | 0.152 | 0.165 | 3.161 |
 | `expand_with_min_constraint` | 0.079 | 0.106 | 2.553 |
@@ -62,6 +62,6 @@ These medians use seven fresh processes. Trees are built before timing. Batch fi
 
 ## Method
 
-The runner uses the 13 PanGUI templates and 11 external engines in arewelayoutyet revision `b1f5ff86eae840705950ae037f8d397e0f20a0a2`. Each of 126 supported peer and workload pairs has 21 rotating measurement rounds. Each mode is timed individually and reported as a mean within each round. Workload medians for Keru modes are folded across peers within each round and then across rounds. The release binary ran on logical CPU 4 of an Intel Xeon Platinum 8573C with Rust 1.99.1. [Upstream benchmark](https://github.com/DericHuynh/arewelayoutyet/tree/b1f5ff86eae840705950ae037f8d397e0f20a0a2/benchmarks) · [Raw warm samples](paired-samples.tsv) · [Raw first solves](first-solve-samples.tsv)
+The runner uses the 13 PanGUI templates and 11 external engines in arewelayoutyet revision `b1f5ff86eae840705950ae037f8d397e0f20a0a2`. Each of 126 supported peer and workload pairs has 21 rotating measurement rounds. Each mode is timed individually and reported as a mean within each round. Workload medians for Craft modes are folded across peers within each round and then across rounds. The release binary ran on logical CPU 4 of an Intel Xeon Platinum 8573C with Rust 1.99.1. [Upstream benchmark](https://github.com/DericHuynh/arewelayoutyet/tree/b1f5ff86eae840705950ae037f8d397e0f20a0a2/benchmarks) · [Raw warm samples](paired-samples.tsv) · [Raw first solves](first-solve-samples.tsv)
 
-Each warm solve recomputes sizing and placement. Batch retains the graph. Tree construction, invalidation and geometry validation are outside the timer. All three Keru modes reproduced the same absolute rectangle bits, including signed zero, on every template before and after invalidation. Peer adapters retain upstream rounding and timing policies, including declaration and render-command work for Clay and Ply. [Reproduction commands](../../benchmarks/arewelayoutyet/README.md#compare-batch-pearcekelly-with-the-upstream-engines) · [Peer timing boundaries](../pangui-2026-11-23-optimized/report.md#method)
+Each warm solve recomputes sizing and placement. Batch retains the graph. Tree construction, invalidation and geometry validation are outside the timer. All three Craft modes reproduced the same absolute rectangle bits, including signed zero, on every template before and after invalidation. Peer adapters retain upstream rounding and timing policies, including declaration and render-command work for Clay and Ply. [Reproduction commands](../../benchmarks/arewelayoutyet/README.md#compare-batch-pearcekelly-with-the-upstream-engines) · [Peer timing boundaries](../pangui-2026-11-23-optimized/report.md#method)

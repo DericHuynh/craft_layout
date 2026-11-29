@@ -1,30 +1,22 @@
 //! Incremental and full evaluation of an ordered layout dependency trace.
 #![feature(proc_macro_hygiene)]
+extern crate alloc;
 use vstd::prelude::*;
 
 pub mod fill;
 pub mod dependencies;
-pub mod queue_view;
-pub mod sizing_tape;
-pub mod ranked_full;
+#[path = "../src/capture_order.rs"]
+pub mod capture_order;
+#[path = "../src/dependency_rows.rs"]
+pub mod dependency_rows;
 pub mod frame_equivalence;
-pub mod queue_storage;
-pub mod history;
-pub mod numeric_frame;
-pub mod regional_frame;
-pub mod regions;
-pub mod structural_plan;
-pub mod mode_boundary;
-pub mod retained_branch;
 pub mod removal;
 pub mod margin_storage;
 #[path = "../src/input_words.rs"]
 mod input_words;
 pub mod block_flow;
 pub mod block_schedule;
-pub mod block_frame;
 pub mod stack_share;
-pub mod leaf;
 #[path = "../src/measurement.rs"]
 pub mod measurement_contract;
 pub mod traversal;
@@ -49,37 +41,24 @@ mod svg_control;
 mod owned_guard;
 #[path = "../src/layout_tree/output.rs"]
 mod owned_output;
+#[path = "../src/params_table.rs"]
+mod params_table;
 #[path = "../src/layout_tree/records.rs"]
 mod owned_records;
-pub mod fixed_leaf_cache;
-pub mod topology_state;
 pub mod stack_line;
 pub mod placement_batch;
 pub mod wrap_lines;
 pub mod wrap_metrics;
 pub mod wrap_schedule;
-pub mod wrap_replay;
 pub mod cycles;
 pub mod production_schedule;
 pub mod replay_view;
-pub mod replay_prefix;
-pub mod prefix_cache;
-pub mod planner_boundary;
-pub mod cut_widening;
 pub mod replay_retained;
 pub mod replay_history;
-pub mod mixed_regions;
 pub mod replay_publication;
-pub mod checked_view;
-#[path = "../src/incremental/publication.rs"]
-mod publication;
 pub mod grid;
-pub mod structural;
-#[path = "../src/layout_tree/stack_tail.rs"]
-mod stack_tail;
 pub(crate) use cycles::kernel as cycle_rules;
 pub(crate) use fill::budget as fill_budget;
-pub(crate) use structural::kernel as structural_changes;
 pub mod placement;
 use placement::geometry::{Anchor, Arrange, Pos, WindowOverflow};
 #[path = "../src/declarations.rs"]
@@ -104,8 +83,6 @@ mod sizing_fill;
 mod packed_stack_leaf;
 #[path = "../src/full_layout.rs"]
 mod full_layout;
-#[path = "../src/layout_tree/solve_frame.rs"]
-mod owned_solve_frame;
 pub mod placement_complete;
 pub mod pixel_dispatch;
 pub mod invalidation;

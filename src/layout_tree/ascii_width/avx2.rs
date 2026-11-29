@@ -1,6 +1,6 @@
 use super::super::text_scan::{whitespace_avx2 as whitespace, windows::partition_windows};
 use super::super::text_scan::windows::native::load_avx;
-use std::arch::x86_64::*;
+use core::arch::x86_64::*;
 
 const WIDTH: usize = 32;
 
@@ -8,10 +8,10 @@ const WIDTH: usize = 32;
 ///
 /// The caller supplies the last complete window of `bytes`.
 ///
-/// # Safety
-/// AVX2 must be available on the current CPU.
+/// Calling it needs AVX2 on the executing CPU (it is a `target_feature`
+/// function).
 #[target_feature(enable = "avx2")]
-pub(super) unsafe fn normalized_width(bytes: &[u8], last: &[u8; WIDTH]) -> Option<usize> {
+pub(super) fn normalized_width(bytes: &[u8], last: &[u8; WIDTH]) -> Option<usize> {
     let (prefix, tail) = partition_windows::<WIDTH>(bytes, false);
     let (blocks, _) = prefix.as_chunks::<WIDTH>();
     let zero = _mm256_setzero_si256();
@@ -70,12 +70,12 @@ mod tests {
 
     #[test]
     fn width_and_ascii_status_match_across_vector_boundaries() {
-        if !is_x86_feature_detected!("avx2") {
+        if !cpu_has!("avx2") {
             return;
         }
         for byte in 0..=127 {
             let input = [byte; WIDTH];
-            let text = std::str::from_utf8(&input).unwrap();
+            let text = core::str::from_utf8(&input).unwrap();
             let width = text.split_whitespace().next().map_or(0, str::len);
             assert_eq!(unsafe { normalized_width(&input, &input) }, Some(width));
         }
@@ -83,7 +83,7 @@ mod tests {
         for start in 0..WIDTH {
             for len in (WIDTH..4 * WIDTH).chain(8_140..8_175) {
                 let input = &pattern[start..start + len];
-                let expected = std::str::from_utf8(input).unwrap().split_whitespace()
+                let expected = core::str::from_utf8(input).unwrap().split_whitespace()
                     .map(str::len).reduce(|left, right| left + 1 + right).unwrap_or(0);
                 assert_eq!(unsafe { normalized_width(input, input.last_chunk().unwrap()) }, Some(expected));
             }

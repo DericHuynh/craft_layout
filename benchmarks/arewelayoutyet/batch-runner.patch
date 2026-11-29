@@ -21,7 +21,7 @@
 +
 +mod batch_sampling;
 +#[path = "../src/keru_layout_helpers.rs"]
-+mod keru_layout_helpers;
++mod craft_layout_helpers;
 +mod owned_adapter;
 +use batch_sampling::{BenchmarkId, PairGroup, bench_layout, iter_timed};
  

@@ -3,10 +3,10 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 #[cfg(not(verus_keep_ghost))]
-use keru_layout::measurement as keru_measurement;
+use craft_layout::measurement as craft_measurement;
 #[cfg(verus_keep_ghost)]
-use keru_measurement::Model;
-use keru_measurement::{Axis, Measurer, Request, SizeBits};
+use craft_measurement::Model;
+use craft_measurement::{Axis, Measurer, Request, SizeBits};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -152,7 +152,7 @@ fn main() {
     );
 
     {
-        use keru_layout::{ContentMeasure, LayoutParams, LayoutTree, Pos, Size, Xy};
+        use craft_layout::{ContentMeasure, LayoutParams, LayoutTree, Pos, Size, Xy};
         let mut tree = LayoutTree::new();
         let widget = tree.add_node_with_context(
             &tree.root(),
@@ -171,7 +171,7 @@ fn main() {
             measurer
                 .measure(1, context.expect("widget content"), input.into())
                 .to_size()
-        });
+        }).unwrap();
         assert_eq!(tree.layout(&widget).unwrap().y, [0.0, 24.0]);
     }
 }

@@ -2,7 +2,7 @@ use super::super::text_scan::{NativeBitLanes, next_window16};
 use super::super::text_scan::windows::boundaries::{BitLanes, pop_lane16, prefix_count16, tail_mask16};
 use super::super::text_scan::windows::native::load_sse2;
 use super::super::text_scan::windows::{separator_lanes, span_width, transitions16, unicode_separator_width};
-use std::ops::Range;
+use core::ops::Range;
 
 // Classify ASCII with SSE2 and decode only UTF-8 leads in mixed windows.
 pub(super) struct MixedWords<'a, const WIDTHS: bool> {
@@ -56,28 +56,9 @@ impl<'a, const WIDTHS: bool> MixedWords<'a, WIDTHS> {
 
     #[inline]
     fn fill_window(&mut self, block: &[u8; 16], count: usize) {
-        use std::arch::x86_64::*;
-        use super::super::text_scan::whitespace_bytes;
-
         let bytes = self.text.as_bytes();
-        // SAFETY: SSE2 is available on x86-64 and the array covers the load.
-        let (ascii, continuations, possible_spaces) = unsafe {
-            let value = load_sse2(block);
-            let ascii = tail_mask16(_mm_movemask_epi8(whitespace_bytes(value)) as u16, count);
-            let high = tail_mask16(_mm_movemask_epi8(value) as u16, count);
-            if high == 0 {
-                (ascii, 0, 0)
-            } else {
-                let continuations = tail_mask16(_mm_movemask_epi8(_mm_cmpgt_epi8(_mm_set1_epi8(-64), value)) as u16, count);
-                // Non-ASCII whitespace starts with C2 or E1–E3, so other leads
-                // can contribute to the width without being decoded.
-                let two_bytes = _mm_cmpeq_epi8(value, _mm_set1_epi8(0xc2_u8 as i8));
-                let biased = _mm_sub_epi8(value, _mm_set1_epi8(0x61));
-                let three_bytes = _mm_cmpgt_epi8(_mm_set1_epi8(-125), biased);
-                let possible_spaces = tail_mask16(_mm_movemask_epi8(_mm_or_si128(two_bytes, three_bytes)) as u16, count);
-                (ascii, continuations, possible_spaces)
-            }
-        };
+        // SAFETY: SSE2 is part of the x86-64 baseline.
+        let (ascii, continuations, possible_spaces) = unsafe { classify_window(block, count) };
         // Mark every byte of a Unicode separator, including any that spill
         // into the next window. Transitions therefore stay at UTF-8 boundaries.
         let mut spaces = u32::from(ascii) | self.carried_space;
@@ -108,6 +89,8 @@ impl<const WIDTHS: bool> Iterator for MixedWords<'_, WIDTHS> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
     use super::*;
 
     #[test]
@@ -126,5 +109,30 @@ mod tests {
                 assert!(actual.eq(expected), "{character:?} at {index}");
             }
         }
+    }
+}
+
+/// Classify one 16-byte window: whitespace, UTF-8 continuation bytes, and
+/// lead bytes that may start non-ASCII whitespace, within `count` lanes.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "sse2")]
+fn classify_window(block: &[u8; 16], count: usize) -> (u16, u16, u16) {
+    use core::arch::x86_64::*;
+    use super::super::text_scan::whitespace_bytes;
+    let value = load_sse2(block);
+    let ascii = tail_mask16(_mm_movemask_epi8(whitespace_bytes(value)) as u16, count);
+    let high = tail_mask16(_mm_movemask_epi8(value) as u16, count);
+    if high == 0 {
+        (ascii, 0, 0)
+    } else {
+        let continuations = tail_mask16(_mm_movemask_epi8(_mm_cmpgt_epi8(_mm_set1_epi8(-64), value)) as u16, count);
+        // Non-ASCII whitespace starts with C2 or E1–E3, so other leads
+        // can contribute to the width without being decoded.
+        let two_bytes = _mm_cmpeq_epi8(value, _mm_set1_epi8(0xc2_u8 as i8));
+        let biased = _mm_sub_epi8(value, _mm_set1_epi8(0x61));
+        let three_bytes = _mm_cmpgt_epi8(_mm_set1_epi8(-125), biased);
+        let possible_spaces = tail_mask16(_mm_movemask_epi8(_mm_or_si128(two_bytes, three_bytes)) as u16, count);
+        (ascii, continuations, possible_spaces)
     }
 }

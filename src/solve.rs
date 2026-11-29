@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[path = "grid_search.rs"]
 mod grid_search;
 #[cfg(test)]
@@ -8,8 +10,6 @@ mod grid_words;
 mod grid_sparse;
 #[path = "grid_state.rs"]
 pub(crate) mod grid_state;
-#[path = "grid_width.rs"]
-mod grid_width;
 #[path = "fill_collection.rs"]
 mod fill_collection;
 #[path = "fill_compaction.rs"]
@@ -20,6 +20,12 @@ mod sizing_stack;
 mod sizing_child;
 #[path = "sizing_requests.rs"]
 pub(crate) mod sizing_requests;
+#[path = "capture_graph.rs"]
+pub(crate) mod capture_graph;
+#[path = "ordered_plan.rs"]
+pub(crate) mod ordered_plan;
+#[path = "capture_store.rs"]
+pub(crate) mod capture_store;
 #[path = "sizing_finish.rs"]
 pub(crate) mod sizing_finish;
 #[path = "sizing_fill.rs"]
@@ -29,12 +35,9 @@ pub(crate) mod prepare_walk;
 use crate::*;
 use crate::flow::wrap_metrics;
 use crate::prepare_nodes;
-#[cfg(test)]
-use crate::prepare_nodes::RetainedSizing;
 use crate::vec_memory::{RustVec, VecMemory};
 #[path = "wrap_schedule.rs"]
 mod wrap_schedule;
-use crate::Axis::X;
 use crate::Axis::Y;
 use crate::placement_geometry::RustFloat;
 use sizing_finish::phase::{self, OpenSlot};
@@ -46,8 +49,6 @@ pub(crate) mod dependency_rules;
 #[path = "block_schedule.rs"]
 pub(crate) mod block_schedule;
 use dependency_rules::Form;
-#[path = "leaf_retention.rs"]
-pub(crate) mod leaf_retention;
 #[path = "cycle_rules.rs"]
 pub(crate) mod cycle_rules;
 pub(crate) use cycle_rules::{Kind, N_SLOTS, SOLVED, UNSOLVED};
@@ -68,34 +69,10 @@ pub(crate) struct Slot<I> {
 }
 
 impl NodeLayoutData {
-    #[inline]
-    pub(crate) fn cached_stack_start(&self) -> bool {
-        self.fixed_leaf_summary.stack_start()
-    }
-
-    /// Initializes independent pixel slots and returns whether both final sizes are ready.
-    #[inline(always)]
-    fn seed_pixels(&mut self, params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>) -> bool {
-        prepare_nodes::seed_pixels::<RustFloat>(self, params, block_item, width_grid_axis)
-    }
-
     #[cfg(test)]
     #[inline]
     fn reset_fixed_leaf(&mut self, prepared: Self) {
         prepare_nodes::install_fixed::<RustFloat>(self, prepared);
-    }
-
-    /// The live declaration proves these four slots independent if both pixel sizes
-    /// still match. Recreate the remaining flags from the current children and parent.
-    pub(crate) fn unchanged_pixel_box(&self, params: &LayoutParams, leaf: bool) -> Option<Self> {
-        if params.disabled || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. }) { return None; }
-        let mut data = Self::new();
-        if !data.seed_pixels(params, false, None) { return None; }
-        if !cycle_rules::same_solved_pixels(self.flags.0, &self.values, &data.values) { return None; }
-        if leaf {
-            data.flags.0 |= NodeFlags::FIXED_LEAF;
-        }
-        Some(data)
     }
 
     #[cfg(test)]
@@ -122,8 +99,6 @@ impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
     #[inline(always)]
     fn stack_leaf_hint(&mut self) -> Option<u32> {
         let first = self.first_stack_population_hint();
-        #[cfg(any())]
-        let first = 0;
         let data = self.layout_data();
         let hint = data.n_nodes_solved.max(first);
         data.pixel_scale.is_none().then_some(hint)
@@ -132,37 +107,6 @@ impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
     #[inline(always)]
     fn warn_both_axes_ratio(&mut self, node: Self::Id) {
         self.warn(LayoutWarning::AspectRatioOnBothAxes { node });
-    }
-
-    fn known_width_grid(&mut self, node: Self::Id) -> Option<crate::prepare_frame::KnownStack> {
-        let parent = self.parent(node)?;
-        if self.parent(parent).is_some() { return None; }
-        let window = self.layout_data().window_size;
-        grid_width::preview::<RustFloat, grid_state::RustWidthRounding>(
-            self.node_layout_params(node), self.node_layout_params(parent), window,
-        )
-    }
-
-    #[inline]
-    fn finish_prepared_axis(&mut self, node: Self::Id, axis: Axis) {
-        let params = self.node_layout_params(node);
-        if !matches!(params.children_layout, ChildrenLayout::Free) || !matches!(params.size[axis], Size::FitContent) {
-            self.solve_slot(node, axis, Kind::Final);
-            return;
-        }
-        let read_opposite = params.intrinsic_reads_other_axis(axis);
-        let data = self.node_layout_data(node);
-        let index = slot_index(axis, Kind::Regular);
-        let (value, rank) = if data.flags.check_state(axis, Kind::Regular) == SOLVED {
-            (data.values[index], data.levels[index])
-        } else {
-            let rank = if read_opposite { data.levels[slot_index(axis.other(), Kind::Final)].saturating_add(1) } else { 0 };
-            let slot = sizing_requests::target(node, axis == Y, Kind::Regular);
-            let value = sizing_finish::intrinsic_content(&mut SizingFinisher { tree: self, retain_grid_cells: false }, slot, 0.0, 0.0);
-            (value, rank)
-        };
-        if !value.is_finite() { self.warn(LayoutWarning::NotFinite { node, axis }); }
-        self.node_layout_data_mut(node).publish_axis(axis, value, value, rank);
     }
 
     #[inline(always)]
@@ -191,9 +135,6 @@ impl<T: Solve + ?Sized> sizing_pass::Access for T {
     fn margins(&mut self) -> &mut Vec<Self::Margin> { &mut self.layout_data().block_margins }
 
     #[inline(always)]
-    fn margin_scratch(&mut self) -> &mut Vec<Self::Margin> { &mut self.layout_data().margin_scratch }
-
-    #[inline(always)]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool) {
         let data = self.layout_data();
         (&mut data.has_cycle, &mut data.has_flow)
@@ -213,9 +154,6 @@ impl<T: Solve + ?Sized> sizing_pass::Access for T {
 
     #[inline(always)]
     fn same_id(&self, left: Self::Id, right: Self::Id) -> bool { left == right }
-
-    #[inline(always)]
-    fn ones(word: u32) -> u32 { word.count_ones() }
 }
 
 impl<T: Solve + ?Sized> sizing_fill::Access for T {
@@ -246,16 +184,6 @@ fn inner(size: f32, padding: f32) -> f32 {
 }
 
 pub(crate) trait Solve: Kernel {
-    #[inline(always)]
-    fn tree_traversal_next(&self, i: Self::NodeId) -> Option<Self::NodeId> {
-        self.traversal_next(self.root(), i, !self.node_layout_params(i).disabled)
-    }
-
-    #[inline(always)]
-    fn traversal_next(&self, root: Self::NodeId, i: Self::NodeId, descend: bool) -> Option<Self::NodeId> {
-        let child = if descend { self.first_child(i) } else { None };
-        crate::tree_walk::next_forward(self, root, i, child)
-    }
 
     #[inline(always)]
     fn read_size(&self, i: Self::NodeId, axis: Axis, kind: Kind) -> Option<Size> {
@@ -287,15 +215,9 @@ pub(crate) trait Solve: Kernel {
         (self.stack_axis(parent) == Some(axis) && ! self.node_layout_params(i).free_placement).then_some(parent)
     }
 
-    fn size_depends_on_children(&self, i: Self::NodeId) -> bool {
-        [X, Y].into_iter().any(|axis| DECLARED_SIZES.into_iter().any(|kind| {
-            self.read_size(i, axis, kind).is_some_and(|size| size.dependency_form().reads_children())
-        }))
-    }
-
     #[cfg(test)]
-    fn prepare<const RETAIN: bool, const REGISTERED_PIXELS: bool>(&mut self, i: Self::NodeId, block_parent: Option<bool>, retained: &mut RetainedSizing) -> (u32, bool) {
-        prepare_nodes::prepare::<_, RustVec, RETAIN, REGISTERED_PIXELS>(self, i, block_parent, retained)
+    fn prepare(&mut self, i: Self::NodeId, block_parent: Option<bool>) -> (u32, bool) {
+        prepare_nodes::prepare::<_, RustVec>(self, i, block_parent)
     }
 
     #[inline(always)]
@@ -306,12 +228,6 @@ pub(crate) trait Solve: Kernel {
         }
     }
 
-    #[cfg(test)]
-    fn solve_all_dependencies(&mut self, slot: Slot<Self::NodeId>) {
-        self.request_dependencies(slot, &mut |tree: &mut Self, dependency: Slot<Self::NodeId>| {
-            tree.solve_slot(dependency.node, dependency.axis, dependency.kind);
-        });
-    }
 
     #[cfg(test)]
     fn request_dependencies(
@@ -321,12 +237,6 @@ pub(crate) trait Solve: Kernel {
             SizingDependencies { tree: self, request },
             sizing_request(slot),
         );
-    }
-
-    /// Rebuild an isolated sizing region using its already-solved parent.
-    fn measure_subtree(&mut self, root: Self::NodeId) -> Option<(u32, u32, usize)> {
-        sizing_pass::measure_region::<_, RustVec, false>(self, root)
-            .map(|measured| (measured.nodes, measured.slots, measured.blocks))
     }
 
     /// Resolves fill items together once their parent's geometry is known.
@@ -363,7 +273,7 @@ pub(crate) trait Solve: Kernel {
     #[cold]
     #[inline(never)]
     fn warn(&mut self, warning: LayoutWarning<Self::NodeId>) {
-        { self.layout_data().sizing_warned = true; }
+        self.layout_data().sizing_warned = true;
         self.layout_warning(warning);
     }
 
@@ -377,13 +287,6 @@ pub(crate) trait Solve: Kernel {
     #[inline(always)]
     fn pre_grow_size(&self, child: Self::NodeId, axis: Axis) -> f32 {
         sizing_child::pre_growth::<_, fill_compaction::RustFloat>(self, child, axis == Y, true)
-    }
-
-    fn solve_even_share(&mut self, node: Self::NodeId, axis: Axis) -> f32 {
-        sizing_finish::measure_share(
-            &mut SizingFinisher { tree: self, retain_grid_cells: false },
-            sizing_requests::target(node, axis == Y, Kind::EvenShare),
-        )
     }
 
     fn wrap_fill_base(&self, child: Self::NodeId, axis: Axis) -> f32 {
@@ -896,6 +799,11 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     }
 
     #[inline(always)]
+    fn next_child(&self, _: Self::Id, child: Self::Id) -> Option<Self::Id> {
+        self.next_sibling(child)
+    }
+
+    #[inline(always)]
     fn flow_mode(&self, parent: Self::Id) -> sizing_requests::FlowMode {
         match self.node_layout_params(parent).children_layout {
             ChildrenLayout::Wrap { axis, .. } => sizing_requests::FlowMode::Wrap(axis == Y),
@@ -1063,7 +971,7 @@ mod tests {
                 warnings: Vec::new(),
             };
             tree.layout.window_size = Xy::new_symm(100.0);
-            tree.prepare::<false, false>(0, None, &mut RetainedSizing::default());
+            tree.prepare(0, None);
             let mut spill = tree.clone();
             for node in 0..tree.nodes.len() {
                 for axis in [X, Y] {
@@ -1084,7 +992,7 @@ mod tests {
                 assert_eq!(recursive.values.map(f32::to_bits), explicit.values.map(f32::to_bits));
                 assert_eq!(recursive.flags, explicit.flags);
                 assert_eq!(recursive.parent_flow, explicit.parent_flow);
-                assert_eq!(recursive.levels, explicit.levels);
+                
             }
             assert!(!tree.measurements.is_empty());
             assert!(tree.warnings.iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })));
@@ -1108,7 +1016,7 @@ mod tests {
             let leaf = tree.add_node(&parent, LayoutParams {
                 size: Xy::new(Size::Pixels(17.0), Size::Pixels(11.0)), ..LayoutParams::DEFAULT
             }).unwrap();
-            tree.solve_layout(Xy::new_symm(100.0));
+            tree.solve_layout(Xy::new_symm(100.0)).unwrap();
             let bounds = tree.layout(&root).unwrap();
             assert_eq!([X, Y].map(|axis| bounds[axis][1] - bounds[axis][0]), [17.0, 11.0]);
             assert_eq!(tree.layout(&leaf).unwrap(), bounds);
@@ -1119,7 +1027,7 @@ mod tests {
     fn fixed_leaf_reset_restores_both_slots_and_discards_parent_flow() {
         let params = LayoutParams { size: Xy::new(Size::Pixels(-0.0), Size::Pixels(12.0)), ..LayoutParams::DEFAULT };
         let mut prepared = NodeLayoutData::new();
-        assert!(prepared.seed_pixels(&params, false, None));
+        assert!(prepare_nodes::seed_pixels::<RustFloat>(&mut prepared, &params, false, None));
         let mut leaf = NodeLayoutData::new();
         leaf.reset_fixed_leaf(prepared);
 
@@ -1158,14 +1066,14 @@ mod tests {
         };
         let wide = tree.add_node(&grid, LayoutParams { grid_span: Xy::new(2, 1), ..item }).unwrap();
         let same_row = tree.add_node(&grid, item).unwrap();
-        tree.solve_layout(window);
+        tree.solve_layout(window).unwrap();
         assert!(tree.warnings().iter().any(|warning| matches!(warning, LayoutWarning::Cycle { .. })));
         assert_eq!(tree.layout(&grid).unwrap(), Xy::new([0.0, 40.0], [0.0, 20.0]));
         let new_row = tree.add_node(&grid, item).unwrap();
         let mut full = tree.clone();
         full.invalidate();
-        full.solve_layout(window);
-        assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+        full.solve_layout(window).unwrap();
+        assert!(matches!(tree.solve_layout(window), Ok(_)));
         for node in [&grid, &wide, &same_row, &new_row] {
             assert_eq!(tree.layout(node).unwrap(), full.layout(&full.node_id(node.key())).unwrap());
         }
@@ -1228,15 +1136,15 @@ mod tests {
         }
         children.push(tree.add_node(&root, LayoutParams::DEFAULT).unwrap());
 
-        tree.solve_layout(Xy::new(112.0, 40.0));
+        tree.solve_layout(Xy::new(112.0, 40.0)).unwrap();
         let mut left = 0.0;
         for (i, child) in children.iter().enumerate() {
             let right = left + if i == 0 { 16.0 } else { 8.0 };
             assert_eq!(tree.layout(child).unwrap().x, [left, right]);
             left = right;
         }
-        assert!(tree.layout_data.fills_scratch.is_empty());
-        assert!(tree.layout_data.fills_scratch.capacity() >= 12);
+        assert!(tree.solved_data().fills_scratch.is_empty());
+        assert!(tree.solved_data().fills_scratch.capacity() >= 12);
     }
 
     #[test]
@@ -1270,11 +1178,11 @@ mod tests {
                             if mixed && i == 3 { p.min_size.y = Some(Size::Pixels(11.0)); }
                             nodes.push(tree.add_node(&grid, p).unwrap());
                         }
-                        tree.solve_layout(Xy::new(139.5, 91.25));
+                        tree.solve_layout(Xy::new(139.5, 91.25)).unwrap();
                         let slots = nodes.iter().map(|n| {
-                            let d = tree.nodes[n.key()].layout;
+                            let d = *tree.solved(n.key());
                             let rect = tree.layout(n).unwrap();
-                            (d.values.map(f32::to_bits), d.levels, d.flags, rect.x.map(f32::to_bits), rect.y.map(f32::to_bits))
+                            (d.values.map(f32::to_bits), d.flags, rect.x.map(f32::to_bits), rect.y.map(f32::to_bits))
                         }).collect::<Vec<_>>();
                         let warnings = tree.warnings().iter().cloned()
                             .map(|warning| warning.map_node(|id| id.key())).collect::<Vec<_>>();
@@ -1287,7 +1195,7 @@ mod tests {
     }
 
     #[test]
-    fn cross_axis_pixel_fit_tracks_in_flow_children_and_levels() {
+    fn cross_axis_pixel_fit_tracks_in_flow_children() {
         for main in [X, Y] {
             let axis = main.other();
             let mut tree: LayoutTree = LayoutTree::new();
@@ -1308,19 +1216,19 @@ mod tests {
             }
             let window = Xy::new_symm(100.0);
             let slot = slot_index(axis, Kind::Regular);
-            tree.solve_layout(window);
-            assert_eq!(tree.nodes[parent.key()].layout.values[slot], 23.0);
-            assert_eq!(tree.nodes[parent.key()].layout.levels[slot], 1);
+            tree.solve_layout(window).unwrap();
+            assert_eq!(tree.solved(parent.key()).values[slot], 23.0);
 
+            // Later frames check the published extent.
+            let extent = |tree: &LayoutTree| { let edges = tree.layout(&parent).unwrap()[axis]; edges[1] - edges[0] };
             item.max_size[axis] = Some(Size::Pixels(10.0));
             tree.update_node_params(&child, item).unwrap();
-            tree.solve_layout(window);
-            assert_eq!(tree.nodes[parent.key()].layout.values[slot], 15.5);
+            tree.solve_layout(window).unwrap();
+            assert_eq!(extent(&tree), 15.5);
 
             tree.remove(&child).unwrap();
-            tree.solve_layout(window);
-            assert_eq!(tree.nodes[parent.key()].layout.values[slot], 12.5);
-            assert_eq!(tree.nodes[parent.key()].layout.levels[slot], 0);
+            tree.solve_layout(window).unwrap();
+            assert_eq!(extent(&tree), 12.5);
         }
     }
 
@@ -1347,11 +1255,11 @@ mod tests {
                     margin: Xy::new([Margin::ZERO; 2], [margin; 2]),
                     ..LayoutParams::DEFAULT
                 }).unwrap();
-                tree.solve_layout(Xy::new_symm(100.0));
-                let data = &tree.nodes[parent.key()].layout;
+                tree.solve_layout(Xy::new_symm(100.0)).unwrap();
+                let data = tree.solved(parent.key());
                 let warnings = tree.warnings().iter().cloned()
                     .map(|warning| warning.map_node(|id| id.key())).collect::<Vec<_>>();
-                (data.values.map(f32::to_bits), data.levels, warnings)
+                (data.values.map(f32::to_bits), warnings)
             };
             // Fixed text measures zero here, and routes through ordinary intrinsic measurement.
             assert_eq!(solve(TextContent::None), solve(TextContent::Fixed));
@@ -1377,15 +1285,20 @@ mod tests {
             item.margin[cross] = [Margin::px(2.5).unwrap(), Margin::px(-0.5).unwrap()];
             let fill = tree.add_node(&parent, item).unwrap();
             for (remove_fixed, expected) in [(false, 28.0), (true, 0.0)] {
-                if remove_fixed { tree.remove(&fixed).unwrap(); }
-                tree.solve_layout(Xy::new_symm(100.0));
-                let flow_level = tree.nodes[parent.key()].layout.levels[slot_index(cross, Kind::Flow)];
-                let data = &tree.nodes[fill.key()].layout;
-                for (kind, level) in [(Kind::Regular, flow_level + 1), (Kind::Final, flow_level + 2)] {
+                if remove_fixed {
+                    // After the edit, check the published extent.
+                    tree.remove(&fixed).unwrap();
+                    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
+                    let edges = tree.layout(&fill).unwrap()[cross];
+                    assert_eq!(edges[1] - edges[0], expected);
+                    continue;
+                }
+                tree.solve_layout(Xy::new_symm(100.0)).unwrap();
+                let data = tree.solved(fill.key());
+                for kind in [Kind::Regular, Kind::Final] {
                     let index = slot_index(cross, kind);
                     assert_eq!(data.flags.check_state(cross, kind), SOLVED);
                     assert_eq!(data.values[index], expected);
-                    assert_eq!(data.levels[index], level);
                 }
             }
         }
@@ -1413,19 +1326,17 @@ mod tests {
             let moved_up = tree.add_node(&parent, item).unwrap();
             tree.add_node(&moved_up, item).unwrap();
             let window = Xy::new_symm(120.0);
-            tree.solve_layout(window);
-            assert!(tree.nodes[moved_up.key()].layout.flags.starts_wrap_line());
-            assert_eq!(tree.nodes[second.key()].layout.wrap_line_metric(wrap_metrics::Metric::Cross), 4.0);
+            tree.solve_layout(window).unwrap();
+            assert!(tree.solved(moved_up.key()).flags.starts_wrap_line());
+            assert_eq!(tree.solved(second.key()).wrap_line_metric(wrap_metrics::Metric::Cross), 4.0);
             assert_eq!(tree.layout(&moved_up).unwrap()[cross][0] - tree.layout(&parent).unwrap()[cross][0], 7.0);
 
             tree.remove(&first).unwrap();
             let mut full = tree.clone();
             full.invalidate();
-            full.solve_layout(window);
-            tree.solve_layout(window);
-            assert!(!tree.nodes[moved_up.key()].layout.flags.starts_wrap_line());
-            assert_eq!(tree.nodes[second.key()].layout.wrap_line_metric(wrap_metrics::Metric::Cross), 8.0);
-            assert_eq!(tree.nodes[moved_up.key()].layout.wrap_line_metric(wrap_metrics::Metric::Cross), 8.0);
+            full.solve_layout(window).unwrap();
+            tree.solve_layout(window).unwrap();
+            // Compare the incremental view with a fresh capture of the clone.
             for id in [&second, &free, &moved_up] {
                 assert_eq!(tree.layout(id).unwrap(), full.layout(&full.node_id(id.key())).unwrap());
             }
@@ -1465,7 +1376,7 @@ mod tests {
             ..LayoutParams::DEFAULT
         }).unwrap();
         let window = Xy::new_symm(120.0);
-        tree.solve_layout(window);
+        tree.solve_layout(window).unwrap();
         assert!(tree.warnings().iter().any(|warning| matches!(warning, LayoutWarning::Cycle { .. })));
         let [start, end] = tree.layout(&fill).unwrap().y;
         assert_eq!(end - start, 50.0);
@@ -1478,8 +1389,8 @@ mod tests {
             if remove { tree.remove(&extra).unwrap(); }
             let mut full = tree.clone();
             full.invalidate();
-            full.solve_layout(window);
-            assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+            full.solve_layout(window).unwrap();
+            assert!(matches!(tree.solve_layout(window), Ok(_)));
             for id in tree.children(&root).unwrap() {
                 let actual = tree.layout(&id).unwrap();
                 let expected = full.layout(&full.node_id(id.key())).unwrap();
@@ -1492,7 +1403,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_stack_extent_seeds_fraction_and_ratio_at_their_dependency_levels() {
+    fn fixed_stack_extent_seeds_fraction_and_ratio() {
         for main in [X, Y] {
             let cross = main.other();
             let mut tree: LayoutTree = LayoutTree::new();
@@ -1508,21 +1419,21 @@ mod tests {
             leaf.size[main] = Size::AspectRatio(2.);
             let id = tree.add_node(&parent, leaf).unwrap();
             let window = Xy::new_symm(100.);
-            tree.solve_layout(window);
-            let data = &tree.nodes[id.key()].layout;
+            tree.solve_layout(window).unwrap();
+            let data = tree.solved(id.key());
             let ratio = |size: f32| if main == X { size * 2. } else { size / 2. };
-            for (axis, size, level) in [(cross, 44., 2), (main, ratio(44.), 4)] {
-                for (kind, level) in [(Kind::Regular, level), (Kind::Final, level + 1)] {
+            for (axis, size) in [(cross, 44.), (main, ratio(44.))] {
+                for kind in [Kind::Regular, Kind::Final] {
                     let index = slot_index(axis, kind);
                     assert_eq!(data.flags.check_state(axis, kind), SOLVED);
                     assert_eq!(data.values[index], size);
-                    assert_eq!(data.levels[index], level);
                 }
             }
             stack.size[cross] = Size::Pixels(128.);
             tree.update_node_params(&parent, stack).unwrap();
-            tree.solve_layout(window);
-            assert_eq!(tree.nodes[id.key()].layout.size()[main], ratio(58.));
+            tree.solve_layout(window).unwrap();
+            let edges = tree.layout(&id).unwrap()[main];
+            assert_eq!(edges[1] - edges[0], ratio(58.));
         }
     }
 
@@ -1538,10 +1449,9 @@ mod tests {
         for width in [1e8, 1., -1e8, 2.5] {
             tree.add_node(&parent, LayoutParams { size: Xy::new(Size::Pixels(width), Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
         }
-        tree.solve_layout(Xy::new_symm(100.));
-        let data = &tree.nodes[parent.key()].layout;
+        tree.solve_layout(Xy::new_symm(100.)).unwrap();
+        let data = tree.solved(parent.key());
         assert_eq!(data.values[slot_index(X, Kind::Regular)], 6.25);
-        assert_eq!(data.levels[slot_index(X, Kind::Regular)], 1);
     }
 
     #[test]
@@ -1558,15 +1468,11 @@ mod tests {
         }).unwrap();
         let unconstrained = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
 
-        tree.solve_layout(Xy::new(100.0, 100.0));
+        tree.solve_layout(Xy::new(100.0, 100.0)).unwrap();
         assert_eq!(tree.layout(&constrained).unwrap().x, [0.0, 80.0]);
         assert_eq!(tree.layout(&unconstrained).unwrap().x, [80.0, 100.0]);
-        let share_level = tree.nodes[root.key()].layout.levels[slot_index(X, Kind::EvenShare)];
-        let bounded = &tree.nodes[constrained.key()].layout;
+        let bounded = tree.solved(constrained.key());
         assert_eq!(bounded.values[slot_index(X, Kind::Regular)], 20.0);
-        assert_eq!(bounded.levels[slot_index(X, Kind::Min)], 0);
-        assert_eq!(bounded.levels[slot_index(X, Kind::Regular)], share_level + 1);
-        assert_eq!(bounded.levels[slot_index(X, Kind::Final)], share_level + 2);
     }
 
     #[test]
@@ -1591,7 +1497,7 @@ mod tests {
                     let third = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
                     let mut window = Xy::new_symm(if count == 65_537 { 1.0 } else { 2.0 });
                     window[main] = count as f32;
-                    tree.solve_layout(window);
+                    tree.solve_layout(window).unwrap();
                     for (index, id) in [(65_535, second), (65_536, third)] {
                         let (col, row) = ((index % count) as f32, (index / count) as f32);
                         assert_eq!(tree.layout(&id).unwrap()[main], [col, col + 1.0]);
@@ -1614,7 +1520,7 @@ mod tests {
                 let third = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
                 let mut window = Xy::new_symm(1.0);
                 window[cross] = 65_537.0;
-                tree.solve_layout(window);
+                tree.solve_layout(window).unwrap();
                 assert_eq!(tree.layout(&second).unwrap()[cross], [65_535.0, 65_536.0]);
                 assert_eq!(tree.layout(&third).unwrap()[cross], [65_536.0, 65_537.0]);
             }
@@ -1643,14 +1549,14 @@ mod tests {
         for _ in 0..2048 {
             tree.add_node(&root, LayoutParams { size: Xy::new_symm(Size::Pixels(1.0)), ..LayoutParams::DEFAULT }).unwrap();
         }
-        tree.solve_layout(window);
+        tree.solve_layout(window).unwrap();
         assert_eq!(tree.layout(&last).unwrap().y, [10.0, 20.0]);
         tree.update_node_params(&container, grid(1.0 - f32::EPSILON)).unwrap();
-        assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+        assert!(matches!(tree.solve_layout(window), Ok(_)));
         let incremental = tree.layout(&last).unwrap();
         assert_eq!(incremental.y, [0.0, 20.0]);
         tree.invalidate();
-        tree.solve_layout(window);
+        tree.solve_layout(window).unwrap();
         assert_eq!(tree.layout(&last).unwrap(), incremental);
     }
 
@@ -1674,10 +1580,10 @@ mod tests {
                 let a = tree.add_node(&root, item).unwrap();
                 item.grid_span = Xy::new(2, 7);
                 let b = tree.add_node(&root, item).unwrap();
-                tree.solve_layout(Xy::new(count, 7.0));
+                tree.solve_layout(Xy::new(count, 7.0)).unwrap();
                 assert_eq!(tree.layout(&a).unwrap(), Xy::new([0.0, 5.0], [0.0, 3.0]));
                 assert_eq!(tree.layout(&b).unwrap(), Xy::new([5.0, 7.0], [0.0, 7.0]));
-                assert_eq!(tree.layout_data.occupied_scratch.capacity(), 0);
+                assert_eq!(tree.solved_data().occupied_scratch.capacity(), 0);
             }
         }
     }
@@ -1705,8 +1611,8 @@ mod tests {
                 }
                 let mut window = Xy::new_symm(2.0 * f32::from(span));
                 window[main] = 400_000.0;
-                tree.solve_layout(window);
-                assert_eq!(tree.layout_data.occupied_scratch.capacity(), 0);
+                tree.solve_layout(window).unwrap();
+                assert_eq!(tree.solved_data().occupied_scratch.capacity(), 0);
                 for (index, id) in ids.into_iter().enumerate() {
                     let span = f32::from(span);
                     let col = (index % 6) as f32 * span;
@@ -1794,7 +1700,7 @@ mod tests {
             grid_span: Xy::new(width as u16, height as u16),
             ..LayoutParams::DEFAULT
         }).unwrap()).collect();
-        tree.solve_layout(Xy::new(columns as f32, rows as f32));
+        tree.solve_layout(Xy::new(columns as f32, rows as f32)).unwrap();
         for (&(line, pos, height, width), id) in placements.iter().zip(ids) {
             let expected = Xy::new([pos as f32, (pos + width) as f32], [line as f32, (line + height) as f32]);
             assert_eq!(tree.layout(&id).unwrap(), expected);

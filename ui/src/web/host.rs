@@ -1,0 +1,409 @@
+//! The glue between a wasm app and `web/craft-canvas.js`: the functions the
+//! page calls, over one [`WebApp`] kept for the UI thread. An app crate
+//! exports them with [`crate::export_app!`]; nothing here needs `unsafe`
+//! or a `static mut`.
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use super::WebApp;
+use crate::events::{Key, Modifiers, MouseButton};
+use crate::reactive::Cx;
+use crate::view::View;
+use core::cell::RefCell;
+
+/// The app and the buffers the page reads from or writes into. Pointers
+/// handed to the page stay valid until the next call that refills them.
+#[derive(Default)]
+struct Host {
+    app: Option<WebApp>,
+    frame: (usize, usize),
+    glyph: usize,
+    a11y: String,
+    text: Vec<u8>,
+    ime: [f32; 4],
+}
+
+crate::local::ui_local! {
+    static HOST: RefCell<Host> = RefCell::new(Host::default());
+}
+
+fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
+    HOST.with(|host| f(&mut host.borrow_mut()))
+}
+
+/// Run `f` on the app; nothing before [`start`].
+fn with_app<R: Default>(f: impl FnOnce(&mut WebApp) -> R) -> R {
+    app(f).unwrap_or_default()
+}
+
+/// Run `f` on the running app, if [`start`] has made one: for renderers and
+/// other host code beside the exported functions.
+pub fn app<R>(f: impl FnOnce(&mut WebApp) -> R) -> Option<R> {
+    with_host(|host| host.app.as_mut().map(f))
+}
+
+fn modifiers(bits: u32) -> Modifiers {
+    Modifiers { shift: bits & 1 != 0, control: bits & 2 != 0, alt: bits & 4 != 0, platform: bits & 8 != 0 }
+}
+
+fn button(code: u32) -> MouseButton {
+    match code {
+        1 => MouseButton::Right,
+        2 => MouseButton::Middle,
+        _ => MouseButton::Left,
+    }
+}
+
+fn key(code: u32) -> Option<Key> {
+    Some(match code {
+        1 => Key::Enter,
+        2 => Key::Escape,
+        3 => Key::Tab,
+        4 => Key::Backspace,
+        5 => Key::Delete,
+        6 => Key::Space,
+        7 => Key::Left,
+        8 => Key::Right,
+        9 => Key::Up,
+        10 => Key::Down,
+        11 => Key::Home,
+        12 => Key::End,
+        13 => Key::PageUp,
+        14 => Key::PageDown,
+        15 => Key::ContextMenu,
+        code @ 101..=124 => Key::F((code - 100) as u8),
+        code if code & 0x8000_0000 != 0 => Key::Char(char::from_u32(code & 0x7fff_ffff)?),
+        _ => return None,
+    })
+}
+
+/// Mount `app` in a window of `width` × `height`, replacing any app.
+pub fn start(width: f32, height: f32, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a>) {
+    // The old app is dropped outside the host's borrow: its cleanups are
+    // user code.
+    let old = with_host(|host| host.app.take());
+    drop(old);
+    let app = WebApp::new(width, height, app);
+    with_host(|host| host.app = Some(app));
+}
+
+pub fn resize(width: f32, height: f32) {
+    with_app(|app| app.resize(width, height));
+}
+
+pub fn pixel_scale(scale: f32) {
+    with_app(|app| app.set_pixel_scale(scale));
+}
+
+/// `kind`: 0 move, 1 down, 2 up.
+pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) {
+    let (button, modifiers) = (button(button_code), modifiers(modifier_bits));
+    with_app(|app| match kind {
+        0 => app.pointer_move(x, y, modifiers),
+        1 => app.pointer_down(x, y, button, modifiers),
+        _ => app.pointer_up(x, y, button, modifiers),
+    });
+}
+
+pub fn wheel(x: f32, y: f32, dx: f32, dy: f32, modifier_bits: u32) {
+    with_app(|app| app.wheel(x, y, dx, dy, modifiers(modifier_bits)));
+}
+
+pub fn key_down(code: u32, modifier_bits: u32) {
+    if let Some(key) = key(code) {
+        with_app(|app| app.key_down(key, modifiers(modifier_bits)));
+    }
+}
+
+/// Advance to `now`; the frame's length in words (0 when nothing changed),
+/// at [`frame_ptr`].
+pub fn frame(now: f64) -> usize {
+    with_host(|host| {
+        let frame = host.app.as_mut().and_then(|app| app.frame(now)).map_or((0, 0), |words| (words.as_ptr() as usize, words.len()));
+        host.frame = frame;
+        frame.1
+    })
+}
+
+pub fn frame_ptr() -> *const u32 {
+    with_host(|host| host.frame.0 as *const u32)
+}
+
+/// A glyph's outline, its length in floats, at [`glyph_ptr`].
+pub fn glyph(font: u32, glyph: u32) -> usize {
+    with_host(|host| {
+        let Some(app) = host.app.as_mut() else { return 0 };
+        let outline = app.glyph_outline(font, glyph);
+        let (ptr, len) = (outline.as_ptr() as usize, outline.len());
+        host.glyph = ptr;
+        len
+    })
+}
+
+pub fn glyph_ptr() -> *const f32 {
+    with_host(|host| host.glyph as *const f32)
+}
+
+fn icon_data(id: u32) -> &'static str {
+    with_host(|host| host.app.as_ref().map_or("", |app| app.icon(id)))
+}
+
+pub fn icon(id: u32) -> usize {
+    icon_data(id).len()
+}
+
+pub fn icon_ptr(id: u32) -> *const u8 {
+    icon_data(id).as_ptr()
+}
+
+/// Whether the pointer is over something clickable.
+pub fn cursor() -> u32 {
+    with_app(|app| u32::from(app.pointer_cursor()))
+}
+
+/// The accessibility tree as JSON, its length, at [`a11y_ptr`].
+pub fn a11y() -> usize {
+    with_host(|host| {
+        host.a11y = host.app.as_mut().map(WebApp::accessibility_json).unwrap_or_default();
+        host.a11y.len()
+    })
+}
+
+pub fn a11y_ptr() -> *const u8 {
+    with_host(|host| host.a11y.as_ptr())
+}
+
+/// Assistive technology acted on node `id`: 0 activates, 1 focuses.
+pub fn a11y_action(id: u32, action: u32) {
+    with_app(|app| app.a11y_action(u64::from(id), action));
+}
+
+/// A buffer of `len` bytes for the page to write UTF-8 text into, for
+/// [`paste`], [`compose`] and [`commit`].
+pub fn text_buffer(len: usize) -> *mut u8 {
+    with_host(|host| {
+        host.text.clear();
+        host.text.resize(len, 0);
+        host.text.as_mut_ptr()
+    })
+}
+
+/// Where text the page reads ([`copy`], [`cut`], [`inspect`]) starts.
+pub fn text_ptr() -> *const u8 {
+    with_host(|host| host.text.as_ptr())
+}
+
+fn text_in() -> String {
+    with_host(|host| String::from_utf8_lossy(&host.text).into_owned())
+}
+
+fn text_out(value: Option<String>) -> usize {
+    with_host(|host| {
+        host.text.clear();
+        host.text.extend_from_slice(value.unwrap_or_default().as_bytes());
+        host.text.len()
+    })
+}
+
+/// The URLs the app asked to open, one per line, in the text buffer (0
+/// bytes when none). The page calls it after each input event it hands
+/// over, so windows open inside the user's gesture.
+pub fn open_url() -> usize {
+    let urls = crate::platform::take_open_requests();
+    text_out((!urls.is_empty()).then(|| urls.join("\n")))
+}
+
+/// The selection, for the platform's copy (0 bytes for none).
+pub fn copy() -> usize {
+    let text = with_app(WebApp::copy_text);
+    text_out(text)
+}
+
+/// As [`copy`], removing the selection from its field.
+pub fn cut() -> usize {
+    let text = with_app(WebApp::cut_text);
+    text_out(text)
+}
+
+pub fn paste() {
+    let text = text_in();
+    with_app(|app| app.paste(&text));
+}
+
+pub fn compose() {
+    let text = text_in();
+    with_app(|app| app.compose(&text));
+}
+
+pub fn commit() {
+    let text = text_in();
+    with_app(|app| app.commit(&text));
+}
+
+/// A developer's description of the element at `(x, y)` (devtools).
+pub fn inspect(x: f32, y: f32) -> usize {
+    let report = with_app(|app| Some(app.inspect(x, y)));
+    text_out(report)
+}
+
+/// The focused field's caret `[x, y, width, height]` at [`ime_ptr`]; 0
+/// when no field has focus.
+pub fn ime() -> u32 {
+    with_host(|host| match host.app.as_mut().and_then(WebApp::ime_rect) {
+        Some(b) => {
+            host.ime = [b.x, b.y, b.width, b.height];
+            1
+        }
+        None => 0,
+    })
+}
+
+pub fn ime_ptr() -> *const f32 {
+    with_host(|host| host.ime.as_ptr())
+}
+
+/// Repaint everything at the next frame.
+pub fn repaint_all() {
+    with_app(WebApp::repaint_all);
+}
+
+/// Click the element `target` ("#id" or text), for automated checks.
+pub fn click(target: &str) {
+    with_app(|app| {
+        app.harness().click(target);
+    });
+}
+
+/// Export an app to `web/craft-canvas.js` from a `cdylib` crate:
+/// `craft_ui::export_app!(app);` with `fn app<'a>(cx: Cx<'a>) -> View<'a>`.
+///
+/// The exports are declared with `wasm-bindgen` (the `bindgen` feature), so
+/// the module is built with `wasm-bindgen --target web` and started through
+/// its glue: `const exports = await init(); run(canvas, exports)`. The
+/// functions keep their names and take and return only numbers; pointers
+/// are offsets into the module's memory, which the page reads.
+#[cfg(feature = "bindgen")]
+#[macro_export]
+macro_rules! export_app {
+    ($app:path) => {
+        #[doc(hidden)]
+        pub mod __craft_ui_exports {
+            // The app's path is written where the macro is used.
+            #[allow(unused_imports)]
+            use super::*;
+            use $crate::web::host as h;
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_start(width: f32, height: f32) {
+                h::start(width, height, $app)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_resize(width: f32, height: f32) {
+                h::resize(width, height)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_pixel_scale(scale: f32) {
+                h::pixel_scale(scale)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_pointer(kind: u32, x: f32, y: f32, button: u32, modifiers: u32) {
+                h::pointer(kind, x, y, button, modifiers)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_wheel(x: f32, y: f32, dx: f32, dy: f32, modifiers: u32) {
+                h::wheel(x, y, dx, dy, modifiers)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_key(code: u32, modifiers: u32) {
+                h::key_down(code, modifiers)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_frame(now: f64) -> usize {
+                h::frame(now)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_frame_ptr() -> *const u32 {
+                h::frame_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_glyph(font: u32, glyph: u32) -> usize {
+                h::glyph(font, glyph)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_glyph_ptr() -> *const f32 {
+                h::glyph_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_icon(id: u32) -> usize {
+                h::icon(id)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_icon_ptr(id: u32) -> *const u8 {
+                h::icon_ptr(id)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_open_url() -> usize {
+                h::open_url()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_cursor() -> u32 {
+                h::cursor()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_a11y() -> usize {
+                h::a11y()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_a11y_ptr() -> *const u8 {
+                h::a11y_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_a11y_action(id: u32, action: u32) {
+                h::a11y_action(id, action)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_text_buffer(len: usize) -> *mut u8 {
+                h::text_buffer(len)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_text_ptr() -> *const u8 {
+                h::text_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_copy() -> usize {
+                h::copy()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_cut() -> usize {
+                h::cut()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_paste() {
+                h::paste()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_compose() {
+                h::compose()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_commit() {
+                h::commit()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_inspect(x: f32, y: f32) -> usize {
+                h::inspect(x, y)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_ime() -> u32 {
+                h::ime()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_ime_ptr() -> *const f32 {
+                h::ime_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_repaint_all() {
+                h::repaint_all()
+            }
+        }
+    };
+}

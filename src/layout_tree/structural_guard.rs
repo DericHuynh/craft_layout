@@ -7,9 +7,35 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const KEY_LIMIT: usize = u32::MAX as usize;
 
-// The upper bit shares the cold identity word with rectangle publication.
+// A node's identity word: bit 0 says its rectangle is published, bit 1 that
+// it is disabled, and the bits above are its incarnation. Incarnations only
+// grow, in steps of `INCARNATION_STEP`, so the flags never carry into them
+// and `checked_add` finds the last one.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) const RECT_PUBLISHED: u64 = 1 << 63;
+pub(crate) const RECT_PUBLISHED: u64 = 1;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const DISABLED: u64 = 2;
+
+/// The difference between consecutive incarnations.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const INCARNATION_STEP: u64 = 4;
+
+/// Whether the identity word says the node is disabled.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns is_disabled(word), no_unwind))]
+pub(crate) fn is_disabled(word: u64) -> bool {
+    word & DISABLED != 0
+}
+
+/// The identity word with its disabled bit set to `disabled`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns with_disabled(word, disabled), no_unwind))]
+pub(crate) fn with_disabled(word: u64, disabled: bool) -> u64 {
+    if disabled { word | DISABLED } else { word & !DISABLED }
+}
 
 /// Why a layout-tree operation could not be completed.
 #[cfg_attr(not(verus_keep_ghost), non_exhaustive)]
@@ -56,23 +82,20 @@ pub(crate) fn can_insert(live: usize) -> bool {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures out.is_some() == (live + 1 < KEY_LIMIT && current < RECT_PUBLISHED),
-        out.is_some() ==> out.unwrap() == current + 1 && out.unwrap() <= RECT_PUBLISHED,
-        out.is_some() ==> current & RECT_PUBLISHED == 0,
+    ensures out.is_some() == (live + 1 < KEY_LIMIT && current + INCARNATION_STEP <= u64::MAX),
+        out.is_some() ==> out.unwrap() == current + INCARNATION_STEP,
     no_unwind
 ))]
 pub(crate) fn next_incarnation(live: usize, current: u64) -> Option<u64> {
-    if !can_insert(live) || current >= RECT_PUBLISHED { return None; }
-    #[cfg(verus_keep_ghost)]
-    proof! { assert(current & RECT_PUBLISHED == 0) by(bit_vector) requires current < RECT_PUBLISHED; }
-    Some(current + 1)
+    if !can_insert(live) { return None; }
+    current.checked_add(INCARNATION_STEP)
 }
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns incarnation(word), no_unwind))]
 pub(crate) fn incarnation(word: u64) -> u64 {
-    word & !RECT_PUBLISHED
+    word & !(RECT_PUBLISHED | DISABLED)
 }
 
 #[inline]
@@ -87,11 +110,29 @@ pub(crate) fn publish_rect(word: u64, published: bool) -> u64 {
     let bits = if published { word | RECT_PUBLISHED } else { word & !RECT_PUBLISHED };
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert((bits & !RECT_PUBLISHED) == (word & !RECT_PUBLISHED)
+        assert((bits & !(RECT_PUBLISHED | DISABLED)) == (word & !(RECT_PUBLISHED | DISABLED))
             && ((bits & RECT_PUBLISHED) != 0) == published) by(bit_vector)
-            requires bits == (if published { word | RECT_PUBLISHED } else { word & !RECT_PUBLISHED });
+            requires bits == (if published { word | RECT_PUBLISHED } else { word & !RECT_PUBLISHED }),
+                RECT_PUBLISHED == 1u64, DISABLED == 2u64;
     }
     bits
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+/// Setting the disabled bit keeps the incarnation and the published bit.
+pub(crate) proof fn with_disabled_bits(word: u64, disabled: bool)
+    ensures incarnation(with_disabled(word, disabled)) == incarnation(word),
+        (with_disabled(word, disabled) & RECT_PUBLISHED) == (word & RECT_PUBLISHED),
+        is_disabled(with_disabled(word, disabled)) == disabled,
+{
+    let out = with_disabled(word, disabled);
+    assert((out & !(RECT_PUBLISHED | DISABLED)) == (word & !(RECT_PUBLISHED | DISABLED))
+        && (out & RECT_PUBLISHED) == (word & RECT_PUBLISHED)
+        && ((out & DISABLED) != 0) == disabled) by(bit_vector)
+        requires out == (if disabled { word | DISABLED } else { word & !DISABLED }),
+            RECT_PUBLISHED == 1u64, DISABLED == 2u64;
+}
 }
 
 /// Stale geometry stays unavailable until the solver has published a rectangle
@@ -101,48 +142,6 @@ pub(crate) fn publish_rect(word: u64, published: bool) -> u64 {
 #[cfg_attr(verus_keep_ghost, verus_spec(returns rectangle_available(word, disabled), no_unwind))]
 pub(crate) fn rectangle_available(word: u64, disabled: bool) -> bool {
     !disabled && word & RECT_PUBLISHED != 0
-}
-
-#[cfg(verus_keep_ghost)]
-verus! {
-// SlotMap reserves entry zero. When it has no vacant entry to reuse, all
-// other entries are live and the next key is the current physical length.
-// A successful reservation for another live value leaves capacity for that
-// key as well as the sentinel. These arithmetic facts discharge the bound
-// checks in SlotMap's append branch under its storage invariant.
-pub(crate) proof fn slotmap_insert_bounds(live: usize, slots: usize, capacity: usize,
-    reuses_vacancy: bool,
-)
-    requires can_insert(live), slots <= capacity, live + 2 <= capacity,
-        !reuses_vacancy ==> slots == live + 1,
-    ensures live + 1 < KEY_LIMIT,
-        !reuses_vacancy ==> slots < KEY_LIMIT && slots < capacity && slots + 1 <= KEY_LIMIT,
-{}
-
-/// SlotMap 1.1.1, basic.rs:try_reserve subtracts the physical slots already
-/// held, excluding its sentinel. Vec's successful reservation covers at
-/// least that many additional physical slots.
-pub(crate) proof fn slotmap_reserve_covers_live(live: usize, slots: usize, additional: usize,
-    needed: usize, capacity: usize,
-)
-    requires 1 <= slots, live + additional < KEY_LIMIT,
-        needed == vstd::math::max(0, live + additional - (slots - 1)),
-        slots + needed <= capacity,
-    ensures live + additional < capacity,
-        live + additional <= usize::MAX,
-{}
-
-/// SlotMap checks generation equality before accessing a slot union. Keys
-/// always have odd versions and free slots always have even versions. When
-/// removing an occupied slot, incrementing the generation wraps safely.
-pub(crate) proof fn slotmap_generation_checks(version: u32, key_version: u32)
-    requires key_version & 1 == 1,
-    ensures version == key_version ==> version & 1 == 1,
-        version & 1 == 1 ==> version.wrapping_add(1) & 1 == 0,
-        (version | 1) > 0,
-{
-    assert((version & 1 == 1 ==> version.wrapping_add(1) & 1 == 0) && (version | 1) > 0) by(bit_vector);
-}
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -163,7 +162,7 @@ pub(crate) trait InsertionModel {
 }
 }
 
-/// Safe operations of the pinned slot arena, for the generated node and
+/// Safe operations of the node arena (`arena.rs`, verified by `proofs/arena.rs`), for the generated node and
 /// context keys. Allocation is confined to the fallible reserve operation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait InsertionArena: InsertionModel + Sized {

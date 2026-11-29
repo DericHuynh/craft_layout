@@ -39,13 +39,9 @@ impl Form {
         }
     }
 
-    /// An intrinsic parent may read its children while computing this declaration.
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.reads_children(), no_unwind))]
-    pub fn reads_children(self) -> bool { matches!(self, Self::Intrinsic) }
-
-    /// A single pass finds both aspect ratios and cross-constrained intrinsic slots.
+    /// A single pass finds both aspect ratios and cross-constrained intrinsic
+    /// slots. Only the proofs' dependency model reads it.
+    #[cfg(verus_keep_ghost)]
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.reads_opposite_final(constrained), no_unwind))]
@@ -114,50 +110,4 @@ pub(crate) fn capture_level(current: &mut u16) -> u16 {
 pub(crate) fn include_level(current: u16, dependency: u16) -> u16 {
     let next = next_level(dependency);
     if current >= next { current } else { next }
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires index < old(levels).len(),
-    ensures final(levels)@ == old(levels)@.update(index as int, level),
-    no_unwind
-))]
-pub(crate) fn publish_level(levels: &mut [u16], index: usize, level: u16) {
-    levels[index] = level;
-}
-
-/// A specialized Final consumes its Regular, so its rank is one step later.
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires regular < old(levels).len(), resolved < old(levels).len(), regular != resolved,
-    ensures final(levels)@ == old(levels)@.update(regular as int, level)
-        .update(resolved as int, next_level(level)),
-    no_unwind
-))]
-pub fn publish_levels(levels: &mut [u16], regular: usize, resolved: usize, level: u16) {
-    levels[regular] = level;
-    levels[resolved] = next_level(level);
-}
-
-/// The final bucket is a sentinel. It forces fresh measurement before the
-/// queue would need to order two inputs whose mathematical ranks are larger.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns queueable(level), no_unwind))]
-pub fn queueable(level: u16) -> bool { level != u16::MAX }
-
-/// Charge the next queued slot before attempting to compute it.
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures match next {
-        Some(n) => computed < limit && n == computed + 1 && n <= limit,
-        None => computed >= limit,
-    },
-    no_unwind
-))]
-pub fn charge_queue_slot(computed: u32, limit: u32) -> Option<u32> {
-    if computed < limit { Some(computed + 1) } else { None }
 }

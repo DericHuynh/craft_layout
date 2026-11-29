@@ -1,16 +1,14 @@
-//! Link updates for the owned arena. The SlotMap adapter supplies live records.
+//! Link updates for the owned arena. The node arena supplies live records.
 #![allow(unexpected_cfgs)]
 
 #[cfg(not(verus_keep_ghost))]
 use super::records::Node;
 #[cfg(verus_keep_ghost)]
 use crate::owned_records::Node;
-use crate::node_flags::NodeFlags;
 #[cfg(verus_keep_ghost)]
-use crate::owned_guard::{RECT_PUBLISHED, incarnation, publish_rect};
-#[cfg(verus_keep_ghost)]
+use crate::owned_guard::{RECT_PUBLISHED, incarnation, publish_rect, with_disabled};
 #[cfg(not(verus_keep_ghost))]
-use super::structural_guard::publish_rect;
+use super::structural_guard::{publish_rect, with_disabled};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -233,7 +231,7 @@ verus! {
 pub(super) open spec fn record_links<I,C>(node: &Node<I,C>) -> Links<I> {
     Links {
         parent: node.parent, previous: node.prev_sibling, next: node.next_sibling,
-        first: node.first_child, last: node.last_child,
+        first: node.first_child, last: None,
     }
 }
 }
@@ -242,9 +240,11 @@ pub(super) open spec fn record_links<I,C>(node: &Node<I,C>) -> Links<I> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == record_links(node), no_unwind))]
 pub(super) fn project<I: Copy, C>(node: &Node<I,C>) -> Links<I> {
+    // The record's raw fields; `LayoutTree::read_links` decodes `previous`
+    // and `last`.
     Links {
         parent: node.parent, previous: node.prev_sibling, next: node.next_sibling,
-        first: node.first_child, last: node.last_child,
+        first: node.first_child, last: None,
     }
 }
 
@@ -253,10 +253,12 @@ pub(super) fn project<I: Copy, C>(node: &Node<I,C>) -> Links<I> {
 #[cfg_attr(verus_keep_ghost, verus_spec(
     ensures ({
         let changed = edit.update(record_links(old(node)));
-        &&& record_links(final(node)) == changed
+        // The record keeps no last-child link (its first child's raw
+        // previous link holds it), so its projection's `last` stays `None`.
+        &&& record_links(final(node)) == (Links { last: None, ..changed })
         &&& *final(node) == (Node {
             parent: changed.parent, prev_sibling: changed.previous, next_sibling: changed.next,
-            first_child: changed.first, last_child: changed.last, ..*old(node)
+            first_child: changed.first, ..*old(node)
         })
     }),
     no_unwind
@@ -267,7 +269,6 @@ pub(super) fn apply<I: Copy, C>(node: &mut Node<I,C>, edit: Edit<I>) {
     node.prev_sibling = updated.previous;
     node.next_sibling = updated.next;
     node.first_child = updated.first;
-    node.last_child = updated.last;
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -283,6 +284,24 @@ pub(super) trait LinkStore: LinkModel {
         no_unwind
     ))]
     fn edit_links(&mut self, node: Self::Id, edit: Edit<Self::Id>);
+
+    /// Link `node` under `parent` between `previous` and `next`.
+    #[cfg(not(verus_keep_ghost))]
+    #[inline]
+    fn attach_node(&mut self, node: Self::Id, parent: Self::Id, previous: Option<Self::Id>, next: Option<Self::Id>) where Self: Sized {
+        self.edit_links(node, Edit::Position(Some(parent), previous, next));
+        set_siblings(self, parent, previous, next, Some(node));
+    }
+
+    /// Unlink `node` from `parent`; false when it is gone.
+    #[cfg(not(verus_keep_ghost))]
+    #[inline]
+    fn detach_node(&mut self, node: Self::Id, parent: Self::Id) -> bool where Self: Sized {
+        let Some(live) = self.read_links(node) else { return false; };
+        self.edit_links(node, Edit::Position(None, None, None));
+        set_siblings(self, parent, live.previous, live.next, None);
+        true
+    }
 }
 
 /// Set the two ends of the gap in the parent's child list.
@@ -329,8 +348,16 @@ pub(super) fn attach<A: LinkStore>(store: &mut A, node: A::Id, parent: A::Id, pr
             coherence::attach_keeps_coherent(before, parent, node, previous, next);
         }
     }
-    store.edit_links(node, edit);
-    set_siblings(store, parent, previous, next, Some(node));
+    #[cfg(not(verus_keep_ghost))]
+    {
+        let _ = edit;
+        store.attach_node(node, parent, previous, next);
+    }
+    #[cfg(verus_keep_ghost)]
+    {
+        store.edit_links(node, edit);
+        set_siblings(store, parent, previous, next, Some(node));
+    }
 }
 
 /// Remove the node from its parent's child list and clear its position links.
@@ -355,7 +382,7 @@ pub(super) fn attach<A: LinkStore>(store: &mut A, node: A::Id, parent: A::Id, pr
 ))]
 pub(super) fn detach<A: LinkStore>(store: &mut A, node: A::Id, parent: A::Id) -> bool {
     let Some(live) = store.read_links(node) else { return false; };
-    let edit = Edit::Position(None, None, None);
+    let edit = Edit::<A::Id>::Position(None, None, None);
     #[cfg(verus_keep_ghost)]
     proof! {
         edit_keeps_keys(old(store).links(), node, edit);
@@ -375,9 +402,17 @@ pub(super) fn detach<A: LinkStore>(store: &mut A, node: A::Id, parent: A::Id) ->
             }
         }
     }
-    store.edit_links(node, edit);
-    set_siblings(store, parent, live.previous, live.next, None);
-    true
+    #[cfg(not(verus_keep_ghost))]
+    {
+        let _ = (edit, live);
+        store.detach_node(node, parent)
+    }
+    #[cfg(verus_keep_ghost)]
+    {
+        store.edit_links(node, edit);
+        set_siblings(store, parent, live.previous, live.next, None);
+        true
+    }
 }
 
 /// Apply inherited visibility to one record without changing its incarnation.
@@ -385,15 +420,17 @@ pub(super) fn detach<A: LinkStore>(store: &mut A, node: A::Id, parent: A::Id) ->
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
-    ensures *final(flag) == disabled,
-        *final(identity) == (if disabled { *old(identity) & !RECT_PUBLISHED } else { *old(identity) }),
+    ensures *final(identity) == (if disabled { with_disabled(*old(identity), true) & !RECT_PUBLISHED }
+            else { with_disabled(*old(identity), false) }),
         incarnation(*final(identity)) == incarnation(*old(identity)),
     no_unwind
 ))]
-pub(super) fn apply_visibility(flag: &mut bool, identity: &mut u64, disabled: bool) {
-    *flag = disabled;
+pub(super) fn apply_visibility(identity: &mut u64, disabled: bool) {
+    #[cfg(verus_keep_ghost)]
+    proof! { crate::owned_guard::with_disabled_bits(*identity, disabled); }
+    *identity = with_disabled(*identity, disabled);
     if disabled {
-        *identity = super::structural_guard::publish_rect(*identity, false);
+        *identity = publish_rect(*identity, false);
     }
 }
 
@@ -602,7 +639,7 @@ verus! {
         Map::new(nodes.dom(), |id: I| record_links(&nodes[id]))
     }
 
-    /// A successful pinned SlotMap lookup projects precisely the record used
+    /// A successful arena lookup projects precisely the record used
     /// to obtain the prepare/placement traversal links.
     proof fn record_and_link_orders_match<I,C>(
         nodes: Map<I, Node<I,C>>, interval: spec_fn(I) -> (nat,nat), depth: spec_fn(I) -> nat,
@@ -621,7 +658,7 @@ verus! {
         assert(records.sibling =~= links.sibling);
     }
 
-    /// Pinned SlotMap insert and remove update the live map by one key. The
+    /// Arena insert and remove update the live map by one key. The
     /// projection performs the same change and hides inactive physical slots.
     proof fn project_entry_change<I,C>(nodes: Map<I, Node<I,C>>, id: I, node: Node<I,C>)
         ensures projected_links(nodes.insert(id, node)) == projected_links(nodes).insert(id, record_links(&node)),

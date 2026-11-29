@@ -210,3 +210,77 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps>(tree: &A, node: A::Id,
         Terms::Fixed(FillNumber::new(read(tree, node, vertical, Kind::Final)))
     }
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+/// The words a child's fill terms read along `vertical`: with a Fill
+/// declaration, each declared Regular, Min or Max that is not Fill; with
+/// none, its Final.
+pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Kind) -> bool {
+    let resolved = |k: Kind| sizing_requests::resolved_size(inputs.layout, vertical, k,
+        inputs.block_item, inputs.block_parent_auto_height);
+    let fills = |k: Kind| resolved(k) is Some && resolved(k).unwrap() is Fill;
+    if fills(Kind::Regular) || fills(Kind::Min) || fills(Kind::Max) {
+        (kind is Regular || kind is Min || kind is Max) && resolved(kind) is Some && !(resolved(kind).unwrap() is Fill)
+    } else {
+        kind is Final
+    }
+}
+
+/// A child's fill terms read only its layout, flag bits and `fill_reads`
+/// words.
+pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: f32)
+    requires
+        a.layout == b.layout, a.block_item == b.block_item, a.block_parent_auto_height == b.block_parent_auto_height,
+        forall|kind: Kind| #[trigger] fill_reads(a, vertical, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),
+    ensures inputs_fill_terms::<F>(a, vertical, weight) == inputs_fill_terms::<F>(b, vertical, weight),
+{
+    sizing_requests::regular_is_present(a.layout, vertical, a.block_item, a.block_parent_auto_height);
+    assert(declaration(a, vertical, Kind::Regular) == declaration(b, vertical, Kind::Regular));
+    assert(declaration(a, vertical, Kind::Min) == declaration(b, vertical, Kind::Min));
+    assert(declaration(a, vertical, Kind::Max) == declaration(b, vertical, Kind::Max));
+    if inputs_use_fill(a, vertical) {
+        assert(fill_reads(a, vertical, Kind::Regular) ==> input_word(a, vertical, Kind::Regular) == input_word(b, vertical, Kind::Regular));
+        assert(fill_reads(a, vertical, Kind::Min) ==> input_word(a, vertical, Kind::Min) == input_word(b, vertical, Kind::Min));
+        assert(fill_reads(a, vertical, Kind::Max) ==> input_word(a, vertical, Kind::Max) == input_word(b, vertical, Kind::Max));
+        assert(bound_input(a, vertical, Kind::Min, false) == bound_input(b, vertical, Kind::Min, false));
+        assert(bound_input(a, vertical, Kind::Max, false) == bound_input(b, vertical, Kind::Max, false));
+    } else {
+        assert(fill_reads(a, vertical, Kind::Final));
+    }
+}
+
+/// The words a child's pre-growth extent reads along `vertical`: each
+/// declared Regular, Min and Max that is not Fill (nor Frac, with
+/// `fractions`).
+pub(crate) open spec fn growth_reads(inputs: ChildInputs, vertical: bool, fractions: bool, kind: Kind) -> bool {
+    let resolved = sizing_requests::resolved_size(inputs.layout, vertical, kind, inputs.block_item, inputs.block_parent_auto_height);
+    &&& kind is Regular || kind is Min || kind is Max
+    &&& resolved is Some
+    &&& !(resolved.unwrap() is Fill || (fractions && resolved.unwrap() is Frac))
+}
+
+pub(crate) proof fn before_growth_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, fractions: bool)
+    requires
+        a.layout == b.layout, a.block_item == b.block_item, a.block_parent_auto_height == b.block_parent_auto_height,
+        forall|kind: Kind| #[trigger] growth_reads(a, vertical, fractions, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),
+    ensures inputs_before_growth::<F>(a, vertical, fractions) == inputs_before_growth::<F>(b, vertical, fractions),
+{
+    sizing_requests::regular_is_present(a.layout, vertical, a.block_item, a.block_parent_auto_height);
+    assert(growth_reads(a, vertical, fractions, Kind::Regular) ==> input_word(a, vertical, Kind::Regular) == input_word(b, vertical, Kind::Regular));
+    assert(growth_reads(a, vertical, fractions, Kind::Min) ==> input_word(a, vertical, Kind::Min) == input_word(b, vertical, Kind::Min));
+    assert(growth_reads(a, vertical, fractions, Kind::Max) ==> input_word(a, vertical, Kind::Max) == input_word(b, vertical, Kind::Max));
+    assert(bound_input(a, vertical, Kind::Min, fractions) == bound_input(b, vertical, Kind::Min, fractions));
+    assert(bound_input(a, vertical, Kind::Max, fractions) == bound_input(b, vertical, Kind::Max, fractions));
+}
+
+/// A child uses Fill exactly when one of its declarations is Fill; its
+/// fill reads are then its pre-growth reads.
+pub(crate) proof fn fill_reads_growth(inputs: ChildInputs, vertical: bool)
+    ensures
+        inputs_use_fill(inputs, vertical) == !fill_reads(inputs, vertical, Kind::Final),
+        inputs_use_fill(inputs, vertical) ==> forall|kind: Kind| #[trigger] growth_reads(inputs, vertical, false, kind)
+            == fill_reads(inputs, vertical, kind),
+{
+}
+} // verus!

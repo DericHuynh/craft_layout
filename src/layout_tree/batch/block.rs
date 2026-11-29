@@ -1,9 +1,11 @@
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::{BatchLayoutError, DIRTY_WORD_BITS, Frame, Host, Node, NodeKey};
 use crate::incremental::{accepts_block_declarations, resolve_block_width};
 use crate::placement_geometry::RustFloat;
 use crate::solve::sizing_finish::{bounded_axis, intrinsic_extent, padding_for};
 use crate::solve::sizing_requests;
-use crate::solve::{Kind, N_SLOTS, NodeFlags, Slot, Solve, slot_index};
+use crate::solve::{Kind, NodeFlags, Slot, Solve, slot_index};
 use crate::{
     Axis, BlockMargins, ChildrenLayout, ContentMeasure, LayoutWarning, Size, TextContent,
     Kernel,
@@ -144,7 +146,7 @@ impl Frame {
         plan.resized.resize(self.nodes.len(), false);
         for slot in &self.execution {
             if slot.kind == Kind::Final {
-                let row = slot.vertex / N_SLOTS;
+                let row = slot.node(&self.vertices);
                 if slot.vertical {
                     plan.heights.push(row);
                 } else {
@@ -207,8 +209,10 @@ impl Frame {
                     intrinsic_extent::<RustFloat>(flow, 0.0, 0.0, padding)
                 }
                 _ => {
-                    let vertex = row * N_SLOTS + slot_index(Axis::Y, Kind::Regular);
-                    let rank = self.execution_ranks[vertex];
+                    let rank = self
+                        .vertices
+                        .of(row, slot_index(Axis::Y, Kind::Regular))
+                        .map_or(usize::MAX, |vertex| self.execution_ranks[vertex]);
                     let edited = rank != usize::MAX
                         && self.dirty[rank / DIRTY_WORD_BITS] & (1 << (rank % DIRTY_WORD_BITS))
                             != 0;

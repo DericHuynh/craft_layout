@@ -1,6 +1,8 @@
 //! Memoize exact wrapped text heights for an owned tree's live identities.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::vec_memory::{FallibleVecMemory, VecMemory, try_append};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

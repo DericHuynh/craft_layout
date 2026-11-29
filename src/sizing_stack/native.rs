@@ -288,9 +288,13 @@ type Four<Next> = Step<Step<Step<Step<Next>>>>;
 type Eight<Next> = Four<Four<Next>>;
 
 // Unoptimized builds retain larger temporary frames during the descent.
-#[cfg(debug_assertions)]
+// Each level is its own copy of the visit, so compact builds keep the chain
+// short and spill sooner.
+#[cfg(feature = "compact")]
+type Configured = Four<Spill>;
+#[cfg(all(debug_assertions, not(feature = "compact")))]
 type Configured = Eight<Spill>;
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(debug_assertions, feature = "compact")))]
 type Configured = Eight<Eight<Eight<Spill>>>;
 
 /// Stream dependencies synchronously through a finite chain of native visits.

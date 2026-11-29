@@ -1,5 +1,5 @@
-// This harness is compiled as a child of the production incremental module by
-// same_input.py. Bits is the field-by-field oracle generated from rustdoc.
+// This harness is compiled as a child of the batch scheduler's incremental
+// module by same_input.py. Bits is the field-by-field oracle generated from rustdoc.
 use super::*;
 use crate::same_input_proof::Bits;
 
@@ -142,36 +142,4 @@ fn reports_all_numeric_inputs() {
         change.content,
         !old.image.matches_bits(&new.image) || host_constraints_changed
     );
-}
-
-#[kani::proof]
-#[kani::unwind(16)]
-fn structural_inputs_request_rebuild() {
-    let old: LayoutParams = kani::any();
-    let new: LayoutParams = kani::any();
-    if same_rules(&old, &new) {
-        return;
-    }
-    let mut layout = LayoutData::new();
-    layout.pending_full_solve = match kani::any::<u8>() {
-        0 => Some(IncrementalRelayoutOutcome::FallbackFlow),
-        1 => Some(IncrementalRelayoutOutcome::FallbackTooMuchWork),
-        _ => None,
-    };
-    let mut edited = NodeLayoutData::new();
-    let mut parent = NodeLayoutData::new();
-    // These are the registration calls made by update_node_params after it
-    // resolves inherited visibility, separate from the owned tree's arena.
-    let structural = layout.record_node_change(0, &old, &new, &mut edited);
-    assert!(structural);
-    assert_eq!(edited.structural_change, StructuralChange::Subtree);
-    if kani::any::<bool>() {
-        layout.record_children_change(&mut edited);
-        assert_eq!(edited.structural_change, StructuralChange::Subtree);
-    } else {
-        layout.record_children_change(&mut parent);
-        assert_eq!(parent.structural_change, StructuralChange::Children);
-    }
-    assert!(layout.children_changed);
-    assert!(layout.pending_full_solve.is_none());
 }

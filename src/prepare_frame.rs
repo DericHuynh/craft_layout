@@ -259,7 +259,6 @@ pub(crate) struct KnownStack {
 pub(crate) struct PrepareFrame<I> {
     pub(crate) node: I,
     pub(crate) next: Option<I>,
-    pub(crate) retain: bool,
     pub(crate) block_parent: Option<bool>,
     pub(crate) block_children: Option<bool>,
     pub(crate) stack_axis: Option<Axis>,
@@ -397,7 +396,6 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
             let value = pixel_decl(*params, axis);
             let regular = if value.is_some() { old(values)@.update(reg, value.unwrap()) } else { old(values)@ };
             &&& final(values)@ == if ready { regular.update(fin, value.unwrap()) } else { regular }
-            &&& final(levels)@ == if ready { old(levels)@.update(fin, 1u16) } else { old(levels)@ }
             &&& *final(flags) & !0xffu32 == *old(flags) & !0xffu32
             &&& value.is_some() ==> cycle_rules::read_state(*final(flags), reg as u32) == cycle_rules::SOLVED
             &&& ready ==> cycle_rules::read_state(*final(flags), fin as u32) == cycle_rules::SOLVED
@@ -409,7 +407,6 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
 fn seed_axis<F: FrameFloat>(
     params: &LayoutParams, axis: Axis, block_item: bool, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [f32; N_SLOTS],
-    levels: &mut [u16; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
     let regular = slot_index(axis, Kind::Regular);
@@ -434,7 +431,6 @@ fn seed_axis<F: FrameFloat>(
     cycle_rules::publish_finished_slot(flags, values, final_index, pixels);
     #[cfg(verus_keep_ghost)]
     proof! { pixel_write_preserves_upper(previous, *flags, final_index); }
-    { levels[final_index] = 1; }
     true
 }
 
@@ -448,8 +444,6 @@ fn seed_axis<F: FrameFloat>(
             let y = F::word(pixel_decl(*params, Y).unwrap());
             &&& pixel_slots::<F>(*final(values), X) == (x, x)
             &&& pixel_slots::<F>(*final(values), Y) == (y, y)
-            &&& final(levels)@[0] == old(levels)@[0] && final(levels)@[1] == old(levels)@[1]
-            &&& final(levels)@[2] == 1 && final(levels)@[3] == 1
             &&& *final(flags) == (*old(flags) & !0xffu32) | 0xaau32
         }),
     no_unwind
@@ -457,12 +451,9 @@ fn seed_axis<F: FrameFloat>(
 pub(crate) fn seed_pixels<F: FrameFloat>(
     params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [f32; N_SLOTS],
-    levels: &mut [u16; N_SLOTS],
 ) -> bool {
-    let x = seed_axis::<F>(params, X, block_item, width_grid_axis, flags, values,
-        levels);
-    let y = seed_axis::<F>(params, Y, block_item, width_grid_axis, flags, values,
-        levels);
+    let x = seed_axis::<F>(params, X, block_item, width_grid_axis, flags, values);
+    let y = seed_axis::<F>(params, Y, block_item, width_grid_axis, flags, values);
     #[cfg(verus_keep_ghost)]
     proof! {
         if x && y {
@@ -506,9 +497,9 @@ pub(crate) fn pixel_fit(params: &LayoutParams, stack_axis: Option<Axis>) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn stack_cross_pixels<F: FrameFloat>(
-    params: &LayoutParams, mode: ChildrenLayout, retain: bool, block_parent: Option<bool>,
+    params: &LayoutParams, mode: ChildrenLayout, block_parent: Option<bool>,
 ) -> Option<(Axis, f32)> {
-    if retain || block_parent.is_some() { return None; }
+    if block_parent.is_some() { return None; }
     let ChildrenLayout::Stack { axis, .. } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
@@ -549,8 +540,6 @@ impl<I> PrepareFrame<I> {
 pub(crate) fn publish_fit<F: FrameFloat>(
     axis: Axis, child_extent: f32, image: Option<Xy<f32>>, stack_axis: Option<Axis>,
     spacing: f32, count: u32, padding: f32, flags: &mut u32, values: &mut [f32; N_SLOTS],
-    levels: &mut [u16; N_SLOTS],
-    level: u16,
 ) {
     let own = match image { Some(extent) => F::max(0.0, *extent.component(axis)), None => 0.0 };
     let gaps = match stack_axis {
@@ -559,5 +548,4 @@ pub(crate) fn publish_fit<F: FrameFloat>(
     };
     let index = slot_index(axis, Kind::Regular);
     cycle_rules::publish_finished_slot(flags, values, index, F::max(child_extent, own) + gaps + padding);
-    { levels[index] = level; }
 }

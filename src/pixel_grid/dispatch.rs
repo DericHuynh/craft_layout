@@ -152,16 +152,16 @@ fn supported(features: Features, backend: Backend) -> bool {
 fn detector_reports() -> Features {
     #[cfg(target_arch = "x86_64")]
     {
-        #[cfg(keru_avx512)]
-        let avx512f = std::is_x86_feature_detected!("avx512f");
-        #[cfg(not(keru_avx512))]
+        #[cfg(craft_avx512)]
+        let avx512f = cpu_has!("avx512f");
+        #[cfg(not(craft_avx512))]
         let avx512f = false;
         Features {
             avx512f,
-            avx2: std::is_x86_feature_detected!("avx2"),
+            avx2: cpu_has!("avx2"),
             fma: cfg!(any(test, all(target_feature = "avx2", target_feature = "fma")))
-                && std::is_x86_feature_detected!("fma"),
-            sse2: std::is_x86_feature_detected!("sse2"),
+                && cpu_has!("fma"),
+            sse2: cpu_has!("sse2"),
         }
     }
     #[cfg(not(target_arch = "x86_64"))]
@@ -186,7 +186,7 @@ macro_rules! route {
             Backend::Sse2 => $enter!(sse2_scaled, target_arch = "x86_64" $(, $arg)*),
             Backend::Avx2 => $enter!(avx2, target_arch = "x86_64" $(, $arg)*),
             Backend::Avx2Fma => $enter!(avx2_fma, all(target_arch = "x86_64", any(test, all(target_feature = "avx2", target_feature = "fma"))) $(, $arg)*),
-            Backend::Avx512 => $enter!(avx512, all(target_arch = "x86_64", keru_avx512) $(, $arg)*),
+            Backend::Avx512 => $enter!(avx512, all(target_arch = "x86_64", craft_avx512) $(, $arg)*),
         }
     };
 }
@@ -393,7 +393,7 @@ impl Selected {
         Self::configure(
             detector_reports(),
             Build {
-                x86_64: cfg!(target_arch = "x86_64"), avx512_compiled: cfg!(keru_avx512),
+                x86_64: cfg!(target_arch = "x86_64"), avx512_compiled: cfg!(craft_avx512),
                 inlined_avx2: cfg!(target_feature = "avx2"), inlined_avx512: cfg!(target_feature = "avx512f"),
                 inlined_fma: cfg!(target_feature = "fma"),
             },
@@ -490,7 +490,7 @@ impl Selected {
         let features = for_build(
             detector_reports(),
             cfg!(target_arch = "x86_64"),
-            cfg!(keru_avx512),
+            cfg!(craft_avx512),
             true,
         );
         supported(features, backend).then_some(Self::from_backend(backend))

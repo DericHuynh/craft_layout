@@ -1,29 +1,43 @@
 //! The owned node record and its exact sizing and placement projections.
 #![allow(unexpected_cfgs)]
 
-use crate::declarations::{LayoutParams, Xy, XyRect};
+use crate::params_table::ParamsId;
 #[cfg(not(verus_keep_ghost))]
-use super::structural_guard::HandleLookup;
+use super::structural_guard::{HandleLookup, is_disabled, with_disabled};
 #[cfg(verus_keep_ghost)]
-use crate::{owned_guard::HandleLookup, prepare_frame::Order};
+use crate::{owned_guard::{HandleLookup, is_disabled, with_disabled}, prepare_frame::Order};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 #[cfg_attr(not(verus_keep_ghost), derive(Debug, Clone))]
-#[repr(C)]
+#[repr(C, align(32))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct Node<I, C> {
-    // Forward traversal and placement use this prefix. User payloads live in
-    // a separate arena, so their size cannot change the hot record's stride.
-    pub(crate) next_sibling: Option<I>,
-    pub(crate) first_child: Option<I>,
+    // Two records fill a 64-byte cache line (`LayoutNode`'s size check).
+    // The links come first: traversal reads them most. Sizing words live in
+    // the batch scheduler's own records, rectangles in the tree's `rects`
+    // column, and user payloads in the context arena, so none of them can
+    // change this record's stride.
+
+    // Links, as arena keys (`None` costs nothing: keys are never zero).
     pub(crate) parent: Option<I>,
-    pub(crate) params: LayoutParams,
-    pub(crate) last_child: Option<I>,
+    pub(crate) first_child: Option<I>,
+    pub(crate) next_sibling: Option<I>,
+    /// The previous sibling; for a first child, its parent's last child
+    /// (Blink's encoding: a first child has no previous sibling, and the
+    /// parent then needs no last-child link). `LinkStore::read_links`
+    /// reports the logical links.
     pub(crate) prev_sibling: Option<I>,
+
+    // What the node is.
+    /// Its params, interned in the tree's table.
+    pub(crate) params: ParamsId,
+    /// Its context's key in the context arena.
     pub(crate) context: Option<C>,
-    // Publish the edges and the incarnation's availability bit together.
-    pub(crate) rect: XyRect,
+    /// Its incarnation (low 62 bits), whether it is disabled (the interned
+    /// params' `disabled`, kept here for rectangle lookups), and whether its
+    /// rectangle in the `rects` column is published
+    /// (`structural_guard::{DISABLED, RECT_PUBLISHED}`).
     pub(crate) identity: u64,
 }
 
@@ -32,7 +46,8 @@ pub(super) struct Fields<'a, I> {
     pub parent: Option<I>,
     pub first: Option<I>,
     pub next: Option<I>,
-    pub params: &'a LayoutParams,
+    pub params: ParamsId,
+    pub _record: core::marker::PhantomData<&'a ()>,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -41,8 +56,7 @@ pub(super) open spec fn matches_fields<I,C>(fields: Fields<'_, I>, record: &Node
     &&& fields.parent == record.parent
     &&& fields.first == record.first_child
     &&& fields.next == record.next_sibling
-    &&& *fields.params == record.params
-    &&& *fields.layout == record.layout
+    &&& fields.params == record.params
 }
 
 /// The arena determines liveness and link values. A preorder witness supplies
@@ -62,20 +76,28 @@ pub(super) open spec fn order<I,C>(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<I: Copy, C> Node<I, C> {
+    /// Whether the node is disabled (its identity word's bit).
+    #[inline(always)]
+    pub(crate) fn disabled(&self) -> bool {
+        is_disabled(self.identity)
+    }
+
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_spec(node =>
         ensures node == (Node {
             next_sibling: None, first_child: None, parent: None,
-            layout, rect: Xy { x: [0.0, 0.0], y: [0.0, 0.0] }, params,
-            last_child: None, prev_sibling: None, context: None, identity,
+            params,
+            prev_sibling: None, context: None,
+            identity: with_disabled(identity, disabled),
         }),
         no_unwind
     ))]
-    pub(super) fn initialized(params: LayoutParams, identity: u64) -> Self {
+    pub(super) fn initialized(params: ParamsId, disabled: bool, identity: u64) -> Self {
+        let identity = with_disabled(identity, disabled);
         Self {
             next_sibling: None, first_child: None, parent: None,
-            rect: Xy::new([0.0, 0.0], [0.0, 0.0]), params,
-            last_child: None, prev_sibling: None, context: None, identity,
+            params,
+            prev_sibling: None, context: None, identity,
         }
     }
 
@@ -83,9 +105,8 @@ impl<I: Copy, C> Node<I, C> {
     #[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures matches_fields(fields, self), no_unwind))]
     fn fields(&self) -> Fields<'_, I> {
         Fields { parent: self.parent, first: self.first_child, next: self.next_sibling,
-            params: &self.params }
+            params: self.params, _record: core::marker::PhantomData }
     }
-
 }
 
 #[inline(always)]

@@ -96,6 +96,23 @@ pub(crate) open spec fn item_words<F: FrameFloat, B: Scalar>(
         !child_word_has_flow(record), saved_margin::<F, B>(record, arena))
 }
 
+/// Two runs agree on what a Block item reads of `child`: its parameters,
+/// its record's flags and placed child count, its record's vertical Final,
+/// and the margins its own Flow saved.
+pub(crate) open spec fn same_item<A: FlowAccess>(a: &A, b: &A, child: A::Id) -> bool {
+    let (x, y) = (a.block_record_value(child), b.block_record_value(child));
+    &&& a.finish_layout(child) == b.finish_layout(child)
+    &&& x.flags == y.flags && x.n_placed_children == y.n_placed_children
+    &&& x.values@[cycle_rules::slot_index(1, Kind::Final) as int] == y.values@[cycle_rules::slot_index(1, Kind::Final) as int]
+    &&& saved_margin::<A::Float, A::Block>(x, a.block_margin_arena()) == saved_margin::<A::Float, A::Block>(y, b.block_margin_arena())
+}
+
+pub(crate) proof fn item_local<A: FlowAccess>(a: &A, b: &A, child: A::Id)
+    requires same_item(a, b, child),
+    ensures item(a, child) == item(b, child),
+{
+}
+
 pub(crate) open spec fn item<A: FlowAccess>(access: &A, child: A::Id) -> BlockItem<A::Block> {
     item_words::<A::Float, A::Block>(access.finish_layout(child), access.block_record_value(child),
         access.block_margin_arena(), |value: f32| A::lift(value))

@@ -1,0 +1,21 @@
+[package]
+name = "craft_ui_wasm_bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Frame costs of craft_ui in wasm, driven by `bench.mjs` under Node (V8).
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["font-inter", "bindgen"] }
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

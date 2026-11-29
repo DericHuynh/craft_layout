@@ -27,14 +27,6 @@ pub fn writes_width_grid(final_slot: bool, main_axis: bool) -> bool {
     final_slot && main_axis
 }
 
-/// Compare the published track words, including the width used by the search.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns count_changed(old, new), no_unwind))]
-pub fn count_changed(old: (u32, u32), new: (u32, u32)) -> bool {
-    old.0 != new.0 || old.1 != new.1
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AssignmentPath { Sequential, OneRow, Search }
 
@@ -281,7 +273,7 @@ pub(crate) struct RustWidthRounding;
 impl WidthRounding for RustWidthRounding {
     #[inline(always)]
     fn floor_columns(quotient: f32) -> WidthKey {
-        let tracks = quotient.floor().max(1.0).min(usize::MAX as f32);
+        let tracks = crate::float::floor_f32(quotient).max(1.0).min(usize::MAX as f32);
         WidthKey { tracks, columns: tracks as usize }
     }
 }
@@ -307,13 +299,4 @@ pub(crate) fn width_key<M: WidthRounding>(inner: f32, width: f32, gap: f32) -> W
 #[cfg_attr(verus_keep_ghost, verus_spec(returns reuse_width_cells(retained, key), no_unwind))]
 pub fn reuse_width_cells(retained: Option<u32>, key: u32) -> bool {
     match retained { Some(previous) => previous == key, None => false }
-}
-
-/// A regional solve of an in-flow grid item reuses the enclosing assignment.
-/// Creating fresh slot data must preserve the cell assigned by that parent.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns preserve_parent_cell(in_flow, grid_parent, cell), no_unwind))]
-pub fn preserve_parent_cell(in_flow: bool, grid_parent: bool, cell: [u32; 2]) -> Option<[u32; 2]> {
-    if in_flow && grid_parent { Some(cell) } else { None }
 }

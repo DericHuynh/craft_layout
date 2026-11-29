@@ -63,7 +63,7 @@ fn deep_placement_keeps_preorder_on_a_small_thread_stack() {
         let mut tree = DeepTree::new(depth);
         tree.layout.set_pixel_scale(Some(PixelScale::new(1.5).unwrap()));
         let expected: Vec<_> = (0..=depth).chain((depth + 1..=2 * depth).rev()).collect();
-        tree.place_nodes::<false>();
+        tree.place_nodes_with::<false>(false);
         assert_eq!(tree.order, expected);
 
         tree.order.clear();
@@ -75,7 +75,7 @@ fn deep_placement_keeps_preorder_on_a_small_thread_stack() {
             tree.order.clear();
             for data in &mut tree.data[..depth] { data.placement = PlacementWork::Descendants; }
             tree.data[depth].placement = PlacementWork::Subtree;
-            tree.place_nodes::<true>();
+            tree.place_nodes_with::<true>(false);
             assert_eq!(tree.order, [depth]);
         }
     }).unwrap().join().unwrap();

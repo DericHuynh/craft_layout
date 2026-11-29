@@ -1,12 +1,12 @@
 # PanGUI layout benchmarks, 23 November 2026
 
-Current Keru ranked first on **13 of 13 workloads** against the supported peer adapters. The geometric mean of the fastest peer time divided by current Keru time was **2.54×**. The equal-workload geometric mean changes were **-54.7%** against the saved Keru snapshot (13 shared workloads) and **-64.6%** against the published crate (10 shared workloads).
+Current Craft ranked first on **13 of 13 workloads** against the supported peer adapters. The geometric mean of the fastest peer time divided by current Craft time was **2.54×**. The equal-workload geometric mean changes were **-54.7%** against the saved Craft snapshot (13 shared workloads) and **-64.6%** against the published crate (10 shared workloads).
 
 The run includes 162 freshly measured engine and workload combinations across 14 configurations and 13 templates. An em dash marks an unsupported combination. [Timing data with 95% intervals](timings.tsv) · [Website history](../../arewelayoutyet/site/data/history.json)
 
-## Keru by workload
+## Craft by workload
 
-Times are Criterion arithmetic means in milliseconds. Rank includes current Keru and the supported peers for that workload. Historical Keru configurations are shown separately. The ratio divides fastest peer time by current Keru time, so values above 1 favor Keru.
+Times are Criterion arithmetic means in milliseconds. Rank includes current Craft and the supported peers for that workload. Historical Craft configurations are shown separately. The ratio divides fastest peer time by current Craft time, so values above 1 favor Craft.
 
 | Workload | Current ms | Saved snapshot ms | Published ms | Fastest peer | Peer ms | Rank | Peer ÷ current |
 |---|---:|---:|---:|---|---:|---:|---:|
@@ -30,9 +30,9 @@ Arithmetic mean milliseconds per solve.
 
 | Engine | expand with max constraint | expand with min constraint | flex expand equal weights | flex expand weights | percentage and ratio | pixels with min expand constraint |
 |---|---:|---:|---:|---:|---:|---:|
-| Keru current | 0.1409 | 0.1397 | 0.4404 | 0.4297 | 0.1955 | 2.3598 |
-| Saved Keru snapshot | 0.2797 | 0.2783 | 1.4398 | 1.3023 | 0.8453 | 2.8629 |
-| Keru published 0.1.0 | 0.2774 | 0.2810 | 1.2781 | 1.1999 | 0.7648 | 2.8778 |
+| Craft current | 0.1409 | 0.1397 | 0.4404 | 0.4297 | 0.1955 | 2.3598 |
+| Saved Craft snapshot | 0.2797 | 0.2783 | 1.4398 | 1.3023 | 0.8453 | 2.8629 |
+| Craft published 0.1.0 | 0.2774 | 0.2810 | 1.2781 | 1.1999 | 0.7648 | 2.8778 |
 | Backer | 0.4343 | 0.4346 | 1.7801 | — | — | — |
 | Cephal | 0.9760 | 0.9666 | 1.2144 | 3.4549 | 1.6559 | 10.2924 |
 | Clay | 0.5581 | 0.8335 | 3.0996 | — | 2.7763 | — |
@@ -51,9 +51,9 @@ Arithmetic mean milliseconds per solve.
 
 | Engine | fit nesting | nested vertical stack | padding and margin | perpendicular expand with wrap | wide no wrap simple few | wide no wrap simple many | wide wrapping |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Keru current | 4.8960 | 0.1946 | 0.0037 | 0.6559 | 0.0106 | 2.3811 | 0.4915 |
-| Saved Keru snapshot | 8.5143 | 0.7110 | 0.0086 | 0.9812 | 0.0253 | 4.6759 | 0.6815 |
-| Keru published 0.1.0 | 11.9777 | 0.8096 | — | — | 0.0619 | 8.4202 | — |
+| Craft current | 4.8960 | 0.1946 | 0.0037 | 0.6559 | 0.0106 | 2.3811 | 0.4915 |
+| Saved Craft snapshot | 8.5143 | 0.7110 | 0.0086 | 0.9812 | 0.0253 | 4.6759 | 0.6815 |
+| Craft published 0.1.0 | 11.9777 | 0.8096 | — | — | 0.0619 | 8.4202 | — |
 | Backer | 14.5758 | 1.2014 | — | — | 0.1264 | 15.4144 | — |
 | Cephal | 12.0149 | 0.9374 | 0.0115 | 1.2388 | 0.0899 | 12.8043 | 0.9147 |
 | Clay | 24.9390 | 1.8766 | — | — | 0.1586 | 16.6208 | — |
@@ -72,15 +72,15 @@ The Criterion run pinned all configurations to logical CPU 6 of an AMD Ryzen 7 5
 
 All configurations use the same 13 PanGUI templates and their existing adapters. Retained-tree engines run full layout after invalidation, with tree construction and invalidation outside timing. Clay and Ply time element declarations and render-command generation as part of their native passes. Backer and ui_layout rebuild their native inputs outside timing to clear private state. Adapters can differ in layout semantics and pixel rounding. The templates exercise text-free full layout. [Adapter methodology](../../arewelayoutyet/benchmarks/UPSTREAM.md)
 
-Current Keru is the local workspace build, including uncommitted changes. The saved Keru snapshot is the local comparison source in the harness. Both use the extended Keru adapter. The published crate uses its original adapter. The Taffy 0.3 adapter includes the existing compatibility adjustments for the pinned templates.
+Current Craft is the local workspace build, including uncommitted changes. The saved Craft snapshot is the local comparison source in the harness. Both use the extended Craft adapter. The published crate uses its original adapter. The Taffy 0.3 adapter includes the existing compatibility adjustments for the pinned templates.
 
 ## Resolved engines
 
 | Configuration | Version | Source |
 |---|---|---|
-| Keru current | 0.1.0 | Local workspace |
-| Saved Keru snapshot | 0.1.0 | Saved local source |
-| Keru published 0.1.0 | 0.1.0 | crates.io |
+| Craft current | 0.1.0 | Local workspace |
+| Saved Craft snapshot | 0.1.0 | Saved local source |
+| Craft published 0.1.0 | 0.1.0 | crates.io |
 | Backer | 0.12.0 | crates.io |
 | Cephal | 0.2.0 | Pinned Git revision `9e77f9100ab3b2f55ade85dd5f24bb987fd28982` |
 | Clay | 0.4.0 | crates.io |

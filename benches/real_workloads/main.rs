@@ -3,8 +3,8 @@ mod cad;
 mod compositor;
 mod telemetry;
 
-use keru_layout::{
-    IncrementalRelayoutOutcome, LayoutTree, NodeId, TreeError, Xy, measure_monospace_text,
+use craft_layout::{
+    BatchLayoutError, BatchLayoutStats, LayoutTree, NodeId, TreeError, Xy, measure_monospace_text,
 };
 use std::hint::black_box;
 use std::num::NonZeroUsize;
@@ -13,7 +13,11 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_FRAMES: usize = 120;
 const WARMUP_FRAMES: usize = 24;
-const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--batch-pilot] [--phase-timings [--runs N]] [--golden | --record-golden]";
+const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--phase-timings [--runs N]] [--cold [--runs N]] [--golden | --record-golden] [--scheduled]";
+
+/// `--scheduled`: run every frame on the batch scheduler, even those whose
+/// sizing follows the tree (ordered frames), to compare the two evaluators.
+static SCHEDULED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/workloads.txt");
 
 type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<f32>;
@@ -31,22 +35,14 @@ impl Case {
         self.viewport = (self.edit)(&mut self.tree, frame);
     }
 
-    fn layout_batch(&mut self) -> keru_layout::BatchLayoutStats {
+    fn layout_batch(&mut self) -> BatchLayoutStats {
         self.tree
-            .solve_layout_batch_with_measure(self.viewport, measure_monospace_text)
+            .solve_layout_with_measure(self.viewport, measure_monospace_text)
             .unwrap_or_else(|error| panic!("{} batch layout: {error}", self.name))
     }
 
-    fn layout(&mut self, batch: bool) -> IncrementalRelayoutOutcome {
-        if batch {
-            let result = self.layout_batch();
-            let computed = u32::try_from(result.computed).unwrap_or(u32::MAX);
-            return IncrementalRelayoutOutcome::Success { computed };
-        }
-        #[cfg(any())]
-        let _ = batch;
-        self.tree
-            .solve_layout_with_measure(self.viewport, measure_monospace_text)
+    fn layout(&mut self) -> Result<BatchLayoutStats, BatchLayoutError> {
+        self.tree.solve_layout_with_measure(self.viewport, measure_monospace_text)
     }
 }
 
@@ -98,9 +94,9 @@ fn verify(incremental: &Case, full: &Case, frame: &str) -> Vec<NodeOutput> {
     actual
 }
 
-fn time_layout(case: &mut Case, batch: bool) -> (Duration, IncrementalRelayoutOutcome) {
+fn time_layout(case: &mut Case) -> (Duration, Result<BatchLayoutStats, BatchLayoutError>) {
     let start = Instant::now();
-    let outcome = black_box(case.layout(batch));
+    let outcome = black_box(case.layout());
     (start.elapsed(), outcome)
 }
 
@@ -122,11 +118,10 @@ fn run(
     mut full: Case,
     frames: NonZeroUsize,
     verify_only: bool,
-    batch: bool,
 ) {
     assert_eq!(incremental.name, full.name);
-    incremental.layout(batch);
-    full.layout(false);
+    incremental.layout().unwrap();
+    full.layout().unwrap();
     let mut previous = verify(&incremental, &full, "initial");
     let initial_nodes = previous.len();
     let mut changed = false;
@@ -134,8 +129,8 @@ fn run(
         incremental.apply_frame(frame);
         full.apply_frame(frame);
         full.tree.invalidate();
-        incremental.layout(batch);
-        full.layout(false);
+        incremental.layout().unwrap();
+        full.layout().unwrap();
         let current = verify(&incremental, &full, &format!("warmup frame {frame}"));
         changed |= previous != current;
         previous = current;
@@ -143,15 +138,13 @@ fn run(
     assert!(changed, "{} did not change geometry", incremental.name);
 
     if verify_only {
-        if batch {
-            for frame in (WARMUP_FRAMES..).take(frames.get()) {
-                incremental.apply_frame(frame);
-                full.apply_frame(frame);
-                full.tree.invalidate();
-                incremental.layout(true);
-                full.layout(false);
-                verify(&incremental, &full, &format!("verified frame {frame}"));
-            }
+        for frame in (WARMUP_FRAMES..).take(frames.get()) {
+            incremental.apply_frame(frame);
+            full.apply_frame(frame);
+            full.tree.invalidate();
+            incremental.layout().unwrap();
+            full.layout().unwrap();
+            verify(&incremental, &full, &format!("verified frame {frame}"));
         }
         println!("{}\t{initial_nodes}\tverified", incremental.name);
         return;
@@ -166,21 +159,16 @@ fn run(
         full.tree.invalidate();
         let (incremental_sample, full_sample) = if index % 2 == 0 {
             (
-                time_layout(&mut incremental, batch),
-                time_layout(&mut full, false),
+                time_layout(&mut incremental),
+                time_layout(&mut full),
             )
         } else {
-            let full_sample = time_layout(&mut full, false);
-            (time_layout(&mut incremental, batch), full_sample)
+            let full_sample = time_layout(&mut full);
+            (time_layout(&mut incremental), full_sample)
         };
-        assert_eq!(
-            full_sample.1,
-            IncrementalRelayoutOutcome::FallbackInvalidated
-        );
-        fallback_frames += usize::from(!matches!(
-            incremental_sample.1,
-            IncrementalRelayoutOutcome::Success { .. }
-        ));
+        assert!(full_sample.1.is_ok());
+        // Frames that captured the dependency graph again.
+        fallback_frames += usize::from(incremental_sample.1.map_or(true, |stats| stats.rebuilt_graph));
         incremental_times.push(incremental_sample.0);
         full_times.push(full_sample.0);
     }
@@ -210,7 +198,7 @@ fn frame_hash(tree: &LayoutTree<String>) -> u64 {
 
 /// Records the forced-full layout of every warmup and default measured frame,
 /// or checks the current solver against that recording.
-fn golden(record: bool, batch: bool) -> Result<(), String> {
+fn golden(record: bool) -> Result<(), String> {
     let frames = WARMUP_FRAMES + DEFAULT_FRAMES;
     let mut out = String::new();
     let expected = if record { String::new() } else { std::fs::read_to_string(GOLDEN).map_err(|e| format!("{GOLDEN}: {e}"))? };
@@ -224,7 +212,7 @@ fn golden(record: bool, batch: bool) -> Result<(), String> {
             if record {
                 case.tree.invalidate();
             }
-            case.layout(batch && !record);
+            case.layout().unwrap();
             if !case.tree.warnings().is_empty() {
                 return Err(format!("{} frame {frame}: warnings {:?}", case.name, case.tree.warnings()));
             }
@@ -251,11 +239,51 @@ fn golden(record: bool, batch: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Time a fresh tree's first solve and the solve after its first edit: how
+/// long until a new tree's edits are incremental.
+fn cold(filter: &str, runs: usize) -> Result<(), String> {
+    let names: Vec<&str> = cases().map(|case| case.name).filter(|name| name.contains(filter)).collect();
+    if names.is_empty() {
+        return Err(format!("no workloads matched {filter:?}"));
+    }
+    println!("workload\tinitial_nodes\truns\tfirst_p50_us\tfirst_edit_p50_us\tready_p50_us\tordered");
+    for name in names {
+        let (mut first, mut edit, mut ready) = (Vec::new(), Vec::new(), Vec::new());
+        let mut nodes = 0;
+        let mut ordered = false;
+        for _ in 0..runs {
+            let mut case = cases().find(|case| case.name == name).expect("a listed workload");
+            let start = Instant::now();
+            let stats = black_box(case.layout().unwrap());
+            let solved = start.elapsed();
+            ordered = stats.ordered;
+            case.apply_frame(0);
+            let start = Instant::now();
+            black_box(case.layout().unwrap());
+            let edited = start.elapsed();
+            nodes = snapshot(&case.tree).len();
+            first.push(solved);
+            edit.push(edited);
+            ready.push(solved + edited);
+        }
+        let (first, _) = percentiles(first);
+        let (edit, _) = percentiles(edit);
+        let (ready, _) = percentiles(ready);
+        println!("{name}\t{nodes}\t{runs}\t{first:.3}\t{edit:.3}\t{ready:.3}\t{ordered}");
+    }
+    Ok(())
+}
+
 fn cases() -> impl Iterator<Item = Case> {
+    let scheduled = SCHEDULED.load(std::sync::atomic::Ordering::Relaxed);
     browser::cases()
         .into_iter()
         .chain(compositor::cases())
         .chain(cad::cases())
+        .map(move |mut case| {
+            case.tree.set_ordered_frames(!scheduled).unwrap();
+            case
+        })
 }
 
 fn execute() -> Result<(), String> {
@@ -263,10 +291,10 @@ fn execute() -> Result<(), String> {
     let mut frames = NonZeroUsize::new(DEFAULT_FRAMES).unwrap();
     let mut filter = String::new();
     let mut verify_only = false;
-    let mut batch = false;
     let mut telemetry = false;
     let mut runs: Option<NonZeroUsize> = None;
     let mut golden_mode: Option<bool> = None;
+    let mut cold_mode = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // Cargo appends this argument to custom benchmark executables.
@@ -280,6 +308,8 @@ fn execute() -> Result<(), String> {
             "--filter" => filter = args.next().ok_or("--filter expects a workload name")?,
             "--verify-only" => verify_only = true,
             "--phase-timings" => telemetry = true,
+            "--cold" => cold_mode = true,
+            "--scheduled" => SCHEDULED.store(true, std::sync::atomic::Ordering::Relaxed),
             "--golden" => golden_mode = Some(false),
             "--record-golden" => golden_mode = Some(true),
             "--runs" => {
@@ -288,12 +318,6 @@ fn execute() -> Result<(), String> {
                         .and_then(|value| value.parse().ok())
                         .ok_or("--runs expects a positive integer")?,
                 );
-            }
-            "--batch-pilot" => {
-                if !true {
-                    return Err("--batch-pilot requires --features batch-pilot".into());
-                }
-                batch = true;
             }
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -304,15 +328,16 @@ fn execute() -> Result<(), String> {
     }
 
     if let Some(record) = golden_mode {
-        return golden(record, batch);
+        return golden(record);
+    }
+    if cold_mode {
+        return cold(&filter, runs.map_or(41, NonZeroUsize::get));
     }
     if telemetry {
-        if batch || verify_only {
-            return Err("--phase-timings already runs all three solver modes".into());
+        if verify_only {
+            return Err("--phase-timings already runs both solver modes".into());
         }
         return telemetry::run(&filter, frames.get(), runs.map_or(5, NonZeroUsize::get));
-        #[cfg(any())]
-        return Err("--phase-timings requires --features batch-pilot".into());
     }
     if runs.is_some() {
         return Err("--runs requires --phase-timings".into());
@@ -333,7 +358,7 @@ fn execute() -> Result<(), String> {
         );
     }
     for (incremental, full) in selected {
-        run(incremental, full, frames, verify_only, batch);
+        run(incremental, full, frames, verify_only);
     }
     Ok(())
 }

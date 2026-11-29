@@ -5,6 +5,9 @@ import re
 import subprocess
 import tempfile
 from textwrap import dedent
+import sys
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+from crate_prelude import STD, prelude
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'src/grid_words.rs'
@@ -13,7 +16,8 @@ INTRINSICS = {'leading': 'ctlz', 'trailing': 'cttz'}
 
 
 def compile_primitives(directory):
-    wrappers = [f'#[path = r"{SOURCE}"] mod words;',
+    wrappers = [prelude(),
+                f'#[path = r"{SOURCE}"] mod words;',
                 f'#[path = r"{STATE}"] mod state;',
                 'use words::{IntrinsicZeroCounts, ZeroCounts};',
                 'use state::{RustWidthRounding, width_key};']
@@ -26,7 +30,7 @@ def compile_primitives(directory):
                         f'{{ width_key::<RustWidthRounding>(inner, width, gap).{field} }}')
     (directory / 'kernel.rs').write_text('\n'.join(wrappers))
     subprocess.run(['rustc', '--edition=2024', '--crate-type=lib', '--emit=llvm-ir',
-                    '-Copt-level=3', '-Coverflow-checks=on', '-Cpanic=unwind',
+                    '-Copt-level=3', '-Coverflow-checks=on', '-Cpanic=unwind', *STD,
                     '-Adead_code', 'kernel.rs', '-o', 'kernel.ll'], cwd=directory, check=True)
     return (directory / 'kernel.ll').read_text()
 

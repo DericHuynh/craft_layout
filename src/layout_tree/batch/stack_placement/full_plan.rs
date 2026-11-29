@@ -1,6 +1,8 @@
 //! Retain the geometry walk for unrounded, start-aligned subtrees.
 //! Consume physical leaves in preorder and keep only live ancestor cursors.
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::{
     Axis, ChildrenLayout, Edges, Frame, NodeKey, NodeLayoutData, PlacementWork, Pos, RustFloat,
     Kernel, Xy, size, stable_edges,
@@ -172,11 +174,10 @@ fn get_style(frame: &Frame, row: usize) -> Option<Style> {
 // An unbounded Final copies the Regular. Identical Stack Fill inputs share
 // the parent share and weight, or the parent inner extent and cross margins.
 fn size_input(frame: &Frame, row: usize, axis: Axis) -> Option<SizeInput> {
-    use super::super::{DirectSize, N_SLOTS};
+    use super::super::DirectSize;
 
-    let base = row.checked_mul(N_SLOTS)?;
     let final_index = super::slot_index(axis, super::Kind::Final);
-    let final_id = base.checked_add(final_index)?;
+    let final_id = frame.vertices.of(row, final_index)?;
     if *frame.ready.get(final_id)? {
         return Some(SizeInput::Constant(
             frame.records.get(row)?.values[final_index].to_bits(),
@@ -186,7 +187,7 @@ fn size_input(frame: &Frame, row: usize, axis: Axis) -> Option<SizeInput> {
     if final_slot.vertex != final_id || !matches!(final_slot.direct, DirectSize::Final) {
         return None;
     }
-    let regular_id = base.checked_add(super::slot_index(axis, super::Kind::Regular))?;
+    let regular_id = frame.vertices.of(row, super::slot_index(axis, super::Kind::Regular))?;
     let regular = frame
         .execution
         .get(*frame.execution_ranks.get(regular_id)?)?;
@@ -615,7 +616,7 @@ impl Frame {
             self.stack_placement.full_plan.clean = false;
             return false;
         }
-        let mut plan = std::mem::take(&mut self.stack_placement.full_plan);
+        let mut plan = core::mem::take(&mut self.stack_placement.full_plan);
         let supported = plan.valid.unwrap_or_else(|| {
             // A partially built plan will be ignored on admission failure.
             let supported = plan.prepare(self).is_some();

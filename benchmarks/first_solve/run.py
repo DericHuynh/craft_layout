@@ -22,6 +22,13 @@ SOURCE_FILES = ("src", "Cargo.toml", "build.rs", "README.md")
 MODES = {"frozen_owned", "candidate_batch", "prior_batch", "frozen_batch", "frozen_dense", "candidate_owned"}
 
 
+
+def package_name(checkout):
+    """The checkout's package name: `craft_layout`, or `keru_layout` for a
+    checkout from before the rename. The driver imports it as `craft_layout`."""
+    match = re.search(r'^name\s*=\s*"([^"]+)"', (checkout / "Cargo.toml").read_text(), re.M)
+    return match[1] if match else "craft_layout"
+
 def archive(repo, revision, files, destination):
     data = subprocess.check_output(["git", "-C", repo, "archive", revision, "--", *files])
     with tarfile.open(fileobj=BytesIO(data)) as archive_file:
@@ -41,6 +48,18 @@ def install_solver(destination, revision, version):
     text = manifest.read_text().split("[dev-dependencies]", 1)[0]
     text = re.sub(r'^version = ".*"$', f'version = "{version}"', text, count=1, flags=re.MULTILINE)
     manifest.write_text(text)
+
+
+# The owned full solve, appended to the shared adapter for legacy snapshots.
+LEGACY_OWNED = """
+impl OwnedCraftLayoutTree {
+    pub fn compute_owned(&mut self) -> craft_layout::IncrementalRelayoutOutcome {
+        let result = self.tree.solve_layout(self.window);
+        black_box(&self.tree);
+        result
+    }
+}
+"""
 
 
 def package(name):
@@ -74,14 +93,23 @@ harness-common = { path = "common" }
         ("previous", args.prior_batch_ref, "0.1.99"),
     ):
         install_solver(build / role, revision, version)
+        # Snapshots from before the owned full solver was removed name the
+        # batch entry points `solve_layout_batch*` behind `batch-pilot`.
+        legacy = "fn solve_layout_batch" in (build / role / "src/layout_tree.rs").read_text()
+        if role == "candidate" and not legacy and "candidate_owned" in args.modes.split(","):
+            raise SystemExit("candidate_owned needs a candidate with the owned full solver")
         name = f"cold-layout-driver-{role}"
         manifest += f'{role} = {{ package = "{name}", path = "{role}" }}\n'
         driver = split / role
         (driver / "src").mkdir(parents=True)
         (driver / "Cargo.toml").write_text(package(name) + f'''
+[features]
+default = [{'"legacy"' if legacy else ''}]
+legacy = []
+
 [dependencies]
 harness-common = {{ path = "../common" }}
-keru_layout = {{ path = "../../{role}", features = ["batch-pilot"] }}
+craft_layout = {{ package = "{package_name(build / role)}", path = "../../{role}"{', features = ["batch-pilot"]' if legacy else ''} }}
 ''')
         source = (RUNNER / "driver.rs").read_text()
         if role != "frozen":
@@ -90,8 +118,11 @@ keru_layout = {{ path = "../../{role}", features = ["batch-pilot"] }}
         for fixture in ("browser.rs", "cad.rs", "compositor.rs"):
             shutil.copyfile(REPO / "benches/real_workloads" / fixture, driver / "src" / fixture)
         adapters = REPO / "benchmarks/arewelayoutyet"
-        shutil.copyfile(adapters / "adapter.rs", driver / "src/keru_layout_helpers.rs")
-        shutil.copyfile(adapters / "owned_adapter.rs", driver / "src/owned_adapter.rs")
+        shutil.copyfile(adapters / "adapter.rs", driver / "src/craft_layout_helpers.rs")
+        owned = (adapters / "owned_adapter.rs").read_text()
+        if legacy:
+            owned = owned.replace(".solve_layout(self.window)", ".solve_layout_batch(self.window)") + LEGACY_OWNED
+        (driver / "src/owned_adapter.rs").write_text(owned)
     (split / "Cargo.toml").write_text(manifest)
 
 
@@ -121,7 +152,7 @@ def main():
         parser.error("--blocks and --seed must be positive, and --cpu must be nonnegative")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="keru-first-solve-") as temp:
+    with tempfile.TemporaryDirectory(prefix="craft-first-solve-") as temp:
         build = Path(temp)
         prepare(build, args)
         target = build / "target"

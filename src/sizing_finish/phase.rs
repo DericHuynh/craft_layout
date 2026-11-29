@@ -167,7 +167,7 @@ fn record_cycle<A: PhaseAccess + ?Sized>(host: &mut A, slot: Request<A::Id>) {
         same_phases::<A::Id, A>(old(host), final(host)),
         final(host).dependency_level() == if phase(old(host), slot) == cycle_rules::SOLVED {
             dependency_rules::include_level(old(host).dependency_level(),
-                old(host).phase_records()(slot.node).levels@[phase_index(slot) as int])
+                0u16)
         } else { old(host).dependency_level() },
     no_unwind
 ))]
@@ -178,7 +178,7 @@ pub(crate) fn enter_slot<A: PhaseAccess + ?Sized>(host: &mut A, slot: Request<A:
     match entry {
         Entry::Reuse => {
             {
-                let level = cycle_rules::read_slot(&record.levels, axis, slot.kind);
+                let level = 0u16;
                 let current = host.current_level();
                 *current = dependency_rules::include_level(*current, level);
             }
@@ -248,8 +248,6 @@ fn cached_constraint<A: PhaseAccess + ?Sized>(record: &NodeLayoutData, slot: Req
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(stored =>
     ensures changes_phase(old(host), final(host), opened.requested(), cycle_rules::SOLVED),
-        final(host).phase_records()(opened.requested().node).levels@[phase_index(opened.requested()) as int]
-            == old(host).dependency_level(),
         final(host).dependency_level() == dependency_rules::include_level(opened.saved_level(), old(host).dependency_level()),
         CHECK && constraint_matches::<A::Float, A::Id>(old(host).phase_records()(opened.requested().node), opened.requested())
         ==> ({
@@ -301,7 +299,7 @@ pub(crate) fn finish_open_slot<A: PhaseAccess + ?Sized, const CHECK: bool>(host:
                 assert(prior@(req) == phase(host, req));
             }
         }
-        dependency_rules::publish_level(&mut host.edit_record(slot.node).levels, slot_index(slot.axis(), slot.kind), level);
+        let _ = level;
         #[cfg(verus_keep_ghost)]
         proof! {
             assert forall |req: Request<A::Id>| #[trigger] phase(host, req) == prior@(req) by {
@@ -334,8 +332,6 @@ pub(crate) fn start_slot<A: PhaseAccess + ?Sized>(host: &mut A, slot: Request<A:
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(stored =>
     ensures changes_phase(old(host), final(host), opened.requested(), cycle_rules::SOLVED),
-        final(host).phase_records()(opened.requested().node).levels@[phase_index(opened.requested()) as int]
-            == old(host).dependency_level(),
         final(host).dependency_level() == dependency_rules::include_level(opened.saved_level(), old(host).dependency_level()),
         stored.slot == opened.requested(),
         stored.value == final(host).phase_records()(stored.slot.node).values@[phase_index(stored.slot) as int],

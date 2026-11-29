@@ -1,6 +1,6 @@
-"""Check the IEEE binary32 budget laws used by structural::exhausted_tail_share.
+"""Check the IEEE binary32 budget laws of Fill distribution (`src/fill_budget.rs`).
 
-Compile the same budget operations called by full and tail layout. Translate their
+Compile the budget operations the layout calls. Translate their
 straight-line LLVM IR to floating-point SMT and reject any unrecognized operation.
 """
 import argparse
@@ -16,7 +16,6 @@ SIGNATURES = {
     'nonnegative': ('x', 'f32'),
     'after_gaps': ('inner gaps', 'f32'),
     'share': ('b f w', 'f32'),
-    'exhausted': ('inner gaps without_gaps', 'bool'),
 }
 PRELUDE = """
 (set-logic QF_FP)
@@ -90,7 +89,7 @@ def compile_definitions(directory):
                         f'{{budget::{name}({",".join(params)})}}')
     (directory / 'kernel.rs').write_text('\n'.join(wrappers))
     subprocess.run(['rustc', '--edition=2024', '--crate-type=lib', '--emit=llvm-ir', '-Copt-level=3',
-                    '--cfg', 'feature="incremental"', 'kernel.rs', '-o', 'kernel.ll'], cwd=directory, check=True)
+                    'kernel.rs', '-o', 'kernel.ll'], cwd=directory, check=True)
     ir = (directory / 'kernel.ll').read_text()
     definitions = []
     operations = {'fsub float': 'fp.sub RNE', 'fadd float': 'fp.add RNE', 'fdiv float': 'fp.div RNE',
@@ -148,8 +147,6 @@ def main():
     laws = {
         'initial upper bound': '(=> (and (fp.geq x zero) (fp.geq gaps zero)) '
                                '(and (valid (after_gaps x gaps)) (fp.leq (after_gaps x gaps) x)))',
-        'exhaustion guard': '(=> (and (fp.geq x zero) (fp.geq gaps zero) (exhausted x gaps y)) '
-                            '(or (fp.leq (after_gaps x gaps) zero) (fp.leq y zero)))',
         'cost cannot increase space': '(=> (and (valid x) (fee c)) '
                                       '(and (valid (charge x c)) (fp.leq (charge x c) x)))',
         'zero-cost tail edit': '(=> (and (valid x) (fp.isZero c)) (fp.eq (charge x c) x))',

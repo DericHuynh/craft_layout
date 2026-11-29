@@ -1,0 +1,21 @@
+[package]
+name = "craft_ui_wasm_demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen"] }
+# A general allocator: the page runs indefinitely.
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

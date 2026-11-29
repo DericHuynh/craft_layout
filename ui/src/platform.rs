@@ -1,0 +1,73 @@
+//! What craft_ui asks of the host it runs on, inverted: components depend
+//! on [`Platform`], and the host supplies it.
+//!
+//! A host installs its implementation with [`set_platform`]. Without one,
+//! requests queue in [`Requests`], the default, which a host that cannot
+//! be called into reads instead: the web host has no imports, so its
+//! JavaScript drains [`take_open_requests`] right after it hands the app an
+//! input event (browsers open windows only inside the user's gesture). The
+//! test harness reads the queue too.
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+/// The host's services.
+pub trait Platform: 'static {
+    /// Open `url` with the system: a browser tab, the desktop's opener.
+    fn open_url(&self, url: &str);
+}
+
+/// The default platform: it queues what it is asked, for the host to read.
+#[derive(Default)]
+pub struct Requests {
+    urls: RefCell<Vec<String>>,
+}
+
+impl Platform for Requests {
+    fn open_url(&self, url: &str) {
+        self.urls.borrow_mut().push(String::from(url));
+    }
+}
+
+enum Installed {
+    Queue(Rc<Requests>),
+    Host(Rc<dyn Platform>),
+}
+
+crate::local::ui_local! {
+    static PLATFORM: RefCell<Option<Installed>> = RefCell::new(None);
+}
+
+/// Use `platform` from now on, in place of the request queue.
+pub fn set_platform(platform: impl Platform) {
+    PLATFORM.with(|slot| *slot.borrow_mut() = Some(Installed::Host(Rc::new(platform))));
+}
+
+/// Go back to queueing requests.
+pub fn reset_platform() {
+    PLATFORM.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// The installed platform.
+pub(crate) fn platform() -> Rc<dyn Platform> {
+    PLATFORM.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match slot.get_or_insert_with(|| Installed::Queue(Rc::default())) {
+            Installed::Queue(queue) => queue.clone() as Rc<dyn Platform>,
+            Installed::Host(host) => host.clone(),
+        }
+    })
+}
+
+/// The URLs asked to be opened since the last call, oldest first, while no
+/// host platform is installed.
+pub fn take_open_requests() -> Vec<String> {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => core::mem::take(&mut *queue.urls.borrow_mut()),
+        _ => Vec::new(),
+    })
+}

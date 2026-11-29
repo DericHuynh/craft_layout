@@ -47,16 +47,6 @@ impl NodeFlags {
         self.0 & Self::BLOCK_ITEM != 0
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(cycle => ensures cycle == (self.0 & (cycle_rules::CYCLE_X | cycle_rules::CYCLE_Y) != 0), no_unwind))]
-    pub(crate) fn has_cycle(self) -> bool {
-        self.0 & (cycle_rules::CYCLE_X | cycle_rules::CYCLE_Y) != 0
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-    pub(crate) fn has_flow(self) -> bool {
-        self.0 & (Self::BLOCK_CONTAINER | Self::WRAP_CONTAINER) != 0
-    }
-
     #[cfg_attr(verus_keep_ghost, verus_spec(block => ensures block == (self.0 & Self::BLOCK_CONTAINER != 0), no_unwind))]
     pub(crate) fn is_block_container(self) -> bool {
         self.0 & Self::BLOCK_CONTAINER != 0

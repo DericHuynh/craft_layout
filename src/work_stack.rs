@@ -1,6 +1,8 @@
 //! A small LIFO for suspended traversals. Only deep walks allocate.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::vec_memory::VecMemory;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

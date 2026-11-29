@@ -1,5 +1,7 @@
 //! Transient placement inputs for freshly sized Stack and Wrap leaves.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 

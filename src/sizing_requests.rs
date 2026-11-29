@@ -471,6 +471,13 @@ pub(crate) trait RequestSource: RequestView {
         no_unwind
     ))]
     fn child(&self, parent: Self::Id, child: Self::Id) -> (Option<Self::Id>, bool);
+    /// The child after `child`, without its flow flag.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures forall |index: nat| #[trigger] child_at((self.topology().children)(parent), index) == Some(child)
+            ==> result == child_at((self.topology().children)(parent), index + 1),
+        no_unwind
+    ))]
+    fn next_child(&self, parent: Self::Id, child: Self::Id) -> Option<Self::Id>;
     #[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures mode == (self.topology().flow_mode)(parent), no_unwind))]
     fn flow_mode(&self, parent: Self::Id) -> FlowMode;
     #[cfg_attr(verus_keep_ghost, verus_spec(row =>

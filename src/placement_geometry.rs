@@ -45,6 +45,9 @@ pub enum Pos {
     End,
     /// A fixed number of pixels starting from the left or top side of the parent.
     Pixels(f32),
+    /// A fixed number of pixels in from the right or bottom side of the parent, as CSS `right`
+    /// and `bottom`. With `Anchor::End`, the node's far edge sits that far inside the parent's.
+    PixelsFromEnd(f32),
     /// A fraction of the parent's size starting from its left or top side.
     Frac(f32),
 }
@@ -203,6 +206,8 @@ pub(crate) open spec fn positioned<F: FrameFloat>(range: [f32; 2], position: Pos
         Pos::End => if !flipped { [F::difference(far, size), far] } else { [far, F::sum(far, size)] },
         Pos::Pixels(pixels) => anchored::<F>(if !flipped { F::sum(origin, pixels) }
             else { F::difference(origin, pixels) }, anchor, flipped, size),
+        Pos::PixelsFromEnd(pixels) => anchored::<F>(if !flipped { F::difference(far, pixels) }
+            else { F::sum(far, pixels) }, anchor, flipped, size),
         Pos::Frac(frac) => {
             let offset = F::product(frac, F::difference(inner_end, inner_start));
             anchored::<F>(if !flipped { F::sum(origin, offset) }
@@ -289,6 +294,10 @@ pub(crate) fn resolve_position<F: FrameFloat>(range: [f32; 2], position: Pos, an
         }
         Pos::Pixels(pixels) => {
             let reference = if !flipped { F::add(origin_edge, pixels) } else { F::subtract(origin_edge, pixels) };
+            position_at::<F>(reference, anchor, flipped, child_size)
+        }
+        Pos::PixelsFromEnd(pixels) => {
+            let reference = if !flipped { F::subtract(far_edge, pixels) } else { F::add(far_edge, pixels) };
             position_at::<F>(reference, anchor, flipped, child_size)
         }
         Pos::Frac(frac) => {
@@ -395,4 +404,22 @@ pub(crate) fn grid_cell_edges<F: FloatBounds>([start, end]: [f32; 2], [pad_start
 pub(crate) fn grid_start_edges(origin: f32, step: f32, cell: f32, size: f32) -> [f32; 2] {
     let start = (origin + cell * step) + 0.0;
     [start, start + size]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_from_end_measures_in_from_the_far_edge() {
+        let at = |pos, anchor, flipped| resolve_position::<RustFloat>([0.0, 800.0], pos, anchor, flipped, 100.0);
+        // CSS `right: 16px` on a 100px box in an 800px parent.
+        assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::End, false), [684.0, 784.0]);
+        assert_eq!(at(Pos::PixelsFromEnd(0.0), Anchor::End, false), at(Pos::End, Anchor::Start, false));
+        assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::Center, false), [734.0, 834.0]);
+        // In a flipped (right-to-left) axis the far edge is the left one.
+        assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::End, true), [16.0, 116.0]);
+        // It mirrors `Pixels` from the origin edge.
+        assert_eq!(at(Pos::Pixels(16.0), Anchor::Start, true), [684.0, 784.0]);
+    }
 }

@@ -1,5 +1,7 @@
 // The removal walk uses the arena links as its continuation.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -63,7 +65,12 @@ impl<T> ArenaModel for Removal<'_, T> {
 impl<T> DetachedNodes for Removal<'_, T> {
     #[inline]
     fn remove_links(&mut self, id: Self::Id) -> Option<RemovedLinks<Self::Id>> {
+        // The last child is in the first child's raw `prev_sibling`, until
+        // the walk redirects it below.
+        let last = self.tree.last_of(id);
         let node = self.tree.nodes.remove(id)?;
+        self.tree.params_table.release(node.params);
+        self.tree.content_sizes.remove(id);
         if let Some(context) = node.context.and_then(|key| self.tree.contexts.as_mut()?.remove(key)) {
             // Each retired value came from a larger slot in the same arena.
             // If amortized growth overreaches, try the representable exact size.
@@ -72,7 +79,7 @@ impl<T> DetachedNodes for Removal<'_, T> {
             }
             self.retired_contexts.push(context);
         }
-        Some((node.prev_sibling, node.first_child, node.last_child))
+        Some((node.prev_sibling, node.first_child, last))
     }
 
     #[inline]

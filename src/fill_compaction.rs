@@ -1,5 +1,7 @@
 // In-place Fill compaction. Verus checks this same code against a scalar pass.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use core::marker::PhantomData;
 #[cfg(verus_keep_ghost)]
 use super::*;
@@ -224,6 +226,11 @@ pub(crate) struct FillChild {
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) const fn empty_fill() -> FillChild {
     FillChild { min: 0.0, max: 0.0, weight: 0.0 }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl FillChild {
+
 }
 
 impl FillChild {

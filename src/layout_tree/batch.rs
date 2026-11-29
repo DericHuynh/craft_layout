@@ -1,8 +1,14 @@
 //! The first view uses the owned solver. When a subsequent solve needs work,
 //! the pilot captures the current graph and takes over with batch Pearce–Kelly.
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::NodeKey;
+use crate::params_table::ParamsColumn;
 use crate::batch_order::{Adjacency, RepairError, RepairScratch};
+use crate::dependency_rows::{BaseRows, RowsError};
+#[cfg(test)]
+use crate::dependency_rows::SPARSE_EDGE_LIMIT;
 use crate::incremental::{NodeChange, readers};
 use crate::place::Place;
 use crate::placement_geometry::RustFloat;
@@ -13,18 +19,23 @@ use crate::{
     Axis, ChildrenLayout, ContentMeasureInput, LayoutData, LayoutParams, LayoutWarning,
     MainAxisCellSize, NodeLayoutData, SameInput, Size, Kernel, Xy, XyRect,
 };
-use std::collections::{HashMap, TryReserveError};
-use std::num::NonZeroU32;
+use alloc::collections::TryReserveError;
+use core::num::NonZeroU32;
 
 mod block;
+mod key_index;
+use key_index::KeyIndex;
 mod grid_memo;
 mod memo;
 mod order;
+mod ordered;
 mod placement;
 mod stack_fit;
 mod stack_placement;
 mod stack_shares;
 mod structural_delta;
+mod vertices;
+use vertices::Vertices;
 mod warm;
 mod wrap_leaves;
 mod wrap_placement;
@@ -34,29 +45,53 @@ pub(super) use memo::MemoSource;
 /// its preceding published layout available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchLayoutError {
-    /// The requested sizing slots form a cycle.
+    /// The requested sizing slots form a cycle that the full solver's back
+    /// edges could not break. Ordinary cycles are not errors: each back edge
+    /// reads its producer's provisional value, and the producer is reported
+    /// in a warning.
     Cycle,
     /// The captured slots or physical links are inconsistent.
     InvalidGraph,
     /// The pilot could not reserve its graph or repair storage.
     Capacity,
+    /// A checked incremental solve's view differs from the full solve's.
+    /// The full solve's view is published.
+    CheckMismatch,
 }
 
-impl std::fmt::Display for BatchLayoutError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for BatchLayoutError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::Cycle => "the sizing graph contains a cycle",
             Self::InvalidGraph => "the sizing graph has inconsistent slots or links",
             Self::Capacity => "the batch solver could not reserve storage",
+            Self::CheckMismatch => "the incremental view differs from the full solve",
         })
     }
 }
 
-impl std::error::Error for BatchLayoutError {}
+impl core::error::Error for BatchLayoutError {}
 
 impl From<TryReserveError> for BatchLayoutError {
     fn from(_: TryReserveError) -> Self {
         Self::Capacity
+    }
+}
+
+impl From<crate::cycle_cut::CutError> for BatchLayoutError {
+    fn from(error: crate::cycle_cut::CutError) -> Self {
+        match error {
+            crate::cycle_cut::CutError::Capacity => Self::Capacity,
+        }
+    }
+}
+
+impl From<RowsError> for BatchLayoutError {
+    fn from(error: RowsError) -> Self {
+        match error {
+            RowsError::Capacity => Self::Capacity,
+            RowsError::InvalidGraph => Self::InvalidGraph,
+        }
     }
 }
 
@@ -83,6 +118,10 @@ pub struct BatchLayoutStats {
     pub repaired_intervals: usize,
     /// Whether the dependency graph was captured again.
     pub rebuilt_graph: bool,
+    /// Whether the frame's sizing follows the tree, so that it ran without
+    /// the scheduler's graph: a full search when everything is dirty, else a
+    /// sweep in the static visit order.
+    pub ordered: bool,
 }
 
 #[derive(Debug, Default)]
@@ -103,9 +142,18 @@ pub(super) struct State {
     reordered: Vec<NodeKey>,
     placement_edits: Vec<NodeKey>,
     viewport_memo: memo::ViewportMemo,
+    /// Schedule every frame, even one with a static visit sequence.
+    schedule_all: bool,
 }
 
 impl State {
+    pub(super) fn set_ordered_frames(&mut self, enabled: bool) {
+        if self.schedule_all == enabled {
+            self.schedule_all = !enabled;
+            self.graph_changed();
+        }
+    }
+
     pub(super) fn graph_changed(&mut self) {
         self.graph_dirty = true;
         self.viewport_memo.invalidate();
@@ -126,6 +174,31 @@ impl State {
         self.output_dirty = true;
     }
 
+    /// Whether the next solve captures the graph.
+    pub(super) fn needs_capture(&self) -> bool {
+        self.frame.is_none() || self.graph_dirty
+    }
+
+    /// Place a free subtree with the sizes of the last solve.
+    pub(super) fn place_free<A: MemoSource>(
+        &mut self,
+        source: &mut A,
+        key: NodeKey,
+        parent_rect: XyRect,
+    ) -> Result<(), crate::FreePlacementError> {
+        let frame = self.frame.as_mut().ok_or(crate::FreePlacementError::Unsolved)?;
+        let row = frame.indices.get(&key).ok_or(crate::FreePlacementError::Detached)?;
+        let mut host = Host::new(
+            source,
+            &frame.nodes,
+            &frame.params,
+            &mut frame.records,
+            &mut frame.data,
+            frame.root,
+        );
+        crate::place::Place::place_free_node(&mut host, row, parent_rect)
+    }
+
     /// The window of the last frame this scheduler solved.
     pub(super) fn published_window(&self) -> Option<Xy<f32>> {
         self.frame.as_ref().map(|frame| frame.data.window_size)
@@ -134,9 +207,24 @@ impl State {
     /// The unsnapped final size this scheduler last computed for `key`.
     pub(super) fn published_size(&self, key: NodeKey) -> Option<Xy<f32>> {
         let frame = self.frame.as_ref()?;
-        let &index = frame.indices.get(&key)?;
+        let index = frame.indices.get(&key)?;
         frame.nodes.get(index)?.as_ref().filter(|node| node.key == key)?;
         Some(frame.records.get(index)?.size())
+    }
+
+    /// The scheduler's sizing record for `key`, for white-box tests.
+    #[cfg(test)]
+    pub(crate) fn record(&self, key: NodeKey) -> Option<&NodeLayoutData> {
+        let frame = self.frame.as_ref()?;
+        let index = frame.indices.get(&key)?;
+        frame.nodes.get(index)?.as_ref().filter(|node| node.key == key)?;
+        frame.records.get(index)
+    }
+
+    /// The scheduler's frame data, for white-box tests.
+    #[cfg(test)]
+    pub(crate) fn frame_data(&self) -> Option<&LayoutData<usize>> {
+        self.frame.as_ref().map(|frame| &frame.data)
     }
 
     pub(super) fn content_changed(&mut self, key: NodeKey) {
@@ -148,9 +236,9 @@ impl State {
             return;
         }
         if let Some(frame) = &mut self.frame
-            && let Some(&row) = frame.indices.get(&key)
+            && let Some(row) = frame.indices.get(&key)
         {
-            frame.text_widths[row] = None;
+            frame.text_widths[row] = UNMEASURED;
         }
         if self.content.try_reserve(1).is_ok() {
             self.content.push(key);
@@ -166,6 +254,16 @@ impl State {
         new: &LayoutParams,
     ) {
         if self.frame.is_none() || self.graph_dirty {
+            return;
+        }
+        if let Some(frame) = &self.frame
+            && !frame.back_edges.is_empty()
+            && old.disabled != new.disabled
+        {
+            // A visibility edit changes the search's roots, so it can move the
+            // back edges. Other edits that change edges rebuild below. The
+            // remaining value edits keep the graph and its search.
+            self.graph_changed();
             return;
         }
         if old.disabled != new.disabled {
@@ -195,12 +293,10 @@ impl State {
         // The capture or visibility refresh reads those rows from the tree.
         if old.disabled == new.disabled
             && let Some(frame) = &mut self.frame
-            && let Some(&node) = frame.indices.get(&key)
+            && let Some(node) = frame.indices.get(&key)
         {
-            frame.params[node] = LayoutParams {
-                disabled: frame.params[node].disabled,
-                ..*new
-            };
+            let disabled = frame.params[node].disabled;
+            frame.params.set(node, &LayoutParams { disabled, ..*new });
         }
         if self.note_placement(key, old, new) {
             return;
@@ -253,6 +349,9 @@ impl State {
             local_repair.unwrap_or(0)
         };
         let frame = self.frame.as_mut().ok_or(BatchLayoutError::InvalidGraph)?;
+        for &warning in &frame.cycle_warnings {
+            source.layout_warning(warning);
+        }
         if local_repair.is_some() {
             frame.stack_fit.invalidate();
         }
@@ -268,10 +367,11 @@ impl State {
             frame.block_plan.invalidate();
         }
         let mut stats = BatchLayoutStats {
-            slots: frame.execution.len(),
+            slots: frame.ordered.as_ref().map_or(frame.execution.len(), |ordered| ordered.slots),
             edges: frame.graph.edge_count(),
             repaired_intervals,
             rebuilt_graph: rebuilt,
+            ordered: frame.ordered.is_some(),
             ..BatchLayoutStats::default()
         };
         let scale_changed = !frame.data.pixel_scale.same_input(&scale);
@@ -304,14 +404,29 @@ impl State {
         frame.data.window_size = window;
         frame.data.pixel_scale = scale;
         let all_dirty = rebuilt || self.values_dirty || refresh_block;
+        if frame.search_frames {
+            // The search reads the frame's own records and parameters: bring
+            // them up to date as the scheduled path does.
+            if self.values_dirty && core::mem::take(&mut frame.cached_text_widths) {
+                frame.text_widths.fill(UNMEASURED);
+            }
+            if self.visibility_dirty && !rebuilt {
+                frame.refresh_visibility(source, &self.visibility_roots, false, false);
+            }
+            stats.computed = frame.solve_by_search(source);
+            frame.stack_placement.invalidate();
+            frame.grid_memo.invalidate();
+            self.clear_edits();
+            return Ok(stats);
+        }
         if rebuilt || sizing_changed {
             let refresh_visibility = self.visibility_dirty && !rebuilt;
             frame.dirty.fill(0);
             if local_repair.is_some() {
                 frame.mark_new_tail();
             }
-            if self.values_dirty && std::mem::take(&mut frame.cached_text_widths) {
-                frame.text_widths.fill(None);
+            if self.values_dirty && core::mem::take(&mut frame.cached_text_widths) {
+                frame.text_widths.fill(UNMEASURED);
             }
             if refresh_visibility {
                 frame.refresh_visibility(
@@ -321,9 +436,22 @@ impl State {
                     may_park_visibility,
                 );
             }
-            if !rebuilt {
+            if frame.ordered.is_some() {
                 for key in &self.reordered {
-                    if let Some(&node) = frame.indices.get(key) {
+                    if let Some(node) = frame.indices.get(key) {
+                        frame.mark_node(node);
+                    }
+                }
+                let viewport_edits = Xy::new(
+                    !previous_window.x.same_input(&window.x),
+                    !previous_window.y.same_input(&window.y),
+                );
+                if !all_dirty {
+                    frame.seed_ordered(source, viewport_edits, &self.content, &self.declarations, !full_placement);
+                }
+            } else if !rebuilt {
+                for key in &self.reordered {
+                    if let Some(node) = frame.indices.get(key) {
                         frame.mark_node(node);
                     }
                 }
@@ -339,7 +467,11 @@ impl State {
                     !full_placement,
                 );
             }
-            stats.computed = if !all_dirty && !previous_window.x.same_input(&window.x) {
+            stats.computed = if frame.ordered.is_some() && all_dirty {
+                frame.evaluate_ordered_all(source, rebuilt)
+            } else if frame.ordered.is_some() {
+                frame.evaluate_ordered(source, !full_placement)
+            } else if !all_dirty && !previous_window.x.same_input(&window.x) {
                 frame.measure_block_resize(source).unwrap_or_else(|| {
                     frame.evaluate(
                         source,
@@ -357,7 +489,11 @@ impl State {
                 )
             };
         }
-        if full_placement {
+        if full_placement && rebuilt {
+            // A rebuild places every node once. The retained stack plans are
+            // built lazily by the first later full placement that reuses them.
+            frame.place_general::<_, false>(source, all_dirty && frame.ready_wrap_placement);
+        } else if full_placement {
             frame.place(source, all_dirty && frame.ready_wrap_placement);
         } else if sizing_changed || !self.placement_edits.is_empty() {
             frame.place_dirty(source, &self.placement_edits);
@@ -392,35 +528,60 @@ impl State {
         let frame = self.frame.get_or_insert_with(Frame::default);
         frame.graph.tail.forget();
         frame.tail = None;
-        let previous_nodes = self.order.len() / N_SLOTS;
+        let previous_nodes = if self.order.len() == 0 { 0 } else { frame.vertices.rows() };
+        if previous_nodes == 0 || frame.vertices.wasteful() {
+            // Number the vertices afresh: the order starts over with them.
+            frame.vertices.clear();
+            self.order = order::Order::default();
+        }
         frame.collect(source, population, previous_nodes, &mut self.capture)?;
         frame.prepare_block_margins()?;
+        frame.back_edges.clear();
+        frame.cycle_warnings.clear();
+        if !self.schedule_all && frame.try_order(source, &self.capture.keys) {
+            // An ordered frame keeps no schedule: drop the last one's.
+            frame.release_schedule();
+            frame.search_frames = false;
+            frame.all_visible_capture = false;
+            core::mem::swap(&mut frame.indices, &mut self.capture.indices);
+            self.capture = CaptureScratch::default();
+            self.repair = RepairScratch::default();
+            self.order = order::Order::default();
+            return Ok(0);
+        }
         let mut all_visible = frame.begin_all_visible_capture(population);
+        frame.back_edges.clear();
+        frame.cycle_warnings.clear();
         let stats = loop {
             frame.capture(source, &mut self.capture)?;
-            frame.graph.pack(
-                &self.capture.edges,
-                self.order.positions(),
-                &mut self.capture.backward,
-            )?;
-            frame.prepare_execution(self.capture.tasks.len(), self.capture.pending.len())?;
-            let result = self.order.repair_with_appended(
-                &frame.graph,
-                &self.capture.backward,
-                &mut self.repair,
-            );
-            if all_visible && result == Err(RepairError::Cycle) {
+            let result = frame.order_graph(&mut self.order, &mut self.capture, &mut self.repair)?;
+            let cyclic = matches!(result, Err(RepairError::Cycle | RepairError::OrderViolation { .. }));
+            if all_visible && cyclic {
                 // Hidden branches may add a cycle. The published layout
                 // only requires the visible requests.
                 frame.collect(source, population, previous_nodes, &mut self.capture)?;
                 frame.prepare_block_margins()?;
                 all_visible = false;
+            } else if cyclic && frame.cut_back_edges(&mut self.capture)? {
+                // Without the full solver's back edges the graph is acyclic.
+                // A failed repair left the live order intact.
+                break frame.order_graph(&mut self.order, &mut self.capture, &mut self.repair)??;
             } else {
                 break result?;
             }
         };
-        frame.install_execution(self.order.suffix(0), &self.capture.tasks);
-        std::mem::swap(&mut frame.indices, &mut self.capture.indices);
+        if !frame.back_edges.is_empty() {
+            frame.warn_cycles(&self.capture.tasks);
+        }
+        frame.search_frames = frame.needs_search_frames();
+        frame.all_visible_capture = all_visible;
+        frame.install_execution(&self.order, &self.capture.tasks);
+        core::mem::swap(&mut frame.indices, &mut self.capture.indices);
+        // The capture's buffers (and the previous frame's key index, swapped
+        // into them) are only read while capturing: release them rather
+        // than keep a few hundred bytes per node until the next capture.
+        self.capture = CaptureScratch::default();
+        self.repair = RepairScratch::default();
         frame.prepare_grid_memo();
         frame.prepare_wrap_placement();
         if all_visible {
@@ -432,7 +593,7 @@ impl State {
 
 #[derive(Debug, Default)]
 struct CaptureScratch {
-    indices: HashMap<NodeKey, usize>,
+    indices: KeyIndex,
     keys: Vec<WalkNode>,
     occupied: Vec<bool>,
     block_children: Vec<Option<bool>>,
@@ -440,17 +601,48 @@ struct CaptureScratch {
     pending: Vec<usize>,
     edges: Vec<(usize, usize)>,
     backward: Vec<(usize, usize)>,
+    // The capture's roots are `pending[..roots]`, in the full solver's order.
+    roots: usize,
+    search: crate::cycle_cut::Scratch,
+    // Scratch for sorting the back edges by reader.
+    cut_sort: Vec<crate::cycle_cut::Pair>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CaptureTask {
-    kind: Kind,
-    vertical: bool,
+type CaptureTask = crate::solve::capture_graph::Task;
+
+/// The capture's storage in the frame's scratch, for the verified capture
+/// (`crate::solve::capture_graph`).
+/// The capture's storage (verified in `capture_store.rs`), counting edges
+/// into the frame's dependency rows.
+type CaptureState<'a> = crate::solve::capture_store::CaptureState<'a, BaseRows, crate::vec_memory::RustVec>;
+
+impl<T: Solve<NodeId = usize> + ?Sized> crate::solve::capture_graph::CaptureSource for T {
+    #[inline]
+    fn is_solved(&self, slot: Request<usize>) -> bool {
+        self.node_layout_data(slot.node).flags.check_state(slot.axis(), slot.kind) == SOLVED
+    }
+
+    #[inline]
+    fn is_disabled(&self, node: usize) -> bool {
+        self.node_layout_params(node).disabled
+    }
+
+    #[inline]
+    fn root_extra(&self, node: usize) -> Option<Request<usize>> {
+        match self.node_layout_params(node).children_layout {
+            ChildrenLayout::Block => Some(sizing_requests::target(node, true, Kind::Flow)),
+            ChildrenLayout::Wrap { axis, .. } => Some(sizing_requests::target(node, axis == Axis::Y, Kind::EvenShare)),
+            _ => None,
+        }
+    }
 }
 
-impl CaptureTask {
-    fn request(self, vertex: usize) -> Request<usize> {
-        sizing_requests::target(vertex / N_SLOTS, self.vertical, self.kind)
+impl From<crate::solve::capture_graph::CaptureError> for BatchLayoutError {
+    fn from(error: crate::solve::capture_graph::CaptureError) -> Self {
+        match error {
+            crate::solve::capture_graph::CaptureError::InvalidGraph => Self::InvalidGraph,
+            crate::solve::capture_graph::CaptureError::Capacity => Self::Capacity,
+        }
     }
 }
 
@@ -463,26 +655,6 @@ struct WalkNode {
     first: usize,
     next: usize,
     dense: usize,
-}
-
-// Sparse rows are for graphs with a handful of captured edges and many
-// isolated slots. Promote immediately when capture exceeds that budget.
-const SPARSE_EDGE_LIMIT: usize = 32;
-const SPARSE_VERTEX_MIN: usize = 256;
-
-#[derive(Debug)]
-struct SparseRow {
-    vertex: usize,
-    start: usize,
-    end: usize,
-}
-
-#[derive(Debug, Default)]
-struct BaseRows {
-    vertices: usize,
-    offsets: Vec<usize>,
-    readers: Vec<usize>,
-    sparse: Vec<SparseRow>,
 }
 
 #[derive(Debug, Default)]
@@ -518,161 +690,7 @@ impl Dependencies {
         positions: &[usize],
         backward: &mut Vec<(usize, usize)>,
     ) -> Result<(), BatchLayoutError> {
-        self.base.pack(edges, positions, backward)
-    }
-}
-
-impl BaseRows {
-    #[inline]
-    fn count_edge(
-        &mut self,
-        producer: usize,
-        captured: &[(usize, usize)],
-    ) -> Result<(), BatchLayoutError> {
-        if let Some(count) = self.offsets.get_mut(producer) {
-            *count += 1;
-        } else if captured.len() > SPARSE_EDGE_LIMIT {
-            self.promote(captured)?;
-        }
-        Ok(())
-    }
-
-    #[cold]
-    fn promote(&mut self, captured: &[(usize, usize)]) -> Result<(), BatchLayoutError> {
-        // The prefix has no degree counts yet. Count it exactly once
-        // before subsequent captures take the ordinary CSR path.
-        let count = self
-            .vertices
-            .checked_add(1)
-            .ok_or(BatchLayoutError::Capacity)?;
-        refill(&mut self.offsets, count, 0usize)?;
-        for &(producer, _) in captured {
-            self.offsets[producer] += 1;
-        }
-        Ok(())
-    }
-
-    fn begin(&mut self, vertices: usize) -> Result<(), BatchLayoutError> {
-        self.vertices = vertices;
-        self.offsets.clear();
-        self.sparse.clear();
-        if vertices < SPARSE_VERTEX_MIN {
-            let count = vertices.checked_add(1).ok_or(BatchLayoutError::Capacity)?;
-            refill(&mut self.offsets, count, 0usize)?;
-        }
-        Ok(())
-    }
-
-    #[inline]
-    fn successors(&self, vertex: usize) -> &[usize] {
-        if !self.offsets.is_empty() {
-            return &self.readers[self.offsets[vertex]..self.offsets[vertex + 1]];
-        }
-        let Ok(index) = self.sparse.binary_search_by_key(&vertex, |row| row.vertex) else {
-            return &[];
-        };
-        let row = &self.sparse[index];
-        &self.readers[row.start..row.end]
-    }
-
-    fn pack(
-        &mut self,
-        edges: &[(usize, usize)],
-        positions: &[usize],
-        backward: &mut Vec<(usize, usize)>,
-    ) -> Result<(), BatchLayoutError> {
-        if self.offsets.is_empty() {
-            return self.pack_sparse(edges, positions, backward);
-        }
-        let vertices = self.vertices;
-        let offsets = &mut self.offsets;
-        for vertex in 1..offsets.len() {
-            offsets[vertex] += offsets[vertex - 1];
-        }
-        let readers = &mut self.readers;
-        refill(readers, edges.len(), 0)?;
-        // Capture records each producer's degree at its own index. The
-        // prefix sum is its end; stable reverse scatter leaves its start.
-        for &(producer, reader) in edges.iter().rev() {
-            offsets[producer] -= 1;
-            readers[offsets[producer]] = reader;
-        }
-        let rank = |vertex: usize| positions.get(vertex).copied().unwrap_or(vertex);
-        backward.clear();
-        let mut write = 0;
-        for producer in 0..vertices {
-            let start = offsets[producer];
-            let end = offsets[producer + 1];
-            offsets[producer] = write;
-            if start == end {
-                continue;
-            }
-            let from = rank(producer);
-            let mut previous = None;
-            for read in start..end {
-                let reader = readers[read];
-                if previous != Some(reader) {
-                    if read != write {
-                        readers[write] = reader;
-                    }
-                    if from >= rank(reader) {
-                        push(backward, (producer, reader))?;
-                    }
-                    write += 1;
-                    previous = Some(reader);
-                }
-            }
-        }
-        offsets[vertices] = write;
-        readers.truncate(write);
-        Ok(())
-    }
-
-    fn pack_sparse(
-        &mut self,
-        edges: &[(usize, usize)],
-        positions: &[usize],
-        backward: &mut Vec<(usize, usize)>,
-    ) -> Result<(), BatchLayoutError> {
-        let mut indexes = [0; SPARSE_EDGE_LIMIT];
-        let indexes = indexes
-            .get_mut(..edges.len())
-            .ok_or(BatchLayoutError::InvalidGraph)?;
-        for (index, slot) in indexes.iter_mut().enumerate() {
-            *slot = index;
-        }
-        // CSR's reverse scatter is stable inside each producer row. The
-        // original edge ordinal preserves that order before deduplication.
-        indexes.sort_unstable_by_key(|&index| (edges[index].0, index));
-        self.readers.clear();
-        self.readers.try_reserve_exact(edges.len())?;
-        self.sparse.clear();
-        self.sparse.try_reserve_exact(edges.len())?;
-        backward.clear();
-        let rank = |vertex: usize| positions.get(vertex).copied().unwrap_or(vertex);
-        for group in indexes.chunk_by(|a, b| edges[*a].0 == edges[*b].0) {
-            let vertex = edges[group[0]].0;
-            let start = self.readers.len();
-            let from = rank(vertex);
-            let mut previous = None;
-            for &index in group {
-                let reader = edges[index].1;
-                if previous == Some(reader) {
-                    continue;
-                }
-                self.readers.push(reader);
-                previous = Some(reader);
-                if from >= rank(reader) {
-                    push(backward, (vertex, reader))?;
-                }
-            }
-            self.sparse.push(SparseRow {
-                vertex,
-                start,
-                end: self.readers.len(),
-            });
-        }
-        Ok(())
+        Ok(self.base.pack(edges, positions, backward)?)
     }
 }
 
@@ -750,6 +768,7 @@ enum DirectSize {
 
 #[derive(Debug, Clone, Copy)]
 struct ScheduledSlot {
+    /// Its vertex in the schedule; `Vertices` names its row.
     vertex: usize,
     kind: Kind,
     vertical: bool,
@@ -761,16 +780,17 @@ struct ScheduledSlot {
 #[derive(Debug, Default)]
 struct Frame {
     root: usize,
-    indices: HashMap<NodeKey, usize>,
+    indices: KeyIndex,
     nodes: Vec<Option<Node>>,
     visible: Vec<usize>,
     count_grids: Vec<usize>,
     active_nodes: usize,
     visibility_marks: Vec<u8>,
     parked_visibility: Option<usize>,
-    params: Vec<LayoutParams>,
+    params: ParamsColumn,
     records: Vec<NodeLayoutData>,
-    text_widths: Vec<Option<u32>>,
+    /// Each row's measured text width bits, or `UNMEASURED`.
+    text_widths: Vec<u32>,
     cached_text_widths: bool,
     execution: Vec<ScheduledSlot>,
     warm_execution: Option<Vec<warm::WarmSlot>>,
@@ -778,7 +798,12 @@ struct Frame {
     wrap_leaves: Option<wrap_leaves::Program>,
     warm_runs: warm::Runs,
     execution_ranks: Vec<usize>,
+    /// Indexed by logical vertex during capture, then by vertex.
     ready: Vec<bool>,
+    /// The live slots' vertices.
+    vertices: Vertices,
+    /// The rows the last full capture numbered; a tail's rows follow.
+    base_rows: usize,
     dirty: Vec<u64>,
     graph: Dependencies,
     tail: Option<structural_delta::Tail>,
@@ -794,6 +819,23 @@ struct Frame {
     block_plan: block::BlockPlan,
     grid_memo: grid_memo::GridMemo,
     covers_visibility: bool,
+    // The back edges of the full solver's depth-first search, as
+    // `(producer, reader)` sorted by reader: each reader sees the producer's
+    // provisional value, which breaks every cycle. With the warnings that name
+    // the producers, they are derived again on every rebuild.
+    back_edges: Vec<(usize, usize)>,
+    // A cycle in a tree with a grid: grid cells and tracks are outputs that a
+    // back edge's reader sees in their provisional state, so every frame runs
+    // the full solver's search on the frame's records instead of the schedule.
+    search_frames: bool,
+    cycle_warnings: Vec<LayoutWarning<NodeKey>>,
+    // The capture included hidden Free and Stack branches.
+    all_visible_capture: bool,
+    // An installed schedule still needs its Count grid cells assigned.
+    assign_grids: bool,
+    // The hybrid model: a frame whose sizing follows the tree keeps no
+    // schedule (`ordered`).
+    ordered: Option<ordered::Ordered>,
 }
 
 impl Frame {
@@ -827,7 +869,7 @@ impl Frame {
             let occupied = &mut scratch.occupied;
             refill(occupied, before, false)?;
             for row in keys.iter_mut() {
-                if let Some(&index) = self.indices.get(&row.key) {
+                if let Some(index) = self.indices.get(&row.key) {
                     row.dense = index;
                     occupied[index] = true;
                 }
@@ -862,9 +904,17 @@ impl Frame {
         refill(&mut self.visibility_marks, count, 0)?;
         let records = &mut self.records;
         reserve_rows(records, count, NodeLayoutData::new(), first_capture)?;
-        refill(&mut self.text_widths, count, None)?;
+        refill(&mut self.text_widths, count, UNMEASURED)?;
         self.cached_text_widths = false;
-        reserve_rows(&mut self.params, count, ABSENT, first_capture)?;
+        self.params.clear();
+        if first_capture {
+            self.params.try_reserve(count)?;
+        } else {
+            self.params.try_reserve(count)?;
+            for _ in 0..count {
+                self.params.push(&ABSENT);
+            }
+        }
         let block_children = &mut scratch.block_children;
         refill(block_children, count, None)?;
         let visible = &mut self.visible;
@@ -887,10 +937,10 @@ impl Frame {
                 // Rows arrive in index order and their parents are already filled.
                 nodes.push(links);
                 records.push(NodeLayoutData::new());
-                self.params.push(*params);
+                self.params.push(params);
             } else {
                 nodes[node] = links;
-                self.params[node] = *params;
+                self.params.set(node, params);
             }
             if params.disabled {
                 continue;
@@ -971,6 +1021,106 @@ impl Frame {
         Ok(())
     }
 
+    /// Pack the captured edges and repair the order for them.
+    fn order_graph(
+        &mut self,
+        order: &mut order::Order,
+        capture: &mut CaptureScratch,
+        repair: &mut RepairScratch,
+    ) -> Result<Result<crate::batch_order::RepairStats, RepairError>, BatchLayoutError> {
+        self.graph.pack(&capture.edges, order.positions(), &mut capture.backward)?;
+        self.prepare_execution(capture.tasks.len(), capture.pending.len())?;
+        Ok(order.repair_with_appended(&self.graph, &capture.backward, repair))
+    }
+
+    /// Drop the back edges of the full solver's depth-first search from the
+    /// captured graph and keep them for evaluation. Returns whether any were
+    /// found.
+    fn cut_back_edges(&mut self, capture: &mut CaptureScratch) -> Result<bool, BatchLayoutError> {
+        let vertices = capture.tasks.len();
+        crate::cycle_cut::back_edges(
+            &mut capture.search,
+            vertices,
+            &capture.pending[..capture.roots],
+            &self.ready,
+            &capture.edges,
+            &mut self.back_edges,
+        )?;
+        if self.back_edges.is_empty() {
+            return Ok(false);
+        }
+        crate::cycle_cut::sort_by_reader(&mut self.back_edges, &mut capture.cut_sort)?;
+        crate::cycle_cut::remove_cut(&mut capture.edges, &self.back_edges);
+        // The verified count of the remaining edges, which `pack` requires.
+        self.graph.base.recount::<crate::vec_memory::RustVec>(vertices, &capture.edges)?;
+        // Evaluation reads a back edge's slots by logical vertex.
+        for edge in &mut self.back_edges {
+            *edge = (self.vertices.logical(edge.0), self.vertices.logical(edge.1));
+        }
+        crate::cycle_cut::sort_by_reader(&mut self.back_edges, &mut capture.cut_sort)?;
+        Ok(true)
+    }
+
+    /// Whether a cyclic frame must run the full solver's search: its grids
+    /// publish cells and tracks that the schedule cannot show in their
+    /// provisional state to a back edge's reader.
+    fn needs_search_frames(&self) -> bool {
+        let grid = |row: usize| matches!(self.params[row].children_layout, ChildrenLayout::Grid { .. });
+        let in_grid = |row: usize| {
+            grid(row) || self.nodes[row].and_then(Node::parent).is_some_and(grid)
+        };
+        self.back_edges
+            .iter()
+            .any(|&(producer, reader)| in_grid(producer / N_SLOTS) || in_grid(reader / N_SLOTS))
+    }
+
+    /// Size and place the whole frame with the full solver's search, which
+    /// reads each back edge's provisional value. Returns the evaluated slots.
+    fn solve_by_search<A: MemoSource>(&mut self, source: &mut A) -> usize {
+        let window = self.data.window_size;
+        let mut host = Host::new(
+            source,
+            &self.nodes,
+            &self.params,
+            &mut self.records,
+            &mut self.data,
+            self.root,
+        );
+        host.text_widths = Some((&mut self.text_widths, &mut self.cached_text_widths));
+        crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(&mut host, window);
+        self.ordered.as_mut().map_or(self.execution.len(), |ordered| {
+            // The search solved every slot that a sweep had queued.
+            ordered.clear_queue();
+            // A rebuilt frame's search evaluates the slots that were not
+            // prepared; a later full search evaluates them all.
+            core::mem::replace(&mut ordered.fresh, ordered.slots)
+        })
+    }
+
+    /// Warn about each back edge's producer, on the axis its capture task
+    /// sized.
+    fn warn_cycles(&mut self, tasks: &[Option<CaptureTask>]) {
+        let mut producers: Vec<usize> = self.back_edges.iter().map(|&(producer, _)| producer).collect();
+        producers.sort_unstable();
+        producers.dedup();
+        for vertex in producers {
+            let node = vertex / N_SLOTS;
+            let Some(key) = self.nodes[node].map(|node| node.key) else { continue };
+            let task = self.vertices.compact(vertex).and_then(|vertex| tasks.get(vertex).copied().flatten());
+            let vertical = task.is_some_and(|task| task.vertical);
+            let axis = if vertical { Axis::Y } else { Axis::X };
+            let params = &self.params[node];
+            let both = matches!((params.size.x, params.size.y), (Size::AspectRatio(_), Size::AspectRatio(_)));
+            let ratio = LayoutWarning::AspectRatioOnBothAxes { node: key };
+            let cycle = LayoutWarning::Cycle { node: key, axis };
+            for warning in both.then_some(ratio).into_iter().chain([cycle]) {
+                if !self.cycle_warnings.contains(&warning) && self.cycle_warnings.try_reserve(1).is_ok() {
+                    self.cycle_warnings.push(warning);
+                }
+            }
+        }
+    }
+
     fn begin_all_visible_capture(&mut self, population: usize) -> bool {
         if self.visible.len() == population
             || self.params.iter().any(|params| {
@@ -985,11 +1135,11 @@ impl Frame {
         // Visibility removes requests in Stack and Free containers.
         // These modes have no extra grid assignment or flow state.
         for (row, node) in self.nodes.iter().enumerate() {
-            let params = &mut self.params[row];
-            if node.is_none() || !params.disabled {
+            if node.is_none() || !self.params[row].disabled {
                 continue;
             }
-            params.disabled = false;
+            self.params.update(row, |params| params.disabled = false);
+            let params = &self.params[row];
             self.visible.push(row);
             crate::prepare_nodes::seed_pixels::<RustFloat>(
                 &mut self.records[row],
@@ -1024,7 +1174,7 @@ impl Frame {
         // inherited flags, starting at the root on that first refresh.
         let first = roots.is_empty().then(|| source.root());
         for key in first.into_iter().chain(roots.iter().copied()) {
-            let Some(&root) = self.indices.get(&key) else {
+            let Some(root) = self.indices.get(&key) else {
                 continue;
             };
             let mut row = root;
@@ -1039,8 +1189,13 @@ impl Frame {
                         // Reuse requires that same visibility before hiding.
                         park = None;
                     }
+                    if row == root && !was_disabled && !params.disabled && mark_placement {
+                        // The edit was canceled before this solve, but the
+                        // hide unpublished the branch's rectangles.
+                        self.republish_subtree(row);
+                    }
                     if was_disabled != params.disabled {
-                        self.params[row].disabled = params.disabled;
+                        self.params.update(row, |own| own.disabled = params.disabled);
                         if params.disabled {
                             self.active_nodes -= 1;
                         } else {
@@ -1150,6 +1305,9 @@ impl Frame {
         }
     }
 
+    // The rebuild path only: kept out of line so it does not crowd the warm
+    // path's code.
+    #[inline(never)]
     fn capture<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
@@ -1163,74 +1321,69 @@ impl Frame {
             &mut self.data,
             self.root,
         );
-        let tasks = &mut scratch.tasks;
-        let pending = &mut scratch.pending;
-        let edges = &mut scratch.edges;
         let vertices = self.ready.len();
-        refill(tasks, vertices, None)?;
-        self.graph.base.begin(vertices)?;
-        let base = &mut self.graph.base;
-        pending.clear();
-        edges.clear();
-        for &node in &self.visible {
-            enqueue(
-                tasks,
-                pending,
-                sizing_requests::target(node, false, Kind::Final),
-            )?;
-            enqueue(
-                tasks,
-                pending,
-                sizing_requests::target(node, true, Kind::Final),
-            )?;
-            match host.node_layout_params(node).children_layout {
-                ChildrenLayout::Block => {
-                    enqueue(
-                        tasks,
-                        pending,
-                        sizing_requests::target(node, true, Kind::Flow),
-                    )?;
+        let mut state = CaptureState {
+            tasks: &mut scratch.tasks,
+            pending: &mut scratch.pending,
+            edges: &mut scratch.edges,
+            base: &mut self.graph.base,
+            memory: core::marker::PhantomData,
+        };
+        // The verified capture: its edges are exactly the inputs the request
+        // dispatcher gives each unsolved queued slot, and the queue is closed
+        // under them.
+        scratch.roots =
+            crate::solve::capture_graph::capture(&host, &mut state, &self.visible, vertices, &mut self.ready)?;
+        self.compact_capture(scratch)
+    }
+
+    /// Renumber the capture's logical vertices as `Vertices`: one for each
+    /// live slot, a slot being live when the capture queued it.
+    fn compact_capture(&mut self, scratch: &mut CaptureScratch) -> Result<(), BatchLayoutError> {
+        let rows = self.nodes.len();
+        let tasks = &scratch.tasks;
+        self.vertices.assign(rows, |row| {
+            let mut mask = 0u16;
+            for slot in 0..N_SLOTS {
+                if tasks.get(row * N_SLOTS + slot).is_some_and(Option::is_some) {
+                    mask |= 1 << slot;
                 }
-                ChildrenLayout::Wrap { axis, .. } => {
-                    enqueue(
-                        tasks,
-                        pending,
-                        sizing_requests::target(node, axis == Axis::Y, Kind::EvenShare),
-                    )?;
-                }
-                _ => {}
             }
-        }
-        let mut cursor = 0;
-        while let Some(&reader) = pending.get(cursor) {
-            cursor += 1;
-            let slot = tasks[reader].ok_or(BatchLayoutError::InvalidGraph)?;
-            let task = slot.request(reader);
-            if host
-                .node_layout_data(task.node)
-                .flags
-                .check_state(task.axis(), task.kind)
-                == SOLVED
+            mask
+        })?;
+        self.base_rows = rows;
+        let total = self.vertices.len();
+        let mut compact_tasks = Vec::new();
+        compact_tasks.try_reserve_exact(total)?;
+        compact_tasks.resize(total, None);
+        let mut ready = Vec::new();
+        ready.try_reserve_exact(total)?;
+        ready.resize(total, false);
+        for (logical, task) in scratch.tasks.iter().enumerate() {
+            if task.is_some()
+                && let Some(vertex) = self.vertices.compact(logical)
             {
-                self.ready[reader] = true;
-                continue;
+                compact_tasks[vertex] = *task;
+                ready[vertex] = self.ready.get(logical).copied().unwrap_or(false);
             }
-            let captured = sizing_requests::request_inputs(
-                CaptureRequests {
-                    host: &host,
-                    tasks,
-                    pending,
-                    base,
-                    edges,
-                    reader,
-                    result: Ok(()),
-                },
-                task,
-            );
-            captured.result?;
         }
+        scratch.tasks = compact_tasks;
+        self.ready = ready;
+        let vertices = &self.vertices;
+        let map = |logical: usize| vertices.compact(logical).ok_or(BatchLayoutError::InvalidGraph);
+        for edge in &mut scratch.edges {
+            *edge = (map(edge.0)?, map(edge.1)?);
+        }
+        for vertex in &mut scratch.pending {
+            *vertex = map(*vertex)?;
+        }
+        // The capture counted rows for every logical vertex: start them
+        // over for the live ones, without the logical rows' capacity.
+        self.graph.base = BaseRows::default();
+        self.graph.base.recount::<crate::vec_memory::RustVec>(total, &scratch.edges)?;
         Ok(())
     }
+
 
     fn prepare_execution(&mut self, vertices: usize, slots: usize) -> Result<(), BatchLayoutError> {
         self.execution.clear();
@@ -1245,53 +1398,54 @@ impl Frame {
         Ok(())
     }
 
-    fn install_execution(
-        &mut self,
-        order: impl Iterator<Item = usize>,
-        tasks: &[Option<CaptureTask>],
-    ) {
+    fn install_execution(&mut self, order: &order::Order, tasks: &[Option<CaptureTask>]) {
         // Capture reserves an execution row for each live task before repair.
         // Retired slots retain their positions and have no execution rank.
-        for vertex in order {
-            if let Some(CaptureTask { kind, vertical }) = tasks[vertex] {
-                self.execution_ranks[vertex] = self.execution.len();
-                let slot = self.scheduled_slot(vertex, vertical, kind);
-                self.execution.push(slot);
-            }
-        }
+        // The verified install (`crate::dirty_sweep`) ranks the order's
+        // scheduled vertices in sequence.
+        self.install_ranks(order, 0, tasks);
         // A rebuild evaluates the installed ordinary order. Compile a
         // warm-only sweep when the retained graph first needs one.
-        self.warm_needs_compile = !self.has_block;
-        if self.has_block {
+        // The compiled sweep has no provisional reads, so a frame with back
+        // edges keeps the ordinary sweep.
+        self.warm_needs_compile = !self.has_block && self.back_edges.is_empty();
+        if self.has_block || !self.back_edges.is_empty() {
             self.warm_execution = None;
         }
         self.wrap_leaves = None;
         self.prepare_block_plan();
     }
 
-    fn scheduled_slot(&self, vertex: usize, vertical: bool, kind: Kind) -> ScheduledSlot {
-        let prepared = self.ready[vertex];
-        let (direct, parent) = if prepared {
-            (DirectSize::Generic, 0)
-        } else {
-            let node = vertex / N_SLOTS;
-            let axis = if vertical { Axis::Y } else { Axis::X };
-            direct_size(&self.nodes, &self.params, &self.records, node, axis, kind)
+    /// Rank the scheduled vertices of `order` from position `start` after
+    /// the installed slots. `tasks[0]` is the request of vertex `start`.
+    fn install_ranks(&mut self, order: &order::Order, start: usize, tasks: &[Option<CaptureTask>]) {
+        let (identity, ranked) = order.parts(start);
+        let plan = SlotPlan {
+            nodes: &self.nodes,
+            params: &self.params,
+            records: &self.records,
+            ready: &self.ready,
+            tasks,
+            base: start,
+            vertices: &self.vertices,
         };
-        ScheduledSlot {
-            vertex,
-            kind,
-            vertical,
-            prepared,
-            direct,
-            parent,
-        }
+        crate::dirty_sweep::install(
+            &plan,
+            identity.start,
+            identity.end,
+            ranked,
+            &mut self.execution_ranks,
+            &mut self.execution,
+        );
     }
 
     fn mark_node(&mut self, node: usize) {
-        let first = node * N_SLOTS;
-        for &rank in &self.execution_ranks[first..first + N_SLOTS] {
-            mark_dirty(&mut self.dirty, rank);
+        if let Some(ordered) = &mut self.ordered {
+            ordered.mark(node);
+            return;
+        }
+        for vertex in self.vertices.of_row(node) {
+            mark_dirty(&mut self.dirty, self.execution_ranks[vertex]);
         }
     }
 
@@ -1315,6 +1469,7 @@ impl Frame {
             host: &host,
             dirty: &mut self.dirty,
             ranks: &self.execution_ranks,
+            vertices: &self.vertices,
         };
         for axis in [Axis::X, Axis::Y] {
             if viewport[axis] {
@@ -1322,14 +1477,14 @@ impl Frame {
             }
         }
         for key in content {
-            if let Some(&node) = self.indices.get(key)
+            if let Some(node) = self.indices.get(key)
                 && !self.params[node].disabled
             {
                 readers::content_edited(&mut inbox, node);
             }
         }
         for &(key, change) in edits {
-            let Some(&node) = self.indices.get(&key) else {
+            let Some(node) = self.indices.get(&key) else {
                 continue;
             };
             let params = *host.node_layout_params(node);
@@ -1348,8 +1503,7 @@ impl Frame {
                 );
                 // A prepared Final has no incoming edge from its Regular.
                 // Seed both constants so each can reach its own readers.
-                let start = node * N_SLOTS;
-                for vertex in start..start + N_SLOTS {
+                for vertex in self.vertices.of_row(node) {
                     if self.ready[vertex] {
                         mark_dirty(&mut self.dirty, self.execution_ranks[vertex]);
                     }
@@ -1359,6 +1513,7 @@ impl Frame {
                 host: &host,
                 dirty: &mut self.dirty,
                 ranks: &self.execution_ranks,
+                vertices: &self.vertices,
             };
             readers::edited(&mut slots, node, change);
             readers::wrap_edit(&mut slots, node, change);
@@ -1380,17 +1535,7 @@ impl Frame {
             && self.tail.is_none()
             && !self.has_block;
         if warm_sweep {
-            if self.warm_needs_compile {
-                self.warm_needs_compile = false;
-                self.compile_warm_execution();
-                self.wrap_leaves = wrap_leaves::Program::compile(self);
-                if let Some(program) = &self.wrap_leaves {
-                    program.reserve_packed(&mut self.data);
-                }
-            }
-            if self.warm_execution.is_some() {
-                self.prepare_stack_fit();
-            }
+            self.prepare_warm();
         }
         let mut host = Host::new(
             source,
@@ -1407,7 +1552,7 @@ impl Frame {
                 .packed_stack_leaves
                 .clear::<crate::vec_memory::RustVec>();
         }
-        if rebuilt {
+        if rebuilt || core::mem::take(&mut self.assign_grids) {
             for &node in &self.count_grids {
                 if host.node_layout_params(node).disabled {
                     continue;
@@ -1429,14 +1574,11 @@ impl Frame {
         // producers. Share the track division for siblings in this sweep.
         let mut grid_tracks = Xy::new(None, None);
         if warm_sweep && let Some(warm) = &self.warm_execution {
-            self.stack_shares
-                .compile(&self.execution, &self.nodes, &self.params, host.records);
             let wraps = self
                 .wrap_leaves
                 .as_ref()
                 .filter(|_| host.prepare_wrap_output);
             let execution = wraps.map_or(warm.as_slice(), |program| program.slots.as_slice());
-            self.warm_runs.compile(execution, &self.params);
             warm::execute(
                 &mut host,
                 execution,
@@ -1448,8 +1590,9 @@ impl Frame {
             );
             return warm.len();
         }
-        let mut finish = |host: &mut Host<'_, A>, slot: ScheduledSlot| {
-            let node = slot.vertex / N_SLOTS;
+        let vertices = &self.vertices;
+        let mut compute = |host: &mut Host<'_, A>, slot: ScheduledSlot| {
+            let node = slot.node(vertices);
             if skip_hidden && host.node_layout_params(node).disabled {
                 return (0, false);
             }
@@ -1463,7 +1606,7 @@ impl Frame {
             let parent = slot.parent as usize;
             let fill = host.direct_fill(direct, node, parent, axis, &mut grid_tracks[axis]);
             if let Some(value) = fill {
-                host.records[node].publish_slot(slot.vertex % N_SLOTS, value);
+                host.records[node].publish_slot(slot.index(), value);
                 return (1, previous.is_none_or(|bits| bits != value.to_bits()));
             }
             let block_flow =
@@ -1479,7 +1622,7 @@ impl Frame {
                     matches!(direct, DirectSize::IntrinsicFinal),
                 )
             {
-                let value = host.records[node].values[slot.vertex % N_SLOTS];
+                let value = host.records[node].values[slot.index()];
                 let changed = previous.is_none_or(|bits| bits != value.to_bits());
                 let refresh_count_grid = rebuilt
                     && !all_dirty
@@ -1544,6 +1687,25 @@ impl Frame {
             }
             (1, changed_word || wrote_placement)
         };
+        // A back edge's reader sees its producer's fresh provisional value, as
+        // in the full solver's search, and the producer keeps its own value.
+        // The verified `inject` and `restore` (`crate::cycle_cut`) do both.
+        let back_edges = &self.back_edges;
+        let mut saved = Vec::new();
+        let mut finish = |host: &mut Host<'_, A>, slot: ScheduledSlot| {
+            if back_edges.is_empty() {
+                return compute(host, slot);
+            }
+            let reader = slot.logical(vertices);
+            let (start, end) = crate::cycle_cut::reader_range(back_edges, reader);
+            if start == end {
+                return compute(host, slot);
+            }
+            crate::cycle_cut::inject(host, back_edges, start, end, &mut saved);
+            let result = compute(host, slot);
+            crate::cycle_cut::restore(host, back_edges, reader, start, end, &saved);
+            result
+        };
         if all_dirty {
             return self
                 .execution
@@ -1554,29 +1716,21 @@ impl Frame {
         }
 
         // Readers are always later in the schedule, even in the same word.
-        // Taking the lowest bit visits only scheduled producers reached by edits.
-        let mut computed = 0;
-        for word in 0..self.dirty.len() {
-            while self.dirty[word] != 0 {
-                let bits = self.dirty[word];
-                let bit = bits.trailing_zeros() as usize;
-                self.dirty[word] = bits & (bits - 1);
-                let slot = self.execution[word * DIRTY_WORD_BITS + bit];
-                let (ran, changed) = finish(&mut host, slot);
-                let restored = ran != 0
-                    && self.grid_memo.boundary == Some(slot.vertex)
-                    && !host.data.sizing_warned
-                    && self
-                        .grid_memo
-                        .restore(&mut host, &mut self.dirty, mark_placement);
-                if changed && !restored {
-                    for &reader in self.graph.successors(slot.vertex) {
-                        mark_dirty(&mut self.dirty, self.execution_ranks[reader]);
-                    }
-                }
-                computed += ran;
-            }
-        }
+        // Taking the lowest bit visits only scheduled producers reached by
+        // edits. The verified sweep (`crate::dirty_sweep`) runs the schedule.
+        let mut step = WarmStep {
+            host: &mut host,
+            finish: &mut finish,
+            grid_memo: &mut self.grid_memo,
+            mark_placement,
+        };
+        let computed = crate::dirty_sweep::sweep(
+            &mut self.dirty,
+            &self.execution,
+            &self.execution_ranks,
+            &self.graph,
+            &mut step,
+        );
         self.grid_memo.save(&host);
         computed
     }
@@ -1619,7 +1773,7 @@ impl Frame {
 
 fn direct_size(
     nodes: &[Option<Node>],
-    params: &[LayoutParams],
+    params: &ParamsColumn,
     records: &[NodeLayoutData],
     node: usize,
     axis: Axis,
@@ -1785,39 +1939,97 @@ struct Requests<'a, A> {
     failed: bool,
 }
 
-struct CaptureRequests<'a, A> {
-    host: &'a A,
-    tasks: &'a mut [Option<CaptureTask>],
-    pending: &'a mut Vec<usize>,
-    base: &'a mut BaseRows,
-    edges: &'a mut Vec<(usize, usize)>,
-    reader: usize,
-    result: Result<(), BatchLayoutError>,
-}
-
-impl<A: Solve<NodeId = usize>> RequestModel for CaptureRequests<'_, A> {
-    type Id = usize;
-    type Source = A;
-}
-
-impl<A: Solve<NodeId = usize>> RequestAccess for CaptureRequests<'_, A> {
-    fn source(&self) -> &A {
-        self.host
+impl ScheduledSlot {
+    #[inline(always)]
+    fn node(&self, vertices: &Vertices) -> usize {
+        vertices.row(self.vertex)
     }
 
-    fn emit(&mut self, request: Request<usize>) {
-        if self.result.is_err() {
-            return;
+    /// Its index among its node's slots.
+    #[inline(always)]
+    fn index(&self) -> usize {
+        slot_index(if self.vertical { Axis::Y } else { Axis::X }, self.kind)
+    }
+
+    /// Its logical vertex, `row * N_SLOTS + index`, as back edges name it.
+    #[inline(always)]
+    fn logical(&self, vertices: &Vertices) -> usize {
+        self.node(vertices) * N_SLOTS + self.index()
+    }
+}
+
+impl crate::dirty_sweep::Scheduled for ScheduledSlot {
+    #[inline(always)]
+    fn vertex(&self) -> usize {
+        self.vertex
+    }
+}
+
+/// Builds the scheduled slot of each requested vertex.
+struct SlotPlan<'a> {
+    nodes: &'a [Option<Node>],
+    params: &'a ParamsColumn,
+    records: &'a [NodeLayoutData],
+    ready: &'a [bool],
+    tasks: &'a [Option<CaptureTask>],
+    /// The vertex of `tasks[0]`.
+    base: usize,
+    vertices: &'a Vertices,
+}
+
+impl crate::dirty_sweep::Plan for SlotPlan<'_> {
+    type Slot = ScheduledSlot;
+
+    fn slot(&self, vertex: usize) -> Option<ScheduledSlot> {
+        let local = vertex.checked_sub(self.base)?;
+        let CaptureTask { kind, vertical } = self.tasks.get(local).copied().flatten()?;
+        let prepared = self.ready[vertex];
+        let node = self.vertices.row(vertex);
+        if node == usize::MAX {
+            return None;
         }
-        self.result = (|| {
-            if self.host.node_layout_params(request.node).disabled {
-                return Err(BatchLayoutError::InvalidGraph);
-            }
-            let producer = enqueue(self.tasks, self.pending, request)?;
-            push(self.edges, (producer, self.reader))?;
-            self.base.count_edge(producer, self.edges)?;
-            Ok(())
-        })();
+        let (direct, parent) = if prepared {
+            (DirectSize::Generic, 0)
+        } else {
+            let axis = if vertical { Axis::Y } else { Axis::X };
+            direct_size(self.nodes, self.params, self.records, node, axis, kind)
+        };
+        Some(ScheduledSlot {
+            vertex,
+            kind,
+            vertical,
+            prepared,
+            direct,
+            parent,
+        })
+    }
+}
+
+/// One slot of the incremental sweep: run it, then try the grid memo when
+/// the slot is a memoized group's boundary. A restored group's readers were
+/// notified by the restore.
+struct WarmStep<'s, 'h, A: Kernel<NodeId = NodeKey>, F> {
+    host: &'s mut Host<'h, A>,
+    finish: &'s mut F,
+    grid_memo: &'s mut grid_memo::GridMemo,
+    mark_placement: bool,
+}
+
+impl<'h, A, F> crate::dirty_sweep::SweepStep for WarmStep<'_, 'h, A, F>
+where
+    A: Kernel<NodeId = NodeKey>,
+    F: FnMut(&mut Host<'h, A>, ScheduledSlot) -> (usize, bool),
+{
+    type Slot = ScheduledSlot;
+
+    #[inline(always)]
+    fn run(&mut self, slot: ScheduledSlot, dirty: &mut Vec<u64>) -> (usize, bool) {
+        let (ran, changed) = (self.finish)(self.host, slot);
+        let restored = ran != 0
+            && self.grid_memo.boundary == Some(slot.vertex)
+            && !self.host.data.sizing_warned
+            && self.grid_memo.restore(self.host, dirty, self.mark_placement);
+        (ran, changed && !restored)
     }
 }
 
@@ -1825,9 +2037,15 @@ struct DirtySlots<'a, A> {
     host: &'a A,
     dirty: &'a mut [u64],
     ranks: &'a [usize],
+    vertices: &'a Vertices,
 }
 
 const DIRTY_WORD_BITS: usize = u64::BITS as usize;
+
+/// What a row's text width cache holds before a measurement: a NaN pattern.
+/// A measurer that returns exactly this NaN is measured again each time,
+/// which repeatable measurements make harmless.
+const UNMEASURED: u32 = u32::MAX;
 
 #[inline]
 fn mark_dirty(dirty: &mut [u64], rank: usize) {
@@ -1857,10 +2075,9 @@ impl<A: Solve<NodeId = usize>> readers::Access for DirtySlots<'_, A> {
         self.host.next_sibling(node)
     }
     fn enqueue(&mut self, node: usize, axis: Axis, kind: Kind) {
-        mark_dirty(
-            self.dirty,
-            self.ranks[node * N_SLOTS + slot_index(axis, kind)],
-        );
+        if let Some(vertex) = self.vertices.of(node, slot_index(axis, kind)) {
+            mark_dirty(self.dirty, self.ranks[vertex]);
+        }
     }
 }
 
@@ -1884,13 +2101,15 @@ impl<A: sizing_requests::RequestSource<Id = usize>> RequestAccess for Requests<'
 struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     source: &'a mut A,
     nodes: &'a [Option<Node>],
-    params: &'a [LayoutParams],
+    params: &'a ParamsColumn,
     records: &'a mut [NodeLayoutData],
     data: &'a mut LayoutData<usize>,
     root: usize,
-    text_widths: Option<(&'a mut [Option<u32>], &'a mut bool)>,
+    text_widths: Option<(&'a mut [u32], &'a mut bool)>,
     grid_output: Option<grid_memo::GridOutput<'a>>,
     prepare_wrap_output: bool,
+    /// An ordered sweep marks the placement of each Final it changes.
+    mark_final: bool,
 }
 
 struct GridFillTrack {
@@ -1903,7 +2122,7 @@ impl<'a, A> Host<'a, A> {
     fn new(
         source: &'a mut A,
         nodes: &'a [Option<Node>],
-        params: &'a [LayoutParams],
+        params: &'a ParamsColumn,
         records: &'a mut [NodeLayoutData],
         data: &'a mut LayoutData<usize>,
         root: usize,
@@ -1918,6 +2137,7 @@ impl<'a, A> Host<'a, A> {
             text_widths: None,
             grid_output: None,
             prepare_wrap_output: false,
+            mark_final: false,
         }
     }
 
@@ -1932,7 +2152,25 @@ impl<'a, A> Host<'a, A> {
             text_widths: self.text_widths,
             grid_output: None,
             prepare_wrap_output: self.prepare_wrap_output,
+            mark_final: self.mark_final,
         }
+    }
+}
+
+impl<A, const GRID_OUTPUT: bool> crate::cycle_cut::SlotValues for Host<'_, A, GRID_OUTPUT> {
+    #[inline]
+    fn value(&self, slot: usize) -> f32 {
+        self.records[slot / N_SLOTS].values[slot % N_SLOTS]
+    }
+
+    #[inline]
+    fn set_value(&mut self, slot: usize, value: f32) {
+        self.records[slot / N_SLOTS].values[slot % N_SLOTS] = value;
+    }
+
+    #[inline]
+    fn provisional(&self, slot: usize) -> f32 {
+        crate::node_data::EMPTY_VALUES[slot % N_SLOTS]
     }
 }
 
@@ -2130,10 +2368,11 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
             return 0.0;
         };
         if let Some((widths, cached)) = &mut self.text_widths {
-            let bits = widths[id]
-                .get_or_insert_with(|| self.source.measure_text_width(node.key).to_bits());
+            if widths[id] == UNMEASURED {
+                widths[id] = self.source.measure_text_width(node.key).to_bits();
+            }
             **cached = true;
-            return f32::from_bits(*bits);
+            return f32::from_bits(widths[id]);
         }
         self.source.measure_text_width(node.key)
     }

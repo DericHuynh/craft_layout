@@ -5,7 +5,7 @@ use crate::declarations::XyRect;
 #[cfg(not(verus_keep_ghost))]
 use super::structural_guard::{HandleLookup, HandleModel, TreeError, publish_rect, rectangle_available, resolve_record};
 #[cfg(verus_keep_ghost)]
-use crate::owned_guard::{HandleLookup, HandleModel, RECT_PUBLISHED, TreeError, incarnation, publish_rect,
+use crate::owned_guard::{DISABLED, HandleLookup, HandleModel, RECT_PUBLISHED, TreeError, incarnation, publish_rect,
     rectangle_available, resolve_record};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -39,7 +39,8 @@ pub(super) trait Model: HandleModel {}
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(super) trait Model: HandleModel {
-    spec fn output(record: &Self::Record) -> (XyRect, bool);
+    /// A record's rectangle (kept beside the record, by key) and whether it is disabled.
+    spec fn output(&self, key: Self::Key, record: &Self::Record) -> (XyRect, bool);
 }
 
 pub(super) open spec fn read_key<A: Model>(arena: &A, same_owner: bool, key: A::Key, requested: u64)
@@ -47,7 +48,7 @@ pub(super) open spec fn read_key<A: Model>(arena: &A, same_owner: bool, key: A::
     if !same_owner { Err(TreeError::ForeignNode) }
     else if arena.records().contains_key(key) && incarnation(A::record_identity(&arena.records()[key])) == requested {
         let record = &arena.records()[key];
-        let (rect, disabled) = A::output(record);
+        let (rect, disabled) = arena.output(key, record);
         if rectangle_available(A::record_identity(record), disabled) { Ok(rect) }
         else { Err(TreeError::LayoutUnavailable) }
     } else { Err(TreeError::StaleNode) }
@@ -57,10 +58,10 @@ pub(super) open spec fn read_key<A: Model>(arena: &A, same_owner: bool, key: A::
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) trait Access: Model + HandleLookup {
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-        ensures (*out.0, out.1) == Self::output(record),
+        ensures out == self.output(key, record),
         no_unwind
     ))]
-    fn rectangle(record: &Self::Record) -> (&XyRect, bool);
+    fn rectangle(&self, key: Self::Key, record: &Self::Record) -> (XyRect, bool);
 }
 
 /// Resolve the handle before consulting the allocation's publication bit.
@@ -76,8 +77,8 @@ pub(super) fn lookup<A: Access>(arena: &A, same_owner: bool, key: A::Key, reques
         Ok(record) => record,
         Err(error) => return Err(error),
     };
-    let (rect, disabled) = A::rectangle(record);
-    match read(rect, A::identity_word(record), disabled) {
+    let (rect, disabled) = arena.rectangle(key, record);
+    match read(&rect, A::identity_word(record), disabled) {
         Some(rect) => Ok(rect),
         None => Err(TreeError::LayoutUnavailable),
     }
@@ -184,9 +185,9 @@ pub(crate) proof fn placement_observation<I>(before: Map<I, Record>, events: Seq
     if before.contains_key(id) && id == event.0 {
         let old_word = prior[id].identity;
         let new_word = after[id].identity;
-        assert((new_word & !RECT_PUBLISHED) == (old_word & !RECT_PUBLISHED)
+        assert((new_word & !(RECT_PUBLISHED | DISABLED)) == (old_word & !(RECT_PUBLISHED | DISABLED))
             && (new_word & RECT_PUBLISHED != 0)) by(bit_vector)
-                requires new_word == (old_word | RECT_PUBLISHED);
+                requires new_word == (old_word | RECT_PUBLISHED), RECT_PUBLISHED == 1u64, DISABLED == 2u64;
     }
 }
 
@@ -348,8 +349,11 @@ pub(crate) proof fn retained_owned_projection<I>(
         if records.contains_key(id) {
             let identity = records[id].identity;
             let cleared = storage[id].identity;
-            assert((cleared & !RECT_PUBLISHED) == cleared) by(bit_vector)
-                requires cleared == (identity & !RECT_PUBLISHED);
+            assert((cleared & !RECT_PUBLISHED) == cleared
+                && (cleared & !(RECT_PUBLISHED | DISABLED)) == cleared
+                && (cleared & RECT_PUBLISHED) == 0) by(bit_vector)
+                requires cleared == (identity & !(RECT_PUBLISHED | DISABLED)), RECT_PUBLISHED == 1u64, DISABLED == 2u64;
+            assert(incarnation(cleared) == incarnation(identity));
         }
     }
     equal_owned_views(left, right, preorder, word);

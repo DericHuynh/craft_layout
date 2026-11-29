@@ -31,11 +31,3 @@ pub fn after_gaps(inner: f32, gaps: f32) -> f32 {
 pub fn share(budget: f32, frozen: f32, weight: f32) -> f32 {
     if weight > 0.0 { (budget - frozen) / weight } else { 0.0 }
 }
-
-/// The caller checks that no bound may freeze a Fill child.
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub fn exhausted(inner: f32, gaps: f32, without_gaps: f32) -> bool {
-    gaps >= inner || without_gaps <= 0.0
-}

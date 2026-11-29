@@ -1,6 +1,8 @@
 //! Prepare compatible independent Fill siblings without the general slot walk.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size, X, Y};
 use crate::fill_budget;
 use crate::{Pos, node_data::NodeLayoutData};
@@ -194,7 +196,7 @@ fn finish_parent<T: Records + ?Sized>(
     data.publish_axis(Y, height, height, 0);
     let share_index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(share_index, share);
-    { data.levels[share_index] = 2; }
+    // (dependency levels are no longer stored)
     data.flags.0 |= NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y;
     data.n_placed_children = count;
     if pair { data.prepared_placement = NodeLayoutData::PREPARED_PAIR; }
@@ -634,13 +636,11 @@ fn prepare_two<T: Records + ?Sized>(
             ==> summary.is_some() && committed_uniform(final(tree), parent),
     no_unwind
 ))]
-pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: bool>(tree: &mut T, parent: T::Id) -> Option<Summary> {
+pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
     let ChildrenLayout::Stack { axis, spacing, arrange } = params.children_layout else { return None; };
     let forward = !params.children_origin_flipped.x && !params.children_origin_flipped.y
         && matches!(arrange, Arrange::Start);
-    #[cfg(any())]
-    let _ = arrange;
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     let [left, right] = params.padding.x;
     let [top, bottom] = params.padding.y;
@@ -654,7 +654,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
     proof! { tree.order().node_facts(parent); }
     let first_size = tree.params(first).size;
     if !matches!((first_size.x, first_size.y), (Size::Fill, Size::Fill)) {
-        if !REGISTERED_PIXELS && forward
+        if forward
             && matches!((first_size.x, first_size.y), (Size::Pixels(_), Size::Pixels(_)))
         {
             let expected = tree.stack_leaf_count_hint(parent);
@@ -680,8 +680,6 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
         } else { false };
         let prepared = if capture { prepare_unit_queue(tree, parent, first, axis, width, height, expected) }
             else { prepare_unit::<T, false>(tree, parent, first, axis, width, height, expected, &mut T::LeafMemory::empty()) };
-        #[cfg(any())]
-        let prepared = prepare_unit::<T, false>(tree, parent, first, axis, width, height, expected);
         if prepared.is_some() { return prepared; }
     }
     let mut next = Some(first);
@@ -744,7 +742,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized, const REGISTERED_PIXELS: boo
         }
         let params = tree.params(child);
         let value = share * params.fill_weight;
-        { pair = pair && matches!(*params.position.component(cross_axis), Pos::Start); }
+        pair = pair && matches!(*params.position.component(cross_axis), Pos::Start);
         let mut data = base;
         data.publish_axis(axis, value, value, 3);
         #[cfg(verus_keep_ghost)]
@@ -842,11 +840,11 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
             let mut dirty = tree.clone();
             dirty.records[LEAVES].placement = PlacementWork::Subtree;
             dirty.layout.packed_stack_leaves.clear::<RustVec>();
-            sizing_pass::measure_full::<_, RustVec, false>(&mut dirty, Xy::new(190.0, 350.0));
+            sizing_pass::measure_full::<_, RustVec>(&mut dirty, Xy::new(190.0, 350.0));
             assert!(dirty.layout.packed_stack_leaves.uniform_run.is_none());
         }
         tree.layout.packed_stack_leaves.clear::<RustVec>();
-        sizing_pass::measure_full::<_, RustVec, false>(&mut tree, Xy::new(190.0, 350.0));
+        sizing_pass::measure_full::<_, RustVec>(&mut tree, Xy::new(190.0, 350.0));
         assert_eq!(tree.layout.packed_stack_leaves.uniform_ids.len(), LEAVES);
         let mut ordinary = tree.clone();
 

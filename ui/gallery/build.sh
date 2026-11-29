@@ -1,0 +1,12 @@
+#!/bin/sh
+# Build the gallery and assemble www/: the page, the canvas host and the
+# module. It draws with WebGPU (Vello on wgpu) where the browser has it and
+# with the 2D canvas otherwise (or with `?renderer=2d`). Serve www/ over
+# HTTP, for example with `node serve.mjs`.
+set -e
+cd "$(dirname "$0")"
+cargo build --release --target wasm32-unknown-unknown --features gpu
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir www target/wasm32-unknown-unknown/release/craft_ui_gallery.wasm
+rm -f www/craft_ui_gallery.wasm
+cp ../web/craft-canvas.js www/
+ls -l www

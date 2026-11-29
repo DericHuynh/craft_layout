@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>craft_ui Gallery</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #f4f4f5; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  </style>
+</head>
+<body>
+  <canvas id="app" tabindex="0" aria-label="craft_ui pattern gallery"></canvas>
+  <script type="module">
+    import init, { craft_gpu_attach, craft_gpu_frame } from './craft_ui_gallery.js';
+    import { run } from './craft-canvas.js';
+    const exports = await init();
+    // `?renderer=2d` draws with the 2D canvas, for comparison.
+    const gpu = new URLSearchParams(location.search).get('renderer') === '2d' ? null : { attach: craft_gpu_attach, frame: craft_gpu_frame };
+    window.craft = await run(document.getElementById('app'), exports, { gpu });
+    console.info(`craft_ui gallery: drawing with ${window.craft.renderer}`);
+  </script>
+</body>
+</html>

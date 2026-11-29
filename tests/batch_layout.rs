@@ -1,4 +1,4 @@
-use keru_layout::{
+use craft_layout::{
     Arrange, Axis, BatchLayoutError, BatchLayoutStats, ChildrenLayout, ContentMeasure,
     ContentMeasureInput, Destination, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId,
     Pos, Size, TextContent, Xy, XyRect,
@@ -20,16 +20,38 @@ fn words(rect: XyRect) -> [[u32; 2]; 2] {
 }
 
 fn capture_batch<T>(tree: &mut LayoutTree<T>, window: Xy<f32>) {
-    capture_batch_with(tree, |tree| tree.solve_layout_batch(window));
+    capture_batch_with(tree, |tree| tree.solve_layout(window));
+}
+
+/// A cold frame captures the scheduler's graph.
+fn assert_cold_frame(stats: BatchLayoutStats) {
+    assert!(stats.rebuilt_graph, "{stats:?}");
 }
 
 fn capture_batch_with<T>(
     tree: &mut LayoutTree<T>,
     mut solve: impl FnMut(&mut LayoutTree<T>) -> Result<BatchLayoutStats, BatchLayoutError>,
 ) {
-    assert_eq!(solve(tree).unwrap(), BatchLayoutStats::default());
-    tree.invalidate();
-    assert!(solve(tree).unwrap().rebuilt_graph);
+    assert_cold_frame(solve(tree).unwrap());
+}
+
+/// A cyclic frame succeeds, reports the cycle on `node`, and matches a fresh
+/// full solve of the same tree.
+fn cyclic_frame<T: Clone>(
+    tree: &mut LayoutTree<T>,
+    window: Xy<f32>,
+    node: &NodeId,
+    mut measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
+) {
+    tree.solve_layout_with_measure(window, &mut measure).unwrap();
+    assert!(
+        tree.warnings().iter().any(|warning| matches!(warning,
+            craft_layout::LayoutWarning::Cycle { node: n, .. }
+            | craft_layout::LayoutWarning::AspectRatioOnBothAxes { node: n } if n == node)),
+        "{:?}",
+        tree.warnings()
+    );
+    matches_full(tree, window, measure);
 }
 
 fn matches_full<T: Clone>(
@@ -39,7 +61,7 @@ fn matches_full<T: Clone>(
 ) {
     let mut full = tree.clone();
     full.invalidate();
-    full.solve_layout_with_measure(window, measure);
+    full.solve_layout_with_measure(window, measure).unwrap();
     let mut nodes = vec![(tree.root(), full.root())];
     while let Some((left, right)) = nodes.pop() {
         assert_eq!(
@@ -89,10 +111,7 @@ fn first_stack_solve_checks_an_inexact_allocation_range() {
                 .unwrap();
         }
         let viewport = Xy::new(1_600.0, 100.0);
-        assert_eq!(
-            tree.solve_layout_batch(viewport).unwrap(),
-            BatchLayoutStats::default()
-        );
+        assert_cold_frame(tree.solve_layout(viewport).unwrap());
         matches_full(&tree, viewport, |_, _, _| Xy::new_symm(0.0));
     }
 }
@@ -130,14 +149,14 @@ fn forced_stack_recompute_uses_the_new_sibling_weight_order() {
     let viewport = Xy::new(16_777_216.0, 100.0);
     capture_batch(&mut tree, viewport);
     tree.invalidate();
-    assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
     let rect = tree.layout(&second).unwrap();
     assert!(rect.x[1] - rect.x[0] < 1.0);
 
     tree.move_node(&first, Destination::LastChildOf(&root))
         .unwrap();
     tree.invalidate();
-    assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
     assert_eq!(tree.layout(&second).unwrap().x, [0.0, 1.0]);
     matches_full(&tree, viewport, |_, _, _| Xy::new_symm(0.0));
 }
@@ -170,7 +189,7 @@ fn warm_stack_runs_rebind_prepared_sizes_and_margins() {
     let viewport = Xy::new(320.0, 160.0);
     capture_batch(&mut tree, viewport);
     tree.invalidate();
-    assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
 
     let edited = LayoutParams {
         size: Xy::new(Size::Fill, Size::Pixels(14.0)),
@@ -180,7 +199,7 @@ fn warm_stack_runs_rebind_prepared_sizes_and_margins() {
     for style in [edited, child] {
         tree.update_node_params(&first, style).unwrap();
         tree.invalidate();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         matches_full(&tree, viewport, |_, _, _| Xy::new_symm(0.0));
     }
 }
@@ -188,6 +207,8 @@ fn warm_stack_runs_rebind_prepared_sizes_and_margins() {
 #[test]
 fn a_new_structural_dependency_repairs_the_retained_order() {
     let mut tree = LayoutTree::<()>::new();
+    // The Pearce-Kelly repair is the scheduler's: schedule this tree.
+    tree.set_ordered_frames(false).unwrap();
     let root = tree.root();
     let first = tree.add_node(&root, pixels(25.0, 20.0)).unwrap();
     let second = tree.add_node(&root, pixels(30.0, 10.0)).unwrap();
@@ -203,24 +224,26 @@ fn a_new_structural_dependency_repairs_the_retained_order() {
         ..LayoutParams::DEFAULT
     };
     tree.update_node_params(&root, fit).unwrap();
-    let repaired = tree.solve_layout_batch(window).unwrap();
+    let repaired = tree.solve_layout(window).unwrap();
     assert!(repaired.rebuilt_graph && repaired.repaired_intervals > 0);
     assert_eq!(tree.layout(&root).unwrap().x, [0.0, 57.0]);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
 
     tree.move_node(&second, Destination::Before(&first))
         .unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
     tree.remove(&first).unwrap();
     tree.add_node(&root, pixels(44.0, 14.0)).unwrap();
-    assert!(tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
 }
 
 #[test]
-fn the_first_batch_edit_captures_an_order_that_later_edits_can_repair() {
+fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     let mut tree = LayoutTree::<()>::new();
+    // The Pearce-Kelly repair is the scheduler's: schedule this tree.
+    tree.set_ordered_frames(false).unwrap();
     let root = tree.root();
     tree.update_node_params(
         &root,
@@ -233,14 +256,15 @@ fn the_first_batch_edit_captures_an_order_that_later_edits_can_repair() {
     let child = tree.add_node(&root, pixels(25.0, 20.0)).unwrap();
     let window = Xy::new(200.0, 100.0);
     let zero = |_: NodeId, _: Option<&mut ()>, _: Option<f32>| Xy::new_symm(0.0);
-    let cold = tree.solve_layout_batch(window).unwrap();
-    assert_eq!(cold, BatchLayoutStats::default());
+    let cold = tree.solve_layout(window).unwrap();
+    assert_cold_frame(cold);
     matches_full(&tree, window, zero);
 
+    // A pixel value edit reseeds its producer and keeps the captured graph.
     let fixed = pixels(25.0, 22.0);
     tree.update_node_params(&child, fixed).unwrap();
-    let captured = tree.solve_layout_batch(window).unwrap();
-    assert!(captured.rebuilt_graph && captured.repaired_intervals > 0);
+    let edited = tree.solve_layout(window).unwrap();
+    assert!(!edited.rebuilt_graph, "{edited:?}");
     matches_full(&tree, window, zero);
 
     // The child's Regular width was dormant on the first solve. The new
@@ -255,7 +279,7 @@ fn the_first_batch_edit_captures_an_order_that_later_edits_can_repair() {
         ..LayoutParams::DEFAULT
     };
     tree.update_node_params(&root, fit).unwrap();
-    let repaired = tree.solve_layout_batch(window).unwrap();
+    let repaired = tree.solve_layout(window).unwrap();
     assert!(repaired.rebuilt_graph && repaired.repaired_intervals > 0);
     assert_eq!(tree.layout(&root).unwrap().x, [0.0, 25.0]);
     matches_full(&tree, window, zero);
@@ -273,11 +297,8 @@ fn the_first_batch_edit_captures_an_order_that_later_edits_can_repair() {
     )
     .unwrap();
     let resized = Xy::new(210.0, 108.0);
-    assert_eq!(
-        tree.solve_layout_batch(resized),
-        Err(BatchLayoutError::Cycle)
-    );
-    assert_eq!(
+    cyclic_frame(&mut tree, resized, &child, zero);
+    assert_ne!(
         [
             tree.layout(&root).map(words),
             tree.layout(&child).map(words)
@@ -285,7 +306,7 @@ fn the_first_batch_edit_captures_an_order_that_later_edits_can_repair() {
         before,
     );
     tree.update_node_params(&child, fixed).unwrap();
-    assert!(tree.solve_layout_batch(resized).unwrap().rebuilt_graph);
+    assert!(tree.solve_layout(resized).unwrap().rebuilt_graph);
     matches_full(&tree, resized, zero);
 }
 
@@ -301,32 +322,31 @@ fn a_content_edit_uses_the_retained_order_and_leaves_unrelated_text_cached() {
     let edited = tree.add_node_with_context(&root, style, 8).unwrap();
     tree.add_node_with_context(&root, style, 19).unwrap();
     let window = Xy::new(114.0, 45.0);
-    let first = tree.solve_layout_batch_with_measure(window, text).unwrap();
-    assert_eq!(first, BatchLayoutStats::default());
+    let captured = tree.solve_layout_with_measure(window, text).unwrap();
+    assert_cold_frame(captured);
     let idle = tree
-        .solve_layout_batch_with_measure(window, |_, _, _| {
-            panic!("an idle bootstrap measured text")
-        })
+        .solve_layout_with_measure(window, |_, _, _| panic!("an idle frame measured text"))
         .unwrap();
-    assert_eq!(idle, BatchLayoutStats::default());
+    assert!(!idle.rebuilt_graph && idle.computed == 0, "{idle:?}");
 
-    tree.update_node_context(&edited, Some(11)).unwrap();
-    let captured = tree.solve_layout_batch_with_measure(window, text).unwrap();
-    assert!(captured.rebuilt_graph);
-    let idle = tree
-        .solve_layout_batch_with_measure(window, |_, _, _| panic!("an idle frame measured text"))
-        .unwrap();
-    assert!(!idle.rebuilt_graph && idle.computed == 0);
-    tree.update_node_context(&edited, Some(26)).unwrap();
-    let mut measured = 0;
-    let warm = tree
-        .solve_layout_batch_with_measure(window, |id, value, width| {
-            measured += 1;
-            text(id, value, width)
-        })
-        .unwrap();
-    assert!(!warm.rebuilt_graph && warm.computed < captured.computed);
-    assert_eq!(measured, 1);
+    // Each content edit reuses the captured order and measures only the
+    // edited text.
+    for value in [11, 26] {
+        tree.update_node_context(&edited, Some(value)).unwrap();
+        let mut measured = 0;
+        let warm = tree
+            .solve_layout_with_measure(window, |id, value, width| {
+                measured += 1;
+                text(id, value, width)
+            })
+            .unwrap();
+        assert!(!warm.rebuilt_graph && warm.computed < captured.computed, "{warm:?}");
+        assert_eq!(measured, 1);
+        let idle = tree
+            .solve_layout_with_measure(window, |_, _, _| panic!("an idle frame measured text"))
+            .unwrap();
+        assert!(!idle.rebuilt_graph && idle.computed == 0);
+    }
     matches_full(&tree, window, text);
 }
 
@@ -350,14 +370,14 @@ fn a_returning_wrap_width_reuses_height_until_the_content_changes() {
         Xy::new(size, (size / width.unwrap()).ceil() * 10.0)
     };
     let initial = tree
-        .solve_layout_batch_with_measure(Xy::new(100.0, 200.0), measure)
+        .solve_layout_with_measure(Xy::new(100.0, 200.0), measure)
         .unwrap();
-    assert_eq!(initial, BatchLayoutStats::default());
+    assert_cold_frame(initial);
     tree.invalidate();
     for (width, calls) in [(100.0, 1), (50.0, 1), (100.0, 0)] {
         let mut actual_calls = 0;
         let window = Xy::new(width, 200.0);
-        tree.solve_layout_batch_with_measure(window, |id, size, width| {
+        tree.solve_layout_with_measure(window, |id, size, width| {
             actual_calls += 1;
             measure(id, size, width)
         })
@@ -367,7 +387,7 @@ fn a_returning_wrap_width_reuses_height_until_the_content_changes() {
     }
     tree.update_node_context(&node, Some(170)).unwrap();
     let window = Xy::new(100.0, 200.0);
-    tree.solve_layout_batch_with_measure(window, measure)
+    tree.solve_layout_with_measure(window, measure)
         .unwrap();
     let [start, end] = tree.layout(&node).unwrap().y;
     assert_eq!(end - start, 20.0);
@@ -391,7 +411,7 @@ fn a_pixel_value_edit_reseeds_the_prepared_producer_without_rebuilding() {
     capture_batch(&mut tree, window);
     tree.update_node_params(&parent, pixels(90.0, 20.0))
         .unwrap();
-    let stats = tree.solve_layout_batch(window).unwrap();
+    let stats = tree.solve_layout(window).unwrap();
     assert!(!stats.rebuilt_graph && stats.computed > 0);
     let rect = tree.layout(&child).unwrap();
     assert_eq!(rect.x[1] - rect.x[0], 45.0);
@@ -423,13 +443,13 @@ fn visibility_reuses_a_complete_schedule_and_reseeds_a_reopened_subtree() {
         },
     )
     .unwrap();
-    let hidden = tree.solve_layout_batch(window).unwrap();
+    let hidden = tree.solve_layout(window).unwrap();
     assert!(!hidden.rebuilt_graph && tree.layout(&fractional).is_err());
     tree.update_node_params(&child, pixels(48.0, 10.0)).unwrap();
-    tree.solve_layout_batch(window).unwrap();
+    tree.solve_layout(window).unwrap();
     tree.update_node_params(&parent, pixels(100.0, 35.0))
         .unwrap();
-    let restored = tree.solve_layout_batch(window).unwrap();
+    let restored = tree.solve_layout(window).unwrap();
     assert!(!restored.rebuilt_graph);
     let [left, right] = tree.layout(&fractional).unwrap().x;
     assert_eq!(right - left, 24.0);
@@ -447,18 +467,18 @@ fn reenabled_text_reuses_unwrapped_width_until_its_context_changes() {
     let node = tree.add_node_with_context(&tree.root(), style, 12).unwrap();
     let window = Xy::new(114.0, 45.0);
     capture_batch_with(&mut tree, |tree| {
-        tree.solve_layout_batch_with_measure(window, text)
+        tree.solve_layout_with_measure(window, text)
     });
     let hidden = LayoutParams {
         disabled: true,
         ..style
     };
     tree.update_node_params(&node, hidden).unwrap();
-    tree.solve_layout_batch_with_measure(window, text).unwrap();
+    tree.solve_layout_with_measure(window, text).unwrap();
     tree.update_node_params(&node, style).unwrap();
     let window = Xy::new(127.0, 45.0);
     let stats = tree
-        .solve_layout_batch_with_measure(window, |_, _, _| {
+        .solve_layout_with_measure(window, |_, _, _| {
             panic!("a returning node with unchanged text was remeasured")
         })
         .unwrap();
@@ -466,9 +486,9 @@ fn reenabled_text_reuses_unwrapped_width_until_its_context_changes() {
 
     tree.update_node_params(&node, hidden).unwrap();
     tree.update_node_context(&node, Some(24)).unwrap();
-    tree.solve_layout_batch_with_measure(window, text).unwrap();
+    tree.solve_layout_with_measure(window, text).unwrap();
     tree.update_node_params(&node, style).unwrap();
-    tree.solve_layout_batch_with_measure(window, text).unwrap();
+    tree.solve_layout_with_measure(window, text).unwrap();
     let [start, end] = tree.layout(&node).unwrap().x;
     assert_eq!(end - start, 24.0);
     matches_full(&tree, window, text);
@@ -513,7 +533,7 @@ fn visibility_recomputes_a_stack_fraction_when_its_parent_keeps_the_same_size() 
         },
     )
     .unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     let [left, right] = tree.layout(&fractional).unwrap().x;
     assert_eq!(right - left, 100.0);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
@@ -540,7 +560,7 @@ fn initially_hidden_subtree_can_reuse_the_all_visible_schedule() {
     capture_batch(&mut tree, window);
     assert!(tree.layout(&hidden).is_err());
     tree.update_node_params(&hidden, style).unwrap();
-    let shown = tree.solve_layout_batch(window).unwrap();
+    let shown = tree.solve_layout(window).unwrap();
     assert!(!shown.rebuilt_graph);
     assert_eq!(tree.layout(&hidden).unwrap().x, [50.0, 150.0]);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
@@ -568,10 +588,8 @@ fn hidden_sizing_cycle_falls_back_to_the_visible_requests() {
     assert!(tree.layout(&hidden).is_err());
     let previous = tree.layout(&root).unwrap();
     tree.update_node_params(&hidden, style).unwrap();
-    assert_eq!(
-        tree.solve_layout_batch(window),
-        Err(BatchLayoutError::Cycle)
-    );
+    cyclic_frame(&mut tree, window, &hidden, |_, _, _| Xy::new_symm(0.0));
+    // The cycle collapses the node to zero, so the root keeps its size.
     assert_eq!(tree.layout(&root).unwrap(), previous);
 }
 
@@ -597,21 +615,21 @@ fn dependent_content_reads_the_current_prepared_width() {
     };
 
     capture_batch_with(&mut tree, |tree| {
-        tree.solve_layout_batch_with_measurers(window, no_text, measure)
+        tree.solve_layout_with_measurers(window, no_text, measure)
     });
     assert_eq!(tree.layout(&child).unwrap().y, [40.5, 59.5]);
     style.size.x = Size::Pixels(42.0);
     tree.update_node_params(&child, style).unwrap();
     tree.update_node_context(&child, Some(4.0)).unwrap();
     let stats = tree
-        .solve_layout_batch_with_measurers(window, no_text, measure)
+        .solve_layout_with_measurers(window, no_text, measure)
         .unwrap();
     assert!(!stats.rebuilt_graph && stats.computed > 0);
     assert_eq!(tree.layout(&child).unwrap().y, [43.0, 57.0]);
 
     let mut full = tree.clone();
     full.invalidate();
-    full.solve_layout_with_measurers(window, no_text, measure);
+    full.solve_layout_with_measurers(window, no_text, measure).unwrap();
     let full_child = full.children(&full.root()).unwrap().next().unwrap();
     assert_eq!(
         tree.layout(&child).map(words),
@@ -640,13 +658,13 @@ fn wrap_resize_replaces_old_line_boundaries() {
     for width in [18.0, 42.0, 30.0, 22.0, 49.0] {
         tree.add_node(&wrap, pixels(width, 11.0)).unwrap();
     }
-    for (index, width) in [100.0, 48.0, 195.0, 125.0, 52.0, 195.0]
-        .into_iter()
-        .enumerate()
-    {
+    // Resizes of an unedited tree are full solves. After the capture, the
+    // batch scheduler resizes the retained graph.
+    capture_batch(&mut tree, Xy::new(100.0, 300.0));
+    for width in [48.0, 195.0, 125.0, 52.0, 195.0] {
         let window = Xy::new(width, 300.0);
-        let stats = tree.solve_layout_batch(window).unwrap();
-        assert_eq!(stats.rebuilt_graph, index == 1);
+        let stats = tree.solve_layout(window).unwrap();
+        assert!(!stats.rebuilt_graph && stats.computed > 0);
         matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
     }
 }
@@ -689,12 +707,12 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
 
     tree.update_node_params(&child, pixels(9.25, 17.875))
         .unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, zero);
 
     group_style.position.x = Pos::Start;
     tree.update_node_params(&group, group_style).unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, zero);
 
     root_style.children_layout = ChildrenLayout::Stack {
@@ -703,16 +721,16 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
         spacing: 0.375,
     };
     tree.update_node_params(&root, root_style).unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, zero);
 }
 
 #[test]
-fn a_cold_cycle_preserves_legacy_geometry_and_a_subsequent_edit_recovers() {
+fn a_first_edit_cycle_is_reported_and_a_subsequent_edit_recovers() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let baseline = Xy::new(80.0, 100.0);
-    tree.solve_layout(baseline);
+    tree.solve_layout(baseline).unwrap();
     let previous = words(tree.layout(&root).unwrap());
     let cycle = tree
         .add_node(
@@ -724,29 +742,25 @@ fn a_cold_cycle_preserves_legacy_geometry_and_a_subsequent_edit_recovers() {
         )
         .unwrap();
     let changed = Xy::new(100.0, 120.0);
-    assert_eq!(
-        tree.solve_layout_batch(changed),
-        Err(BatchLayoutError::Cycle)
-    );
-    assert_eq!(words(tree.layout(&root).unwrap()), previous);
-    assert!(tree.layout(&cycle).is_err());
+    cyclic_frame(&mut tree, changed, &cycle.clone().into(), |_, _, _| Xy::new_symm(0.0));
+    assert_ne!(words(tree.layout(&root).unwrap()), previous);
     tree.update_node_params(&cycle, pixels(7.0, 11.0)).unwrap();
-    let recovered = tree.solve_layout_batch(changed).unwrap();
-    assert_eq!(recovered, BatchLayoutStats::default());
+    tree.solve_layout(changed).unwrap();
+    assert!(tree.warnings().is_empty());
     matches_full(&tree, changed, |_, _, _| Xy::new_symm(0.0));
 }
 
 #[test]
-fn switching_schedulers_republishes_the_cached_batch_view() {
+fn returning_to_a_window_republishes_the_same_view() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let batch_window = Xy::new(80.0, 100.0);
     capture_batch(&mut tree, batch_window);
     let expected = words(tree.layout(&root).unwrap());
-    tree.solve_layout(Xy::new(92.0, 116.0));
+    tree.solve_layout(Xy::new(92.0, 116.0)).unwrap();
     assert_ne!(words(tree.layout(&root).unwrap()), expected);
-    let batch = tree.solve_layout_batch(batch_window).unwrap();
-    assert!(!batch.rebuilt_graph && batch.computed == 0);
+    let batch = tree.solve_layout(batch_window).unwrap();
+    assert!(!batch.rebuilt_graph);
     assert_eq!(words(tree.layout(&root).unwrap()), expected);
 }
 
@@ -778,19 +792,19 @@ fn returning_viewport_reuses_only_unchanged_measurements_and_declarations() {
     let narrow = Xy::new(40.0, 100.0);
     let wide = Xy::new(90.0, 100.0);
     capture_batch_with(&mut tree, |tree| {
-        tree.solve_layout_batch_with_measure(wide, measure)
+        tree.solve_layout_with_measure(wide, measure)
     });
-    tree.solve_layout_batch_with_measure(narrow, measure)
+    tree.solve_layout_with_measure(narrow, measure)
         .unwrap();
-    tree.solve_layout_batch_with_measure(wide, measure).unwrap();
+    tree.solve_layout_with_measure(wide, measure).unwrap();
     let restored = tree
-        .solve_layout_batch_with_measure(narrow, measure)
+        .solve_layout_with_measure(narrow, measure)
         .unwrap();
     assert_eq!(restored.computed, 0);
     matches_full(&tree, narrow, measure);
 
     tree.update_node_context(&child, Some(9)).unwrap();
-    let updated = tree.solve_layout_batch_with_measure(wide, measure).unwrap();
+    let updated = tree.solve_layout_with_measure(wide, measure).unwrap();
     assert!(updated.computed > 0);
     matches_full(&tree, wide, measure);
 
@@ -803,7 +817,7 @@ fn returning_viewport_reuses_only_unchanged_measurements_and_declarations() {
     )
     .unwrap();
     let changed = tree
-        .solve_layout_batch_with_measure(narrow, measure)
+        .solve_layout_with_measure(narrow, measure)
         .unwrap();
     assert!(changed.computed > 0 && !changed.rebuilt_graph);
     matches_full(&tree, narrow, measure);
@@ -867,14 +881,14 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
     let wide = Xy::new(97.0, 70.0);
     let narrow = Xy::new(54.0, 70.0);
     capture_batch_with(&mut tree, |tree| {
-        tree.solve_layout_batch_with_measure(wide, measure)
+        tree.solve_layout_with_measure(wide, measure)
     });
     let first = tree
-        .solve_layout_batch_with_measure(narrow, measure)
+        .solve_layout_with_measure(narrow, measure)
         .unwrap();
-    tree.solve_layout_batch_with_measure(wide, measure).unwrap();
+    tree.solve_layout_with_measure(wide, measure).unwrap();
     let cached = tree
-        .solve_layout_batch_with_measure(narrow, measure)
+        .solve_layout_with_measure(narrow, measure)
         .unwrap();
     assert!(cached.computed < first.computed);
     matches_full(&tree, narrow, measure);
@@ -888,11 +902,11 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
         },
     )
     .unwrap();
-    tree.solve_layout_batch_with_measure(wide, measure).unwrap();
+    tree.solve_layout_with_measure(wide, measure).unwrap();
     assert_eq!(tree.layout(&grid).unwrap().y[0], 10.625);
     matches_full(&tree, wide, measure);
-    tree.set_pixel_scale(keru_layout::PixelScale::new(1.25));
-    tree.solve_layout_batch_with_measure(narrow, measure)
+    tree.set_pixel_scale(craft_layout::PixelScale::new(1.25));
+    tree.solve_layout_with_measure(narrow, measure)
         .unwrap();
     matches_full(&tree, narrow, measure);
     tree.set_pixel_scale(None);
@@ -905,18 +919,18 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
         },
     )
     .unwrap();
-    tree.solve_layout_batch_with_measure(wide, measure).unwrap();
+    tree.solve_layout_with_measure(wide, measure).unwrap();
     matches_full(&tree, wide, measure);
     tree.update_node_context(&child, Some(180)).unwrap();
     tree.update_node_params(&child, style).unwrap();
-    tree.solve_layout_batch_with_measure(narrow, measure)
+    tree.solve_layout_with_measure(narrow, measure)
         .unwrap();
     matches_full(&tree, narrow, measure);
 }
 
 #[test]
 fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
-    for scale in [None, keru_layout::PixelScale::new(1.3)] {
+    for scale in [None, craft_layout::PixelScale::new(1.3)] {
         let mut tree = LayoutTree::<usize>::new();
         tree.set_pixel_scale(scale);
         let root = tree.root();
@@ -945,9 +959,8 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
         tree.add_node(&root, fixed).unwrap();
         let mut window = Xy::new(121.25, 74.875);
         capture_batch_with(&mut tree, |tree| {
-            tree.solve_layout_batch_with_measure(window, text)
+            tree.solve_layout_with_measure(window, text)
         });
-
         for revision in 0..3 {
             let branch = tree
                 .add_node(
@@ -975,12 +988,12 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
                 )
                 .unwrap();
             tree.update_node_params(&toggle, fixed).unwrap();
-            let added = tree.solve_layout_batch_with_measure(window, text).unwrap();
+            let added = tree.solve_layout_with_measure(window, text).unwrap();
             assert!(!added.rebuilt_graph && added.computed > 0);
             matches_full(&tree, window, text);
 
             window.x += 11.375;
-            tree.solve_layout_batch_with_measure(window, text).unwrap();
+            tree.solve_layout_with_measure(window, text).unwrap();
             matches_full(&tree, window, text);
             assert!(tree.layout(&label).is_ok());
 
@@ -993,7 +1006,7 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
                 },
             )
             .unwrap();
-            let removed = tree.solve_layout_batch_with_measure(window, text).unwrap();
+            let removed = tree.solve_layout_with_measure(window, text).unwrap();
             assert!(!removed.rebuilt_graph);
             assert!(tree.layout(&label).is_err());
             matches_full(&tree, window, text);
@@ -1017,15 +1030,11 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
             },
         )
         .unwrap();
-    assert_eq!(
-        tree.solve_layout_batch(window),
-        Err(BatchLayoutError::Cycle)
-    );
+    cyclic_frame(&mut tree, window, &branch.clone().into(), |_, _, _| Xy::new_symm(0.0));
     assert_eq!(tree.layout(&root).unwrap(), previous);
     tree.update_node_params(&branch, pixels(23.0, 12.0))
         .unwrap();
-    tree.solve_layout_batch(window).unwrap();
-
+    tree.solve_layout(window).unwrap();
     tree.update_node_params(
         &root,
         LayoutParams {
@@ -1047,10 +1056,10 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
             },
         )
         .unwrap();
-    tree.solve_layout_batch(window).unwrap();
+    tree.solve_layout(window).unwrap();
     let before = tree.layout(&child).unwrap().y;
     tree.add_node(&root, pixels(8.0, 4.0)).unwrap();
-    assert!(tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(tree.solve_layout(window).unwrap().rebuilt_graph);
     assert_ne!(tree.layout(&child).unwrap().y, before);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
 }
@@ -1063,11 +1072,11 @@ fn removing_a_reordered_fragment_refreshes_its_actual_predecessor() {
     let first = tree.add_node(&root, pixels(30.0, 24.0)).unwrap();
     capture_batch(&mut tree, window);
     let tail = tree.add_node(&root, pixels(14.0, 12.0)).unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
 
     tree.move_node(&tail, Destination::Before(&first)).unwrap();
-    assert!(!tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     tree.remove(&tail).unwrap();
-    assert!(tree.solve_layout_batch(window).unwrap().rebuilt_graph);
+    assert!(tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
 }

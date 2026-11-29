@@ -8,6 +8,12 @@ use rules::{Form, Input};
 pub(crate) mod sizing_stack;
 #[path = "../src/sizing_requests.rs"]
 pub(crate) mod sizing_requests;
+#[path = "../src/capture_graph.rs"]
+pub(crate) mod capture_graph;
+#[path = "../src/ordered_plan.rs"]
+pub(crate) mod ordered_plan;
+#[path = "../src/capture_store.rs"]
+pub(crate) mod capture_store;
 #[path = "../src/sizing_child.rs"]
 mod sizing_child;
 #[path = "../src/sizing_finish.rs"]
@@ -126,13 +132,6 @@ pub proof fn declaration_sources(form: Form, stack_item: bool)
         form.contributes_to_share() == !(form is Fill),
 {}
 
-pub proof fn ranked_notification(input: u16, reader: u16)
-    requires reader >= rules::next_level(input),
-    ensures
-        rules::queueable(reader) ==> input < reader,
-        !rules::queueable(input) ==> !rules::queueable(reader),
-        rules::next_level(input) as int == if input < u16::MAX { input as int + 1 } else { u16::MAX as int },
-{}
 
 /// Local (non-slot) inputs that can change without changing the dependency graph.
 /// Inner dimensions combine padding and spacing on this axis; changing width-grid
@@ -259,17 +258,6 @@ pub proof fn batch_registers_every_reader(edits:Seq<Edit>, n:nat, r:int)
     }
 }
 
-pub proof fn sizing_edit_has_a_consumer(pending:bool, cyclic:bool, structural:bool, flow:bool, at_limit:bool)
-    ensures ({
-        let action=registration::intake(pending,cyclic,structural,flow,at_limit);
-        &&& (action is Queue) == (!pending && !cyclic && !structural && !flow && !at_limit)
-        &&& (action is Pending) ==> pending
-        &&& (action is Cycle) ==> cyclic
-        &&& (action is Region) ==> structural
-        &&& (action is Flow) ==> flow
-        &&& (action is Budget) ==> at_limit
-    }),
-{}
 
 // Ordered dependencies are stable during a successful numeric queue pass. A
 // value includes every observable result of finishing a slot (e.g. grid shape).

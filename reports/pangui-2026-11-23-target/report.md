@@ -4,9 +4,9 @@ In 126 peer comparisons across 13 workloads, the lowest speedup was **3.3462×**
 
 ## Fastest peer per workload
 
-Each speedup is the median of 21 paired peer-to-Keru time ratios. The two time columns show the median observed time for each engine in those pairs. The fastest peer is the one with the lowest median paired speedup against Keru.
+Each speedup is the median of 21 paired peer-to-Craft time ratios. The two time columns show the median observed time for each engine in those pairs. The fastest peer is the one with the lowest median paired speedup against Craft.
 
-| Workload | Keru | Fastest peer | Peer time | Speedup |
+| Workload | Craft | Fastest peer | Peer time | Speedup |
 | --- | ---: | --- | ---: | ---: |
 | `expand_with_max_constraint` | 64.760 µs | Torin | 295.674 µs | 4.6471× |
 | `expand_with_min_constraint` | 64.357 µs | Torin | 332.265 µs | 4.8952× |
@@ -40,13 +40,13 @@ Each speedup is the median of 21 paired peer-to-Keru time ratios. The two time c
 
 ## Method
 
-The paired runner uses the pinned PanGUI templates and upstream engine adapters. It alternates the order of Keru and one peer on logical CPU 4 of an Intel Xeon Platinum 8573C. Each batch consists of full solves timed with the same per-iteration wall clock as the upstream runner. It constructs the trees and invalidates their caches outside the timer. Pairing reduces the effect of timing swings observed during sequential Criterion runs. The speedup geometric means give equal weight to each included workload or peer comparison. [Sampling patch](paired-sampling.patch) · [Pinned versions, compatibility patch and build options](../pangui-2026-11-23-optimized/report.md)
+The paired runner uses the pinned PanGUI templates and upstream engine adapters. It alternates the order of Craft and one peer on logical CPU 4 of an Intel Xeon Platinum 8573C. Each batch consists of full solves timed with the same per-iteration wall clock as the upstream runner. It constructs the trees and invalidates their caches outside the timer. Pairing reduces the effect of timing swings observed during sequential Criterion runs. The speedup geometric means give equal weight to each included workload or peer comparison. [Sampling patch](paired-sampling.patch) · [Pinned versions, compatibility patch and build options](../pangui-2026-11-23-optimized/report.md)
 
-Keru's adapter stores links, parent IDs, declarations, sizing records, and output rectangles in separate arrays. The storage change added setup arrays and reduced the per-node footprint from 296 to 276 bytes on this host. The first and warmed solves allocated zero bytes in the instrumented PanGUI probe. The adapter publishes rectangle geometry on every full solve. [Dense storage patch](dense-storage.patch) · [Adapter and probe](../../benchmarks/arewelayoutyet/README.md)
+Craft's adapter stores links, parent IDs, declarations, sizing records, and output rectangles in separate arrays. The storage change added setup arrays and reduced the per-node footprint from 296 to 276 bytes on this host. The first and warmed solves allocated zero bytes in the instrumented PanGUI probe. The adapter publishes rectangle geometry on every full solve. [Dense storage patch](dense-storage.patch) · [Adapter and probe](../../benchmarks/arewelayoutyet/README.md)
 
 ## Reproduce the paired run
 
-Use the pinned upstream checkout and Taffy 0.3 compatibility patch described in the earlier report. Apply the dense storage patch to a copy of the local Keru adapter before installing it in the upstream benchmark checkout. Apply the paired-sampling patch from the upstream `benchmarks` directory. Run the same Cargo benchmark command with the features shown in the earlier report and without the Criterion arguments after `--`. The runner prints the per-sample TSV to standard output. [Earlier build instructions](../pangui-2026-11-23-optimized/report.md) · [Paired sampling patch](paired-sampling.patch)
+Use the pinned upstream checkout and Taffy 0.3 compatibility patch described in the earlier report. Apply the dense storage patch to a copy of the local Craft adapter before installing it in the upstream benchmark checkout. Apply the paired-sampling patch from the upstream `benchmarks` directory. Run the same Cargo benchmark command with the features shown in the earlier report and without the Criterion arguments after `--`. The runner prints the per-sample TSV to standard output. [Earlier build instructions](../pangui-2026-11-23-optimized/report.md) · [Paired sampling patch](paired-sampling.patch)
 
 ## Verification
 

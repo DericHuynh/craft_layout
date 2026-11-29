@@ -235,7 +235,7 @@ fn clear_marks(mark: &mut Vec<bool>, s: &Vec<usize>, Ghost(rest): Ghost<Seq<usiz
     }
 }
 
-proof fn swap_keeps_elements(s: Seq<usize>, a: int, b: int)
+pub proof fn swap_keeps_elements(s: Seq<usize>, a: int, b: int)
     requires 0 <= a < s.len(), 0 <= b < s.len(), s.no_duplicates(),
     ensures ({
         let t = s.update(a, s[b]).update(b, s[a]);
@@ -327,7 +327,7 @@ fn insertion_sort_by_rank(v: &mut Vec<usize>, rank: &Vec<usize>)
     }
 }
 
-proof fn sorted_distinct(s: Seq<usize>, o: Seq<usize>)
+pub proof fn sorted_distinct(s: Seq<usize>, o: Seq<usize>)
     requires sorted_by(s, o),
     ensures s.no_duplicates(),
 {
@@ -906,7 +906,7 @@ pub open spec fn marks_either(m: Seq<bool>, f: Seq<usize>, b: Seq<usize>) -> boo
     forall|w: int| 0 <= w < m.len() ==> (#[trigger] m[w] <==> (f.contains(w as usize) || b.contains(w as usize)))
 }
 
-proof fn disjoint_union_bounded(f: Seq<usize>, b: Seq<usize>, n: int)
+pub proof fn disjoint_union_bounded(f: Seq<usize>, b: Seq<usize>, n: int)
     requires n >= 0, f.no_duplicates(), b.no_duplicates(), below(f, n), below(b, n),
         forall|i: int| 0 <= i < b.len() ==> !f.contains(#[trigger] b[i]),
     ensures f.len() + b.len() <= n,
@@ -1101,7 +1101,7 @@ proof fn sorted_index(s: Seq<usize>, o: Seq<usize>, i: int, j: int)
     if i > j { assert(o[s[j] as int] < o[s[i] as int]); }
 }
 
-proof fn index_of(s: Seq<usize>, w: int) -> (i: int)
+pub proof fn index_of(s: Seq<usize>, w: int) -> (i: int)
     requires s.contains(w as usize), 0 <= w <= usize::MAX,
     ensures 0 <= i < s.len(), s[i] as int == w,
 {
@@ -1321,7 +1321,7 @@ pub proof fn reorder_is_topological(g: Graph, p: Graph, o0: Seq<usize>, o1: Seq<
 
 
 /// Sorting keeps both regions, since each property is stated by membership.
-proof fn sorting_keeps_regions(g: Graph, p: Graph, o0: Seq<usize>, f0: Seq<usize>, b0: Seq<usize>,
+pub proof fn sorting_keeps_regions(g: Graph, p: Graph, o0: Seq<usize>, f0: Seq<usize>, b0: Seq<usize>,
     f: Seq<usize>, b: Seq<usize>, x: int, y: int)
     requires
         forward_region(g, o0, f0, x, y), backward_region(p, o0, f0, b0, x, y),
@@ -1465,7 +1465,7 @@ fn assign_ranks(rank: &mut Vec<usize>, b: &Vec<usize>, f: &Vec<usize>, r: &Vec<u
 
 // ---------------------------------------------------------------- the structure
 
-proof fn insert_keeps_mirrors(g: Graph, p: Graph, x: int, y: int)
+pub proof fn insert_keeps_mirrors(g: Graph, p: Graph, x: int, y: int)
     requires closed(g), closed(p), mirrors(g, p), 0 <= x < g.len(), 0 <= y < g.len(), g.len() <= usize::MAX,
     ensures ({
         let h = with_edge(g, x, y);

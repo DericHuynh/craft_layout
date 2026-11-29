@@ -128,7 +128,7 @@ def main():
     std_detect = sysroot / 'lib/rustlib/src/rust/library/std_detect/src/detect'
     env = {**os.environ, 'PATH': os.pathsep.join((str(Path(kani).parent), os.environ['PATH']))}
     env['RUSTFLAGS'] = f"{env.get('RUSTFLAGS', '')} --edition=2024".strip()
-    with tempfile.TemporaryDirectory(prefix='keru-cpu-proof-') as temp:
+    with tempfile.TemporaryDirectory(prefix='craft-cpu-proof-') as temp:
         directory = Path(temp)
         prepare(directory, std_detect)
         subprocess.run([kani, '--harness', 'engine_cpu_reports', '--output-format', 'terse', 'cpu.rs'],

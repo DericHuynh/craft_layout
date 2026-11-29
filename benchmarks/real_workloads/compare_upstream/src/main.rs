@@ -1,4 +1,4 @@
-extern crate self as keru_layout;
+extern crate self as craft_layout;
 mod bridge;
 #[cfg(feature = "allocations")]
 #[path = "allocations.rs"]
@@ -23,18 +23,11 @@ use std::process::ExitCode;
 enum Mode {
     Upstream,
     UpstreamFull,
-    Tuned,
-    TunedFull,
     Batch,
+    BatchFull,
 }
 
-const MODES: [Mode; 5] = [
-    Mode::Upstream,
-    Mode::UpstreamFull,
-    Mode::Tuned,
-    Mode::TunedFull,
-    Mode::Batch,
-];
+const MODES: [Mode; 4] = [Mode::Upstream, Mode::UpstreamFull, Mode::Batch, Mode::BatchFull];
 
 impl Mode {
     fn original(self) -> bool {
@@ -44,9 +37,8 @@ impl Mode {
         match self {
             Self::Upstream => "upstream",
             Self::UpstreamFull => "upstream_full",
-            Self::Tuned => "tuned",
-            Self::TunedFull => "tuned_full",
             Self::Batch => "batch",
+            Self::BatchFull => "batch_full",
         }
     }
 }
@@ -157,7 +149,6 @@ fn main() -> ExitCode {
                 all[1].next().unwrap(),
                 all[2].next().unwrap(),
                 all[3].next().unwrap(),
-                all[4].next().unwrap(),
             ];
             if filter
                 .as_ref()

@@ -1,4 +1,4 @@
-use std::fmt::{self, Write};
+use core::fmt::{self, Write};
 
 pub(super) const SVG_NUMBER_CAPACITY: usize = 64;
 

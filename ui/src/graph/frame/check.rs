@@ -1,0 +1,314 @@
+//! Checking incremental frames against a fresh full paint, for tests
+//! (`WebApp::check_frames`): the runtime side of `ui/proofs/repaint.rs`'s
+//! premises. Built with the `std` feature only, so web builds leave it out.
+//!
+//! The model is the proof's: a frame is a sequence of drawing units on the
+//! canvas (operations, and glyphs one by one), each with a footprint and
+//! possibly an opaque interior painted one color. A pixel's color depends
+//! only on its stack: the color of the last unit painting it opaquely (or
+//! the background) and the units covering it after that, in order.
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use super::super::{El, Graph};
+use super::{Frame, Inherited, Place, Segment, child_place, clips, compute_segment};
+use crate::damage::{self, IRect};
+use crate::paint::{PaintOp, Scene};
+use alloc::rc::Rc;
+
+/// One drawing unit on the canvas, as the proof's model sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ModelUnit {
+    /// What it draws, moved onto the canvas; a glyph run without its range.
+    pub op: PaintOp,
+    /// For a glyph: its id and baseline origin bits, moved onto the canvas.
+    pub glyph: Option<(u32, u32, u32)>,
+    /// The clips it is drawn under.
+    pub clips: Rc<[PaintOp]>,
+    pub footprint: IRect,
+    /// Where it paints `color` whatever lies below.
+    pub opaque: IRect,
+    pub color: u32,
+}
+
+/// A fresh full paint: every element's segment computed anew, and the
+/// frame's units in paint order.
+pub(crate) struct FullPaint {
+    pub segments: Vec<(El, Segment)>,
+    pub units: Vec<ModelUnit>,
+    /// The first element whose extent does not cover what the walk's
+    /// completeness theorem needs (`crate::walk::covers`), if any.
+    pub uncovered: Option<String>,
+}
+
+fn strip_range(op: &PaintOp) -> PaintOp {
+    match *op {
+        PaintOp::Glyphs { font, size, color, skew, opacity, .. } => PaintOp::Glyphs { font, size, color, skew, opacity, start: 0, end: 0 },
+        ref op => op.clone(),
+    }
+}
+
+/// A unit as the renderer draws it: what, which glyph, under which clips.
+type Drawn = (PaintOp, Option<(u32, u32, u32)>, Rc<[PaintOp]>);
+
+/// The units of a scene as drawn: glyphs one by one, each with the clips
+/// open around it.
+fn scene_units(scene: &Scene) -> Vec<Drawn> {
+    let mut out = Vec::new();
+    let mut open: Vec<PaintOp> = Vec::new();
+    let mut clips: Rc<[PaintOp]> = Rc::from(Vec::new());
+    for op in &scene.ops {
+        match op {
+            PaintOp::PushClip { .. } => {
+                open.push(op.clone());
+                clips = open.clone().into();
+            }
+            PaintOp::PopClip => {
+                open.pop();
+                clips = open.clone().into();
+            }
+            PaintOp::Glyphs { start, end, .. } => {
+                let stripped = strip_range(op);
+                for g in *start as usize..*end as usize {
+                    let glyph = (scene.glyphs.ids[g], scene.glyphs.x[g].to_bits(), scene.glyphs.y[g].to_bits());
+                    out.push((stripped.clone(), Some(glyph), clips.clone()));
+                }
+            }
+            op => out.push((op.clone(), None, clips.clone())),
+        }
+    }
+    out
+}
+
+impl Graph {
+    /// A fresh paint of every element, ignoring the cached segments.
+    pub(crate) fn full_paint(&mut self) -> FullPaint {
+        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None };
+        let body = self.body;
+        let place = Place::root(self.viewport_px());
+        self.full_paint_node(body, &Inherited::root(), &place, &mut paint);
+        paint
+    }
+
+    fn full_paint_node(&mut self, el: El, inherited: &Inherited, place: &Place, paint: &mut FullPaint) {
+        let Some(data) = self.tree.context(&el).ok().flatten() else { return };
+        if !Graph::visible(data) {
+            return;
+        }
+        let segment = compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale);
+        let mut scene = Scene::default();
+        let offset = place.offset(self.scale);
+        let mut units = Vec::new();
+        segment.units(&mut units);
+        for index in 0..segment.ops.len() {
+            super::append_op(&mut scene, &segment, index, offset);
+        }
+        // `scene` holds this segment's units in order, as drawn.
+        for ((op, glyph, _), unit) in scene_units(&scene).into_iter().zip(&units) {
+            // Units with no footprint draw nothing, but the replay holds them.
+            let footprint = place.device(segment.unit_footprint(*unit, &mut self.text, self.scale));
+            let (opaque, color) = segment.unit_opaque(*unit);
+            paint.units.push(ModelUnit { op, glyph, clips: place.clips.clone(), footprint, opaque: place.device_opaque(opaque), color });
+        }
+        let next_inherited = inherited.child(data);
+        let next = child_place(&self.tree, el, data, place, self.scale);
+        let mut children = Vec::new();
+        Graph::paint_order(&self.tree, el, data, &mut children);
+        // `covers`, in device pixels: the extent holds the element's drawn
+        // rectangle and every showing child's extent.
+        let extent = place.device(data.extent.get());
+        if paint.uncovered.is_none() {
+            if !damage::includes_rect(&extent, &place.device(segment.drawn)) {
+                paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses its drawn {:?}", place.device(segment.drawn)));
+            }
+            for &child in &children {
+                if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid)) {
+                    let inner = next.device(kid.extent.get());
+                    if !damage::includes_rect(&extent, &inner) {
+                        paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses child {child:?}'s {inner:?}"));
+                    }
+                }
+            }
+            // `hit::bounded`, in content space: the extent holds the
+            // element's bounds and, unless it clips, its children's extents.
+            let own = data.extent.get();
+            if let Some(bounds) = super::device_bounds(&self.tree, el, self.scale)
+                && !damage::is_empty(&bounds)
+                && !damage::includes_rect(&own, &bounds)
+            {
+                paint.uncovered = Some(format!("{el:?}: extent {own:?} misses its bounds {bounds:?}"));
+            }
+            if !clips(data) {
+                for &child in &children {
+                    if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid))
+                        && !damage::is_empty(&kid.extent.get())
+                        && !damage::includes_rect(&own, &kid.extent.get())
+                    {
+                        paint.uncovered = Some(format!("{el:?}: extent {own:?} misses child {child:?}'s extent {:?}", kid.extent.get()));
+                    }
+                }
+            }
+        }
+        paint.segments.push((el, segment));
+        for child in children {
+            self.full_paint_node(child, &next_inherited, &next, paint);
+        }
+    }
+}
+
+fn contains(r: &IRect, x: i32, y: i32) -> bool {
+    r.x0 <= x && x < r.x1 && r.y0 <= y && y < r.y1
+}
+
+/// The stack at pixel `(x, y)`: the opaque base color (`None`: the
+/// background) and the units covering the pixel after it.
+fn stack(units: &[ModelUnit], x: i32, y: i32) -> (Option<u32>, Vec<&ModelUnit>) {
+    let mut base = None;
+    let mut over = Vec::new();
+    for unit in units {
+        if !contains(&unit.footprint, x, y) {
+            continue;
+        }
+        if contains(&unit.opaque, x, y) {
+            base = Some(unit.color);
+            over.clear();
+        } else {
+            over.push(unit);
+        }
+    }
+    (base, over)
+}
+
+/// Which units of `old` and `new` an order-preserving matching of equal
+/// units leaves unmatched. Any such matching will do: at a pixel no
+/// unmatched unit covers, both frames have the same covering units in the
+/// same order.
+fn unmatched(old: &[ModelUnit], new: &[ModelUnit]) -> (Vec<bool>, Vec<bool>) {
+    let (mut old_free, mut new_free) = (vec![true; old.len()], vec![true; new.len()]);
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        old_free[prefix] = false;
+        new_free[prefix] = false;
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < old.len() - prefix && suffix < new.len() - prefix && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix] {
+        old_free[old.len() - 1 - suffix] = false;
+        new_free[new.len() - 1 - suffix] = false;
+        suffix += 1;
+    }
+    // The middle: match each old unit to the next equal new unit.
+    let mut next = prefix;
+    for i in prefix..old.len() - suffix {
+        if let Some(j) = (next..new.len() - suffix).find(|&j| new[j] == old[i]) {
+            old_free[i] = false;
+            new_free[j] = false;
+            next = j + 1;
+        }
+    }
+    (old_free, new_free)
+}
+
+/// Whether `part` is a subsequence of `whole`.
+fn subsequence<T: PartialEq>(part: &[T], whole: &[T]) -> Result<(), usize> {
+    let mut rest = whole.iter();
+    for (i, item) in part.iter().enumerate() {
+        if !rest.any(|candidate| candidate == item) {
+            return Err(i);
+        }
+    }
+    Ok(())
+}
+
+/// Check an incremental frame against the proof's premises, given the full
+/// paints before and after it:
+///
+/// 1. the cached segments equal fresh ones;
+/// 2. outside the damage, every pixel has the same stack in both frames
+///    (checked wherever an unmatched unit paints, one pixel per cell of the
+///    units' edges, within which every stack is constant);
+/// 3. each damage rectangle replays a subsequence of the new frame holding
+///    every unit meeting it from the last unit painting all of it opaquely.
+///
+/// With these, `incremental_repaint_is_full_repaint` says the canvas equals
+/// a full repaint.
+pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, frame: &Frame) -> Result<(), String> {
+    for (el, fresh) in &after.segments {
+        let cached = graph.data(*el).map(|data| &data.segment);
+        if cached != Some(fresh) {
+            return Err(format!("stale segment for {el:?}: cached {cached:?}, fresh {fresh:?}"));
+        }
+    }
+    if let Some(uncovered) = &after.uncovered {
+        return Err(format!("extents do not cover: {uncovered}"));
+    }
+    if frame.passes.len() != frame.damage.len() {
+        return Err(format!("{} passes for {} damage rectangles", frame.passes.len(), frame.damage.len()));
+    }
+    let (old, new) = (&before.units, &after.units);
+    let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
+    let (old_shown, new_shown) = (shows(old), shows(new));
+    if !frame.full {
+        let (old_free, new_free) = unmatched(&old_shown, &new_shown);
+        let free = old_shown.iter().zip(&old_free).chain(new_shown.iter().zip(&new_free)).filter(|(_, free)| **free).map(|(unit, _)| unit.footprint);
+        let mut pieces = Vec::new();
+        for footprint in free {
+            // The footprint outside the damage.
+            let mut outside = vec![footprint];
+            for rect in &frame.damage {
+                let mut next = Vec::new();
+                for piece in outside {
+                    pieces.clear();
+                    damage::subtract::<crate::memory::Heap>(&piece, rect, &mut pieces);
+                    next.extend(pieces.iter().copied().filter(|piece| !damage::is_empty(piece)));
+                }
+                outside = next;
+            }
+            for piece in outside {
+                check_cells(&old_shown, &new_shown, &piece)?;
+            }
+        }
+    }
+    for (rect, pass) in frame.damage.iter().zip(&frame.passes) {
+        let replayed: Vec<Drawn> = scene_units(pass);
+        let drawn = |unit: &ModelUnit| (unit.op.clone(), unit.glyph, unit.clips.clone());
+        let start = new.iter().rposition(|unit| damage::includes_rect(&unit.opaque, rect) && !damage::is_empty(&unit.opaque)).unwrap_or(0);
+        let needed: Vec<_> = new[start..].iter().filter(|unit| damage::intersects(&unit.footprint, rect)).map(drawn).collect();
+        let all: Vec<_> = new.iter().map(drawn).collect();
+        if let Err(i) = subsequence(&replayed, &all) {
+            return Err(format!("pass {rect:?} replays {:?}, not in the frame's order", replayed[i]));
+        }
+        if let Err(i) = subsequence(&needed, &replayed) {
+            return Err(format!("pass {rect:?} misses {:?}", needed[i]));
+        }
+    }
+    Ok(())
+}
+
+/// Within `piece`, outside the damage, compare the stacks of every cell the
+/// units' edges cut it into.
+fn check_cells(old: &[ModelUnit], new: &[ModelUnit], piece: &IRect) -> Result<(), String> {
+    let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
+    for unit in old.iter().chain(new) {
+        if !damage::intersects(&unit.footprint, piece) {
+            continue;
+        }
+        for rect in [unit.footprint, unit.opaque] {
+            xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
+            ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| piece.y0 < y && y < piece.y1));
+        }
+    }
+    xs.sort_unstable();
+    xs.dedup();
+    ys.sort_unstable();
+    ys.dedup();
+    for &y in &ys[..ys.len() - 1] {
+        for &x in &xs[..xs.len() - 1] {
+            let (a, b) = (stack(old, x, y), stack(new, x, y));
+            if a != b {
+                return Err(format!("pixel ({x}, {y}) outside the damage changes: {a:?} vs {b:?}"));
+            }
+        }
+    }
+    Ok(())
+}

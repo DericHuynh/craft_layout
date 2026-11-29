@@ -1,6 +1,6 @@
-# `keru_layout`
+# `craft_layout`
 
-`keru_layout` is a UI layout library that uses a new algorithm. It's used in the [Keru GUI library](https://github.com/kekelp/keru/), but it's available here as a self-contained crate.
+`craft_layout` is a UI layout library that uses a new algorithm. It is a fork of `keru_layout`, the layout crate of the [Keru GUI library](https://github.com/kekelp/keru/), available here as a self-contained crate.
 
 ## The Idea
 
@@ -14,7 +14,7 @@ In short, the idea of this library is to consider the resulting graph of depende
 
 - Performance: this library is very fast. [See this page for benchmarks](https://kekelp.github.io/arewelayoutyet/). Forked from [this repo](https://github.com/marc2332/arewelayoutyet) from the Torin author.
 
-    `keru_layout` is the fastest or close to the fastest in all the categories that it supports. While other libraries have their strengths and their weaknesses, `keru_layout` is consistently fast in all cases. 
+    `craft_layout` is the fastest or close to the fastest in all the categories that it supports. While other libraries have their strengths and their weaknesses, `craft_layout` is consistently fast in all cases. 
     
     It's likely that the other libraries are going faster when their top-down or bottom-up traversals of the UI tree happen to line up with the real structure of the dependency graph, and slower when the shapes don't match as well. By traversing the dependency graph directly, the new algorithm has more consistent performance regardless of the layout.
 
@@ -34,8 +34,8 @@ The benchmark handoff covers first solves, peer engines, application edits, and 
 
 ## Usage
 
-`keru_layout` has a trait-based API similar to Taffy's low-level API.
-There's also an alternative API similar to Taffy's high-level API where the library provides a ready-to-use `LayoutTree`, but it's only meant for quick experiments, examples and testing.
+`craft_layout` has a trait-based API similar to Taffy's low-level API.
+There's also an API similar to Taffy's high-level API, where the library owns the tree: `LayoutTree`. Each node can carry a context of your type, read and edited in place with `context` and `context_mut`, and node handles are `Copy`. craft_ui builds its element graph on it.
 
 The trait-based API assumes that you already have a tree of UI elements, and that every UI element roughly corresponds to one layout element. Then, using the library looks like this:
 
@@ -72,11 +72,9 @@ Create a `LayoutTree`, then insert nodes into the layout tree to match the struc
 Use `to_svg()` to draw the resulting layout. To reuse an output buffer across frames, clear a `String` and pass it to `write_svg()` or `write_svg_with_text()`.
 
 ```rust,no_run
-use keru_layout::*;
+use craft_layout::*;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-# #[cfg(feature = "incremental")]
-# {
 let mut tree: LayoutTree = LayoutTree::new();
 let row = tree.add_node(&tree.root(), LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT })?;
 let item = tree.add_node(&row, LayoutParams { size: Xy::new(Size::Pixels(100.0), Size::Pixels(20.0)), ..LayoutParams::DEFAULT })?;
@@ -85,7 +83,6 @@ tree.solve_layout(Xy::new(800.0, 600.0));
 let rect = tree.layout(&item)?;
 // Draw the layout rectangles as SVG to inspect the layout
 std::fs::write("example.svg", tree.to_svg())?;
-# }
 # Ok(())
 # }
 ```
@@ -98,9 +95,9 @@ std::fs::write("example.svg", tree.to_svg())?;
 
 ### Custom content and pixel rounding
 
-Set `LayoutParams::content_measure` to `ContentMeasure::Independent`, `HeightForWidth`, or `WidthForHeight` for intrinsic content such as a chart or embedded view. Use `TreeAdapter::measure_content` or `LayoutTree::solve_layout_with_content_measure` to supply the content-box dimensions. The callback receives the requested axis, any resolved orthogonal content-box dimension required by the mode, and any explicit pixel maximums. Keru adds padding and applies size constraints after measurement. When both text and custom callbacks are needed, use `LayoutTree::solve_layout_with_measurers`. Register changes with `register_content_change` or `mark_content_changed` when content changes independently of layout parameters.
+Set `LayoutParams::content_measure` to `ContentMeasure::Independent`, `HeightForWidth`, or `WidthForHeight` for intrinsic content such as a chart or embedded view. Use `TreeAdapter::measure_content` or `LayoutTree::solve_layout_with_content_measure` to supply the content-box dimensions. The callback receives the requested axis, any resolved orthogonal content-box dimension required by the mode, and any explicit pixel maximums. Craft adds padding and applies size constraints after measurement. When both text and custom callbacks are needed, use `LayoutTree::solve_layout_with_measurers`. Register changes with `register_content_change` or `mark_content_changed` when content changes independently of layout parameters.
 
-Call `set_pixel_scale(Some(PixelScale::ONE))` on `LayoutData` or `LayoutTree` for whole-pixel output. Use `PixelScale::try_from(device_scale)` to validate a device scale for a higher-density grid. Keru snaps absolute edges and derives local rectangles from those same edges, so shared boundaries stay aligned. Measurements and positioning use unrounded dimensions. Pass `None` to disable rounding.
+Call `set_pixel_scale(Some(PixelScale::ONE))` on `LayoutData` or `LayoutTree` for whole-pixel output. Use `PixelScale::try_from(device_scale)` to validate a device scale for a higher-density grid. Craft snaps absolute edges and derives local rectangles from those same edges, so shared boundaries stay aligned. Measurements and positioning use unrounded dimensions. Pass `None` to disable rounding.
 
 Pixel snapping uses the CPU features reported usable by Rust. On x86-64, the scale-1.0 path rounds all four edges in binary32. Builds with SSE4.1 enabled use packed floating-point truncation. Portable x86-64 builds reuse the packed kernel for powers of two with normal binary32 reciprocals and can use AVX-512, AVX2, or SSE2 at other scales. When AVX2 is enabled for the whole build, the scaled AVX kernels can inline. Enabling both AVX2 and FMA selects the fused kernel when both features are usable. Other architectures use the scalar implementation. Rust 1.89 or newer is required to compile the AVX-512 kernel. [Dispatch and arithmetic proofs](proofs/README.md)
 
@@ -108,29 +105,28 @@ Stack placement groups in-flow leaf rectangles when a runtime-dispatched AVX ker
 
 ## Incremental Relayout
 
-The `LayoutTree` API tracks edits automatically. In a cycle-free tree, changing a size or content queues its dependent sizes. Inserting, removing, moving, or reordering children rebuilds the affected sizing dependencies. For example, moving a label between two fixed-size panels can reuse the measurements in other panels. Reordering independently sized siblings can reuse every measurement while updating their positions.
+`LayoutTree` evaluates its sizes with one of two methods, chosen when it rebuilds. Layout is an attribute grammar: each node's sizes are attributes, and each size reads sizes of its own node, its parent or its children.
 
-With a custom `TreeAdapter`, call `register_child_attached(child)?` after insertion. It reads the new parent from the updated links and returns an error for a root or detached child. Report a removal or same-parent reorder with `register_children_change(parent)`. For a move, call `register_children_change(old_parent)` and `register_child_attached(child)?` after updating both parents’ links. Use `register_node_change` for parameter changes and `register_content_change` for intrinsic content changes. If the location of a structural edit is unknown, call `register_structural_change()`. Custom adapters start saving node order and parameters when they use incremental solving, retain output rectangles, or call a host measurement function. Full solves on other adapters skip this bookkeeping. If the first unlocalized edit follows such a full solve, the solver seeds independent pixel sizes from the live tree and rebuilds the remaining dependencies. Later unlocalized edits can compare directly with the saved tree, including when the root changes. `LayoutTree` records edits as they happen and skips the topology snapshot.
+- **Ordered frames.** Most trees (Free and Stack containers with fixed, fractional, fill and content sizes, wrapped text and aspect ratios that do not form a cycle) have a static visit sequence, as Blink's LayoutNG does: content sizes go up the tree, parent-relative sizes come down, and an axis whose sizes read the other axis is visited again after it. Such a frame keeps no dependency graph. A full frame walks the sequence once. An edit recomputes the sizes it changes in sequence order, and a size whose value changed recomputes its readers, which the grammar's rules find among the slots of its node, its parent and its children. Every rebuild certifies the sequence. Each size's inputs, as the solver requests them, must come earlier in the sequence and be found by those rules, with every hidden row counted as visible, so later visibility edits stay covered. `BatchLayoutStats::ordered` reports these frames.
+- **Scheduled frames.** Any other tree (Block flow, wrapping, grids, cycles) is solved by the batch scheduler. Its first solve captures the sizing dependency graph and orders it with batch Pearce–Kelly. Later solves reevaluate only the sizes the edits reach: a dirty set over the schedule is swept in rank order, and a size whose value does not change stops the sweep from reaching its readers.
+
+Both compute each size with the same code and produce identical layouts.
+
+The `LayoutTree` API tracks edits automatically. Value edits, content edits, viewport changes and placement-only edits keep the graph. Visibility edits and edits that change which sizes depend on which capture the graph again, as do insertions, removals and moves, except for appending or removing a subtree at the end of a parent whose sizes do not read its children, which extends the graph in place. Content measurements are remembered per node by their exact inputs and reused until `mark_content_changed`, `update_node_context` or `invalidate()`; wrapped text heights are remembered the same way.
+
+With a custom `TreeAdapter`, `solve_layout` is always a full solve and needs no registrations. `solve_layout_incremental` uses the batch scheduler after registered edits: call `register_child_attached(child)?` after an insertion (it returns an error for a root or detached child), `register_children_change(parent)` after a removal or reorder (for a move, also `register_child_attached(child)?`), `register_node_change` for parameter changes, `register_content_change` for content changes, and `register_structural_change()` when the location of an edit is unknown. The first incremental solve captures the graph, including on a tree that was never solved; after a full solve it reuses the full solve's measurements. Adapters that return `true` from `retains_output_rects()` receive only the rectangles whose bits changed. `solve_layout_incremental_checked` solves incrementally, publishes a full solve, compares the two complete ordered views bit for bit, and returns `BatchLayoutError::CheckMismatch` when they differ. Incremental solves return the scheduler's statistics.
 
 Measurement results must be repeatable for the same node, constraints, and content. Report content changes so the solver can invalidate reused measurements. Callbacks can update private caches or logs while keeping the current solve's layout inputs stable.
 
 Adapters that use Verus can implement `measurement::Measurer` to prove that their executable measurement code returns the same bits for the same inputs. The contract supports mutable caches and runs without a verifier dependency in ordinary Rust builds. [Downstream measurement verification](proofs/README.md#verify-a-downstream-measurer)
 
-When `LayoutTree` appends or removes unbounded `Fill` leaves at the end of a stack, it can update the shared dimension while retaining independent cross-axis measurements. If gaps or fixed-size siblings already consume all available space, repeated tail edits can also preserve all earlier rectangles in a start-aligned stack.
+When sizes depend on each other in a cycle, the solver breaks the cycle the way a depth-first search over the sizes does: a size that reads another size still being computed sees its provisional value (zero, or infinity for a maximum), and the size being computed then finishes normally, including its minimum and maximum. The warnings name each such size. The batch scheduler finds the same back edges from the captured graph and reproduces this layout; a tree whose cycle runs through a grid is solved by the full solver's search on every frame, since grid cells and tracks are part of what a back edge's reader sees.
 
-Structural edits can be batched with a resize, a content change, or a change to a sizing cycle. For general edits, the solver walks the live tree to locate affected regions. Shared fill sizes, grid cells, wrap lines, and collapsed block margins can carry the work up to the root. Within those regions, it reuses independent leaf sizes, measurements with matching constraints, and unchanged subtrees behind fixed-size boundaries.
+The batch scheduler's graph capture, order repair, rank installation, dependency rows, dirty sweep and cycle cut are verified with Verus, together with the theorem that a sweep with exact change reports computes the same sizes as a fresh evaluation. So are ordered frames: their certification, reader search, edit sweep and full walk, down to the theorem that each leaves every size consistent with its inputs, and that consistent sizes are unique. The verification guide lists what the proofs cover and what still rests on tests. [Layout proofs](proofs/README.md)
 
-`LayoutTree` can retain the last layout on idle frames with the same viewport and scale. Position, anchor, origin flip, and overflow edits can go directly to placement. Numeric sizing changes mark the affected branch and any in-flow siblings whose positions depend on it. Placement retains the output of unaffected branches. Resizing the viewport or changing the pixel scale refreshes output across the tree. Custom adapters receive all output rectangles by default and can opt into partial writes with `retains_output_rects()`. `solve_layout_incremental_checked` compares the sizing words and the complete ordered absolute and local view when a candidate is available. It always publishes the engine’s canonical full result.
+### Cargo features
 
-Numeric edits budget ranked sizing work by distinct affected nodes, with a separate hard limit on slot computations. Repeated viewport edits can reuse a bounded dependency schedule when the edit inputs and dependency shape match. A numeric Width-grid edit can reuse its cell assignments when the ordered items and normalized column count agree. Placement uses the current grid rectangle.
-
-The proof suite compares the ordered absolute and local rectangles of a retained view with a fresh full build across successive edits. It also checks the production grid search, Fill compaction, sibling traversal and pixel snapping. The verification guide describes which paths share verified Rust code and which still depend on a model of the adapter or solver. [Layout proofs](proofs/README.md)
-
-Placement-only changes in wrapping and block layouts reuse measured sizes. Flow replay rebuilds line and margin data and retains clean measurements when their inputs still match. Eligible Block trees compute widths from parent to child and fold heights and margins in sibling order. When a Width grid's track size can be resolved early, preparation uses that size to resolve its children and reuse independent branches. Re-enabling a child can reuse its saved sizing when its declarations, visible descendants, and track width still agree.
-
-Large batches can use root replay if edit intake reaches its limit before sizing starts. Full solves handle the initial frame, explicit invalidation, and work that cannot safely reuse prior sizing. `LayoutTree` keeps a bounded cache of wrapped text heights for matching width bits. Report content edits or call `invalidate()` when the measurer changes. Disable the `incremental` feature to omit change tracking and use full solves through `TreeAdapter`.
-
-The opt-in `batch-pilot` feature uses the default solver for the first layout. When a later solve needs work, it builds a retained sizing graph and uses batch Pearce–Kelly for its ordering and graph edits. [Pilot API and benchmarks](benchmarks/topological_order/README.md#layout-pilot)
+The crate is `no_std` with `alloc` and builds for `wasm32-unknown-unknown`. The default `std` feature adds run-time CPU detection for the SIMD paths; without it, they follow the compile-time target features. `compact` favors code size, as for the web: sizing descends through a shorter native chain before it spills to its heap stack. Layouts are identical either way.
 
 ## FAQ
 

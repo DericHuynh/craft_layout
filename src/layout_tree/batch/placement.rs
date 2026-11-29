@@ -2,7 +2,7 @@ use super::super::LayoutNode;
 use super::{Frame, Host, Node, NodeKey, State};
 use crate::placement_work::PlacementWork;
 use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, SameInput, Size, Kernel};
-use slotmap::SlotMap;
+use crate::layout_tree::arena::Arena as SlotMap;
 
 impl State {
     pub(super) fn note_visibility(
@@ -17,7 +17,7 @@ impl State {
         let Some(frame) = self.frame.as_mut().filter(|frame| frame.covers_visibility) else {
             return false;
         };
-        let Some(&row) = frame.indices.get(&key) else {
+        let Some(row) = frame.indices.get(&key) else {
             return false;
         };
         let old_with_new_visibility = LayoutParams {
@@ -33,10 +33,8 @@ impl State {
         self.visibility_roots.push(key);
         // Refresh needs the last settled flag to detect changes inherited
         // by descendants or canceled by another edit before the next solve.
-        frame.params[row] = LayoutParams {
-            disabled: frame.params[row].disabled,
-            ..*new
-        };
+        let disabled = frame.params[row].disabled;
+        frame.params.set(row, &LayoutParams { disabled, ..*new });
         self.visibility_dirty = true;
         if !old_with_new_visibility.same_input(new) {
             self.queue_placement(key);
@@ -83,13 +81,14 @@ impl State {
                 frame
                     .indices
                     .get(&parent)
-                    .is_some_and(|&row| !frame.records[row].flags.is_block_item())
+                    .is_some_and(|row| !frame.records[row].flags.is_block_item())
             })
     }
 
     pub(in crate::layout_tree) fn retain_reorder(
         &mut self,
         records: &SlotMap<NodeKey, LayoutNode>,
+        table: &crate::params_table::ParamsTable,
         touched: [Option<NodeKey>; 4],
         parent: NodeKey,
         layout: ChildrenLayout,
@@ -112,7 +111,7 @@ impl State {
             frame.nodes[row] = Some(node);
         }
         self.graph_dirty = false;
-        let parent_style = &records[parent].params;
+        let parent_style = table.get(records[parent].params);
         if has_intrinsic_declaration(parent_style) || matches!(layout, ChildrenLayout::Stack { .. })
         {
             // Recompute the parent producers because in-flow sizes are folded
@@ -148,7 +147,7 @@ impl Frame {
         last_parked: Option<usize>,
     ) -> (Option<usize>, bool) {
         let [key] = roots else { return (None, false) };
-        let Some(&row) = self.indices.get(key) else {
+        let Some(row) = self.indices.get(key) else {
             return (None, false);
         };
         let Some(parent) = self.nodes[row].and_then(Node::parent) else {
@@ -198,17 +197,24 @@ impl Frame {
         }
     }
 
+    /// Place `row`'s subtree again without changing its sizes. Hiding a
+    /// branch unpublishes its rectangles; when showing it again before the
+    /// next solve cancels the edit, nothing else re-places the branch.
+    pub(super) fn republish_subtree(&mut self, row: usize) {
+        mark_subtree(&self.nodes, &mut self.records, row);
+    }
+
     fn updated_sibling_links(
         &self,
         records: &SlotMap<NodeKey, LayoutNode>,
         key: NodeKey,
     ) -> Option<(usize, Node)> {
-        let row = *self.indices.get(&key)?;
+        let row = self.indices.get(&key)?;
         let old = self.nodes[row]?;
         let record = records.get(key)?;
         let resolve = |link| match link {
             None => Some(None),
-            Some(key) => self.indices.get(&key).copied().map(Some),
+            Some(key) => self.indices.get(&key).map(Some),
         };
         if old.parent() != resolve(record.parent)? {
             return None;
@@ -230,7 +236,7 @@ impl Frame {
     ) {
         self.stack_placement.note_dirty_marks();
         for key in edits {
-            let Some(&node) = self.indices.get(key) else {
+            let Some(node) = self.indices.get(key) else {
                 continue;
             };
             if !self.params[node].disabled {
@@ -300,9 +306,11 @@ fn mark_subtree(nodes: &[Option<Node>], records: &mut [NodeLayoutData], node: us
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
     use super::*;
     use crate::{
-        Anchor, Arrange, BatchLayoutStats, Destination, LayoutTree, MainAxisCellSize, PixelScale,
+        Anchor, Arrange, Destination, LayoutTree, MainAxisCellSize, PixelScale,
         Pos, WindowOverflow, Xy,
     };
 
@@ -315,18 +323,14 @@ mod tests {
     }
 
     fn capture_batch(tree: &mut LayoutTree, viewport: Xy<f32>) {
-        assert_eq!(
-            tree.solve_layout_batch(viewport).unwrap(),
-            BatchLayoutStats::default()
-        );
-        tree.invalidate();
-        assert!(tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        // The first solve captures the scheduler's graph.
+        assert!(tree.solve_layout(viewport).unwrap().rebuilt_graph);
     }
 
     fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<f32>) {
         let mut fresh = tree.clone();
         fresh.invalidate();
-        fresh.solve_layout(viewport);
+        fresh.solve_layout(viewport).unwrap();
         let bits = |tree: &LayoutTree| {
             let mut pending = vec![tree.root()];
             let mut output = Vec::new();
@@ -337,7 +341,7 @@ mod tests {
                         .map(|rect| [rect.x.map(f32::to_bits), rect.y.map(f32::to_bits)]),
                 );
                 let first = pending.len();
-                pending.extend(tree.children(&node).unwrap().map(Into::into));
+                pending.extend(tree.children(&node).unwrap().map(crate::NodeId::from));
                 pending[first..].reverse();
             }
             output
@@ -424,7 +428,7 @@ mod tests {
             style.anchor.x = Anchor::Center;
             style.window_overflow.x = WindowOverflow::Clamp;
             tree.update_node_params(&free, style).unwrap();
-            let stats = tree.solve_layout_batch(viewport).unwrap();
+            let stats = tree.solve_layout(viewport).unwrap();
             assert!(!stats.rebuilt_graph && stats.computed == 0);
             assert_fresh_bits(&tree, viewport);
         }
@@ -441,14 +445,14 @@ mod tests {
         capture_batch(&mut tree, viewport);
         tree.move_node(&left, Destination::LastChildOf(&root))
             .unwrap();
-        let stats = tree.solve_layout_batch(viewport).unwrap();
+        let stats = tree.solve_layout(viewport).unwrap();
         assert!(!stats.rebuilt_graph && stats.computed == 0);
         assert_eq!(tree.children(&root).unwrap().next(), Some(right));
 
         let mut style = *tree.params(&child).unwrap();
         style.position = Xy::new(Pos::End, Pos::Pixels(7.5));
         tree.update_node_params(&child, style).unwrap();
-        tree.solve_layout_batch(viewport).unwrap();
+        tree.solve_layout(viewport).unwrap();
         assert_fresh_bits(&tree, viewport);
     }
 
@@ -479,7 +483,7 @@ mod tests {
         for disabled in [true, false, true, false] {
             style.disabled = disabled;
             tree.update_node_params(&branch, style).unwrap();
-            assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+            assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
             assert_eq!(tree.layout(&nested).is_err(), disabled);
             assert_eq!(tree.layout(&sibling).unwrap() == baseline, !disabled);
             assert_fresh_bits(&tree, viewport);
@@ -491,7 +495,7 @@ mod tests {
         tree.update_node_params(&branch, style).unwrap();
         style.position.x = Pos::Pixels(48.375);
         tree.update_node_params(&branch, style).unwrap();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert_ne!(tree.layout(&sibling).unwrap(), baseline);
         assert_fresh_bits(&tree, viewport);
     }
@@ -508,11 +512,11 @@ mod tests {
         tree.update_node_params(&child, style).unwrap();
         style.disabled = true;
         tree.update_node_params(&child, style).unwrap();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert!(tree.layout(&child).is_err());
         style.disabled = false;
         tree.update_node_params(&child, style).unwrap();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert!(tree.layout(&child).is_ok());
         assert_fresh_bits(&tree, viewport);
     }
@@ -536,7 +540,7 @@ mod tests {
         style.position = Xy::new(Pos::Pixels(110.75), Pos::Pixels(19.375));
         style.window_overflow.x = WindowOverflow::Clamp;
         tree.update_node_params(&popup, style).unwrap();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert_fresh_bits(&tree, viewport);
         let before = tree.layout(&child).unwrap();
 
@@ -546,7 +550,7 @@ mod tests {
         tree.update_node_params(&popup, style).unwrap();
         style.disabled = false;
         tree.update_node_params(&popup, style).unwrap();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert_ne!(tree.layout(&child).unwrap(), before);
         assert_fresh_bits(&tree, viewport);
     }
@@ -579,7 +583,7 @@ mod tests {
         let before = tree.layout(&parent).unwrap();
         style.disabled = true;
         tree.update_node_params(&visible, style).unwrap();
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert_ne!(tree.layout(&parent).unwrap(), before);
         assert_fresh_bits(&tree, viewport);
     }
@@ -604,39 +608,34 @@ mod tests {
         let measure = |_, content: Option<&mut ()>, _| {
             Xy::new(if content.is_some() { 40.0 } else { 23.0 }, 12.0)
         };
-        let first = tree
-            .solve_layout_batch_with_measure(viewport, measure)
-            .unwrap();
-        assert_eq!(first, BatchLayoutStats::default());
-        tree.invalidate();
         let captured = tree
-            .solve_layout_batch_with_measure(viewport, measure)
+            .solve_layout_with_measure(viewport, measure)
             .unwrap();
         assert!(captured.rebuilt_graph);
         let before = tree.layout(&label).unwrap();
         style.disabled = true;
         tree.update_node_params(&popup, style).unwrap();
-        tree.solve_layout_batch_with_measure(viewport, measure)
+        tree.solve_layout_with_measure(viewport, measure)
             .unwrap();
         style.disabled = false;
         tree.update_node_params(&popup, style).unwrap();
         let stats = tree
-            .solve_layout_batch_with_measure(viewport, measure)
+            .solve_layout_with_measure(viewport, measure)
             .unwrap();
         assert!(!stats.rebuilt_graph && stats.computed == 0);
         assert_eq!(tree.layout(&label).unwrap(), before);
 
         style.disabled = true;
         tree.update_node_params(&popup, style).unwrap();
-        tree.solve_layout_batch_with_measure(viewport, measure)
+        tree.solve_layout_with_measure(viewport, measure)
             .unwrap();
         tree.update_node_context(&label, Some(())).unwrap();
-        tree.solve_layout_batch_with_measure(viewport, measure)
+        tree.solve_layout_with_measure(viewport, measure)
             .unwrap();
         style.disabled = false;
         tree.update_node_params(&popup, style).unwrap();
         let stats = tree
-            .solve_layout_batch_with_measure(viewport, measure)
+            .solve_layout_with_measure(viewport, measure)
             .unwrap();
         assert!(!stats.rebuilt_graph && stats.computed > 0);
         let rect = tree.layout(&label).unwrap();
@@ -671,7 +670,7 @@ mod tests {
             let before = tree.layout(&first).unwrap();
             tree.move_node(&second, Destination::Before(&first))
                 .unwrap();
-            let stats = tree.solve_layout_batch(viewport).unwrap();
+            let stats = tree.solve_layout(viewport).unwrap();
             assert!(!stats.rebuilt_graph);
             assert_ne!(tree.layout(&first).unwrap(), before);
             assert_fresh_bits(&tree, viewport);
@@ -707,7 +706,7 @@ mod tests {
         for node in small {
             tree.move_node(&node, Destination::Before(&large)).unwrap();
         }
-        assert!(!tree.solve_layout_batch(viewport).unwrap().rebuilt_graph);
+        assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert_ne!(tree.layout(&fill).unwrap(), before);
         assert_fresh_bits(&tree, viewport);
     }

@@ -1,4 +1,4 @@
-use keru_layout::*;
+use craft_layout::*;
 
 fn stack(axis: Axis, spacing: f32, padding: f32) -> LayoutParams {
     LayoutParams {
@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tree.add_node_with_context(&vstack, text(Xy::new(Size::FitContent, Size::FitContent)), "Single line text")?;
     tree.add_node_with_context(&vstack, text(Xy::new(Size::Fill, Size::FitContent)), "Paragraph with wrapping text. The height depends on the width. Paragraph with wrapping text. The height depends on the width. Paragraph with wrapping text. The height depends on the width. ")?;
 
-    tree.solve_layout_with_measure(Xy::new(600.0, 450.0), measure_monospace_text);
+    tree.solve_layout_with_measure(Xy::new(600.0, 450.0), measure_monospace_text).unwrap();
     for warning in tree.warnings() {
         println!("Warning: {}", warning);
     }

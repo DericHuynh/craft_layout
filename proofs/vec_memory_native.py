@@ -42,7 +42,7 @@ NAMES = ('vec_write_spare', 'vec_write_spare_zst', 'vec_clear_copy', 'vec_empty_
 def main():
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
-        (work / 'kernel.rs').write_text(f'#[path = r"{SOURCE}"] mod vec_memory;\n' + WRAPPERS)
+        (work / 'kernel.rs').write_text(f'extern crate alloc;\n#[path = r"{SOURCE}"] mod vec_memory;\n' + WRAPPERS)
         subprocess.run(['rustc', '--edition=2024', '--crate-type=lib', '-Adead_code',
                         '--emit=llvm-ir', '-Copt-level=3', '-Coverflow-checks=yes',
                         'kernel.rs', '-o', 'memory.ll'], cwd=work, check=True)

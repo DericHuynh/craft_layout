@@ -288,7 +288,7 @@ impl Margin {
 
 #[cfg(not(verus_keep_ghost))]
 impl Debug for Margin {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.as_px() {
             Some(pixels) => f.debug_tuple("Pixels").field(&pixels).finish(),
             None => f.write_str("Auto"),

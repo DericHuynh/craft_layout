@@ -1,9 +1,9 @@
-//! PanGUI template adapter for the local `keru_layout` crate.
+//! PanGUI template adapter for the local `craft_layout` crate.
 //!
 //! Based on arewelayoutyet's MIT-licensed `keru_layout_helpers.rs`.
 
 use crate::pangui_template::{BenchmarkSize, FlowDirection, LayoutNode, SizeMode, WrapMode};
-use keru_layout::{
+use craft_layout::{
     Arrange, Axis, ChildrenLayout, LayoutData, LayoutParams, Margin, NodeLayoutData, Pos, Size,
     TreeAdapter, Xy, XyRect,
 };
@@ -149,12 +149,17 @@ impl TreeAdapter for Tree {
     }
 }
 
-pub struct KeruLayoutTree {
+/// The name arewelayoutyet's runner (`benches/pangui.rs`) uses for the
+/// adapter it compiles from this file.
+#[allow(dead_code)]
+pub type KeruLayoutTree = CraftLayoutTree;
+
+pub struct CraftLayoutTree {
     tree: Tree,
     window: Xy<f32>,
 }
 
-impl KeruLayoutTree {
+impl CraftLayoutTree {
     pub fn new(template: &LayoutNode, width: f32, height: f32) -> Option<Self> {
         let mut tree = Tree { nodes: Vec::with_capacity(count(template) + 1), layout: LayoutData::new() };
         tree.push(0, LayoutParams::DEFAULT)?;

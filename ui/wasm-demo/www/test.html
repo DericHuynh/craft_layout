@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>craft_ui canvas input test</title>
+  <style>html, body { margin: 0; height: 100%; } canvas { display: block; width: 100vw; height: 100vh; }</style>
+</head>
+<body>
+  <canvas id="app" tabindex="0"></canvas>
+  <script type="module">
+    // Drive the page's real input path: pointer events on the canvas, as a
+    // user's clicks would arrive. `?x=&y=&clicks=` aim at a point.
+    import { run } from './craft-canvas.js';
+    const canvas = document.getElementById('app');
+    await run(canvas, './craft_ui_wasm_demo.wasm');
+    const params = new URLSearchParams(location.search);
+    const [x, y, clicks] = ['x', 'y', 'clicks'].map((key) => Number(params.get(key) || 0));
+    const at = { clientX: x, clientY: y, bubbles: true, pointerId: 1, button: 0, isPrimary: true };
+    for (let i = 0; i < clicks; i++) {
+      canvas.dispatchEvent(new PointerEvent('pointermove', at));
+      canvas.dispatchEvent(new PointerEvent('pointerdown', at));
+      canvas.dispatchEvent(new PointerEvent('pointerup', at));
+    }
+  </script>
+</body>
+</html>

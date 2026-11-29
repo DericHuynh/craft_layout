@@ -6,29 +6,30 @@ The adapter uses the 13 PanGUI templates and parser from `arewelayoutyet` at `b1
 
 ```sh
 python3 benchmarks/arewelayoutyet/compare.py --cpu 4 --pairs 15 \
-  /path/to/arewelayoutyet /path/to/baseline-keru /path/to/candidate-keru
+  /path/to/arewelayoutyet /path/to/baseline-craft /path/to/candidate-craft
 ```
 
 Use a CPU available on the host or omit `--cpu`. The probe compiles the same adapter twice in release mode with each checkout's default features. It excludes template parsing, tree construction, and geometry hashing from timing. The reported change is the median of paired warmed solve times. Process order alternates between pairs. The probe reports allocation counts and requested bytes for the first solve and the warmed batch, and checks the absolute edge hash across all runs. The measured node count excludes the viewport root.
 
 ## Use the upstream Criterion runner
 
-Copy `adapter.rs` over `benchmarks/src/keru_layout_helpers.rs` in the upstream checkout. Run the following command from that checkout's `benchmarks` directory with an absolute path to the local Keru checkout. [Adapter source](adapter.rs)
+The harness expects upstream's crate, so it names it `keru_layout` in its dependency, its feature, the adapter file it compiles (`src/keru_layout_helpers.rs`) and the adapter type (`KeruLayoutTree`, which `adapter.rs` provides as an alias of `CraftLayoutTree`). Cargo's `[patch]` matches packages by name, so it cannot substitute `craft_layout`. Instead, replace the harness's dependency with this checkout and point its `keru_layout` feature at it, as below. Copy `adapter.rs` over `benchmarks/src/keru_layout_helpers.rs` in the upstream checkout. Run the following command from that checkout's `benchmarks` directory with an absolute path to the local Craft checkout. [Adapter source](adapter.rs)
 
 ```sh
-cargo --config 'patch.crates-io.keru_layout.path="/path/to/keru"' \
-  bench --bench pangui --features keru_layout -- keru_layout
+sed -i -e 's|^keru_layout = {.*|craft_layout = { path = "/path/to/craft_layout", optional = true }|' \
+  -e 's|"dep:keru_layout"|"dep:craft_layout"|' Cargo.toml
+cargo bench --bench pangui --features keru_layout -- keru_layout
 ```
 
 The source adapter derives from the MIT-licensed upstream Keru adapter. [Upstream adapter](https://github.com/DericHuynh/arewelayoutyet/blob/b1f5ff86eae840705950ae037f8d397e0f20a0a2/benchmarks/src/keru_layout_helpers.rs) · [Upstream license](LICENSE)
 
 ## Compare Batch Pearce–Kelly with the upstream engines
 
-Use a scratch checkout at the pinned arewelayoutyet revision. The paired runner keeps the upstream PanGUI templates, peer adapters, and adapter coverage. It adds three local timings for the dense full solver and the default and batch solvers on identical owned `LayoutTree` inputs. Before each timed solve it invalidates the previous layout values. A warm batch solve can reuse its dependency graph. Template parsing, tree construction, invalidation, and geometry checks happen outside the timer.
+Use a scratch checkout at the pinned arewelayoutyet revision. The paired runner keeps the upstream PanGUI templates, peer adapters, and adapter coverage. It adds two local timings: the dense `TreeAdapter`, which runs the full depth-first solve, and the owned `LayoutTree`, whose frames all run on the batch Pearce–Kelly scheduler, on identical inputs. Before each timed solve it invalidates the previous layout values. A warm batch solve reuses its dependency graph. Template parsing, tree construction, invalidation, and geometry checks happen outside the timer.
 
-Each peer and workload pair gets 21 samples. The runner rotates the four modes and computes the mean time of individually timed solves per sample. The summary uses paired medians for ratios. Standard error reports both the first Batch API solve, which uses the default solver, and the first invalidated Batch solve, which captures and evaluates the retained graph. `PANGUI_VERIFY_ONLY=1` checks exact absolute rectangle bits across all three Keru modes on the first solve, after handoff, and after a retained solve. `PANGUI_FILTER` selects a template by name substring.
+Each peer and workload pair gets 21 samples. The runner rotates the three modes (dense, batch, peer) and computes the mean time of individually timed solves per sample. The summary uses paired medians for ratios. Standard error reports the first batch solve, which captures and evaluates the dependency graph. `PANGUI_VERIFY_ONLY=1` checks exact absolute rectangle bits between the two Craft solvers on the first solve and after a retained solve. `PANGUI_FILTER` selects a template by name substring.
 
-The Batch API shares the ordinary owned solver’s first pass and allocates its Pearce–Kelly workspace on the first later call that needs it. The latest first-solve run compares the optimized Batch entry against frozen owned and earlier Batch builds. [First-solve runner](../first_solve/README.md) · [First-solve optimization and samples](../../reports/pangui-2026-11-24-first-pass-optimization/report.md) · [Earlier first-pass comparison](../../reports/pangui-2026-11-24-first-pass-parity/report.md) · [Default-first and handoff results](../../reports/pangui-2026-11-24-default-first/report.md)
+The reports linked here predate the removal of the owned full solver, when the first solve still ran that solver's pass before handing off to the batch scheduler. [First-solve runner](../first_solve/README.md) · [First-solve optimization and samples](../../reports/pangui-2026-11-24-first-pass-optimization/report.md) · [Earlier first-pass comparison](../../reports/pangui-2026-11-24-first-pass-parity/report.md) · [Default-first and handoff results](../../reports/pangui-2026-11-24-default-first/report.md)
 
 Run these commands from the `craft_layout` checkout. Use a CPU available on the host or omit `taskset`. [Taffy 0.3 compatibility patch](../../reports/pangui-2026-11-23-optimized/taffy03-compat.patch) · [Peer timing boundaries](../../reports/pangui-2026-11-23-optimized/report.md#method)
 
@@ -51,10 +52,11 @@ harness = false
 required-features = ["keru_layout"]
 TOML
 cd "$bench_dir"
+sed -i -e "s|^keru_layout = {.*|craft_layout = { path = \"$craft_root\", optional = true }|" \
+  -e 's|"dep:keru_layout"|"dep:craft_layout"|' Cargo.toml
 BINDGEN_EXTRA_CLANG_ARGS="-idirafter $(gcc -print-file-name=include)" \
-  taskset -c 4 cargo --config "patch.crates-io.keru_layout.path=\"$craft_root\"" \
-  bench --bench pangui_batch \
-  --features cephal,clay,backer,ply,yoga,taffy03,morphorm,torin,keru_layout/batch-pilot,hooke,ui-layout \
+  taskset -c 4 cargo bench --bench pangui_batch \
+  --features cephal,clay,backer,ply,yoga,taffy03,morphorm,torin,keru_layout,hooke,ui-layout \
   > paired.tsv
 python3 "$adapter_dir/summarize_batch.py" paired.tsv
 ```

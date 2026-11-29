@@ -1,6 +1,8 @@
 //! Full and regional sizing passes over a prepared tree.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, Size, X, Xy, Y};
 use crate::prepare_frame::FrameFloat;
 use crate::node_flags::NodeFlags;
@@ -12,8 +14,6 @@ use crate::sizing_fill;
 use crate::vec_memory::VecMemory;
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::cycle_rules;
-#[cfg(not(verus_keep_ghost))]
-use crate::margin_storage;
 #[cfg(not(verus_keep_ghost))]
 use crate::tree_walk::{self as walk, AncestorLinks, LinkModel};
 #[cfg(verus_keep_ghost)]
@@ -28,11 +28,8 @@ mod root_requests;
 use root_requests::visit_sizing_roots;
 #[cfg(verus_keep_ghost)]
 use crate::production_schedule::kernel::visit_sizing_roots;
-#[cfg(not(verus_keep_ghost))]
-use crate::{StructuralChange, region_policy, solve::grid_state};
 #[cfg(verus_keep_ghost)]
-use crate::{grid::frame::state as grid_state, publication::IncrementalRelayoutOutcome,
-    margin_storage::kernel as margin_storage, structural_plan::policy as region_policy, structural::kernel::StructuralChange};
+use crate::{grid::frame::state as grid_state, margin_storage::kernel as margin_storage};
 #[cfg(verus_keep_ghost)]
 use crate::prepare_nodes::live;
 #[cfg(verus_keep_ghost)]
@@ -219,8 +216,6 @@ pub(crate) open spec fn seeded_viewport(record: crate::node_data::NodeLayoutData
     let fy = cycle_rules::slot_index(Y.index(), Kind::Final) as int;
     &&& record.values@[rx] == window.x && record.values@[fx] == window.x
     &&& record.values@[ry] == window.y && record.values@[fy] == window.y
-    &&& record.levels@[rx] == 0 && record.levels@[ry] == 0
-    &&& record.levels@[fx] == 1 && record.levels@[fy] == 1
     &&& !record.flags.is_block_item()
     &&& record.flags.0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT == 0
     &&& cycle_rules::read_state(record.flags.0, rx as u32) == SOLVED
@@ -319,9 +314,6 @@ pub(crate) trait Access: StartActions {
     fn margins(&mut self) -> &mut Vec<Self::Margin>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
-    fn margin_scratch(&mut self) -> &mut Vec<Self::Margin>;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool);
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
@@ -352,8 +344,6 @@ pub(crate) trait Access: StartActions {
     #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (left == right), no_unwind))]
     fn same_id(&self, left: Self::Id, right: Self::Id) -> bool;
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out <= 32, no_unwind))]
-    fn ones(word: u32) -> u32;
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -469,73 +459,6 @@ fn following_in_subtree<T: Access + ?Sized>(tree: &T, root: T::Id, node: T::Id, 
     #[cfg(verus_keep_ghost)]
     proof! { tree.order().node_facts(node); }
     walk::next(&links, root, node, child, #[cfg(verus_keep_ghost)] path)
-}
-
-/// A simple wrapping parent has no in-flow child reading its line share or
-/// cross metric. Its remaining sizing dependencies keep the same ranks when
-/// the line boundaries move.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires live(tree, wrap), tree.order().ordered(), tree.order().closed_subtrees(),
-    no_unwind
-))]
-fn independent_wrap_items<T: Access + ?Sized>(tree: &T, wrap: T::Id) -> bool {
-    let mut child = tree.first(wrap);
-    #[cfg(verus_keep_ghost)]
-    proof! { tree.order().node_facts(wrap); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant child.is_some() ==> inside(tree.order(), wrap, child.unwrap()),
-          live(tree, wrap), tree.order().ordered(), tree.order().closed_subtrees(),
-        decreases remaining(tree.order(), wrap, child),
-    ))]
-    while let Some(node) = child {
-        let p = tree.params(node);
-        if !p.disabled && !p.free_placement
-            && (p.size.x.is_flex() || p.size.y.is_flex()
-                || matches!(p.min_size.x, Some(Size::Fill | Size::Frac(_)))
-                || matches!(p.min_size.y, Some(Size::Fill | Size::Frac(_)))
-                || matches!(p.max_size.x, Some(Size::Fill | Size::Frac(_)))
-                || matches!(p.max_size.y, Some(Size::Fill | Size::Frac(_))))
-        {
-            return false;
-        }
-        child = following_in_subtree(tree, wrap, node, false);
-    }
-    true
-}
-
-/// Inspect only live, enabled branches. The result can be retained until a
-/// registered change alters the declaration forms or child membership.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires tree.order().ordered(), tree.order().closed_subtrees(),
-    no_unwind
-))]
-pub(crate) fn numeric_wrap_shape<T: Access + ?Sized>(tree: &T) -> bool {
-    let root = tree.root_id();
-    let mut next = Some(root);
-    #[cfg(verus_keep_ghost)]
-    proof! { tree.order().node_facts(root); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant next.is_some() ==> inside(tree.order(), root, next.unwrap()),
-            live(tree, root), tree.order().ordered(), tree.order().closed_subtrees(),
-        decreases remaining(tree.order(), root, next),
-    ))]
-    while let Some(node) = next {
-        let params = tree.params(node);
-        let enabled = !params.disabled;
-        if enabled {
-            match params.children_layout {
-                ChildrenLayout::Block | ChildrenLayout::Grid { .. } => return false,
-                ChildrenLayout::Wrap { .. } if !independent_wrap_items(tree, node) => return false,
-                _ => {}
-            }
-        }
-        next = following_in_subtree(tree, root, node, enabled);
-    }
-    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -926,7 +849,7 @@ fn visit_sizing_slots<T: Access + ?Sized>(tree: &mut T, node: T::Id, flags: Node
         final(tree).root_calls() == old(tree).root_calls() + visit_calls(walk.visits@),
     no_unwind
 ))]
-pub(crate) fn solve_subtree<T: Access + ?Sized, const RETAIN: bool>(tree: &mut T, root: T::Id) -> SizingWalk<T::Id> {
+pub(crate) fn solve_subtree<T: Access + ?Sized>(tree: &mut T, root: T::Id) -> SizingWalk<T::Id> {
     let mut next = Some(root);
     #[cfg(verus_keep_ghost)]
     let mut visits = no_visits();
@@ -946,10 +869,6 @@ pub(crate) fn solve_subtree<T: Access + ?Sized, const RETAIN: bool>(tree: &mut T
         decreases remaining(tree.order(), root, next),
     ))]
     while let Some(node) = next {
-        if RETAIN && matches!(tree.record(node).structural_change, StructuralChange::Retained) {
-            next = following_in_subtree(tree, root, node, false);
-            continue;
-        }
         let flags = tree.record(node).flags;
         if flags.0 == NodeFlags::EMPTY.0 && tree.params(node).disabled {
             next = following_in_subtree(tree, root, node, false);
@@ -1020,7 +939,7 @@ fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<f32
         work.evidence@.valid_wrapped::<T::Float>(),
     no_unwind
 ))]
-pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PIXELS: bool>(
+pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory>(
     tree: &mut T, window: Xy<f32>,
 ) -> FullSizing<T::Id> {
     *tree.sizing_window() = window;
@@ -1031,7 +950,7 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PI
         *flow = false;
     }
     let root = tree.root_id();
-    let _summary = prepare_nodes::prepare::<T, M, false, REGISTERED_PIXELS>(tree, root, None, &mut prepare_nodes::empty_retained());
+    let _summary = prepare_nodes::prepare::<T, M>(tree, root, None);
     { *tree.prepared_nodes() = _summary.0; }
     if !_summary.1 {
         return full_sizing(#[cfg(verus_keep_ghost)] prepared_evidence(root));
@@ -1041,75 +960,12 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory, const REGISTERED_PI
     }
     #[cfg(verus_keep_ghost)]
     let previous = before_walk(tree);
-    let _walk = solve_subtree::<T, false>(tree, root);
+    let _walk = solve_subtree(tree, root);
     full_sizing(#[cfg(verus_keep_ghost)] walk_evidence(tree, root, previous, &_walk))
-}
-
-/// Reindex explicit margins in visible preorder after a regional solve.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires old(tree).order().ordered(), old(tree).order().closed_subtrees(),
-    ensures final(tree).order() == old(tree).order(),
-    no_unwind
-))]
-pub(crate) fn compact_margins<T: Access + ?Sized, M: VecMemory>(tree: &mut T, blocks: usize) {
-    if blocks == 0 {
-        M::clear(tree.margins());
-        return;
-    }
-    if tree.margins().len() <= blocks.saturating_mul(2) { return; }
-    let previous = M::take(tree.margins());
-    let mut retained = M::take(tree.margin_scratch());
-    let root = tree.root_id();
-    let mut next = Some(root);
-    #[cfg(verus_keep_ghost)]
-    proof! { tree.order().node_facts(root); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant tree.order() == old(tree).order(), live(tree, root), tree.order().ordered(), tree.order().closed_subtrees(),
-            next.is_some() ==> inside(tree.order(), root, next.unwrap()),
-        decreases remaining(tree.order(), root, next),
-    ))]
-    while let Some(node) = next {
-        let enabled = !tree.params(node).disabled;
-        next = following_in_subtree(tree, root, node, enabled);
-        if !enabled { continue; }
-        let Some(index) = tree.record(node).block_margin_index::<T::Float>() else { continue; };
-        let next_index = margin_storage::copy_margin::<_, M>(previous.as_slice(), &mut retained, index);
-        tree.edit(node).set_block_margin_index::<T::Float>(next_index);
-    }
-    *tree.margins() = retained;
-    *tree.margin_scratch() = previous;
-    M::clear(tree.margin_scratch());
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) struct RegionPrepared<I> {
-    pub root: I,
-    pub parent: Option<I>,
-    pub parent_layout: Option<ChildrenLayout>,
-    pub in_flow: bool,
-    pub parent_cell_before: [u32; 2],
-    pub restored_parent_cell: Option<[u32; 2]>,
-    pub prepared_parent_flow: [u32; 2],
-    pub leaf_only: bool,
-    pub needed_sizing: bool,
-    pub visits: Seq<RootVisit<I>>,
-}
-
-impl<I> RegionPrepared<I> {
-    pub(crate) open spec fn valid(self, order: Order<I>, root: I, leaf_only: bool) -> bool {
-        &&& self.root == root && self.parent == (order.parent)(root) && self.leaf_only == leaf_only
-        &&& self.parent.is_none() == self.parent_layout.is_none()
-        &&& !region_policy::attached_flow_child(self.in_flow,
-            matches!(self.parent_layout, Some(ChildrenLayout::Wrap { .. } | ChildrenLayout::Block)))
-        &&& self.restored_parent_cell == grid_state::preserve_parent_cell(self.in_flow,
-            matches!(self.parent_layout, Some(ChildrenLayout::Grid { .. })), self.parent_cell_before)
-        &&& self.restored_parent_cell.is_some() ==> self.prepared_parent_flow == self.restored_parent_cell.unwrap()
-        &&& ordered_visits(order, root, self.visits)
-        &&& !self.needed_sizing ==> self.visits.len() == 0
-    }
-}
 
 fn observe_parent_flow<T: RecordModel + ?Sized>(tree: &T, root: T::Id) -> (record: Ghost<[u32; 2]>)
     ensures record@ == tree.layout_record(root).parent_flow, no_unwind
@@ -1117,102 +973,5 @@ fn observe_parent_flow<T: RecordModel + ?Sized>(tree: &T, root: T::Id) -> (recor
     Ghost(tree.layout_record(root).parent_flow)
 }
 
-fn region_prepared<I: Copy>(root: I, parent: Option<I>, parent_layout: Option<ChildrenLayout>, in_flow: bool,
-    parent_cell_before: [u32; 2], restored_parent_cell: Option<[u32; 2]>, prepared_parent_flow: Ghost<[u32; 2]>,
-    leaf_only: bool, needed_sizing: bool, visits: Ghost<Seq<RootVisit<I>>>,
-) -> (prepared: Ghost<RegionPrepared<I>>)
-    ensures prepared@ == (RegionPrepared { root, parent, parent_layout, in_flow, parent_cell_before,
-        restored_parent_cell, prepared_parent_flow: prepared_parent_flow@, leaf_only, needed_sizing, visits: visits@ }),
-    no_unwind
-{
-    Ghost(RegionPrepared { root, parent, parent_layout, in_flow, parent_cell_before, restored_parent_cell,
-        prepared_parent_flow: prepared_parent_flow@, leaf_only, needed_sizing, visits: visits@ })
-}
-}
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) struct RegionMeasure<I> {
-    pub nodes: u32,
-    pub slots: u32,
-    pub blocks: usize,
-    #[cfg(verus_keep_ghost)]
-    pub prepared: Ghost<RegionPrepared<I>>,
-    #[cfg(not(verus_keep_ghost))]
-    id: core::marker::PhantomData<I>,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires live(old(tree), root), old(tree).order().ordered(), old(tree).order().closed_subtrees(),
-        LEAF_ONLY ==> (old(tree).order().parent)(root).is_none(),
-    ensures final(tree).order() == old(tree).order(), LEAF_ONLY ==> out.is_some(),
-        out.is_some() ==> out.unwrap().prepared@.valid(old(tree).order(), root, LEAF_ONLY),
-    no_unwind
-))]
-pub(crate) fn measure_region<T: Access + ?Sized, M: VecMemory, const LEAF_ONLY: bool>(
-    tree: &mut T, root: T::Id,
-) -> Option<RegionMeasure<T::Id>> {
-    let parent = tree.parent_id(root);
-    let parent_layout = match parent {
-        Some(parent) => Some(tree.params(parent).children_layout),
-        None => None,
-    };
-    let params = tree.params(root);
-    let in_flow = !params.disabled && !params.free_placement;
-    if region_policy::attached_flow_child(in_flow, matches!(parent_layout, Some(ChildrenLayout::Wrap { .. } | ChildrenLayout::Block))) {
-        return None;
-    }
-    let parent_cell = tree.record(root).parent_flow;
-    let grid_cell = grid_state::preserve_parent_cell(in_flow, matches!(parent_layout, Some(ChildrenLayout::Grid { .. })), parent_cell);
-    if LEAF_ONLY {
-        // The document replay rebuilds every flow producer. The retained
-        // leaf path keeps only declaration and Final words, never margins.
-        M::clear(tree.margins());
-    }
-    let mut retained = prepare_nodes::empty_retained();
-    retained.leaf_only = LEAF_ONLY;
-    let (nodes, needs_solve) = prepare_nodes::prepare::<T, M, true, false>(tree, root, None, &mut retained);
-    if let Some(cell) = grid_cell { tree.edit(root).parent_flow = cell; }
-    #[cfg(verus_keep_ghost)]
-    let prepared_parent_flow = observe_parent_flow(tree, root);
-
-    let mut slots = nodes.saturating_mul(4);
-    let mut blocks = retained.blocks;
-    #[cfg(verus_keep_ghost)]
-    let mut visits = no_visits();
-    if needs_solve {
-        let _walk = solve_subtree::<T, true>(tree, root);
-        #[cfg(verus_keep_ghost)]
-        { visits = _walk.visits; }
-        if !retained.inspect_descendants { slots = slots.saturating_add(retained.leaf_bounds); }
-        let mut next = Some(root);
-        #[cfg(verus_keep_ghost)]
-        proof! { tree.order().node_facts(root); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant tree.order() == old(tree).order(), live(tree, root), tree.order().ordered(), tree.order().closed_subtrees(),
-                next.is_some() ==> inside(tree.order(), root, next.unwrap()),
-            decreases remaining(tree.order(), root, next),
-        ))]
-        while let Some(node) = next {
-            if matches!(tree.record(node).structural_change, StructuralChange::Retained) {
-                tree.edit(node).structural_change = StructuralChange::Clean;
-                next = following_in_subtree(tree, root, node, false);
-                continue;
-            }
-            let flags = tree.record(node).flags;
-            const SOLVED_BITS: u32 = 0xaaaa_aaaa & (u32::MAX >> (32 - 2 * cycle_rules::N_SLOTS));
-            slots = slots.saturating_add(T::ones(flags.0 & SOLVED_BITS).saturating_sub(4));
-            blocks = blocks.saturating_add(if flags.is_block_container() { 1 } else { 0 });
-            next = following_in_subtree(tree, root, node, retained.inspect_descendants
-                && flags.0 & NodeFlags::DESCENDANTS_NEED_SOLVE != 0);
-        }
-    }
-    Some(RegionMeasure {
-        nodes, slots: slots.saturating_sub(retained.slots), blocks,
-        #[cfg(verus_keep_ghost)]
-        prepared: region_prepared(root, parent, parent_layout, in_flow, parent_cell, grid_cell, prepared_parent_flow,
-            LEAF_ONLY, needs_solve, visits),
-        #[cfg(not(verus_keep_ghost))]
-        id: core::marker::PhantomData,
-    })
 }

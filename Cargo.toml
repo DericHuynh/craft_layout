@@ -1,10 +1,10 @@
 [package]
-name = "keru_layout"
+name = "craft_layout"
 description = "UI layout library"
 license = "MIT"
 version = "0.1.0"
 edition = "2024"
-repository = "https://github.com/kekelp/keru_layout"
+repository = "https://github.com/DericHuynh/craft_layout"
 readme = "README.md"
 categories = ["gui"]
 keywords = ["gui", "ui", "layout"]
@@ -14,10 +14,18 @@ exclude = [
 ]
 
 [features]
-default = []
+default = ["std"]
+# Run-time CPU feature detection for the SIMD paths. Without it the crate is
+# `no_std` (with `alloc`), and the SIMD paths follow the compile-time target
+# features.
+std = []
+# Favor code size over speed, as for the web: a shorter native descent before
+# sizing spills to its heap stack. Layouts are identical.
+compact = []
 
 [dependencies]
-slotmap = "1.0"
+# Float rounding for `no_std` builds.
+libm = "0.2"
 arrayvec = { version = "0.7", default-features = false }
 
 [dev-dependencies]

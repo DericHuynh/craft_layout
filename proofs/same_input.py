@@ -16,9 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 HARNESSES = (
     'agrees_on_every_field',
-    'owned_placement_gate_keeps_sizing_inputs',
     'reports_all_numeric_inputs',
-    'structural_inputs_request_rebuild',
 )
 PRELUDE = """
 use crate::*;
@@ -160,27 +158,6 @@ def generate(index, crate):
         path.write_text(''.join(lines))
     source.with_name('same_input_proof.rs').write_text(PRELUDE + HARNESS)
 
-    _, fields = payload(layout['inner']['struct']['kind'], index)
-    ignored = {'position', 'anchor', 'children_origin_flipped', 'window_overflow'}
-    if not ignored.issubset(fields):
-        raise ValueError('the owned placement-field inventory has changed')
-    sizing_bits = '\n        && '.join(f'old.{field}.matches_bits(&new.{field})'
-                                        for field in fields if field not in ignored)
-    (crate/'src/layout_tree/owned_edit_proof.rs').write_text(f'''
-use super::*;
-use crate::same_input_proof::Bits;
-
-#[kani::proof]
-#[kani::unwind(16)]
-fn owned_placement_gate_keeps_sizing_inputs() {{
-    let old: LayoutParams = kani::any();
-    let new: LayoutParams = kani::any();
-    let unchanged = {sizing_bits};
-    assert_eq!(solve_frame::same_sizing_inputs(old, new), unchanged);
-}}
-''')
-    with (crate/'src/layout_tree.rs').open('a') as module:
-        module.write('\n#[cfg(kani)] mod owned_edit_proof;\n')
     return len(types)
 
 
@@ -192,7 +169,7 @@ def main():
     kani = shutil.which(args.kani)
     if kani is None:
         parser.error(f'executable not found: {args.kani}')
-    with tempfile.TemporaryDirectory(prefix='keru-input-proof-') as temp:
+    with tempfile.TemporaryDirectory(prefix='craft-input-proof-') as temp:
         crate = Path(temp).resolve()
         for filename in ('Cargo.toml', 'Cargo.lock', 'README.md', 'build.rs'):
             shutil.copyfile(ROOT/filename, crate/filename)
@@ -205,7 +182,7 @@ def main():
             env['PATH'] = os.pathsep.join((str(Path(kani).resolve().parent), env.get('PATH', '')))
         subprocess.run(['cargo', 'rustdoc', '--locked', '--lib', '--', '-Zunstable-options',
                         '--output-format', 'json', '--document-private-items'], cwd=crate, env=env, check=True)
-        index = json.loads((crate/'target/doc/keru_layout.json').read_text())['index']
+        index = json.loads((crate/'target/doc/craft_layout.json').read_text())['index']
         count = generate(index, crate)
         shutil.copyfile(ROOT/'proofs/node_change.rs', crate/'src/incremental/node_change_proof.rs')
         with (crate/'src/incremental.rs').open('a') as module:

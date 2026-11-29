@@ -278,31 +278,3 @@ pub(crate) fn size_declaration_mask<F: FrameFloat>(old: &LayoutParams, current: 
     }
     mask
 }
-
-/// A sizing edit either reaches the queue or a solve that already covers it.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Intake { Pending, Cycle, Region, Flow, Budget, Queue }
-
-/// Compare the sum without overflowing on the host's index width.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(exhausted =>
-    ensures exhausted == (nodes as int + content >= limit),
-    no_unwind
-))]
-pub fn change_budget_exhausted(nodes: usize, content: usize, limit: usize) -> bool {
-    nodes.saturating_add(content) >= limit
-}
-
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns intake(pending, cyclic, structural, flow, at_limit), no_unwind))]
-pub fn intake(pending: bool, cyclic: bool, structural: bool, flow: bool, at_limit: bool) -> Intake {
-    if pending { Intake::Pending }
-    else if cyclic { Intake::Cycle }
-    else if structural { Intake::Region }
-    else if flow { Intake::Flow }
-    else if at_limit { Intake::Budget }
-    else { Intake::Queue }
-}

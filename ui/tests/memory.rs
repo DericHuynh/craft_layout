@@ -1,0 +1,234 @@
+//! What an element costs: live heap bytes per element, measured by a
+//! counting allocator over two tree sizes (fixed costs cancel).
+use craft_ui::prelude::*;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+
+struct Counting;
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+static COUNT: AtomicIsize = AtomicIsize::new(0);
+/// Live allocations by size class (powers of two up to 4 KiB), while tracking.
+static SMALL: [AtomicIsize; 13] = [const { AtomicIsize::new(0) }; 13];
+static EXACT: [AtomicIsize; 4096] = [const { AtomicIsize::new(0) }; 4096];
+
+fn class(size: usize) -> Option<usize> {
+    (size < 4096).then(|| (usize::BITS - size.max(1).leading_zeros()) as usize)
+}
+
+// Large live allocations (pointer, size), for attributing the bytes.
+const SLOTS: usize = 4096;
+static BIG: [AtomicUsize; SLOTS * 2] = [const { AtomicUsize::new(0) }; SLOTS * 2];
+static TRACK: AtomicUsize = AtomicUsize::new(0);
+const BIG_FROM: usize = 8192;
+
+thread_local! {
+    static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+static SITES: std::sync::Mutex<Vec<(usize, usize, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The first frames of the caller inside the two crates.
+fn site() -> String {
+    let trace = std::backtrace::Backtrace::force_capture().to_string();
+    let mut frames = Vec::new();
+    for line in trace.lines() {
+        let line = line.trim();
+        if let Some(name) = line.split_once(": ").map(|(_, name)| name) {
+            if (name.starts_with("craft_layout::") || name.starts_with("craft_ui::")) && !name.contains("alloc") {
+                frames.push(name.split("::h").next().unwrap_or(name).to_string());
+                if frames.len() == 3 {
+                    break;
+                }
+            }
+        }
+    }
+    frames.join(" < ")
+}
+
+fn note(ptr: *mut u8, size: usize) {
+    if TRACK.load(Ordering::Relaxed) == 0 || size < BIG_FROM {
+        return;
+    }
+    if TRACK.load(Ordering::Relaxed) == 2 && !INSIDE.with(|inside| inside.replace(true)) {
+        let where_ = site();
+        if let Ok(mut sites) = SITES.lock() {
+            sites.retain(|(p, _, _)| *p != ptr as usize);
+            sites.push((ptr as usize, size, where_));
+        }
+        INSIDE.with(|inside| inside.set(false));
+    }
+    for i in 0..SLOTS {
+        if BIG[i * 2].compare_exchange(0, ptr as usize, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            BIG[i * 2 + 1].store(size, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+fn forget(ptr: *mut u8) {
+    if TRACK.load(Ordering::Relaxed) == 2 && !INSIDE.with(|inside| inside.get()) {
+        INSIDE.with(|inside| inside.set(true));
+        if let Ok(mut sites) = SITES.lock() {
+            sites.retain(|(p, _, _)| *p != ptr as usize);
+        }
+        INSIDE.with(|inside| inside.set(false));
+    }
+    for i in 0..SLOTS {
+        if BIG[i * 2].load(Ordering::Relaxed) == ptr as usize {
+            BIG[i * 2].store(0, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LIVE.fetch_add(layout.size() as isize, Ordering::Relaxed);
+        COUNT.fetch_add(1, Ordering::Relaxed);
+        if TRACK.load(Ordering::Relaxed) != 0 && let Some(c) = class(layout.size()) {
+            SMALL[c].fetch_add(1, Ordering::Relaxed);
+            EXACT[layout.size()].fetch_add(1, Ordering::Relaxed);
+        }
+        let ptr = unsafe { System.alloc(layout) };
+        note(ptr, layout.size());
+        ptr
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as isize, Ordering::Relaxed);
+        COUNT.fetch_sub(1, Ordering::Relaxed);
+        if TRACK.load(Ordering::Relaxed) != 0 && let Some(c) = class(layout.size()) {
+            SMALL[c].fetch_sub(1, Ordering::Relaxed);
+            EXACT[layout.size()].fetch_sub(1, Ordering::Relaxed);
+        }
+        if layout.size() >= BIG_FROM {
+            forget(ptr);
+        }
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        LIVE.fetch_add(size as isize - layout.size() as isize, Ordering::Relaxed);
+        if layout.size() >= BIG_FROM {
+            forget(ptr);
+        }
+        let new = unsafe { System.realloc(ptr, layout, size) };
+        note(new, size);
+        new
+    }
+}
+
+/// The large live allocations, as bytes per node of a tree of `n` nodes.
+fn big_report(_n: usize) {
+    let mut sizes: Vec<usize> = (0..SLOTS).filter(|&i| BIG[i * 2].load(Ordering::Relaxed) != 0).map(|i| BIG[i * 2 + 1].load(Ordering::Relaxed)).collect();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    let line: Vec<String> = sizes.iter().take(40).map(|&size| format!("{}", size)).collect();
+    println!("  large allocations, bytes per node: {}", line.join(" "));
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn live() -> isize {
+    LIVE.load(Ordering::Relaxed)
+}
+
+/// Live bytes after mounting, laying out and painting `n` elements built
+/// by `item`, each a child of one column.
+fn mounted(n: usize, item: for<'x> fn(Cx<'x>, usize) -> View<'x>) -> isize {
+    let before = live();
+    let blocks = COUNT.load(Ordering::Relaxed);
+    TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
+    let mut app = Harness::new(800.0, 600.0, move |cx| {
+        let mut column = v_flex();
+        for i in 0..n {
+            column = column.child(item(cx, i));
+        }
+        column.into_view()
+    });
+    let _ = app.frame();
+    TRACK.store(0, Ordering::Relaxed);
+    if n == 4000 {
+        big_report(n);
+        println!("  live allocations per element: {:.2}", (COUNT.load(Ordering::Relaxed) - blocks) as f64 / n as f64);
+        let classes: Vec<String> = (0..13).filter_map(|c| {
+            let live = SMALL[c].swap(0, Ordering::Relaxed);
+            (live.abs() as usize >= n / 4).then(|| format!("<{}B: {:.2}", 1usize << c, live as f64 / n as f64))
+        }).collect();
+        println!("  small live allocations per element by size: {}", classes.join(", "));
+        let exact: Vec<String> = (0..4096).filter_map(|size| {
+            let live = EXACT[size].swap(0, Ordering::Relaxed);
+            (live.abs() as usize >= n / 4).then(|| format!("{size}B: {:.2}", live as f64 / n as f64))
+        }).collect();
+        println!("  exact sizes: {}", exact.join(", "));
+    }
+    let after = live();
+    drop(app);
+    after - before
+}
+
+fn per_element(name: &str, item: for<'x> fn(Cx<'x>, usize) -> View<'x>) -> f64 {
+    let (small, large) = (2000, 4000);
+    // Warm caches (fonts, shaping) so they count as fixed.
+    let _ = mounted(10, item);
+    let count = COUNT.load(Ordering::Relaxed);
+    let a = mounted(small, item);
+    let _ = count;
+    let b = mounted(large, item);
+    let per = (b - a) as f64 / (large - small) as f64;
+    println!("{name}: {per:.1} bytes per element");
+    per
+}
+
+fn per_layout_node() -> f64 {
+    let count = |n: usize| {
+        let before = live();
+        let mut tree: craft_layout::LayoutTree = craft_layout::LayoutTree::new();
+        let root = tree.root();
+        for _ in 0..n {
+            tree.add_node(&root, craft_layout::LayoutParams::DEFAULT).unwrap();
+        }
+        let built = live();
+        TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
+        let stats = tree.solve_layout(craft_layout::Xy::new(800.0, 600.0)).unwrap();
+        TRACK.store(0, Ordering::Relaxed);
+        println!("  n={n}: scheduled slots per node {:.2}, edges per node {:.2}", stats.slots as f64 / n as f64, stats.edges as f64 / n as f64);
+        if n == 4000 {
+            big_report(n);
+        }
+        let after = live();
+        println!("  n={n}: tree {} solve {}", built - before, after - built);
+        drop(tree);
+        after - before
+    };
+    let per = (count(4000) - count(2000)) as f64 / 2000.0;
+    println!("craft_layout node: {per:.1} bytes per node");
+    per
+}
+
+/// Where the large live allocations of `n` empty divs come from.
+#[test]
+fn attribution() {
+    let n = 4000;
+    TRACK.store(2, Ordering::Relaxed);
+    let mut app = Harness::new(800.0, 600.0, move |_| {
+        let mut column = v_flex();
+        for _ in 0..n {
+            column = column.child(div().into_view());
+        }
+        column.into_view()
+    });
+    let _ = app.frame();
+    TRACK.store(0, Ordering::Relaxed);
+    let mut sites = SITES.lock().unwrap().clone();
+    sites.sort_by(|a, b| b.1.cmp(&a.1));
+    for (_, size, site) in sites.iter().take(40) {
+        println!("{:7.1} {site}", *size as f64 / n as f64);
+    }
+    drop(app);
+}
+
+#[test]
+fn element_costs() {
+    per_layout_node();
+    per_element("empty div", |_, _| div().into_view());
+    per_element("styled div", |_, _| div().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into_view());
+    per_element("text", |_, i| text(format!("row {i}")).into_view());
+}

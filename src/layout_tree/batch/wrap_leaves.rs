@@ -1,22 +1,21 @@
 //! A forced warm sweep can compute an independent Wrap leaf roster together.
 
-use super::{
-    Axis, ChildrenLayout, DirectSize, Frame, Host, Kind, LayoutData, N_SLOTS, Node, NodeFlags,
-    NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot,
-};
+#[allow(unused_imports)]
+use alloc::vec::Vec;
+use super::{Axis, ChildrenLayout, DirectSize, Frame, Host, Kind, LayoutData, Node, NodeFlags, NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot};
 use crate::flow::wrap_lines;
 use crate::packed_stack_leaf::{PackedStackLeaves, PreparedStackLeaf, StackLeafGroup};
 use crate::placement_geometry::RustFloat;
 use crate::vec_memory::RustVec;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Program {
     pub(super) slots: Vec<WarmSlot>,
     runs: Vec<Run>,
     leaves: Vec<Leaf>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Run {
     parent: usize,
     axis: Axis,
@@ -26,7 +25,7 @@ struct Run {
     end: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Leaf {
     row: u32,
     main: f32,
@@ -74,7 +73,7 @@ impl Program {
             .ok()?;
         let mut changed = edits.into_iter().peekable();
         for &slot in ordinary {
-            let vertex = slot.row as usize * N_SLOTS + slot.index as usize;
+            let vertex = frame.vertices.of(slot.row as usize, slot.index as usize)?;
             let rank = frame.execution_ranks[vertex];
             let next = match changed
                 .next_if(|(edit_rank, _)| *edit_rank == rank)
@@ -310,7 +309,7 @@ fn operation(frame: &Frame, row: usize, axis: Axis, kind: Kind) -> Option<usize>
 }
 
 fn rank(frame: &Frame, row: usize, axis: Axis, kind: Kind) -> Option<usize> {
-    let vertex = row * N_SLOTS + slot_index(axis, kind);
+    let vertex = frame.vertices.of(row, slot_index(axis, kind))?;
     let rank = *frame.execution_ranks.get(vertex)?;
     let slot = frame.execution.get(rank)?;
     (slot.vertex == vertex).then_some(rank)
@@ -318,6 +317,6 @@ fn rank(frame: &Frame, row: usize, axis: Axis, kind: Kind) -> Option<usize> {
 
 fn constant(frame: &Frame, row: usize, axis: Axis, kind: Kind, value: f32) -> bool {
     let index = slot_index(axis, kind);
-    frame.ready[row * N_SLOTS + index]
+    frame.vertices.of(row, index).is_some_and(|vertex| frame.ready[vertex])
         && frame.records[row].values[index].to_bits() == value.to_bits()
 }

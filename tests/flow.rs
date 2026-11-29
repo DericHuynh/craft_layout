@@ -1,4 +1,4 @@
-use keru_layout::*;
+use craft_layout::*;
 
 fn px(x: f32, y: f32) -> Xy<Size> {
     Xy::new(Size::Pixels(x), Size::Pixels(y))
@@ -28,7 +28,7 @@ fn width_grid_with_zero_track_step_uses_one_column() {
             grid_span: Xy::new(2, 1), ..LayoutParams::DEFAULT
         }).unwrap();
         let second = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
-        tree.solve_layout(Xy::new(100.0, 40.0));
+        tree.solve_layout(Xy::new(100.0, 40.0)).unwrap();
         assert_eq!(tree.layout(&first).unwrap(), rect([0.0, 100.0], [0.0, 20.0]));
         assert_eq!(tree.layout(&second).unwrap(), rect([0.0, 100.0], [20.0, 40.0]));
     }
@@ -66,7 +66,7 @@ fn wrap_reflows_on_resize_and_stretches_cross_fill_to_its_line() {
         ..LayoutParams::DEFAULT
     }).unwrap();
 
-    tree.solve_layout(Xy::new(100.0, 200.0));
+    tree.solve_layout(Xy::new(100.0, 200.0)).unwrap();
     assert_eq!(tree.layout(&root).unwrap(), rect([0.0, 100.0], [0.0, 48.0]));
     assert_eq!(tree.layout(&first).unwrap(), rect([5.0, 35.0], [6.0, 16.0]));
     assert_eq!(tree.layout(&second).unwrap(), rect([43.0, 83.0], [7.0, 15.0]));
@@ -74,7 +74,7 @@ fn wrap_reflows_on_resize_and_stretches_cross_fill_to_its_line() {
     assert_eq!(tree.layout(&free).unwrap(), rect([3.0, 1003.0], [5.0, 1005.0]));
     assert!(tree.warnings().is_empty());
 
-    assert!(matches!(tree.solve_layout(Xy::new(130.0, 200.0)), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout(Xy::new(130.0, 200.0)), Ok(_)));
     assert_eq!(tree.layout(&root).unwrap().y, [0.0, 31.0]);
     assert_eq!(tree.layout(&second).unwrap().y, [7.0, 22.0]);
     assert_eq!(tree.layout(&third).unwrap().x, [88.0, 118.0]);
@@ -92,7 +92,7 @@ fn vertical_wrap_places_an_oversized_item_on_the_first_flipped_line() {
     }).unwrap();
     let first = tree.add_node(&root, LayoutParams { size: px(10.0, 30.0), ..LayoutParams::DEFAULT }).unwrap();
     let second = tree.add_node(&root, LayoutParams { size: px(20.0, 10.0), ..LayoutParams::DEFAULT }).unwrap();
-    tree.solve_layout(Xy::new_symm(100.0));
+    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([40.0, 50.0], [-5.0, 25.0]));
     assert_eq!(tree.layout(&second).unwrap(), rect([17.0, 37.0], [15.0, 25.0]));
 }
@@ -115,7 +115,7 @@ fn weighted_fill_is_distributed_within_each_wrap_line() {
     let first = tree.add_node(&root, proportional(50.0, 1.0)).unwrap();
     let second = tree.add_node(&root, proportional(0.0, 3.0)).unwrap();
     let third = tree.add_node(&root, proportional(60.0, 1.0)).unwrap();
-    tree.solve_layout(Xy::new_symm(100.0));
+    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([0.0, 50.0], [0.0, 10.0]));
     assert_eq!(tree.layout(&second).unwrap(), rect([52.0, 100.0], [0.0, 10.0]));
     assert_eq!(tree.layout(&third).unwrap(), rect([0.0, 100.0], [13.0, 23.0]));
@@ -140,11 +140,11 @@ fn inserting_into_a_fill_stack_rebuilds_the_enclosing_wraps_main_axis_share() {
     }).unwrap();
     let first = tree.add_node(&stack, fill).unwrap();
     tree.add_node(&stack, fill).unwrap();
-    tree.solve_layout(window);
+    tree.solve_layout(window).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([0.0, 90.0], [0.0, 10.0]));
 
     let last = tree.add_node(&stack, fill).unwrap();
-    assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout(window), Ok(_)));
     assert_eq!(tree.layout(&stack).unwrap(), rect([0.0, 180.0], [0.0, 10.0]));
     assert_eq!(tree.layout(&first).unwrap(), rect([0.0, 60.0], [0.0, 10.0]));
     assert_eq!(tree.layout(&last).unwrap(), rect([120.0, 180.0], [0.0, 10.0]));
@@ -179,7 +179,7 @@ fn stack_fill_items_follow_incremental_weight_margin_and_pixel_changes() {
         tree.add_node(&first, LayoutParams { size: px(2.0, 3.0), ..LayoutParams::DEFAULT }).unwrap();
     }
     let window = Xy::new_symm(250.0);
-    tree.solve_layout(window);
+    tree.solve_layout(window).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([3.0, 35.0], [0.0, 6.0]));
     assert_eq!(tree.layout(&second).unwrap(), rect([44.0, 108.0], [0.0, 9.0]));
 
@@ -189,7 +189,7 @@ fn stack_fill_items_follow_incremental_weight_margin_and_pixel_changes() {
     item.margin.x = edges(3.0, 5.0);
     item.fill_weight = 2.0;
     tree.update_node_params(&first, item).unwrap();
-    assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout(window), Ok(_)));
     assert_eq!(tree.layout(&row).unwrap(), rect([0.0, 126.0], [0.0, 15.0]));
     assert_eq!(tree.layout(&first).unwrap(), rect([5.0, 59.0], [0.0, 15.0]));
     assert_eq!(tree.layout(&second).unwrap(), rect([70.0, 124.0], [0.0, 9.0]));
@@ -215,7 +215,7 @@ fn margins_consume_stack_fill_and_grid_cell_space() {
         ..LayoutParams::DEFAULT
     }).unwrap();
     let cell = tree.add_node(&grid, LayoutParams { margin: Xy::new(edges(3.0, 5.0), edges(1.0, 2.0)), ..LayoutParams::DEFAULT }).unwrap();
-    tree.solve_layout(Xy::new(100.0, 40.0));
+    tree.solve_layout(Xy::new(100.0, 40.0)).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([2.0, 46.0], [3.0, 35.0]));
     assert_eq!(tree.layout(&second).unwrap(), rect([56.0, 100.0], [0.0, 40.0]));
     assert_eq!(tree.layout(&cell).unwrap(), rect([3.0, 43.0], [1.0, 38.0]));
@@ -245,7 +245,7 @@ fn block_auto_width_and_collapsing_positive_negative_and_empty_margins() {
         ..LayoutParams::DEFAULT
     }).unwrap();
 
-    tree.solve_layout(Xy::new_symm(100.0));
+    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([7.0, 92.0], [12.0, 22.0]));
     assert_eq!(tree.layout(&centered).unwrap(), rect([35.0, 65.0], [27.0, 32.0]));
     assert_eq!(tree.layout(&root).unwrap().y, [0.0, 41.0]);
@@ -265,7 +265,7 @@ fn nested_block_margins_collapse_with_parent_unless_padding_separates_them() {
         ..LayoutParams::DEFAULT
     }).unwrap();
 
-    tree.solve_layout(Xy::new_symm(100.0));
+    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
     assert_eq!(tree.layout(&parent).unwrap().y, [12.0, 22.0]);
     assert_eq!(tree.layout(&child).unwrap().y, [12.0, 22.0]);
     assert_eq!(tree.layout(&root).unwrap().y, [0.0, 40.0]);
@@ -273,7 +273,7 @@ fn nested_block_margins_collapse_with_parent_unless_padding_separates_them() {
     params.padding.y = [2.0, 3.0];
     tree.update_node_params(&parent, params).unwrap();
 
-    assert!(matches!(tree.solve_layout(Xy::new_symm(100.0)), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout(Xy::new_symm(100.0)), Ok(_)));
     assert_eq!(tree.layout(&parent).unwrap().y, [7.0, 52.0]);
     assert_eq!(tree.layout(&child).unwrap().y, [21.0, 31.0]);
     assert_eq!(tree.layout(&root).unwrap().y, [0.0, 60.0]);
@@ -300,14 +300,14 @@ fn custom_content_receives_inner_dimensions_and_remeasures_incrementally() {
         Xy::new(0.0, input.known_dimensions.x.unwrap() / *factor.unwrap())
     };
 
-    tree.solve_layout_with_content_measure(Xy::new_symm(100.0), measure);
+    tree.solve_layout_with_content_measure(Xy::new_symm(100.0), measure).unwrap();
     assert_eq!(tree.layout(&child).unwrap().y, [40.5, 59.5]);
     let mut params = *tree.params(&child).unwrap();
     params.size.x = Size::Pixels(42.0);
     tree.update_node_params(&child, params).unwrap();
     tree.update_node_context(&child, Some(4.0)).unwrap();
     let outcome = tree.solve_layout_with_content_measure(Xy::new_symm(100.0), measure);
-    assert!(matches!(outcome, IncrementalRelayoutOutcome::Success { computed: 1.. }));
+    assert!(matches!(outcome, Ok(BatchLayoutStats { computed: 1.., .. })));
     assert_eq!(tree.layout(&child).unwrap().y, [43.0, 57.0]);
 }
 
@@ -330,7 +330,7 @@ fn custom_content_can_use_a_resolved_height_without_replacing_text_measurement()
             assert_eq!(input.known_dimensions, Xy::new(None, Some(40.0)));
             Xy::new(20.0, 0.0)
         },
-    );
+    ).unwrap();
     assert_eq!(tree.layout(&child).unwrap(), rect([32.5, 67.5], [25.0, 75.0]));
 }
 
@@ -347,14 +347,14 @@ fn pixel_rounding_tiles_nested_fractional_rectangles_and_can_be_disabled() {
     }).unwrap();
     let children = std::array::from_fn::<_, 3, _>(|_| tree.add_node(&row, LayoutParams::DEFAULT).unwrap());
     tree.set_pixel_scale(Some(PixelScale::new(2.0).unwrap()));
-    tree.solve_layout(Xy::new_symm(100.0));
+    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
     let [first, second, third] = children.map(|child| tree.layout(&child).unwrap());
     assert_eq!(tree.layout(&row).unwrap().x, [0.5, 10.5]);
     assert_eq!(first.x, [0.5, 3.5]);
     assert_eq!(second.x, [3.5, 7.0]);
     assert_eq!(third.x, [7.0, 10.5]);
     tree.set_pixel_scale(None);
-    assert_eq!(tree.solve_layout(Xy::new_symm(100.0)), IncrementalRelayoutOutcome::Success { computed: 0 });
+    assert!(matches!(tree.solve_layout(Xy::new_symm(100.0)), Ok(BatchLayoutStats { computed: 0, .. })));
     assert_eq!(tree.layout(&row).unwrap().x, [0.3, 10.3]);
 }
 
@@ -372,18 +372,21 @@ fn wrap_reuses_measured_lines_for_arrangement_edits() {
     let [first, _, last] = std::array::from_fn(|_| {
         tree.add_node(&root, LayoutParams { size: px(45.0, 10.0), ..LayoutParams::DEFAULT }).unwrap()
     });
-    tree.solve_layout(window);
-
+    tree.solve_layout(window).unwrap();
+    // The first frame after the full solve captures the graph. Later
+    // arrangement edits reuse the measured lines.
+    tree.invalidate();
+    tree.solve_layout(window).unwrap();
     tree.update_node_params(&root, flow(Arrange::End, 0.0, 0.0)).unwrap();
-    assert_eq!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { computed: 0 });
+    assert!(matches!(tree.solve_layout(window), Ok(BatchLayoutStats { computed: 0, .. })));
     assert_eq!(tree.layout(&first).unwrap(), rect([10.0, 55.0], [0.0, 10.0]));
     assert_eq!(tree.layout(&last).unwrap(), rect([55.0, 100.0], [10.0, 20.0]));
 
     tree.update_node_params(&root, flow(Arrange::End, 15.0, 0.0)).unwrap();
-    assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout(window), Ok(_)));
     assert_eq!(tree.layout(&last).unwrap().y, [20.0, 30.0]);
     tree.update_node_params(&root, flow(Arrange::End, 15.0, 3.0)).unwrap();
-    assert!(matches!(tree.solve_layout(window), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout(window), Ok(_)));
     assert_eq!(tree.layout(&last).unwrap().y, [26.0, 36.0]);
 }
 
@@ -409,12 +412,12 @@ fn explicit_invalidation_remeasures_every_leaf_after_content_flow_replay() {
         calls += 1;
         Xy::new(0.0, content.copied().unwrap_or(0.0))
     };
-    tree.solve_layout_with_measure(window, &mut measure);
+    tree.solve_layout_with_measure(window, &mut measure).unwrap();
     tree.update_node_context(&edited, Some(7.0)).unwrap();
-    assert!(matches!(tree.solve_layout_with_measure(window, &mut measure), IncrementalRelayoutOutcome::Success { .. }));
+    assert!(matches!(tree.solve_layout_with_measure(window, &mut measure), Ok(_)));
     tree.update_node_context(&edited, Some(8.0)).unwrap();
     tree.invalidate();
-    assert_eq!(tree.solve_layout_with_measure(window, &mut measure), IncrementalRelayoutOutcome::FallbackInvalidated);
+    assert!(tree.solve_layout_with_measure(window, &mut measure).is_ok());
     assert_eq!(calls, 5);
     assert_eq!(tree.layout(&retained).unwrap().y, [8.0, 10.75]);
 }
@@ -470,15 +473,15 @@ fn ordinary_block_root_replay_matches_a_fresh_reflow() {
         }
         output
     };
-    tree.solve_layout_with_measure(Xy::new(72.0, 96.0), measure);
+    tree.solve_layout_with_measure(Xy::new(72.0, 96.0), measure).unwrap();
     for (i, width) in [75.75, 41.125, 41.125, 81.25, 23.75].into_iter().enumerate() {
         tree.update_node_context(&edit, Some(5.75 + i as f32)).unwrap();
         if i == 2 { tree.update_node_params(&page, section_with_padding).unwrap(); }
         let window = Xy::new(width, 96.0 + i as f32);
         let mut fresh = tree.clone();
         fresh.invalidate();
-        fresh.solve_layout_with_measure(window, measure);
-        assert!(matches!(tree.solve_layout_with_measure(window, measure), IncrementalRelayoutOutcome::Success { .. }));
+        fresh.solve_layout_with_measure(window, measure).unwrap();
+        assert!(matches!(tree.solve_layout_with_measure(window, measure), Ok(_)));
         assert_eq!(view(&tree), view(&fresh));
         assert!(tree.warnings().is_empty());
         assert!(fresh.warnings().is_empty());

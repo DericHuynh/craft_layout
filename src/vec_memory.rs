@@ -1,6 +1,8 @@
 //! Copy storage primitives at the Rust standard library boundary.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -109,6 +111,17 @@ pub(crate) trait FallibleVecMemory: CapacityMemory {
         no_unwind
     ))]
     fn try_reserve<T: Copy>(items: &mut Vec<T>, additional: usize) -> bool;
+
+    /// Extend `items` with `fill` up to `len` items, if storage can be
+    /// reserved.
+    #[cfg_attr(verus_keep_ghost, verus_spec(filled =>
+        ensures
+            filled ==> final(items)@ == old(items)@ + Seq::new(
+                if len > old(items)@.len() { (len - old(items)@.len()) as nat } else { 0 }, |i: int| fill),
+            !filled ==> final(items)@ == old(items)@,
+        no_unwind
+    ))]
+    fn try_fill<T: Copy>(items: &mut Vec<T>, len: usize, fill: T) -> bool;
 }
 
 #[inline(always)]
@@ -174,6 +187,18 @@ impl FallibleVecMemory for RustVec {
     #[inline(always)]
     fn try_reserve<T: Copy>(items: &mut Vec<T>, additional: usize) -> bool {
         items.try_reserve(additional).is_ok()
+    }
+
+    #[inline(always)]
+    fn try_fill<T: Copy>(items: &mut Vec<T>, len: usize, fill: T) -> bool {
+        if len <= items.len() {
+            return true;
+        }
+        if items.try_reserve_exact(len - items.len()).is_err() {
+            return false;
+        }
+        items.resize(len, fill);
+        true
     }
 }
 

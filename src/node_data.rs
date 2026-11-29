@@ -9,15 +9,13 @@ use crate::prepare_frame::FrameWords;
 #[cfg(not(verus_keep_ghost))]
 use crate::{flow::wrap_metrics, margin_storage, solve::{cycle_rules, grid_state}};
 #[cfg(not(verus_keep_ghost))]
-use crate::solve::dependency_rules;
 #[cfg(not(verus_keep_ghost))]
-use crate::{StructuralChange, fixed_leaf_cache, placement_work::PlacementWork};
+use crate::placement_work::PlacementWork;
 #[cfg(verus_keep_ghost)]
-use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules, fixed_leaf_cache::runtime as fixed_leaf_cache,
-    grid::frame::state as grid_state, margin_storage::kernel as margin_storage, placement::kernel::PlacementWork, structural::kernel::StructuralChange,
+use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules,
+    grid::frame::state as grid_state, margin_storage::kernel as margin_storage, placement::kernel::PlacementWork,
     wrap_metrics::kernel as wrap_metrics};
 use cycle_rules::{Kind, N_SLOTS};
-use fixed_leaf_cache::Summary as FixedLeafSummary;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -72,15 +70,6 @@ impl core::fmt::Debug for TopologyTicket {
 }
 
 // Zero permanently disables the optimization, so a stale epoch never wraps.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures next == 0 || epoch < next < 0x8000_0000,
-        next != 0 <==> 0 < epoch < 0x7fff_ffff,
-    no_unwind
-))]
-pub(crate) fn next_dormant_grid_epoch(epoch: u32) -> u32 {
-    if epoch == 0 || epoch >= 0x7fff_ffff { 0 } else { epoch + 1 }
-}
 
 /// Per-node data used by the layout solver.
 #[derive(Debug, Clone, Copy)]
@@ -92,10 +81,6 @@ pub struct NodeLayoutData {
     /// The state of every slot.
     pub(crate) flags: NodeFlags,
     pub(crate) placement: PlacementWork,
-    pub(crate) structural_change: StructuralChange,
-    // Prepared from live declarations only for the owned tree. Declaration and
-    // inherited visibility changes clear it along with the fixed-pixel marker.
-    pub(crate) fixed_leaf_summary: FixedLeafSummary,
     /// Placement inputs produced from the ready slots of a fresh full solve.
     pub(crate) prepared_placement: u8,
     /// The value of every slot. Mapped by `slot_index()`.
@@ -105,128 +90,12 @@ pub struct NodeLayoutData {
     /// In-flow child count. A Block stores presence in bit zero and the high
     /// bits of its one-based margin index in the rest of the word.
     pub(crate) n_placed_children: u32,
-    /// The dependency level of every slot. Mapped by `slot_index()`.
-    ///
-    /// The "level" is the longest chain of dependencies of dependencies flowing into a slot. This is used for efficient incremental relayout.
-    pub(crate) levels: [u16; N_SLOTS],
     // Identifies this record in a custom adapter's last solved topology.
     pub(crate) topology_index: TopologyTicket,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl NodeLayoutData {
-    pub(crate) const DORMANT_GRID: u8 = 8;
-
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.has_dormant_grid(), no_unwind))]
-    pub(crate) fn has_dormant_grid(&self) -> bool {
-        self.prepared_placement & Self::DORMANT_GRID != 0
-    }
-
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        requires epoch < 0x8000_0000,
-        ensures final(self).has_dormant_grid(),
-            final(self).flags == NodeFlags::EMPTY,
-            final(self).dormant_grid_epoch() == epoch,
-            final(self).dormant_grid_flags(axis) == Some(old(self).flags),
-            *final(self) == (NodeLayoutData {
-                topology_index: final(self).topology_index, flags: NodeFlags::EMPTY,
-                prepared_placement: Self::DORMANT_GRID, ..*old(self)
-            }),
-        no_unwind
-    ))]
-    pub(crate) fn park_grid(&mut self, axis: Axis, epoch: u32) {
-        // The owned tree does not use custom-adapter topology tickets.
-        let a = axis.index() as u64;
-        let flags = self.flags.0;
-        let ticket = ((epoch as u64) << 33) | (a << 32) | flags as u64;
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert((ticket >> 33) as u32 == epoch
-                && ((ticket >> 32) & 1) == a
-                && ticket as u32 == flags) by(bit_vector)
-                requires a < 2, epoch < 0x8000_0000,
-                    ticket == ((epoch as u64) << 33) | (a << 32) | flags as u64;
-        }
-        self.topology_index = TopologyTicket::new(ticket);
-        self.flags = NodeFlags::EMPTY;
-        self.prepared_placement = Self::DORMANT_GRID;
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(Self::DORMANT_GRID == 8u8);
-            assert(8u8 & 8u8 != 0) by(bit_vector);
-            assert(self.has_dormant_grid());
-            assert(self.dormant_grid_flags(axis) == Some(NodeFlags(flags)));
-        }
-    }
-
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.dormant_grid_epoch(), no_unwind))]
-    pub(crate) fn dormant_grid_epoch(&self) -> u32 {
-        (self.topology_index() >> 33) as u32
-    }
-
-    #[inline(always)]
-    #[cfg_attr(verus_keep_ghost, verus_spec(restore =>
-        ensures restore == (visibility_only && !disabled && can_retain && epoch != 0
-            && self.has_dormant_grid() && self.flags.0 == 0 && self.dormant_grid_epoch() == epoch),
-            self.dormant_grid_epoch() < epoch ==> !restore,
-        no_unwind
-    ))]
-    pub(crate) fn can_restore_dormant_grid(
-        &self, visibility_only: bool, disabled: bool, can_retain: bool, epoch: u32,
-    ) -> bool {
-        visibility_only && !disabled && epoch != 0 && can_retain && self.has_dormant_grid()
-            && self.flags.0 == 0 && self.dormant_grid_epoch() == epoch
-    }
-
-    /// The owned arena uses the otherwise unused topology ticket for hidden
-    /// descendants. Parked Grid roots use their own packed ticket format.
-    #[inline(always)]
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.hidden_epoch_matches(epoch), no_unwind))]
-    pub(crate) fn hidden_epoch_matches(&self, epoch: u32) -> bool {
-        epoch != 0 && !self.has_dormant_grid() && self.topology_index() == epoch as u64
-    }
-
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.dormant_grid_flags(axis), no_unwind))]
-    pub(crate) fn dormant_grid_flags(&self, axis: Axis) -> Option<NodeFlags> {
-        let saved = self.topology_index();
-        if !self.has_dormant_grid() || ((saved >> 32) & 1) != axis.index() as u64 { None }
-        else { Some(NodeFlags(saved as u32)) }
-    }
-
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures !final(self).has_dormant_grid(),
-            final(self).structural_change != StructuralChange::DormantGrid,
-            *final(self) == (NodeLayoutData {
-                topology_index: final(self).topology_index, prepared_placement: final(self).prepared_placement,
-                structural_change: final(self).structural_change, ..*old(self)
-            }),
-            !old(self).has_dormant_grid() ==> final(self).topology_index() == old(self).topology_index(),
-        no_unwind
-    ))]
-    pub(crate) fn clear_dormant_grid(&mut self) {
-        if self.has_dormant_grid() {
-            let before = self.prepared_placement;
-            self.prepared_placement = before & !Self::DORMANT_GRID;
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                let after = self.prepared_placement;
-                assert(after & 8u8 == 0) by(bit_vector) requires after == before & !8u8;
-            }
-            self.topology_index = TopologyTicket::new(0);
-        }
-        if matches!(self.structural_change, StructuralChange::DormantGrid) {
-            self.structural_change = StructuralChange::Subtree;
-        }
-    }
 
     pub(crate) const PREPARED_WRAP: u8 = 1;
 
@@ -268,17 +137,14 @@ impl NodeLayoutData {
     ))]
     pub(crate) const fn with_initial_words(
         values: [f32; N_SLOTS],
-        levels: [u16; N_SLOTS],
+        _levels: [u16; N_SLOTS],
     ) -> Self {
         NodeLayoutData {
             topology_index: TopologyTicket::new(0),
-            structural_change: StructuralChange::Clean,
             placement: PlacementWork::Clean,
-            fixed_leaf_summary: FixedLeafSummary::EMPTY,
             values,
             prepared_placement: 0,
             flags: NodeFlags::EMPTY,
-            levels,
             n_placed_children: 0,
             parent_flow: wrap_metrics::INITIAL_WORDS,
         }
@@ -307,19 +173,6 @@ impl NodeLayoutData {
         } else {
             self.n_placed_children != 0
         }
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures final(self).flags.0 == (old(self).flags.0 & !NodeFlags::FIXED_LEAF),
-            final(self).fixed_leaf_summary.is_empty(),
-            *final(self) == (NodeLayoutData {
-                flags: final(self).flags, fixed_leaf_summary: final(self).fixed_leaf_summary,
-                ..*old(self)
-            }),
-        no_unwind
-    ))]
-    pub(crate) fn forget_fixed_pixels(&mut self) {
-        fixed_leaf_cache::invalidate(&mut self.flags.0, NodeFlags::FIXED_LEAF, &mut self.fixed_leaf_summary);
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(index =>
@@ -408,18 +261,6 @@ impl NodeLayoutData {
         Xy::new(x, y)
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(bits =>
-        ensures bits == (
-            F::word(self.values[cycle_rules::slot_index(0, Kind::EvenShare) as int]),
-            F::word(self.values[cycle_rules::slot_index(1, Kind::Flow) as int]),
-        ),
-        no_unwind
-    ))]
-    pub(crate) fn grid_line_bits<F: FrameFloat>(&self) -> (u32, u32) {
-        let lines = self.grid_lines();
-        (F::bits(lines.x), F::bits(lines.y))
-    }
-
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures *final(self) == (NodeLayoutData { flags: final(self).flags, ..*old(self) }),
@@ -491,8 +332,6 @@ impl NodeLayoutData {
             let reg = cycle_rules::slot_index(axis.index(), Kind::Regular) as int;
             let fin = cycle_rules::slot_index(axis.index(), Kind::Final) as int;
             &&& final(self).values@ == old(self).values@.update(reg, regular).update(fin, resolved)
-            &&& final(self).levels@ == old(self).levels@.update(reg, _regular_level)
-                .update(fin, dependency_rules::next_level(_regular_level))
             &&& final(self).flags.0 == cycle_rules::phase_word(
                 cycle_rules::phase_word(old(self).flags.0, reg as u32, cycle_rules::SOLVED), fin as u32, cycle_rules::SOLVED,
             )
@@ -502,8 +341,7 @@ impl NodeLayoutData {
             &&& forall |index: u32| index < 16 && index != reg && index != fin ==>
                 #[trigger] cycle_rules::read_state(final(self).flags.0, index) == cycle_rules::read_state(old(self).flags.0, index)
         }),
-        *final(self) == (NodeLayoutData { flags: final(self).flags, values: final(self).values,
-            levels: final(self).levels, ..*old(self) }),
+        *final(self) == (NodeLayoutData { flags: final(self).flags, values: final(self).values, ..*old(self) }),
         no_unwind
     ))]
     pub(crate) fn publish_axis(&mut self, axis: Axis, regular: f32, resolved: f32, _regular_level: u16) {
@@ -512,7 +350,7 @@ impl NodeLayoutData {
         cycle_rules::publish_finished_pair(
             &mut self.flags.0, &mut self.values, (regular_index, regular), (final_index, resolved),
         );
-        dependency_rules::publish_levels(&mut self.levels, regular_index, final_index, _regular_level);
+
         #[cfg(verus_keep_ghost)]
         proof! {
             let old_flags = old(self).flags.0;
@@ -525,33 +363,6 @@ impl NodeLayoutData {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl NodeLayoutData {
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures *final(self) == (NodeLayoutData {
-            structural_change: old(self).structural_change.with_move(), ..*old(self)
-        }),
-        no_unwind
-    ))]
-    pub(crate) fn mark_moved(&mut self) {
-        self.structural_change = self.structural_change.with_move();
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures *final(self) == (NodeLayoutData { structural_change: StructuralChange::Subtree, ..*old(self) }),
-        no_unwind
-    ))]
-    pub(crate) fn mark_subtree_changed(&mut self) {
-        self.structural_change = StructuralChange::Subtree;
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures *final(self) == (NodeLayoutData {
-            structural_change: old(self).structural_change.with_children(), ..*old(self)
-        }),
-        no_unwind
-    ))]
-    pub(crate) fn mark_children_changed(&mut self) {
-        self.structural_change = self.structural_change.with_children();
-    }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures *final(self) == (NodeLayoutData { placement: PlacementWork::Subtree, ..*old(self) }),

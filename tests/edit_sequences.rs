@@ -1,0 +1,187 @@
+//! Edit sequences solved in place against fresh full solves.
+//!
+//! Every frame is compared with a full solve of a clone.
+//!
+//! ```sh
+//! cargo test --release --test edit_sequences
+//! SEQUENCES=2000 STEPS=30 SEED=7 cargo test --release --test edit_sequences sequences
+//! ```
+#[path = "golden/corpus.rs"]
+mod corpus;
+use corpus::*;
+use craft_layout::*;
+use rand::{SeedableRng, rngs::StdRng};
+
+#[allow(dead_code)]
+fn full(tree: &Tree, window: Xy<f32>) -> Vec<(NodeId, Option<XyRect>)> {
+    let mut fresh = tree.clone();
+    fresh.solve_layout_with_measure(window, measure).ok();
+    rects(&fresh)
+}
+
+fn rects(tree: &Tree) -> Vec<(NodeId, Option<XyRect>)> {
+    reachable(tree).into_iter().map(|n| { let r = tree.layout(&n).ok(); (n, r) }).collect()
+}
+
+#[test]
+fn single_edits_match_full() {
+    let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d);
+    let only: Option<usize> = std::env::var("CASE").ok().map(|c| c.parse().unwrap());
+    let mut bad = 0;
+    let mut regional = std::collections::HashMap::<String, (usize, usize)>::new();
+    for &mutation in VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS) {
+        for case in 0..1000 {
+            let mut window = Xy::new(800.0, 600.0);
+            let mut tree = random_tree(&mut rng);
+            tree.solve_layout_with_measure(window, measure).ok();
+            let before: Vec<_> = reachable(&tree).iter().map(|n| *tree.params(n).unwrap()).collect();
+            mutate(&mut tree, &mut window, &mut rng, mutation, &[]);
+            let stats = tree.solve_layout_with_measure(window, measure);
+            let entry = regional.entry(format!("{mutation:?}")).or_default();
+            entry.1 += 1;
+            if stats.as_ref().is_ok_and(|s| s.rebuilt_graph && s.slots > 0) && !tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })) { entry.0 += 1; }
+            let mut fresh = tree.clone();
+            fresh.solve_layout_with_measure(window, measure).ok();
+            let a = rects(&tree);
+            let b = rects(&fresh);
+            let diff: Vec<usize> = (0..a.len()).filter(|&k| a[k].1.map(|r| [r.x, r.y]) != b[k].1.map(|r| [r.x, r.y])).collect();
+            if !diff.is_empty() && only.is_none_or(|c| c == case) {
+                bad += 1;
+                if bad <= 3 || only.is_some() {
+                    println!("{mutation:?}.{case}: {} of {} nodes differ, stats {stats:?}", diff.len(), a.len());
+                    let after = reachable(&tree);
+                    for (k, n) in after.iter().enumerate() {
+                        let p = tree.params(n).unwrap();
+                        if before.get(k) != Some(p) { println!("  edited #{k}: {:?}\n    -> {:?}", before.get(k).map(|p| (p.size, p.min_size, p.max_size, p.padding, p.children_layout, p.fill_weight)), (p.size, p.min_size, p.max_size, p.padding, p.children_layout, p.fill_weight)); }
+                    }
+                    for &k in diff.iter().take(6) {
+                        let p = tree.params(&a[k].0).unwrap();
+                        println!("  node #{k} got {:?} want {:?}\n    size {:?} min {:?} max {:?} layout {:?} text {:?} parent {:?}", a[k].1, b[k].1, p.size, p.min_size, p.max_size, p.children_layout, p.text, tree.parent(&a[k].0).unwrap().map(|q| after.iter().position(|x| x == &q)));
+                    }
+                }
+            }
+        }
+    }
+    println!("{bad} bad cases; batch solves per mutation: {regional:?}");
+    assert_eq!(bad, 0);
+}
+
+fn stack_only(tree: &mut Tree) {
+    for node in reachable(tree) {
+        let mut params = *tree.params(&node).unwrap();
+        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. }) {
+            params.children_layout = ChildrenLayout::Stack { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0 };
+            tree.update_node_params(&node, params).unwrap();
+        }
+    }
+}
+
+/// Free and Stack containers without aspect ratios: the trees whose frames
+/// are ordered (`BatchLayoutStats::ordered`) unless an edit adds a cycle.
+fn ordered_only(tree: &mut Tree) {
+    let unratio = |size: Size| match size { Size::AspectRatio(_) => Size::Pixels(37.5), other => other };
+    // Hidden branches too: an ordered frame is certified with every row visible.
+    let mut all = vec![tree.root()];
+    let mut at = 0;
+    while at < all.len() {
+        let node = all[at];
+        all.extend(tree.children(&node).unwrap().map(NodeId::from));
+        at += 1;
+    }
+    for node in all {
+        let mut params = *tree.params(&node).unwrap();
+        let before = params;
+        for axis in [Axis::X, Axis::Y] {
+            params.size[axis] = unratio(params.size[axis]);
+            params.min_size[axis] = params.min_size[axis].map(unratio);
+            params.max_size[axis] = params.max_size[axis].map(unratio);
+        }
+        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. }) {
+            params.children_layout = ChildrenLayout::Stack { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0 };
+        }
+        if params != before {
+            tree.update_node_params(&node, params).unwrap();
+        }
+    }
+}
+
+#[test]
+fn sequences_match_full() {
+    sequences(stack_only, false);
+}
+
+#[test]
+fn ordered_sequences_match_full() {
+    sequences(ordered_only, true);
+}
+
+fn sequences(shape: fn(&mut Tree), mostly_ordered: bool) {
+    use rand::Rng;
+    let mut rng = StdRng::seed_from_u64(0x5eed_1234);
+    let mut bad = 0;
+    let (mut frames, mut warm, mut ordered) = (0, 0, 0);
+    let sequences: usize = std::env::var("SEQUENCES").map_or(300, |v| v.parse().unwrap());
+    let steps: usize = std::env::var("STEPS").map_or(12, |v| v.parse().unwrap());
+    if let Ok(seed) = std::env::var("SEED") { rng = StdRng::seed_from_u64(seed.parse().unwrap()); }
+    for sequence in 0..sequences {
+        let mut window = Xy::new(800.0, 600.0);
+        let mut tree = random_tree(&mut rng);
+        let root = tree.root();
+        let mut budget = 400;
+        while budget > 0 { add_random_subtree(&mut tree, &mut rng, &root, 6, &mut budget); }
+        shape(&mut tree);
+        if sequence % 2 == 1 { tree.set_pixel_scale(Some(PixelScale::try_from(1.5).unwrap())); }
+        if tree.solve_layout_with_measure(window, measure).is_err() { continue; }
+        if tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })) { continue; }
+        let hot: Vec<NodeId> = reachable(&tree).into_iter().take(8).collect();
+        for step in 0..steps {
+            let mutation = match rng.random_range(0..20) {
+                0 => Mutation::Window,
+                1 => Mutation::Placement,
+                2 => Mutation::Add,
+                // The ordered variant also hides, removes and moves nodes, and
+                // sometimes invalidates.
+                3..=5 if mostly_ordered => Mutation::Toggle,
+                6 if mostly_ordered => Mutation::Remove,
+                7 if mostly_ordered => Mutation::Move,
+                3..=10 => Mutation::Number,
+                _ => Mutation::Content,
+            };
+            if mostly_ordered && rng.random_range(0..4) == 0 {
+                tree.invalidate();
+            }
+            let before: Vec<_> = reachable(&tree).iter().map(|n| *tree.params(n).unwrap()).collect();
+            mutate(&mut tree, &mut window, &mut rng, mutation, &hot);
+            shape(&mut tree);
+            let stats = tree.solve_layout_with_measure(window, measure);
+            frames += 1;
+            if let Ok(stats) = &stats {
+                if step > 0 && !stats.rebuilt_graph && stats.slots > 0 { warm += 1; }
+                if step > 0 && !stats.rebuilt_graph && stats.ordered { ordered += 1; }
+            }
+            let mut fresh = tree.clone();
+            fresh.solve_layout_with_measure(window, measure).ok();
+            let a = rects(&tree);
+            let b = rects(&fresh);
+            let diff = (0..a.len()).filter(|&k| a[k].1.map(|r| [r.x, r.y]) != b[k].1.map(|r| [r.x, r.y])).count();
+            if diff > 0 {
+                bad += 1;
+                if bad <= 5 {
+                    println!("sequence {sequence} step {step} {mutation:?}: {diff} of {} nodes differ, {stats:?}", a.len());
+                    let all = reachable(&tree);
+                    for (k, n) in all.iter().enumerate() { let p = tree.params(n).unwrap(); if before.get(k) != Some(p) { println!("  edited #{k}: {:?} -> size {:?} min {:?} max {:?} pad {:?} layout {:?} w {}", before.get(k).map(|q| (q.size, q.min_size, q.max_size, q.padding, q.children_layout, q.fill_weight)), p.size, p.min_size, p.max_size, p.padding, p.children_layout, p.fill_weight); } }
+                    for k in (0..a.len()).filter(|&k| a[k].1.map(|r| [r.x, r.y]) != b[k].1.map(|r| [r.x, r.y])) {
+                        let p = tree.params(&a[k].0).unwrap();
+                        println!("  #{k} got {:?} want {:?} size {:?} pos {:?} layout {:?} parent {:?} pad {:?}", a[k].1, b[k].1, p.size, p.position, p.children_layout, tree.parent(&a[k].0).unwrap().map(|q| all.iter().position(|x| x == &q)), p.padding);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    println!("{bad} bad sequences; {frames} frames, {warm} warm batch edits, {ordered} of them ordered");
+    assert_eq!(bad, 0);
+    if mostly_ordered {
+        assert!(ordered * 2 > warm, "only {ordered} of {warm} warm edits were ordered");
+    }
+}

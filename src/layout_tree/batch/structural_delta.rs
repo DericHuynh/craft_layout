@@ -2,14 +2,15 @@
 //! producers that read child sizes. The two boundary Final producers can
 //! feed the subtree. All other new edges stay inside it.
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::super::LayoutNode;
 use super::{
     ABSENT, Adjacency, Axis, BatchLayoutError, CaptureTask, ChildrenLayout, Dependencies, Frame,
     Host, Kind, N_SLOTS, Node, NodeKey, NodeLayoutData, Request, Requests, RustFloat, SOLVED, Size,
     State, Kernel, WalkNode, enqueue, push, refill, sizing_requests, slot_index,
 };
-use crate::SameInput;
-use slotmap::SlotMap;
+use crate::layout_tree::arena::Arena as SlotMap;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::layout_tree) struct Tail {
@@ -34,14 +35,8 @@ pub(super) struct TailCapture {
     inputs: Vec<Request<usize>>,
     edges: Vec<(usize, usize)>,
     backward: Vec<(usize, usize)>,
-    shape: Vec<TailShape>,
 }
 
-#[derive(Debug)]
-struct TailShape {
-    links: [usize; 3],
-    style: super::LayoutParams,
-}
 
 #[derive(Debug, Default)]
 pub(super) struct TailEdges {
@@ -151,8 +146,14 @@ impl State {
         source: &mut A,
         population: usize,
     ) -> Option<usize> {
-        let edit = std::mem::take(&mut self.tail_edit);
+        let edit = core::mem::take(&mut self.tail_edit);
         if self.graph_dirty || matches!(edit, TailEdit::None) {
+            return None;
+        }
+        if self.frame.as_ref().is_some_and(|frame| !frame.back_edges.is_empty()) {
+            // A structural edit can move the search's back edges. Rebuild so
+            // they are found again.
+            self.graph_changed();
             return None;
         }
         self.viewport_memo.invalidate();
@@ -171,13 +172,16 @@ impl State {
                         &mut self.tail_capture,
                     )
                     .and_then(|()| {
+                        if frame.ordered.is_some() {
+                            // An ordered tail keeps no schedule to repair.
+                            return Ok(0);
+                        }
                         let repair = self.order.repair_with_appended(
                             &frame.graph,
                             &self.tail_capture.backward,
                             &mut self.repair,
                         )?;
-                        let base = frame.graph.base_vertex_count();
-                        frame.install_tail(self.order.suffix(base), &self.tail_capture, tail);
+                        frame.install_tail(&self.order, &self.tail_capture, tail)?;
                         Ok(repair.regions)
                     });
                 (result, tail, true)
@@ -198,7 +202,7 @@ impl State {
                 };
                 let mark = if prefix_stays {
                     if appended {
-                        frame.initial_tail_from = Some(frame.graph.base_vertex_count() / N_SLOTS);
+                        frame.initial_tail_from = Some(frame.base_rows);
                     }
                     appended.then_some(tail.root)
                 } else {
@@ -230,7 +234,7 @@ impl Frame {
         let parent = self
             .indices
             .get(&tail.parent)
-            .copied()
+            
             .ok_or(BatchLayoutError::InvalidGraph)?;
         let style = source.node_layout_params(tail.parent);
         if self.data.has_flow
@@ -277,7 +281,7 @@ impl Frame {
             .map(|key| {
                 self.indices
                     .get(&key)
-                    .copied()
+                    
                     .ok_or(BatchLayoutError::InvalidGraph)
             })
             .transpose()?;
@@ -303,7 +307,7 @@ impl Frame {
             return Err(BatchLayoutError::InvalidGraph);
         }
         let first_vertex = self.graph.base_vertex_count();
-        let first_row = first_vertex / N_SLOTS;
+        let first_row = self.base_rows;
         let new_nodes = population
             .checked_sub(self.indices.len())
             .ok_or(BatchLayoutError::InvalidGraph)?;
@@ -311,14 +315,7 @@ impl Frame {
         let row_end = first_row
             .checked_add(new_nodes)
             .ok_or(BatchLayoutError::Capacity)?;
-        let new_vertices = new_nodes
-            .checked_mul(N_SLOTS)
-            .ok_or(BatchLayoutError::Capacity)?;
-        let vertices = first_vertex
-            .checked_add(new_vertices)
-            .ok_or(BatchLayoutError::Capacity)?
-            .max(self.graph.vertex_count());
-        self.extend_tail_storage(vertices / N_SLOTS, new_nodes)?;
+        self.extend_tail_storage(row_end.max(self.nodes.len()), new_nodes)?;
         self.base_execution = self.execution.len();
 
         for (offset, row) in capture.rows.iter().enumerate() {
@@ -332,7 +329,7 @@ impl Frame {
             };
             self.nodes[index] = Some(Node::new(row.key, Some(parent_id), first, next)?);
             let style = source.node_layout_params(row.key);
-            self.params[index] = *style;
+            self.params.set(index, style);
             let record = &mut self.records[index];
             crate::prepare_nodes::seed_pixels::<RustFloat>(record, style, false, None);
             if parent_id >= first_row {
@@ -345,47 +342,73 @@ impl Frame {
             }
         }
         self.replace_tail_link(parent, previous, Some(first_row))?;
-        let local_vertices = vertices - first_vertex;
-        let tail_graph = &self.graph.tail;
-        let boundary = parent * N_SLOTS + slot_index(Axis::X, Kind::Final);
-        // Removal leaves the suffix ranks and reader rows isolated. An
-        // exact shape match can reconnect them at the same parent boundary.
-        // The new rows still measure and resolve under their new node IDs.
-        let reuse = tail_graph.span != 0
-            && tail_graph.span == local_vertices
-            && tail_graph.boundary[0] == boundary
-            && capture.matches_shape(&self.params[first_row..row_end]);
-        if reuse {
-            self.graph.tail.live = true;
-            capture.backward.clear();
-        } else {
-            let host = Host::new(
-                source,
-                &self.nodes,
-                &self.params,
-                &mut self.records,
-                &mut self.data,
-                self.root,
-            );
-            capture.capture(&host, first_row, row_end)?;
-            self.graph
-                .pack_tail(parent, local_vertices, &capture.edges)?;
-            let rank = |vertex: usize| positions.get(vertex).copied().unwrap_or(vertex);
-            for &(from, to) in &capture.edges {
-                if rank(from) >= rank(to) {
-                    push(&mut capture.backward, (from, to))?;
+        if self.ordered.is_some() {
+            return self.order_tail(source, first_row, row_end, &capture.rows, tail);
+        }
+        let host = Host::new(
+            source,
+            &self.nodes,
+            &self.params,
+            &mut self.records,
+            &mut self.data,
+            self.root,
+        );
+        capture.capture(&host, first_row, row_end)?;
+        // Number the tail's live slots after the base's (`Vertices`), and
+        // name its slots by vertex from here on.
+        let requests = &capture.requests;
+        self.vertices.assign_tail(first_vertex, first_row, row_end, |row| {
+            let local = (row - first_row) * N_SLOTS;
+            let mut mask = 0u16;
+            for slot in 0..N_SLOTS {
+                if requests.get(local + slot).is_some_and(Option::is_some) {
+                    mask |= 1 << slot;
                 }
             }
-            capture.remember_shape(&self.params[first_row..row_end]);
+            mask
+        })?;
+        let vertices = self.vertices.len().max(self.graph.vertex_count());
+        let local_vertices = vertices - first_vertex;
+        let map = &self.vertices;
+        let compact = |logical: usize| map.compact(logical).ok_or(BatchLayoutError::InvalidGraph);
+        for edge in &mut capture.edges {
+            *edge = (compact(edge.0)?, compact(edge.1)?);
+        }
+        let base_logical = first_row * N_SLOTS;
+        let mut requests = Vec::new();
+        requests.try_reserve_exact(local_vertices)?;
+        requests.resize(local_vertices, None);
+        for (local, request) in capture.requests.iter().enumerate() {
+            if request.is_some() {
+                requests[compact(base_logical + local)? - first_vertex] = *request;
+            }
+        }
+        capture.requests = requests;
+        for local in &mut capture.pending {
+            *local = compact(base_logical + *local)? - first_vertex;
+        }
+        let boundary = [Axis::X, Axis::Y].map(|axis| map.of(parent, slot_index(axis, Kind::Final)));
+        let [Some(boundary_x), Some(boundary_y)] = boundary else {
+            return Err(BatchLayoutError::InvalidGraph);
+        };
+        self.graph
+            .pack_tail([boundary_x, boundary_y], local_vertices, &capture.edges)?;
+        let rank = |vertex: usize| positions.get(vertex).copied().unwrap_or(vertex);
+        capture.backward.clear();
+        for &(from, to) in &capture.edges {
+            if rank(from) >= rank(to) {
+                push(&mut capture.backward, (from, to))?;
+            }
         }
         self.ready
             .try_reserve(vertices.saturating_sub(self.ready.len()))?;
         self.ready.resize(vertices, false);
         for &local in &capture.pending {
+            let vertex = first_vertex + local;
             let task = capture.requests[local]
                 .ok_or(BatchLayoutError::InvalidGraph)?
-                .request(first_vertex + local);
-            self.ready[first_vertex + local] = self.records[task.node]
+                .request(self.vertices.logical(vertex));
+            self.ready[vertex] = self.records[task.node]
                 .flags
                 .check_state(task.axis(), task.kind)
                 == SOLVED;
@@ -420,9 +443,9 @@ impl Frame {
             .try_reserve(rows.saturating_sub(self.visibility_marks.len()))?;
         // Previously removed rows are still isolated in the order.
         self.nodes.resize(rows, None);
-        self.params.resize(rows, ABSENT);
+        self.params.resize(rows, &ABSENT);
         self.records.resize(rows, NodeLayoutData::new());
-        self.text_widths.resize(rows, None);
+        self.text_widths.resize(rows, super::UNMEASURED);
         self.visibility_marks.resize(rows, 0);
         Ok(())
     }
@@ -446,21 +469,22 @@ impl Frame {
 
     fn install_tail(
         &mut self,
-        order: impl Iterator<Item = usize>,
+        order: &super::order::Order,
         capture: &TailCapture,
         tail: Tail,
-    ) {
+    ) -> Result<(), BatchLayoutError> {
+        // The tail's slots follow the base slots, so the repaired order must
+        // still list every base vertex before the tail. The repair is verified
+        // to be topological but not to keep the base in place; check it here.
+        // With the base graph unchanged and new edges only from the boundary
+        // or inside the tail, every installed rank stays topological.
         let base = self.graph.base_vertex_count();
-        for vertex in order {
-            if let Some(CaptureTask { kind, vertical }) =
-                capture.requests.get(vertex - base).copied().flatten()
-            {
-                self.execution_ranks[vertex] = self.execution.len();
-                let slot = self.scheduled_slot(vertex, vertical, kind);
-                self.execution.push(slot);
-            }
+        let (identity, ranked) = order.parts(base);
+        if (!identity.is_empty() && identity.start < base) || ranked.iter().any(|&vertex| vertex < base) {
+            return Err(BatchLayoutError::InvalidGraph);
         }
-        let first = base / N_SLOTS;
+        self.install_ranks(order, base, &capture.requests);
+        let first = self.base_rows;
         for (offset, row) in capture.rows.iter().enumerate() {
             let index = first + offset;
             self.indices.insert(row.key, index);
@@ -469,12 +493,12 @@ impl Frame {
         self.active_nodes += capture.rows.len();
         self.tail = Some(tail);
         self.stack_placement.invalidate();
+        Ok(())
     }
 
     pub(super) fn mark_new_tail(&mut self) {
         if self.tail.is_some() {
-            let first = self.graph.base_vertex_count() / N_SLOTS;
-            for row in first..self.nodes.len() {
+            for row in self.base_rows..self.nodes.len() {
                 self.mark_node(row);
             }
         }
@@ -489,7 +513,7 @@ impl Frame {
         let root = self
             .indices
             .get(&tail.root)
-            .copied()
+            
             .ok_or(BatchLayoutError::InvalidGraph)?;
         let was_last = self.nodes[root].is_some_and(|node| node.next().is_none());
         let linked = if let Some(previous) = previous {
@@ -509,18 +533,26 @@ impl Frame {
         }
         self.replace_tail_link(parent, previous, None)?;
         let base = self.graph.base_vertex_count();
-        for row in base / N_SLOTS..self.nodes.len() {
+        for row in self.base_rows..self.nodes.len() {
             if let Some(node) = self.nodes[row].take() {
                 self.indices.remove(&node.key);
                 if !self.params[row].disabled {
                     self.active_nodes -= 1;
                 }
             }
-            self.params[row] = ABSENT;
+            self.params.set(row, &ABSENT);
             self.records[row] = NodeLayoutData::new();
-            self.text_widths[row] = None;
+            self.text_widths[row] = super::UNMEASURED;
         }
-        self.visible.retain(|&node| node < base / N_SLOTS);
+        let base_rows = self.base_rows;
+        self.visible.retain(|&node| node < base_rows);
+        if let Some(ordered) = &mut self.ordered {
+            ordered.remove_tail();
+            self.tail = None;
+            self.stack_placement.invalidate();
+            return Ok(());
+        }
+        self.vertices.park_tail(base_rows);
         self.execution.truncate(self.base_execution);
         self.execution_ranks[base..].fill(usize::MAX);
         self.ready[base..].fill(false);
@@ -532,30 +564,6 @@ impl Frame {
 }
 
 impl TailCapture {
-    fn matches_shape(&self, styles: &[super::LayoutParams]) -> bool {
-        self.shape.len() == self.rows.len()
-            && self
-                .shape
-                .iter()
-                .zip(&self.rows)
-                .zip(styles)
-                .all(|((saved, row), style)| {
-                    saved.links == [row.parent, row.first, row.next]
-                        && saved.style.same_input(style)
-                })
-    }
-
-    fn remember_shape(&mut self, styles: &[super::LayoutParams]) {
-        self.shape.clear();
-        if self.shape.try_reserve_exact(self.rows.len()).is_ok() {
-            self.shape
-                .extend(self.rows.iter().zip(styles).map(|(row, style)| TailShape {
-                    links: [row.parent, row.first, row.next],
-                    style: *style,
-                }));
-        }
-    }
-
     fn walk<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &A,
@@ -691,7 +699,7 @@ impl TailCapture {
 impl Dependencies {
     fn pack_tail(
         &mut self,
-        parent: usize,
+        boundary: [usize; 2],
         vertices: usize,
         edges: &[(usize, usize)],
     ) -> Result<(), BatchLayoutError> {
@@ -706,8 +714,7 @@ impl Dependencies {
             row.clear();
         }
         tail.edges = 0;
-        tail.boundary =
-            [Axis::X, Axis::Y].map(|axis| parent * N_SLOTS + slot_index(axis, Kind::Final));
+        tail.boundary = boundary;
         for (axis, vertex) in tail.boundary.into_iter().enumerate() {
             let existing = self.base.successors(vertex);
             let row = &mut tail.external[axis];
@@ -756,12 +763,12 @@ mod sparse_row_tests {
     }
 
     fn capture(rows: &mut BaseRows, edges: &[(usize, usize)], n: usize, adaptive: bool) {
-        rows.begin(n).unwrap();
+        rows.begin::<crate::vec_memory::RustVec>(n).unwrap();
         if !adaptive {
             rows.offsets.resize(n + 1, 0);
         }
         for (index, &(producer, _)) in edges.iter().enumerate() {
-            rows.count_edge(producer, &edges[..=index]).unwrap();
+            rows.count_edge::<crate::vec_memory::RustVec>(producer, &edges[..=index]).unwrap();
         }
         assert_eq!(
             rows.offsets.is_empty(),
@@ -819,8 +826,8 @@ mod sparse_row_tests {
                 ];
                 for phase in 0..3 {
                     if phase == 1 {
-                        csr.pack_tail(0, 10, &tail).unwrap();
-                        sparse.pack_tail(0, 10, &tail).unwrap();
+                        csr.pack_tail([slot_index(Axis::X, Kind::Final), slot_index(Axis::Y, Kind::Final)], 10, &tail).unwrap();
+                        sparse.pack_tail([slot_index(Axis::X, Kind::Final), slot_index(Axis::Y, Kind::Final)], 10, &tail).unwrap();
                     }
                     if phase == 2 {
                         csr.tail.remove();

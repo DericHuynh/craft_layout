@@ -63,7 +63,7 @@ impl FloatRound for RustRound {
     fn copy_sign(value: f64, sign: f64) -> f64 { value.copysign(sign) }
 
     #[inline(always)]
-    fn round(value: f64) -> f64 { value.round() }
+    fn round(value: f64) -> f64 { crate::float::round_f64(value) }
 }
 
 #[inline(always)]

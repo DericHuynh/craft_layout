@@ -1,19 +1,20 @@
-//! Owned Keru backend for the same PanGUI declarations as the dense adapter.
+//! Owned `craft_layout` backend for the same PanGUI declarations as the
+//! dense adapter.
 
-use crate::keru_layout_helpers::{axis, count, params, KeruLayoutTree};
+use crate::craft_layout_helpers::{axis, count, params, CraftLayoutTree};
 use crate::pangui_template::LayoutNode;
-use keru_layout::{
-    Axis, BatchLayoutError, BatchLayoutStats, IncrementalRelayoutOutcome, LayoutTree, NodeId, Xy,
+use craft_layout::{
+    Axis, BatchLayoutError, BatchLayoutStats, LayoutTree, NodeId, Xy,
 };
 use std::hint::black_box;
 
-pub struct OwnedKeruLayoutTree {
+pub struct OwnedCraftLayoutTree {
     tree: LayoutTree,
     window: Xy<f32>,
     node_count: usize,
 }
 
-impl OwnedKeruLayoutTree {
+impl OwnedCraftLayoutTree {
     pub fn new(template: &LayoutNode, width: f32, height: f32) -> Option<Self> {
         let node_count = count(template);
         let mut tree = LayoutTree::with_capacity(node_count.checked_add(1)?).ok()?;
@@ -32,14 +33,8 @@ impl OwnedKeruLayoutTree {
         self.tree.invalidate();
     }
 
-    pub fn compute_default(&mut self) -> IncrementalRelayoutOutcome {
-        let result = self.tree.solve_layout(self.window);
-        black_box(&self.tree);
-        result
-    }
-
     pub fn compute_batch(&mut self) -> Result<BatchLayoutStats, BatchLayoutError> {
-        let result = self.tree.solve_layout_batch(self.window);
+        let result = self.tree.solve_layout(self.window);
         black_box(&self.tree);
         result
     }
@@ -68,7 +63,7 @@ impl OwnedKeruLayoutTree {
         result
     }
 
-    pub fn assert_matches_dense(&self, dense: &KeruLayoutTree) {
+    pub fn assert_matches_dense(&self, dense: &CraftLayoutTree) {
         assert_eq!(self.node_count(), dense.node_count(), "template node count");
         let owned = self.rectangle_bits();
         assert_eq!(owned.len(), self.node_count + 1, "published node count");

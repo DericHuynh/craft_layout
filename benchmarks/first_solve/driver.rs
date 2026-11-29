@@ -3,20 +3,17 @@
 mod browser;
 mod cad;
 mod compositor;
-mod keru_layout_helpers;
+mod craft_layout_helpers;
 mod owned_adapter;
 
 use harness_common::pangui_template::{self, LayoutNode};
 use harness_common::{NodeOutput, Solver, extent};
-use keru_layout::{
-    BatchLayoutStats, IncrementalRelayoutOutcome, LayoutTree, NodeId, TreeError, Xy,
-    measure_monospace_text,
-};
-use keru_layout_helpers::KeruLayoutTree;
-use owned_adapter::OwnedKeruLayoutTree;
+use craft_layout::{BatchLayoutStats, LayoutTree, NodeId, TreeError, Xy, measure_monospace_text};
+use craft_layout_helpers::CraftLayoutTree;
+use owned_adapter::OwnedCraftLayoutTree;
 
-struct Dense(KeruLayoutTree);
-struct Owned(OwnedKeruLayoutTree, bool);
+struct Dense(CraftLayoutTree);
+struct Owned(OwnedCraftLayoutTree, bool);
 struct Real(Case, bool);
 
 fn output(edges: impl IntoIterator<Item = [u32; 4]>) -> Vec<NodeOutput> {
@@ -36,17 +33,34 @@ impl Solver for Dense {
     }
 }
 
+/// Snapshots built with the `legacy` feature predate the removal of the owned
+/// full solver. Their batch entry shared that solver's first pass, so a first
+/// solve reported no batch work. Every current frame runs on the batch
+/// scheduler, so the first solve captures the dependency graph.
+fn check_first(stats: BatchLayoutStats) {
+    #[cfg(feature = "legacy")]
+    assert_eq!(stats, BatchLayoutStats::default(), "unexpected first Batch statistics");
+    #[cfg(not(feature = "legacy"))]
+    assert!(stats.rebuilt_graph, "first solve did not capture a graph: {stats:?}");
+}
+
+/// The owned full solver, which only `legacy` snapshots still have.
+fn owned_full<R>(_solve: impl FnOnce() -> R) {
+    #[cfg(feature = "legacy")]
+    std::hint::black_box(_solve());
+    #[cfg(not(feature = "legacy"))]
+    panic!("this build has no owned full solver; compare its batch mode instead");
+}
+
 impl Solver for Owned {
     fn solve(&mut self) {
         if self.1 {
-            let stats = self.0.compute_batch().unwrap();
-            assert_eq!(
-                stats,
-                BatchLayoutStats::default(),
-                "unexpected first Batch statistics"
-            );
+            check_first(self.0.compute_batch().unwrap());
         } else {
-            std::hint::black_box(self.0.compute_default());
+            #[cfg(feature = "legacy")]
+            owned_full(|| self.0.compute_owned());
+            #[cfg(not(feature = "legacy"))]
+            owned_full(|| ());
         }
     }
 
@@ -58,14 +72,12 @@ impl Solver for Owned {
 impl Solver for Real {
     fn solve(&mut self) {
         if self.1 {
-            let stats = self.0.layout_batch();
-            assert_eq!(
-                stats,
-                BatchLayoutStats::default(),
-                "unexpected first Batch statistics"
-            );
+            check_first(self.0.layout_batch());
         } else {
-            std::hint::black_box(self.0.layout(false));
+            #[cfg(feature = "legacy")]
+            owned_full(|| self.0.layout_owned());
+            #[cfg(not(feature = "legacy"))]
+            owned_full(|| ());
         }
     }
 
@@ -97,14 +109,14 @@ impl Solver for Real {
 }
 
 pub fn owned(template: &LayoutNode, mode: bool) -> Box<dyn Solver> {
-    let tree = OwnedKeruLayoutTree::new(template, extent(template.width), extent(template.height))
+    let tree = OwnedCraftLayoutTree::new(template, extent(template.width), extent(template.height))
         .unwrap();
     Box::new(Owned(tree, mode))
 }
 
 pub fn dense(template: &LayoutNode) -> Box<dyn Solver> {
     let tree =
-        KeruLayoutTree::new(template, extent(template.width), extent(template.height)).unwrap();
+        CraftLayoutTree::new(template, extent(template.width), extent(template.height)).unwrap();
     Box::new(Dense(tree))
 }
 
@@ -134,19 +146,16 @@ struct Case {
 }
 
 impl Case {
-    fn layout_batch(&mut self) -> keru_layout::BatchLayoutStats {
-        self.tree
-            .solve_layout_batch_with_measure(self.viewport, measure_monospace_text)
-            .unwrap_or_else(|error| panic!("{} batch layout: {error}", self.name))
+    fn layout_batch(&mut self) -> BatchLayoutStats {
+        #[cfg(feature = "legacy")]
+        let result = self.tree.solve_layout_batch_with_measure(self.viewport, measure_monospace_text);
+        #[cfg(not(feature = "legacy"))]
+        let result = self.tree.solve_layout_with_measure(self.viewport, measure_monospace_text);
+        result.unwrap_or_else(|error| panic!("{} batch layout: {error}", self.name))
     }
 
-    fn layout(&mut self, batch: bool) -> IncrementalRelayoutOutcome {
-        if batch {
-            let result = self.layout_batch();
-            let computed = u32::try_from(result.computed).unwrap_or(u32::MAX);
-            return IncrementalRelayoutOutcome::Success { computed };
-        }
-        self.tree
-            .solve_layout_with_measure(self.viewport, measure_monospace_text)
+    #[cfg(feature = "legacy")]
+    fn layout_owned(&mut self) -> craft_layout::IncrementalRelayoutOutcome {
+        self.tree.solve_layout_with_measure(self.viewport, measure_monospace_text)
     }
 }

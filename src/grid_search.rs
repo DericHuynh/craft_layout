@@ -1,5 +1,7 @@
 // The production row-major scanner and its checked loop invariants.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 
 use super::{grid_sparse::{self, Inputs}, grid_state, grid_words};
 use grid_words::ZeroCounts;
@@ -1335,7 +1337,7 @@ mod tests {
         fn first_child(&self) -> Option<usize> { Some(0) }
 
         fn take_bitmap(&mut self) -> Vec<u64> {
-            std::mem::take(&mut self.bitmap)
+            core::mem::take(&mut self.bitmap)
         }
 
         fn return_bitmap(&mut self, bitmap: Vec<u64>) {

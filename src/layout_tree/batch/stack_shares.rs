@@ -1,12 +1,14 @@
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use super::{Node, ScheduledSlot};
 use crate::fill_budget;
 use crate::placement_geometry::RustFloat;
 use crate::solve::fill_compaction::{self as fill, FillChild};
 use crate::solve::sizing_finish::{inner, padding, stack_gap_total};
-use crate::solve::{Kind, N_SLOTS, NodeLayoutData, slot_index};
-use crate::{Axis, ChildrenLayout, LayoutParams, Size};
+use crate::solve::{Kind, NodeLayoutData, slot_index};
+use crate::{Axis, ChildrenLayout, Size};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct StackShares {
     plans: Vec<Share>,
     owners: Vec<u32>,
@@ -20,7 +22,7 @@ enum Bounds {
     Two([FillChild; 2]),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Share {
     padding: f32,
     gaps: f32,
@@ -63,8 +65,9 @@ impl StackShares {
     pub(super) fn compile(
         &mut self,
         execution: &[ScheduledSlot],
+        vertices: &super::Vertices,
         nodes: &[Option<Node>],
-        params: &[LayoutParams],
+        params: &crate::params_table::ParamsColumn,
         records: &[NodeLayoutData],
     ) {
         if self.compiled {
@@ -75,7 +78,7 @@ impl StackShares {
             if slot.kind != Kind::EvenShare {
                 continue;
             }
-            let row = slot.vertex / N_SLOTS;
+            let row = slot.node(vertices);
             let axis = if slot.vertical { Axis::Y } else { Axis::X };
             let Some(plan) = compile_share(nodes, params, &records[row], row, axis) else {
                 continue;
@@ -103,7 +106,7 @@ impl StackShares {
 /// and recomputes the share using the canonical bound resolver.
 fn compile_share(
     nodes: &[Option<Node>],
-    params: &[LayoutParams],
+    params: &crate::params_table::ParamsColumn,
     record: &NodeLayoutData,
     row: usize,
     axis: Axis,

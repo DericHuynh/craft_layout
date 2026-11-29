@@ -1,12 +1,12 @@
-//! Translates fixture CSS into keru `LayoutParams`.
+//! Translates fixture CSS into craft `LayoutParams`.
 //!
-//! The translation only uses keru features whose semantics coincide with the
+//! The translation only uses craft features whose semantics coincide with the
 //! CSS property. Anything else is reported as unsupported, so the scoreboard
-//! separates "keru computes this differently" from "keru cannot express this".
+//! separates "craft computes this differently" from "craft cannot express this".
 
 use crate::ahem::AhemText;
 use crate::css::{Style, Value};
-use keru_layout::{
+use craft_layout::{
     Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Margin, NodeId, Pos, Size,
     TextContent, Xy,
 };
@@ -96,7 +96,7 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
     let style = Style::new(xml);
     let mut params = LayoutParams::DEFAULT;
 
-    // Properties keru has no counterpart for yet.
+    // Properties craft has no counterpart for yet.
     for (name, initial) in [
         ("direction", "ltr"),
         ("float", "none"),

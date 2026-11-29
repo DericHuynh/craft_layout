@@ -259,7 +259,7 @@ impl<T> LayoutTree<T> {
     pub(super) fn invalidate_if_forced(&mut self) {
         match (&mut self.tree, self.mode) {
             (Tree::Original(tree, _), Mode::UpstreamFull) => tree.invalidate(),
-            (Tree::Current(tree), Mode::TunedFull) => tree.invalidate(),
+            (Tree::Current(tree), Mode::BatchFull) => tree.invalidate(),
             _ => {}
         }
     }
@@ -268,21 +268,13 @@ impl<T> LayoutTree<T> {
 impl<T: AsRef<str>> LayoutTree<T> {
     pub(super) fn solve(&mut self, window: Xy<f32>) -> bool {
         match (&mut self.tree, self.mode) {
-            (Tree::Current(tree), Mode::Batch) => {
-                tree.solve_layout_batch_with_measure(window, |_, text, width| {
+            (Tree::Current(tree), _) => tree
+                .solve_layout_with_measure(window, |_, text, width| {
                     let [w, h] = measure(text, width);
                     Xy::new(w, h)
                 })
                 .unwrap()
-                .rebuilt_graph
-            }
-            (Tree::Current(tree), _) => !matches!(
-                tree.solve_layout_with_measure(window, |_, text, width| {
-                    let [w, h] = measure(text, width);
-                    Xy::new(w, h)
-                }),
-                current::IncrementalRelayoutOutcome::Success { .. }
-            ),
+                .rebuilt_graph,
             (Tree::Original(tree, _), _) => !matches!(
                 tree.solve_layout_with_measure(
                     original::Xy::new(window.x, window.y),

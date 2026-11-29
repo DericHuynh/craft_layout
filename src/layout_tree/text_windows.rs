@@ -50,12 +50,12 @@ pub(crate) fn permits_text_avx2(entry: TextAvx2, avx2: bool, popcnt: bool, bmi2:
 #[cfg(all(target_arch = "x86_64", not(verus_keep_ghost)))]
 #[inline(always)]
 pub(crate) fn text_avx2_supported(entry: TextAvx2) -> bool {
-    let avx2 = std::arch::is_x86_feature_detected!("avx2")
-        && std::arch::is_x86_feature_detected!("avx");
+    let avx2 = cpu_has!("avx2")
+        && cpu_has!("avx");
     let popcnt = avx2 && !matches!(entry, TextAvx2::AsciiOrSvg)
-        && std::arch::is_x86_feature_detected!("popcnt");
+        && cpu_has!("popcnt");
     let bmi2 = popcnt && matches!(entry, TextAvx2::UnicodeWrap)
-        && std::arch::is_x86_feature_detected!("bmi2");
+        && cpu_has!("bmi2");
     permits_text_avx2(entry, avx2, popcnt, bmi2)
 }
 

@@ -109,8 +109,8 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: f32,
     data.publish_axis(axis.other(), leaf.cross, leaf.cross, 0);
     data.publish_slot(bound_index, bound);
     {
-        data.levels[bound_index] = 3;
-        data.levels[slot_index(axis, Kind::Final)] = 4;
+        // (dependency levels are no longer stored)
+        // (dependency levels are no longer stored)
     }
     data
 }
@@ -209,15 +209,13 @@ fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: 
     data.n_placed_children = 2;
     data.publish_axis(axis, main, main, 0);
     prepare_frame::publish_fit::<T::Float>(cross, max_cross, params.image, Some(axis), spacing, 2, cross_padding,
-        &mut data.flags.0, &mut data.values,
-        &mut data.levels,
-        1);
+        &mut data.flags.0, &mut data.values);
     let fit = data.values[slot_index(cross, Kind::Regular)];
     if !T::Float::finite(fit) { return None; }
     data.publish_axis(cross, fit, fit, 1);
     let share_index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(share_index, share);
-    { data.levels[share_index] = 2; }
+    // (dependency levels are no longer stored)
     Some(data)
 }
 
@@ -344,7 +342,7 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
 #[test]
 fn ready_fill_pair_preserves_resolver_values_and_ranks() {
     use crate::{Arrange, LayoutData, Kernel, XyRect, declarations::{Margin, X, Xy, Y},
-        prepare_nodes::RetainedSizing, solve::Solve};
+        solve::Solve};
 
     #[derive(Clone)]
     struct Fixture {
@@ -389,7 +387,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
             let mut ordinary = tree.clone();
 
             assert!(ready(&mut tree, 0).is_some());
-            ordinary.prepare::<true, false>(0, None, &mut RetainedSizing::default());
+            ordinary.prepare(0, None);
             for node in 0..3 {
                 ordinary.solve_slot(node, X, Kind::Final);
                 ordinary.solve_slot(node, Y, Kind::Final);
@@ -398,7 +396,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
                 // The pair has already finished its children.
                 assert_eq!(actual.flags.0, expected.flags.0 & !NodeFlags::DESCENDANTS_NEED_SOLVE);
                 assert_eq!(actual.values.map(f32::to_bits), expected.values.map(f32::to_bits));
-                assert_eq!(actual.levels, expected.levels);
+                
             }
         }
     }
@@ -407,7 +405,9 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
 #[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
-    use crate::{Arrange, LayoutData, PixelScale, Place, Kernel, XyRect, declarations::{X, Xy, Y}};
+    #[allow(unused_imports)]
+    use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
+    use crate::{Arrange, LayoutData, PixelScale, Kernel, XyRect, declarations::{X, Xy, Y}, place::Place};
 
     struct Fixture {
         params: [LayoutParams; 6],
@@ -459,8 +459,8 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
             tree.solve_layout(Xy::new_symm(250.0));
             assert_ne!(tree.records[2].prepared_placement & NodeLayoutData::PREPARED_PAIR, 0);
             assert!(tree.writes.iter().map(|item| item.0).eq(0..6));
-            let fresh = std::mem::take(&mut tree.writes);
-            tree.place_nodes::<false>();
+            let fresh = core::mem::take(&mut tree.writes);
+            tree.place_nodes_with::<false>(false);
             assert_eq!(fresh, tree.writes);
             tree.writes.clear();
         }

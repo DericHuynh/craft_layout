@@ -4,9 +4,7 @@ use grid_search::{SpanCursor, CACHED_SPANS};
 use vstd::prelude::*;
 use crate::cycles::{self, Event, Storage};
 use crate::dependencies::{self, Edge, Part, Source};
-use crate::{replay_history, replay_prefix::{self, RootPrefix}};
 use crate::replay_view::{self, Replay, ReadWord};
-use crate::structural_plan::SubtreeCut;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, MainAxisCellSize};
 use crate::prepare_nodes::RecordModel;
 use crate::cycles::kernel::Kind as SlotKind;
@@ -15,8 +13,6 @@ use crate::node_flags::NodeFlags;
 
 #[path = "../src/grid_state.rs"]
 pub(crate) mod state;
-#[path = "../src/grid_width.rs"]
-pub(crate) mod width;
 
 verus! {
 
@@ -94,73 +90,7 @@ pub(crate) open spec fn declarations_on_axis<I: Copy>(
         }
 }
 
-/// An accepted root preview supplies the same requests and levels as the
-/// ordinary solver. The root Regular reads the window or its declaration.
-/// Each following request adds exactly one dependency level.
-pub(crate) proof fn preview_request_chain<I: Copy>(
-    topology: requests::Topology<I>, root: I, grid: I,
-    root_params: LayoutParams, grid_params: LayoutParams, axis: Axis,
-)
-    requires
-        width::root_grid_boundary(grid_params, root_params, axis),
-        declarations_on_axis(topology, root, root_params, axis is Y),
-        declarations_on_axis(topology, grid, grid_params, axis is Y),
-        (topology.parent)(root).is_none(), (topology.parent)(grid) == Some(root),
-        (topology.stack_parent)(requests::target(root, axis is Y, SlotKind::Regular)).is_none(),
-        (topology.stack_parent)(requests::target(grid, axis is Y, SlotKind::Regular)).is_none(),
-        !(topology.parent_flow)(requests::target(grid, axis is Y, SlotKind::Regular), root),
-        !(topology.parent_other)(requests::target(grid, axis is Y, SlotKind::Regular), root),
-    ensures ({
-        let root_regular = requests::target(root, axis is Y, SlotKind::Regular);
-        let root_final = requests::target(root, axis is Y, SlotKind::Final);
-        let grid_regular = requests::target(grid, axis is Y, SlotKind::Regular);
-        let grid_final = requests::target(grid, axis is Y, SlotKind::Final);
-        &&& requests::inputs(topology, root_regular).len() == 0
-        &&& requests::inputs(topology, root_final) == seq![root_regular]
-        &&& requests::inputs(topology, grid_regular) == seq![root_final]
-        &&& requests::inputs(topology, grid_final) == seq![grid_regular]
-    }),
-{
-    reveal_with_fuel(requests::declaration_prefix, 4);
-    let vertical = axis is Y;
-    let root_regular = requests::target(root, vertical, SlotKind::Regular);
-    let grid_regular = requests::target(grid, vertical, SlotKind::Regular);
-    assert((topology.form)(root_regular) == Some(Form::Fill)
-        || (topology.form)(root_regular) == Some(Form::Constant));
-    assert((topology.form)(grid_regular) == Some(Form::Fill));
-    assert((topology.form)(requests::target(root, vertical, SlotKind::Min)).is_none());
-    assert((topology.form)(requests::target(root, vertical, SlotKind::Max)).is_none());
-    assert((topology.form)(requests::target(grid, vertical, SlotKind::Min)).is_none());
-    assert((topology.form)(requests::target(grid, vertical, SlotKind::Max)).is_none());
-}
 
-/// The admitted unchanged row leaves cannot read the changed width of their
-/// Stack parent. Pixels are local and FitContent can only read the leaf's
-/// own opposite Final.
-pub(crate) proof fn accepted_row_leaf_has_no_parent_size_requests<I: Copy>(
-    topology: requests::Topology<I>, node: I, params: LayoutParams, vertical: bool,
-)
-    requires
-        crate::prepare_nodes::independent_row_leaf(&params),
-        declarations_on_axis(topology, node, params, vertical),
-        (topology.children)(node).len() == 0,
-        !(topology.intrinsic_flow)(requests::target(node, vertical, SlotKind::Regular)),
-    ensures ({
-        let regular = requests::target(node, vertical, SlotKind::Regular);
-        let completed = requests::target(node, vertical, SlotKind::Final);
-        let opposite = requests::target(node, !vertical, SlotKind::Final);
-        &&& (requests::inputs(topology, regular).len() == 0
-            || requests::inputs(topology, regular) == seq![opposite])
-        &&& requests::inputs(topology, completed) == seq![regular]
-    }),
-{
-    reveal_with_fuel(requests::declaration_prefix, 4);
-    let regular = requests::target(node, vertical, SlotKind::Regular);
-    assert((topology.form)(regular) == Some(Form::Constant)
-        || (topology.form)(regular) == Some(Form::Intrinsic));
-    assert((topology.form)(requests::target(node, vertical, SlotKind::Min)).is_none());
-    assert((topology.form)(requests::target(node, vertical, SlotKind::Max)).is_none());
-}
 
 pub struct Span {
     pub height: usize,
@@ -741,26 +671,6 @@ pub open spec fn main_word(words:(u32,u32), vertical:bool)->u32 {
     if vertical {words.1} else {words.0}
 }
 
-/// An unchanged numeric slot may stop notifying its readers only when its
-/// independently re-emitted track words also agree. An exact main word gives
-/// the identical discrete search width even past the binary32 integer boundary.
-pub proof fn skipped_notification_preserves_assignment(p:Producer,q:Producer,a:Run,b:Run)
-    requires
-        p.observes(a), q.observes(b), p.items==q.items,
-        p.binary32_to_columns==q.binary32_to_columns, p.encode==q.encode,
-        p.vertical==q.vertical, p.layout.backfill==q.layout.backfill,
-        p.layout.stride == (p.layout.columns+63)/64,
-        q.layout.stride == (q.layout.columns+63)/64,
-        !state::count_changed(p.lines(a),q.lines(b)),
-    ensures p.key==q.key,
-        p.lines(a)==q.lines(b),
-        forall|i:int| 0<=i<p.items.len() ==> #[trigger] p.cell(a,i)==#[trigger] q.cell(b,i),
-{
-    assert(main_word(p.lines(a),p.vertical)==p.key);
-    assert(main_word(q.lines(b),q.vertical)==q.key);
-    assert(p==q);
-    initialized_grid_has_unique_words(p,a,b);
-}
 
 /// A numeric frame with the same ordered items and discrete grid key
 /// can use the prior run as its current assignment. The cached and fresh
@@ -782,15 +692,6 @@ pub proof fn retained_numeric_assignment(p: Producer, q: Producer, cached: Run)
     assert(p == q);
 }
 
-/// A child rebuilt underneath this unchanged grid restores the physical cell
-/// word that a fresh assignment would write. The rest of its sizing data can
-/// be cleared independently. Both producer calculations are checked above.
-pub proof fn regional_grid_item_keeps_full_cell(p:Producer,a:Run,b:Run,i:int)
-    requires p.observes(a), p.observes(b), 0<=i<p.items.len(),
-    ensures state::preserve_parent_cell(true,true,p.cell(a,i))==Some(p.cell(b,i)),
-{
-    initialized_grid_has_unique_words(p,a,b);
-}
 
 /// Cross-axis fractional and Fill readers wait for the width-derived counts.
 /// A parent estimating its own cross intrinsic size reads the same producer.
@@ -1016,234 +917,7 @@ pub proof fn replay_places_the_cells_published_by_the_grid(r:Replay,grid:WidthGr
     physical_side_reads_use_their_own_words(size,(grid.describe)(size),run,child);
 }
 
-/// Carry the exact producer bundle through retained history. Both the track
-/// words and per-child cell words can be taken directly from that history.
-pub proof fn retained_grid_placement_reads_the_fresh_cells(history:Seq<Replay>,grid:WidthGrid,
-    at:int,run:Run,child:int)
-    requires replay_history::supported(history), history.len()>0,
-        0<=grid.final_slot<history.last().n,
-        observes_finish(history.last(),grid,history.last().full_events(),at,run),
-        0<=child<(grid.describe)((grid.resolve)(finish_args(
-            history.last().full_events(),at,history.last().initial,history.last().eval))).items.len(),
-    ensures ({
-        let r=history.last();
-        let args=finish_args(r.full_events(),at,r.initial,r.eval);
-        let p=(grid.describe)((grid.resolve)(args));
-        let reads=placement_reads(grid.final_slot,Some(child));
-        let retained=replay_history::measured(history);
-        &&& retained[reads[0].producer][reads[0].word]==p.lines(run).0
-        &&& retained[reads[1].producer][reads[1].word]==p.lines(run).1
-        &&& retained[reads[2].producer][reads[2].word]==p.cell(run,child)[0]
-        &&& retained[reads[3].producer][reads[3].word]==p.cell(run,child)[1]
-    }),
-{
-    let r=history.last();
-    let size=(grid.resolve)(finish_args(r.full_events(),at,r.initial,r.eval));
-    last_finish_publishes_the_grid(r,grid,r.full_events(),r.initial,at,run);
-    replay_history::every_producer_after_edits_is_exact(history,grid.final_slot);
-    physical_side_reads_use_their_own_words(size,(grid.describe)(size),run,child);
-}
 
-/// Fresh preparation leaves a Width grid's main Final unresolved so that it
-/// can assign tracks on completion. When a fixed-width grid is outside the
-/// region and its canonical Finish occurred before the cut, the old producer
-/// bundle is already the exact value that the canonical prefix has published.
-/// No assumption about equality of the cached counts or cells is necessary.
-pub proof fn fixed_width_grid_supplies_the_settled_boundary(
-    previous:Replay,cut:RootPrefix,grid:WidthGrid,width:u32,old_at:int,new_at:int,a:Run,b:Run,
-)
-    requires
-        cut.in_order(), !cut.document.inside(grid.final_slot),
-        forall |args:Seq<Seq<u32>>| #[trigger] (grid.resolve)(args)==width,
-        observes_finish(previous,grid,previous.full_events(),old_at,a),
-        observes_finish(cut.document,grid,cut.settled().events,new_at,b),
-    ensures previous.full_sizing()[grid.final_slot]==cut.prefix_words()[grid.final_slot],
-        cut.prefix_words().contains_key(grid.final_slot),
-        (cut.settled().search.state)(grid.final_slot)==cycles::kernel::SOLVED,
-{
-    let next=cut.document;
-    let prefix=cut.settled().events;
-    last_finish_publishes_the_grid(previous,grid,previous.full_events(),previous.initial,old_at,a);
-    last_finish_publishes_the_grid(next,grid,prefix,next.initial,new_at,b);
-    assert((grid.resolve)(finish_args(previous.full_events(),old_at,previous.initial,previous.eval))==width);
-    assert((grid.resolve)(finish_args(prefix,new_at,next.initial,next.eval))==width);
-    equivalent_runs_publish_equal_bundles(width,(grid.describe)(width),a,b);
-    crate::replay_prefix::finished_prefix_slot_is_ready(cut,grid.final_slot,new_at);
-}
 
-/// Slot shapes of a retained, non-Block Width grid with two pixel axes and
-/// no intrinsic bounds. Its assigned children are visited in a separate
-/// region. A parent-side dependency can name either physical Final slot.
-pub struct FixedGridCut {
-    pub topology: SubtreeCut,
-    pub grid: int,
-    pub main: int,
-    pub cross: int,
-    pub part: spec_fn(int) -> Part,
-    pub relation: spec_fn(int, int) -> Edge,
-}
-
-impl FixedGridCut {
-    pub open spec fn describes(self, document: Replay) -> bool {
-        &&& self.topology.valid()
-        &&& (self.topology.parent)(self.topology.root) == Some(self.grid)
-        &&& !self.topology.inside.contains(self.grid)
-        &&& (document.owner)(self.main) == self.grid && (document.owner)(self.cross) == self.grid
-        &&& forall |n:int| #[trigger] (document.nodes)(n) == self.topology.inside.contains(n)
-        &&& forall |slot:int| (#[trigger] (document.owner)(slot)) == self.grid ==> ({
-            let part = (self.part)(slot);
-            &&& part is Final ==> slot == self.main || slot == self.cross
-            &&& part is Final || part is Declared && part->Declared_0 is Constant
-        })
-        &&& forall |k:int,j:int| 0 <= j < (document.edges)(k).len() ==> ({
-            let dep = #[trigger] (document.edges)(k)[j];
-            let edge = (self.relation)(k, j);
-            document.inside(k) != document.inside(dep) ==> ({
-                &&& self.topology.relates((document.owner)(k), (document.owner)(dep), edge)
-                &&& dependencies::full_read((self.part)(k), (self.part)(dep), edge)
-            })
-        })
-    }
-}
-
-/// The fixed grid has no sizing dispatch into its children. A dependency
-/// crossing out of the regional subtree reads one of the grid's two Finals.
-pub proof fn fixed_grid_dependencies_cross_only_to_parent_finals(
-    boundary: FixedGridCut, document: Replay, k: int, j: int,
-)
-    requires boundary.describes(document), 0 <= j < (document.edges)(k).len(),
-    ensures ({
-        let dep = (document.edges)(k)[j];
-        &&& !document.inside(k) ==> !document.inside(dep)
-        &&& document.inside(k) && !document.inside(dep) ==> dep == boundary.main || dep == boundary.cross
-    }),
-{
-    let dep = (document.edges)(k)[j];
-    if document.inside(k) != document.inside(dep) {
-        let r = (document.owner)(k);
-        let p = (document.owner)(dep);
-        let t = boundary.topology;
-        let e = (boundary.relation)(k, j);
-        assert(t.relates(r, p, e));
-        assert(dependencies::full_read((boundary.part)(k), (boundary.part)(dep), e));
-        assert(document.inside(k) == t.inside.contains(r));
-        assert(document.inside(dep) == t.inside.contains(p));
-        if document.inside(k) {
-            assert(e.source is Parent);
-            assert((t.parent)(r) == Some(p));
-            assert(r == t.root);
-            assert(p == boundary.grid);
-            assert((boundary.part)(dep) is Final || (boundary.part)(dep) is Declared);
-            assert((boundary.part)(dep) is Final);
-        } else {
-            assert(e.source is Child);
-            assert((t.parent)(p) == Some(r));
-            assert(p == t.root);
-            assert(r == boundary.grid);
-            assert((boundary.part)(k) is Final || (boundary.part)(k) is Declared
-                && (boundary.part)(k)->Declared_0 is Constant);
-            assert(!dependencies::full_read((boundary.part)(k), (boundary.part)(dep), e));
-        }
-    }
-}
-
-/// Earlier canonical root requests cannot enter this fixed Grid subtree.
-pub proof fn fixed_grid_prefix_leaves_child_region_untouched(boundary: FixedGridCut, cut: RootPrefix)
-    requires boundary.describes(cut.document), cut.in_order(),
-        forall |i:int| 0 <= i < cut.before().len() ==> ({
-            let node = #[trigger] cut.before()[i];
-            node.owned_by(cut.document.owner) && !(cut.document.nodes)(node.node)
-        }),
-    ensures cut.untouched_region(),
-{
-    let d = cut.document;
-    assert forall |k:int,j:int| !d.inside(k) && 0 <= j < (d.edges)(k).len() implies
-        !d.inside(#[trigger] (d.edges)(k)[j]) by {
-        fixed_grid_dependencies_cross_only_to_parent_finals(boundary,d,k,j);
-    }
-    crate::planner_boundary::independent_preceding_visits_leave_region_fresh(cut);
-}
-
-/// Consume the cached assignment directly in regional placement. The
-/// slot shapes and canonical Grid Finish discharge the Grid crossings.
-pub proof fn outer_width_grid_reuses_its_cells_in_the_rebuilt_view(
-    previous:Replay, cut:RootPrefix, boundary:FixedGridCut, grid:WidthGrid, width:u32,
-    old_at:int, grid_visit:int, a:Run, retained:Storage,
-    nodes:Seq<replay_view::PlaceNode>, draw:replay_view::Draw,
-)
-    requires
-        cut.in_order(), boundary.describes(cut.document),
-        boundary.main == grid.final_slot,
-        (cut.document.initial_state)(boundary.main) == cycles::kernel::UNSOLVED,
-        (cut.document.initial_state)(boundary.cross) == cycles::kernel::SOLVED,
-        0 <= grid_visit < cut.split, ({
-            let parent = cut.before()[grid_visit];
-            &&& parent.node == boundary.grid
-            &&& (parent.x,parent.y) == (boundary.main,boundary.cross)
-                || (parent.x,parent.y) == (boundary.cross,boundary.main)
-        }),
-        forall |args:Seq<Seq<u32>>| #[trigger] (grid.resolve)(args)==width,
-        observes_finish(previous,grid,previous.full_events(),old_at,a),
-        grid.installed(cut.document),
-        retained.contains_key(grid.final_slot), retained[grid.final_slot]==previous.full_sizing()[grid.final_slot],
-        forall |i:int| 0 <= i < cut.document.visits.len() ==>
-            (#[trigger] cut.document.visits[i]).owned_by(cut.document.owner),
-        forall |i:int| 0 <= i < cut.before().len() ==> !(cut.document.nodes)((#[trigger] cut.before()[i]).node),
-        forall |k:int| #[trigger] cut.document.inside(k) ==> ({
-            let d = cut.document;
-            &&& (d.initial_state)(k) == (d.regional_state)(k)
-            &&& d.initial.contains_key(k) && retained.contains_key(k) && d.initial[k] == retained[k]
-        }),
-        forall |k:int| #[trigger] cut.resume(retained).pinned(k) && k!=grid.final_slot ==> (
-            cut.prefix_words().contains_key(k) && retained.contains_key(k) && retained[k]==cut.prefix_words()[k]),
-        forall |i:int,j:int| 0<=i<nodes.len() && 0<=j<nodes[i].inputs.len() ==> ({
-            let k = (#[trigger] nodes[i].inputs[j]).producer;
-            cut.document.inside(k) || cut.resume(retained).pinned(k) || k==grid.final_slot
-        }),
-    ensures cut.resume(retained).closed(),
-        replay_view::place_frame(nodes,cut.resume(retained).rebuilt_sizing(),draw)==
-            replay_view::place_frame(nodes,cut.document.full_sizing(),draw),
-{
-    let d = cut.document;
-    assert((d.owner)(grid.final_slot) == boundary.grid);
-    assert(!(d.nodes)(boundary.grid));
-    assert forall |i:int| 0 <= i < cut.before().len() implies ({
-        let node = #[trigger] cut.before()[i];
-        node.owned_by(d.owner) && !(d.nodes)(node.node)
-    }) by { assert(cut.before()[i] == d.visits[i]); }
-    fixed_grid_prefix_leaves_child_region_untouched(boundary,cut);
-    crate::planner_boundary::parent_finals_are_settled(cut,grid_visit);
-    replay_prefix::canonical_ready_has_exact_origin(cut,boundary.main);
-    let prefix = cut.settled().events;
-    let new_at = choose |i:int| #[trigger] replay_prefix::finished_at(prefix,boundary.main,i);
-    replay_prefix::finished_prefix_slot_has_no_later_write(cut,boundary.main,new_at);
-    assert((grid.resolve)(finish_args(previous.full_events(),old_at,previous.initial,previous.eval)) == width);
-    assert((grid.resolve)(finish_args(prefix,new_at,d.initial,d.eval)) == width);
-    assert(observes_finish(d,grid,prefix,new_at,a));
-    fixed_width_grid_supplies_the_settled_boundary(previous,cut,grid,width,old_at,new_at,a,a);
-    let suffix = cut.resume(retained);
-    assert(suffix.pinned(grid.final_slot));
-    assert forall |k:int,j:int| 0 <= j < (d.edges)(k).len() implies ({
-        let dep = #[trigger] (d.edges)(k)[j];
-        let state = cut.settled().search.state;
-        &&& !d.inside(k) && d.inside(dep) ==> state(k) == cycles::kernel::SOLVED
-        &&& d.inside(k) && !d.inside(dep) ==> state(dep) == cycles::kernel::SOLVED
-    }) by {
-        fixed_grid_dependencies_cross_only_to_parent_finals(boundary,d,k,j);
-    }
-    assert forall |k:int| #[trigger] suffix.pinned(k) implies ({
-        &&& suffix.initial.contains_key(k) && suffix.cached.contains_key(k)
-        &&& suffix.initial[k]==suffix.cached[k]
-    }) by {
-        if k==grid.final_slot {
-            assert(suffix.initial[k]==previous.full_sizing()[k]);
-        } else {
-            assert(cut.resume(retained).pinned(k));
-            assert(retained[k]==cut.prefix_words()[k]);
-        }
-    }
-    crate::replay_prefix::retained_prefix_closes_the_suffix(cut,retained);
-    crate::replay_prefix::settled_prefix_rebuilds_the_view(cut,retained,nodes,draw);
-}
 
 }

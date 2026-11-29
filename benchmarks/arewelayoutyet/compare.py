@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build the same PanGUI adapter against two Keru checkouts and compare paired runs."""
+"""Build the same PanGUI adapter against two Craft checkouts and compare paired runs."""
 
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import shutil
 import statistics
@@ -14,6 +15,12 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 
 
+def package_name(checkout):
+    """The checkout's package name: `craft_layout`, or `keru_layout` for a checkout from before the rename."""
+    match = re.search(r'^name\s*=\s*"([^"]+)"', (checkout / 'Cargo.toml').read_text(), re.M)
+    return match[1] if match else 'craft_layout'
+
+
 def build(directory, source, parser):
     rust = directory / 'src'
     rust.mkdir(parents=True)
@@ -22,7 +29,7 @@ def build(directory, source, parser):
     shutil.copyfile(parser, rust / 'pangui_template.rs')
     (directory / 'Cargo.toml').write_text(
         '[package]\nname = "pangui-probe"\nversion = "0.0.0"\nedition = "2024"\n'
-        f'[dependencies]\nkeru_layout = {{ path = {json.dumps(str(source))} }}\n'
+        f'[dependencies]\ncraft_layout = {{ package = {json.dumps(package_name(source))}, path = {json.dumps(str(source))} }}\n'
     )
     shutil.copyfile(source / 'Cargo.lock', directory / 'Cargo.lock')
     subprocess.run(['cargo', 'build', '--release', '--target-dir', str(directory / 'target')],
@@ -71,8 +78,8 @@ def compare(baseline, candidate):
 def main():
     arguments = argparse.ArgumentParser(description=__doc__)
     arguments.add_argument('arewelayoutyet', type=Path, help='path to the upstream checkout')
-    arguments.add_argument('baseline', type=Path, help='path to the baseline Keru checkout')
-    arguments.add_argument('candidate', type=Path, help='path to the candidate Keru checkout')
+    arguments.add_argument('baseline', type=Path, help='path to the baseline Craft checkout')
+    arguments.add_argument('candidate', type=Path, help='path to the candidate Craft checkout')
     arguments.add_argument('--pairs', type=int, default=9)
     arguments.add_argument('--cpu', type=int, help='Linux CPU ID to use for both binaries')
     options = arguments.parse_args()

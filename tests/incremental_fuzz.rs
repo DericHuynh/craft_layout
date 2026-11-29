@@ -1,4 +1,4 @@
-use keru_layout::*;
+use craft_layout::*;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
@@ -175,7 +175,7 @@ fn random_tree(rng: &mut StdRng) -> Tree {
 fn solved_random_tree_without_cycle(rng: &mut StdRng, window: Xy<f32>) -> Tree {
     loop {
         let mut tree = random_tree(rng);
-        tree.solve_layout_with_measure(window, measure);
+        tree.solve_layout_with_measure(window, measure).unwrap();
         if ! tree.warnings().iter().any(|warning| matches!(warning, LayoutWarning::Cycle { .. })) {
             return tree;
         }
@@ -241,8 +241,7 @@ fn mixed_regions_match_full_solve_with_rounding() {
             });
             (group, children)
         });
-        tree.solve_layout_with_measure(window, measure);
-
+        tree.solve_layout_with_measure(window, measure).unwrap();
         for frame in 0..100 {
             for (group, children) in &mut groups {
                 let slot = frame % children.len();
@@ -261,10 +260,10 @@ fn mixed_regions_match_full_solve_with_rounding() {
             }
             let mut full = tree.clone();
             full.invalidate();
-            full.solve_layout_with_measure(window, measure);
+            full.solve_layout_with_measure(window, measure).unwrap();
             let outcome = tree.solve_layout_with_measure(window, measure);
             let context = format!("mixed regions frame {frame} at scale {scale:?}");
-            assert!(matches!(outcome, IncrementalRelayoutOutcome::Success { computed } if computed > 0),
+            assert!(matches!(outcome, Ok(BatchLayoutStats { computed, .. }) if computed > 0),
                 "{context}: {outcome:?}");
             assert_same_layout(&tree, &full, &context);
         }
@@ -438,16 +437,15 @@ fn incremental_relayout_matches_full_solve() {
             // Include trees with pre-existing cycles when checking structural edits.
             let mut window = Xy::new(800.0, 600.0);
             let mut tree = random_tree(&mut rng);
-            tree.solve_layout_with_measure(window, measure);
+            tree.solve_layout_with_measure(window, measure).unwrap();
             mutate(&mut tree, &mut window, &mut rng, mutation, &[]);
             let mut full = tree.clone();
             full.invalidate();
-            full.solve_layout_with_measure(window, measure);
-
+            full.solve_layout_with_measure(window, measure).unwrap();
             let outcome = tree.solve_layout_with_measure(window, measure);
             assert_same_layout(&tree, &full, &format!("{mutation:?}"));
             if matches!(mutation, Mutation::Add | Mutation::Remove | Mutation::Toggle | Mutation::SizeKind) {
-                assert!(matches!(outcome, IncrementalRelayoutOutcome::Success { .. }), "{mutation:?}: {outcome:?}");
+                assert!(matches!(outcome, Ok(_)), "{mutation:?}: {outcome:?}");
             }
         }
     }
@@ -475,15 +473,14 @@ fn incremental_relayout_sequences_match_full_solve() {
             }
             let mut full = tree.clone();
             full.invalidate();
-            full.solve_layout_with_measure(window, measure);
-
+            full.solve_layout_with_measure(window, measure).unwrap();
             let outcome = tree.solve_layout_with_measure(window, measure);
             assert_same_layout(&tree, &full, &format!("frame {frame}, {mutations:?}"));
             if mutations.iter().any(|mutation| matches!(mutation, Mutation::Add | Mutation::SizeKind)) {
-                assert!(matches!(outcome, IncrementalRelayoutOutcome::Success { .. }), "{mutations:?}: {outcome:?}");
+                assert!(matches!(outcome, Ok(_)), "{mutations:?}: {outcome:?}");
             }
             frames += 1;
-            if matches!(outcome, IncrementalRelayoutOutcome::Success { computed } if computed > 0) {
+            if matches!(outcome, Ok(BatchLayoutStats { computed, .. }) if computed > 0) {
                 incremental_frames += 1;
             }
         }

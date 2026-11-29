@@ -1,0 +1,52 @@
+// Checks web/craft-canvas.js's accessibility mirror against a minimal DOM:
+// the right elements, names and roles, focus following the app, and DOM
+// focus and clicks going back to the app.
+//
+//   node ui/tests/a11y_dom.mjs <tree.json>   (written by tests/a11y.rs)
+import { readFileSync } from 'node:fs';
+
+class El {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentElement = null; this.attrs = {}; this.style = {}; this.listeners = {}; this.textContent = ''; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+  appendChild(c) { if (c.parentElement) c.parentElement.children = c.parentElement.children.filter((x) => x !== c); c.parentElement = this; this.children.push(c); return c; }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); this.parentElement = null; }
+  contains(x) { for (let e = x; e; e = e.parentElement) if (e === this) return true; return false; }
+  focus() { globalThis.document.activeElement = this; for (const f of this.listeners.focus || []) f({}); }
+  fire(t) { for (const f of this.listeners[t] || []) f({ preventDefault() {} }); }
+}
+globalThis.document = { createElement: (t) => new El(t), activeElement: null };
+const { syncAccessibility } = await import('../web/craft-canvas.js');
+
+const nodes = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const layer = new El('div');
+const actions = [];
+syncAccessibility(layer, nodes, (id, a) => actions.push([id, a]));
+const all = [];
+const walk = (e) => { for (const c of e.children) { all.push(c); walk(c); } };
+walk(layer);
+const fail = (m) => { console.error(m); process.exit(1); };
+const find = (pred, what) => all.find(pred) || fail(`no ${what} among ${all.map((e) => e.tagName + ':' + (e.textContent || e.attrs['aria-label'])).join(', ')}`);
+find((e) => e.tagName === 'H1' && e.textContent === 'Settings', 'h1 Settings');
+const save = find((e) => e.tagName === 'BUTTON' && e.textContent === 'Save', 'button Save');
+find((e) => e.tagName === 'BUTTON' && e.textContent === 'Close', 'button named by its label');
+const docs = find((e) => e.tagName === 'A' && e.href === 'https://example.com', 'link');
+if (save.tabIndex !== 0) fail('a button is not focusable');
+if (save.style.opacity !== '0' || save.style.position !== 'absolute') fail('mirror elements must be invisible and placed');
+const saveId = nodes.find((n) => n.name === 'Save').id;
+save.fire('click');
+save.focus();
+if (!actions.some(([id, a]) => id === saveId && a === 0)) fail('a click did not activate');
+if (!actions.some(([id, a]) => id === saveId && a === 1)) fail('DOM focus did not reach the app');
+// The app focuses "Save": the mirror moves DOM focus there, without echoing.
+actions.length = 0;
+document.activeElement = null;
+syncAccessibility(layer, nodes.map((n) => ({ ...n, focused: n.id === saveId })), (id, a) => actions.push([id, a]));
+if (document.activeElement !== save) fail('app focus did not move DOM focus');
+if (actions.length) fail('moving DOM focus echoed back to the app');
+// Removed nodes leave the mirror.
+syncAccessibility(layer, nodes.filter((n) => n.name !== 'Docs'), () => {});
+if (docs.parentElement) fail('a removed node stayed');
+console.log('a11y mirror ok');

@@ -1,6 +1,8 @@
 //! Prepare a Wrap parent whose children already have independent main sizes.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size};
 use crate::node_data::NodeLayoutData;
 use crate::node_flags::{NodeFlags, slot_index};
@@ -224,7 +226,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     let mut children = 0u32;
     let mut has_fills = false;
     let mut direct_start = true;
-    let mut share_level = dependency_rules::next_level(data.levels[main_final]);
+    let mut share_level = dependency_rules::next_level(0u16);
     let mut cross_level = 0;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -271,8 +273,8 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         if !T::Float::finite(base) || !T::Float::finite(rise) { return; }
         children = children.saturating_add(1);
         {
-            share_level = dependency_rules::include_level(share_level, record.levels[main_final]);
-            if !fill { cross_level = dependency_rules::include_level(cross_level, record.levels[cross_regular]); }
+            share_level = dependency_rules::include_level(share_level, 0u16);
+            if !fill { cross_level = dependency_rules::include_level(cross_level, 0u16); }
         }
     }
     #[cfg(verus_keep_ghost)]
@@ -285,8 +287,6 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     if children != data.n_placed_children { return; }
     let flow_level = dependency_rules::include_level(cross_level, share_level);
     let fill_level = dependency_rules::next_level(flow_level);
-    #[cfg(any())]
-    let fill_level = 0;
 
     let mut head_of_line = head;
     let mut next = head;
@@ -342,8 +342,8 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     data.publish_slot(slot_index(axis, Kind::EvenShare), 0.0);
     data.publish_slot(slot_index(cross, Kind::Flow), total);
     {
-        data.levels[slot_index(axis, Kind::EvenShare)] = share_level;
-        data.levels[slot_index(cross, Kind::Flow)] = flow_level;
+        // (dependency levels are no longer stored)
+        // (dependency levels are no longer stored)
     }
 }
 
@@ -722,8 +722,8 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     parent_data.publish_slot(slot_index(axis, Kind::EvenShare), 0.0);
     parent_data.publish_slot(slot_index(cross, Kind::Flow), total);
     {
-        parent_data.levels[slot_index(axis, Kind::EvenShare)] = 2;
-        parent_data.levels[slot_index(cross, Kind::Flow)] = 3;
+        // (dependency levels are no longer stored)
+        // (dependency levels are no longer stored)
     }
     {
         parent_data.prepared_placement |= NodeLayoutData::PREPARED_WRAP;
@@ -760,12 +760,6 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     use crate::declarations::{X, Y};
     let cross_axis = if HORIZONTAL { Y } else { X };
     let metrics = [0, T::Float::bits(cross)];
-    use crate::StructuralChange;
-    #[cfg(verus_keep_ghost)]
-    use crate::structural::kernel::StructuralChange;
-    use crate::fixed_leaf_cache;
-    #[cfg(verus_keep_ghost)]
-    use crate::fixed_leaf_cache::runtime as fixed_leaf_cache;
     let flags = cycle_rules::write_state(NodeFlags::FIXED_LEAF, slot_index(X, Kind::Regular) as u32, SOLVED);
     let flags = cycle_rules::write_state(flags, slot_index(Y, Kind::Regular) as u32, SOLVED);
     let flags = cycle_rules::write_state(flags, slot_index(X, Kind::Final) as u32, SOLVED);
@@ -832,12 +826,6 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
                 desired.flags.0 = wanted;
                 desired.parent_flow = metrics;
                 *tree.edit(child) = desired;
-            } else {
-                if !matches!(record.structural_change, StructuralChange::Clean) || !record.fixed_leaf_summary.is_empty() {
-                    let edited = tree.edit(child);
-                    edited.structural_change = StructuralChange::Clean;
-                    edited.fixed_leaf_summary = fixed_leaf_cache::Summary::EMPTY;
-                }
             }
         }
         if let Some(run) = run {

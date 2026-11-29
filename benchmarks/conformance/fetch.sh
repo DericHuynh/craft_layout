@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetch Taffy's browser-generated layout fixtures at a pinned revision into
 # target/taffy-fixtures. tests/conformance reads them from there, or from
-# $KERU_CONFORMANCE_DIR.
+# $CRAFT_CONFORMANCE_DIR.
 set -eu
 REV=4e59968eda29ceeb0bbaeb3993c8cd38baa3d0a6
 root=$(cd "$(dirname "$0")/../.." && pwd)

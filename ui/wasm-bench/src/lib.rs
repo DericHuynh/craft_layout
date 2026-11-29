@@ -1,0 +1,220 @@
+//! Exports for `bench.mjs`: mount a UI, then run frames of one kind each
+//! call. The UIs match `compare-gpui`'s list and a text-heavy variant.
+#![no_std]
+
+extern crate alloc;
+
+use alloc::format;
+use craft_ui::web::wasm_bindgen::prelude::wasm_bindgen;
+use alloc::vec::Vec;
+use craft_ui::events::{Modifiers, MouseButton};
+use craft_ui::prelude::*;
+use craft_ui::style::rgb;
+use craft_ui::web::{Global, WebApp, encode};
+
+#[global_allocator]
+static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    core::arch::wasm32::unreachable()
+}
+
+static APP: Global<Option<WebApp>> = Global::new(|| None);
+// The two values the driver changes without input: host state the UI reads.
+static TARGET: Global<Option<HostSignal<i32>>> = Global::new(|| None);
+static VISIBLE: Global<Option<HostSignal<i32>>> = Global::new(|| None);
+static NOW: Global<f64> = Global::new(|| 0.0);
+static WORDS: Global<Vec<u32>> = Global::new(Vec::new);
+
+fn bump(slot: &'static Global<Option<HostSignal<i32>>>) {
+    slot.with(|signal| {
+        if let Some(signal) = signal {
+            signal.set_with(|v| v + 1);
+        }
+    });
+}
+
+fn with_app<R>(f: impl FnOnce(&mut WebApp) -> R) -> R {
+    APP.with(|app| f(app.as_mut().unwrap()))
+}
+
+fn tick() -> f64 {
+    NOW.with(|now| {
+        *now += 16.0;
+        *now
+    })
+}
+
+const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is placed from the font's advances, \
+    kerning and marks, so long paragraphs exercise placement and encoding.";
+
+fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
+    let (target, visible) = (n / 2, 3.min(n - 1));
+    let (target_value, visible_value) = (HostSignal::new(0), HostSignal::new(0));
+    let (target_reader, visible_reader) = (target_value.reader(), visible_value.reader());
+    TARGET.with(|slot| *slot = Some(target_value));
+    VISIBLE.with(|slot| *slot = Some(visible_value));
+    v_flex()
+        .child(
+            div().h_10().px_2().flex().items_center().child(
+                button()
+                    .id("bump")
+                    .w_24()
+                    .h_8()
+                    .rounded_md()
+                    .bg(rgb(0x18181b))
+                    .text_color(rgb(0xffffff))
+                    .child("Bump")
+                    .on_click(move |_| bump(&TARGET)),
+            ),
+        )
+        .child(v_flex().children((0..n).map(move |i| {
+            // Each row's value is its own signal; two are the host's.
+            let own = cx.signal(0);
+            let value = move || match i {
+                _ if i == target => target_reader.get().unwrap_or(0),
+                _ if i == visible => visible_reader.get().unwrap_or(0),
+                _ => own.get(),
+            };
+            let row = h_flex()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(rgb(0xe5e5e5))
+                .child(div().flex_1().child(format!("Item {i}")))
+                .child(text(move || format!("{}", value())))
+                .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child("tag"));
+            if paragraphs {
+                v_flex().child(row).child(div().px_3().pb_2().text_sm().child(LOREM))
+            } else {
+                row.h_8()
+            }
+        })))
+        .into_view()
+}
+
+/// Mount `n` rows (with a wrapped paragraph each when `paragraphs`), snap to
+/// `pixel_scale` device pixels when positive, and draw the first frame.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_mount(n: u32, paragraphs: u32, pixel_scale: f32) {
+    let paragraphs = paragraphs != 0;
+    APP.with(|app| *app = None);
+    craft_ui::text::clear_caches();
+    let mut app = WebApp::new(1024.0, 768.0, move |cx| list(cx, n as usize, paragraphs));
+    if pixel_scale > 0.0 {
+        app.set_pixel_scale(pixel_scale);
+    }
+    let _ = app.frame(tick());
+    APP.with(|slot| *slot = Some(app));
+}
+
+/// Mount `n` rows inside a 700-pixel scroll container, snapped to
+/// `pixel_scale`, and draw the first frame.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_mount_scroll(n: u32, pixel_scale: f32) {
+    APP.with(|app| *app = None);
+    craft_ui::text::clear_caches();
+    let mut app = WebApp::new(1024.0, 768.0, move |cx| v_flex().child(v_flex().h(px(700.0)).overflow_y_scroll().child(list(cx, n as usize, false))).into_view());
+    if pixel_scale > 0.0 {
+        app.set_pixel_scale(pixel_scale);
+    }
+    let _ = app.frame(tick());
+    APP.with(|slot| *slot = Some(app));
+}
+
+/// Scroll the container 40 pixels down, then draw the frame.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_scroll() -> usize {
+    with_app(|app| {
+        app.wheel(300.0, 300.0, 0.0, 40.0, Modifiers::default());
+        app.frame(tick()).map_or(0, <[u32]>::len)
+    })
+}
+
+/// Click the toolbar button, then draw the frame. Returns its words.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_click() -> usize {
+    let (x, y) = (50.0, 20.0);
+    with_app(|app| {
+        app.pointer_move(x, y, Modifiers::default());
+        app.pointer_down(x, y, MouseButton::Left, Modifiers::default());
+        app.pointer_up(x, y, MouseButton::Left, Modifiers::default());
+        app.frame(tick()).map_or(0, <[u32]>::len)
+    })
+}
+
+/// Change the middle row's value without input, then draw the frame.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_update() -> usize {
+    bump(&TARGET);
+    with_app(|app| app.frame(tick()).map_or(0, <[u32]>::len))
+}
+
+/// `bench_click`, repainting the whole canvas instead of what changed.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_click_full() -> usize {
+    let (x, y) = (50.0, 20.0);
+    with_app(|app| {
+        app.pointer_move(x, y, Modifiers::default());
+        app.pointer_down(x, y, MouseButton::Left, Modifiers::default());
+        app.pointer_up(x, y, MouseButton::Left, Modifiers::default());
+        app.repaint_all();
+        app.frame(tick()).map_or(0, <[u32]>::len)
+    })
+}
+
+/// `bench_update`, repainting the whole canvas instead of what changed.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_update_full() -> usize {
+    bump(&TARGET);
+    with_app(|app| {
+        app.repaint_all();
+        app.frame(tick()).map_or(0, <[u32]>::len)
+    })
+}
+
+/// Change row 3's value (on screen), then draw the frame.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_update_visible() -> usize {
+    bump(&VISIBLE);
+    with_app(|app| app.frame(tick()).map_or(0, <[u32]>::len))
+}
+
+/// `bench_update_visible`, repainting the whole canvas.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_update_visible_full() -> usize {
+    bump(&VISIBLE);
+    with_app(|app| {
+        app.repaint_all();
+        app.frame(tick()).map_or(0, <[u32]>::len)
+    })
+}
+
+/// Resize the window, then draw the frame.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_resize(width: f32) -> usize {
+    with_app(|app| {
+        app.resize(width, 768.0);
+        app.frame(tick()).map_or(0, <[u32]>::len)
+    })
+}
+
+/// Build the scene without changes: the paint traversal alone.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_paint() -> usize {
+    with_app(|app| app.harness().paint().len())
+}
+
+/// Build and encode the scene: what a frame hands the canvas.
+#[wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
+pub fn bench_paint_encode() -> usize {
+    let scene = with_app(|app| app.harness().paint());
+    WORDS.with(|words| {
+        words.clear();
+        let mut icons = Vec::new();
+        encode(&scene, craft_ui::style::Rgba::WHITE, words, &mut icons);
+        words.len()
+    })
+}

@@ -1,13 +1,10 @@
 //! Consecutive unbounded Fill pairs with the same parent and sizing input.
 
-use super::{
-    Axis, DirectSize, Host, Kind, LayoutParams, NodeKey, RustFloat, Kernel, WarmSlot,
-    sizing_finish, slot_index,
-};
+use super::{Axis, DirectSize, Host, Kernel, Kind, NodeKey, RustFloat, WarmSlot, sizing_finish, slot_index};
 
 const MIN_RUN: usize = 4;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct FillAxis {
     first: usize,
     count: usize,
@@ -34,7 +31,8 @@ impl Input {
 }
 
 impl FillAxis {
-    pub(super) fn compile(slots: &[WarmSlot], params: &[LayoutParams]) -> Option<(usize, Self)> {
+    #[inline]
+    pub(super) fn compile(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(usize, Self)> {
         let mut pairs = slots.chunks_exact(2);
         let first_pair = pairs.next()?;
         let first = first_pair[0];
@@ -93,7 +91,7 @@ fn pair_input(
     pair: &[WarmSlot],
     first: WarmSlot,
     offset: usize,
-    params: &[LayoutParams],
+    params: &crate::params_table::ParamsColumn,
 ) -> Option<Input> {
     let [regular, final_size] = [pair[0], pair[1]];
     if regular.kind != Kind::Regular

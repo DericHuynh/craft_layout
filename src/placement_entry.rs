@@ -13,7 +13,6 @@ use crate::vec_memory::VecMemory;
 use free_placement::{FreePlacementError, PreflightHost};
 use modes::{Frame, ParentTarget, RootTarget, StackMath};
 use node::Edges;
-use modes::Branch;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -434,37 +433,4 @@ fn free_admitted<
     let rect = modes::free_rect(tree, node, &frame, size);
     modes::place_subtree::<_, _, M, V, N, false>(tree, node, rect, origin);
     tree.mark_repositioned(node);
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires old(tree).links().finite(), old(tree).links().cost(Some(parent)) > 0,
-        old(tree).links().first(parent) == Some(first),
-    ensures final(tree).links() == old(tree).links(),
-        (old(tree).plain() || !PARTIAL) ==> final(tree).written()
-            == old(tree).written() + modes::forest_writes(modes::sibling_inputs(old(tree)), Some(first), PARTIAL),
-    no_unwind
-))]
-pub(crate) fn children<
-    I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, V: VecMemory, const N: usize, const PARTIAL: bool,
->(tree: &mut T, parent: I, first: I, rect: Edges, origin: [f32; 2]) {
-    #[cfg(verus_keep_ghost)]
-    proof! { assert(tree.links().covers(parent)); }
-    modes::walk::<_, _, M, V, N>(tree, Branch { parent, first, rect, origin, partial: PARTIAL });
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(placed =>
-    ensures final(tree).links() == old(tree).links(),
-        placed ==> old(tree).links().first(child).is_none(),
-        final(tree).written() == if placed { old(tree).written().push(child) } else { old(tree).written() },
-        !placed ==> final(tree).rectangles() == old(tree).rectangles(),
-        placed ==> final(tree).rectangles() == old(tree).rectangles().insert(child, final(tree).rectangles()[child]),
-    no_unwind
-))]
-pub(crate) fn append<I: Copy, T: ParentTarget<I> + RootTarget<I>, M: StackMath>(
-    tree: &mut T, parent: I, child: I, rect: Edges, previous: Option<(I, Edges)>,
-) -> bool {
-    let rounded = tree.pixel_scale().is_some();
-    modes::append_stack_leaf::<_, _, M>(tree, parent, child, rect, previous, rounded)
 }

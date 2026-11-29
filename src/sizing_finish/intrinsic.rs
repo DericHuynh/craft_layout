@@ -1153,3 +1153,78 @@ fn read_own_flow<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) -> f32 {
     }
     read(access, flow)
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+/// Two runs agree on what a child's stack row reads along `vertical`: its
+/// layout, its flag bits, and its declared non-flex Regular, Min and Max
+/// words.
+pub(crate) open spec fn child_row_data<A: FinishModel + ?Sized>(a: &A, b: &A, child: A::Id, vertical: bool) -> bool {
+    &&& a.finish_layout(child) == b.finish_layout(child)
+    &&& a.finish_flags(child).is_block_item() == b.finish_flags(child).is_block_item()
+    &&& (a.finish_flags(child).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0) == (b.finish_flags(child).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0)
+    &&& forall|kind: Kind| (kind is Regular || kind is Min || kind is Max)
+        && #[trigger] child_declaration(a, target(child, vertical, kind)) is Some
+        && !child_declaration(a, target(child, vertical, kind)).unwrap().is_flex()
+        ==> a.finish_values(child)[key(target(child, vertical, kind)).1 as int]
+            == b.finish_values(child)[key(target(child, vertical, kind)).1 as int]
+}
+
+/// A node's stack rows are local to its in-flow children's row data.
+pub(crate) proof fn stack_rows_local<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        a.topology() == b.topology(),
+        forall|j: int| 0 <= j < (a.topology().children)(slot.node).len()
+            && (#[trigger] (a.topology().children)(slot.node)[j]).in_flow
+            ==> child_row_data(a, b, (a.topology().children)(slot.node)[j].node, slot.vertical),
+    ensures stack_rows(a, slot) == stack_rows(b, slot),
+{
+    reveal(stack_rows);
+    let children = (a.topology().children)(slot.node);
+    assert forall|j: int| 0 <= j < children.len() implies stack_rows(a, slot)[j] == stack_rows(b, slot)[j] by {
+        let child = children[j];
+        if child.in_flow {
+            let c = child.node;
+            assert(child_row_data(a, b, c, slot.vertical));
+            let regular = target(c, slot.vertical, Kind::Regular);
+            sizing_requests::regular_is_present(a.finish_layout(c), slot.vertical,
+                a.finish_flags(c).is_block_item(), a.finish_flags(c).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0);
+            assert(child_declaration(a, regular) == child_declaration(b, regular));
+            assert(child_declaration(a, regular) is Some);
+            assert(pre_grow_input(a, regular) == pre_grow_input(b, regular));
+            let min = target(c, slot.vertical, Kind::Min);
+            let max = target(c, slot.vertical, Kind::Max);
+            assert(child_declaration(a, min) == child_declaration(b, min));
+            assert(child_declaration(a, max) == child_declaration(b, max));
+            assert(pre_grow_bound(a, min) == pre_grow_bound(b, min));
+            assert(pre_grow_bound(a, max) == pre_grow_bound(b, max));
+        }
+    }
+    assert(stack_rows(a, slot) =~= stack_rows(b, slot));
+}
+
+/// A node's own content extent reads its layout, its measurements, and its
+/// opposite Final only when its text or content measure reads that axis.
+pub(crate) proof fn own_extent_local<A: FinishModel + IntrinsicOracle<A::Id>>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        a.finish_layout(slot.node) == b.finish_layout(slot.node),
+        forall|req: MeasureRequest| #[trigger] (a.measurement())(slot.node, req) == (b.measurement())(slot.node, req),
+        a.finish_layout(slot.node).intrinsic_reads_other_axis(slot.axis()) ==> {
+            let opposite = target(slot.node, !slot.vertical, Kind::Final);
+            a.finish_values(slot.node)[key(opposite).1 as int] == b.finish_values(slot.node)[key(opposite).1 as int]
+        },
+    ensures own_extent(a, slot) == own_extent(b, slot),
+{
+    let params = a.finish_layout(slot.node);
+    if !(params.text is None) && params.text_wraps_on(slot.axis()) {
+        assert(opposite_content(a, slot) == opposite_content(b, slot));
+    }
+    assert(text_request(a, slot) == text_request(b, slot));
+    if !(params.content_measure is None) {
+        if params.content_measure.reads_other_axis(slot.axis()) {
+            assert(opposite_content(a, slot) == opposite_content(b, slot));
+        }
+        assert(canonical_request(a, slot) == canonical_request(b, slot));
+    }
+}
+} // verus!

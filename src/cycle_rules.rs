@@ -120,20 +120,6 @@ pub fn enter(state: u32) -> Entry {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Route { Structural, Cycle, Flow, Queue }
-
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns route(structural, cyclic, flow, window_changed), no_unwind))]
-pub fn route(structural: bool, cyclic: bool, flow: bool, window_changed: bool) -> Route {
-    if structural { Route::Structural }
-    else if cyclic { Route::Cycle }
-    else if flow && window_changed { Route::Flow }
-    else { Route::Queue }
-}
-
 // The root and declaration orders are observable when a dependency reads an
 // in-progress slot. Full and regional measurement both use these sequences.
 #[inline(always)]
@@ -335,10 +321,6 @@ pub fn same_intrinsic_constraint(opposite_state: u32, resolved_bits: u32, saved_
 
 
 // Binary32 bit access is a total primitive and preserves every representation.
-#[cfg(not(verus_keep_ghost))]
-pub(crate) trait SlotBits: Copy {
-    fn bits(self) -> u32;
-}
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -350,25 +332,6 @@ pub(crate) trait SlotBits: Copy {
 }
 }
 
-#[cfg(not(verus_keep_ghost))]
-impl SlotBits for f32 {
-    #[inline(always)]
-    fn bits(self) -> u32 { self.to_bits() }
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    requires axis < 2,
-    ensures same == solved_pixel_matches(flags, cached, fresh, axis, kind),
-    no_unwind
-))]
-fn same_solved_pixel<T: SlotBits>(
-    flags: u32, cached: &[T; N_SLOTS], fresh: &[T; N_SLOTS], axis: usize, kind: Kind,
-) -> bool {
-    let index = slot_index(axis, kind);
-    read_state(flags, index as u32) == SOLVED && cached[index].bits() == fresh[index].bits()
-}
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -378,24 +341,4 @@ pub(crate) open spec fn solved_pixel_matches<T: SlotBits>(
     let index = slot_index(axis, kind);
     read_state(flags, index as u32) == SOLVED && cached@[index as int].word() == fresh@[index as int].word()
 }
-}
-
-/// Retention requires both the Regular and Final slots on both axes to be
-/// solved and to match the corresponding freshly seeded binary32 words.
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(same =>
-    ensures same == (
-        solved_pixel_matches(flags, cached, fresh, 0, Kind::Regular)
-        && solved_pixel_matches(flags, cached, fresh, 0, Kind::Final)
-        && solved_pixel_matches(flags, cached, fresh, 1, Kind::Regular)
-        && solved_pixel_matches(flags, cached, fresh, 1, Kind::Final)
-    ),
-    no_unwind
-))]
-pub(crate) fn same_solved_pixels<T: SlotBits>(flags: u32, cached: &[T; N_SLOTS], fresh: &[T; N_SLOTS]) -> bool {
-    same_solved_pixel(flags, cached, fresh, 0, Kind::Regular)
-        && same_solved_pixel(flags, cached, fresh, 0, Kind::Final)
-        && same_solved_pixel(flags, cached, fresh, 1, Kind::Regular)
-        && same_solved_pixel(flags, cached, fresh, 1, Kind::Final)
 }

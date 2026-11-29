@@ -1,21 +1,23 @@
 //! Group adjacent producers in the retained topological order.
 
-use super::{Host, LayoutParams, NodeKey, Kernel, WarmSlot, fill_axis, flex, ratio};
+#[allow(unused_imports)]
+use alloc::vec::Vec;
+use super::{Host, Kernel, NodeKey, WarmSlot, fill_axis, flex, ratio};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(in crate::layout_tree::batch) struct Runs {
     current: bool,
     pub(super) groups: Vec<Group>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Group {
     pub(super) start: usize,
     pub(super) end: usize,
     operation: Operation,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Operation {
     FillAxis(fill_axis::FillAxis),
     Flex(flex::FlexRun),
@@ -30,7 +32,7 @@ impl Runs {
     pub(in crate::layout_tree::batch) fn compile(
         &mut self,
         slots: &[WarmSlot],
-        params: &[LayoutParams],
+        params: &crate::params_table::ParamsColumn,
     ) {
         if self.current {
             return;
@@ -57,8 +59,12 @@ impl Runs {
     }
 }
 
+impl Runs {
+}
+
 impl Operation {
-    fn compile(slots: &[WarmSlot], params: &[LayoutParams]) -> Option<(usize, Self)> {
+    #[inline]
+    fn compile(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(usize, Self)> {
         if let Some((count, fill)) = fill_axis::FillAxis::compile(slots, params) {
             return Some((count, Self::FillAxis(fill)));
         }

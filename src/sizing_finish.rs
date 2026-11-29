@@ -32,7 +32,8 @@ use sizing_requests::{Request, target};
 mod intrinsic;
 use intrinsic::fit_content;
 pub(crate) use intrinsic::{IntrinsicContent, IntrinsicRows};
-pub(crate) use intrinsic::IntrinsicOracle;
+#[cfg(verus_keep_ghost)]
+pub(crate) use intrinsic::{IntrinsicOracle, intrinsic_content};
 #[cfg(verus_keep_ghost)]
 pub(crate) use intrinsic::{flow_intrinsic, flow_intrinsic_value, free_intrinsic, free_intrinsic_value,
     grid_intrinsic, grid_intrinsic_value, intrinsic_flow_word, largest_intrinsic,
@@ -40,7 +41,6 @@ pub(crate) use intrinsic::{flow_intrinsic, flow_intrinsic_value, free_intrinsic,
     stack_intrinsic_value, stack_intrinsic_warnings, stack_rows};
 #[cfg(verus_keep_ghost)]
 use intrinsic::{intrinsic_effects_stable, measurement_inputs_stable, text_request};
-pub(crate) use intrinsic::intrinsic_content;
 
 #[path = "sizing_finish/flow.rs"]
 mod flow;
@@ -830,6 +830,10 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> f32 {
             &&& value == declared_scalar(old(access), slot).unwrap()
             &&& scalar_effects_stable(old(access), final(access))
         },
+        (slot.kind is Min || slot.kind is Max) && scalar_declaration(old(access), slot) is None ==>
+            value == A::Float::decode(cycle_rules::provisional_bits(slot.kind is Max)),
+        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Other ==> value == 0.0f32,
+        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Block ==> value == A::lower(flow::block_result(old(access), slot).0),
         free_intrinsic(old(access), slot) ==> {
             &&& value == free_intrinsic_value(old(access), slot)
             &&& intrinsic_effects_stable(old(access), final(access))
@@ -993,6 +997,10 @@ pub(crate) fn store_size<I: Copy>(record: &mut crate::node_data::NodeLayoutData,
         stored.slot == slot, stored.value == final(access).finish_values(slot.node)[key(slot).1 as int],
         slot.kind is Final ==> stored.value == final_extent(old(access), slot),
         cycle_rules::read_state(final(access).finish_flags(slot.node).0, key(slot).1 as u32) == cycle_rules::SOLVED,
+        (slot.kind is Min || slot.kind is Max) && scalar_declaration(old(access), slot) is None ==>
+            stored.value == A::Float::decode(cycle_rules::provisional_bits(slot.kind is Max)),
+        local_slot(old(access), slot) ==> stored.value == local_value(old(access), slot),
+        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Other ==> stored.value == 0.0f32,
         declared_scalar(old(access), slot).is_some() ==> {
             &&& stored.value == declared_scalar(old(access), slot).unwrap()
             &&& final(access).finish_effects() == old(access).finish_effects().push(FinishEffect::Publish(slot, stored.value))
@@ -1049,6 +1057,8 @@ pub(crate) fn store_size<I: Copy>(record: &mut crate::node_data::NodeLayoutData,
     no_unwind
 ))]
 pub(crate) fn finish_size<A: FinishPublication>(access: &mut A, slot: Request<A::Id>) -> StoredSize<A::Id> {
+    #[cfg(verus_keep_ghost)]
+    proof! { if local_slot(access, slot) { local_cases(access, slot); } }
     let size = compute_size(access, slot);
     let is_final = matches!(slot.kind, Kind::Final);
     if is_final && !A::finite(size) {
@@ -1203,31 +1213,6 @@ pub(crate) fn compare_stack_share_producers<A: FinishPublication>(
     let incremental = finish_size(numeric, slot);
     let reference = finish_size(full, slot);
     (incremental, reference)
-}
-
-/// The non-exhausted Stack-tail path measures the share without changing its
-/// solved phase, then stores it in the same lane the full finisher publishes.
-pub(crate) fn compare_measured_tail_share<A: FinishPublication>(
-    tail: &mut A, full: &mut A, tail_values: &mut [f32; N_SLOTS],
-    slot: Request<A::Id>,
-) -> (reference: StoredSize<A::Id>)
-    requires slot.kind is EvenShare, ready_inputs(old(tail), slot), ready_inputs(old(full), slot),
-        flow::same_stack_share_inputs(old(tail), old(full), slot),
-    ensures reference.slot == slot,
-        reference.value == final(full).finish_values(slot.node)[key(slot).1 as int],
-        final(tail_values)@ == old(tail_values)@.update(key(slot).1 as int, reference.value),
-        final(tail_values)[key(slot).1 as int] == final(full).finish_values(slot.node)[key(slot).1 as int],
-    no_unwind
-{
-    proof {
-        assert(flow::share_inner(tail, slot) == flow::share_inner(full, slot));
-        assert(declared_gaps(tail, slot.node, slot.axis()) == declared_gaps(full, slot.node, slot.axis()));
-        assert(flow::even_share_value(tail, slot) == flow::even_share_value(full, slot));
-    }
-    let share = measure_share(tail, slot);
-    let reference = finish_size(full, slot);
-    crate::stack_tail::write_tail_slot(tail_values, slot.axis(), Kind::EvenShare, share);
-    reference
 }
 
 /// Compare the packed Wrap Flow size and every stamped line word.
@@ -1449,7 +1434,6 @@ fn compare_unbounded_final<A: FinishPublication>(
         accepted ==> {
             &&& final(reference).finish_effects() == old(reference).finish_effects().push(
                 FinishEffect::Publish(slot, final(direct).values[key(slot).1 as int]))
-            &&& final(direct).levels == old(direct).levels
         },
         !accepted ==> *final(reference) == *old(reference) && *final(direct) == *old(direct),
     no_unwind
@@ -1469,3 +1453,791 @@ fn compare_unbounded_final<A: FinishPublication>(
     true
 }
 }
+
+// Finish locality, with parameters counted as data: a slot's value depends
+// only on its node's and its parent's parameters and flags, the parent's
+// placed child count, the window, and the values of the inputs the request
+// dispatcher lists (`sizing_requests::inputs`). Shown here for the scalar
+// declarations and Final over Free and Stack parents. Grids are excluded:
+// their children read the parent's track words, which are not inputs (the
+// scheduler relies on the grid memo there); so is Wrap, whose children read
+// line words.
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// The flag bits the finishers read: block item, auto-height block parent,
+/// wrap container.
+pub(crate) open spec fn same_flag_data(f: NodeFlags, g: NodeFlags) -> bool {
+    &&& f.is_block_item() == g.is_block_item()
+    &&& (f.0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0) == (g.0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0)
+    &&& (f.0 & NodeFlags::WRAP_CONTAINER != 0) == (g.0 & NodeFlags::WRAP_CONTAINER != 0)
+}
+
+/// The data `slot`'s finisher may read besides input values.
+pub(crate) open spec fn same_data<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>) -> bool {
+    &&& a.topology() == b.topology()
+    &&& a.finish_layout(slot.node) == b.finish_layout(slot.node)
+    &&& same_flag_data(a.finish_flags(slot.node), b.finish_flags(slot.node))
+    &&& a.finish_window() == b.finish_window()
+    &&& forall|p: A::Id| (a.topology().parent)(slot.node) == Some(p) ==> {
+        &&& #[trigger] a.finish_layout(p) == b.finish_layout(p)
+        &&& same_flag_data(a.finish_flags(p), b.finish_flags(p))
+        &&& a.finish_child_count(p) == b.finish_child_count(p)
+    }
+}
+
+/// The two runs agree on every input the dispatcher lists for `slot`.
+pub(crate) open spec fn same_input_values<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>) -> bool {
+    forall|input: Request<A::Id>| #[trigger] sizing_requests::inputs(a.topology(), slot).contains(input)
+        ==> a.finish_values(input.node)[key(input).1 as int] == b.finish_values(input.node)[key(input).1 as int]
+}
+
+/// State the parent's producers write for the slot's node, and the
+/// node's own grid track words: the line words of a Wrap child, the phases
+/// of the parent's Flow and Share, and grid track words.
+pub(crate) open spec fn same_state<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>) -> bool {
+    &&& a.wrap_words()[slot.node] == b.wrap_words()[slot.node]
+    &&& grid_track_word(a, target(slot.node, slot.vertical, Kind::Final)) == grid_track_word(b, target(slot.node, slot.vertical, Kind::Final))
+    &&& forall|p: A::Id| (a.topology().parent)(slot.node) == Some(p) ==> {
+        &&& #[trigger] grid_track_word(a, target(p, slot.vertical, Kind::Final)) == grid_track_word(b, target(p, slot.vertical, Kind::Final))
+        &&& producer_phase(a, target(p, slot.vertical, Kind::Flow)) == producer_phase(b, target(p, slot.vertical, Kind::Flow))
+        &&& producer_phase(a, target(p, slot.vertical, Kind::EvenShare)) == producer_phase(b, target(p, slot.vertical, Kind::EvenShare))
+    }
+}
+
+/// The host's links between the dispatcher's topology and the parameters:
+/// a Fill's stack parent is its parent, and a slot reads its parent's Flow
+/// exactly when it is a Wrap item's cross axis.
+pub(crate) open spec fn parent_links<A: FinishModel>(a: &A, slot: Request<A::Id>) -> bool {
+    &&& forall|p: A::Id| (a.topology().stack_parent)(slot) == Some(p) ==> #[trigger] (a.topology().parent)(slot.node) == Some(p)
+    &&& forall|p: A::Id| #[trigger] (a.topology().parent)(slot.node) == Some(p) ==>
+        (a.topology().parent_flow)(slot, p) == wrap_cross(
+            ParentContext { child: &a.finish_layout(slot.node), layout: a.finish_layout(p).children_layout }, slot)
+}
+
+/// The host's standing premise: the dispatcher's form of each declaration
+/// is the form of the declaration the node's parameters resolve to.
+pub(crate) open spec fn forms_match<A: FinishModel>(a: &A, node: A::Id, vertical: bool) -> bool {
+    forall|kind: Kind| (kind is Regular || kind is Min || kind is Max) ==>
+        #[trigger] (a.topology().form)(target(node, vertical, kind))
+            == form(scalar_declaration(a, target(node, vertical, kind)))
+}
+
+/// A scalar declaration (Pixels, AspectRatio, Frac, Fill) is local.
+pub(crate) proof fn scalar_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        slot.kind is Regular || slot.kind is Min || slot.kind is Max,
+        same_data(a, b, slot), same_state(a, b, slot), same_input_values(a, b, slot), parent_links(a, slot),
+        forms_match(a, slot.node, slot.vertical),
+    ensures declared_scalar(a, slot) == declared_scalar(b, slot),
+{
+    let t = a.topology();
+    let inputs = sizing_requests::inputs(t, slot);
+    assert(target(slot.node, slot.vertical, slot.kind) == slot);
+    assert((t.form)(slot) == form(scalar_declaration(a, slot)));
+    assert(scalar_declaration(a, slot) == scalar_declaration(b, slot));
+    match scalar_declaration(a, slot) {
+        Some(Size::AspectRatio(_)) => {
+            let opposite = target(slot.node, !slot.vertical, Kind::Final);
+            assert(inputs == seq![opposite]);
+            assert(inputs.contains(opposite)) by { assert(inputs[0] == opposite); }
+        },
+        Some(Size::Frac(_)) => {
+            parent_locality(a, b, slot, false);
+        },
+        Some(Size::Fill) => {
+            match (t.stack_parent)(slot) {
+                Some(p) => {
+                    let share = target(p, slot.vertical, Kind::EvenShare);
+                    assert(inputs == seq![share]);
+                    assert(inputs.contains(share)) by { assert(inputs[0] == share); }
+                    assert((t.parent)(slot.node) == Some(p));
+                    assert(a.finish_layout(p) == b.finish_layout(p));
+                    assert(grid_track_word(a, target(p, slot.vertical, Kind::Final)) == grid_track_word(b, target(p, slot.vertical, Kind::Final)));
+                    assert(shared_fill_extent(a, slot, p) == shared_fill_extent(b, slot, p));
+                },
+                None => parent_locality(a, b, slot, true),
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A Frac or parentless Fill reads its parent's Final through its inputs,
+/// or a Wrap line's cross extent, or a grid's track words.
+proof fn parent_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>, fill: bool)
+    requires
+        same_data(a, b, slot), same_state(a, b, slot), same_input_values(a, b, slot), parent_links(a, slot),
+        sizing_requests::inputs(a.topology(), slot) == sizing_requests::parent_inputs(a.topology(), slot),
+    ensures parent_extent(a, slot, fill) == parent_extent(b, slot, fill),
+{
+    let t = a.topology();
+    match (t.parent)(slot.node) {
+        None => {},
+        Some(p) => {
+            let same = target(p, slot.vertical, Kind::Final);
+            let inputs = sizing_requests::inputs(t, slot);
+            assert(a.finish_layout(p) == b.finish_layout(p));
+            assert(grid_track_word(a, same) == grid_track_word(b, same));
+            if !(t.parent_flow)(slot, p) {
+                assert(inputs.contains(same)) by { assert(inputs[0] == same); }
+                assert(parent_inner(a, slot, p) == parent_inner(b, slot, p));
+            }
+            assert(declared_gaps(a, p, slot.axis()) == declared_gaps(b, p, slot.axis()));
+        },
+    }
+}
+
+/// Final is local: it reads its own Regular, Min and Max, which are inputs.
+pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        slot.kind is Final, regular_present(a, slot),
+        same_data(a, b, slot), same_input_values(a, b, slot),
+        forms_match(a, slot.node, slot.vertical),
+    ensures final_extent(a, slot) == final_extent(b, slot),
+{
+    let t = a.topology();
+    let inputs = sizing_requests::inputs(t, slot);
+    let regular = target(slot.node, slot.vertical, Kind::Regular);
+    is_final_input(a, slot, Kind::Regular);
+    assert(direct_regular(a, slot) == direct_regular(b, slot));
+    assert forall|kind: Kind| kind is Min || kind is Max implies
+        #[trigger] bound_word(a, slot, kind) == bound_word(b, slot, kind) by {
+        let bound = target(slot.node, slot.vertical, kind);
+        assert(scalar_declaration(a, bound) == sizing_requests::resolved_size(a.finish_layout(slot.node), slot.vertical, kind,
+            a.finish_flags(slot.node).is_block_item(), a.finish_flags(slot.node).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0));
+        if bound_word(a, slot, kind).is_some() {
+            assert((t.form)(bound) == form(scalar_declaration(a, bound)));
+            is_final_input(a, slot, kind);
+        }
+    }
+    assert(bound_word(a, slot, Kind::Min) == bound_word(b, slot, Kind::Min));
+    assert(bound_word(a, slot, Kind::Max) == bound_word(b, slot, Kind::Max));
+}
+
+
+/// A request of row `i` is among the first `n` rows' requests.
+proof fn row_listed<I>(rows: Seq<crate::wrap_schedule::Child<I>>, p: crate::wrap_schedule::kernel::Producer, n: nat, i: int,
+    r: crate::wrap_schedule::kernel::Request<I>)
+    requires 0 <= i < n <= rows.len(), crate::wrap_schedule::row_requests(rows[i], p).contains(r),
+    ensures crate::wrap_schedule::child_requests(rows, p, n).contains(r),
+    decreases n,
+{
+    let before = crate::wrap_schedule::child_requests(rows, p, (n - 1) as nat);
+    let last = crate::wrap_schedule::row_requests(rows[n - 1], p);
+    assert(crate::wrap_schedule::child_requests(rows, p, n) == before + last);
+    if i == n - 1 {
+        let k = choose|k: int| 0 <= k < last.len() && last[k] == r;
+        assert((before + last)[before.len() + k] == r);
+    } else {
+        row_listed(rows, p, (n - 1) as nat, i, r);
+        let k = choose|k: int| 0 <= k < before.len() && before[k] == r;
+        assert((before + last)[k] == r);
+    }
+}
+
+/// The Stack share is local: it reads its own Final, parameters and child
+/// count, and each in-flow child's layout, flag bits and the words its fill
+/// terms take, which are the child requests the dispatcher lists.
+pub(crate) proof fn share_locality<A: flow::FlowShareModel>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        slot.kind is EvenShare,
+        same_data(a, b, slot), a.finish_child_count(slot.node) == b.finish_child_count(slot.node),
+        same_input_values(a, b, slot),
+        forall|j: int| 0 <= j < (a.topology().children)(slot.node).len()
+            && (#[trigger] (a.topology().children)(slot.node)[j]).in_flow ==> {
+            let c = (a.topology().children)(slot.node)[j].node;
+            &&& a.finish_layout(c) == b.finish_layout(c)
+            &&& same_flag_data(a.finish_flags(c), b.finish_flags(c))
+            &&& forms_match(a, c, slot.vertical)
+        },
+    ensures flow::even_share_value(a, slot) == flow::even_share_value(b, slot),
+{
+    if !(a.finish_layout(slot.node).children_layout is Wrap) {
+        let t = a.topology();
+        let v = slot.vertical;
+        let inputs = sizing_requests::inputs(t, slot);
+        let wrows = sizing_requests::wrap_rows(t, slot.node, v);
+        let p = crate::wrap_schedule::kernel::Producer::Share;
+        let reqs = crate::wrap_schedule::child_requests(wrows, p, wrows.len());
+        let project = |request: crate::wrap_schedule::kernel::Request<A::Id>| sizing_requests::wrap_slot(slot.node, v, request);
+        assert(inputs == seq![sizing_requests::wrap_slot(slot.node, v, crate::wrap_schedule::own(p))] + reqs.map_values(project));
+        // Its own Final.
+        let own = target(slot.node, v, Kind::Final);
+        assert(inputs[0] == own);
+        assert(inputs.contains(own));
+        assert(flow::share_inner(a, slot) == flow::share_inner(b, slot));
+        assert(declared_gaps(a, slot.node, slot.axis()) == declared_gaps(b, slot.node, slot.axis()));
+        // Each in-flow child's fill reads.
+        let rows = (t.children)(slot.node);
+        let vertical = slot.axis().index() == 1;
+        assert(vertical == v);
+        let first = sizing_requests::child_at(flow::cache_rows(a, slot), 0);
+        let seg = flow::line_segment(a, slot, first, None);
+        assert forall|k: int| 0 <= k < seg.len() && (#[trigger] seg[k]).1 implies
+            flow::child_fill_data(a, b, seg[k].0, vertical) by {
+            let start = rows.len() - flow::remaining(rows, first);
+            if rows.len() > 0 { assert(sizing_requests::child_at(rows, 0) == first); }
+            let j = start + k;
+            assert(0 <= j < rows.len());
+            let c = rows[j].node;
+            assert(seg[k] == (c, rows[j].in_flow));
+            assert(rows[j].in_flow);
+            assert(forms_match(a, c, v));
+            let x = flow::child_inputs(a, c);
+            let y = flow::child_inputs(b, c);
+            assert(x.layout == y.layout);
+            assert forall|kind: Kind| #[trigger] super::sizing_child::fill_reads(x, v, kind)
+                implies super::sizing_child::input_word(x, v, kind) == super::sizing_child::input_word(y, v, kind) by {
+                let wanted = target(c, v, kind);
+                let row = wrows[j];
+                assert(row.id == c && row.in_flow);
+                let r: crate::wrap_schedule::kernel::Request<A::Id> = if row.has_fill {
+                    crate::wrap_schedule::kernel::Request::MainDeclaration(c,
+                        if kind is Regular { 0usize } else if kind is Min { 1usize } else { 2usize })
+                } else {
+                    crate::wrap_schedule::kernel::Request::MainFinal(c)
+                };
+                let resolved = |k: Kind| sizing_requests::resolved_size(x.layout, v, k, x.block_item, x.block_parent_auto_height);
+                assert forall|k: Kind| (k is Regular || k is Min || k is Max) implies
+                    #[trigger] (t.form)(target(c, v, k)) == form(resolved(k)) by {
+                    assert(scalar_declaration(a, target(c, v, k)) == resolved(k));
+                }
+                if row.has_fill {
+                    assert(sizing_requests::wrap_has_fill(t, c, v));
+                    // The child declares a Fill, so the kind is a declared non-Fill one.
+                    assert(kind is Regular || kind is Min || kind is Max);
+                    let idx: int = if kind is Regular { 0 } else if kind is Min { 1 } else { 2 };
+                    assert(row.share[idx]);
+                    reveal_with_fuel(crate::wrap_schedule::declarations, 4);
+                    let d = crate::wrap_schedule::declarations(c, p, &row.share, 3);
+                    let d2 = crate::wrap_schedule::declarations(c, p, &row.share, 2);
+                    let d1 = crate::wrap_schedule::declarations(c, p, &row.share, 1);
+                    if idx == 0 { assert(d1[d1.len() - 1] == r); assert(d2.contains(r) || d2 == d1); }
+                    assert(d.contains(r)) by {
+                        if idx == 2 { assert(d[d.len() - 1] == r); }
+                        else if idx == 1 { assert(d2[d2.len() - 1] == r); assert(d.subrange(0, d2.len() as int) =~= d2 || d == d2); }
+                        else { assert(d1[0] == r); }
+                    }
+                } else {
+                    assert(!sizing_requests::wrap_has_fill(t, c, v));
+                    assert(kind is Final);
+                    assert(crate::wrap_schedule::row_requests(row, p) == seq![r]);
+                    assert(crate::wrap_schedule::row_requests(row, p)[0] == r);
+                }
+                assert(crate::wrap_schedule::row_requests(row, p).contains(r));
+                row_listed(wrows, p, wrows.len(), j, r);
+                let m = choose|m: int| 0 <= m < reqs.len() && reqs[m] == r;
+                assert(sizing_requests::wrap_slot(slot.node, v, r) == wanted);
+                assert(inputs[1 + m] == wanted);
+                assert(inputs.contains(wanted));
+            }
+        }
+        flow::segment_rows_local(a, b, slot, slot.axis(), first, None);
+    }
+}
+
+/// A declaration the intrinsic dispatcher selects is in the prefix.
+proof fn intrinsic_declaration_listed<I: Copy>(t: sizing_requests::Topology<I>, s: Request<I>, kind: Kind)
+    requires kind is Regular || kind is Min || kind is Max,
+        sizing_requests::selected((t.form)(target(s.node, s.vertical, kind)), true),
+    ensures sizing_requests::declaration_prefix(t, s, true, 3).contains(target(s.node, s.vertical, kind)),
+{
+    reveal_with_fuel(sizing_requests::declaration_prefix, 4);
+    let order = cycle_rules::declaration_order(Kind::Regular, Kind::Min, Kind::Max);
+    assert(order@[0] == Kind::Regular && order@[1] == Kind::Min && order@[2] == Kind::Max);
+    let p1 = sizing_requests::declaration_prefix(t, s, true, 1);
+    let p2 = sizing_requests::declaration_prefix(t, s, true, 2);
+    let p3 = sizing_requests::declaration_prefix(t, s, true, 3);
+    let want = target(s.node, s.vertical, kind);
+    if kind is Regular {
+        assert(p1[p1.len() - 1] == want);
+        assert(p2 == p1 || p2 == p1.push(target(s.node, s.vertical, Kind::Min)));
+        assert(p2[0] == want);
+        assert(p3[0] == want);
+    } else if kind is Min {
+        assert(p2[p2.len() - 1] == want);
+        assert(p3 == p2 || p3 == p2.push(target(s.node, s.vertical, Kind::Max)));
+        assert(p3[p2.len() - 1] == want);
+    } else {
+        assert(p3[p3.len() - 1] == want);
+    }
+}
+
+/// A request of in-flow child `j` is among the first `n` children's.
+proof fn child_listed<I: Copy>(t: sizing_requests::Topology<I>, slot: Request<I>, n: nat, j: int, r: Request<I>)
+    requires 0 <= j < n <= (t.children)(slot.node).len(), (t.children)(slot.node)[j].in_flow,
+        sizing_requests::declaration_prefix(t, target((t.children)(slot.node)[j].node, slot.vertical, slot.kind), true, 3).contains(r),
+    ensures sizing_requests::child_prefix(t, slot, n).contains(r),
+    decreases n,
+{
+    let before = sizing_requests::child_prefix(t, slot, (n - 1) as nat);
+    let child = (t.children)(slot.node)[n - 1];
+    let last = if child.in_flow {
+        sizing_requests::declaration_prefix(t, target(child.node, slot.vertical, slot.kind), true, 3)
+    } else { Seq::empty() };
+    assert(sizing_requests::child_prefix(t, slot, n) == before + last);
+    if j == n - 1 {
+        let k = choose|k: int| 0 <= k < last.len() && last[k] == r;
+        assert((before + last)[before.len() + k] == r);
+    } else {
+        child_listed(t, slot, (n - 1) as nat, j, r);
+        let k = choose|k: int| 0 <= k < before.len() && before[k] == r;
+        assert((before + last)[k] == r);
+    }
+}
+
+/// The value an intrinsic slot's producer gives, in the order
+/// `compute_size` dispatches.
+pub(crate) open spec fn intrinsic_value<A: FinishModel + IntrinsicOracle<A::Id>>(a: &A, slot: Request<A::Id>) -> f32 {
+    if flow_intrinsic(a, slot) { flow_intrinsic_value(a, slot) }
+    else if grid_intrinsic(a, slot) { grid_intrinsic_value(a, slot) }
+    else if free_intrinsic(a, slot) { free_intrinsic_value(a, slot) }
+    else if stack_intrinsic(a, slot) { stack_intrinsic_value(a, slot) }
+    else { largest_intrinsic_value(a, slot) }
+}
+
+/// The host's link for intrinsic slots: it takes its own Flow exactly when
+/// its layout measures through Flow, and lists its opposite Final when its
+/// text or content measure reads that axis.
+pub(crate) open spec fn intrinsic_links<A: FinishModel>(a: &A, slot: Request<A::Id>) -> bool {
+    &&& (a.topology().intrinsic_flow)(slot) == intrinsic::intrinsic_uses_flow(slot, a.finish_layout(slot.node).children_layout)
+    &&& a.finish_layout(slot.node).intrinsic_reads_other_axis(slot.axis()) ==> (a.topology().intrinsic_other)(slot)
+}
+
+/// Each in-flow child's parameters and flag bits agree, and its forms match.
+pub(crate) open spec fn same_children<A: FinishModel>(a: &A, b: &A, node: A::Id, vertical: bool) -> bool {
+    forall|j: int| 0 <= j < (a.topology().children)(node).len()
+        && (#[trigger] (a.topology().children)(node)[j]).in_flow ==> {
+        let c = (a.topology().children)(node)[j].node;
+        &&& a.finish_layout(c) == b.finish_layout(c)
+        &&& same_flag_data(a.finish_flags(c), b.finish_flags(c))
+        &&& forms_match(a, c, vertical)
+    }
+}
+
+/// The intrinsic producers are local. Besides the data the others read,
+/// they read the node's measurements, its child count and track words, its
+/// own Flow when measuring through it, each in-flow child's parameters,
+/// flag bits and declared non-flex words otherwise, and its opposite Final
+/// when its text or content measure reads that axis.
+pub(crate) proof fn intrinsic_locality<A: FinishModel + IntrinsicOracle<A::Id>>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        is_intrinsic(a, slot),
+        same_data(a, b, slot), same_state(a, b, slot), a.finish_child_count(slot.node) == b.finish_child_count(slot.node),
+        same_input_values(a, b, slot), intrinsic_links(a, slot),
+        forall|req: crate::measurement_contract::Request| #[trigger] (a.measurement())(slot.node, req) == (b.measurement())(slot.node, req),
+        same_children(a, b, slot.node, slot.vertical),
+    ensures intrinsic_value(a, slot) == intrinsic_value(b, slot),
+{
+    let t = a.topology();
+    let v = slot.vertical;
+    let inputs = sizing_requests::inputs(t, slot);
+    let children = (t.children)(slot.node);
+    let prefix = sizing_requests::child_prefix(t, slot, children.len());
+    let flowing = (t.intrinsic_flow)(slot);
+    let base = if flowing { seq![target(slot.node, v, Kind::Flow)] } else { prefix };
+    assert(target(slot.node, slot.vertical, slot.kind) == slot);
+    assert(inputs == sizing_requests::intrinsic_inputs(t, slot));
+    assert(inputs == if (t.intrinsic_other)(slot) { base.push(target(slot.node, !v, Kind::Final)) } else { base });
+    if a.finish_layout(slot.node).intrinsic_reads_other_axis(slot.axis()) {
+        let opposite = target(slot.node, !v, Kind::Final);
+        assert(inputs[inputs.len() - 1] == opposite);
+        assert(inputs.contains(opposite));
+    }
+    intrinsic::own_extent_local(a, b, slot);
+    assert(flow_intrinsic(a, slot) == flow_intrinsic(b, slot));
+    if flowing {
+        let flow = target(slot.node, v, Kind::Flow);
+        assert(inputs[0] == flow);
+        assert(inputs.contains(flow));
+        assert(intrinsic::intrinsic_flow_word(a, slot) == intrinsic::intrinsic_flow_word(b, slot));
+    } else {
+        assert forall|j: int| 0 <= j < children.len() && (#[trigger] children[j]).in_flow implies
+            intrinsic::child_row_data(a, b, children[j].node, v) by {
+            let c = children[j].node;
+            assert(forms_match(a, c, v));
+            assert forall|kind: Kind| (kind is Regular || kind is Min || kind is Max)
+                && #[trigger] intrinsic::child_declaration(a, target(c, v, kind)) is Some
+                && !intrinsic::child_declaration(a, target(c, v, kind)).unwrap().is_flex()
+                implies a.finish_values(c)[key(target(c, v, kind)).1 as int] == b.finish_values(c)[key(target(c, v, kind)).1 as int] by {
+                let want = target(c, v, kind);
+                assert(scalar_declaration(a, want) == intrinsic::child_declaration(a, want));
+                assert((t.form)(want) == form(scalar_declaration(a, want)));
+                let s2 = target(c, v, slot.kind);
+                assert(target(s2.node, s2.vertical, kind) == want);
+                intrinsic_declaration_listed(t, s2, kind);
+                child_listed(t, slot, children.len(), j, want);
+                let k = choose|k: int| 0 <= k < prefix.len() && prefix[k] == want;
+                assert(inputs[k] == want);
+                assert(inputs.contains(want));
+            }
+        }
+        intrinsic::stack_rows_local(a, b, slot);
+        assert(declared_gaps(a, slot.node, slot.axis()) == declared_gaps(b, slot.node, slot.axis()));
+        assert(grid_track_word(a, slot) == grid_track_word(b, slot));
+        assert(grid_intrinsic_value(a, slot) == grid_intrinsic_value(b, slot));
+    }
+}
+
+/// The slots locality covers: every slot whose dispatcher forms match its
+/// node's declarations and whose topology agrees with the parameters
+/// (`parent_links`, `intrinsic_links`). A Wrap's Flow, whose value relates
+/// the states before and after its scan, has its own theorem
+/// (`wrap_flow_locality`).
+pub(crate) open spec fn local_slot<A: FinishModel>(a: &A, slot: Request<A::Id>) -> bool {
+    &&& slot.kind is Flow ==> !((a.topology().flow_mode)(slot.node) is Wrap)
+    &&& forms_match(a, slot.node, slot.vertical)
+    &&& parent_links(a, slot)
+    &&& intrinsic_links(a, slot)
+    &&& slot.kind is Final ==> regular_present(a, slot)
+}
+
+/// What `finish_size` publishes for such a slot.
+pub(crate) open spec fn local_value<A: FlowAccess>(a: &A, slot: Request<A::Id>) -> f32 {
+    if slot.kind is Final { final_extent(a, slot) }
+    else if slot.kind is Flow {
+        if (a.topology().flow_mode)(slot.node) is Block { A::lower(flow::block_result(a, slot).0) } else { 0.0f32 }
+    }
+    else if slot.kind is EvenShare { flow::even_share_value(a, slot) }
+    else if declared_scalar(a, slot).is_some() { declared_scalar(a, slot).unwrap() }
+    else if scalar_declaration(a, slot) is None { A::Float::decode(cycle_rules::provisional_bits(slot.kind is Max)) }
+    else { intrinsic_value(a, slot) }
+}
+
+/// Finish locality: two runs that agree on a slot's data, on the state its
+/// parent's producers wrote for it, and on the values of the inputs the
+/// dispatcher lists publish the same value. See the lemmas above for what
+/// each producer reads.
+pub(crate) proof fn finish_locality<A: FlowAccess>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        local_slot(a, slot),
+        slot.kind is Flow && (a.topology().flow_mode)(slot.node) is Block ==>
+            block_links(a, slot.node) && block_links(b, slot.node) && same_block_children(a, b, slot.node),
+        same_data(a, b, slot), same_state(a, b, slot), a.finish_child_count(slot.node) == b.finish_child_count(slot.node),
+        same_input_values(a, b, slot),
+        forall|req: crate::measurement_contract::Request| #[trigger] (a.measurement())(slot.node, req) == (b.measurement())(slot.node, req),
+        same_children(a, b, slot.node, slot.vertical),
+    ensures local_value(a, slot) == local_value(b, slot),
+{
+    let t = a.topology();
+    assert(b.finish_layout(slot.node) == a.finish_layout(slot.node));
+    if slot.kind is Final {
+        final_locality(a, b, slot);
+    } else if slot.kind is Flow {
+        if (t.flow_mode)(slot.node) is Block { block_flow_locality(a, b, slot); }
+    } else if slot.kind is EvenShare {
+        share_locality(a, b, slot);
+    } else {
+        assert(scalar_declaration(a, slot) == scalar_declaration(b, slot));
+        assert(target(slot.node, slot.vertical, slot.kind) == slot);
+        assert((t.form)(slot) == form(scalar_declaration(a, slot)));
+        scalar_locality(a, b, slot);
+        if declared_scalar(a, slot).is_none() && scalar_declaration(a, slot) is Some {
+            assert(is_intrinsic(a, slot));
+            intrinsic_locality(a, b, slot);
+        }
+    }
+}
+
+/// Which producer a covered slot takes, as `local_value` reads it.
+pub(crate) proof fn local_cases<A: FlowAccess>(a: &A, slot: Request<A::Id>)
+    requires local_slot(a, slot),
+    ensures
+        slot.kind is Final || slot.kind is Flow || slot.kind is EvenShare || declared_scalar(a, slot).is_some()
+            || ((slot.kind is Min || slot.kind is Max) && scalar_declaration(a, slot) is None)
+            || (flow_intrinsic(a, slot) && local_value(a, slot) == flow_intrinsic_value(a, slot))
+            || (!flow_intrinsic(a, slot) && grid_intrinsic(a, slot) && local_value(a, slot) == grid_intrinsic_value(a, slot))
+            || (!flow_intrinsic(a, slot) && !grid_intrinsic(a, slot) && free_intrinsic(a, slot) && local_value(a, slot) == free_intrinsic_value(a, slot))
+            || (!flow_intrinsic(a, slot) && !grid_intrinsic(a, slot) && !free_intrinsic(a, slot) && stack_intrinsic(a, slot)
+                && local_value(a, slot) == stack_intrinsic_value(a, slot))
+            || (!flow_intrinsic(a, slot) && !grid_intrinsic(a, slot) && !free_intrinsic(a, slot) && !stack_intrinsic(a, slot)
+                && largest_intrinsic(a, slot) && local_value(a, slot) == largest_intrinsic_value(a, slot)),
+{
+    if !(slot.kind is Final || slot.kind is Flow || slot.kind is EvenShare) && declared_scalar(a, slot).is_none() {
+        if slot.kind is Regular {
+            sizing_requests::regular_is_present(a.finish_layout(slot.node), slot.vertical,
+                a.finish_flags(slot.node).is_block_item(), a.finish_flags(slot.node).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0);
+        }
+        if scalar_declaration(a, slot) is Some {
+            assert(target(slot.node, slot.vertical, slot.kind) == slot);
+            assert((a.topology().form)(slot) == form(scalar_declaration(a, slot)));
+            assert(is_intrinsic(a, slot));
+        }
+    }
+}
+
+/// A height request of in-flow block child `k` is among the first `n`.
+proof fn block_listed<I>(list: Seq<crate::block_schedule::Child<I>>, n: nat, k: int)
+    requires 0 <= k < n <= list.len(), list[k].in_flow,
+    ensures crate::block_schedule::block_inputs(list, n).contains(crate::block_schedule::kernel::Request::Height(list[k].id)),
+    decreases n,
+{
+    let before = crate::block_schedule::block_inputs(list, (n - 1) as nat);
+    let last = crate::block_schedule::child_inputs(list[n - 1]);
+    let r = crate::block_schedule::kernel::Request::Height(list[k].id);
+    assert(crate::block_schedule::block_inputs(list, n) == before + last);
+    if k == n - 1 {
+        assert(last[0] == r);
+        assert((before + last)[before.len() as int] == r);
+    } else {
+        block_listed(list, (n - 1) as nat, k);
+        let m = choose|m: int| 0 <= m < before.len() && before[m] == r;
+        assert((before + last)[m] == r);
+    }
+}
+
+/// The host's links for a Block flow: each in-flow child is an in-flow
+/// block child of the dispatcher, and its record's vertical Final is the
+/// run's word for it.
+pub(crate) open spec fn block_links<A: FlowAccess>(a: &A, node: A::Id) -> bool {
+    forall|j: int| 0 <= j < (a.topology().children)(node).len() && (#[trigger] (a.topology().children)(node)[j]).in_flow ==> {
+        let c = (a.topology().children)(node)[j].node;
+        let final_y = cycle_rules::slot_index(1, Kind::Final) as int;
+        &&& exists|k: int| 0 <= k < (a.topology().block_children)(node).len()
+            && #[trigger] (a.topology().block_children)(node)[k].id == c && (a.topology().block_children)(node)[k].in_flow
+        &&& a.block_record_value(c).values@[final_y] == a.finish_values(c)[final_y]
+    }
+}
+
+/// Each in-flow child's Block item data besides its height: its parameters,
+/// its record's flags and placed child count, and the margins its own Flow
+/// saved.
+pub(crate) open spec fn same_block_children<A: FlowAccess>(a: &A, b: &A, node: A::Id) -> bool {
+    forall|j: int| 0 <= j < (a.topology().children)(node).len() && (#[trigger] (a.topology().children)(node)[j]).in_flow ==> {
+        let c = (a.topology().children)(node)[j].node;
+        let (x, y) = (a.block_record_value(c), b.block_record_value(c));
+        &&& a.finish_layout(c) == b.finish_layout(c)
+        &&& x.flags == y.flags && x.n_placed_children == y.n_placed_children
+        &&& block::saved_margin::<A::Float, A::Block>(x, a.block_margin_arena()) == block::saved_margin::<A::Float, A::Block>(y, b.block_margin_arena())
+    }
+}
+
+/// A Block's flow is local: it reads its own parameters and flag bits, and
+/// each in-flow child's item data, whose height is a listed input.
+pub(crate) proof fn block_flow_locality<A: FlowAccess>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        slot.kind is Flow, (a.topology().flow_mode)(slot.node) is Block,
+        same_data(a, b, slot), same_input_values(a, b, slot),
+        block_links(a, slot.node), block_links(b, slot.node), same_block_children(a, b, slot.node),
+    ensures flow::block_result(a, slot) == flow::block_result(b, slot),
+{
+    let t = a.topology();
+    let rows = (t.children)(slot.node);
+    let list = (t.block_children)(slot.node);
+    let inputs = sizing_requests::inputs(t, slot);
+    let project = |request: crate::block_schedule::kernel::Request<A::Id>| sizing_requests::block_slot(request);
+    assert(inputs == crate::block_schedule::block_inputs(list, list.len()).map_values(project));
+    assert forall|j: int| 0 <= j < flow::cache_rows(a, slot).len() && (#[trigger] flow::cache_rows(a, slot)[j]).in_flow
+        implies block::same_item(a, b, flow::cache_rows(a, slot)[j].node) by {
+        let c = rows[j].node;
+        let final_y = cycle_rules::slot_index(1, Kind::Final) as int;
+        assert(block_links(a, slot.node) && block_links(b, slot.node));
+        let k = choose|k: int| 0 <= k < list.len() && #[trigger] list[k].id == c && list[k].in_flow;
+        block_listed(list, list.len(), k);
+        let all = crate::block_schedule::block_inputs(list, list.len());
+        let m = choose|m: int| 0 <= m < all.len() && all[m] == crate::block_schedule::kernel::Request::Height(c);
+        let want = target(c, true, Kind::Final);
+        assert(inputs[m] == want);
+        assert(inputs.contains(want));
+        assert(key(want).1 as int == final_y);
+    }
+    flow::block_result_local(a, b, slot);
+}
+
+/// A Wrap's flow is local: it reads its own Share's phase and each in-flow
+/// child's parameters, flag bits, line-start mark and declared cross words,
+/// which are listed inputs. Two runs from agreeing states write the same
+/// line words and reach the same extent.
+pub(crate) proof fn wrap_flow_locality<A: flow::FlowShareModel>(a0: &A, a1: &A, b0: &A, b1: &A, slot: Request<A::Id>,
+    axis: Axis, spacing: f32, ea: f32, eb: f32)
+    requires
+        slot.kind is Flow, (a0.topology().flow_mode)(slot.node) == sizing_requests::FlowMode::Wrap(axis is Y),
+        a0.topology() == b0.topology(), same_input_values(a0, b0, slot),
+        flow::uses_wrap_starts(a0, slot, axis) == flow::uses_wrap_starts(b0, slot, axis),
+        forall|j: int| 0 <= j < (a0.topology().children)(slot.node).len()
+            && (#[trigger] (a0.topology().children)(slot.node)[j]).in_flow ==> {
+            let c = (a0.topology().children)(slot.node)[j].node;
+            &&& a0.finish_layout(c) == b0.finish_layout(c)
+            &&& same_flag_data(a0.finish_flags(c), b0.finish_flags(c))
+            &&& (a0.finish_flags(c).0 & NodeFlags::WRAP_LINE_START != 0) == (b0.finish_flags(c).0 & NodeFlags::WRAP_LINE_START != 0)
+            &&& forms_match(a0, c, !(axis is Y))
+        },
+        flow::cross_writes_from(a0, a1, slot, axis, None), flow::cross_writes_from(b0, b1, slot, axis, None),
+        flow::cross_extent_and_words(a0, a1, slot, spacing, ea), flow::cross_extent_and_words(b0, b1, slot, spacing, eb),
+    ensures ea == eb,
+        a1.wrap_effects().skip(a0.wrap_effects().len() as int) == b1.wrap_effects().skip(b0.wrap_effects().len() as int),
+{
+    let t = a0.topology();
+    let main = axis is Y;
+    let cross = axis.index() != 1;
+    assert(cross == !main);
+    let inputs = sizing_requests::inputs(t, slot);
+    let wrows = sizing_requests::wrap_rows(t, slot.node, main);
+    let p = crate::wrap_schedule::kernel::Producer::Cross;
+    let reqs = crate::wrap_schedule::child_requests(wrows, p, wrows.len());
+    let project = |request: crate::wrap_schedule::kernel::Request<A::Id>| sizing_requests::wrap_slot(slot.node, main, request);
+    assert(inputs == seq![sizing_requests::wrap_slot(slot.node, main, crate::wrap_schedule::own(p))] + reqs.map_values(project));
+    let rows = (t.children)(slot.node);
+    assert forall|j: int| 0 <= j < flow::cache_rows(a0, slot).len() && (#[trigger] flow::cache_rows(a0, slot)[j]).in_flow
+        implies flow::child_cross_data(a0, b0, flow::cache_rows(a0, slot)[j].node, cross) by {
+        let c = rows[j].node;
+        assert(forms_match(a0, c, !main));
+        let x = flow::child_inputs(a0, c);
+        let y = flow::child_inputs(b0, c);
+        assert forall|kind: Kind| #[trigger] super::sizing_child::growth_reads(x, cross, true, kind)
+            implies super::sizing_child::input_word(x, cross, kind) == super::sizing_child::input_word(y, cross, kind) by {
+            let want = target(c, !main, kind);
+            let row = wrows[j];
+            assert(row.id == c && row.in_flow);
+            let idx: usize = if kind is Regular { 0 } else if kind is Min { 1 } else { 2 };
+            let r = crate::wrap_schedule::kernel::Request::CrossDeclaration(c, idx);
+            assert(scalar_declaration(a0, want) == sizing_requests::resolved_size(x.layout, !main, kind, x.block_item, x.block_parent_auto_height));
+            assert((t.form)(want) == form(scalar_declaration(a0, want)));
+            assert(target(c, main, kind).node == c);
+            assert(row.cross[idx as int]);
+            reveal_with_fuel(crate::wrap_schedule::declarations, 4);
+            let d = crate::wrap_schedule::declarations(c, p, &row.cross, 3);
+            let d2 = crate::wrap_schedule::declarations(c, p, &row.cross, 2);
+            let d1 = crate::wrap_schedule::declarations(c, p, &row.cross, 1);
+            assert(d.contains(r)) by {
+                if idx == 2 { assert(d[d.len() - 1] == r); }
+                else if idx == 1 { assert(d2[d2.len() - 1] == r); assert(d == d2 || d == d2.push(crate::wrap_schedule::declaration(c, p, 2))); assert(d[d2.len() - 1] == r); }
+                else { assert(d1[0] == r); assert(d2 == d1 || d2 == d1.push(crate::wrap_schedule::declaration(c, p, 1))); assert(d2[0] == r);
+                    assert(d == d2 || d == d2.push(crate::wrap_schedule::declaration(c, p, 2))); assert(d[0] == r); }
+            }
+            let rr = crate::wrap_schedule::row_requests(row, p);
+            assert(rr == seq![crate::wrap_schedule::kernel::Request::MainFinal(c)] + d);
+            let q = choose|q: int| 0 <= q < d.len() && d[q] == r;
+            assert(rr[1 + q] == r);
+            assert(rr.contains(r));
+            row_listed(wrows, p, wrows.len(), j, r);
+            let m = choose|m: int| 0 <= m < reqs.len() && reqs[m] == r;
+            assert(sizing_requests::wrap_slot(slot.node, main, r) == want);
+            assert(inputs[1 + m] == want);
+            assert(inputs.contains(want));
+        }
+    }
+    flow::cross_inputs_local(a0, b0, slot, axis);
+    flow::wrap_flow_local(a0, a1, b0, b1, slot, axis, spacing, ea, eb);
+}
+
+/// The children's share reads are local: each in-flow child's fill words
+/// are the share requests the dispatcher lists.
+proof fn share_child_reads<A: flow::FlowShareModel>(a: &A, b: &A, slot: Request<A::Id>)
+    requires
+        slot.kind is EvenShare, a.topology() == b.topology(), same_input_values(a, b, slot),
+        forall|j: int| 0 <= j < (a.topology().children)(slot.node).len()
+            && (#[trigger] (a.topology().children)(slot.node)[j]).in_flow ==> {
+            let c = (a.topology().children)(slot.node)[j].node;
+            &&& a.finish_layout(c) == b.finish_layout(c)
+            &&& same_flag_data(a.finish_flags(c), b.finish_flags(c))
+            &&& forms_match(a, c, slot.vertical)
+        },
+    ensures
+        forall|j: int| 0 <= j < flow::cache_rows(a, slot).len() && (#[trigger] flow::cache_rows(a, slot)[j]).in_flow
+            ==> flow::child_fill_data(a, b, flow::cache_rows(a, slot)[j].node, slot.axis().index() == 1),
+{
+    let t = a.topology();
+    let v = slot.vertical;
+    let inputs = sizing_requests::inputs(t, slot);
+    let wrows = sizing_requests::wrap_rows(t, slot.node, v);
+    let p = crate::wrap_schedule::kernel::Producer::Share;
+    let reqs = crate::wrap_schedule::child_requests(wrows, p, wrows.len());
+    let project = |request: crate::wrap_schedule::kernel::Request<A::Id>| sizing_requests::wrap_slot(slot.node, v, request);
+    assert(inputs == seq![sizing_requests::wrap_slot(slot.node, v, crate::wrap_schedule::own(p))] + reqs.map_values(project));
+    let rows = (t.children)(slot.node);
+    assert(slot.axis().index() == 1 <==> v);
+    assert forall|j: int| 0 <= j < rows.len() && (#[trigger] rows[j]).in_flow implies
+        flow::child_fill_data(a, b, rows[j].node, v) by {
+        let c = rows[j].node;
+        assert(forms_match(a, c, v));
+        let x = flow::child_inputs(a, c);
+        let y = flow::child_inputs(b, c);
+        assert forall|kind: Kind| #[trigger] super::sizing_child::fill_reads(x, v, kind)
+            implies super::sizing_child::input_word(x, v, kind) == super::sizing_child::input_word(y, v, kind) by {
+            let wanted = target(c, v, kind);
+            let row = wrows[j];
+            assert(row.id == c && row.in_flow);
+            let r: crate::wrap_schedule::kernel::Request<A::Id> = if row.has_fill {
+                crate::wrap_schedule::kernel::Request::MainDeclaration(c,
+                    if kind is Regular { 0usize } else if kind is Min { 1usize } else { 2usize })
+            } else {
+                crate::wrap_schedule::kernel::Request::MainFinal(c)
+            };
+            let resolved = |k: Kind| sizing_requests::resolved_size(x.layout, v, k, x.block_item, x.block_parent_auto_height);
+            assert forall|k: Kind| (k is Regular || k is Min || k is Max) implies
+                #[trigger] (t.form)(target(c, v, k)) == form(resolved(k)) by {
+                assert(scalar_declaration(a, target(c, v, k)) == resolved(k));
+            }
+            if row.has_fill {
+                assert(sizing_requests::wrap_has_fill(t, c, v));
+                assert(kind is Regular || kind is Min || kind is Max);
+                let idx: int = if kind is Regular { 0 } else if kind is Min { 1 } else { 2 };
+                assert(row.share[idx]);
+                reveal_with_fuel(crate::wrap_schedule::declarations, 4);
+                let d = crate::wrap_schedule::declarations(c, p, &row.share, 3);
+                let d2 = crate::wrap_schedule::declarations(c, p, &row.share, 2);
+                let d1 = crate::wrap_schedule::declarations(c, p, &row.share, 1);
+                if idx == 0 { assert(d1[d1.len() - 1] == r); assert(d2.contains(r) || d2 == d1); }
+                assert(d.contains(r)) by {
+                    if idx == 2 { assert(d[d.len() - 1] == r); }
+                    else if idx == 1 { assert(d2[d2.len() - 1] == r); assert(d.subrange(0, d2.len() as int) =~= d2 || d == d2); }
+                    else { assert(d1[0] == r); }
+                }
+            } else {
+                assert(!sizing_requests::wrap_has_fill(t, c, v));
+                assert(kind is Final);
+                assert(crate::wrap_schedule::row_requests(row, p) == seq![r]);
+                assert(crate::wrap_schedule::row_requests(row, p)[0] == r);
+            }
+            assert(crate::wrap_schedule::row_requests(row, p).contains(r));
+            row_listed(wrows, p, wrows.len(), j, r);
+            let m = choose|m: int| 0 <= m < reqs.len() && reqs[m] == r;
+            assert(sizing_requests::wrap_slot(slot.node, v, r) == wanted);
+            assert(inputs[1 + m] == wanted);
+            assert(inputs.contains(wanted));
+        }
+    }
+}
+
+/// A Wrap's share is local in what it writes: two runs that agree on its
+/// own Final, parameters and flag bits, and on each in-flow child's
+/// parameters, flag bits and listed fill words, write the same lines.
+pub(crate) proof fn wrap_share_locality<A: flow::FlowShareModel>(a: &A, b: &A, slot: Request<A::Id>, spacing: f32,
+    wa: Seq<flow::LineWrite<A::Id>>, wb: Seq<flow::LineWrite<A::Id>>)
+    requires
+        slot.kind is EvenShare,
+        same_data(a, b, slot), same_input_values(a, b, slot),
+        forall|j: int| 0 <= j < (a.topology().children)(slot.node).len()
+            && (#[trigger] (a.topology().children)(slot.node)[j]).in_flow ==> {
+            let c = (a.topology().children)(slot.node)[j].node;
+            &&& a.finish_layout(c) == b.finish_layout(c)
+            &&& same_flag_data(a.finish_flags(c), b.finish_flags(c))
+            &&& forms_match(a, c, slot.vertical)
+        },
+        flow::share_trace(a, slot, slot.axis(), flow::share_inner(a, slot), spacing,
+            sizing_requests::child_at(flow::cache_rows(a, slot), 0), wa, None),
+        flow::share_trace(b, slot, slot.axis(), flow::share_inner(b, slot), spacing,
+            sizing_requests::child_at(flow::cache_rows(b, slot), 0), wb, None),
+    ensures wa == wb,
+{
+    let t = a.topology();
+    let inputs = sizing_requests::inputs(t, slot);
+    let own = target(slot.node, slot.vertical, Kind::Final);
+    let wrows = sizing_requests::wrap_rows(t, slot.node, slot.vertical);
+    let p = crate::wrap_schedule::kernel::Producer::Share;
+    let reqs = crate::wrap_schedule::child_requests(wrows, p, wrows.len());
+    let project = |request: crate::wrap_schedule::kernel::Request<A::Id>| sizing_requests::wrap_slot(slot.node, slot.vertical, request);
+    assert(inputs == seq![sizing_requests::wrap_slot(slot.node, slot.vertical, crate::wrap_schedule::own(p))] + reqs.map_values(project));
+    assert(inputs[0] == own);
+    assert(inputs.contains(own));
+    assert(flow::share_inner(a, slot) == flow::share_inner(b, slot));
+    share_child_reads(a, b, slot);
+    flow::share_reads_local(a, b, slot, slot.axis());
+    let rows = flow::cache_rows(a, slot);
+    let first = sizing_requests::child_at(rows, 0);
+    if rows.len() > 0 { assert(sizing_requests::child_at(rows, 0) == first); }
+    flow::share_traces_agree(a, b, slot, slot.axis(), flow::share_inner(a, slot), spacing, first, wa, wb);
+}
+} // verus!

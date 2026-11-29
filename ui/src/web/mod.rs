@@ -1,0 +1,566 @@
+//! Rendering into an HTML `<canvas>`: the whole UI draws into one canvas,
+//! with no DOM elements. [`WebApp`] runs a UI for a host (the page's
+//! JavaScript): it takes input, advances time, and hands back each changed
+//! frame as a compact command buffer that `web/craft-canvas.js` replays on a
+//! 2D context. Glyphs are filled from the font's outlines, which the
+//! renderer requests once per glyph with [`WebApp::glyph_outline`], so the
+//! canvas draws exactly the shapes the layout measured.
+//!
+//! Nothing here depends on a browser: the encoder and the driver are plain
+//! Rust, and `wasm-demo` exports them to JavaScript.
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use crate::app::Harness;
+use crate::events::{self, Key, Modifiers, MouseButton};
+#[cfg(feature = "std")]
+use crate::graph::FullPaint;
+use crate::graph::{self, Frame};
+use crate::paint::{Bounds, PathCommand, PaintOp, Scene};
+use crate::style::{Background, Rgba};
+use alloc::rc::Rc;
+
+/// Command codes of the frame buffer. Each command is a code followed by
+/// its operands; floats are stored as their bits, colors as RGBA8.
+pub mod host;
+
+/// `wasm-bindgen`, for `export_app!`: apps don't depend on it themselves.
+#[cfg(feature = "bindgen")]
+#[doc(hidden)]
+pub use wasm_bindgen;
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+pub use crate::local::Global;
+
+pub mod op {
+    /// `color full n`, then `n` passes `x0 y0 x1 y1 words` followed by
+    /// `words` words of commands: the frame's damage, in device pixels. Each
+    /// pass clips to its rectangle, clears it to `color` and replays its
+    /// commands; the canvas keeps every pixel outside the rectangles. With
+    /// `full` set, the one pass repaints the whole canvas, unclipped.
+    pub const DAMAGE: u32 = crate::wire::DAMAGE;
+    /// `x y w h r0 r1 r2 r3 opacity background border shadow` (see `encode`).
+    pub const QUAD: u32 = crate::wire::QUAD;
+    /// `x y w h width color r0 r1 r2 r3`.
+    pub const RING: u32 = crate::wire::RING;
+    /// `font size color skew opacity n ids[n] x[n] y[n]`: glyph ids, then
+    /// baseline x and y, each as a plane.
+    pub const GLYPHS: u32 = crate::wire::GLYPHS;
+    /// `x y sx sy opacity fill? [color] stroke? [color width] n commands`.
+    pub const PATH: u32 = crate::wire::PATH;
+    /// `x y w h color stroke_width fill opacity icon`.
+    pub const ICON: u32 = crate::wire::ICON;
+    /// `x y w h r0 r1 r2 r3`.
+    pub const PUSH_CLIP: u32 = crate::wire::PUSH_CLIP;
+    pub const POP_CLIP: u32 = crate::wire::POP_CLIP;
+}
+
+fn color(color: Rgba) -> u32 {
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    (channel(color.r) << 24) | (channel(color.g) << 16) | (channel(color.b) << 8) | channel(color.a)
+}
+
+/// The frame writer the encoder appends through (`crate::wire`,
+/// verified): whatever it is handed, the frame it writes is valid.
+type Writer = crate::wire::FrameWriter<crate::memory::RustVec>;
+
+struct Encoder<'a> {
+    out: &'a mut Writer,
+    icons: &'a mut Vec<&'static str>,
+    /// Glyph coordinates as words, reused for every run of the frame.
+    words: Vec<u32>,
+}
+
+impl Encoder<'_> {
+    /// Append the bits of `values` through the writer's verified `extend`.
+    fn extend_bits(&mut self, values: &[f32]) {
+        self.words.clear();
+        self.words.extend(values.iter().map(|value| value.to_bits()));
+        self.out.extend(&self.words);
+    }
+
+    fn f(&mut self, value: f32) {
+        self.out.push(value.to_bits());
+    }
+
+    fn bounds(&mut self, bounds: &Bounds) {
+        for v in [bounds.x, bounds.y, bounds.width, bounds.height] {
+            self.f(v);
+        }
+    }
+
+    fn radii(&mut self, radius: &[f32; 4]) {
+        for &r in radius {
+            self.f(r);
+        }
+    }
+
+    fn icon(&mut self, data: &'static str) -> u32 {
+        // Icons are static path strings: identify them by address.
+        match self.icons.iter().position(|known| core::ptr::eq(known.as_ptr(), data.as_ptr()) && known.len() == data.len()) {
+            Some(index) => index as u32,
+            None => {
+                self.icons.push(data);
+                self.icons.len() as u32 - 1
+            }
+        }
+    }
+}
+
+/// Write `scene` to `out` (replacing its words) as a full frame: the
+/// whole canvas cleared to `background`, then every operation. New icons
+/// are added to `icons`; their index is the icon id.
+pub fn encode(scene: &Scene, background: Rgba, out: &mut Vec<u32>, icons: &mut Vec<&'static str>) {
+    let mut writer = Writer::new(core::mem::take(out), color(background), true);
+    writer.begin_pass([0; 4]);
+    encode_ops(scene, &mut writer, icons);
+    *out = writer.finish();
+}
+
+/// Write a frame to `out` (replacing its words): its damage, then each
+/// rectangle's pass.
+///
+/// An incremental frame with no damage changes no pixel and encodes
+/// nothing.
+pub fn encode_frame(frame: &Frame, background: Rgba, out: &mut Vec<u32>, icons: &mut Vec<&'static str>) {
+    out.clear();
+    if !frame.full && frame.damage.is_empty() {
+        return;
+    }
+    let mut writer = Writer::new(core::mem::take(out), color(background), frame.full);
+    for (rect, pass) in frame.damage.iter().zip(&frame.passes) {
+        writer.begin_pass([rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32));
+        encode_ops(pass, &mut writer, icons);
+    }
+    *out = writer.finish();
+}
+
+fn encode_ops(scene: &Scene, out: &mut Writer, icons: &mut Vec<&'static str>) {
+    let mut e = Encoder { out, icons, words: Vec::new() };
+    for paint in &scene.ops {
+        match paint {
+            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadow, opacity } => {
+                e.out.push(op::QUAD);
+                e.bounds(bounds);
+                e.radii(radius);
+                e.f(*opacity);
+                // Background: 0 none, 1 solid color, 2 linear gradient.
+                match background {
+                    None => e.out.push(0),
+                    Some(Background::Solid(fill)) => e.out.extend(&[1, color(*fill)]),
+                    Some(Background::Linear(angle, stops)) => {
+                        e.out.push(2);
+                        e.f(*angle);
+                        e.out.push(stops.len() as u32);
+                        for (offset, stop) in stops {
+                            e.f(*offset);
+                            e.out.push(color(*stop));
+                        }
+                    }
+                }
+                // Border: widths, color, dashed.
+                for &width in border {
+                    e.f(width);
+                }
+                e.out.extend(&[color(*border_color), u32::from(*dashed)]);
+                // Shadow: 0 none, or 1 y blur alpha.
+                match shadow {
+                    None => e.out.push(0),
+                    Some(shadow) => {
+                        e.out.push(1);
+                        e.f(shadow.y);
+                        e.f(shadow.blur);
+                        e.f(shadow.alpha);
+                    }
+                }
+            }
+            PaintOp::Ring { bounds, width, color: ring, radius } => {
+                e.out.push(op::RING);
+                e.bounds(bounds);
+                e.f(*width);
+                e.out.push(color(*ring));
+                e.radii(radius);
+            }
+            PaintOp::Glyphs { font, size, color: fill, skew, opacity, start, end } => {
+                e.out.extend(&[op::GLYPHS, *font]);
+                e.f(*size);
+                e.out.push(color(*fill));
+                e.f(*skew);
+                e.f(*opacity);
+                // Three bulk copies: the planes are already in frame order.
+                let (start, end) = (*start as usize, *end as usize);
+                let glyphs = &scene.glyphs;
+                e.out.push((end - start) as u32);
+                e.out.extend(&glyphs.ids[start..end]);
+                e.extend_bits(&glyphs.x[start..end]);
+                e.extend_bits(&glyphs.y[start..end]);
+            }
+            PaintOp::Path { bounds, view, commands, fill, stroke, opacity } => {
+                e.out.push(op::PATH);
+                e.f(bounds.x);
+                e.f(bounds.y);
+                e.f(if view.0 > 0.0 { bounds.width / view.0 } else { 1.0 });
+                e.f(if view.1 > 0.0 { bounds.height / view.1 } else { 1.0 });
+                e.f(*opacity);
+                match fill {
+                    Some(fill) => e.out.extend(&[1, color(*fill)]),
+                    None => e.out.push(0),
+                }
+                match stroke {
+                    Some((stroke, width)) => {
+                        e.out.extend(&[1, color(*stroke)]);
+                        e.f(*width);
+                    }
+                    None => e.out.push(0),
+                }
+                e.out.push(commands.len() as u32);
+                for command in commands {
+                    match *command {
+                        PathCommand::MoveTo(x, y) => {
+                            e.out.push(0);
+                            e.f(x);
+                            e.f(y);
+                        }
+                        PathCommand::LineTo(x, y) => {
+                            e.out.push(1);
+                            e.f(x);
+                            e.f(y);
+                        }
+                        PathCommand::QuadTo(cx, cy, x, y) => {
+                            e.out.push(2);
+                            for v in [cx, cy, x, y] {
+                                e.f(v);
+                            }
+                        }
+                        PathCommand::CubicTo(ax, ay, bx, by, x, y) => {
+                            e.out.push(3);
+                            for v in [ax, ay, bx, by, x, y] {
+                                e.f(v);
+                            }
+                        }
+                        PathCommand::ArcTo(rx, ry, large, sweep, x, y) => {
+                            e.out.push(5);
+                            e.f(rx);
+                            e.f(ry);
+                            e.out.extend(&[u32::from(large), u32::from(sweep)]);
+                            e.f(x);
+                            e.f(y);
+                        }
+                        PathCommand::Close => e.out.push(4),
+                    }
+                }
+            }
+            PaintOp::Icon { bounds, data, color: stroke, stroke_width, fill, opacity } => {
+                e.out.push(op::ICON);
+                e.bounds(bounds);
+                e.out.push(color(*stroke));
+                e.f(*stroke_width);
+                e.out.push(u32::from(*fill));
+                e.f(*opacity);
+                let id = e.icon(data);
+                e.out.push(id);
+            }
+            PaintOp::PushClip { bounds, radius } => {
+                e.out.push(op::PUSH_CLIP);
+                e.bounds(bounds);
+                e.radii(radius);
+            }
+            PaintOp::PopClip => e.out.push(op::POP_CLIP),
+        }
+        // Keep the command if the grammar allows it here.
+        e.out.commit();
+    }
+}
+
+/// Whether `words` is a frame of the format `encode_frame` writes (the
+/// grammar of `crate::wire`, verified).
+pub fn frame_valid(words: &[u32]) -> bool {
+    crate::wire::validate(words)
+}
+
+/// A valid frame's commands, pass by pass: each one's code and the word of
+/// its first operand. For checking a decoder.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub fn frame_commands(words: &[u32]) -> Option<Vec<Vec<(u32, usize)>>> {
+    crate::wire::commands(words)
+}
+
+/// A UI running in a host that draws its frames into a canvas.
+pub struct WebApp {
+    harness: Harness,
+    /// When checking, the full paint the canvas showed after the last frame.
+    #[cfg(feature = "std")]
+    checked: Option<Option<FullPaint>>,
+    frame: Vec<u32>,
+    icons: Vec<&'static str>,
+    time: Option<f64>,
+    outline: Rc<[f32]>,
+    pointer: (f32, f32),
+}
+
+impl WebApp {
+    /// Mount `app` in a window of `width` × `height` logical pixels.
+    pub fn new(width: f32, height: f32, app: impl for<'a> FnOnce(crate::reactive::Cx<'a>) -> crate::view::View<'a>) -> Self {
+        Self::with_harness(Harness::new(width, height, app))
+    }
+
+    /// Mount `view` in a scope under `cx` (see [`Harness::mount`]).
+    pub fn mount<'a>(cx: crate::reactive::Cx<'a>, width: f32, height: f32, view: crate::view::View<'a>) -> Self {
+        Self::with_harness(Harness::mount(cx, width, height, view))
+    }
+
+    fn with_harness(harness: Harness) -> Self {
+        Self {
+            harness,
+            #[cfg(feature = "std")]
+            checked: None,
+            frame: Vec::new(),
+            icons: Vec::new(),
+            time: None,
+            outline: Rc::from(Vec::new()),
+            pointer: (0.0, 0.0),
+        }
+    }
+
+    /// Snap element edges to the canvas's device pixels: `scale` is the
+    /// page's `devicePixelRatio`. Edges land on whole device pixels, so
+    /// borders and backgrounds stay crisp.
+    pub fn set_pixel_scale(&mut self, scale: f32) {
+        graph::with(|graph| graph.set_pixel_scale(Some(scale)));
+    }
+
+    /// The window changed size. Resizing a canvas clears it, so the next
+    /// frame always redraws.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        self.harness.resize(width, height);
+        graph::with(|graph| graph.paint_dirty = true);
+    }
+
+    pub fn pointer_move(&mut self, x: f32, y: f32, modifiers: Modifiers) {
+        self.pointer = (x, y);
+        events::pointer_move(x, y, modifiers);
+    }
+
+    pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+        events::pointer_down(x, y, button, modifiers);
+    }
+
+    pub fn pointer_up(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+        events::pointer_up(x, y, button, modifiers);
+    }
+
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) {
+        events::wheel(x, y, (dx, dy), modifiers);
+    }
+
+    pub fn key_down(&mut self, key: Key, modifiers: Modifiers) {
+        events::key_down(key, modifiers);
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        events::type_text(text);
+    }
+
+    /// Advance to `now` (milliseconds on any monotonic clock) and return the
+    /// frame commands when anything visible changed since the last frame:
+    /// the damage and the operations that repaint it.
+    pub fn frame(&mut self, now: f64) -> Option<&[u32]> {
+        let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
+        self.time = Some(now);
+        self.harness.advance(elapsed);
+        if graph::with(|graph| graph.paint_dirty) != Some(true) {
+            return None;
+        }
+        let frame = graph::with(|graph| graph.paint_frame())?;
+        #[cfg(feature = "std")]
+        if let Some(previous) = &mut self.checked {
+            let result = graph::with(|graph| {
+                let after = graph.full_paint();
+                let result = match previous.as_ref() {
+                    Some(before) => graph::check_frame(graph, before, &after, &frame),
+                    None if frame.full => graph::check_frame(graph, &after, &after, &frame),
+                    None => Err("the first checked frame must repaint everything".into()),
+                };
+                *previous = Some(after);
+                result
+            });
+            if let Some(Err(error)) = result {
+                panic!("an incremental frame differs from a full repaint: {error}");
+            }
+        }
+        let background = graph::with(|graph| graph.background)?;
+        self.frame.clear();
+        encode_frame(&frame, background, &mut self.frame, &mut self.icons);
+        #[cfg(feature = "std")]
+        if self.checked.is_some() && !self.frame.is_empty() {
+            assert!(crate::wire::validate(&self.frame), "an encoded frame breaks the frame grammar (crate::wire)");
+        }
+        (!self.frame.is_empty()).then_some(&self.frame[..])
+    }
+
+    /// Repaint the whole canvas at the next frame.
+    pub fn repaint_all(&mut self) {
+        graph::with(|graph| graph.invalidate_all());
+    }
+
+    /// Check every frame from now on against a fresh full paint: that the
+    /// cached segments are current, that every changed operation lies in
+    /// the damage, and that the replay keeps every operation meeting it.
+    /// These are the premises of `ui/proofs/repaint.rs`. Slow: for tests,
+    /// and only with the `std` feature.
+    #[doc(hidden)]
+    #[cfg(feature = "std")]
+    pub fn check_frames(&mut self) {
+        self.checked = Some(None);
+        graph::with(|graph| graph.invalidate_all());
+    }
+
+    /// A glyph's outline in ems, y up: `0 x y` move, `1 x y` line,
+    /// `2 cx cy x y` quadratic, `3 c1x c1y c2x c2y x y` cubic, `4` close.
+    pub fn glyph_outline(&mut self, font: u32, glyph: u32) -> &[f32] {
+        self.outline = graph::with(|graph| graph.glyph_outline(font, glyph)).unwrap_or_else(|| Rc::from(Vec::new()));
+        &self.outline
+    }
+
+    /// An icon's SVG path data, by the id frames refer to it with.
+    pub fn icon(&self, id: u32) -> &'static str {
+        self.icons.get(id as usize).copied().unwrap_or("")
+    }
+
+    /// Whether the pointer is over something clickable, for the cursor.
+    pub fn pointer_cursor(&self) -> bool {
+        let (x, y) = self.pointer;
+        graph::with(|graph| {
+            let Some(hit) = graph.hit(x, y) else { return false };
+            graph.path(hit).into_iter().any(|el| graph.data(el).is_some_and(|data| data.style.cursor_pointer))
+        })
+        .unwrap_or(false)
+    }
+
+    /// The accessibility tree as JSON, for the host to mirror into an
+    /// invisible DOM over the canvas (`syncAccessibility` in
+    /// `web/craft-canvas.js`).
+    pub fn accessibility_json(&mut self) -> String {
+        crate::a11y::to_json(&self.harness.accessibility())
+    }
+
+    /// Assistive technology acted on node `id`: 0 activates it (a click at
+    /// its center), 1 focuses it.
+    pub fn a11y_action(&mut self, id: u64, action: u32) {
+        let Some(el) = graph::with(|graph| graph.from_a11y_id(id)).flatten() else { return };
+        match action {
+            // A click on the element itself, whatever is drawn over it.
+            0 => events::click_from(el, Modifiers::default()),
+            _ => events::focus_element(el),
+        }
+    }
+
+    /// A developer's description of the element at `(x, y)` and its
+    /// ancestors (devtools: `craftInspect(x, y)` in the browser console).
+    pub fn inspect(&mut self, x: f32, y: f32) -> String {
+        crate::app::settle();
+        graph::with(|graph| graph.hit(x, y).map(|el| graph.inspect(el))).flatten().unwrap_or_default()
+    }
+
+    /// The selected text, for the platform's copy (`crate::editing`).
+    pub fn copy_text(&mut self) -> Option<String> {
+        crate::editing::copy_text()
+    }
+
+    /// The selected text, removed from the field it was in (cut).
+    pub fn cut_text(&mut self) -> Option<String> {
+        crate::editing::cut_text()
+    }
+
+    /// The platform pasted `text`.
+    pub fn paste(&mut self, text: &str) {
+        crate::editing::paste(text);
+    }
+
+    /// An input method is composing `text` (EditContext's text update).
+    pub fn compose(&mut self, text: &str) {
+        crate::editing::compose(text);
+    }
+
+    /// An input method committed `text`.
+    pub fn commit(&mut self, text: &str) {
+        crate::editing::commit(text);
+    }
+
+    /// Where the focused field's caret is, in logical pixels, for the input
+    /// method's candidate window.
+    pub fn ime_rect(&mut self) -> Option<crate::paint::Bounds> {
+        crate::app::settle();
+        crate::editing::ime_rect()
+    }
+
+    /// The underlying harness, for queries such as element bounds.
+    pub fn harness(&mut self) -> &mut Harness {
+        &mut self.harness
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    #[test]
+    fn frames_encode_only_when_something_changes() {
+        let (_root, ()) = root(|cx| {
+        let count = cx.signal(0);
+        let mut app = WebApp::mount(cx, 200.0, 100.0, div().id("count").p_2().child(text(move || count.get().to_string())).into_view());
+        let first = app.frame(0.0).expect("the first frame").to_vec();
+        // The first frame repaints the whole canvas in one pass.
+        assert_eq!(&first[..4], &[op::DAMAGE, first[1], 1, 1]);
+        assert!(first.contains(&op::GLYPHS));
+        assert!(app.frame(16.0).is_none(), "an idle frame");
+        count.set(1);
+        let next = app.frame(32.0).expect("a frame after the change").to_vec();
+        // Only the changed glyph is repainted: a small rectangle.
+        assert_eq!(&next[..3], &[op::DAMAGE, next[1], 0]);
+        assert!(next[3] >= 1, "{next:?}");
+        let rect = &next[4..8];
+        let (width, height) = (rect[2] as i32 - rect[0] as i32, rect[3] as i32 - rect[1] as i32);
+        assert!(width < 16 && height < 20, "damage {width} x {height}");
+        });
+    }
+
+    /// Glyph placement runs vector kernels on wasm with `simd128` and scalar
+    /// loops elsewhere; both must place every glyph at the same bits.
+    #[test]
+    fn glyph_placement_is_identical_on_every_target() {
+        let mut app = WebApp::new(320.0, 600.0, |_| {
+            v_flex()
+                .p_3()
+                .gap_2()
+                .children((0..6).map(|i| {
+                    div()
+                        .text_sm()
+                        .when(i % 2 == 1, |div| div.text_center().font_semibold())
+                        .child("Kerning: AVA Wave. Ligatures: office, fluffy. Wrapped at break opportunities, placed in runs.")
+                }))
+                .into_view()
+        });
+        let _ = app.frame(0.0);
+        let scene = app.harness().paint();
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let glyphs = &scene.glyphs;
+        for word in glyphs.ids.iter().copied().chain(glyphs.x.iter().map(|x| x.to_bits())).chain(glyphs.y.iter().map(|y| y.to_bits())) {
+            hash = (hash ^ u64::from(word)).wrapping_mul(0x0100_0000_01b3);
+        }
+        assert!(glyphs.len() > 400, "{}", glyphs.len());
+        assert_eq!((glyphs.len(), hash), (546, 4105834998650156661));
+    }
+
+    #[test]
+    fn glyph_outlines_are_available_for_encoded_glyphs() {
+        let mut app = WebApp::new(200.0, 100.0, |_| div().child("Hi").into_view());
+        let frame = app.frame(0.0).unwrap().to_vec();
+        let at = frame.iter().position(|&word| word == op::GLYPHS).unwrap();
+        let (font, count, glyph) = (frame[at + 1], frame[at + 6], frame[at + 7]);
+        assert_eq!(count, 2);
+        assert!(!app.glyph_outline(font, glyph).is_empty());
+    }
+}

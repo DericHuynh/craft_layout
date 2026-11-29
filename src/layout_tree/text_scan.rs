@@ -1,9 +1,9 @@
-use std::ops::Range;
+use core::ops::Range;
 
 #[cfg(target_arch = "x86_64")]
 use super::{LineWidths, Xy};
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
+use core::arch::x86_64::*;
 
 #[cfg(target_arch = "x86_64")]
 mod mixed;
@@ -138,11 +138,11 @@ impl WrappedWords {
 #[cfg(target_arch = "x86_64")]
 /// Measures wrapping for input already known to be ASCII.
 ///
-/// # Safety
-/// The current CPU must support AVX2 and POPCNT. The two arrays must be the
-/// first and last 16 bytes of `bytes`.
+/// Calling it needs AVX2 and POPCNT on the executing CPU (it is a
+/// `target_feature` function). The two arrays are the first and last 16
+/// bytes of `bytes`.
 #[target_feature(enable = "avx2,popcnt")]
-pub(super) unsafe fn measure_wrapped_avx2(
+pub(super) fn measure_wrapped_avx2(
     bytes: &[u8], first: &[u8; 16], last16: &[u8; 16], lines: LineWidths,
 ) -> Xy<f32> {
     let mut scan = WrappedWords::new(lines);
@@ -195,18 +195,26 @@ pub(super) fn whitespace_avx2(input: __m256i) -> __m256i {
 #[cfg(target_arch = "x86_64")]
 #[inline]
 fn whitespace_mask(bytes: &[u8; 16]) -> u16 {
-    use std::arch::x86_64::*;
-    // SAFETY: SSE2 is available on x86-64.
-    unsafe { _mm_movemask_epi8(whitespace_bytes(load_sse2(bytes))) as u16 }
+    // SAFETY: SSE2 is part of the x86-64 baseline.
+    unsafe { whitespace_mask_sse2(bytes) }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-pub(super) fn whitespace_bytes(bytes: std::arch::x86_64::__m128i) -> std::arch::x86_64::__m128i {
-    use std::arch::x86_64::*;
-    // SSE2 is available on x86-64. Bias unsigned differences into signed
-    // order so only 9 through 13 map to -128 through -124.
-    unsafe {
+#[target_feature(enable = "sse2")]
+fn whitespace_mask_sse2(bytes: &[u8; 16]) -> u16 {
+    use core::arch::x86_64::*;
+    _mm_movemask_epi8(whitespace_bytes(load_sse2(bytes))) as u16
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "sse2")]
+pub(super) fn whitespace_bytes(bytes: core::arch::x86_64::__m128i) -> core::arch::x86_64::__m128i {
+    use core::arch::x86_64::*;
+    // Bias unsigned differences into signed order so only 9 through 13 map
+    // to -128 through -124.
+    {
         let biased = _mm_sub_epi8(bytes, _mm_set1_epi8(-119));
         let controls = _mm_cmpgt_epi8(_mm_set1_epi8(-123), biased);
         let spaces = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(b' ' as i8));
@@ -252,7 +260,7 @@ mod tests {
             bytes[31] = byte;
             bytes[32] = byte;
             for end in 0..=bytes.len() {
-                let text = std::str::from_utf8(&bytes[..end]).unwrap();
+                let text = core::str::from_utf8(&bytes[..end]).unwrap();
                 let actual = AsciiWords::new(text.as_bytes()).map(|word| &text[word]);
                 assert!(actual.eq(text.split_whitespace()), "byte {byte}, length {end}");
                 #[cfg(target_arch = "x86_64")]

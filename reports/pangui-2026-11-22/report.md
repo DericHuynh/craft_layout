@@ -1,14 +1,14 @@
 # PanGUI layout benchmarks, 22 November 2026
 
-Keru took **36.8% less time** than the saved pre-structural solver across the 13 warm workloads by geometric mean of the paired time ratios. The build entering this recovery had taken **32.2% more time**. Twelve workloads improved. Wide no-wrap with 100,000 siblings was 4.1% slower warm and 7.1% slower cold in the paired run. The four-process Criterion comparison measured it 2.0% faster.
+Craft took **36.8% less time** than the saved pre-structural solver across the 13 warm workloads by geometric mean of the paired time ratios. The build entering this recovery had taken **32.2% more time**. Twelve workloads improved. Wide no-wrap with 100,000 siblings was 4.1% slower warm and 7.1% slower cold in the paired run. The four-process Criterion comparison measured it 2.0% faster.
 
-Keru had the lowest mean layout time among the supported peer engines on all 13 workloads. The full Criterion matrix has 162 measured cells across 14 configurations. Its geometric mean was 30.6% below pre-structural Keru on all 13 workloads and 64.5% below published Keru 0.1.0 on the ten shared workloads. Both targeted full solves allocated zero bytes on fresh and reused trees.
+Craft had the lowest mean layout time among the supported peer engines on all 13 workloads. The full Criterion matrix has 162 measured cells across 14 configurations. Its geometric mean was 30.6% below pre-structural Craft on all 13 workloads and 64.5% below published Craft 0.1.0 on the ten shared workloads. Both targeted full solves allocated zero bytes on fresh and reused trees.
 
 The tables use milliseconds unless marked in microseconds. Negative changes mean less elapsed time. The data files include per-case 95% confidence intervals and raw samples. [Timing data](timings.tsv) · [Raw measurements and verification](measurements.zip)
 
 ## Measurement conditions
 
-The harness used the original 13 PanGUI templates on logical CPU 6 of an AMD Ryzen 7 5800H, with Rust 1.97.0 release builds and default x86-64 code generation. Tree construction and template parsing took place outside the timed full solves. Clay and Ply include declaration and render-command generation in their timed adapters. The historical Keru source is the optimized working tree immediately preceding incremental structural edits. The incoming build is the checkout at the start of this recovery.
+The harness used the original 13 PanGUI templates on logical CPU 6 of an AMD Ryzen 7 5800H, with Rust 1.97.0 release builds and default x86-64 code generation. Tree construction and template parsing took place outside the timed full solves. Clay and Ply include declaration and render-command generation in their timed adapters. The historical Craft source is the optimized working tree immediately preceding incremental structural edits. The incoming build is the checkout at the start of this recovery.
 
 The full matrix used ten flat samples per supported case, with 300 ms of warm-up and a one-second measurement target. The final candidate ran on all 13 workloads after the wrapping optimization. The 149 unchanged peer, published, and pre-structural entries come from the preceding pass on the same core. The target and paired comparisons below timed the historical source again alongside the recovered solver.
 
@@ -47,7 +47,7 @@ The equal-workload geometric mean of the 13 warm paired time ratios was +32.2% f
 
 ## Full comparison across engines
 
-The following tables give the Criterion arithmetic mean for every supported engine and workload. A dash marks an input the adapter could not represent. The rank compares current Keru with the 11 peer configurations supporting each case. Both historical Keru configurations are shown separately.
+The following tables give the Criterion arithmetic mean for every supported engine and workload. A dash marks an input the adapter could not represent. The rank compares current Craft with the 11 peer configurations supporting each case. Both historical Craft configurations are shown separately.
 
 | Workload | Current ms | Pre-structural ms | Published ms | Fastest peer | Peer ms | Rank |
 |---|---:|---:|---:|---|---:|---:|
@@ -71,9 +71,9 @@ Arithmetic mean times in milliseconds. A dash marks an unsupported case.
 
 | Engine | expand with max constraint | expand with min constraint | flex expand equal weights | flex expand weights | percentage and ratio | pixels with min expand constraint |
 |---|---:|---:|---:|---:|---:|---:|
-| Keru current | 0.1568 | 0.1498 | 0.4398 | 0.4569 | 0.2437 | 2.7610 |
-| Keru pre-structural | 0.2276 | 0.2244 | 1.3814 | 0.9646 | 0.6700 | 2.3012 |
-| Keru published 0.1.0 | 0.3062 | 0.3064 | 1.4620 | 1.3059 | 0.8858 | 3.4273 |
+| Craft current | 0.1568 | 0.1498 | 0.4398 | 0.4569 | 0.2437 | 2.7610 |
+| Craft pre-structural | 0.2276 | 0.2244 | 1.3814 | 0.9646 | 0.6700 | 2.3012 |
+| Craft published 0.1.0 | 0.3062 | 0.3064 | 1.4620 | 1.3059 | 0.8858 | 3.4273 |
 | Backer | 0.5210 | 0.4729 | 1.9570 | — | — | — |
 | Cephal | 1.0459 | 0.9688 | 1.4189 | 3.8559 | 1.7697 | 11.2425 |
 | Clay | 0.5867 | 0.8967 | 3.2479 | — | 2.9922 | — |
@@ -92,9 +92,9 @@ Arithmetic mean times in milliseconds. A dash marks an unsupported case.
 
 | Engine | fit nesting | nested vertical stack | padding and margin | perpendicular expand with wrap | wide no wrap simple few | wide no wrap simple many | wide wrapping |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Keru current | 5.5722 | 0.2054 | 0.0044 | 0.8206 | 0.0132 | 2.8180 | 0.6234 |
-| Keru pre-structural | 8.0504 | 0.5067 | 0.0066 | 0.8120 | 0.0114 | 2.3555 | 0.5710 |
-| Keru published 0.1.0 | 14.4656 | 0.8840 | — | — | 0.0656 | 9.2967 | — |
+| Craft current | 5.5722 | 0.2054 | 0.0044 | 0.8206 | 0.0132 | 2.8180 | 0.6234 |
+| Craft pre-structural | 8.0504 | 0.5067 | 0.0066 | 0.8120 | 0.0114 | 2.3555 | 0.5710 |
+| Craft published 0.1.0 | 14.4656 | 0.8840 | — | — | 0.0656 | 9.2967 | — |
 | Backer | 16.3907 | 1.2881 | — | — | 0.1319 | 18.8029 | — |
 | Cephal | 13.2275 | 1.0102 | 0.0123 | 1.3901 | 0.1004 | 15.4216 | 1.0758 |
 | Clay | 26.8767 | 2.0067 | — | — | 0.1692 | 21.0014 | — |
@@ -107,16 +107,16 @@ Arithmetic mean times in milliseconds. A dash marks an unsupported case.
 | ui_layout | 103.1541 | 6.3415 | 0.0463 | 9.2142 | 0.3586 | 59.2094 | 8.0754 |
 | Yoga | 127.8753 | 7.1585 | 0.0710 | 87.1836 | 0.4719 | 52.5074 | 25.2783 |
 
-The published Keru adapter supports ten workloads. It omits in-flow margins and wrapping. The two workspace builds share the same native adapter. Both Taffy versions use their pinned adapters, including the earlier compatibility adjustments for Taffy 0.3.
+The published Craft adapter supports ten workloads. It omits in-flow margins and wrapping. The two workspace builds share the same native adapter. Both Taffy versions use their pinned adapters, including the earlier compatibility adjustments for Taffy 0.3.
 
 ## Target workload engine comparison
 
-The 12-sample PanGUI Criterion measurements compared the current checkout, the saved pre-structural Keru source, and all 11 registered peer configurations, including Taffy 0.3. The unchanged peer and pre-structural rows come from the preceding run. The current Keru row was refreshed after the wrapping optimization. Both templates and each adapter’s native layout semantics were preserved. Clay and Ply include declaration and render-command generation. Ply cannot represent the wide workload with 100,000 siblings. Values are arithmetic mean milliseconds per full solve.
+The 12-sample PanGUI Criterion measurements compared the current checkout, the saved pre-structural Craft source, and all 11 registered peer configurations, including Taffy 0.3. The unchanged peer and pre-structural rows come from the preceding run. The current Craft row was refreshed after the wrapping optimization. Both templates and each adapter’s native layout semantics were preserved. Clay and Ply include declaration and render-command generation. Ply cannot represent the wide workload with 100,000 siblings. Values are arithmetic mean milliseconds per full solve.
 
 | Implementation | fit_nesting | wide_no_wrap_simple_many |
 |---|---:|---:|
-| keru_layout | 5.8989 | 2.6901 |
-| Keru baseline | 7.5273 | 2.9085 |
+| craft_layout | 5.8989 | 2.6901 |
+| Craft baseline | 7.5273 | 2.9085 |
 | Cephal | 13.1610 | 14.4746 |
 | Backer | 16.2120 | 17.7233 |
 | hooke | 23.8767 | 16.1536 |

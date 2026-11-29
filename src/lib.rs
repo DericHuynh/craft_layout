@@ -1,6 +1,56 @@
 #![doc = include_str!("../README.md")]
 
 #![warn(missing_docs)]
+#![no_std]
+
+#[allow(unused_imports)]
+use alloc::vec::Vec;
+#[macro_use]
+extern crate alloc;
+#[cfg(any(feature = "std", test))]
+extern crate std;
+
+/// Whether the CPU has a target feature: detected at run time with `std`,
+/// and decided by the compile-time target features without it.
+#[cfg(target_arch = "x86_64")]
+macro_rules! cpu_has {
+    ($feature:tt) => {{
+        #[cfg(any(feature = "std", test))]
+        let found = std::is_x86_feature_detected!($feature);
+        #[cfg(not(any(feature = "std", test)))]
+        let found = cfg!(target_feature = $feature);
+        found
+    }};
+}
+
+/// Float rounding that `core` lacks: std's methods, or `libm`'s bit-identical
+/// implementations without std.
+#[allow(dead_code)]
+pub(crate) mod float {
+    #[inline(always)]
+    pub(crate) fn floor_f32(value: f32) -> f32 {
+        #[cfg(any(feature = "std", test))]
+        return value.floor();
+        #[cfg(not(any(feature = "std", test)))]
+        return libm::floorf(value);
+    }
+
+    #[inline(always)]
+    pub(crate) fn round_f32(value: f32) -> f32 {
+        #[cfg(any(feature = "std", test))]
+        return value.round();
+        #[cfg(not(any(feature = "std", test)))]
+        return libm::roundf(value);
+    }
+
+    #[inline(always)]
+    pub(crate) fn round_f64(value: f64) -> f64 {
+        #[cfg(any(feature = "std", test))]
+        return value.round();
+        #[cfg(not(any(feature = "std", test)))]
+        return libm::round(value);
+    }
+}
 
 #[macro_use]
 mod child_walk;
@@ -9,6 +59,11 @@ mod solve;
 mod declarations;
 #[allow(dead_code)] // The standalone experiment also uses the slice-based kernel API.
 mod batch_order;
+mod dirty_sweep;
+mod dependency_rows;
+mod cycle_cut;
+#[allow(dead_code)] // Verified in proofs/robust_order.rs; the scheduler now cuts back edges instead.
+mod robust_order;
 mod fill_budget;
 mod flow;
 mod input_words;
@@ -17,6 +72,7 @@ mod node_data;
 mod node_flags;
 pub mod measurement;
 mod place;
+mod full_layout;
 mod placement_adapter;
 mod placement_geometry;
 mod packed_stack_leaf;
@@ -29,14 +85,11 @@ mod tree_walk;
 mod vec_memory;
 mod work_stack;
 mod incremental;
-mod fixed_leaf_cache;
-mod region_policy;
-mod retained_branch;
-mod structural_changes;
+mod params_table;
 mod layout_tree;
 
 
-use std::fmt::Debug;
+use core::fmt::Debug;
 
 pub use declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, MainAxisCellSize, Margin, Size, TextContent, Xy, XyRect};
 pub(crate) use declarations::{X, Y};
@@ -45,18 +98,29 @@ pub use solve::NodeLayoutData;
 pub(crate) use solve::*;
 pub(crate) use flow::*;
 pub(crate) use incremental::*;
-pub(crate) use structural_changes::StructuralChange;
 pub(crate) use placement_work::PlacementWork;
-pub(crate) use place::Place;
 pub use place::FreePlacementError;
-pub use layout_tree::{ChildId, Destination, LayoutTree, NodeId, TreeError, measure_monospace_text};
+pub use layout_tree::{ChildId, Destination, LayoutTree, NodeId, NodeView, TreeError, measure_monospace_text};
 pub use layout_tree::{BatchLayoutError, BatchLayoutStats};
 pub use tree_walk::AttachmentError;
 
-/// The solver kernels' view of a tree: links, declarations, per-node records,
-/// measurement callbacks and output. The batch scheduler implements it over its
-/// own dense frame.
-pub(crate) trait Kernel {
+/// The adapter trait that allows the layout algorithm to read your UI tree and compute the layout for it.
+///
+/// See the crate documentation for an example of implementing this trait.
+#[doc = "The built-in [`LayoutTree`] tracks edits automatically."]
+/// Supply a finite tree with consistent parent and sibling links, and keep its
+/// layout inputs stable throughout a solve. Measurement callbacks may maintain
+/// caches, but their result bits must depend only on the node, the supplied
+/// constraints, and its current content. Incremental solves may skip callbacks
+/// and reuse their previous results. Report changes before the next
+/// incremental solve, and keep output and warning callbacks from changing the
+/// inputs or the solver's records during a solve. Initialize new node records
+/// with [`NodeLayoutData::new`] and keep a distinct record for each live ID.
+/// The read and mutable accessors for an ID address that node's record.
+/// Preserve those records and the [`LayoutData`] between incremental calls.
+/// Adapters can forward measurement callbacks to a [`measurement::Measurer`]
+/// whose implementation is checked by Verus.
+pub trait TreeAdapter {
     /// An id type that can be used to refer to nodes in your UI tree.
     type NodeId: Copy + Eq + Debug;
     /// The `NodeId` that refers to the root node.
@@ -113,10 +177,94 @@ pub(crate) trait Kernel {
     /// Depending on the use case, this can be reported to the user.
     fn layout_warning(&mut self, _warning: LayoutWarning<Self::NodeId>) {}
 
+    /// Solves the layout on all nodes. `window_size` is the size of the window, in logical pixels.
+    /// A full solve needs no registered edits. The next incremental solve
+    /// captures the dependency graph again.
+    fn solve_layout(&mut self, window_size: Xy<f32>) where Self: Sized {
+        layout_tree::external::solve_full(self, window_size);
+    }
+
+    /// Reuses the previous solve after registered changes. Report edits with
+    /// [`Self::register_node_change`], [`Self::register_content_change`],
+    /// [`Self::register_children_change`], [`Self::register_child_attached`] or
+    /// [`Self::register_structural_change`]. The first incremental solve, and
+    /// the first after a structural change or a full solve, captures the
+    /// dependency graph; later solves reevaluate only the slots the edits reach.
+    fn solve_layout_incremental(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError>
+    where Self: Sized {
+        layout_tree::external::solve_incremental(self, window_size)
+    }
+
+    /// Solves incrementally, then publishes a full solve and compares the two
+    /// complete views in output order and exact bits. Returns
+    /// [`BatchLayoutError::CheckMismatch`] when they differ; the full solve's
+    /// view stays published either way.
+    fn solve_layout_incremental_checked(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError>
+    where Self: Sized {
+        layout_tree::external::solve_checked(self, window_size)
+    }
+
+    /// Records that the params of a node changed for incremental relayouts.
+    /// Call it after the tree has the new params.
+    fn register_node_change(&mut self, i: Self::NodeId, old: &LayoutParams) where Self: Sized {
+        layout_tree::external::node_changed(self, i, old);
+    }
+
+    /// Records that the text or other intrinsic content of a node changed for incremental relayouts.
+    fn register_content_change(&mut self, i: Self::NodeId) where Self: Sized {
+        layout_tree::external::content_changed(self, i);
+    }
+
+    /// Records a removal or a reorder within `parent` after updating the tree links.
+    /// For a move, call this with the old parent and [`Self::register_child_attached`]
+    /// with the moved child.
+    fn register_children_change(&mut self, _parent: Self::NodeId) where Self: Sized {
+        layout_tree::external::structure_changed(self);
+    }
+
+    /// Records an insertion after updating the tree links.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AttachmentError`] before recording a change if the child is the
+    /// root or its parent chain ends outside the active tree. Supply a live ID
+    /// accepted by the adapter's accessors.
+    fn register_child_attached(&mut self, child: Self::NodeId) -> Result<(), AttachmentError> where Self: Sized {
+        tree_walk::registered_parent(self, self.root(), child)?;
+        layout_tree::external::structure_changed(self);
+        Ok(())
+    }
+
+    /// Reports changes to the tree or its layout parameters whose locations are
+    /// unknown. The next incremental solve captures the graph again from the
+    /// live links and parameters. Initialize replacement nodes with
+    /// [`NodeLayoutData::new`], even when reusing a node ID.
+    fn register_structural_change(&mut self) where Self: Sized {
+        layout_tree::external::unknown_changed(self);
+    }
+
+    /// Repositions a subtree using its solved sizes and its parent's unrounded
+    /// rectangle in logical pixels. A child can be placed independently when
+    /// its parent uses [`ChildrenLayout::Free`] or its own `free_placement` is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FreePlacementError`] before writing output if the target is
+    /// the root, is detached, participates in its parent's flow, belongs to
+    /// a disabled subtree, or has visible nodes without the sizing values used
+    /// by placement. A wrapping container also needs each in-flow child's
+    /// cross-axis base size and applicable bounds. Supply a live ID accepted
+    /// by the adapter's accessors.
+    fn place_free_placed_subtree(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError>
+    where Self: Sized {
+        layout_tree::external::place_free(self, node, parent_rect)
+    }
 }
 
-impl std::fmt::Display for AttachmentError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+pub(crate) use TreeAdapter as Kernel;
+
+impl core::fmt::Display for AttachmentError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::Root => "the layout root has no parent to notify",
             Self::Detached => "the node is detached from the layout root",
@@ -124,10 +272,10 @@ impl std::fmt::Display for AttachmentError {
     }
 }
 
-impl std::error::Error for AttachmentError {}
+impl core::error::Error for AttachmentError {}
 
-impl std::fmt::Display for FreePlacementError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for FreePlacementError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::Root => "the layout window positions the root",
             Self::Detached => "the node is detached from the layout root",
@@ -138,7 +286,7 @@ impl std::fmt::Display for FreePlacementError {
     }
 }
 
-impl std::error::Error for FreePlacementError {}
+impl core::error::Error for FreePlacementError {}
 
 /// A warning about a potential problem in the user's layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -201,8 +349,8 @@ impl<Id> LayoutWarning<Id> {
     }
 }
 
-impl<Id: Debug> std::fmt::Display for LayoutWarning<Id> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<Id: Debug> core::fmt::Display for LayoutWarning<Id> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             LayoutWarning::Cycle { node, axis } => write!(f,
                 "The {axis:?} size of node '{node:?}' is stuck in a dependency cycle."
@@ -291,13 +439,13 @@ impl PixelScale {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidPixelScale;
 
-impl std::fmt::Display for InvalidPixelScale {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for InvalidPixelScale {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("pixel scale must be positive and finite")
     }
 }
 
-impl std::error::Error for InvalidPixelScale {}
+impl core::error::Error for InvalidPixelScale {}
 
 impl TryFrom<f32> for PixelScale {
     type Error = InvalidPixelScale;
@@ -319,8 +467,6 @@ pub struct LayoutData<I> {
     pub(crate) block_margins: Vec<BlockMargins>,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
     pub(crate) sizing_stack: Vec<SizingTask<I>>,
-
-    pub(crate) margin_scratch: Vec<BlockMargins>,
     pub(crate) packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves<I>,
     pub(crate) has_cycle: bool,
     pub(crate) has_flow: bool,
@@ -328,22 +474,22 @@ pub struct LayoutData<I> {
     /// During a full solve, 1 + the highest level of the dependencies of the slot that is being solved.
     pub(crate) current_level: u16,
     pub(crate) sizing_warned: bool,
+    // The batch scheduler of a custom adapter's tree.
+    pub(crate) adapter: layout_tree::external::AdapterSlot<I>,
 
-    #[cfg(any())]
-    _marker: std::marker::PhantomData<I>,
 }
 
 impl<I> LayoutData<I> {
     /// Creates a new [`LayoutData`].
     pub const fn new() -> Self {
         LayoutData {
-            margin_scratch: Vec::new(),
             packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves::new(),
             has_cycle: false,
             has_flow: false,
             n_nodes_solved: 0,
             current_level: 0,
             sizing_warned: false,
+            adapter: layout_tree::external::AdapterSlot::new(),
             fills_scratch: Vec::new(),
             occupied_scratch: Vec::new(),
             window_size: Xy::new(0.0, 0.0),
@@ -352,8 +498,6 @@ impl<I> LayoutData<I> {
             block_margins: Vec::new(),
             prepare_stack: Vec::new(),
             sizing_stack: Vec::new(),
-            #[cfg(any())]
-            _marker: std::marker::PhantomData,
         }
     }
 }
@@ -366,8 +510,6 @@ impl<I> LayoutData<I> {
         placement_adapter::set_scale::<placement_geometry::RustFloat>(
             &mut self.pixel_scale, &mut self.placement_scale_changed, scale,
         );
-        #[cfg(any())]
-        { self.pixel_scale = scale; }
     }
 }
 

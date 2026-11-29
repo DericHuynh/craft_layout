@@ -1,7 +1,7 @@
 //! The random tree and edit generator from the original incremental fuzzer.
 //! Golden files replay it, so changing it invalidates them.
 
-use keru_layout::*;
+use craft_layout::*;
 use rand::rngs::StdRng;
 use rand::Rng;
 
@@ -187,6 +187,7 @@ pub fn reachable(tree: &Tree) -> Vec<NodeId> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // Each test binary uses a subset.
 pub enum Mutation {
     /// A number changes: a size, a min or max size, a padding, a fill weight, a spacing, a grid cell size or an image size. The dependency graph stays the same.
     Number,
@@ -211,9 +212,11 @@ pub enum Mutation {
 }
 
 /// The mutations that are never structural.
+#[allow(dead_code)]
 pub const VALUE_MUTATIONS: [Mutation; 4] = [Mutation::Number, Mutation::Content, Mutation::Placement, Mutation::Window];
 
 /// The mutations that change the structure.
+#[allow(dead_code)]
 pub const STRUCTURAL_MUTATIONS: [Mutation; 6] = [Mutation::SizeKind, Mutation::Layout, Mutation::Toggle, Mutation::Add, Mutation::Remove, Mutation::Move];
 
 /// Changes the tree, which records the change by itself. It usually changes one of the `hot` nodes, if they are enabled, as an animation does.

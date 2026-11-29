@@ -1,9 +1,11 @@
 use super::{Case, WARMUP_FRAMES, cases, percentiles, verify};
-use keru_layout::{BatchLayoutStats, IncrementalRelayoutOutcome};
+use craft_layout::BatchLayoutStats;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-const MODE_NAMES: [&str; 3] = ["default", "batch", "full"];
+/// The batch scheduler on each edit, and a full solve after invalidating
+/// the whole tree.
+const MODE_NAMES: [&str; 2] = ["batch", "full"];
 
 struct Sample {
     duration: Duration,
@@ -13,7 +15,7 @@ struct Sample {
 }
 
 fn solve(case: &mut Case, mode: usize) -> Sample {
-    if mode == 1 {
+    if mode == 0 {
         let start = Instant::now();
         let result = black_box(case.layout_batch());
         let duration = start.elapsed();
@@ -25,12 +27,9 @@ fn solve(case: &mut Case, mode: usize) -> Sample {
         };
     }
     let start = Instant::now();
-    let result = black_box(case.layout(false));
+    let result = black_box(case.layout());
     let duration = start.elapsed();
-    let computed = match result {
-        IncrementalRelayoutOutcome::Success { computed } => Some(computed as usize),
-        _ => None,
-    };
+    let computed = result.ok().map(|stats| stats.computed);
     Sample {
         duration,
         computed,
@@ -45,9 +44,9 @@ pub(super) fn run(filter: &str, frames: usize, runs: usize) -> Result<(), String
         "workload\trun\tmode\tphase\tframes\tp50_us\tp95_us\tfallback_frames\tgraph_rebuild_frames\trepaired_intervals\tcomputed_min\tcomputed_max"
     );
     for run in 0..runs {
-        for ((default, batch), full) in cases().zip(cases()).zip(cases()) {
-            if default.name.contains(filter) {
-                run_case([default, batch, full], frames, run);
+        for (batch, full) in cases().zip(cases()) {
+            if batch.name.contains(filter) {
+                run_case([batch, full], frames, run);
                 selected = true;
             }
         }
@@ -59,7 +58,7 @@ pub(super) fn run(filter: &str, frames: usize, runs: usize) -> Result<(), String
     }
 }
 
-fn run_case(mut cases: [Case; 3], frames: usize, run: usize) {
+fn run_case(mut cases: [Case; 2], frames: usize, run: usize) {
     let name = cases[0].name;
     let period = cases[0].period;
     assert!(
@@ -71,14 +70,13 @@ fn run_case(mut cases: [Case; 3], frames: usize, run: usize) {
     for (mode, case) in cases.iter_mut().enumerate() {
         solve(case, mode);
     }
-    verify(&cases[0], &cases[2], "initial default");
-    verify(&cases[1], &cases[2], "initial batch");
-    let mut samples = std::array::from_fn::<_, 3, _>(|_| Vec::with_capacity(frames));
+    verify(&cases[0], &cases[1], "initial batch");
+    let mut samples = std::array::from_fn::<_, 2, _>(|_| Vec::with_capacity(frames));
     for frame in 0..WARMUP_FRAMES + frames {
         for case in &mut cases {
             case.apply_frame(frame);
         }
-        cases[2].tree.invalidate();
+        cases[1].tree.invalidate();
         for offset in 0..cases.len() {
             let mode = (offset + frame + run) % cases.len();
             let sample = solve(&mut cases[mode], mode);
@@ -87,8 +85,7 @@ fn run_case(mut cases: [Case; 3], frames: usize, run: usize) {
             }
         }
         if frame < WARMUP_FRAMES || frame + 1 == WARMUP_FRAMES + frames {
-            verify(&cases[0], &cases[2], &format!("frame {frame} default"));
-            verify(&cases[1], &cases[2], &format!("frame {frame} batch"));
+            verify(&cases[0], &cases[1], &format!("frame {frame} batch"));
         }
     }
 

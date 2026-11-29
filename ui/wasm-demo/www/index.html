@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>craft_ui canvas demo</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #f4f4f5; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  </style>
+</head>
+<body>
+  <canvas id="app" tabindex="0"></canvas>
+  <script type="module">
+    import { run } from './craft-canvas.js';
+    const app = await run(document.getElementById('app'), './craft_ui_wasm_demo.wasm');
+    const clicks = Number(new URLSearchParams(location.search).get('clicks') || 0);
+    if (clicks) app.exports.craft_test_clicks(clicks);
+    window.craft = app;
+  </script>
+</body>
+</html>

@@ -105,9 +105,9 @@ impl dispatch::Renderer for NativeRenderer {
     native_entry!(sse2_scaled, target_arch = "x86_64");
     native_entry!(avx2, target_arch = "x86_64");
     native_entry!(avx2_fma, all(target_arch = "x86_64", any(test, all(target_feature = "avx2", target_feature = "fma"))));
-    native_entry!(avx512, all(target_arch = "x86_64", keru_avx512));
+    native_entry!(avx512, all(target_arch = "x86_64", craft_avx512));
     native_batch!(avx2_many, target_arch = "x86_64");
-    native_batch!(avx512_many, all(target_arch = "x86_64", keru_avx512));
+    native_batch!(avx512_many, all(target_arch = "x86_64", craft_avx512));
 }
 
 #[cfg(test)]
@@ -160,7 +160,7 @@ mod tests {
                 edges[0] = [0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY];
                 edges[1] = [0.5, -0.5, f32::NAN, f32::MAX];
                 for rect in &mut edges[2..] {
-                    *rect = std::array::from_fn(|_| f32::from_bits(rng.random()));
+                    *rect = core::array::from_fn(|_| f32::from_bits(rng.random()));
                 }
                 for len in 0..=edges.len() {
                     let mut batch = edges;
@@ -222,7 +222,7 @@ mod tests {
                 check([a, -a, b, -b], 1.25);
             }
             for _ in 0..20_000 {
-                let edges = std::array::from_fn(|_| f32::from_bits(rng.random()));
+                let edges = core::array::from_fn(|_| f32::from_bits(rng.random()));
                 let scale = match backend {
                     Backend::Sse2Unit => 1.0,
                     Backend::Sse2PowerOfTwo => f32::from_bits(rng.random_range(1..=253) << 23),
