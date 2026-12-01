@@ -20,8 +20,6 @@ pub(crate) open spec fn closed<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
         #[trigger] optional(live, (topology.stack_parent)(slot))
     &&& forall |id: I, index: int| live.contains(id) && 0 <= index < (topology.children)(id).len() ==>
         live.contains((#[trigger] (topology.children)(id)[index]).node)
-    &&& forall |id: I, index: int| live.contains(id) && 0 <= index < (topology.block_children)(id).len() ==>
-        live.contains((#[trigger] (topology.block_children)(id)[index]).id)
 }
 
 pub(crate) open spec fn all<I>(live: Set<I>, slots: Seq<Request<I>>) -> bool {
@@ -156,28 +154,6 @@ proof fn wrap_targets<I: Copy>(topology: Topology<I>, live: Set<I>, slot: Reques
         |request: WrapRequest<I>| wrap_slot(slot.node, main, request)));
 }
 
-proof fn block_targets<I: Copy>(rows: Seq<block_spec::Child<I>>, live: Set<I>, count: nat)
-    requires count <= rows.len(),
-        forall |i: int| 0 <= i < rows.len() ==> live.contains((#[trigger] rows[i]).id),
-    ensures all(live, block_spec::block_inputs(rows, count).map_values(|request: BlockRequest<I>| block_slot(request))),
-    decreases count,
-{
-    if count != 0 {
-        let index = (count - 1) as nat;
-        block_targets(rows, live, index);
-        let child = rows[index as int];
-        let project = |request: BlockRequest<I>| block_slot(request);
-        let prefix = block_spec::block_inputs(rows, index).map_values(project);
-        let part = block_spec::child_inputs(child).map_values(project);
-        assert forall |i: int| 0 <= i < part.len() implies live.contains((#[trigger] part[i]).node) by {
-            assert(live.contains(child.id));
-            assert(part[i].node == child.id);
-        }
-        assert(block_spec::block_inputs(rows, count).map_values(project) =~= prefix + part);
-        concatenate(live, prefix, part);
-    }
-}
-
 /// The parent modes occur only while evaluating a declared size.
 pub(crate) open spec fn declaration_input<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Input<I> {
     match slot.kind {
@@ -196,19 +172,20 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
         declaration_input(topology, slot) is ParentShare ==> optional(live, (topology.stack_parent)(slot)),
         forall |i: int| 0 <= i < (topology.children)(slot.node).len() ==>
             live.contains((#[trigger] (topology.children)(slot.node)[i]).node),
-        forall |i: int| 0 <= i < (topology.block_children)(slot.node).len() ==>
-            live.contains((#[trigger] (topology.block_children)(slot.node)[i]).id),
     ensures all(live, inputs(topology, slot)),
 {
     match slot.kind {
-        Kind::Final => declarations_live(topology, live, slot, false, 3),
+        Kind::Final => {
+            declarations_live(topology, live, slot, false, 3);
+            if (topology.content_tracks)(slot) {
+                intrinsic_children_live(topology, live, slot, (topology.children)(slot.node).len());
+            } else {
+                assert(all(live, Seq::<Request<I>>::empty()));
+            }
+            concatenate(live, declaration_prefix(topology, slot, false, 3), content_inputs(topology, slot));
+        }
         Kind::EvenShare => wrap_targets(topology, live, slot, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
-            FlowMode::Block => {
-                let rows = (topology.block_children)(slot.node);
-                assert forall |i: int| 0 <= i < rows.len() implies live.contains((#[trigger] rows[i]).id) by {}
-                block_targets(rows, live, rows.len());
-            }
             FlowMode::Wrap(main) => wrap_targets(topology, live, slot, main, Producer::Cross),
             FlowMode::Other => {},
         },
@@ -288,12 +265,7 @@ pub(crate) open spec fn child_ids<I: Copy>(topology: Topology<I>, node: I) -> Se
     (topology.children)(node).map_values(|child: Child<I>| child.node)
 }
 
-pub(crate) open spec fn block_ids<I: Copy>(topology: Topology<I>, node: I) -> Seq<I> {
-    (topology.block_children)(node).map_values(|child: block_spec::Child<I>| child.id)
-}
-
-/// The native sources enumerate the same stable first-child and sibling links
-/// for ordinary and Block rows. A stack parent is a filtered parent lookup.
+/// The native sources enumerate stable first-child and sibling links. A stack parent is a filtered parent lookup.
 pub(crate) proof fn live_links_close<I: Copy>(topology: Topology<I>, live: Set<I>,
     first: spec_fn(I) -> Option<I>, sibling: spec_fn(I) -> Option<I>,
 )
@@ -304,7 +276,6 @@ pub(crate) proof fn live_links_close<I: Copy>(topology: Topology<I>, live: Set<I
         forall |slot: Request<I>| (#[trigger] (topology.stack_parent)(slot)).is_some()
             ==> (topology.stack_parent)(slot) == (topology.parent)(slot.node),
         forall |node: I| live.contains(node) ==> #[trigger] chain(child_ids(topology, node), first(node), sibling),
-        forall |node: I| live.contains(node) ==> #[trigger] chain(block_ids(topology, node), first(node), sibling),
     ensures closed(topology, live),
 {
     assert forall |slot: Request<I>| live.contains(slot.node)
@@ -316,11 +287,6 @@ pub(crate) proof fn live_links_close<I: Copy>(topology: Topology<I>, live: Set<I
     assert forall |node: I, i: int| live.contains(node) && 0 <= i < (topology.children)(node).len()
         implies live.contains((#[trigger] (topology.children)(node)[i]).node) by {
         let rows = child_ids(topology, node);
-        chain_position_live(rows, first(node), sibling, live, i as nat);
-    }
-    assert forall |node: I, i: int| live.contains(node) && 0 <= i < (topology.block_children)(node).len()
-        implies live.contains((#[trigger] (topology.block_children)(node)[i]).id) by {
-        let rows = block_ids(topology, node);
         chain_position_live(rows, first(node), sibling, live, i as nat);
     }
 }
@@ -340,7 +306,7 @@ pub(crate) open spec fn extend<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
         intrinsic_other: |slot: Request<I>| live.contains(slot.node) && (topology.intrinsic_other)(slot),
         children: |node: I| if live.contains(node) { (topology.children)(node) } else { Seq::empty() },
         flow_mode: |node: I| if live.contains(node) { (topology.flow_mode)(node) } else { FlowMode::Other },
-        block_children: |node: I| if live.contains(node) { (topology.block_children)(node) } else { Seq::empty() },
+        content_tracks: |slot: Request<I>| live.contains(slot.node) && (topology.content_tracks)(slot),
     }
 }
 
@@ -393,7 +359,15 @@ pub(crate) proof fn extension_preserves_live_requests<I: Copy>(topology: Topolog
         ordered_children(extend(topology, live), slot) == ordered_children(topology, slot),
 {
     match slot.kind {
-        Kind::Final => declaration_extension(topology, live, slot, false, 3),
+        Kind::Final => {
+            declaration_extension(topology, live, slot, false, 3);
+            assert((extend(topology, live).content_tracks)(slot) == (topology.content_tracks)(slot));
+            if (topology.content_tracks)(slot) {
+                assert(optional(live, (topology.parent)(slot.node)));
+                child_extension(topology, live, slot, (topology.children)(slot.node).len());
+            }
+            assert(content_inputs(extend(topology, live), slot) == content_inputs(topology, slot));
+        }
         Kind::EvenShare => wrap_extension(topology, live, slot.node, slot.vertical),
         Kind::Flow => {
             if let FlowMode::Wrap(main) = (topology.flow_mode)(slot.node) {

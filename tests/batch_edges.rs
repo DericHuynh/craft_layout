@@ -75,7 +75,7 @@ fn px(width: f32, height: f32) -> LayoutParams {
 
 fn stack(axis: Axis) -> LayoutParams {
     LayoutParams {
-        children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 1.0 },
+        children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 1.0, lines: None },
         ..LayoutParams::DEFAULT
     }
 }
@@ -279,7 +279,7 @@ fn a_deep_chain_edits_at_both_ends() {
     let fit = LayoutParams {
         size: Xy::new_symm(Size::FitContent),
         padding: Xy::new([1.0, 0.0], [0.0, 1.0]),
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     };
     let mut chain = vec![NodeId::from(tree.add_node(&root, fit).unwrap())];

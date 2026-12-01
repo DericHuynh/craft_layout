@@ -13,12 +13,14 @@ use crate::theme::Theme;
 use alloc::vec;
 use alloc::vec::Vec;
 
+crate::open_enum! {
 /// A color: a fixed value or a theme token resolved against the current
 /// theme, so a theme switch restyles every element that uses it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Color {
+pub enum Color in color_views {
     Fixed(Rgba),
-    Token(u16, f32),
+    Token(crate::theme::ColorToken, f32),
+}
 }
 
 impl Color {
@@ -34,7 +36,7 @@ impl Color {
     pub fn resolve(self, theme: &Theme) -> Rgba {
         match self {
             Color::Fixed(color) => color,
-            Color::Token(id, alpha) => theme.token(id).with_alpha(alpha),
+            Color::Token(token, alpha) => theme.color(token).with_alpha(alpha),
         }
     }
 
@@ -49,13 +51,21 @@ impl From<Rgba> for Color {
     }
 }
 
+crate::open_enum! {
 /// A fill: a color or a linear gradient.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Fill {
+pub enum Fill in fill_views {
     Color(Color),
     /// The angle in degrees (CSS convention: 90 is left to right) and the
     /// color stops.
     Linear(f32, Vec<(f32, Color)>),
+    /// A circular gradient from a center (fractions of the box) to the
+    /// farthest corner.
+    Radial([f32; 2], Vec<(f32, Color)>),
+    /// A sweep around a center, from an angle in degrees clockwise from the
+    /// top.
+    Conic(f32, [f32; 2], Box<[(f32, Color)]>),
+}
 }
 
 impl<C: Into<Color>> From<C> for Fill {
@@ -67,6 +77,22 @@ impl<C: Into<Color>> From<C> for Fill {
 /// A linear gradient from `from` to `to`, as GPUI's `linear_gradient`.
 pub fn linear_gradient(angle: f32, from: impl Into<Color>, to: impl Into<Color>) -> Fill {
     Fill::Linear(angle, vec![(0.0, from.into()), (1.0, to.into())])
+}
+
+/// A circular gradient from the box's center outward, as
+/// `radial-gradient(from, to)`.
+pub fn radial_gradient(from: impl Into<Color>, to: impl Into<Color>) -> Fill {
+    Fill::Radial([0.5, 0.5], vec![(0.0, from.into()), (1.0, to.into())])
+}
+
+/// A sweep around the box's center from the top, as `conic-gradient(stops)`;
+/// `stops` are (position from 0 to 1, color).
+pub fn conic_gradient(stops: impl IntoIterator<Item = (f32, Color)>) -> Fill {
+    Fill::Conic(0.0, [0.5, 0.5], stops.into_iter().collect::<Vec<_>>().into_boxed_slice())
+}
+
+fn resolve_stops(stops: &[(f32, Color)], theme: &Theme) -> Vec<(f32, Rgba)> {
+    stops.iter().map(|(at, color)| (*at, color.resolve(theme))).collect()
 }
 
 /// A font weight, as GPUI's `FontWeight`.
@@ -122,7 +148,6 @@ pub enum Op {
     Display(Display),
     Direction(Direction, bool),
     Wrap(bool),
-    GridCols(u16),
     ColSpan(u16),
     Position(Position),
     Inset(u8, InsetValue),
@@ -144,13 +169,42 @@ pub enum Op {
     Z(i32),
     Bg(Option<Fill>),
     BorderWidth(u8, f32),
-    BorderColor(Color),
+    BorderColor(u8, Color),
     Dashed(bool),
     Radius(u8, f32),
     ThemeRadius(u8),
-    Shadow(Option<Shadow>),
-    Ring(f32),
-    RingColor(Color),
+    /// The box shadows, replacing any set before (empty: none).
+    Shadows(Vec<Shadow>),
+    /// Paint-time translation on an axis (0 x, 1 y), in pixels.
+    Translate(u8, f32),
+    /// Paint-time scale on the axes in the mask (1 x, 2 y).
+    Scale(u8, f32),
+    /// The transform's origin, as fractions of the box.
+    Origin([f32; 2]),
+    /// Paint-time rotation, degrees clockwise.
+    Rotate(f32),
+    /// A sticky inset on one side (0 top, 1 right, 2 bottom, 3 left).
+    Sticky(usize, f32),
+    Shrink(bool),
+    Basis(Length),
+    GridColumns(craft_layout::MainAxisCellSize),
+    GridRows(craft_layout::GridTracks),
+    /// Column start (0), row start (1) or row span (2).
+    GridLine(u8, u16),
+    #[allow(private_interfaces)]
+    Area(crate::name::NameId),
+    GridAreas(alloc::rc::Rc<super::GridAreas>),
+    Lanes(bool),
+    WrapLines(crate::style::WrapLines),
+    Order(i32),
+    GapRule(usize, super::GapRule),
+    LayoutEdit(super::LayoutEdit),
+    ChildrenLayout(super::LayoutEdit),
+    ReadingOrder(super::ReadingOrder),
+    OutlineWidth(u8, f32),
+    OutlineOffset(f32),
+    OutlineColor(Color),
+    OutlineDashed(bool),
     Opacity(f32),
     Clip(bool),
     TextSize(f32, Option<f32>),
@@ -176,6 +230,42 @@ pub enum CornerRadius {
     Theme,
 }
 
+/// The properties few styles set, kept out of line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rare {
+    /// Single sides' border colors, over `border_color`.
+    pub border_sides: Option<[Option<Color>; 4]>,
+    /// The box shadows (empty: none).
+    pub shadow: Option<Vec<Shadow>>,
+    /// A paint-time translation, scale and origin.
+    pub translate: [Option<f32>; 2],
+    pub scale: [Option<f32>; 2],
+    pub origin: Option<[f32; 2]>,
+    pub rotate: Option<f32>,
+    pub sticky: [Option<f32>; 4],
+    /// Whether the item shrinks, and its basis (`flex_shrink`, `flex_basis`).
+    pub shrink: Option<bool>,
+    pub basis: Option<Length>,
+    /// A grid's columns (`grid_cols`).
+    pub grid_columns: Option<craft_layout::MainAxisCellSize>,
+    /// A grid's rows (`grid_rows`).
+    pub grid_rows: Option<craft_layout::GridTracks>,
+    /// Column start, row start, row span; the area an item names; a grid's areas.
+    pub grid_lines: [Option<u16>; 3],
+    pub(crate) area: Option<crate::name::NameId>,
+    pub grid_areas: Option<alloc::rc::Rc<super::GridAreas>>,
+    pub lanes: Option<bool>,
+    pub wrap_lines: Option<crate::style::WrapLines>,
+    /// `order` and `reading_order`.
+    pub order: Option<i32>,
+    pub reading_order: Option<super::ReadingOrder>,
+    /// Column and row gap rules.
+    pub gap_rules: [Option<super::GapRule>; 2],
+    /// Edits to the element's layout rules and to its children's.
+    pub layout_edit: super::LayoutEdit,
+    pub layout_for_children: super::LayoutEdit,
+}
+
 /// The style an element's builder set, as GPUI's `StyleRefinement`: one
 /// optional value per property. Builder methods store into these fields
 /// directly; nothing is allocated except gradient stops.
@@ -184,7 +274,6 @@ pub struct StyleRefinement {
     pub display: Option<Display>,
     pub direction: Option<(Direction, bool)>,
     pub wrap: Option<bool>,
-    pub grid_cols: Option<u16>,
     pub col_span: Option<u16>,
     pub position: Option<Position>,
     pub inset: [Option<InsetValue>; 4],
@@ -206,12 +295,17 @@ pub struct StyleRefinement {
     pub z: Option<i32>,
     pub bg: Option<Option<Fill>>,
     pub border: [Option<f32>; 4],
+    /// Every side's border color.
     pub border_color: Option<Color>,
+    /// What few styles set, boxed: single sides' border colors and box
+    /// shadows.
+    pub rare: Option<Box<Rare>>,
     pub dashed: Option<bool>,
     pub radius: [Option<CornerRadius>; 4],
-    pub shadow: Option<Option<Shadow>>,
-    pub ring: Option<f32>,
-    pub ring_color: Option<Color>,
+    pub outline: [Option<f32>; 4],
+    pub outline_offset: Option<f32>,
+    pub outline_color: Option<Color>,
+    pub outline_dashed: Option<bool>,
     pub opacity: Option<f32>,
     pub clip: Option<bool>,
     pub text_size: Option<(f32, Option<f32>)>,
@@ -223,7 +317,7 @@ pub struct StyleRefinement {
     pub decoration: Option<Decoration>,
     pub transform: Option<Transform>,
     pub tracking: Option<f32>,
-    pub nowrap: Option<bool>,
+    pub no_wrap: Option<bool>,
     pub ellipsis: Option<bool>,
     pub cursor_pointer: Option<bool>,
     pub pointer_events: Option<bool>,
@@ -287,7 +381,6 @@ impl StyleRefinement {
             Op::Display(display) => self.display = Some(display),
             Op::Direction(direction, reverse) => self.direction = Some((direction, reverse)),
             Op::Wrap(wrap) => self.wrap = Some(wrap),
-            Op::GridCols(cols) => self.grid_cols = Some(cols),
             Op::ColSpan(span) => self.col_span = Some(span),
             Op::Position(position) => self.position = Some(position),
             Op::Inset(mask, value) => sides(mask, &mut self.inset, value),
@@ -316,13 +409,69 @@ impl StyleRefinement {
             Op::Z(z) => self.z = Some(z),
             Op::Bg(fill) => self.bg = Some(fill),
             Op::BorderWidth(mask, value) => sides(mask, &mut self.border, value),
-            Op::BorderColor(color) => self.border_color = Some(color),
+            Op::BorderColor(mask, color) => {
+                if mask == ALL {
+                    // All sides: over any single side set before.
+                    self.border_color = Some(color);
+                    if let Some(rare) = &mut self.rare {
+                        rare.border_sides = None;
+                    }
+                } else {
+                    sides(mask, self.rare.get_or_insert_with(Default::default).border_sides.get_or_insert_with(Default::default), color);
+                }
+            }
             Op::Dashed(dashed) => self.dashed = Some(dashed),
             Op::Radius(mask, value) => corners(mask, &mut self.radius, CornerRadius::Px(value)),
             Op::ThemeRadius(mask) => corners(mask, &mut self.radius, CornerRadius::Theme),
-            Op::Shadow(shadow) => self.shadow = Some(shadow),
-            Op::Ring(width) => self.ring = Some(width),
-            Op::RingColor(color) => self.ring_color = Some(color),
+            Op::Shadows(shadows) => self.rare.get_or_insert_with(Default::default).shadow = Some(shadows),
+            Op::Translate(axis, px) => self.rare.get_or_insert_with(Default::default).translate[usize::from(axis & 1)] = Some(px),
+            Op::Scale(mask, factor) => {
+                let rare = self.rare.get_or_insert_with(Default::default);
+                if mask & 1 != 0 {
+                    rare.scale[0] = Some(factor);
+                }
+                if mask & 2 != 0 {
+                    rare.scale[1] = Some(factor);
+                }
+            }
+            Op::Origin(origin) => self.rare.get_or_insert_with(Default::default).origin = Some(origin),
+            Op::Rotate(degrees) => self.rare.get_or_insert_with(Default::default).rotate = Some(degrees),
+            Op::Sticky(side, inset) => {
+                if let Some(slot) = self.rare.get_or_insert_with(Default::default).sticky.get_mut(side) {
+                    *slot = Some(inset);
+                }
+            }
+            Op::Shrink(shrinks) => self.rare.get_or_insert_with(Default::default).shrink = Some(shrinks),
+            Op::Basis(basis) => self.rare.get_or_insert_with(Default::default).basis = Some(basis),
+            Op::GridColumns(columns) => self.rare.get_or_insert_with(Default::default).grid_columns = Some(columns),
+            Op::GridRows(rows) => self.rare.get_or_insert_with(Default::default).grid_rows = Some(rows),
+            Op::GridLine(which, value) => self.rare.get_or_insert_with(Default::default).grid_lines[usize::from(which).min(2)] = Some(value),
+            Op::Area(area) => self.rare.get_or_insert_with(Default::default).area = Some(area),
+            Op::GridAreas(areas) => self.rare.get_or_insert_with(Default::default).grid_areas = Some(areas),
+            Op::Lanes(on) => self.rare.get_or_insert_with(Default::default).lanes = Some(on),
+            Op::WrapLines(lines) => {
+                let rare = self.rare.get_or_insert_with(Default::default);
+                // Balance and the last line are set apart: each keeps the other.
+                let mut now = rare.wrap_lines.unwrap_or(crate::style::WrapLines::DEFAULT);
+                if lines.balance != crate::style::WrapLines::DEFAULT.balance { now.balance = lines.balance; }
+                if lines.last_line != crate::style::WrapLines::DEFAULT.last_line { now.last_line = lines.last_line; }
+                rare.wrap_lines = Some(now);
+            }
+            Op::Order(order) => self.rare.get_or_insert_with(Default::default).order = Some(order),
+            Op::GapRule(axis, rule) => self.rare.get_or_insert_with(Default::default).gap_rules[axis.min(1)] = Some(rule),
+            Op::LayoutEdit(edit) => {
+                let rare = self.rare.get_or_insert_with(Default::default);
+                rare.layout_edit = rare.layout_edit.then(edit);
+            }
+            Op::ChildrenLayout(edit) => {
+                let rare = self.rare.get_or_insert_with(Default::default);
+                rare.layout_for_children = rare.layout_for_children.then(edit);
+            }
+            Op::ReadingOrder(reading) => self.rare.get_or_insert_with(Default::default).reading_order = Some(reading),
+            Op::OutlineWidth(mask, value) => sides(mask, &mut self.outline, value),
+            Op::OutlineOffset(offset) => self.outline_offset = Some(offset),
+            Op::OutlineColor(color) => self.outline_color = Some(color),
+            Op::OutlineDashed(dashed) => self.outline_dashed = Some(dashed),
             Op::Opacity(opacity) => self.opacity = Some(opacity),
             Op::Clip(clip) => self.clip = Some(clip),
             Op::TextSize(size, leading) => {
@@ -339,7 +488,7 @@ impl StyleRefinement {
             Op::Decoration(decoration) => self.decoration = Some(decoration),
             Op::Transform(transform) => self.transform = Some(transform),
             Op::Tracking(tracking) => self.tracking = Some(tracking),
-            Op::NoWrap(nowrap) => self.nowrap = Some(nowrap),
+            Op::NoWrap(no_wrap) => self.no_wrap = Some(no_wrap),
             Op::Ellipsis(ellipsis) => self.ellipsis = Some(ellipsis),
             Op::Cursor(pointer) => self.cursor_pointer = Some(pointer),
             Op::PointerEvents(events) => self.pointer_events = Some(events),
@@ -349,10 +498,91 @@ impl StyleRefinement {
 
     /// Override this refinement with every property `other` sets.
     pub fn refine(&mut self, other: &StyleRefinement) {
-        overlay!(self, other; display, direction, wrap, grid_cols, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect,
-            justify, items, self_align, grow, z, bg, border_color, dashed, shadow, ring, ring_color, opacity, clip, weight, text_color,
-            text_align, italic, decoration, transform, tracking, nowrap, ellipsis, cursor_pointer, pointer_events, visible);
-        overlay_array!(self, other; inset, padding, margin, gap, border, radius);
+        overlay!(self, other; display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect,
+            justify, items, self_align, grow, z, bg, dashed, outline_offset, outline_color, outline_dashed, opacity, clip, weight, text_color,
+            text_align, italic, decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible);
+        overlay_array!(self, other; inset, padding, margin, gap, border, radius, outline);
+        if other.border_color.is_some() {
+            self.border_color = other.border_color;
+            if let Some(rare) = &mut self.rare {
+                rare.border_sides = None;
+            }
+        }
+        if let Some(theirs) = &other.rare {
+            let mine = self.rare.get_or_insert_with(Default::default);
+            if let Some(theirs) = &theirs.border_sides {
+                let sides = mine.border_sides.get_or_insert_with(Default::default);
+                for (mine, theirs) in sides.iter_mut().zip(theirs.iter()) {
+                    if theirs.is_some() {
+                        *mine = *theirs;
+                    }
+                }
+            }
+            if theirs.shadow.is_some() {
+                mine.shadow.clone_from(&theirs.shadow);
+            }
+            for axis in 0..2 {
+                if theirs.translate[axis].is_some() {
+                    mine.translate[axis] = theirs.translate[axis];
+                }
+                if theirs.scale[axis].is_some() {
+                    mine.scale[axis] = theirs.scale[axis];
+                }
+            }
+            if theirs.origin.is_some() {
+                mine.origin = theirs.origin;
+            }
+            if theirs.rotate.is_some() {
+                mine.rotate = theirs.rotate;
+            }
+            for (mine, theirs) in mine.sticky.iter_mut().zip(theirs.sticky) {
+                if theirs.is_some() {
+                    *mine = theirs;
+                }
+            }
+            if theirs.shrink.is_some() {
+                mine.shrink = theirs.shrink;
+            }
+            if theirs.basis.is_some() {
+                mine.basis = theirs.basis;
+            }
+            if theirs.grid_columns.is_some() {
+                mine.grid_columns = theirs.grid_columns;
+            }
+            if theirs.grid_rows.is_some() {
+                mine.grid_rows = theirs.grid_rows;
+            }
+            for i in 0..3 {
+                if theirs.grid_lines[i].is_some() {
+                    mine.grid_lines[i] = theirs.grid_lines[i];
+                }
+            }
+            if theirs.area.is_some() {
+                mine.area = theirs.area;
+            }
+            if theirs.grid_areas.is_some() {
+                mine.grid_areas = theirs.grid_areas.clone();
+            }
+            if theirs.lanes.is_some() {
+                mine.lanes = theirs.lanes;
+            }
+            if theirs.wrap_lines.is_some() {
+                mine.wrap_lines = theirs.wrap_lines;
+            }
+            if theirs.order.is_some() {
+                mine.order = theirs.order;
+            }
+            for axis in 0..2 {
+                if theirs.gap_rules[axis].is_some() {
+                    mine.gap_rules[axis] = theirs.gap_rules[axis];
+                }
+            }
+            mine.layout_edit = mine.layout_edit.then(theirs.layout_edit);
+            mine.layout_for_children = mine.layout_for_children.then(theirs.layout_for_children);
+            if theirs.reading_order.is_some() {
+                mine.reading_order = theirs.reading_order;
+            }
+        }
         self.center_anchor[0] |= other.center_anchor[0];
         self.center_anchor[1] |= other.center_anchor[1];
         if other.text_size.is_some() {
@@ -364,6 +594,70 @@ impl StyleRefinement {
         }
     }
 
+    /// The properties it sets, by name, for the inspector.
+    pub(crate) fn set_fields(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        macro_rules! fields {
+            ($($field:ident),*) => { $(if self.$field.is_some() { out.push(stringify!($field)); })* };
+        }
+        macro_rules! sides {
+            ($($field:ident),*) => { $(if self.$field.iter().any(Option::is_some) { out.push(stringify!($field)); })* };
+        }
+        fields!(display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, bg,
+            dashed, outline_offset, outline_color, outline_dashed, opacity, clip, text_size, leading, weight, text_color, text_align, italic,
+            decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible);
+        sides!(inset, padding, margin, gap, border, radius, outline);
+        if self.border_color.is_some() || self.rare.as_ref().is_some_and(|rare| rare.border_sides.is_some()) {
+            out.push("border_color");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.shadow.is_some()) {
+            out.push("shadow");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.translate.iter().chain(&rare.scale).any(Option::is_some) || rare.origin.is_some() || rare.rotate.is_some()) {
+            out.push("transform");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.shrink.is_some()) {
+            out.push("shrink");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.basis.is_some()) {
+            out.push("basis");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.grid_columns.is_some()) {
+            out.push("grid_columns");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.grid_lines.iter().any(Option::is_some) || rare.area.is_some()) {
+            out.push("grid_place");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.grid_areas.is_some()) {
+            out.push("grid_areas");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.lanes.is_some()) {
+            out.push("lanes");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.sticky.iter().any(Option::is_some)) {
+            out.push("sticky");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.wrap_lines.is_some()) {
+            out.push("wrap_lines");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.order.is_some()) {
+            out.push("order");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.gap_rules.iter().any(Option::is_some)) {
+            out.push("gap_rules");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.layout_edit != super::LayoutEdit::new()) {
+            out.push("layout_edits");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.layout_for_children != super::LayoutEdit::new()) {
+            out.push("child_layout_edits");
+        }
+        if self.rare.as_ref().is_some_and(|rare| rare.reading_order.is_some()) {
+            out.push("reading_order");
+        }
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == StyleRefinement::default()
     }
@@ -372,11 +666,12 @@ impl StyleRefinement {
         let token = |color: &Option<Color>| color.is_some_and(|color| color.is_token());
         let fill = match &self.bg {
             Some(Some(Fill::Color(color))) => color.is_token(),
-            Some(Some(Fill::Linear(_, stops))) => stops.iter().any(|(_, color)| color.is_token()),
+            Some(Some(Fill::Linear(_, stops) | Fill::Radial(_, stops))) => stops.iter().any(|(_, color)| color.is_token()),
+            Some(Some(Fill::Conic(_, _, stops))) => stops.iter().any(|(_, color)| color.is_token()),
             _ => false,
         };
-        fill || token(&self.border_color)
-            || token(&self.ring_color)
+        fill || token(&self.border_color) || self.rare.as_ref().and_then(|rare| rare.border_sides.as_ref()).is_some_and(|sides| sides.iter().any(token))
+            || token(&self.outline_color)
             || token(&self.text_color)
             || self.radius.iter().any(|radius| *radius == Some(CornerRadius::Theme))
     }
@@ -386,7 +681,7 @@ impl StyleRefinement {
         macro_rules! set {
             ($($field:ident),*) => { $(if let Some(value) = self.$field { s.$field = value; })* };
         }
-        set!(display, wrap, grid_cols, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, dashed, opacity, clip);
+        set!(display, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, dashed, opacity, clip);
         if let Some((direction, reverse)) = self.direction {
             s.direction = direction;
             s.reverse = reverse;
@@ -408,6 +703,9 @@ impl StyleRefinement {
             if let Some(value) = self.border[index] {
                 s.border[index] = value;
             }
+            if let Some(value) = self.outline[index] {
+                s.outline[index] = value;
+            }
             if let Some(value) = self.radius[index] {
                 s.radius[index] = match value {
                     CornerRadius::Px(px) => px,
@@ -425,20 +723,95 @@ impl StyleRefinement {
         if let Some(fill) = &self.bg {
             s.bg = fill.as_ref().map(|fill| match fill {
                 Fill::Color(color) => Background::Solid(color.resolve(theme)),
-                Fill::Linear(angle, stops) => Background::Linear(*angle, stops.iter().map(|(at, color)| (*at, color.resolve(theme))).collect()),
+                Fill::Linear(angle, stops) => Background::Linear(*angle, resolve_stops(stops, theme)),
+                Fill::Radial(center, stops) => Background::Radial(*center, resolve_stops(stops, theme)),
+                Fill::Conic(from, center, stops) => Background::Conic(*from, *center, resolve_stops(stops, theme)),
             });
         }
         if let Some(color) = self.border_color {
-            s.border_color = Some(color.resolve(theme));
+            s.border_color = [Some(color.resolve(theme)); 4];
         }
-        if let Some(shadow) = self.shadow {
-            s.shadow = shadow;
+        if let Some(sides) = self.rare.as_ref().and_then(|rare| rare.border_sides.as_ref()) {
+            for (side, color) in sides.iter().enumerate() {
+                if let Some(color) = color {
+                    s.border_color[side] = Some(color.resolve(theme));
+                }
+            }
         }
-        if let Some(ring) = self.ring {
-            s.ring = ring;
+        if let Some(rare) = &self.rare {
+            if let Some(shadows) = &rare.shadow {
+                s.shadows.clone_from(shadows);
+            }
+            if rare.shrink.is_some() {
+                s.shrink = rare.shrink;
+            }
+            if rare.basis.is_some() {
+                s.basis = rare.basis;
+            }
+            if rare.grid_columns.is_some() {
+                s.grid_columns = rare.grid_columns;
+            }
+            if rare.grid_rows.is_some() {
+                s.grid_rows = rare.grid_rows;
+            }
+            let [col_start, row_start, row_span] = rare.grid_lines;
+            if let Some(v) = col_start { s.grid_place.col_start = v; }
+            if let Some(v) = row_start { s.grid_place.row_start = v; }
+            if let Some(v) = row_span { s.grid_place.row_span = v; }
+            if rare.area.is_some() { s.grid_place.area = rare.area; }
+            if rare.grid_areas.is_some() { s.grid_areas = rare.grid_areas.clone(); }
+            if let Some(on) = rare.lanes { s.lanes = on; }
+            if rare.sticky.iter().any(Option::is_some) {
+                let mut sides = s.sticky.unwrap_or([None; 4]);
+                for (side, inset) in sides.iter_mut().zip(rare.sticky) {
+                    if inset.is_some() {
+                        *side = inset;
+                    }
+                }
+                s.sticky = Some(sides);
+            }
+            if let Some(lines) = rare.wrap_lines { s.wrap_lines = lines; }
+            if let Some(order) = rare.order {
+                s.order = order;
+            }
+            s.layout_edit = s.layout_edit.then(rare.layout_edit);
+            s.layout_for_children = s.layout_for_children.then(rare.layout_for_children);
+            for axis in 0..2 {
+                if let Some(rule) = rare.gap_rules[axis] {
+                    let color = rule.color.map_or_else(|| crate::theme::colors().border.resolve(theme), |color| color.resolve(theme));
+                    s.gap_rules[axis] = Some(super::ResolvedRule { width: rule.width, color, inset: rule.inset, extent: rule.extent });
+                }
+            }
+            if let Some(reading) = rare.reading_order {
+                s.reading_order = reading;
+            }
+            if rare.translate.iter().chain(&rare.scale).any(Option::is_some) || rare.origin.is_some() || rare.rotate.is_some() {
+                let mut transform = s.transform.unwrap_or_default();
+                for axis in 0..2 {
+                    if let Some(px) = rare.translate[axis] {
+                        transform.translate[axis] = px;
+                    }
+                    if let Some(factor) = rare.scale[axis] {
+                        transform.scale[axis] = factor;
+                    }
+                }
+                if let Some(origin) = rare.origin {
+                    transform.origin = origin;
+                }
+                if let Some(degrees) = rare.rotate {
+                    transform.rotate = degrees;
+                }
+                s.transform = (transform != Transform2::default()).then_some(transform);
+            }
         }
-        if let Some(color) = self.ring_color {
-            s.ring_color = Some(color.resolve(theme));
+        if let Some(offset) = self.outline_offset {
+            s.outline_offset = offset;
+        }
+        if let Some(color) = self.outline_color {
+            s.outline_color = Some(color.resolve(theme));
+        }
+        if let Some(dashed) = self.outline_dashed {
+            s.outline_dashed = dashed;
         }
         if let Some((size, leading)) = self.text_size {
             s.text.size = Some(size);
@@ -468,8 +841,8 @@ impl StyleRefinement {
         if let Some(tracking) = self.tracking {
             s.text.tracking = Some(tracking);
         }
-        if let Some(nowrap) = self.nowrap {
-            s.text.nowrap = Some(nowrap);
+        if let Some(no_wrap) = self.no_wrap {
+            s.text.no_wrap = Some(no_wrap);
         }
         if let Some(ellipsis) = self.ellipsis {
             s.text.ellipsis = Some(ellipsis);

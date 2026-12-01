@@ -4,7 +4,8 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::style::{Styled, StyleRefinement};
-use crate::view::{IntoView, View, icon_element};
+use crate::reactive::Scope;
+use crate::view::{IntoView, TextSource, View, icon_element};
 
 macro_rules! icons {
     ($($name:ident => $data:expr),* $(,)?) => {
@@ -16,6 +17,11 @@ macro_rules! icons {
             /// The icon's path data.
             pub fn path(self) -> &'static str {
                 match self { $(IconName::$name => $data),* }
+            }
+
+            /// The icon's name, `ChevronDown`.
+            pub fn name(self) -> &'static str {
+                match self { $(IconName::$name => ::core::stringify!($name)),* }
             }
 
             /// Every icon, for galleries.
@@ -121,16 +127,134 @@ icons! {
     TrendingDown => "M22 17l-8.5-8.5-5 5L2 7M16 17h6v-6",
 }
 
+/// Anything drawn as an icon (`STYLING.md` §4.8): the kit's [`IconName`]s
+/// and an app's own (`enum AppIcon { Logo }` with its paths). An icon
+/// always has a name, so an icon-only button can always be named.
+pub trait IconKey: crate::name::Name {
+    /// The path data, on a 24 × 24 grid, stroked.
+    fn path(&self) -> &'static str;
+    /// What it is called (a message: `msg(AppMessage::Logo)`).
+    fn label(&self) -> TextSource<'static>;
+    /// The path drawn right to left (`Dir::Rtl`), for an icon that points
+    /// along the line (an arrow, a chevron); `None` draws it as it is.
+    fn mirrored(&self) -> Option<&'static str> { None }
+}
+
+impl IconKey for IconName {
+    /// The nearest [`IconSet`]'s path for it, else the kit's (Lucide).
+    fn path(&self) -> &'static str {
+        crate::reactive::ambient_context_value::<InstalledIcons, _>(|icons| icons.0.resolved.path(*self)).flatten().unwrap_or_else(|| IconName::path(*self))
+    }
+
+    /// `KitMessage::Icon(self)`: "Chevron down".
+    fn label(&self) -> TextSource<'static> {
+        crate::view::msg(crate::strings::KitMessage::Icon(*self))
+    }
+
+    /// Arrows and chevrons along the line point the other way: each draws
+    /// its mirror image's path (Lucide's pairs mirror exactly).
+    fn mirrored(&self) -> Option<&'static str> {
+        let pair = match self {
+            IconName::ChevronLeft => IconName::ChevronRight,
+            IconName::ChevronRight => IconName::ChevronLeft,
+            IconName::ChevronsLeft => IconName::ChevronsRight,
+            IconName::ChevronsRight => IconName::ChevronsLeft,
+            IconName::ArrowLeft => IconName::ArrowRight,
+            IconName::ArrowRight => IconName::ArrowLeft,
+            _ => return None,
+        };
+        Some(IconKey::path(&pair))
+    }
+}
+
+/// The kit's icons restyled wholesale: a path for each [`IconName`] it
+/// draws differently (`None`: the kit's).
+pub trait IconSet: 'static {
+    fn path(&self, icon: IconName) -> Option<&'static str>;
+}
+
+/// A shared icon set: what a provider resolves to, and a `Terminal::Value`
+/// for `with_icons_as`.
+pub type SharedIcons = alloc::rc::Rc<dyn IconSet>;
+
+/// The kit's own icons (no override).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KitIcons;
+
+impl IconSet for KitIcons {
+    fn path(&self, _icon: IconName) -> Option<&'static str> { None }
+}
+
+/// `own` over `base`: `own`'s path where it has one, `base`'s otherwise.
+struct LayeredIcons {
+    base: SharedIcons,
+    own: SharedIcons,
+}
+
+impl IconSet for LayeredIcons {
+    fn path(&self, icon: IconName) -> Option<&'static str> { self.own.path(icon).or_else(|| self.base.path(icon)) }
+}
+
+/// The icon provider in a subtree (`crate::inherit::Node`).
+struct InstalledIcons(crate::inherit::Node<SharedIcons>);
+
+impl<'a, 'p> Scope<'a, 'p> {
+    /// Draw the kit's icons from `icons` everywhere under this scope, over
+    /// the icons inherited (`Inherit::DEFAULT`: the nearest set above, else
+    /// the kit's).
+    pub fn provide_icons(self, icons: impl IconSet) {
+        self.install_icons(None, alloc::rc::Rc::new(icons), false);
+    }
+
+    /// As `provide_icons`, with `inherit` saying what they are over.
+    pub fn provide_icons_as(self, inherit: crate::inherit::Inherit<SharedIcons>, icons: impl IconSet) {
+        self.install_icons(Some(inherit), alloc::rc::Rc::new(icons), false);
+    }
+
+    pub(crate) fn install_icons(self, inherit: Option<crate::inherit::Inherit<SharedIcons>>, icons: SharedIcons, scope: bool) {
+        let above = self.use_context::<InstalledIcons>().map(|installed| installed.0.clone());
+        let node = crate::inherit::Node::under(above.as_ref(), inherit, alloc::rc::Rc::new(KitIcons) as SharedIcons, None, scope, |base| {
+            alloc::rc::Rc::new(LayeredIcons { base, own: icons }) as SharedIcons
+        });
+        self.provide(InstalledIcons(node));
+    }
+}
+
+/// `children` with their kit icons drawn from `icons`, in a scope of their
+/// own.
+pub fn with_icons<'a>(icons: impl IconSet, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
+    crate::view::provide_with(move |cx| cx.provide_icons(icons), children)
+}
+
+/// As `with_icons`, with `inherit` saying what they are over.
+pub fn with_icons_as<'a>(inherit: crate::inherit::Inherit<SharedIcons>, icons: impl IconSet, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
+    crate::view::provide_with(move |cx| cx.provide_icons_as(inherit, icons), children)
+}
+
+/// An icon, resolved: its path and its name.
+pub struct Glyph {
+    pub(crate) path: &'static str,
+    pub(crate) mirrored: Option<&'static str>,
+    pub(crate) label: TextSource<'static>,
+}
+
+impl Glyph {
+    pub fn of(icon: &impl IconKey) -> Self {
+        Glyph { path: icon.path(), mirrored: icon.mirrored(), label: icon.label() }
+    }
+}
+
 /// An icon element. Its size defaults to 16px; it takes the current text
 /// color.
 pub struct Icon {
-    name: IconName,
+    path: &'static str,
+    mirrored: Option<&'static str>,
     style: StyleRefinement,
 }
 
 impl Icon {
-    pub fn new(name: IconName) -> Self {
-        Self { name, style: StyleRefinement::default() }
+    pub fn new(icon: impl IconKey) -> Self {
+        Self { path: icon.path(), mirrored: icon.mirrored(), style: StyleRefinement::default() }
     }
 }
 
@@ -143,7 +267,7 @@ impl Styled for Icon {
 
 impl<'a> IntoView<'a> for Icon {
     fn into_view(self) -> View<'a> {
-        icon_element(self.name.path(), 2.0, false).size_4().flex_shrink_0().refine_style(&self.style).into_view()
+        icon_element(self.path, 2.0, false).mirrored_icon(self.mirrored).size_4().refine_style(&self.style).into_view()
     }
 }
 

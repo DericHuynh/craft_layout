@@ -5,7 +5,7 @@ use super::*;
 // The five parent layout modes alternate going down the chain.
 struct DeepTree {
     depth: usize,
-    params: [LayoutParams; 5],
+    params: [LayoutParams; 4],
     data: Vec<NodeLayoutData>,
     layout: LayoutData<usize>,
     order: Vec<usize>,
@@ -23,10 +23,9 @@ impl DeepTree {
         data.n_placed_children = 2;
         let layouts = [
             ChildrenLayout::Free,
-            ChildrenLayout::Stack { axis: X, arrange: Arrange::Center, spacing: 0.25 },
-            ChildrenLayout::Wrap { axis: Y, arrange: Arrange::Start, spacing: 0.5, line_spacing: 0.75 },
-            ChildrenLayout::Block,
-            ChildrenLayout::Grid { columns: MainAxisCellSize::Count(1), main_axis: X, spacing_x: 0.5, spacing_y: 0.5, backfill: false },
+            ChildrenLayout::Sequence { axis: X, arrange: Arrange::Center, spacing: 0.25, lines: None },
+            ChildrenLayout::Sequence { axis: Y, arrange: Arrange::Start, spacing: 0.5, lines: Some(crate::declarations::Lines::new(0.75)) },
+            ChildrenLayout::Grid { columns: MainAxisCellSize::Count(1), main_axis: X, spacing_x: 0.5, spacing_y: 0.5, backfill: false, lanes: false },
         ];
         let params = layouts.map(|children_layout| LayoutParams {
             children_layout, size: Xy::new_symm(Size::Pixels(8.0)), ..LayoutParams::DEFAULT

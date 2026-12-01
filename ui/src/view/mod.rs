@@ -10,14 +10,17 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 mod element;
+pub mod arrange;
+pub mod switch;
 mod flow;
 mod refs;
 mod virtual_list;
 
-pub use element::{Div, FluentBuilder, InteractiveElement, ParentElement, button, canvas, div, h_flex, text, v_flex};
+pub use element::{Div, Element, FluentBuilder, InteractiveElement, ParentElement, button, canvas, column, div, grid, h_flex, overlay, row, sequence, text, v_flex};
+pub use arrange::{Arrangement, Child, Grid, GridItem, ItemBuilder, ItemSpec, Kind, Overlay, OverlayItem, Sequence, SequenceItem};
 pub(crate) use element::icon_element;
-pub use element::Div as Element;
-pub use flow::{Errored, For, Loading, Show, Switch, dynamic, errored, for_each, loading, portal, provide, repeat, show, switch};
+pub use flow::{Errored, For, Loading, Presence, Show, dynamic, errored, for_each, id_scope, loading, out_of_flow, portal, presence, provide, repeat, show};
+pub use switch::{Branches, CaseList, Switch, SwitchItem, SwitchOn, content, switch, switch_on};
 pub(crate) use flow::provide_with;
 pub use refs::{ElementRef, NodeRef, ScrollHandle};
 pub use virtual_list::{VirtualList, virtual_list};
@@ -166,6 +169,8 @@ pub struct TextSource<'a>(pub(crate) TextKind<'a>);
 
 pub(crate) enum TextKind<'a> {
     Static(Text<'a>),
+    /// A message's text, with the message: the element records it.
+    Message(crate::name::NameId, Text<'a>),
     Dynamic(crate::reactive::attach::DynamicText<'a>),
 }
 
@@ -181,7 +186,7 @@ impl<'a> TextSource<'a> {
     }
 
     pub fn is_static(&self) -> bool {
-        matches!(self.0, TextKind::Static(_))
+        matches!(self.0, TextKind::Static(_) | TextKind::Message(..))
     }
 
     /// The same text, borrowed: fixed text is not copied, and a closure is
@@ -189,14 +194,33 @@ impl<'a> TextSource<'a> {
     pub fn borrow(&self) -> TextSource<'_> {
         match &self.0 {
             TextKind::Static(text) => TextSource(TextKind::Static(Cow::Borrowed(text))),
+            TextKind::Message(name, text) => TextSource(TextKind::Message(*name, Cow::Borrowed(text))),
             TextKind::Dynamic(read) => TextSource(TextKind::Dynamic(read.borrow())),
+        }
+    }
+
+    /// The same text, owned: fixed text is copied, a closure's read now.
+    pub fn borrow_owned<'b>(&self) -> TextSource<'b> {
+        match &self.0 {
+            TextKind::Static(text) => TextSource(TextKind::Static(Text::Owned(String::from(&**text)))),
+            TextKind::Message(name, text) => TextSource(TextKind::Message(*name, Text::Owned(String::from(&**text)))),
+            TextKind::Dynamic(read) => TextSource(TextKind::Static(Text::Owned(crate::reactive::untrack(|| read.with(|text: &str| String::from(text)))))),
+        }
+    }
+
+    /// The text as it is now: fixed text as it is, a closure's read once,
+    /// untracked.
+    pub fn into_fixed(self) -> Text<'a> {
+        match self.0 {
+            TextKind::Static(text) | TextKind::Message(_, text) => text,
+            TextKind::Dynamic(read) => Text::Owned(crate::reactive::untrack(|| read.with(|text: &str| String::from(text)))),
         }
     }
 
     /// The fixed text, if it is fixed.
     pub fn as_fixed(&self) -> Option<&str> {
         match &self.0 {
-            TextKind::Static(text) => Some(text),
+            TextKind::Static(text) | TextKind::Message(_, text) => Some(text),
             TextKind::Dynamic(_) => None,
         }
     }
@@ -204,7 +228,7 @@ impl<'a> TextSource<'a> {
     /// Read the text in place. Tracked when it comes from a closure.
     pub fn with_text<R>(&self, f: impl FnOnce(&str) -> R) -> R {
         match &self.0 {
-            TextKind::Static(text) => f(text),
+            TextKind::Static(text) | TextKind::Message(_, text) => f(text),
             TextKind::Dynamic(read) => read.with(f),
         }
     }
@@ -214,6 +238,13 @@ impl<'a> TextSource<'a> {
 /// anything that converts to one. Borrowed text is never copied.
 pub trait IntoText<'a> {
     fn into_text(self) -> TextSource<'a>;
+}
+
+/// A message's text, through the nearest `Strings` for its type (see
+/// [`crate::strings`]), recorded with the element so tests and scripts can
+/// name it by its key: `text(msg(IssueMsg::NewIssue))`.
+pub fn msg<'a>(message: impl crate::name::Message) -> TextSource<'a> {
+    TextSource(TextKind::Message(crate::name::intern(&message), Text::Owned(crate::strings::text(&message))))
 }
 
 impl<'a> IntoText<'a> for &'a str {
@@ -288,7 +319,7 @@ pub struct View<'a>(pub(crate) ViewInner<'a>);
 pub(crate) enum ViewInner<'a> {
     Empty,
     Text(Text<'a>),
-    Element(Box<element::Div<'a>>),
+    Element(Box<element::Element<'a>>),
     Fragment(Vec<View<'a>>),
     // Stored without `'a` in its argument, so that `View` stays covariant
     // in `'a` (`mount_with` restores it).
@@ -321,7 +352,7 @@ impl<'a> View<'a> {
 pub fn scoped<'a>(build: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
     View::mount_with(move |cursor| {
         let view = build(cursor.scope);
-        let elements = mount(view, cursor.scope, cursor.parent, cursor.before);
+        let elements = mount_item(view, cursor.scope, cursor.parent, cursor.before, cursor.item);
         cursor.out.extend(elements);
     })
 }
@@ -428,6 +459,9 @@ pub(crate) struct Cursor<'c, 'a> {
     pub parent: El,
     pub before: Option<El>,
     pub out: Vec<El>,
+    /// The item the parent gave the view being mounted: its top-level
+    /// elements take it, and so does what a region there mounts later.
+    pub item: Option<&'c ItemSpec<'a>>,
 }
 
 /// Mount `view` in `scope` under `parent` before `before`; returns its
@@ -439,42 +473,54 @@ pub(crate) struct Cursor<'c, 'a> {
 /// mounts its content from its binding, which calls `mount` again: native
 /// stack grows only with nested dynamic boundaries.)
 pub(crate) fn mount<'v: 'c, 'c>(view: View<'v>, scope: Scope<'c, '_>, parent: El, before: Option<El>) -> Vec<El> {
-    let scope: Scope<'c, 'v> = scope.reparent();
-    crate::reactive::with_owner(scope.raw(), || mount_in(view, scope, parent, before))
+    mount_item(view, scope, parent, before, None)
 }
 
-fn mount_in<'v: 'c, 'c>(view: View<'v>, scope: Scope<'c, 'v>, parent: El, before: Option<El>) -> Vec<El> {
-    enum Task<'v> {
-        View(View<'v>, usize),
+/// `mount`, with the item its parent gave `view` (see `Cursor::item`).
+pub(crate) fn mount_item<'v: 'c, 'c>(view: View<'v>, scope: Scope<'c, '_>, parent: El, before: Option<El>, item: Option<&'c ItemSpec<'v>>) -> Vec<El> {
+    let scope: Scope<'c, 'v> = scope.reparent();
+    crate::reactive::with_owner(scope.raw(), || mount_in(view, scope, parent, before, item))
+}
+
+fn mount_in<'v: 'c, 'c>(view: View<'v>, scope: Scope<'c, 'v>, parent: El, before: Option<El>, item: Option<&'c ItemSpec<'v>>) -> Vec<El> {
+    enum Task<'c, 'v> {
+        /// A view, the cursor it mounts at, and the item its parent gave it.
+        View(View<'v>, usize, Option<&'c ItemSpec<'v>>),
         Refs(Vec<element::RefCallback<'v>>, El),
     }
-    let mut cursors = alloc::vec![Cursor { scope, parent, before, out: Vec::new() }];
-    let mut tasks = alloc::vec![Task::View(view, 0)];
+    let mut cursors = alloc::vec![Cursor { scope, parent, before, out: Vec::new(), item: None }];
+    let mut tasks = alloc::vec![Task::View(view, 0, item)];
     while let Some(task) = tasks.pop() {
         match task {
-            Task::View(view, at) => {
+            Task::View(view, at, item) => {
                 let Some(cursor) = cursors.get_mut(at) else { continue };
                 match view.0 {
                     ViewInner::Empty => {}
                     ViewInner::Text(text) => {
                         let el = graph::with(|graph| graph.create(crate::style::NodeKind::Text, cursor.parent, cursor.before)).flatten();
                         if let Some(el) = el {
+                            if let Some(item) = item {
+                                element::bind_item_style(cursor.scope, el, item);
+                            }
                             graph::send(graph::Command::Text(el, cursor.scope.text(text)));
                             cursor.out.push(el);
                         }
                     }
                     ViewInner::Element(div) => {
-                        if let Some((el, children, refs)) = div.mount_own(cursor.scope, cursor.parent, cursor.before) {
+                        if let Some((el, children, refs)) = div.mount_own(cursor.scope, cursor.parent, cursor.before, item) {
                             cursor.out.push(el);
                             let inner = cursors.len();
-                            cursors.push(Cursor { scope, parent: el, before: None, out: Vec::new() });
+                            cursors.push(Cursor { scope, parent: el, before: None, out: Vec::new(), item: None });
                             tasks.push(Task::Refs(refs, el));
-                            tasks.extend(children.into_iter().rev().map(|child| Task::View(child, inner)));
+                            tasks.extend(children.into_iter().rev().map(|child| {
+                                let item = child.item.map(|item| &*scope.alloc(*item));
+                                Task::View(child.view, inner, item)
+                            }));
                         }
                     }
-                    ViewInner::Fragment(views) => tasks.extend(views.into_iter().rev().map(|view| Task::View(view, at))),
+                    ViewInner::Fragment(views) => tasks.extend(views.into_iter().rev().map(|view| Task::View(view, at, item))),
                     ViewInner::Mount(mount) => {
-                        let mut erased = Cursor { scope: cursor.scope, parent: cursor.parent, before: cursor.before, out: core::mem::take(&mut cursor.out) };
+                        let mut erased = Cursor { scope: cursor.scope, parent: cursor.parent, before: cursor.before, out: core::mem::take(&mut cursor.out), item };
                         mount(&mut erased);
                         cursor.out = erased.out;
                     }
@@ -568,6 +614,7 @@ pub(crate) fn region<'a>(render: impl Fn() -> View<'a> + 'a) -> View<'a> {
     View::mount_with(move |cursor| {
         let cx = cursor.scope;
         let parent = cursor.parent;
+        let item = cursor.item;
         let Some(anchor) = graph::with(|graph| graph.create(crate::style::NodeKind::Anchor, parent, cursor.before)).flatten() else { return };
         cursor.out.push(anchor);
         let current: &RefCell<Vec<El>> = cx.alloc(RefCell::new(Vec::new()));
@@ -594,7 +641,7 @@ pub(crate) fn region<'a>(render: impl Fn() -> View<'a> + 'a) -> View<'a> {
             for el in old {
                 graph::send(graph::Command::Remove(el));
             }
-            *current = mount(view, child, parent, Some(anchor));
+            *current = mount_item(view, child, parent, Some(anchor), item);
         });
     })
 }
@@ -602,9 +649,13 @@ pub(crate) fn region<'a>(render: impl Fn() -> View<'a> + 'a) -> View<'a> {
 /// Mount a dynamic region at `cursor` whose content `render` builds in
 /// its child scope, given the place to mount into: again whenever what it
 /// reads changes, replacing the previous content.
-pub(crate) fn mount_scoped_region<'c, 'a>(cursor: &mut Cursor<'c, 'a>, render: impl for<'r> Fn(Scope<'r, 'c>, El, El) -> Vec<El> + 'c) {
+///
+/// `render` also gets the item the region's parent gave it, for what it
+/// mounts (`mount_item`).
+pub(crate) fn mount_scoped_region<'c, 'a>(cursor: &mut Cursor<'c, 'a>, render: impl for<'r> Fn(Scope<'r, 'c>, El, El, Option<&'c ItemSpec<'a>>) -> Vec<El> + 'c) {
     let cx = cursor.scope;
     let parent = cursor.parent;
+    let item = cursor.item;
     let Some(anchor) = graph::with(|graph| graph.create(crate::style::NodeKind::Anchor, parent, cursor.before)).flatten() else { return };
     cursor.out.push(anchor);
     let current: &RefCell<Vec<El>> = cx.alloc(RefCell::new(Vec::new()));
@@ -621,7 +672,7 @@ pub(crate) fn mount_scoped_region<'c, 'a>(cursor: &mut Cursor<'c, 'a>, render: i
         for el in old {
             graph::send(graph::Command::Remove(el));
         }
-        let elements = render(child, parent, anchor);
+        let elements = render(child, parent, anchor, item);
         *current.borrow_mut() = elements;
     });
 }

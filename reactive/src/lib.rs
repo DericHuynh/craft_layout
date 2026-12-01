@@ -1,0 +1,2934 @@
+//! Lazy, synchronous, borrow-checked fine-grained reactivity.
+//!
+//! The implementation of `ComptuationEngineDesignDoc.md` §1.1. Nine
+//! things to learn, and one combining rule, *a cell is a rule over other
+//! cells*:
+//!
+//! | | |
+//! | --- | --- |
+//! | [`Cx::input`] | a cell you write: `cx[h] = v`, `cx[h] += 1`, [`Cx::set`] |
+//! | [`Cx::derive`] | a cell computed from others, lazily, with equality cutoff |
+//! | [`Cx::effect`] | `compute` reads like a derive; `apply` gets the result with `&mut Cx` |
+//! | [`Cx::keyed`] | a collection you write, a cell per key |
+//! | [`Cx::filter_map`] | a collection mapped entry by entry; a change re-runs only its entry |
+//! | [`Cx::project`] | a derived collection whose rule edits its previous output: selections, groupings |
+//! | [`Cx::family`] | a derived cell per key, made on first read, collected when unread |
+//! | [`Cx::fold`] | an aggregate over a collection, kept incrementally |
+//! | [`Cx::task`] | a future whose output arrives in a transaction, via [`Cx::poll`] |
+//!
+//! Built on those: [`Cx::writable`] (a derive you may also write, reset
+//! when its sources change), [`Cx::on_cleanup`] (undo what an effect's
+//! `apply` started), and [`Cx::resource`] (the latest output of a future
+//! restarted when its source changes, with [`Cx::is_pending`]).
+//!
+//! [`root`] runs a graph once; [`App`] keeps one across events. [`model!`]
+//! gives each field of a struct its own change tracking, so
+//! `cx[app.title()]` re-runs only when the title changes.
+//!
+//! A primitive is added only when a compiling counterexample shows the
+//! others cannot replace it (`tests/counterexamples.rs`). Verus users can
+//! prove a program has no cycles (`verus/spec.rs`).
+//!
+//! ```
+//! use craft_reactive::root;
+//! root(|cx| {
+//!     let count = cx.input(0);
+//!     let doubled = cx.derive(|cx| cx[count] * 2);
+//!     cx[count] += 1;
+//!     assert_eq!(cx[doubled], 2);
+//! });
+//! ```
+//!
+//! # What you can rely on
+//!
+//! Four rules. Each is proved with Verus over a model of the engine's
+//! algorithms (`verus/`, run by `verus/check.sh`):
+//!
+//! 1. **Reads are consistent.** `cx[h]` returns what recomputing every rule
+//!    from the current inputs would return. This holds whatever each rule
+//!    happened to read, including when what it reads depends on values
+//!    (`if cx[flag] { cx[a] } else { cx[b] }`). There are no glitches, and
+//!    no stale or half-updated values (`semantics.rs`: `read`,
+//!    `clean_is_from_scratch`).
+//! 2. **Rules run only when needed.** A rule runs when its cell is first
+//!    read. After that it runs only if something it read last time was
+//!    written, or recomputed to a different value. A rule whose inputs
+//!    recomputed to equal values does not run (`semantics.rs`: `run`'s
+//!    precondition). `cx[h] = v` always counts as a write; `cx.set(h, v)`
+//!    skips an equal value.
+//! 3. **Nothing is missed.** An entry of a `filter_map` whose inputs changed
+//!    always re-runs before its value is read (`queue.rs`). Effects are
+//!    queued by the same mechanism, and run at the end of the transaction.
+//! 4. **Async changes reveal together.** Changes held by one transition
+//!    appear at once, and only when every fetch in it has landed, even
+//!    when several holds have merged (`holds.rs`).
+//!
+//! The models leave out per-field aspects, which only narrow what counts
+//! as read, and the subscriber index the engine keeps for speed. They also
+//! prove the algorithms, not this Rust code. The code is checked on its
+//! own with randomized tests against from-scratch references, which also
+//! check rule 2 on the engine (`tests/fuzz_*.rs`; `FUZZ_SCALE=50` soaks),
+//! and with Miri.
+//!
+//! # Rules
+//!
+//! - `cx[h]` reads and returns `&T`. Inside a derive it also records a
+//!   dependency.
+//! - `cx[h] = v`, `cx[h] += 1` and `cx[h].push(x)` write in place and always
+//!   count as a change. `cx.set(h, v)` skips an equal value.
+//! - A derived cell is computed once when created, then again only when read
+//!   after something it read changed. An equal result does not count as a
+//!   change.
+//! - `cx.effect(compute, apply)` runs `apply` once, then at the end of
+//!   every transaction in which `compute` re-ran. `apply` may write; its
+//!   writes form the next round.
+//!
+//! # Soundness
+//!
+//! Handles are shared references into the root's storage, `&'s Input<'s, T>`
+//! and `&'s Derived<'s, T>`. The cell types carry the root's invariant
+//! lifetime `'s`, which cannot escape [`root`]:
+//!
+//! ```compile_fail
+//! let escaped = craft_reactive::root(|cx| cx.input(0));
+//! ```
+//!
+//! A handle of one root cannot be used with another root's context. The
+//! brand on the cell type is what stops this: the reference alone is not
+//! enough, because the inner root's `'env` may be the outer root's `'s`, and
+//! a reference can be shortened:
+//!
+//! ```compile_fail
+//! craft_reactive::root(|a| {
+//!     let x = a.input(1);
+//!     craft_reactive::root(|b| { let _ = b[x]; });
+//! });
+//! ```
+//!
+//! Writes need `&mut Cx`, so a live read blocks them, through any alias:
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let tasks = cx.input(vec![1, 2]);
+//!     let alias = tasks;
+//!     let first = &cx[tasks][0];
+//!     cx[alias].clear();
+//!     let _ = first;
+//! });
+//! ```
+//!
+//! A derived cell receives `&Cx`, so it can neither write nor create:
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let count = cx.input(0);
+//!     let bad = cx.derive(|cx| { cx[count] += 1; 0 });
+//! });
+//! ```
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let bad = cx.derive(|cx| { cx.input(1); 0 });
+//! });
+//! ```
+//!
+//! A value read from a collection blocks writes to it:
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let tasks = cx.keyed::<u32, i32>();
+//!     cx.insert(tasks, 1, 1);
+//!     let first = cx.get(tasks, &1).unwrap();
+//!     cx.insert(tasks, 2, 2);
+//!     let _ = first;
+//! });
+//! ```
+//!
+//! Memos are not writable:
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let count = cx.input(0);
+//!     let doubled = cx.derive(|cx| cx[count] * 2);
+//!     cx[doubled] = 3;
+//! });
+//! ```
+//!
+//! The one invariant the `unsafe` code relies on (S4 in the design): a
+//! derived cell's value is written only while the derived cell is not clean, and a derived cell
+//! leaves the clean state only during a write, which holds `&mut Cx`. Every
+//! shared reference to a value is derived from a shared borrow of the
+//! context, so none is alive while a derived cell is not clean.
+
+#![no_std]
+#![deny(unsafe_op_in_unsafe_fn)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+
+
+use alloc::boxed::Box;
+use core::future::Future;
+use core::task::{Context, Poll};
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use core::cell::{RefCell, UnsafeCell};
+use core::marker::PhantomData;
+use core::ops::{Index, IndexMut};
+
+/// The round limit for sinks writing each other (§11.2).
+pub const ROUND_LIMIT: u32 = 64;
+
+type Invariant<'s> = PhantomData<fn(&'s ()) -> &'s ()>;
+
+/// Which parts of a value changed or were read: one bit per model field
+/// (§14). A whole value is every bit.
+pub type Aspects = u64;
+
+/// Every aspect: the whole value.
+pub const ALL: Aspects = !0;
+
+/// Runs `f` with a new root context. Outputs still pending when `f`
+/// returns are delivered before `root` returns.
+///
+/// As with `std::thread::scope`, rules and sinks may borrow anything that
+/// outlives the call (`'env: 's`), not only `'static` data.
+pub fn root<'env, R>(f: impl for<'s> FnOnce(&mut Cx<'s, 'env>) -> R) -> R {
+    let mut cx = Cx::new();
+    let out = f(&mut cx);
+    cx.flush();
+    cx.teardown();
+    out
+}
+
+/// An app's event handler.
+type Handler<'s, 'env, E> = Box<dyn FnMut(&mut Cx<'s, 'env>, E) + 's>;
+
+/// A root that lives across events: the host's side of an application.
+///
+/// `setup` builds the graph and returns the event handler; the app owns
+/// both. Each [`App::send`] runs the handler with `&mut Cx` in a
+/// transaction. The handles live inside the handler, so they keep the
+/// brand: `setup` is generic over it, as in [`root`], and no handle leaves:
+///
+/// ```compile_fail
+/// use craft_reactive::{App, Cx, Input};
+/// let leak: std::cell::Cell<Option<&Input<i32>>> = std::cell::Cell::new(None);
+/// let app = App::<()>::new(|cx| {
+///     leak.set(Some(cx.input(0)));
+///     Box::new(|_: &mut Cx<'_, '_>, ()| {})
+/// });
+/// ```
+pub struct App<'env, E> {
+    // Dropped before the context that owns its handles' storage.
+    handler: Option<Handler<'env, 'env, E>>,
+    cx: Cx<'env, 'env>,
+}
+
+impl<'env, E> App<'env, E> {
+    /// Builds the graph and the event handler.
+    pub fn new(setup: impl for<'s> FnOnce(&mut Cx<'s, 'env>) -> Box<dyn FnMut(&mut Cx<'s, 'env>, E) + 's>) -> Self {
+        let mut cx = Cx::new();
+        // The brand is `'env` inside the app. `setup` is generic over it, so
+        // no handle can be stored anywhere whose type names it, or used with
+        // another context.
+        let handler = cx.transaction(|cx| setup(cx));
+        App { handler: Some(handler), cx }
+    }
+
+    /// Handles an event in a transaction; outputs are delivered at its end.
+    pub fn send(&mut self, event: E) {
+        let mut handler = self.handler.take().expect("`send` is not re-entered");
+        self.cx.transaction(|cx| handler(cx, event));
+        self.handler = Some(handler);
+    }
+
+    /// Polls the app's tasks ([`Cx::poll`]); whether any remain.
+    pub fn poll(&mut self, waker: &mut Context<'_>) -> bool {
+        self.cx.poll(waker)
+    }
+
+    /// Takes the diagnostics reported so far.
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        self.cx.take_diagnostics()
+    }
+}
+
+impl<'env, E> Drop for App<'env, E> {
+    fn drop(&mut self) {
+        // Cleanups run while the handler, and what it owns, still exists.
+        self.cx.teardown();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mark {
+    Clean,
+    Check,
+    Dirty,
+    Computing,
+}
+
+#[derive(Clone, Copy)]
+enum Kind<'s, 'env> {
+    Input,
+    Derived(*const (dyn Recompute<'s, 'env> + 's)),
+    Output(usize),
+    /// Freed; on the free list.
+    Free,
+}
+
+struct Node<'s, 'env> {
+    mark: Mark,
+    /// For a [`Cx::filter_map`] entry, its projection's index in
+    /// `Graph::maps`: marking the entry queues it there. Else `NO_OWNER`.
+    owner: u32,
+    /// Transition state: `PENDING`, `LOADING`, `WAITING` (see [`Hold`]),
+    /// from what the last run read.
+    hold: u8,
+    /// Whether the value has ever been final: then a pending run that
+    /// overwrites it keeps a copy first (a cell loading since its creation
+    /// has nothing to keep).
+    has_final: bool,
+    kind: Kind<'s, 'env>,
+    version: u64,
+    /// Readers.
+    subscribers: Vec<u32>,
+    /// What this cell read last run, in order, and the aspects of each.
+    sources: Vec<(u32, Aspects)>,
+    /// The last run that tracked this node: its reader, epoch, and the
+    /// index in the reader's sources. Makes repeated reads O(1).
+    stamp: (u32, u64, u32),
+}
+
+trait Recompute<'s, 'env> {
+    /// Runs the derived cell's function and stores its result; the aspects
+    /// that changed (none if equal).
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects;
+
+    /// Unlinks this cell if it is collectable (a family member) and returns
+    /// its allocations, which the caller frees once this call has returned:
+    /// freeing them inside it would free `self` under a live `&self`.
+    ///
+    /// # Safety
+    /// Called only through `&mut Cx`, for a node nothing reads.
+    unsafe fn dispose(&self) -> Option<[Owned; 2]> { None }
+}
+
+type Sink<'s, 'env> = Box<dyn FnMut(&mut Cx<'s, 'env>) + 's>;
+type PollFn<'s, 'env> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Deliver<'s, 'env>> + 's>;
+
+struct OutputNode<'s, 'env> {
+    node: u32,
+    sources: Vec<u32>,
+    seen: Vec<u64>,
+    run: Option<Sink<'s, 'env>>,
+    removed: bool,
+    /// Registered by the last `apply` ([`Cx::on_cleanup`]); run before the
+    /// next, on dispose, and at teardown.
+    cleanups: Vec<Cleanup<'s, 'env>>,
+    /// A resource's fetcher: delivered first in each round, so that the
+    /// holds it starts are in place before other effects look.
+    first: bool,
+    /// The compute's allocation, freed on dispose.
+    compute: Option<Owned>,
+    /// How many effects this slot has held: a stale [`Effect`] does not
+    /// dispose the slot's next effect.
+    generation: u32,
+}
+
+type Cleanup<'s, 'env> = Box<dyn FnOnce(&mut Cx<'s, 'env>) + 's>;
+
+/// An effect, to stop with [`Cx::dispose`].
+#[derive(Clone, Copy)]
+pub struct Effect<'s> {
+    index: usize,
+    generation: u32,
+    _brand: Invariant<'s>,
+}
+
+/// Work started by [`Cx::task`], to stop with [`Cx::cancel`].
+#[derive(Clone, Copy)]
+pub struct Task<'s> {
+    index: usize,
+    generation: u32,
+    _brand: Invariant<'s>,
+}
+
+type Deliver<'s, 'env> = Box<dyn FnOnce(&mut Cx<'s, 'env>) + 's>;
+
+/// A future or a re-arming source; ready, it hands back what to run with
+/// `&mut Cx`.
+struct TaskSlot<'s, 'env> {
+    poll: PollFn<'s, 'env>,
+    once: bool,
+}
+
+/// A run's progress through its cell's previous sources. Reads usually
+/// repeat in the same order: while they do, the run only advances `cursor`
+/// over the source list, kept in place. At the first read that differs, the
+/// unread rest moves to `tail`, and new reads are appended and checked
+/// against it.
+struct Run {
+    cursor: u32,
+    tail: Option<Vec<(u32, Aspects)>>,
+    /// The transition state of what was read so far, and its hold group.
+    hold: u8,
+    group: u32,
+}
+
+/// Transition state bits. As in Solid 2.0:
+/// - `PENDING`: the value is the committed answer to an old question; a new
+///   one is in a hold that has not committed ([`Cx::is_pending`]).
+/// - `LOADING`: there is no committed answer yet (Solid's "not ready").
+/// - `WAITING`: a question is in flight, unanswered: a fetch that reads it
+///   waits rather than ask with a stale key.
+struct Hold;
+impl Hold {
+    const PENDING: u8 = 1;
+    const LOADING: u8 = 2;
+    const WAITING: u8 = 4;
+}
+
+/// A hold: the changes that reveal together. Merged (union-find) when one
+/// run reads two; committed when no fetch in it is in flight.
+struct HoldGroup {
+    parent: u32,
+    in_flight: u32,
+    /// Inputs whose writes started it: held, their readers pending.
+    inputs: Vec<u32>,
+    /// Resource signal nodes, written at commit.
+    resources: Vec<u32>,
+    done: bool,
+}
+
+/// Something the engine reports instead of panicking or looping.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Diagnostic {
+    /// Sinks kept writing each other's sources for [`ROUND_LIMIT`]
+    /// rounds; the remaining deliveries were dropped.
+    RoundLimit {
+        /// Outputs still pending when the limit was reached.
+        outputs: Vec<u32>,
+    },
+}
+
+struct Graph<'s, 'env> {
+    nodes: Vec<Node<'s, 'env>>,
+    /// The running cell and its run's epoch.
+    computing: Option<(u32, u64)>,
+    epoch: u64,
+    /// Per running cell (innermost last), how far its reads have matched
+    /// its previous sources, in order; and spare buffers.
+    runs: Vec<Run>,
+    pool: Vec<Vec<(u32, Aspects)>>,
+    pending: Vec<usize>,
+    /// Reused by `write`, so steady-state writes do not allocate.
+    work: Vec<u32>,
+    /// Freed node ids, reused.
+    free: Vec<u32>,
+    /// Cells that may have lost their last reader: collected at the end of
+    /// the outermost transaction if they are family members.
+    orphans: Vec<u32>,
+    diagnostics: Vec<Diagnostic>,
+    /// Per [`Cx::filter_map`] projection, its driver and the entries marked
+    /// since it last ran: the driver re-runs those, not every entry.
+    maps: Vec<(u32, Vec<u32>)>,
+    /// Transitions: per pending node whose value a pending run replaced,
+    /// its last final value, which reads outside rules see until the node
+    /// is final again. For a collection key, the key's `Option<V>`.
+    held: BTreeMap<u32, Owned>,
+    /// Hold groups (index 0 unused: "none").
+    groups: Vec<HoldGroup>,
+    /// The group of each pending or loading node.
+    node_group: BTreeMap<u32, u32>,
+    /// Groups whose last fetch landed, to commit at the end of the flush.
+    ready: Vec<u32>,
+    /// Inputs written since the last flush, once any resource exists: a new
+    /// question holds the ones it depends on.
+    written: Vec<u32>,
+    log_writes: bool,
+}
+
+const NO_OWNER: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct Owned {
+    ptr: *mut u8,
+    drop: unsafe fn(*mut u8),
+}
+
+/// The `Owned` of a boxed `X`, for a type that cannot be named.
+fn owned_box<X>(ptr: *mut X) -> Owned { Owned { ptr: ptr as *mut u8, drop: drop_box::<X> } }
+
+unsafe fn drop_box<X>(ptr: *mut u8) {
+    // SAFETY: `ptr` came from `Box::<X>::into_raw` in `Cx::alloc`, and is
+    // dropped exactly once, by `Cx::drop`.
+    drop(unsafe { Box::from_raw(ptr as *mut X) });
+}
+
+/// The permission to read and write a root's values.
+///
+/// `&mut Cx` writes and creates, and its reads are untracked: setup, event
+/// handlers, sinks. `&Cx` only reads; inside a derived cell, its reads are
+/// tracked.
+pub struct Cx<'s, 'env: 's> {
+    graph: RefCell<Graph<'s, 'env>>,
+    /// A `RefCell` because a resource replaces its future while refreshing.
+    tasks: RefCell<Vec<Option<TaskSlot<'s, 'env>>>>,
+    outputs: Vec<OutputNode<'s, 'env>>,
+    owned: Vec<Owned>,
+    /// The other half of `Graph::pending` during delivery.
+    spare: Vec<usize>,
+    depth: u32,
+    flushing: bool,
+    /// The effect whose `apply` is running, which `on_cleanup` attaches to.
+    applying: Option<usize>,
+    /// Cleanups registered outside any `apply`: run at teardown.
+    root_cleanups: Vec<Cleanup<'s, 'env>>,
+    /// Per task slot, how many tasks it has held: a stale [`Task`] does not
+    /// cancel the slot's next task.
+    generations: Vec<u32>,
+    /// Disposed effects' slots, reused.
+    free_outputs: Vec<usize>,
+    /// Each resource's node and reload counter, for `reset`.
+    resources: Vec<(u32, &'s Input<'s, u64>)>,
+    _brand: Invariant<'s>,
+    _env: PhantomData<&'env ()>,
+}
+
+/// A cell you write. Handed out as `&'s Input<T>`.
+pub struct Input<'s, T> {
+    id: u32,
+    value: UnsafeCell<T>,
+    _brand: Invariant<'s>,
+}
+
+/// A cached value computed from other cells. Handed out as `&'s Derived<T>`.
+pub struct Derived<'s, T> {
+    id: u32,
+    value: UnsafeCell<T>,
+    _brand: Invariant<'s>,
+}
+
+/// A derived cell you may also write, as Solid's writable memo: a write
+/// holds until something the rule read changes, and then the rule's result
+/// replaces it. Handed out as `&'s Writable<T>`. For a value seeded from
+/// another and edited locally, reset when the other changes: an edit field
+/// showing a prop.
+#[repr(transparent)]
+pub struct Writable<'s, T>(Derived<'s, T>);
+
+struct Compute<'s, T, F> {
+    cell: *const Derived<'s, T>,
+    f: F,
+}
+
+impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for Compute<'s, T, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        let new = (self.f)(cx);
+        // SAFETY: `cell` points into storage the context owns and frees only
+        // on drop. The derived cell is computing, so it is not clean, and by S4 no
+        // shared reference to its value is alive: a read of a computing cell
+        // (a cycle) panics instead of handing one out.
+        let value = unsafe { &mut *(*self.cell).value.get() };
+        if *value == new { 0 } else { cx.store(value, new); ALL }
+    }
+}
+
+/// An effect's compute: always counts as changed, and leaves its result
+/// for the effect's `apply`.
+struct EffectCompute<T, F> {
+    value: UnsafeCell<Option<T>>,
+    compute: F,
+}
+
+impl<'s, 'env, T, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for EffectCompute<T, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        let value = (self.compute)(cx);
+        // SAFETY: only `apply`, under `&mut Cx`, otherwise touches the slot.
+        unsafe { *self.value.get() = Some(value) };
+        ALL
+    }
+}
+
+/// A cell that can be read: [`Input`] or [`Derived`].
+pub trait Read<'s> {
+    /// The value read.
+    type Value: ?Sized;
+    #[doc(hidden)]
+    fn node(&self) -> u32;
+    #[doc(hidden)]
+    fn value_ptr(&self) -> *const Self::Value;
+    /// This handle's view of a held copy of its cell's value.
+    #[doc(hidden)]
+    fn held_ptr(&self, held: *const u8) -> *const Self::Value { let _ = held; self.value_ptr() }
+    /// What a read outside rules sees while the cell is in a transition, if
+    /// the handle keeps its committed value itself.
+    #[doc(hidden)]
+    fn outside_ptr(&self) -> Option<*const Self::Value> { None }
+    /// The aspects this handle reads and writes: every aspect, or one
+    /// field's.
+    #[doc(hidden)]
+    fn aspects(&self) -> Aspects { ALL }
+}
+
+/// One field of a model: which field, its type, and its aspect bit.
+/// Implemented by [`model!`].
+pub trait FieldOf<M> {
+    /// The field's type.
+    type Value;
+    /// The field's aspect bit, below 64.
+    const BIT: u32;
+    /// A pointer to the field of the model behind `model`.
+    ///
+    /// # Safety
+    /// `model` must point to a live `M`.
+    unsafe fn project(model: *mut M) -> *mut Self::Value;
+}
+
+/// A field projection of a cell, `&'s Field<Input<App>, Title>`: reads and
+/// writes one field, and tracks only its aspect. Made with
+/// [`Input::field`] or the accessors of [`model!`].
+#[repr(transparent)]
+pub struct Field<C, F> {
+    cell: C,
+    _field: PhantomData<fn() -> F>,
+}
+
+impl<'s, T, C: Read<'s, Value = T>, F: FieldOf<T>> Read<'s> for Field<C, F> {
+    type Value = F::Value;
+    fn node(&self) -> u32 { self.cell.node() }
+    fn value_ptr(&self) -> *const F::Value {
+        // SAFETY: the cell's value is live as long as the cell.
+        unsafe { F::project(self.cell.value_ptr() as *mut T) }
+    }
+    fn held_ptr(&self, held: *const u8) -> *const F::Value {
+        // SAFETY: a held copy of the cell's value is live while it is held.
+        unsafe { F::project(self.cell.held_ptr(held) as *mut T) }
+    }
+    fn aspects(&self) -> Aspects { 1 << F::BIT }
+}
+
+impl<'s, T, C: Write<'s, Value = T>, F: FieldOf<T>> Write<'s> for Field<C, F> {
+    const DERIVED: bool = C::DERIVED;
+    fn value_mut(&self) -> *mut F::Value {
+        // SAFETY: as in `value_ptr`.
+        unsafe { F::project(self.cell.value_mut()) }
+    }
+}
+
+impl<'s, T> Input<'s, T> {
+    /// A projection reading and writing one field.
+    pub fn field<F: FieldOf<T>>(&self) -> &Field<Self, F> {
+        // SAFETY: `Field` is `repr(transparent)` over the cell.
+        unsafe { &*(self as *const Self as *const Field<Self, F>) }
+    }
+}
+
+/// Marks a model's field: `FieldAt<App, OFFSET>`, the field at `OFFSET`.
+pub struct FieldAt<M, const OFFSET: usize>(PhantomData<fn() -> M>);
+
+#[doc(hidden)]
+pub const fn __bit_of(offsets: &[usize], offset: usize) -> u32 {
+    let mut i = 0;
+    while i < offsets.len() {
+        if offsets[i] == offset { return i as u32; }
+        i += 1;
+    }
+    panic!("not a field")
+}
+
+/// Declares a struct as a model: each field gets an aspect bit, and an
+/// accessor trait gives cells of it a projection per field.
+///
+/// ```
+/// craft_reactive::model! {
+///     #[derive(PartialEq)]
+///     pub struct App: AppFields { pub title: String, pub count: u32 }
+/// }
+/// craft_reactive::root(|cx| {
+///     let app = cx.input(App { title: "Tasks".into(), count: 0 });
+///     let title_len = cx.derive(|cx| cx[app.title()].len());
+///     cx[app.count()] += 1;               // marks only `count`
+///     assert_eq!(cx[title_len], 5);
+/// });
+/// ```
+///
+/// Fields must not be zero-sized (each is named by its offset), and a model
+/// has at most 64.
+#[macro_export]
+macro_rules! model {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident : $fields:ident { $($fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+        $(#[$meta])* $vis struct $name { $($fvis $field: $ty),* }
+
+        impl $name {
+            #[doc(hidden)]
+            pub const __FIELD_OFFSETS: &'static [usize] = &[$(::core::mem::offset_of!($name, $field)),*];
+        }
+
+        $(
+            impl $crate::FieldOf<$name> for $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }> {
+                type Value = $ty;
+                const BIT: u32 = $crate::__bit_of($name::__FIELD_OFFSETS, ::core::mem::offset_of!($name, $field));
+                unsafe fn project(model: *mut $name) -> *mut $ty {
+                    // SAFETY: the caller passes a live model.
+                    unsafe { ::core::ptr::addr_of_mut!((*model).$field) }
+                }
+            }
+        )*
+
+        const _: () = {
+            assert!([$(::core::mem::size_of::<$ty>()),*].len() <= 64, "a model has at most 64 fields");
+            $(assert!(::core::mem::size_of::<$ty>() > 0, "model fields must not be zero-sized");)*
+        };
+
+        /// Field projections of a model's cells.
+        $vis trait $fields {
+            $(
+                /// A projection of this field.
+                fn $field(&self) -> &$crate::Field<Self, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>> where Self: Sized;
+            )*
+        }
+
+        impl<'s> $fields for $crate::Input<'s, $name> {
+            $(fn $field(&self) -> &$crate::Field<Self, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>> { self.field() })*
+        }
+    };
+}
+
+/// A handle that can be written: [`Input`], [`Writable`], and their
+/// fields. (A [`Resource`] is written only by its task.)
+pub trait Write<'s>: Read<'s> {
+    /// Whether the cell is derived, and so is brought up to date before a
+    /// write.
+    #[doc(hidden)]
+    const DERIVED: bool = false;
+    #[doc(hidden)]
+    fn value_mut(&self) -> *mut Self::Value;
+}
+
+impl<'s, T> Read<'s> for Input<'s, T> {
+    type Value = T;
+    fn node(&self) -> u32 { self.id }
+    fn value_ptr(&self) -> *const T { self.value.get() }
+}
+
+impl<'s, T> Write<'s> for Input<'s, T> {
+    fn value_mut(&self) -> *mut T { self.value.get() }
+}
+
+impl<'s, T> Read<'s> for Derived<'s, T> {
+    type Value = T;
+    fn node(&self) -> u32 { self.id }
+    fn value_ptr(&self) -> *const T { self.value.get() }
+    fn held_ptr(&self, held: *const u8) -> *const T { held as *const T }
+}
+
+impl<'s, T> Read<'s> for Writable<'s, T> {
+    type Value = T;
+    fn node(&self) -> u32 { self.0.id }
+    fn value_ptr(&self) -> *const T { self.0.value.get() }
+    fn held_ptr(&self, held: *const u8) -> *const T { held as *const T }
+}
+
+impl<'s, T> Write<'s> for Writable<'s, T> {
+    const DERIVED: bool = true;
+    fn value_mut(&self) -> *mut T { self.0.value.get() }
+}
+
+impl<'s, T> Writable<'s, T> {
+    /// One field of the value, to read or write alone.
+    pub fn field<F: FieldOf<T>>(&self) -> &Field<Self, F> {
+        // SAFETY: `Field` is a `repr(transparent)` wrapper.
+        unsafe { &*(self as *const Self as *const Field<Self, F>) }
+    }
+}
+
+/// An async value, as Solid 2.0's async memo ([`Cx::resource`]): the
+/// answer of a future to the question its source asks. Read it like a cell:
+/// `cx[res]` is `None` until the first answer commits (Solid's "not
+/// ready"), then the committed answer. Only its task writes it:
+///
+/// ```compile_fail
+/// craft_reactive::root(|cx| {
+///     let res = cx.resource(|_| (), |()| async { 1 });
+///     cx[res] = Some(2);
+/// });
+/// ```
+pub struct Resource<'s, T> {
+    node: u32,
+    /// The committed answer: what reads outside rules see ("not ready"
+    /// while `None`).
+    committed: UnsafeCell<Option<T>>,
+    /// An answer landed in a hold that has not committed: what rules and
+    /// [`Cx::latest`] see.
+    staged: UnsafeCell<Option<T>>,
+    staged_group: core::cell::Cell<u32>,
+    /// Written to make the node run: a landing, a new question, a commit.
+    signal: &'s Input<'s, u64>,
+    reloads: &'s Input<'s, u64>,
+    /// The hold of the current question, if it has not committed.
+    group: core::cell::Cell<u32>,
+    /// A new question's answer has not landed.
+    in_flight: core::cell::Cell<bool>,
+    /// Counted in its group's flights.
+    counted: core::cell::Cell<bool>,
+    /// Answers delivered since the node last ran.
+    landings: core::cell::Cell<u32>,
+}
+
+impl<'s, T> Read<'s> for Resource<'s, T> {
+    type Value = Option<T>;
+    fn node(&self) -> u32 { self.node }
+    fn value_ptr(&self) -> *const Option<T> {
+        // SAFETY: both slots change only while the node runs (S4).
+        if unsafe { &*self.staged.get() }.is_some() { self.staged.get() } else { self.committed.get() }
+    }
+    fn outside_ptr(&self) -> Option<*const Option<T>> { Some(self.committed.get()) }
+}
+
+/// A resource's node: takes landed answers, commits staged ones, and states
+/// its transition.
+struct ResourceState<'s, S, T> {
+    resource: *const Resource<'s, T>,
+    key: &'s Derived<'s, S>,
+}
+
+impl<'s, 'env, S: PartialEq, T: 's> Recompute<'s, 'env> for ResourceState<'s, S, T> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // SAFETY: the resource lives as long as the context.
+        let res: &'s Resource<'s, T> = unsafe { &*self.resource };
+        let _ = cx[res.signal];
+        // Read so that the key's own transition state flows in.
+        let _ = &cx[self.key];
+        // SAFETY: the slots are written here, while the node runs, and by
+        // deliveries, which hold `&mut Cx` (S4).
+        let (committed, staged) = unsafe { (&mut *res.committed.get(), &mut *res.staged.get()) };
+        let mut graph = cx.graph.borrow_mut();
+        let mut changed = 0;
+        if res.staged_group.get() != 0 && !graph.open(res.staged_group.get()) {
+            if let Some(answer) = staged.take() { *committed = Some(answer); }
+            res.staged_group.set(0);
+            changed = ALL;
+        }
+        let group = res.group.get();
+        let open = graph.open(group);
+        if !open { res.group.set(0); }
+        drop(graph);
+        // A landing or commit since the last run is a change.
+        if res.landings.replace(0) != 0 { changed = ALL; }
+        if open { cx.mark(if committed.is_some() { Hold::PENDING } else { Hold::LOADING }, group); }
+        if res.in_flight.get() { cx.mark(Hold::WAITING, 0); }
+        changed
+    }
+}
+
+struct Loading<'s, T, F> {
+    cell: *const Derived<'s, T>,
+    step: F,
+}
+
+impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for Loading<'s, T, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        let new = (self.step)(cx);
+        // SAFETY: as in `Compute::recompute`.
+        let value = unsafe { &mut *(*self.cell).value.get() };
+        if *value == new { 0 } else { cx.store(value, new); ALL }
+    }
+}
+
+/// A collection: a cell per key, which you write. Handed out as
+/// `&'s Keyed<K, V>`.
+///
+/// A reader of one key re-runs only when that key's entry changes (or, for
+/// an absent key, when a key is inserted or removed). Iteration is in key
+/// order.
+pub struct Keyed<'s, K, V> {
+    /// Written when a key is inserted or removed.
+    structure: u32,
+    /// Written on every change, for iteration and folds.
+    changes: u32,
+    inner: UnsafeCell<KeyedInner<'s, K, V>>,
+    /// For a projection, the cell whose rule produces the entries; its
+    /// nodes are then flags that read it.
+    driver: Option<u32>,
+    /// A projection's flags, freed with it.
+    flags: UnsafeCell<Vec<*mut Flag>>,
+    /// Cells for absent keys someone read: the key's slot adopts the cell
+    /// when the key arrives, so such a reader re-runs only for its key.
+    absent: RefCell<BTreeMap<K, u32>>,
+    _brand: Invariant<'s>,
+}
+
+impl<'s, K, V> Drop for Keyed<'s, K, V> {
+    fn drop(&mut self) {
+        // SAFETY: each flag was allocated by `Cx::new_flag` and is freed once.
+        for &flag in self.flags.get_mut().iter() { drop(unsafe { Box::from_raw(flag) }); }
+    }
+}
+
+/// A derived collection: a rule's `(key, value)` pairs, reconciled by key
+/// into a cell per key ([`Cx::project`]). Read it like a [`Keyed`]; a reader
+/// of one key re-runs only when that key's value changes.
+#[repr(transparent)]
+pub struct Projection<'s, K, V>(Keyed<'s, K, V>);
+
+/// A collection that can be read: [`Keyed`] or [`Projection`]. Methods
+/// take `&'s C` (a handle), like indexing, so closures that pass a handle
+/// need no `move`.
+pub trait Collection<'s, K, V> {
+    #[doc(hidden)]
+    fn keyed(&self) -> &Keyed<'s, K, V>;
+}
+
+impl<'s, K, V> Collection<'s, K, V> for Keyed<'s, K, V> {
+    fn keyed(&self) -> &Keyed<'s, K, V> { self }
+}
+
+impl<'s, K, V> Collection<'s, K, V> for Projection<'s, K, V> {
+    fn keyed(&self) -> &Keyed<'s, K, V> { &self.0 }
+}
+
+/// A projection's previous output, which its rule edits in place
+/// ([`Cx::project`]), as in Solid's `createProjection`. Only the keys an
+/// edit changes notify their readers; an equal value is no change.
+///
+/// Edits are kept: a rule that inserts without removing accumulates. To
+/// replace the whole output, [`Draft::reconcile`] it with the new pairs.
+pub struct Draft<'a, K, V> {
+    index: &'a mut BTreeMap<K, u32>,
+    slots: &'a mut Vec<Slot<K, V>>,
+    folds: &'a [*const (dyn Touch + 'a)],
+    ops: &'a dyn DraftOps<K, V>,
+    any: bool,
+    structural: bool,
+}
+
+/// What a draft needs from the context: nodes for new keys, and flags.
+trait DraftOps<K, V> {
+    /// The node for a key new to the projection.
+    fn node_for(&self, key: &K) -> u32;
+    /// Marks a key's flag changed.
+    fn changed(&self, node: u32);
+    /// Writes a key's value, holding the old one if the run is pending.
+    fn store(&self, node: u32, slot: &mut Option<V>, value: Option<V>);
+}
+
+impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
+    /// A key's value.
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.index.get(key).and_then(|&slot| self.slots[slot as usize].value.as_ref())
+    }
+
+    /// Every entry in key order.
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.index.iter().filter_map(|(k, &slot)| self.slots[slot as usize].value.as_ref().map(|v| (k, v)))
+    }
+
+    /// Sets a key's value; an equal value is no change.
+    pub fn insert(&mut self, key: K, value: V) {
+        let slot = match self.index.get(&key) {
+            Some(&slot) => slot,
+            None => {
+                let node = self.ops.node_for(&key);
+                let slot = self.slots.len() as u32;
+                self.slots.push(Slot { node, key: key.clone(), value: None });
+                self.index.insert(key, slot);
+                slot
+            }
+        };
+        if self.slots[slot as usize].value.as_ref() == Some(&value) { return; }
+        self.set(slot, Some(value));
+    }
+
+    /// Removes a key.
+    pub fn remove(&mut self, key: &K) {
+        let Some(&slot) = self.index.get(key) else { return };
+        if self.slots[slot as usize].value.is_none() { return; }
+        self.set(slot, None);
+    }
+
+    /// Removes every key.
+    pub fn clear(&mut self) {
+        for slot in 0..self.slots.len() as u32 {
+            if self.slots[slot as usize].value.is_some() { self.set(slot, None); }
+        }
+    }
+
+    /// Makes the output exactly `pairs`, diffed by key: only keys whose
+    /// value changed, appeared or disappeared notify. A key given twice
+    /// keeps the last value. Costs a pass over the output.
+    pub fn reconcile(&mut self, pairs: impl IntoIterator<Item = (K, V)>) {
+        let mut next: BTreeMap<K, V> = pairs.into_iter().collect();
+        for slot in 0..self.slots.len() as u32 {
+            let new = next.remove(&self.slots[slot as usize].key);
+            if new.is_none() && self.slots[slot as usize].value.is_none() { continue; }
+            if new.is_some() && new == self.slots[slot as usize].value { continue; }
+            self.set(slot, new);
+        }
+        for (key, value) in next { self.insert(key, value); }
+    }
+
+    fn set(&mut self, slot: u32, value: Option<V>) {
+        let structural = value.is_none() != self.slots[slot as usize].value.is_none();
+        self.touch(slot, structural);
+        let entry = &mut self.slots[slot as usize];
+        self.ops.store(entry.node, &mut entry.value, value);
+    }
+
+    fn touch(&mut self, slot: u32, structural: bool) {
+        self.ops.changed(self.slots[slot as usize].node);
+        self.any = true;
+        self.structural |= structural;
+        // SAFETY: folds are owned by the context and outlive the collection's use.
+        for &fold in self.folds { unsafe { (*fold).touch(slot) }; }
+    }
+}
+
+/// A flag node of a projection, by its id.
+fn flag_of<'s, 'env>(cx: &Cx<'s, 'env>, node: u32) -> &'s Flag {
+    // SAFETY: callers pass one of a projection's flag nodes, whose `Flag`
+    // the projection owns.
+    let Kind::Derived(f) = cx.graph.borrow().nodes[node as usize].kind else { unreachable!() };
+    unsafe { &*(f as *const Flag) }
+}
+
+struct Ops<'c, 's, 'env, K, V> {
+    cx: &'c Cx<'s, 'env>,
+    keyed: &'s Keyed<'s, K, V>,
+    /// The flag nodes holding a value, released when the rule is final.
+    held: &'c UnsafeCell<Vec<u32>>,
+}
+
+impl<'c, 's, 'env, K: Ord + Clone, V: 's> DraftOps<K, V> for Ops<'c, 's, 'env, K, V> {
+    fn store(&self, node: u32, slot: &mut Option<V>, value: Option<V>) {
+        if self.cx.store_at(node, slot, value) {
+            // SAFETY: only the driver's run touches the list.
+            unsafe { &mut *self.held.get() }.push(node);
+        }
+    }
+    fn node_for(&self, key: &K) -> u32 {
+        let adopted = self.keyed.absent.borrow_mut().remove(key);
+        adopted.unwrap_or_else(|| self.cx.flag(self.keyed, self.keyed.driver.expect("a projection")))
+    }
+    fn changed(&self, node: u32) { flag_of(self.cx, node).changed.set(true); }
+}
+
+/// Reports a projection run's changes through its collection-wide flags.
+fn report<K, V>(cx: &Cx<'_, '_>, keyed: &Keyed<'_, K, V>, any: bool, structural: bool) -> Aspects {
+    if any { flag_of(cx, keyed.changes).changed.set(true); }
+    if structural { flag_of(cx, keyed.structure).changed.set(true); }
+    if any { ALL } else { 0 }
+}
+
+struct ProjectRule<'s, K, V, F> {
+    keyed: &'s Keyed<'s, K, V>,
+    rule: F,
+    held: UnsafeCell<Vec<u32>>,
+}
+
+impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut Draft<'_, K, V>)> Recompute<'s, 'env> for ProjectRule<'s, K, V, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        let keyed = self.keyed;
+        // SAFETY: the projection is computing, so no reference into its
+        // entries is alive: every read of one refreshes this cell first (S4),
+        // and a read from inside the rule is a cycle, which panics first.
+        let KeyedInner { index, slots, folds } = unsafe { &mut *keyed.inner.get() };
+        let ops = Ops { cx, keyed, held: &self.held };
+        let mut draft = Draft { index, slots, folds, ops: &ops, any: false, structural: false };
+        (self.rule)(cx, &mut draft);
+        let (any, structural) = (draft.any, draft.structural);
+        // Final: what the keys held is the past.
+        if !cx.run_pending() {
+            // SAFETY: only the driver's run touches the list.
+            for node in unsafe { &mut *self.held.get() }.drain(..) { cx.release(node); }
+        }
+        report(cx, keyed, any, structural)
+    }
+}
+
+/// A [`Cx::filter_map`] projection: an entry cell per source slot, run by
+/// the driver when queued. Output slot `i` belongs to source slot `i`, and
+/// its node is the entry cell, so a key's readers depend on that entry
+/// alone: a change elsewhere marks nothing of theirs.
+struct MapRule<'s, 'env, K, V, W, F> {
+    source: &'s Keyed<'s, K, V>,
+    out: &'s Keyed<'s, K, W>,
+    map: F,
+    /// This projection's index in `Graph::maps`.
+    owner: u32,
+    /// Entry cells, freed with the rule.
+    entries: UnsafeCell<Vec<*mut Entry<'s, 'env>>>,
+    any: core::cell::Cell<bool>,
+    structural: core::cell::Cell<bool>,
+    /// How many entries are pending, loading and waiting, and their hold:
+    /// while any is, so is the driver, and with it `iter`, `len` and folds
+    /// over the output.
+    holds: core::cell::Cell<[u32; 3]>,
+    group: core::cell::Cell<u32>,
+    /// Per output slot, the flag its readers read while the key was absent
+    /// from the source: notified when the entry's output first changes, so
+    /// a key that arrives filtered out re-runs nobody.
+    adopted: RefCell<BTreeMap<u32, u32>>,
+}
+
+/// One source entry's cell in a [`Cx::filter_map`].
+struct Entry<'s, 'env> {
+    rule: *const (dyn EntryRule<'s, 'env> + 's),
+    slot: u32,
+}
+
+trait EntryRule<'s, 'env> {
+    /// Runs the entry's map; whether its output changed.
+    fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool;
+}
+
+impl<'s, 'env> Recompute<'s, 'env> for Entry<'s, 'env> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // SAFETY: the rule owns this entry and outlives it.
+        if unsafe { (*self.rule).run(cx, self.slot) } { ALL } else { 0 }
+    }
+}
+
+impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>> EntryRule<'s, 'env> for MapRule<'s, 'env, K, V, W, F> {
+    fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
+        let source = cx.keyed_read(self.source);
+        let entry = &source.slots[slot as usize];
+        cx.read_node(entry.node);
+        let new = entry.value.as_ref().and_then(|value| (self.map)(cx, &entry.key, value));
+        // SAFETY: an entry runs only inside its driver's run: it is queued
+        // whenever it leaves the clean state, and every read of the output
+        // runs the driver first. So the output is not clean and no reference
+        // into it is alive (S4); the driver holds none across this call.
+        let out = unsafe { &mut *self.out.inner.get() };
+        let old = &mut out.slots[slot as usize].value;
+        if new.is_none() && old.is_none() { return false; }
+        if new.is_some() && new == *old { return false; }
+        if new.is_none() != old.is_none() { self.structural.set(true); }
+        cx.store(old, new);
+        self.any.set(true);
+        // Readers that read the key while it was absent read its flag.
+        if let Some(flag) = self.adopted.borrow_mut().remove(&slot) { flag_of(cx, flag).changed.set(true); }
+        // SAFETY: as in `keyed_write`.
+        for &fold in &out.folds { unsafe { (*fold).touch(slot) }; }
+        true
+    }
+}
+
+impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's> Recompute<'s, 'env> for MapRule<'s, 'env, K, V, W, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // New source keys: an output slot and an entry each, queued.
+        cx.read_node(self.source.structure);
+        let len = cx.keyed_read(self.source).slots.len();
+        // SAFETY: only the driver's run touches the entry list.
+        let entries = unsafe { &mut *self.entries.get() };
+        while entries.len() < len {
+            let slot = entries.len() as u32;
+            let key = cx.keyed_read(self.source).slots[slot as usize].key.clone();
+            let rule: *const (dyn EntryRule<'s, 'env> + 's) = self;
+            let entry = Box::into_raw(Box::new(Entry { rule, slot }));
+            entries.push(entry);
+            let compute: *const (dyn Recompute<'s, 'env> + 's) = entry;
+            let node = {
+                let mut graph = cx.graph.borrow_mut();
+                let id = graph.add(Kind::Derived(compute));
+                graph.nodes[id as usize].owner = self.owner;
+                graph.nodes[id as usize].mark = Mark::Dirty;
+                graph.maps[self.owner as usize].1.push(id);
+                id
+            };
+            // A reader of the key while it was absent read a flag: it re-runs
+            // when the entry's output changes (from absent), and then reads
+            // the entry.
+            if let Some(absent) = self.out.absent.borrow_mut().remove(&key) {
+                self.adopted.borrow_mut().insert(slot, absent);
+            }
+            // SAFETY: as in `EntryRule::run`.
+            let out = unsafe { &mut *self.out.inner.get() };
+            out.slots.push(Slot { node, key: key.clone(), value: None });
+            out.index.insert(key, slot);
+        }
+        // Run the queued entries; a check-marked one may turn out clean.
+        // If a `map` panics, the entries not yet run go back on the queue:
+        // an entry is queued only when it leaves the clean state, so one
+        // left dirty and unqueued would never run again.
+        struct Requeue<'a, 's, 'env> { graph: &'a RefCell<Graph<'s, 'env>>, owner: u32, queue: Vec<u32>, done: usize }
+        impl Drop for Requeue<'_, '_, '_> {
+            fn drop(&mut self) {
+                if self.done == self.queue.len() { return; }
+                if let Ok(mut graph) = self.graph.try_borrow_mut() {
+                    graph.maps[self.owner as usize].1.extend_from_slice(&self.queue[self.done..]);
+                }
+            }
+        }
+        loop {
+            let queue = core::mem::take(&mut cx.graph.borrow_mut().maps[self.owner as usize].1);
+            if queue.is_empty() { break; }
+            let mut guard = Requeue { graph: &cx.graph, owner: self.owner, queue, done: 0 };
+            while guard.done < guard.queue.len() {
+                let entry = guard.queue[guard.done];
+                let before = cx.graph.borrow().nodes[entry as usize].hold;
+                cx.refresh(entry);
+                let mut graph = cx.graph.borrow_mut();
+                let after = graph.nodes[entry as usize].hold;
+                if after != before {
+                    let mut counts = self.holds.get();
+                    for (bit, count) in counts.iter_mut().enumerate() {
+                        let mask = 1u8 << bit;
+                        if before & mask != 0 { *count -= 1; }
+                        if after & mask != 0 { *count += 1; }
+                    }
+                    self.holds.set(counts);
+                }
+                if let Some(&group) = graph.node_group.get(&entry) {
+                    let joined = graph.union(self.group.get(), group);
+                    self.group.set(joined);
+                }
+                guard.done += 1;
+            }
+            let mut queue = core::mem::take(&mut guard.queue);
+            guard.done = 0;
+            queue.clear();
+            let mut graph = cx.graph.borrow_mut();
+            let slot = &mut graph.maps[self.owner as usize].1;
+            if slot.is_empty() { *slot = queue; }
+        }
+        let counts = self.holds.get();
+        let hold = (0..3).filter(|&bit| counts[bit] > 0).fold(0u8, |hold, bit| hold | 1 << bit);
+        if hold == 0 { self.group.set(0); } else { cx.mark(hold, self.group.get()); }
+        report(cx, self.out, self.any.replace(false), self.structural.replace(false))
+    }
+}
+
+impl<'s, 'env, K, V, W, F> Drop for MapRule<'s, 'env, K, V, W, F> {
+    fn drop(&mut self) {
+        // SAFETY: each entry was allocated by the driver and is freed once.
+        for &entry in self.entries.get_mut().iter() { drop(unsafe { Box::from_raw(entry) }); }
+    }
+}
+
+struct KeyedInner<'s, K, V> {
+    index: BTreeMap<K, u32>,
+    slots: Vec<Slot<K, V>>,
+    folds: Vec<*const (dyn Touch + 's)>,
+}
+
+/// One key's entry. A removed key keeps its slot (and node), reused if the
+/// key returns.
+struct Slot<K, V> {
+    node: u32,
+    key: K,
+    value: Option<V>,
+}
+
+/// A collector's notice that a source slot is new.
+trait Touch {
+    fn touch(&self, slot: u32);
+}
+
+/// A derived cell per key, created on first read. Handed out as
+/// `&'s Family<K, V>`.
+pub struct Family<'s, K, V> {
+    /// `None` while the key's cell is being created (a read then is a cycle).
+    members: RefCell<BTreeMap<K, Option<Member<'s, V>>>>,
+    rule: *const (dyn MemberRule<'s, K, V> + 's),
+    rule_owned: Owned,
+    _brand: Invariant<'s>,
+}
+
+/// A family's rule with the context's `'env` erased, so that handles need
+/// not name it. `cx` must be the `Cx<'s, 'env>` the rule was made for: `'s`
+/// is unique to one root, and a root's `'env` is fixed (`Cx` is invariant
+/// in it).
+trait MemberRule<'s, K, V> {
+    unsafe fn compute(&self, cx: *const (), family: &'s Family<'s, K, V>, key: &K) -> V;
+}
+
+struct RuleFor<'env, F>(F, PhantomData<fn(&'env ()) -> &'env ()>);
+
+impl<'s, 'env: 's, K, V, F: Fn(&Cx<'s, 'env>, &'s Family<'s, K, V>, &K) -> V> MemberRule<'s, K, V> for RuleFor<'env, F> {
+    unsafe fn compute(&self, cx: *const (), family: &'s Family<'s, K, V>, key: &K) -> V {
+        // SAFETY: by the trait's contract, `cx` is a live `Cx<'s, 'env>`.
+        (self.0)(unsafe { &*(cx as *const Cx<'s, 'env>) }, family, key)
+    }
+}
+
+struct MemberCompute<'s, K, V> {
+    cell: *const Derived<'s, V>,
+    key: K,
+    family: &'s Family<'s, K, V>,
+}
+
+impl<'s, 'env, K: Ord, V: PartialEq> Recompute<'s, 'env> for MemberCompute<'s, K, V> {
+    unsafe fn dispose(&self) -> Option<[Owned; 2]> {
+        let member = self.family.members.borrow_mut().remove(&self.key);
+        member.flatten().map(|member| member.owned)
+    }
+
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // SAFETY: the rule is owned by the family, which outlives its members;
+        // `cx` is the context the family was made in (one per brand `'s`).
+        let new = unsafe { (*self.family.rule).compute(cx as *const Cx<'s, 'env> as *const (), self.family, &self.key) };
+        // SAFETY: as in `Compute::recompute`.
+        let value = unsafe { &mut *(*self.cell).value.get() };
+        if *value == new { 0 } else { cx.store(value, new); ALL }
+    }
+}
+
+/// A family member's cell and its function, freed together.
+struct Member<'s, V> {
+    cell: *const Derived<'s, V>,
+    /// The function first, then the cell.
+    owned: [Owned; 2],
+}
+
+impl<'s, V> Clone for Member<'s, V> {
+    fn clone(&self) -> Self { *self }
+}
+impl<'s, V> Copy for Member<'s, V> {}
+
+impl<'s, V> Member<'s, V> {
+    /// # Safety
+    /// Once, when nothing points to the member any more.
+    unsafe fn free(self) {
+        // SAFETY: by the contract.
+        for owned in self.owned { unsafe { (owned.drop)(owned.ptr) }; }
+    }
+}
+
+impl<'s, K, V> Drop for Family<'s, K, V> {
+    fn drop(&mut self) {
+        for (_, member) in core::mem::take(self.members.get_mut()) {
+            // SAFETY: the family is dropped with the context; nothing reads
+            // its members any more.
+            if let Some(member) = member { unsafe { member.free() }; }
+        }
+        // SAFETY: the rule was allocated by `Cx::family` and is dropped once,
+        // after every member that points to it.
+        unsafe { (self.rule_owned.drop)(self.rule_owned.ptr) };
+    }
+}
+
+/// A value a fold can keep incrementally: an abelian group, so that a
+/// changed entry's old contribution can be taken out and its new one put in.
+pub trait Group: Clone + PartialEq {
+    /// The empty aggregate.
+    fn zero() -> Self;
+    /// Adds a contribution.
+    fn add(&mut self, other: &Self);
+    /// Takes a contribution out.
+    fn sub(&mut self, other: &Self);
+}
+
+macro_rules! integer_group {
+    ($($t:ty),*) => {$(
+        impl Group for $t {
+            fn zero() -> Self { 0 }
+            fn add(&mut self, other: &Self) { *self = self.wrapping_add(*other); }
+            fn sub(&mut self, other: &Self) { *self = self.wrapping_sub(*other); }
+        }
+    )*};
+}
+integer_group!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+
+macro_rules! tuple_group {
+    ($($name:ident $i:tt),+) => {
+        impl<$($name: Group),+> Group for ($($name,)+) {
+            fn zero() -> Self { ($($name::zero(),)+) }
+            fn add(&mut self, other: &Self) { $(self.$i.add(&other.$i);)+ }
+            fn sub(&mut self, other: &Self) { $(self.$i.sub(&other.$i);)+ }
+        }
+    };
+}
+tuple_group!(A 0, B 1);
+tuple_group!(A 0, B 1, C 2);
+tuple_group!(A 0, B 1, C 2, D 3);
+
+struct FoldState<'s, K, V, A, F> {
+    cell: *const Derived<'s, A>,
+    keyed: &'s Keyed<'s, K, V>,
+    map: F,
+    /// Touched while writing the collection (`&mut Cx`), drained while
+    /// refreshing (`&Cx`): never both at once.
+    pending: UnsafeCell<Vec<u32>>,
+    queued: UnsafeCell<Vec<bool>>,
+    contributions: UnsafeCell<Vec<Option<A>>>,
+}
+
+impl<'s, K, V, A, F> Touch for FoldState<'s, K, V, A, F> {
+    fn touch(&self, slot: u32) {
+        // SAFETY: called only from collection writes, which hold `&mut Cx`;
+        // no other reference to these vectors is alive (single-threaded,
+        // and a refresh needs `&Cx`).
+        let queued = unsafe { &mut *self.queued.get() };
+        if queued.len() <= slot as usize { queued.resize(slot as usize + 1, false); }
+        if !queued[slot as usize] {
+            queued[slot as usize] = true;
+            unsafe { &mut *self.pending.get() }.push(slot);
+        }
+    }
+}
+
+impl<'s, 'env, K, V, A: Group, F: Fn(&K, &V) -> A> Recompute<'s, 'env> for FoldState<'s, K, V, A, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // A projection reports its changes when it runs: refresh it first.
+        cx.read_node(self.keyed.changes);
+        // SAFETY: refreshes hold `&Cx`, so no collection write (and no
+        // `touch`) runs now; the fold is computing, so nothing else reads
+        // these vectors.
+        let (pending, queued, contributions) = unsafe { (&mut *self.pending.get(), &mut *self.queued.get(), &mut *self.contributions.get()) };
+        // SAFETY: writes need `&mut Cx`; this is a refresh under `&Cx`.
+        let inner = unsafe { &*self.keyed.inner.get() };
+        // SAFETY: as in `Compute::recompute`.
+        let value = unsafe { &mut *(*self.cell).value.get() };
+        let mut total = value.clone();
+        for slot in pending.drain(..) {
+            queued[slot as usize] = false;
+            if contributions.len() <= slot as usize { contributions.resize_with(slot as usize + 1, || None); }
+            if let Some(old) = contributions[slot as usize].take() { total.sub(&old); }
+            let entry = &inner.slots[slot as usize];
+            if let Some(v) = &entry.value {
+                let new = (self.map)(&entry.key, v);
+                total.add(&new);
+                contributions[slot as usize] = Some(new);
+            }
+        }
+        if *value == total { 0 } else { cx.store(value, total); ALL }
+    }
+}
+
+/// A projection's key cell: it changes when the projection's last run says
+/// so.
+struct Flag {
+    driver: u32,
+    changed: core::cell::Cell<bool>,
+}
+
+impl<'s, 'env> Recompute<'s, 'env> for Flag {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // Read the driver like a rule reads its source: a flag that is dirty
+        // skips the check phase, so the driver must be refreshed here.
+        cx.refresh(self.driver);
+        cx.track(self.driver, ALL);
+        if self.changed.replace(false) { ALL } else { 0 }
+    }
+}
+
+impl<'s, 'env> Cx<'s, 'env> {
+    fn new() -> Self {
+        Cx {
+            graph: RefCell::new(Graph { nodes: Vec::new(), computing: None, epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            tasks: RefCell::new(Vec::new()),
+            outputs: Vec::new(),
+            owned: Vec::new(),
+            spare: Vec::new(),
+            depth: 0,
+            flushing: false,
+            applying: None,
+            root_cleanups: Vec::new(),
+            generations: Vec::new(),
+            resources: Vec::new(),
+            free_outputs: Vec::new(),
+            _brand: PhantomData,
+            _env: PhantomData,
+        }
+    }
+
+    fn alloc<X: 's>(&mut self, value: X) -> *mut X {
+        let ptr = Box::into_raw(Box::new(value));
+        self.owned.push(Owned { ptr: ptr as *mut u8, drop: drop_box::<X> });
+        ptr
+    }
+
+    fn add_node(&mut self, kind: Kind<'s, 'env>) -> u32 {
+        self.graph.get_mut().add(kind)
+    }
+
+    /// Creates a state.
+    pub fn input<T: 's>(&mut self, value: T) -> &'s Input<'s, T> {
+        let id = self.add_node(Kind::Input);
+        let ptr = self.alloc(Input { id, value: UnsafeCell::new(value), _brand: PhantomData });
+        // SAFETY: the allocation lives until the context is dropped, which
+        // happens after every `'s` handle is gone (`root`).
+        unsafe { &*ptr }
+    }
+
+    /// Creates a derived cell and computes it once.
+    pub fn derive<T: PartialEq + 's>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Derived<'s, T> {
+        let id = self.add_node(Kind::Input);
+        let value = self.run_tracked(id, || f(self));
+        let cell = self.alloc(Derived { id, value: UnsafeCell::new(value), _brand: PhantomData });
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(Compute { cell, f });
+        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(compute);
+        // SAFETY: as in `state`.
+        unsafe { &*cell }
+    }
+
+    /// A derived cell you may also write ([`Writable`]): a write holds
+    /// until something `f` read changes, and then `f`'s result replaces it.
+    ///
+    /// ```
+    /// craft_reactive::root(|cx| {
+    ///     let name = cx.input(String::from("Ada"));
+    ///     let draft = cx.writable(|cx| cx[name].clone());
+    ///     cx[draft].push('!');            // a local edit
+    ///     assert_eq!(cx[draft], "Ada!");
+    ///     cx[name] = "Grace".into();      // the source changed: reset
+    ///     assert_eq!(cx[draft], "Grace");
+    /// });
+    /// ```
+    pub fn writable<T: PartialEq + 's>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Writable<'s, T> {
+        let cell = self.derive(f);
+        // SAFETY: `Writable` is a `repr(transparent)` wrapper of `Derived`.
+        unsafe { &*(cell as *const Derived<'s, T> as *const Writable<'s, T>) }
+    }
+
+    /// An async value, as Solid 2.0's async memo: the answer of
+    /// `fetch(question)` to the question `source` asks.
+    ///
+    /// - Before the first answer commits it is loading: `cx[res]` is `None`
+    ///   outside rules, effects that read it hold, and [`Cx::loading`]
+    ///   shows its fallback. `is_pending` is false: there is no verdict yet.
+    /// - A new question (a different source value) starts a hold: the
+    ///   resource is pending, reads outside rules keep the committed answer,
+    ///   the input writes that asked are held with it, and effects that read
+    ///   any of it hold. Holds that a run reads together merge, and reveal
+    ///   together when their last fetch lands.
+    /// - [`Cx::reload`] asks the same question again, quietly: not pending,
+    ///   nothing held, and the fresh answer reveals when it lands.
+    /// - A newer question cancels the older fetch. A question that depends
+    ///   on another still in flight waits for it, then joins its hold.
+    pub fn resource<S: PartialEq + Clone + 's, T: 's, Fut: Future<Output = T> + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> S + 's, mut fetch: impl FnMut(S) -> Fut + 's) -> &'s Resource<'s, T> {
+        self.graph.get_mut().log_writes = true;
+        let key = self.derive(source);
+        let question = self.derive(move |cx| cx[key].clone());
+        let signal = self.input(0u64);
+        let reloads = self.input(0u64);
+        let node = self.add_node(Kind::Input);
+        let ptr = self.alloc(Resource {
+            node, committed: UnsafeCell::new(None), staged: UnsafeCell::new(None), staged_group: core::cell::Cell::new(0), signal, reloads,
+            group: core::cell::Cell::new(0), in_flight: core::cell::Cell::new(false), counted: core::cell::Cell::new(false), landings: core::cell::Cell::new(0),
+        });
+        // SAFETY: as in `input`.
+        let res: &'s Resource<'s, T> = unsafe { &*ptr };
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(ResourceState { resource: ptr, key });
+        self.start(node, compute);
+        self.resources.push((node, reloads));
+        let key_node = key.id;
+        let mut asked: Option<(S, u64)> = None;
+        let mut current: Option<Task<'s>> = None;
+        self.effect_with(true, move |cx| (cx[question].clone(), cx[reloads]), move |cx, (key, count)| {
+            // A change of transition state re-runs the compute, not the question.
+            if asked.as_ref().is_some_and(|(k, c)| *k == key && *c == count) { return; }
+            let new_question = asked.as_ref().is_none_or(|(k, _)| *k != key);
+            asked = Some((key.clone(), count));
+            let graph = cx.graph.get_mut();
+            let joined = graph.open(res.group.get());
+            if new_question || joined {
+                let key_group = graph.node_group.get(&key_node).copied().unwrap_or(0);
+                let mut group = graph.union(if joined { res.group.get() } else { 0 }, key_group);
+                if group == 0 { group = graph.new_group(); }
+                if !res.counted.replace(true) {
+                    graph.groups[group as usize].in_flight += 1;
+                    graph.groups[group as usize].resources.push(signal.id);
+                }
+                if new_question { group = graph.hold_inputs(key_node, group); }
+                res.group.set(group);
+                res.in_flight.set(true);
+            }
+            graph.write(signal.id, ALL);
+            if let Some(task) = current.take() { cx.cancel(task); }
+            current = Some(cx.task(fetch(key), move |cx, answer| {
+                let graph = cx.graph.get_mut();
+                let group = if res.counted.get() { graph.find(res.group.get()) } else { 0 };
+                // SAFETY: `&mut Cx`: no reference into the slots is alive.
+                let (committed, staged) = unsafe { (&mut *res.committed.get(), &mut *res.staged.get()) };
+                // A staged answer whose hold committed is final.
+                if res.staged_group.get() != 0 && !graph.open(res.staged_group.get()) {
+                    if let Some(old) = staged.take() { *committed = Some(old); }
+                    res.staged_group.set(0);
+                }
+                // An answer in an open hold waits in it; any other is final.
+                if graph.open(group) { *staged = Some(answer); res.staged_group.set(group); } else { *committed = Some(answer); *staged = None; res.staged_group.set(0); }
+                res.in_flight.set(false);
+                res.landings.set(res.landings.get() + 1);
+                if res.counted.replace(false) {
+                    let root = graph.find(res.group.get());
+                    graph.groups[root as usize].in_flight -= 1;
+                    if graph.groups[root as usize].in_flight == 0 { graph.ready.push(root); }
+                }
+                graph.write(signal.id, ALL);
+            }));
+        });
+        res
+    }
+
+    /// Whether a cell's value is the committed answer to an old question
+    /// while a new one is in a hold, as Solid's `isPending`: false before the
+    /// first answer (loading has no verdict) and during a quiet
+    /// [`Cx::reload`]. Its reader re-runs when the verdict changes, and is
+    /// not held by it, so a spinner shows while the content holds.
+    pub fn is_pending<H: Read<'s> + ?Sized>(&self, handle: &'s H) -> bool {
+        let id = handle.node();
+        self.refresh(id);
+        // A probe: its reader re-runs when the verdict changes, but is not
+        // held by it (a spinner must show during the hold).
+        self.graph.borrow_mut().track_quiet(id, ALL);
+        self.graph.borrow().nodes[id as usize].hold & Hold::PENDING != 0
+    }
+
+    /// The newest value, as Solid's `latest`: what rules see, including
+    /// answers landed in a hold that has not committed (outside rules, a
+    /// plain read shows the committed value instead). It escapes the hold:
+    /// a rule that reads through `latest` re-runs on changes but is not
+    /// held, so it renders ahead (a selection highlight before the
+    /// selected item's data arrives).
+    pub fn latest<H: Read<'s> + ?Sized>(&self, handle: &'s H) -> &H::Value {
+        let id = handle.node();
+        self.refresh(id);
+        self.graph.borrow_mut().track_quiet(id, handle.aspects());
+        // SAFETY: as in `read`.
+        unsafe { &*handle.value_ptr() }
+    }
+
+    /// Asks a resource's question again, quietly, as Solid's `refresh`.
+    pub fn reload<T>(&mut self, res: &'s Resource<'s, T>) {
+        self[res.reloads] += 1;
+    }
+
+    /// Whether the running cell has read anything pending so far.
+    fn run_pending(&self) -> bool {
+        self.graph.borrow().runs.last().is_some_and(|run| run.hold & (Hold::PENDING | Hold::LOADING) != 0)
+    }
+
+    /// Writes the running cell's value; see [`Cx::store_at`].
+    #[inline]
+    fn store<T>(&self, slot: &mut T, value: T) {
+        let pending = self.graph.borrow().runs.last().is_some_and(|run| run.hold & Hold::PENDING != 0);
+        if !pending { *slot = value; return; }
+        let node = self.graph.borrow().computing.expect("a run is active").0;
+        self.hold(node, slot, value);
+    }
+
+    /// Writes `node`'s value. If the running cell is pending but its last
+    /// run was final, and `node` holds nothing yet, the old value is held:
+    /// it is the last final one, which reads outside rules keep seeing. (A
+    /// cell never final has none to hold.) Returns whether it held.
+    #[inline]
+    fn store_at<T>(&self, node: u32, slot: &mut T, value: T) -> bool {
+        let pending = self.graph.borrow().runs.last().is_some_and(|run| run.hold & Hold::PENDING != 0);
+        if !pending { *slot = value; return false; }
+        self.hold(node, slot, value)
+    }
+
+    #[cold]
+    fn hold<T>(&self, node: u32, slot: &mut T, value: T) -> bool {
+        let mut graph = self.graph.borrow_mut();
+        let pending = true;
+        let (running, _) = graph.computing.expect("a run is active");
+        // With no copy kept yet, the value in place is the last final one,
+        // if the cell was ever final: any earlier pending overwrite kept one.
+        let was_final = graph.nodes[running as usize].has_final;
+        if pending && was_final && !graph.held.contains_key(&node) {
+            let old = Box::into_raw(Box::new(core::mem::replace(slot, value)));
+            graph.held.insert(node, Owned { ptr: old as *mut u8, drop: drop_box::<T> });
+            return true;
+        }
+        *slot = value;
+        false
+    }
+
+    /// Drops what `node` holds: it is final, or was written directly.
+    fn release(&self, node: u32) {
+        let held = self.graph.borrow_mut().held.remove(&node);
+        // SAFETY: the held value was boxed by `store_at`, and is dropped
+        // once, outside the borrow (its drop cannot reach the graph). No
+        // reference to it is alive: one is handed out only while the node
+        // is clean, and it is released only when the node runs or is
+        // written, which needs it not clean or `&mut Cx` (S4).
+        if let Some(held) = held { unsafe { (held.drop)(held.ptr) }; }
+    }
+
+    /// Whether reads now see held values: outside rules, during a
+    /// transition.
+    #[inline]
+    fn holding(&self) -> bool {
+        let graph = self.graph.borrow();
+        graph.computing.is_none() && !graph.held.is_empty()
+    }
+
+    /// A collection key's value as this read sees it.
+    #[inline]
+    fn slot_value<'a, K, V>(&'a self, slot: &'a Slot<K, V>, holding: bool) -> Option<&'a V> {
+        if holding && let Some(held) = self.graph.borrow().held.get(&slot.node) {
+            // SAFETY: a key's held copy is its `Option<V>`, live while held
+            // (see `release`).
+            return unsafe { &*(held.ptr as *const Option<V>) }.as_ref();
+        }
+        slot.value.as_ref()
+    }
+
+    /// Adds transition state to the running cell.
+    fn mark(&self, hold: u8, group: u32) {
+        let mut graph = self.graph.borrow_mut();
+        let current = graph.runs.last().expect("a run is active").group;
+        let joined = graph.union(current, group);
+        let run = graph.runs.last_mut().expect("a run is active");
+        run.hold |= hold;
+        run.group = joined;
+    }
+
+    /// The running cell's transition state so far; clears it.
+    fn take_hold(&self) -> (u8, u32) {
+        let mut graph = self.graph.borrow_mut();
+        let run = graph.runs.last_mut().expect("a run is active");
+        (core::mem::take(&mut run.hold), core::mem::take(&mut run.group))
+    }
+
+    /// A loading boundary, as Solid 2.0's `Loading`: while `content` is
+    /// loading (an async value it read has no committed answer), the cell
+    /// shows `fallback` and is not loading itself, so effects below it apply.
+    /// Once it has shown content it is disarmed: a later hold does not bring
+    /// the fallback back; the content stays, pending, at its committed value.
+    ///
+    /// ```
+    /// use std::future::pending;
+    /// craft_reactive::root(|cx| {
+    ///     let slow = cx.resource(|_| (), |()| pending::<u32>());
+    ///     let view = cx.loading(|cx| format!("{:?}", cx[slow]), |_| "loading".into());
+    ///     assert_eq!(cx[view], "loading");
+    /// });
+    /// ```
+    pub fn loading<T: PartialEq + 's>(&mut self, content: impl Fn(&Cx<'s, 'env>) -> T + 's, fallback: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Derived<'s, T> {
+        let armed = core::cell::Cell::new(true);
+        let step = move |cx: &Cx<'s, 'env>| -> T {
+            let new = content(cx);
+            if !armed.get() { return new; }
+            let (hold, group) = cx.take_hold();
+            if hold & Hold::LOADING != 0 { return fallback(cx); }
+            armed.set(false);
+            cx.mark(hold, group);
+            new
+        };
+        let id = self.add_node(Kind::Input);
+        let first = self.run_tracked(id, || step(self));
+        let cell = self.alloc(Derived { id, value: UnsafeCell::new(first), _brand: PhantomData });
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(Loading { cell, step });
+        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(compute);
+        // SAFETY: as in `input`.
+        unsafe { &*cell }
+    }
+
+    /// An error boundary, as Solid's, with errors as values: a cell showing
+    /// `content`'s value, or `fallback(error)` when it is an error. A rule
+    /// passes an error up with `?`. [`Cx::reset`] on the boundary reloads
+    /// the resources it read, to try again.
+    ///
+    /// ```
+    /// craft_reactive::root(|cx| {
+    ///     let input = cx.input(String::from("12"));
+    ///     let parsed = cx.derive(|cx| cx[input].parse::<i32>());
+    ///     let view = cx.catch(|cx| Ok::<_, std::num::ParseIntError>((cx[parsed].clone()? * 2).to_string()), |_, e| format!("error: {e}"));
+    ///     assert_eq!(cx[view], "24");
+    ///     cx[input] = "x".into();
+    ///     assert_eq!(cx[view], "error: invalid digit found in string");
+    /// });
+    /// ```
+    pub fn catch<T: PartialEq + 's, E: 's>(&mut self, content: impl Fn(&Cx<'s, 'env>) -> Result<T, E> + 's, fallback: impl Fn(&Cx<'s, 'env>, &E) -> T + 's) -> &'s Derived<'s, T> {
+        self.derive(move |cx| match content(cx) {
+            Ok(value) => value,
+            Err(error) => fallback(cx, &error),
+        })
+    }
+
+    /// Reloads every resource `handle` read, directly or through other
+    /// cells, as an error boundary's reset.
+    pub fn reset<H: Read<'s> + ?Sized>(&mut self, handle: &'s H) {
+        let graph = self.graph.get_mut();
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut stack = alloc::vec![handle.node()];
+        let mut found = Vec::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) { continue; }
+            if let Some(&(_, reloads)) = self.resources.iter().find(|r| r.0 == id) { found.push(reloads); }
+            stack.extend(graph.nodes[id as usize].sources.iter().map(|s| s.0));
+        }
+        self.transaction(|cx| for reloads in found { cx[reloads] += 1; });
+    }
+
+    /// A side effect: `compute` reads cells like a derive, and `apply`
+    /// receives its result with `&mut Cx` (untracked, may write). `apply`
+    /// runs once now, then at the end of every transaction in which
+    /// `compute` re-ran: when something it read changed. Put a derive in
+    /// front to skip equal results. Its writes start the next round.
+    pub fn effect<T: 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 's, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 's) -> Effect<'s> {
+        self.effect_with(false, compute, apply)
+    }
+
+    /// An effect; a `fetcher` (a resource's) is delivered before others in
+    /// each round, and holds only while its question waits on another.
+    fn effect_with<T: 's>(&mut self, fetcher: bool, compute: impl Fn(&Cx<'s, 'env>) -> T + 's, mut apply: impl FnMut(&mut Cx<'s, 'env>, T) + 's) -> Effect<'s> {
+        let id = self.add_node(Kind::Input);
+        let first = self.run_tracked(id, || compute(self));
+        // Owned by the effect's slot, not the root: a disposed effect frees it.
+        let slot = Box::into_raw(Box::new(EffectCompute { value: UnsafeCell::new(None), compute }));
+        let compute_owned = owned_box(slot);
+        let recompute: *const (dyn Recompute<'s, 'env> + 's) = slot;
+        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(recompute);
+        let index = self.free_outputs.pop().unwrap_or(self.outputs.len());
+        let out = self.add_node(Kind::Output(index));
+        let graph = self.graph.get_mut();
+        graph.nodes[id as usize].subscribers.push(out);
+        graph.nodes[out as usize].sources.push((id, ALL));
+        let seen = graph.nodes[id as usize].version;
+        let run = move |cx: &mut Cx<'s, 'env>| {
+            // SAFETY: `&mut Cx`: the effect's compute is not running, and
+            // nothing else reads its slot.
+            // Held while its compute read something loading: it applies once
+            // everything it read is final, so it never shows a mix.
+            let held = if fetcher { Hold::WAITING } else { Hold::PENDING | Hold::LOADING };
+            if cx.graph.get_mut().nodes[id as usize].hold & held != 0 { return; }
+            if let Some(value) = unsafe { &mut *(*slot).value.get() }.take() {
+                cx.run_cleanups(index);
+                let outer = cx.applying.replace(index);
+                apply(cx, value);
+                cx.applying = outer;
+            }
+        };
+        let generation = self.outputs.get(index).map_or(0, |o| o.generation.wrapping_add(1));
+        let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(Box::new(run)), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation };
+        if index == self.outputs.len() { self.outputs.push(output); } else { self.outputs[index] = output; }
+        // SAFETY: as above.
+        unsafe { *(*slot).value.get() = Some(first) };
+        self.transaction(|cx| cx.deliver_now(index));
+        Effect { index, generation, _brand: PhantomData }
+    }
+
+    /// Registers `cleanup` to run before the current effect's next `apply`,
+    /// when it is disposed, and when the root ends, as Solid's `onCleanup`.
+    /// Outside an `apply`, it runs when the root ends. For what an `apply`
+    /// starts: a task to cancel, an effect to dispose, a listener to remove.
+    ///
+    /// ```
+    /// craft_reactive::root(|cx| {
+    ///     let id = cx.input(1);
+    ///     let log = cx.input(Vec::new());
+    ///     cx.effect(|cx| cx[id], move |cx, id| {
+    ///         cx[log].push(format!("open {id}"));
+    ///         cx.on_cleanup(move |cx| cx[log].push(format!("close {id}")));
+    ///     });
+    ///     cx[id] = 2;
+    ///     cx.transaction(|_| {});
+    ///     assert_eq!(cx[log], ["open 1", "close 1", "open 2"]);
+    /// });
+    /// ```
+    pub fn on_cleanup(&mut self, cleanup: impl FnOnce(&mut Cx<'s, 'env>) + 's) {
+        match self.applying {
+            Some(index) => self.outputs[index].cleanups.push(Box::new(cleanup)),
+            None => self.root_cleanups.push(Box::new(cleanup)),
+        }
+    }
+
+    /// Runs an effect's cleanups, newest first, in one transaction.
+    fn run_cleanups(&mut self, index: usize) {
+        if self.outputs[index].cleanups.is_empty() { return; }
+        let cleanups = core::mem::take(&mut self.outputs[index].cleanups);
+        self.transaction(|cx| for cleanup in cleanups.into_iter().rev() { cleanup(cx); });
+    }
+
+    /// Ends the root: stops every effect and runs all cleanups. Not on
+    /// unwind; then the closures are only dropped.
+    fn teardown(&mut self) {
+        for index in 0..self.outputs.len() {
+            self.outputs[index].removed = true;
+            self.outputs[index].run = None;
+            self.run_cleanups(index);
+        }
+        while let Some(cleanup) = self.root_cleanups.pop() { self.transaction(cleanup); }
+    }
+
+    /// Runs an output's sink now, whatever its sources did.
+    fn deliver_now(&mut self, w: usize) {
+        if let Some(mut run) = self.outputs[w].run.take() {
+            run(self);
+            if !self.outputs[w].removed { self.outputs[w].run = Some(run); }
+        }
+    }
+
+    /// Stops an effect: it never runs again (R6), and what it alone read
+    /// may be collected.
+    pub fn dispose(&mut self, effect: Effect<'s>) {
+        let out = &mut self.outputs[effect.index];
+        if out.removed || out.generation != effect.generation { return; }
+        out.removed = true;
+        out.run = None;
+        self.run_cleanups(effect.index);
+        let node = self.outputs[effect.index].node;
+        let sources = core::mem::take(&mut self.outputs[effect.index].sources);
+        let graph = self.graph.get_mut();
+        for &source in &sources {
+            let subs = &mut graph.nodes[source as usize].subscribers;
+            subs.retain(|&s| s != node);
+            // The effect's compute cell has no reader now: unlink it too.
+            for (upstream, _) in core::mem::take(&mut graph.nodes[source as usize].sources) {
+                let subs = &mut graph.nodes[upstream as usize].subscribers;
+                subs.retain(|&s| s != source);
+                if subs.is_empty() { graph.orphans.push(upstream); }
+            }
+        }
+        // Free the effect's nodes and its compute: nothing reads them, and
+        // their ids are reused.
+        for &id in sources.iter().chain([node].iter()) {
+            let n = &mut graph.nodes[id as usize];
+            n.kind = Kind::Free;
+            n.mark = Mark::Clean;
+            n.hold = 0;
+            n.subscribers.clear();
+            n.sources.clear();
+            graph.node_group.remove(&id);
+            graph.free.push(id);
+        }
+        for &id in sources.iter() { self.release(id); }
+        if let Some(compute) = self.outputs[effect.index].compute.take() {
+            // SAFETY: the compute's node is freed above, so nothing reaches
+            // it; it is dropped once. If this runs inside the effect's own
+            // `apply`, that closure no longer touches the compute.
+            unsafe { (compute.drop)(compute.ptr) };
+        }
+        self.free_outputs.push(effect.index);
+    }
+
+    /// Creates an empty collection.
+    pub fn keyed<K: Ord + Clone + 's, V: 's>(&mut self) -> &'s Keyed<'s, K, V> {
+        let structure = self.add_node(Kind::Input);
+        let changes = self.add_node(Kind::Input);
+        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
+        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), _brand: PhantomData });
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// A derived collection whose rule edits its previous output in place
+    /// (a [`Draft`]), as in Solid's `createProjection`. A reader of one key
+    /// re-runs only when that key's value changes. The rule re-runs when what
+    /// it read changes; how much it does then is up to it. For a collection
+    /// mapped or filtered entry by entry, use [`Cx::filter_map`], which
+    /// re-runs only the changed entries.
+    ///
+    /// ```
+    /// craft_reactive::root(|cx| {
+    ///     // A selection: changing it re-runs two readers, not all of them.
+    ///     let selected = cx.input(Some(2u32));
+    ///     let is_selected = cx.project(|cx, out| out.reconcile(cx[selected].map(|id| (id, ()))));
+    ///     assert!(cx.get(is_selected, &2).is_some());
+    ///     // A grouping: the rule rebuilds the groups; readers of unchanged
+    ///     // groups do not re-run.
+    ///     let tasks = cx.keyed::<u32, &str>();
+    ///     cx.insert(tasks, 1, "home");
+    ///     cx.insert(tasks, 2, "work");
+    ///     let by_tag = cx.project(|cx, out| {
+    ///         let mut groups = std::collections::BTreeMap::<&str, Vec<u32>>::new();
+    ///         for (&id, &tag) in cx.iter(tasks) { groups.entry(tag).or_default().push(id); }
+    ///         out.reconcile(groups);
+    ///     });
+    ///     assert_eq!(cx.get(by_tag, &"work"), Some(&vec![2]));
+    /// });
+    /// ```
+    pub fn project<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &mut Draft<'_, K, V>) + 's) -> &'s Projection<'s, K, V> {
+        let (driver, keyed) = self.projection();
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(ProjectRule { keyed, rule, held: UnsafeCell::new(Vec::new()) });
+        self.start(driver, compute);
+        // SAFETY: `Projection` is `repr(transparent)`.
+        unsafe { &*(keyed as *const Keyed<'s, K, V> as *const Projection<'s, K, V>) }
+    }
+
+    /// A collection mapped entry by entry, as in Solid's `mapArray`: `map`
+    /// runs once per source entry, and an entry whose `map` gives `None` is
+    /// left out. When an entry changes, or a cell its `map` read, only that
+    /// entry's `map` re-runs. Keys are the source's.
+    ///
+    /// ```
+    /// craft_reactive::root(|cx| {
+    ///     let tasks = cx.keyed::<u32, (bool, &str)>();
+    ///     cx.insert(tasks, 1, (false, "write"));
+    ///     cx.insert(tasks, 2, (true, "ship"));
+    ///     let open = cx.filter_map(tasks, |_, _, &(done, title)| (!done).then_some(title));
+    ///     assert_eq!(cx.iter(open).map(|(_, t)| *t).collect::<Vec<_>>(), ["write"]);
+    ///     cx.get_mut(tasks, &2).unwrap().0 = false; // re-runs task 2's map only
+    ///     assert_eq!(cx.len(open), 2);
+    /// });
+    /// ```
+    pub fn filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: Collection<'s, K, V> + ?Sized>(&mut self, source: &'s C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's) -> &'s Projection<'s, K, W> {
+        let source = source.keyed();
+        let (driver, out) = self.projection();
+        let graph = self.graph.get_mut();
+        let owner = graph.maps.len() as u32;
+        graph.maps.push((driver, Vec::new()));
+        let rule = MapRule { source, out, map, owner, entries: UnsafeCell::new(Vec::new()), any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0), adopted: RefCell::new(BTreeMap::new()) };
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(rule);
+        self.start(driver, compute);
+        // SAFETY: `Projection` is `repr(transparent)`.
+        unsafe { &*(out as *const Keyed<'s, K, W> as *const Projection<'s, K, W>) }
+    }
+
+    /// An empty projection and its driver node, not yet given a rule.
+    fn projection<K: Ord + Clone + 's, V: 's>(&mut self) -> (u32, &'s Keyed<'s, K, V>) {
+        let driver = self.add_node(Kind::Input);
+        // The two collection-wide flags exist before the projection, which
+        // is never written through its pointer after it is shared.
+        let (structure, structure_flag) = self.new_flag(driver);
+        let (changes, changes_flag) = self.new_flag(driver);
+        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
+        let flags = UnsafeCell::new(alloc::vec![structure_flag, changes_flag]);
+        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), _brand: PhantomData });
+        // SAFETY: as in `input`.
+        (driver, unsafe { &*ptr })
+    }
+
+    /// Gives a projection's driver its rule and runs it.
+    fn start(&mut self, driver: u32, compute: *const (dyn Recompute<'s, 'env> + 's)) {
+        let graph = self.graph.get_mut();
+        graph.nodes[driver as usize].kind = Kind::Derived(compute);
+        graph.nodes[driver as usize].mark = Mark::Dirty;
+        self.refresh(driver);
+    }
+
+    /// A new flag node of a projection, reading its driver.
+    fn flag<K, V>(&self, keyed: &'s Keyed<'s, K, V>, driver: u32) -> u32 {
+        let (node, flag) = self.new_flag(driver);
+        // SAFETY: the flag list changes only here, and nothing holds a
+        // reference to it.
+        unsafe { &mut *keyed.flags.get() }.push(flag);
+        node
+    }
+
+    /// A flag node reading `driver`, and its allocation (freed by its
+    /// projection).
+    fn new_flag(&self, driver: u32) -> (u32, *mut Flag) {
+        let node = self.new_node();
+        let flag = Box::into_raw(Box::new(Flag { driver, changed: core::cell::Cell::new(false) }));
+        let erased: *const (dyn Recompute<'s, 'env> + 's) = flag;
+        self.wire_flag(node, driver, erased);
+        (node, flag)
+    }
+
+    /// Mutable access to a collection's storage, with the changed slot
+    /// marked: its entry, `changes`, and its folds.
+    fn keyed_write<'a, K, V>(&'a mut self, keyed: &'s Keyed<'s, K, V>, slot: u32, structural: bool) -> &'a mut KeyedInner<'s, K, V> {
+        self.collect_if_many();
+        let graph = self.graph.get_mut();
+        // SAFETY: `&mut self` means no shared reference into any value is
+        // alive; the storage lives as long as the context.
+        let inner = unsafe { &mut *keyed.inner.get() };
+        graph.write(inner.slots[slot as usize].node, ALL);
+        graph.write(keyed.changes, ALL);
+        if structural { graph.write(keyed.structure, ALL); }
+        // SAFETY: folds are owned by the context and outlive the collection's use.
+        for &fold in &inner.folds { unsafe { (*fold).touch(slot) }; }
+        inner
+    }
+
+    /// Inserts or replaces a key's value; returns the old value.
+    pub fn insert<K: Ord + Clone, V>(&mut self, keyed: &'s Keyed<'s, K, V>, key: K, value: V) -> Option<V> {
+        // SAFETY: `&mut self`: no shared reference into the collection is alive.
+        let inner = unsafe { &mut *keyed.inner.get() };
+        let slot = match inner.index.get(&key) {
+            Some(&slot) => slot,
+            None => {
+                let adopted = keyed.absent.borrow_mut().remove(&key);
+                let node = adopted.unwrap_or_else(|| self.add_node(Kind::Input));
+                let inner = unsafe { &mut *keyed.inner.get() };
+                let slot = inner.slots.len() as u32;
+                inner.slots.push(Slot { node, key: key.clone(), value: None });
+                inner.index.insert(key, slot);
+                slot
+            }
+        };
+        let structural = unsafe { &*keyed.inner.get() }.slots[slot as usize].value.is_none();
+        self.keyed_write(keyed, slot, structural).slots[slot as usize].value.replace(value)
+    }
+
+    /// Removes a key; returns its value.
+    pub fn remove<K: Ord, V>(&mut self, keyed: &'s Keyed<'s, K, V>, key: &K) -> Option<V> {
+        // SAFETY: `&mut self`: no shared reference into the collection is alive.
+        let inner = unsafe { &*keyed.inner.get() };
+        let &slot = inner.index.get(key)?;
+        inner.slots[slot as usize].value.as_ref()?;
+        self.keyed_write(keyed, slot, true).slots[slot as usize].value.take()
+    }
+
+    /// A key's value, to change in place. The entry counts as changed.
+    pub fn get_mut<K: Ord, V>(&mut self, keyed: &'s Keyed<'s, K, V>, key: &K) -> Option<&mut V> {
+        // SAFETY: `&mut self`: no shared reference into the collection is alive.
+        let inner = unsafe { &*keyed.inner.get() };
+        let &slot = inner.index.get(key)?;
+        inner.slots[slot as usize].value.as_ref()?;
+        self.keyed_write(keyed, slot, false).slots[slot as usize].value.as_mut()
+    }
+
+    /// The collection's storage, for reading, with a projection brought up
+    /// to date first.
+    #[inline]
+    fn keyed_read<K, V>(&self, keyed: &'s Keyed<'s, K, V>) -> &KeyedInner<'s, K, V> {
+        if let Some(driver) = keyed.driver { self.refresh(driver); }
+        // SAFETY: a collection's entries change only through `&mut Cx`, and
+        // a projection's only while its driver is not clean, which it is now
+        // and stays for this shared borrow of the context (S4).
+        unsafe { &*keyed.inner.get() }
+    }
+
+    /// Reads a collection node: brings a projection's flag up to date, then
+    /// tracks it.
+    #[inline]
+    fn read_node(&self, node: u32) {
+        self.refresh(node);
+        self.track(node, ALL);
+    }
+
+    /// A key's value. Tracks that key only; for an absent key, insertions
+    /// and removals.
+    pub fn get<K: Ord + Clone + 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C, key: &K) -> Option<&V> {
+        let keyed = collection.keyed();
+        let inner = self.keyed_read(keyed);
+        match inner.index.get(key) {
+            Some(&slot) => {
+                let entry = &inner.slots[slot as usize];
+                // A removed key keeps its slot; reinserting writes its node.
+                self.read_node(entry.node);
+                self.slot_value(entry, self.holding())
+            }
+            None => {
+                let existing = keyed.absent.borrow().get(key).copied();
+                let node = existing.unwrap_or_else(|| {
+                    let node = match keyed.driver { Some(driver) => self.flag(keyed, driver), None => self.new_node() };
+                    keyed.absent.borrow_mut().insert(key.clone(), node);
+                    node
+                });
+                self.read_node(node);
+                None
+            }
+        }
+    }
+
+    /// The number of keys. Tracks insertions and removals.
+    pub fn len<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C) -> usize {
+        let keyed = collection.keyed();
+        let inner = self.keyed_read(keyed);
+        self.read_node(keyed.structure);
+        let holding = self.holding();
+        inner.slots.iter().filter(|s| self.slot_value(s, holding).is_some()).count()
+    }
+
+    /// The keys in order. Tracks insertions and removals, not values.
+    pub fn keys<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C) -> impl Iterator<Item = &K> {
+        let keyed = collection.keyed();
+        let inner = self.keyed_read(keyed);
+        self.read_node(keyed.structure);
+        let holding = self.holding();
+        inner.index.iter().filter(move |&(_, &slot)| self.slot_value(&inner.slots[slot as usize], holding).is_some()).map(|(k, _)| k)
+    }
+
+    /// Every entry in key order. Tracks every change.
+    pub fn iter<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C) -> impl Iterator<Item = (&K, &V)> {
+        let keyed = collection.keyed();
+        let inner = self.keyed_read(keyed);
+        self.read_node(keyed.changes);
+        let holding = self.holding();
+        inner.index.iter().filter_map(move |(k, &slot)| self.slot_value(&inner.slots[slot as usize], holding).map(|v| (k, v)))
+    }
+
+    /// A derived cell per key: `rule` runs for a key on its first read
+    /// ([`Cx::at`]), and again only when what it read changes. Members are
+    /// created on demand, also from inside other rules.
+    pub fn family<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &K) -> V + 's) -> &'s Family<'s, K, V> {
+        self.recursive_family(move |cx, _, key| rule(cx, key))
+    }
+
+    /// A family whose rule may read other keys of the same family, for
+    /// attributes defined over a structure (a node's depth from its
+    /// parent's, a folder's size from its children's). A key that reaches
+    /// itself is a cycle and panics.
+    pub fn recursive_family<K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &'s Family<'s, K, V>, &K) -> V + 's>(&mut self, rule: F) -> &'s Family<'s, K, V> {
+        let rule = Box::into_raw(Box::new(RuleFor::<'env, F>(rule, PhantomData)));
+        let rule_owned = Owned { ptr: rule as *mut u8, drop: drop_box::<RuleFor<'env, F>> };
+        let family = Family { members: RefCell::new(BTreeMap::new()), rule, rule_owned, _brand: PhantomData };
+        let ptr = self.alloc(family);
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// A family's value for `key`, creating its cell on first read.
+    pub fn at<K: Ord + Clone, V: PartialEq>(&self, family: &'s Family<'s, K, V>, key: &K) -> &V {
+        let existing = family.members.borrow().get(key).copied();
+        let cell = match existing {
+            Some(Some(member)) => member.cell,
+            Some(None) => panic!("cycle: a family member read while it is being created"),
+            None => self.create_member(family, key),
+        };
+        // SAFETY: members live as long as their family, which lives as long
+        // as the context.
+        self.read(unsafe { &*cell }, true)
+    }
+
+    fn create_member<K: Ord + Clone, V: PartialEq>(&self, family: &'s Family<'s, K, V>, key: &K) -> *const Derived<'s, V> {
+        family.members.borrow_mut().insert(key.clone(), None);
+        let id = self.new_node();
+        // If the rule panics (a cycle, say), the member was never made:
+        // forget the placeholder, so a later read creates it afresh instead
+        // of reporting a cycle forever, and free the node its partial run
+        // subscribed.
+        struct Abandon<'a, 's, 'env, K: Ord, V> { cx: &'a Cx<'s, 'env>, family: &'s Family<'s, K, V>, key: &'a K, id: u32, done: bool }
+        impl<K: Ord, V> Drop for Abandon<'_, '_, '_, K, V> {
+            fn drop(&mut self) {
+                if self.done { return; }
+                if let Ok(mut members) = self.family.members.try_borrow_mut() { members.remove(self.key); }
+                if let Ok(mut graph) = self.cx.graph.try_borrow_mut() {
+                    let id = self.id;
+                    for (source, _) in core::mem::take(&mut graph.nodes[id as usize].sources) {
+                        graph.nodes[source as usize].subscribers.retain(|&s| s != id);
+                    }
+                    graph.node_group.remove(&id);
+                    graph.nodes[id as usize].kind = Kind::Free;
+                    graph.nodes[id as usize].mark = Mark::Clean;
+                    graph.free.push(id);
+                }
+            }
+        }
+        let mut abandon = Abandon { cx: self, family, key, id, done: false };
+        // SAFETY: the rule lives as long as the family; `self` is the
+        // context it was made in.
+        let value = self.run_tracked(id, || unsafe { (*family.rule).compute(self as *const Self as *const (), family, key) });
+        abandon.done = true;
+        let cell = Box::into_raw(Box::new(Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }));
+        let compute = Box::into_raw(Box::new(MemberCompute { cell, key: key.clone(), family }));
+        let owned = [
+            Owned { ptr: compute as *mut u8, drop: drop_box::<MemberCompute<'s, K, V>> },
+            Owned { ptr: cell as *mut u8, drop: drop_box::<Derived<'s, V>> },
+        ];
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = compute;
+        let mut graph = self.graph.borrow_mut();
+        graph.nodes[id as usize].kind = Kind::Derived(compute);
+        // Read untracked or by nobody, it is collected after the transaction.
+        graph.orphans.push(id);
+        family.members.borrow_mut().insert(key.clone(), Some(Member { cell, owned }));
+        cell
+    }
+
+    /// An aggregate over a collection, kept incrementally: `map` gives each
+    /// entry's contribution, and a change to one entry costs one `map` call,
+    /// not a rescan. Read it like any derived cell.
+    pub fn fold<K: 's, V: 's, A: Group + 's, C: Collection<'s, K, V> + ?Sized>(&mut self, collection: &'s C, map: impl Fn(&K, &V) -> A + 's) -> &'s Derived<'s, A> {
+        let keyed = collection.keyed();
+        if let Some(driver) = keyed.driver { self.refresh(driver); }
+        let id = self.add_node(Kind::Input);
+        let cell = self.alloc(Derived { id, value: UnsafeCell::new(A::zero()), _brand: PhantomData });
+        // SAFETY: `&mut self`: no shared reference into the collection is alive.
+        let inner = unsafe { &mut *keyed.inner.get() };
+        let live: Vec<u32> = (0..inner.slots.len() as u32).filter(|&s| inner.slots[s as usize].value.is_some()).collect();
+        let queued = (0..inner.slots.len()).map(|s| inner.slots[s].value.is_some()).collect();
+        let state = self.alloc(FoldState { cell, keyed, map, pending: UnsafeCell::new(live), queued: UnsafeCell::new(queued), contributions: UnsafeCell::new(Vec::new()) });
+        let touch: *const (dyn Touch + 's) = state;
+        unsafe { &mut *keyed.inner.get() }.folds.push(touch);
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = state;
+        let graph = self.graph.get_mut();
+        graph.nodes[id as usize].kind = Kind::Derived(compute);
+        graph.nodes[id as usize].mark = Mark::Dirty;
+        self.refresh(id);
+        // SAFETY: as in `input`.
+        unsafe { &*cell }
+    }
+
+    fn new_node(&self) -> u32 {
+        self.graph.borrow_mut().add(Kind::Input)
+    }
+
+    /// Makes `node` a cell computed by `flag`, reading `index`.
+    fn wire_flag(&self, node: u32, index: u32, flag: *const (dyn Recompute<'s, 'env> + 's)) {
+        let mut graph = self.graph.borrow_mut();
+        graph.nodes[node as usize].kind = Kind::Derived(flag);
+        graph.nodes[node as usize].sources.push((index, ALL));
+        graph.nodes[index as usize].subscribers.push(node);
+    }
+
+    /// Runs `future` and delivers its output as `done(cx, output)`, in a
+    /// transaction of its own, from the [`Cx::poll`] that finds it ready.
+    /// Streams, timers and resources are compositions: a task whose `done`
+    /// writes an input and starts the next task.
+    pub fn task<T: 's>(&mut self, future: impl Future<Output = T> + 's, done: impl FnOnce(&mut Cx<'s, 'env>, T) + 's) -> Task<'s> {
+        let mut future = Box::pin(future);
+        let mut done = Some(done);
+        self.spawn(TaskSlot {
+            poll: Box::new(move |waker| match future.as_mut().poll(waker) {
+                Poll::Ready(output) => {
+                    let done = done.take().expect("a finished task is not polled again");
+                    Poll::Ready(Box::new(move |cx: &mut Cx<'s, 'env>| done(cx, output)) as Deliver<'s, 'env>)
+                }
+                Poll::Pending => Poll::Pending,
+            }),
+            once: true,
+        })
+    }
+
+    fn spawn(&mut self, slot: TaskSlot<'s, 'env>) -> Task<'s> {
+        let tasks = self.tasks.get_mut();
+        let index = match tasks.iter().position(Option::is_none) {
+            Some(i) => { tasks[i] = Some(slot); i }
+            None => { tasks.push(Some(slot)); self.generations.push(0); tasks.len() - 1 }
+        };
+        self.generations[index] = self.generations[index].wrapping_add(1);
+        Task { index, generation: self.generations[index], _brand: PhantomData }
+    }
+
+    /// Stops a task: its future is dropped, which cancels it. A task that
+    /// already finished is left alone, as is whatever reuses its slot.
+    pub fn cancel(&mut self, task: Task<'s>) {
+        if self.generations[task.index] != task.generation { return; }
+        if let Some(slot) = self.tasks.get_mut().get_mut(task.index) { *slot = None; }
+    }
+
+    /// Polls every task once with the host's waker, and delivers what is
+    /// ready, each in its own transaction. Returns whether tasks remain.
+    pub fn poll(&mut self, waker: &mut Context<'_>) -> bool {
+        let mut ready = Vec::new();
+        let count = self.tasks.get_mut().len();
+        for i in 0..count {
+            // Polled outside any borrow of the task list: a future cannot
+            // reach the context, but delivery below may add tasks.
+            let Some(mut slot) = self.tasks.get_mut()[i].take() else { continue };
+            let result = (slot.poll)(waker);
+            let keep = !(slot.once && result.is_ready());
+            if keep && self.tasks.get_mut()[i].is_none() { self.tasks.get_mut()[i] = Some(slot); }
+            if let Poll::Ready(deliver) = result { ready.push(deliver); }
+        }
+        for deliver in ready { self.transaction(deliver); }
+        self.tasks.get_mut().iter().any(Option::is_some)
+    }
+
+    /// Groups writes: outputs are delivered once, when the outermost transaction ends.
+    pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.depth += 1;
+        let out = f(self);
+        self.depth -= 1;
+        if self.depth == 0 { self.flush(); }
+        out
+    }
+
+    /// Writes `value` unless it equals the current one.
+    pub fn set<H: Write<'s, Value = T> + ?Sized, T: PartialEq>(&mut self, place: &'s H, value: T) {
+        if self[place] != value { self[place] = value; }
+    }
+
+    /// Writes `value` and returns the old one.
+    pub fn replace<T>(&mut self, state: &'s Input<'s, T>, value: T) -> T {
+        core::mem::replace(&mut self[state], value)
+    }
+
+    /// Writes `T::default()` and returns the old value.
+    pub fn take<T: Default>(&mut self, state: &'s Input<'s, T>) -> T {
+        core::mem::take(&mut self[state])
+    }
+
+    /// Reads without recording a dependency.
+    pub fn untracked<H: Read<'s> + ?Sized>(&self, handle: &'s H) -> &H::Value {
+        self.read(handle, false)
+    }
+
+    /// Takes the diagnostics reported so far.
+    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
+        core::mem::take(&mut self.graph.get_mut().diagnostics)
+    }
+
+    #[doc(hidden)]
+    /// Graph nodes allocated, freed ones included: for tests of reuse.
+    pub fn __node_count(&self) -> usize { self.graph.borrow().nodes.len() }
+
+    #[doc(hidden)]
+    /// Bytes per graph node and per edge (one subscriber entry plus one
+    /// source entry), for benchmarks.
+    pub fn __sizes() -> (usize, usize) {
+        (core::mem::size_of::<Node<'s, 'env>>(), core::mem::size_of::<(u32, Aspects)>() + core::mem::size_of::<u32>())
+    }
+
+    #[inline]
+    fn read<H: Read<'s> + ?Sized>(&self, handle: &'s H, track: bool) -> &H::Value {
+        let id = handle.node();
+        // Fast path, one borrow: nothing queued, and the cell needs no
+        // refresh (an input, or a clean derived cell).
+        {
+            let mut graph = self.graph.borrow_mut();
+            let node = &graph.nodes[id as usize];
+            let current = !matches!(node.kind, Kind::Derived(_)) || node.mark == Mark::Clean;
+            let hold = node.hold;
+            if current {
+                if track { graph.track(id, handle.aspects()); }
+                if graph.computing.is_none() && (hold != 0 || !graph.held.is_empty()) && let Some(ptr) = Self::outside(&graph, handle, id, hold) {
+                    // SAFETY: as below, for the held copy (see `release`).
+                    return unsafe { &*ptr };
+                }
+                // SAFETY: as below.
+                return unsafe { &*handle.value_ptr() };
+            }
+        }
+        self.refresh(id);
+        let mut graph = self.graph.borrow_mut();
+        if track { graph.track(id, handle.aspects()); }
+        // During a transition, a read outside rules sees the committed value.
+        let hold = graph.nodes[id as usize].hold;
+        if graph.computing.is_none() && let Some(ptr) = Self::outside(&graph, handle, id, hold) {
+            // SAFETY: as below, for the held copy (see `release`).
+            return unsafe { &*ptr };
+        }
+        drop(graph);
+        // SAFETY: the value lives as long as the context. It is clean (a
+        // cyclic read panicked above), so by S4 nothing writes it while this
+        // shared borrow of the context lasts.
+        unsafe { &*handle.value_ptr() }
+    }
+
+    /// What a read outside rules sees instead of the current value, if
+    /// anything: "not ready" while loading, the committed copy while held.
+    #[inline]
+    fn outside<H: Read<'s> + ?Sized>(graph: &Graph<'s, 'env>, handle: &H, id: u32, hold: u8) -> Option<*const H::Value> {
+        if hold != 0 && let Some(ptr) = handle.outside_ptr() { return Some(ptr); }
+        graph.held.get(&id).map(|held| handle.held_ptr(held.ptr))
+    }
+
+    /// Brings a derived cell up to date. Panics if it is computing (a cycle).
+    fn refresh(&self, id: u32) {
+        let (mark, kind, was) = {
+            let graph = self.graph.borrow();
+            let node = &graph.nodes[id as usize];
+            (node.mark, node.kind, node.hold)
+        };
+        let Kind::Derived(compute) = kind else { return };
+        match mark {
+            Mark::Clean => {}
+            // A reference to the old value would outlive the cell's run: a
+            // rule can reach a suspended outer rule's context (through a
+            // scoped thread-local, say), so the reference need not end
+            // inside this run, and the write after it would invalidate it.
+            Mark::Computing => panic!("cycle: cell {id} read while it is computing"),
+            Mark::Check | Mark::Dirty => {
+                if mark == Mark::Check {
+                    // Bring the sources up to date first; a changed one
+                    // raises this derived cell to dirty.
+                    // Indexed, not cloned: a cell's sources change only when
+                    // it runs, and it is not running.
+                    let mut i = 0;
+                    loop {
+                        let source = {
+                            let graph = self.graph.borrow();
+                            let node = &graph.nodes[id as usize];
+                            node.sources.get(i).map(|e| e.0)
+                        };
+                        let Some(source) = source else { break };
+                        self.refresh(source);
+                        if self.graph.borrow().nodes[id as usize].mark == Mark::Dirty { break; }
+                        i += 1;
+                    }
+                    let mut graph = self.graph.borrow_mut();
+                    if graph.nodes[id as usize].mark == Mark::Check {
+                        graph.nodes[id as usize].mark = Mark::Clean;
+                        return;
+                    }
+                }
+                // SAFETY: `compute` points into storage owned by the context.
+                let (mut changed, hold) = self.run_tracked_pending(id, || unsafe { (*compute).recompute(self) });
+                // A change of transition state is a change even if the value
+                // is equal: readers re-run to learn it.
+                if hold != was {
+                    changed = ALL;
+                    if hold & (Hold::PENDING | Hold::LOADING) == 0 { self.release(id); }
+                }
+                if changed != 0 { self.graph.borrow_mut().changed(id, changed); }
+            }
+        }
+    }
+
+    /// Runs a derived cell's function, recording its reads as its new
+    /// sources. The previous sources are kept and diffed at the end, so a
+    /// source read again keeps its subscription: re-running a reader of a
+    /// widely read cell costs nothing in that cell's subscriber list.
+    fn run_tracked<T>(&self, id: u32, f: impl FnOnce() -> T) -> T {
+        self.run_tracked_pending(id, f).0
+    }
+
+    /// [`Cx::run_tracked`], also returning whether the run is pending.
+    #[inline]
+    fn run_tracked_pending<T>(&self, id: u32, f: impl FnOnce() -> T) -> (T, u8) {
+        let outer = {
+            let mut graph = self.graph.borrow_mut();
+            graph.runs.push(Run { cursor: 0, tail: None, hold: 0, group: 0 });
+            graph.nodes[id as usize].mark = Mark::Computing;
+            graph.epoch += 1;
+            let epoch = graph.epoch;
+            graph.computing.replace((id, epoch))
+        };
+        // If the rule panics, the cell keeps its previous value and is left
+        // dirty, so the next read runs it again (§18).
+        struct Unwind<'a, 's, 'env> { graph: &'a RefCell<Graph<'s, 'env>>, id: u32, outer: Option<(u32, u64)>, done: bool }
+        impl Drop for Unwind<'_, '_, '_> {
+            fn drop(&mut self) {
+                if self.done { return; }
+                if let Ok(mut graph) = self.graph.try_borrow_mut() {
+                    let state = graph.end_run(self.id, self.outer);
+                    graph.settle(self.id, state);
+                    graph.nodes[self.id as usize].mark = Mark::Dirty;
+                }
+            }
+        }
+        let mut unwind = Unwind { graph: &self.graph, id, outer, done: false };
+        let out = f();
+        unwind.done = true;
+        let mut graph = self.graph.borrow_mut();
+        let state = graph.end_run(id, outer);
+        graph.settle(id, state);
+        graph.nodes[id as usize].mark = Mark::Clean;
+        (out, state.0)
+    }
+
+    #[inline]
+    fn track(&self, id: u32, aspects: Aspects) {
+        self.graph.borrow_mut().track(id, aspects);
+    }
+
+    fn flush(&mut self) {
+        if self.flushing { return; }
+        self.flushing = true;
+        let mut round = 0;
+        loop {
+            // Swapped with a spare, so delivery does not allocate.
+            let mut pending = core::mem::take(&mut self.spare);
+            core::mem::swap(&mut pending, &mut self.graph.get_mut().pending);
+            if pending.is_empty() {
+                self.spare = pending;
+                // Holds whose last fetch landed commit once nothing else is
+                // to run, so that a fetch a landing starts can still join.
+                if self.commit_ready() { continue; }
+                break;
+            }
+            if round == ROUND_LIMIT {
+                pending.sort_unstable();
+                pending.dedup();
+                let outputs: Vec<u32> = pending.iter().map(|&w| self.outputs[w].node).collect();
+                // Dropped, but brought up to date: a clean output must not
+                // read a cell that is not clean, or later writes would stop
+                // marking at that cell and never reach it again.
+                for &w in &pending {
+                    for i in 0..self.outputs[w].sources.len() {
+                        let source = self.outputs[w].sources[i];
+                        self.refresh(source);
+                        self.outputs[w].seen[i] = self.graph.get_mut().nodes[source as usize].version;
+                    }
+                }
+                let graph = self.graph.get_mut();
+                for &node in &outputs { graph.nodes[node as usize].mark = Mark::Clean; }
+                graph.diagnostics.push(Diagnostic::RoundLimit { outputs });
+                break;
+            }
+            round += 1;
+            let outputs = &self.outputs;
+            pending.sort_unstable_by_key(|&w| (!outputs[w].first, w));
+            pending.dedup();
+            for &w in &pending {
+                self.deliver(w);
+            }
+            pending.clear();
+            self.spare = pending;
+        }
+        self.graph.get_mut().written.clear();
+        self.collect_garbage();
+        self.flushing = false;
+    }
+
+    /// Commits the holds with no fetch in flight: their inputs are released
+    /// and their resources take their answers. Whether any committed.
+    fn commit_ready(&mut self) -> bool {
+        let graph = self.graph.get_mut();
+        if graph.ready.is_empty() { return false; }
+        let mut any = false;
+        for group in core::mem::take(&mut graph.ready) {
+            let root = graph.find(group);
+            let entry = &mut graph.groups[root as usize];
+            if entry.done || entry.in_flight != 0 { continue; }
+            entry.done = true;
+            let (inputs, resources) = (core::mem::take(&mut entry.inputs), core::mem::take(&mut entry.resources));
+            for input in inputs {
+                graph.nodes[input as usize].hold &= !Hold::PENDING;
+                graph.node_group.remove(&input);
+                graph.write(input, ALL);
+            }
+            for signal in resources { graph.write(signal, ALL); }
+            any = true;
+        }
+        any
+    }
+
+    /// Collects early when writes outside transactions let orphans pile up.
+    #[inline]
+    fn collect_if_many(&mut self) {
+        if self.graph.get_mut().orphans.len() > 1024 && !self.flushing { self.collect_garbage(); }
+    }
+
+    /// Frees family members that nothing reads, and what only they read.
+    fn collect_garbage(&mut self) {
+        while let Some(id) = self.graph.get_mut().orphans.pop() {
+            let graph = self.graph.get_mut();
+            let node = &graph.nodes[id as usize];
+            let Kind::Derived(compute) = node.kind else { continue };
+            if !node.subscribers.is_empty() || node.mark == Mark::Computing { continue; }
+            // SAFETY: `&mut self`, and nothing reads this node.
+            let Some(owned) = (unsafe { (*compute).dispose() }) else { continue };
+            // SAFETY: unlinked from its family above; nothing points to it.
+            for owned in owned { unsafe { (owned.drop)(owned.ptr) }; }
+            let graph = self.graph.get_mut();
+            for (source, _) in core::mem::take(&mut graph.nodes[id as usize].sources) {
+                let subs = &mut graph.nodes[source as usize].subscribers;
+                subs.retain(|&s| s != id);
+                if subs.is_empty() { graph.orphans.push(source); }
+            }
+            graph.nodes[id as usize].kind = Kind::Free;
+            graph.free.push(id);
+            // A reused id must not find this node's held value.
+            self.release(id);
+        }
+    }
+
+    fn deliver(&mut self, w: usize) {
+        if self.outputs[w].removed { return; }
+        for i in 0..self.outputs[w].sources.len() { self.refresh(self.outputs[w].sources[i]); }
+        let graph = self.graph.get_mut();
+        let mut changed = false;
+        for i in 0..self.outputs[w].sources.len() {
+            let source = self.outputs[w].sources[i];
+            let version = graph.nodes[source as usize].version;
+            if self.outputs[w].seen[i] != version {
+                self.outputs[w].seen[i] = version;
+                changed = true;
+            }
+        }
+        graph.nodes[self.outputs[w].node as usize].mark = Mark::Clean;
+        if !changed || self.outputs[w].removed { return; }
+        if let Some(mut run) = self.outputs[w].run.take() {
+            run(self);
+            // A sink may remove itself.
+            if !self.outputs[w].removed { self.outputs[w].run = Some(run); }
+        }
+    }
+}
+
+impl<'s, 'env> Graph<'s, 'env> {
+    /// Whether `id` is in the running cell's new sources (`reader`, `epoch`).
+    /// Whether `id` is among the sources the running cell (`reader`,
+    /// `epoch`) has read so far, `confirmed` of them; its index if so.
+    #[inline]
+    fn tracked_now(&self, id: u32, reader: u32, epoch: u64, confirmed: usize) -> Option<usize> {
+        let (r, e, index) = self.nodes[id as usize].stamp;
+        if r == reader && e == epoch { return Some(index as usize); }
+        // A nested run since this one started overwrote the stamp: look.
+        if e > epoch { return self.nodes[reader as usize].sources[..confirmed].iter().position(|s| s.0 == id); }
+        None
+    }
+
+    /// Records that the running cell read `aspects` of `id`.
+    #[inline]
+    fn track(&mut self, id: u32, aspects: Aspects) {
+        if self.nodes[id as usize].hold != 0 && self.computing.is_some_and(|(reader, _)| reader != id) { self.track_hold(id); }
+        self.track_quiet(id, aspects);
+    }
+
+    /// Records the read without taking on `id`'s transition state: a probe
+    /// such as `is_pending` re-runs on a change but is not itself held.
+    #[inline]
+    fn track_quiet(&mut self, id: u32, aspects: Aspects) {
+        let Some((reader, epoch)) = self.computing else { return };
+        if reader == id { return; }
+        let run = self.runs.last_mut().expect("a run is active");
+        let len = self.nodes[reader as usize].sources.len();
+        let confirmed = if run.tail.is_none() { run.cursor as usize } else { len };
+        if let Some(index) = self.tracked_now(id, reader, epoch, confirmed) {
+            self.nodes[reader as usize].sources[index].1 |= aspects;
+            self.nodes[id as usize].stamp = (reader, epoch, index as u32);
+            return;
+        }
+        let run = self.runs.last_mut().expect("a run is active");
+        if run.tail.is_none() {
+            let cursor = run.cursor as usize;
+            let sources = &mut self.nodes[reader as usize].sources;
+            if cursor < sources.len() && sources[cursor].0 == id {
+                // The same read as last run, in the same place.
+                sources[cursor].1 = aspects;
+                run.cursor += 1;
+                self.nodes[id as usize].stamp = (reader, epoch, cursor as u32);
+                return;
+            }
+            if cursor == sources.len() {
+                // Past the previous reads: a new source.
+                sources.push((id, aspects));
+                run.cursor += 1;
+                self.nodes[id as usize].stamp = (reader, epoch, cursor as u32);
+                self.nodes[id as usize].subscribers.push(reader);
+                return;
+            }
+            // The reads diverge: set the unread rest aside.
+            let mut tail = self.pool.pop().unwrap_or_default();
+            tail.extend(sources.drain(cursor..));
+            run.tail = Some(tail);
+        }
+        let index = self.nodes[reader as usize].sources.len();
+        self.nodes[reader as usize].sources.push((id, aspects));
+        self.nodes[id as usize].stamp = (reader, epoch, index as u32);
+        // Already subscribed if the previous run read it.
+        let known = self.runs.last().and_then(|r| r.tail.as_ref()).is_some_and(|tail| tail.iter().any(|s| s.0 == id));
+        if !known { self.nodes[id as usize].subscribers.push(reader); }
+    }
+
+    /// Ends a run: unsubscribes from the sources it no longer read.
+    #[inline]
+    /// Returns the run's transition state and hold group.
+    fn end_run(&mut self, id: u32, outer: Option<(u32, u64)>) -> (u8, u32) {
+        let (_, epoch) = self.computing.expect("a run is active");
+        let run = self.runs.pop().expect("a run is active");
+        let pending = (run.hold, run.group);
+        match run.tail {
+            None => {
+                // Reads matched in order; any previous source past the
+                // cursor was not read.
+                let cursor = run.cursor as usize;
+                while self.nodes[id as usize].sources.len() > cursor {
+                    let (source, _) = self.nodes[id as usize].sources.pop().expect("longer than the cursor");
+                    self.unsubscribe(source, id);
+                }
+            }
+            Some(mut tail) => {
+                let confirmed = self.nodes[id as usize].sources.len();
+                for &(source, _) in &tail {
+                    if self.tracked_now(source, id, epoch, confirmed).is_none() { self.unsubscribe(source, id); }
+                }
+                tail.clear();
+                self.pool.push(tail);
+            }
+        }
+        self.computing = outer;
+        pending
+    }
+
+    /// The running cell read `id`, which is in a transition.
+    #[cold]
+    fn track_hold(&mut self, id: u32) {
+        let hold = self.nodes[id as usize].hold;
+        let group = self.node_group.get(&id).copied().unwrap_or(0);
+        let joined = { let run = self.runs.last().expect("a run is active"); self.union(run.group, group) };
+        let run = self.runs.last_mut().expect("a run is active");
+        run.hold |= hold;
+        run.group = joined;
+    }
+
+    /// A node's state after a run: its bits and its group.
+    #[inline]
+    fn settle(&mut self, id: u32, (hold, group): (u8, u32)) {
+        let node = &mut self.nodes[id as usize];
+        let had = node.hold & (Hold::PENDING | Hold::LOADING) != 0;
+        node.hold = hold;
+        if hold & (Hold::PENDING | Hold::LOADING) == 0 { node.has_final = true; }
+        if group != 0 && hold & (Hold::PENDING | Hold::LOADING) != 0 {
+            let root = self.find(group);
+            self.node_group.insert(id, root);
+        } else if had {
+            self.node_group.remove(&id);
+        }
+    }
+
+    fn find(&mut self, mut g: u32) -> u32 {
+        while self.groups[g as usize].parent != g {
+            let parent = self.groups[g as usize].parent;
+            self.groups[g as usize].parent = self.groups[parent as usize].parent;
+            g = parent;
+        }
+        g
+    }
+
+    /// Merges two holds: they reveal together.
+    fn union(&mut self, a: u32, b: u32) -> u32 {
+        // A committed hold joins nothing.
+        let a = if self.open(a) { self.find(a) } else { 0 };
+        let b = if self.open(b) { self.find(b) } else { 0 };
+        if a == 0 { return b; }
+        if b == 0 { return a; }
+        if a == b { return a; }
+        let moved = core::mem::replace(&mut self.groups[b as usize], HoldGroup { parent: a, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true });
+        let root = &mut self.groups[a as usize];
+        root.in_flight += moved.in_flight;
+        root.inputs.extend(moved.inputs);
+        root.resources.extend(moved.resources);
+        a
+    }
+
+    /// Holds the inputs written this tick that `node` depends on: the
+    /// writes that asked a new question wait for its answer, and so do
+    /// their readers. An input already held joins the two holds: one write
+    /// is one change. Returns the hold.
+    fn hold_inputs(&mut self, node: u32, mut group: u32) -> u32 {
+        let written: alloc::collections::BTreeSet<u32> = self.written.iter().copied().collect();
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut stack = alloc::vec![node];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) { continue; }
+            match self.nodes[id as usize].kind {
+                Kind::Input => if written.contains(&id) {
+                    if self.nodes[id as usize].hold & Hold::PENDING != 0 {
+                        let held = self.node_group.get(&id).copied().unwrap_or(0);
+                        group = self.union(group, held);
+                    } else {
+                        self.nodes[id as usize].hold |= Hold::PENDING;
+                        self.node_group.insert(id, group);
+                        let root = self.find(group);
+                        self.groups[root as usize].inputs.push(id);
+                        self.write(id, ALL);
+                    }
+                },
+                _ => stack.extend(self.nodes[id as usize].sources.iter().map(|s| s.0)),
+            }
+        }
+        group
+    }
+
+    fn new_group(&mut self) -> u32 {
+        let g = self.groups.len() as u32;
+        self.groups.push(HoldGroup { parent: g, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: false });
+        g
+    }
+
+    /// Whether a group's hold has not committed.
+    fn open(&mut self, g: u32) -> bool {
+        g != 0 && { let root = self.find(g); !self.groups[root as usize].done }
+    }
+
+    fn unsubscribe(&mut self, source: u32, reader: u32) {
+        let node = &mut self.nodes[source as usize];
+        node.subscribers.retain(|&s| s != reader);
+        if node.subscribers.is_empty() && matches!(node.kind, Kind::Derived(_)) { self.orphans.push(source); }
+    }
+
+    /// The aspects `reader` read of `id`; all if unknown (it is running).
+    #[inline]
+    fn read_by(&self, reader: u32, id: u32) -> Aspects {
+        self.nodes[reader as usize].sources.iter().find(|s| s.0 == id).map_or(ALL, |s| s.1)
+    }
+
+    /// A new node, reusing a freed id.
+    fn add(&mut self, kind: Kind<'s, 'env>) -> u32 {
+        let node = Node { mark: Mark::Clean, owner: NO_OWNER, hold: 0, has_final: false, kind, version: 0, subscribers: Vec::new(), sources: Vec::new(), stamp: (u32::MAX, 0, 0) };
+        match self.free.pop() {
+            Some(id) => { self.nodes[id as usize] = node; id }
+            None => { self.nodes.push(node); self.nodes.len() as u32 - 1 }
+        }
+    }
+
+    /// A value changed: its direct subscribers become dirty and everything
+    /// downstream at least "check"; outputs reached are queued.
+    fn write(&mut self, id: u32, aspects: Aspects) {
+        self.nodes[id as usize].version += 1;
+        if self.log_writes { self.written.push(id); }
+        if self.nodes[id as usize].subscribers.is_empty() { return; }
+        for i in 0..self.nodes[id as usize].subscribers.len() {
+            let sub = self.nodes[id as usize].subscribers[i];
+            if self.read_by(sub, id) & aspects != 0 && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
+        }
+        self.propagate();
+    }
+
+    /// Marks everything downstream of the nodes in `work` "check".
+    fn propagate(&mut self) {
+        while let Some(node) = self.work.pop() {
+            for i in 0..self.nodes[node as usize].subscribers.len() {
+                let sub = self.nodes[node as usize].subscribers[i];
+                if self.raise(sub, Mark::Check) { self.work.push(sub); }
+            }
+        }
+    }
+
+    fn changed(&mut self, id: u32, aspects: Aspects) {
+        self.nodes[id as usize].version += 1;
+        for i in 0..self.nodes[id as usize].subscribers.len() {
+            let sub = self.nodes[id as usize].subscribers[i];
+            if self.read_by(sub, id) & aspects != 0 && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
+        }
+        // Normally empty: a subscriber of a cell that was not clean is not
+        // clean either.
+        self.propagate();
+    }
+
+    /// Raises a node's mark; true if it was clean (so its subscribers still
+    /// need marking). A `filter_map` entry leaving the clean state is queued
+    /// with its projection, whose driver becomes dirty: the entry is not
+    /// among the driver's sources, so the driver re-runs queued entries
+    /// instead of checking every one.
+    #[inline]
+    fn raise(&mut self, id: u32, to: Mark) -> bool {
+        let node = &mut self.nodes[id as usize];
+        let was = node.mark;
+        match was {
+            Mark::Clean => node.mark = to,
+            Mark::Check if to == Mark::Dirty => node.mark = Mark::Dirty,
+            _ => {}
+        }
+        if was != Mark::Clean { return false; }
+        if let Kind::Output(w) = node.kind { self.pending.push(w); }
+        let owner = node.owner;
+        if owner != NO_OWNER {
+            let (driver, queue) = &mut self.maps[owner as usize];
+            queue.push(id);
+            let driver = *driver;
+            if self.raise(driver, Mark::Dirty) { self.work.push(driver); }
+        }
+        true
+    }
+}
+
+impl<'s, 'env, H: Read<'s> + ?Sized> Index<&'s H> for Cx<'s, 'env> {
+    type Output = H::Value;
+    fn index(&self, handle: &'s H) -> &H::Value { self.read(handle, true) }
+}
+
+impl<'s, 'env, H: Write<'s> + ?Sized> IndexMut<&'s H> for Cx<'s, 'env> {
+    fn index_mut(&mut self, handle: &'s H) -> &mut H::Value {
+        // A writable derive first takes in what changed before this write,
+        // so that the write is what holds.
+        if H::DERIVED { self.refresh(handle.node()); self.release(handle.node()); }
+        // Marked before the reference is handed out: whatever the caller
+        // does with it, the graph already knows (§7.3).
+        self.collect_if_many();
+        self.graph.get_mut().write(handle.node(), handle.aspects());
+        // SAFETY: `&mut self` means no shared reference to any value is
+        // alive; the storage lives as long as the context.
+        unsafe { &mut *handle.value_mut() }
+    }
+}
+
+impl<'s, 'env> Drop for Cx<'s, 'env> {
+    fn drop(&mut self) {
+        // Sinks and futures may own values that hold handles: drop them
+        // while the storage is still there.
+        for out in &mut self.outputs {
+            if let Some(compute) = out.compute.take() {
+                // SAFETY: allocated by `effect_with`, dropped once; the root is
+                // ending and nothing runs any more.
+                unsafe { (compute.drop)(compute.ptr) };
+            }
+        }
+        self.outputs.clear();
+        for (_, held) in core::mem::take(&mut self.graph.get_mut().held) {
+            // SAFETY: boxed by `store_at`, dropped once; nothing reads it now.
+            unsafe { (held.drop)(held.ptr) };
+        }
+        self.tasks.get_mut().clear();
+        // Newest first: a derived cell's function is dropped before its cell.
+        while let Some(owned) = self.owned.pop() {
+            // SAFETY: each entry is dropped once, with the function made
+            // for its type in `alloc`.
+            unsafe { (owned.drop)(owned.ptr) };
+        }
+    }
+}

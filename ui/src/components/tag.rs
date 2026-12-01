@@ -4,9 +4,8 @@
 use crate::alloc_prelude::*;
 use super::button::ButtonVariant;
 use super::common::{Sizable, Size, styled_component};
-use crate::style::{StyleRefinement, Styled, StyledExt};
-use crate::theme::colors;
-use crate::view::{IntoView, ParentElement, View, h_flex};
+use crate::style::{StyleRefinement, Styled};
+use crate::view::{IntoView, ParentElement, View};
 
 /// A small label in a variant's colors, as GPUI-Kit's `Tag`.
 pub struct Tag<'a> {
@@ -14,7 +13,7 @@ pub struct Tag<'a> {
     outline: bool,
     rounded_full: bool,
     size: Size,
-    children: Vec<View<'a>>,
+    children: Vec<crate::view::Child<'a>>,
     style: StyleRefinement,
 }
 
@@ -68,22 +67,17 @@ impl Sizable for Tag<'_> {
 }
 
 impl<'a> ParentElement<'a> for Tag<'a> {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>> {
+    type Layout = crate::view::Sequence;
+
+    fn children_mut(&mut self) -> &mut Vec<crate::view::Child<'a>> {
         &mut self.children
     }
 }
 
 impl<'a> IntoView<'a> for Tag<'a> {
     fn into_view(self) -> View<'a> {
-        let (bg, fg, _, _) = self.variant.colors();
-        let bg = bg.unwrap_or(colors().secondary);
-        let mut tag = h_flex().self_start().gap_1().px_2().border_1().font_medium();
-        tag = match self.size {
-            Size::XSmall | Size::Small => tag.py_0().text_xs(),
-            _ => tag.py_0p5().text_xs(),
-        };
-        tag = if self.outline { tag.border_color(bg).text_color(bg) } else { tag.bg(bg).border_color(bg).text_color(fg) };
-        tag = if self.rounded_full { tag.rounded_full() } else { tag.rounded_md() };
-        tag.children(self.children).refine_style(&self.style).into_view()
+        let options = crate::looks::TagOptions { variant: self.variant, size: self.size, outline: self.outline, rounded_full: self.rounded_full };
+        let (children, style) = (self.children, self.style);
+        crate::view::scoped(move |cx| row().items_center().look(&cx.look::<crate::looks::Tag>(&options)).child_items(children).refine_style(&style).into_view())
     }
 }

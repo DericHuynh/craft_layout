@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the gallery and assemble www/: the page, the canvas host and the
-# module. It draws with WebGPU (Vello on wgpu) where the browser has it and
+# module. It draws with WebGPU (craft_ui_gpu on wgpu) where the browser has it and
 # with the 2D canvas otherwise (or with `?renderer=2d`). Serve www/ over
 # HTTP, for example with `node serve.mjs`.
 set -e

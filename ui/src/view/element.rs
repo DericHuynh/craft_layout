@@ -10,15 +10,18 @@
 use crate::alloc_prelude::*;
 use super::refs::{ElementRef, NodeRef, ScrollHandle};
 use super::{IntoProp, IntoView, Prop, Text, View, ViewInner, bind};
-use crate::graph::{self, ACTIVE, AnchorSpec, Command, El, FOCUS, FOCUS_VISIBLE, HOVER, IconPaint, Placement, Scroll};
+use crate::graph::{self, AnchorSpec, Command, El, FOCUS_VISIBLE, IconPaint, Placement, Scroll};
 use crate::reactive::Scope;
+use crate::name::{Id, IdKey, IdSpec};
 use alloc::boxed::Box;
 
 /// A callback receiving a mounted element.
 pub(crate) type RefCallback<'a> = Box<dyn FnOnce(ElementRef) + 'a>;
 use crate::events::{ClickEvent, Handlers, KeyEvent, MouseButton, PointerEvent, WheelEvent};
 use crate::paint::{Bounds, Canvas};
-use crate::style::{NodeKind, Style, StyleRefinement, Styled};
+use crate::style::{ContainerStyle, Direction, GridStyle, NodeKind, Op, SequenceStyle, Style, StyleRefinement, Styled};
+use super::arrange::{Arrangement, Child, Grid, ItemBuilder, ItemSpec, Overlay, OverlayItem, Sequence};
+use core::marker::PhantomData;
 use crate::theme::{current_theme, theme};
 type Refine<'a> = Box<dyn Fn(StyleRefinement) -> StyleRefinement + 'a>;
 type Query<'a> = Box<dyn Fn(Bounds, StyleRefinement) -> StyleRefinement + 'a>;
@@ -32,29 +35,30 @@ struct AriaText<'a> {
     href: Option<Text<'a>>,
 }
 
-/// An element under construction: a box (`div`) or a text leaf (`text`).
-/// It borrows for `'a`: its handlers, styles and text may use anything that
-/// lives that long.
-pub struct Div<'a> {
+/// An element under construction, untyped: what every element has (style,
+/// handlers, text, children with their items). Builders hold it inside a
+/// [`Div`], typed by its arrangement; components reach it through
+/// [`InteractiveElement::div_mut`]. It borrows for `'a`: its handlers, styles
+/// and text may use anything that lives that long.
+pub struct Element<'a> {
     kind: NodeKind,
-    style: StyleRefinement,
-    // Boxed: most elements have no state styles, and the builder moves the
-    // element by value.
-    hover: Option<Box<StyleRefinement>>,
-    active: Option<Box<StyleRefinement>>,
-    focus: Option<Box<StyleRefinement>>,
-    group: Option<Text<'a>>,
-    group_hover: Vec<(Text<'a>, StyleRefinement)>,
-    group_active: Vec<(Text<'a>, StyleRefinement)>,
-    reactive: Vec<Refine<'a>>,
+    pub(crate) style: StyleRefinement,
+    /// Styles under conditions (`crate::condition`), in declaration order.
+    conditions: Vec<(crate::condition::Condition, StyleRefinement)>,
+    group: Option<crate::name::NameId>,
+    /// Its peer and container names (`.peer`, `.container`).
+    names: Option<Box<(Option<crate::name::NameId>, Option<crate::name::NameId>)>>,
+    pub(crate) reactive: Vec<Refine<'a>>,
     queries: Vec<Query<'a>>,
-    children: Vec<View<'a>>,
+    pub(crate) children: Vec<Child<'a>>,
     handlers: Handlers<'a>,
-    id: Option<Text<'a>>,
+    id: Option<IdSpec>,
     focusable: bool,
     refs: Vec<RefCallback<'a>>,
     text: Option<crate::view::TextSource<'a>>,
-    icon: Option<(&'static str, f32, bool)>,
+    /// An icon: its path, its path right to left (`IconKey::mirrored`), its
+    /// stroke width and whether it is filled. Boxed: few elements are icons.
+    icon: Option<Box<(&'static str, Option<&'static str>, f32, bool)>>,
     canvas: Option<Box<dyn Fn(&mut Canvas, Bounds) + 'a>>,
     scroll: Option<(bool, bool, Option<&'a ScrollHandle>)>,
     anchor: Option<(Option<&'a NodeRef>, Placement, f32, Option<Prop<'a, (f32, f32)>>)>,
@@ -63,6 +67,10 @@ pub struct Div<'a> {
     // The semantics' text, kept borrowed until the element mounts.
     aria_text: Option<Box<AriaText<'a>>>,
     states: Vec<(crate::a11y::State, Prop<'a, bool>)>,
+    /// Apps' states (`StateKey`), as their bits.
+    app_states: Vec<(u32, Prop<'a, bool>)>,
+    /// Properties that ease when they change, and how.
+    transition: Option<(crate::motion::Props, crate::motion::Motion)>,
     tab_stop: Option<Prop<'a, bool>>,
     value: Option<Prop<'a, Option<[f32; 3]>>>,
     focus_scope: Option<bool>,
@@ -70,18 +78,15 @@ pub struct Div<'a> {
     inert: Option<Prop<'a, bool>>,
 }
 
-impl<'a> Div<'a> {
+impl<'a> Element<'a> {
     #[inline(always)]
-    fn new(kind: NodeKind) -> Self {
+    pub(crate) fn new(kind: NodeKind) -> Self {
         Self {
             kind,
             style: StyleRefinement::default(),
-            hover: None,
-            active: None,
-            focus: None,
+            conditions: Vec::new(),
             group: None,
-            group_hover: Vec::new(),
-            group_active: Vec::new(),
+            names: None,
             reactive: Vec::new(),
             queries: Vec::new(),
             children: Vec::new(),
@@ -98,6 +103,8 @@ impl<'a> Div<'a> {
             semantics: None,
             aria_text: None,
             states: Vec::new(),
+            app_states: Vec::new(),
+            transition: None,
             tab_stop: None,
             value: None,
             focus_scope: None,
@@ -106,24 +113,58 @@ impl<'a> Div<'a> {
         }
     }
 
+    /// Apply a recipe's look (`crate::recipe`): its base style now, and its
+    /// hover, press and focus styles as those states. Its selected and
+    /// disabled styles are the component's to apply when they hold.
+    pub fn look(mut self, look: &crate::recipe::Look) -> Self {
+        self.style().refine(&look.base);
+        use crate::a11y::State;
+        // Focus first: hover and press win over it.
+        for (state, layer) in [(State::Focus, &look.focus), (State::Hover, &look.hover), (State::Pressed, &look.active)] {
+            if !layer.is_empty() {
+                self.add_condition(state.into(), |s| {
+                    let mut s = s;
+                    s.refine(layer);
+                    s
+                });
+            }
+        }
+        self
+    }
+
+    /// Add `f`'s style under `condition`: to the earlier entry with the same
+    /// condition when there is one, so it keeps its place in the order.
+    fn add_condition(&mut self, condition: crate::condition::Condition, f: impl FnOnce(StyleRefinement) -> StyleRefinement) {
+        match self.conditions.iter_mut().find(|(known, _)| *known == condition) {
+            Some((_, style)) => *style = f(core::mem::take(style)),
+            None => self.conditions.push((condition, f(StyleRefinement::default()))),
+        }
+    }
+
+    /// The id a component was given (see `identified_component!`).
+    pub(crate) fn id_spec(mut self, spec: Option<IdSpec>) -> Self {
+        if spec.is_some() {
+            self.id = spec;
+        }
+        self
+    }
+
     /// Mount this element and its subtree in `scope` (which its borrows
-    /// outlive) under `parent` before `before`; `None` when `parent` is gone.
-    pub(crate) fn mount<'c>(self, scope: Scope<'c, 'a>, parent: El, before: Option<El>) -> Option<El> {
-        super::mount(View(super::ViewInner::Element(Box::new(self))), scope, parent, before).first().copied()
+    /// outlive) under `parent` before `before`, as a child its parent gave
+    /// `item`; `None` when `parent` is gone.
+    pub(crate) fn mount_item<'c>(self, scope: Scope<'c, 'a>, parent: El, before: Option<El>, item: Option<&'c ItemSpec<'a>>) -> Option<El> {
+        super::mount_item(View(super::ViewInner::Element(Box::new(self))), scope, parent, before, item).first().copied()
     }
 
     /// Create this element alone, in `scope` (`super::mount`'s worklist
     /// mounts its children, then runs the refs it returns).
-    pub(crate) fn mount_own<'c>(self, scope: Scope<'c, 'a>, parent: El, before: Option<El>) -> Option<(El, Vec<View<'a>>, Vec<RefCallback<'a>>)> {
-        let Div {
+    pub(crate) fn mount_own<'c>(self, scope: Scope<'c, 'a>, parent: El, before: Option<El>, item: Option<&'c ItemSpec<'a>>) -> Option<(El, Vec<Child<'a>>, Vec<RefCallback<'a>>)> {
+        let Element {
             kind,
             style,
-            hover,
-            active,
-            focus,
+            conditions,
             group,
-            group_hover,
-            group_active,
+            names,
             reactive,
             queries,
             children,
@@ -140,6 +181,8 @@ impl<'a> Div<'a> {
             mut semantics,
             aria_text,
             states,
+            app_states,
+            transition,
             tab_stop,
             value,
             focus_scope,
@@ -149,22 +192,32 @@ impl<'a> Div<'a> {
         // The element's handlers and dismiss callback live in `scope`, which
         // removes the element before freeing them. The graph keeps untyped
         // pointers; only the code that calls them reads through them.
+        // Text made from a message records the message, for the semantic tree.
+        if let Some(crate::view::TextSource(crate::view::TextKind::Message(name, _))) = &text {
+            semantics.get_or_insert_with(Default::default).label_message = Some(*name);
+        }
         let handlers = (!handlers.is_empty()).then(|| scope.attach_handlers(handlers));
         let dismiss = dismiss.map(|dismiss| scope.attach_dismiss(dismiss));
-        let id = id.map(|id| scope.text(id));
-        let group_name = group.map(|group| scope.text(group));
+        let id = id.map(|spec| spec.resolve(scope.reparent(), parent));
+        let group_name = group;
         let el = graph::with(|graph| {
             let el = graph.create(kind, parent, before)?;
             let data = graph.data_mut(el)?;
-            if id.is_some() || group_name.is_some() || handlers.is_some() {
+            if group_name.is_some() || handlers.is_some() || names.is_some() {
                 let extra = data.extra_mut();
-                extra.id = id;
                 extra.group = group_name;
                 extra.handlers = handlers;
+                if let Some(names) = &names {
+                    (extra.peer, extra.container) = **names;
+                }
             }
             data.focusable = focusable;
-            if let Some((data_path, stroke_width, fill)) = icon {
-                graph.set_icon(el, Some(IconPaint { data: data_path, stroke_width, fill }));
+            if let Some(id) = id {
+                graph.set_id(el, id);
+            }
+            if let Some(icon) = icon {
+                let (data_path, mirrored, stroke_width, fill) = *icon;
+                graph.set_icon(el, Some(IconPaint { data: data_path, mirrored, stroke_width, fill }));
             }
             graph.set_dismiss(el, dismiss);
             if let Some(aria_text) = aria_text {
@@ -188,9 +241,9 @@ impl<'a> Div<'a> {
         if let Some((_, _, Some(handle))) = &scroll {
             handle.attach(el);
         }
-        bind_style(scope, el, style, hover, active, focus, group_hover, group_active, reactive, queries, focusable);
+        bind_style(scope, el, style, item, conditions, reactive, queries, focusable, transition);
         match text {
-            Some(crate::view::TextSource(crate::view::TextKind::Static(text))) => graph::send(Command::Text(el, scope.text(text))),
+            Some(crate::view::TextSource(crate::view::TextKind::Static(text) | crate::view::TextKind::Message(_, text))) => graph::send(Command::Text(el, scope.text(text))),
             Some(crate::view::TextSource(crate::view::TextKind::Dynamic(text))) => bind(scope, move || graph::send(Command::Text(el, text.get(scope)))),
             None => {}
         }
@@ -217,8 +270,14 @@ impl<'a> Div<'a> {
                 on => bind(scope, move || graph::send(Command::State(el, state, on.get()))),
             }
         }
+        for (bit, on) in app_states {
+            match on {
+                Prop::Value(on) => graph::send(Command::StateBit(el, bit, on)),
+                on => bind(scope, move || graph::send(Command::StateBit(el, bit, on.get()))),
+            }
+        }
         match value_text.map(|text| text.0) {
-            Some(crate::view::TextKind::Static(text)) => graph::send(Command::ValueText(el, scope.text(text))),
+            Some(crate::view::TextKind::Static(text) | crate::view::TextKind::Message(_, text)) => graph::send(Command::ValueText(el, scope.text(text))),
             Some(crate::view::TextKind::Dynamic(read)) => bind(scope, move || graph::send(Command::ValueText(el, read.get(scope)))),
             None => {}
         }
@@ -244,41 +303,66 @@ impl<'a> Div<'a> {
     }
 }
 
+/// Bind the style of `el`, which has none of its own (a text view), to the
+/// item its parent gave it.
+pub(crate) fn bind_item_style<'c, 'a: 'c>(scope: Scope<'c, 'a>, el: El, item: &'c ItemSpec<'a>) {
+    bind_style(scope, el, StyleRefinement::default(), Some(item), Vec::new(), Vec::new(), Vec::new(), false, None);
+}
+
+/// Bind `el`'s style: resolved in the documented order (`crate::condition`)
+/// and again when what it read changes.
 #[allow(clippy::too_many_arguments)]
 fn bind_style<'c, 'a: 'c>(
     scope: Scope<'c, 'a>,
     el: El,
     base: StyleRefinement,
-    hover: Option<Box<StyleRefinement>>,
-    active: Option<Box<StyleRefinement>>,
-    focus: Option<Box<StyleRefinement>>,
-    group_hover: Vec<(Text<'a>, StyleRefinement)>,
-    group_active: Vec<(Text<'a>, StyleRefinement)>,
+    item: Option<&'c ItemSpec<'a>>,
+    conditions: Vec<(crate::condition::Condition, StyleRefinement)>,
     reactive: Vec<Refine<'a>>,
     queries: Vec<Query<'a>>,
     focusable: bool,
+    transition: Option<(crate::motion::Props, crate::motion::Motion)>,
 ) {
     // A focusable element shows a ring when the keyboard focuses it.
-    let stateful = hover.is_some() || active.is_some() || focus.is_some() || focusable;
-    let grouped = !group_hover.is_empty() || !group_active.is_empty();
+    let stateful = focusable || conditions.iter().any(|(condition, _)| condition.reads_own_state());
     // A container query reads the element's own bounds.
     let own_bounds = if queries.is_empty() { None } else { graph::with(|graph| graph.bounds_signal(el)).flatten() };
-    let themed = !reactive.is_empty()
-        || !queries.is_empty()
-        || base.uses_theme()
-        || [&hover, &active, &focus].into_iter().flatten().any(|refinement| refinement.uses_theme())
-        || group_hover.iter().chain(&group_active).any(|(_, refinement)| refinement.uses_theme());
-    if !stateful && !grouped && !themed {
+    let themed = !reactive.is_empty() || !queries.is_empty() || base.uses_theme() || conditions.iter().any(|(_, refinement)| refinement.uses_theme());
+    // The layout rules of the scope it is built in (`with_layout`).
+    let layout = crate::style::scoped_layout();
+    let themed = themed || item.is_some_and(|item| item.is_reactive() || item.base.uses_theme());
+    if !stateful && conditions.is_empty() && !themed && transition.is_none() {
         let mut style = Style::default();
-        base.apply(&mut style, &current_theme());
+        style.layout = layout;
+        let theme = current_theme();
+        base.apply(&mut style, &theme);
+        if let Some(item) = item {
+            item.apply(&mut style, &theme);
+        }
         graph::send(Command::Style(el, Box::new(style)));
         return;
     }
+    if conditions.iter().any(|(condition, _)| matches!(condition.0, crate::condition::Kind::Has(_))) {
+        graph::with(|graph| graph.watch_has(el));
+    }
+    if crate::condition::recording_layers() && (!conditions.is_empty() || !reactive.is_empty()) {
+        let layers = core::iter::once((String::from("base"), base.set_fields()))
+            .chain((0..reactive.len()).map(|n| (alloc::format!("reactive {}", n + 1), Vec::new())))
+            .chain(conditions.iter().map(|(condition, refinement)| (alloc::format!("when {}", condition.describe()), refinement.set_fields())))
+            .collect();
+        graph::send(Command::Layers(el, layers));
+    }
     let state = if stateful { graph::with(|graph| graph.state_signal(el)).flatten() } else { None };
+    let moving: &core::cell::RefCell<Option<crate::motion::Transition>> = scope.alloc(core::cell::RefCell::new(None));
     bind(scope, move || {
         let theme = if themed { theme() } else { current_theme() };
         let mut style = Style::default();
+        style.layout = layout;
         base.apply(&mut style, &theme);
+        // What its parent says of it, over its own base.
+        if let Some(item) = item {
+            item.apply(&mut style, &theme);
+        }
         for refine in &reactive {
             refine(StyleRefinement::default()).apply(&mut style, &theme);
         }
@@ -289,126 +373,248 @@ fn bind_style<'c, 'a: 'c>(
             }
         }
         let own = state.and_then(|state| state.get()).unwrap_or(0);
-        if own & FOCUS_VISIBLE != 0 && focusable && style.ring == 0.0 {
-            style.ring = 2.0;
-            style.ring_color = crate::theme::token_id("ring").map(|id| theme.token(id));
+        if own & u64::from(FOCUS_VISIBLE) != 0 && focusable && style.outline == [0.0; 4] {
+            // The focus ring's look comes from its recipe.
+            crate::recipe::ambient_look::<crate::looks::FocusIndicator>(&()).base.apply(&mut style, &theme);
         }
-        if own & FOCUS != 0
-            && let Some(focus) = &focus
-        {
-            focus.apply(&mut style, &theme);
-        }
-        let group_state = |name: &str| {
-            let group = graph::with(|graph| graph.group_of(el, name)).flatten();
-            group.and_then(|group| graph::with(|graph| graph.state_signal(group)).flatten()).and_then(|signal| signal.get()).unwrap_or(0)
-        };
-        for (name, refinement) in &group_hover {
-            if group_state(name) & HOVER != 0 {
+        for (condition, refinement) in &conditions {
+            if condition.holds(el, own) {
                 refinement.apply(&mut style, &theme);
             }
         }
-        if own & HOVER != 0
-            && let Some(hover) = &hover
-        {
-            hover.apply(&mut style, &theme);
-        }
-        for (name, refinement) in &group_active {
-            if group_state(name) & ACTIVE != 0 {
-                refinement.apply(&mut style, &theme);
-            }
-        }
-        if own & ACTIVE != 0
-            && let Some(active) = &active
-        {
-            active.apply(&mut style, &theme);
+        // Last: transitions ease towards the resolved style.
+        if let Some((props, motion)) = transition {
+            style = crate::motion::transitioned(moving, style, props, motion);
         }
         graph::send(Command::Style(el, Box::new(style)));
     });
 }
 
-impl Styled for Div<'_> {
+impl Styled for Element<'_> {
     #[inline(always)]
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
     }
 }
 
-impl<'a> IntoView<'a> for Div<'a> {
+impl<'a> IntoView<'a> for Element<'a> {
     fn into_view(self) -> View<'a> {
         View(ViewInner::Element(Box::new(self)))
     }
 }
 
-/// A box, as GPUI's `div()`.
+/// An element under construction, typed by how it arranges its children:
+/// a [`Sequence`] (`row`, `column`, `sequence`), a [`Grid`] (`grid`) or an
+/// [`Overlay`] (`overlay`). Its own parameters are its arrangement's
+/// (`SequenceStyle`, `GridStyle`), and the children it adds take its
+/// arrangement's item (`.item(child, |it| ..)`, `crate::view::arrange`).
+/// It borrows for `'a`.
+pub struct Div<'a, L: Arrangement = Sequence> {
+    pub(crate) el: Element<'a>,
+    layout: PhantomData<L>,
+}
+
+impl<'a, L: Arrangement> Div<'a, L> {
+    #[inline(always)]
+    pub(crate) fn wrap(el: Element<'a>) -> Self {
+        Div { el, layout: PhantomData }
+    }
+
+    /// Apply a recipe's look (`crate::recipe`): its base style now, and its
+    /// hover, press and focus styles as those states.
+    #[inline(always)]
+    pub fn look(mut self, look: &crate::recipe::Look) -> Self {
+        self.el = self.el.look(look);
+        self
+    }
+
+    /// The id a component was given (see `identified_component!`).
+    #[inline(always)]
+    pub(crate) fn id_spec(mut self, spec: Option<IdSpec>) -> Self {
+        self.el = self.el.id_spec(spec);
+        self
+    }
+
+    /// Mount this element and its subtree (see `Element::mount_item`).
+    pub(crate) fn mount_item<'c>(self, scope: Scope<'c, 'a>, parent: El, before: Option<El>, item: Option<&'c ItemSpec<'a>>) -> Option<El> {
+        self.el.mount_item(scope, parent, before, item)
+    }
+}
+
+impl<L: Arrangement> Styled for Div<'_, L> {
+    #[inline(always)]
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.el.style
+    }
+}
+
+impl SequenceStyle for Div<'_, Sequence> {}
+impl ContainerStyle for Div<'_, Sequence> {}
+impl GridStyle for Div<'_, Grid> {}
+impl ContainerStyle for Div<'_, Grid> {}
+
+impl<'a, L: Arrangement> IntoView<'a> for Div<'a, L> {
+    #[inline(always)]
+    fn into_view(self) -> View<'a> {
+        self.el.into_view()
+    }
+}
+
+/// A row: children left to right (right to left under `Dir::Rtl`),
+/// stretched across it unless `items_*` says otherwise.
+#[inline(always)]
+pub fn row<'a>() -> Div<'a, Sequence> {
+    column().op(Op::Direction(Direction::Row, false))
+}
+
+/// A column: children top to bottom, stretched across it unless `items_*`
+/// says otherwise.
+#[inline(always)]
+pub fn column<'a>() -> Div<'a, Sequence> {
+    Div::wrap(Element::new(NodeKind::Box))
+}
+
+/// A sequence along `axis`: a row or a column, which can follow a signal
+/// (`sequence(move || if wide.get() { Axis::X } else { Axis::Y })`); its
+/// items keep their type either way.
+#[inline(always)]
+pub fn sequence<'a>(axis: impl IntoProp<'a, craft_layout::Axis>) -> Div<'a, Sequence> {
+    match axis.into_prop() {
+        Prop::Value(axis) => column().axis(axis),
+        axis => column().reactive(move |s| s.axis(axis.get())),
+    }
+}
+
+/// A grid: children in the cells of its columns (`grid_cols`), row after row.
+#[inline(always)]
+pub fn grid<'a>() -> Div<'a, Grid> {
+    Div::wrap(Element::new(NodeKind::Box)).op(Op::Display(crate::style::Display::Grid))
+}
+
+/// An overlay: each child alone in its content box, placed by its insets
+/// (its items are `OverlayItem`s), as a stack of layers.
+#[inline(always)]
+pub fn overlay<'a>() -> Div<'a, Overlay> {
+    Div::wrap(Element::new(NodeKind::Box)).op(Op::Display(crate::style::Display::Overlay))
+}
+
+/// GPUI's `div()`: a column (`column()`), for code ported from GPUI.
 #[inline(always)]
 pub fn div<'a>() -> Div<'a> {
-    Div::new(NodeKind::Box)
+    column()
 }
 
-/// A horizontal flex row with centered items, as GPUI-Kit's `h_flex()`.
+/// GPUI-Kit's `h_flex()`: a row with its items centered (`row().items_center()`).
 #[inline(always)]
 pub fn h_flex<'a>() -> Div<'a> {
-    div().flex().flex_row().items_center()
+    row().items_center()
 }
 
-/// A vertical flex column, as GPUI-Kit's `v_flex()`.
+/// GPUI-Kit's `v_flex()`: a column (`column()`).
 #[inline(always)]
 pub fn v_flex<'a>() -> Div<'a> {
-    div().flex().flex_col()
+    column()
 }
 
 /// A text leaf. `content` is a string (borrowed or owned) or a closure
 /// that returns one.
 #[inline(always)]
 pub fn text<'a>(content: impl super::IntoText<'a>) -> Div<'a> {
-    let mut div = Div::new(NodeKind::Text);
-    div.text = Some(content.into_text());
-    div
+    let mut el = Element::new(NodeKind::Text);
+    el.text = Some(content.into_text());
+    Div::wrap(el)
 }
 
-/// A focusable box that reacts to Enter and Space like a click.
+/// A focusable box that reacts to Enter and Space like a click: a column.
 #[inline(always)]
 pub fn button<'a>() -> Div<'a> {
-    let mut div = div().cursor_pointer().role(crate::a11y::Role::Button);
-    div.focusable = true;
+    let mut div = column().cursor_pointer().role(crate::a11y::Role::Button);
+    div.el.focusable = true;
     div
 }
 
 /// A box painted by `paint`, which receives the box's local bounds and runs
 /// again when they or what it reads change.
 pub fn canvas<'a>(paint: impl Fn(&mut Canvas, Bounds) + 'a) -> Div<'a> {
-    let mut div = div();
-    div.canvas = Some(Box::new(paint));
+    let mut div = column();
+    div.el.canvas = Some(Box::new(paint));
     div
 }
 
 /// An icon box: path data in a 24 × 24 box.
 pub(crate) fn icon_element<'a>(data: &'static str, stroke_width: f32, fill: bool) -> Div<'a> {
-    let mut div = div();
-    div.icon = Some((data, stroke_width, fill));
+    let mut div = column();
+    div.el.icon = Some(Box::new((data, None, stroke_width, fill)));
     div
 }
 
-/// Children, as GPUI's `ParentElement`.
+impl Div<'_> {
+    /// The icon's path right to left (`IconKey::mirrored`).
+    #[inline(always)]
+    pub(crate) fn mirrored_icon(mut self, path: Option<&'static str>) -> Self {
+        if let Some(icon) = &mut self.el.icon {
+            icon.1 = path;
+        }
+        self
+    }
+}
+
+/// Children, as GPUI's `ParentElement`, with the item the parent gives
+/// each (`LAYOUT.md` §2.3): `child` takes the default, `item` sets one of
+/// the parent's arrangement, `overlay` takes the child out of the flow.
 pub trait ParentElement<'a>: Sized {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>>;
+    /// How this element arranges its children: their items' type.
+    type Layout: Arrangement;
+
+    fn children_mut(&mut self) -> &mut Vec<Child<'a>>;
 
     #[inline(always)]
     fn child(mut self, child: impl IntoView<'a>) -> Self {
-        self.children_mut().push(child.into_view());
+        self.children_mut().push(Child::plain(child.into_view()));
         self
     }
 
     #[inline(always)]
     fn children<V: IntoView<'a>>(mut self, children: impl IntoIterator<Item = V>) -> Self {
-        self.children_mut().extend(children.into_iter().map(IntoView::into_view));
+        self.children_mut().extend(children.into_iter().map(|child| Child::plain(child.into_view())));
+        self
+    }
+
+    /// Children with their items as another builder took them (a component
+    /// passing on the children it was given).
+    #[inline(always)]
+    fn child_items(mut self, children: Vec<Child<'a>>) -> Self {
+        self.children_mut().extend(children);
+        self
+    }
+
+    /// Add `child` with the item `item` makes, of this element's
+    /// arrangement: `row().item(search, |it| it.grow(1.0))`,
+    /// `grid().item(chart, |it| it.span(2, 1))`.
+    #[inline(always)]
+    fn item(mut self, child: impl IntoView<'a>, item: impl FnOnce(<Self::Layout as Arrangement>::Item<'a>) -> <Self::Layout as Arrangement>::Item<'a>) -> Self {
+        let item = item(ItemBuilder::empty()).into_spec();
+        self.children_mut().push(Child::with_item(child.into_view(), item));
+        self
+    }
+
+    /// Add `child` out of the flow, placed alone by its insets in this
+    /// element's padding box (CSS `position: absolute`), in any arrangement:
+    /// `.overlay(close, |at| at.top_2().right_2())`.
+    #[inline(always)]
+    fn overlay(mut self, child: impl IntoView<'a>, item: impl FnOnce(OverlayItem<'a>) -> OverlayItem<'a>) -> Self {
+        let item = item(OverlayItem::out_of_flow()).into_spec();
+        self.children_mut().push(Child::with_item(child.into_view(), item));
         self
     }
 }
 
-impl<'a> ParentElement<'a> for Div<'a> {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>> {
-        &mut self.children
+impl<'a, L: Arrangement> ParentElement<'a> for Div<'a, L> {
+    type Layout = L;
+
+    #[inline(always)]
+    fn children_mut(&mut self) -> &mut Vec<Child<'a>> {
+        &mut self.el.children
     }
 }
 
@@ -445,13 +651,37 @@ impl<T: Styled> FluentBuilder for T {}
 /// `StatefulInteractiveElement`. Handlers take only the event: there is no
 /// window or context, since the reactive runtime is ambient.
 pub trait InteractiveElement<'a>: Sized {
-    fn div_mut(&mut self) -> &mut Div<'a>;
+    fn div_mut(&mut self) -> &mut Element<'a>;
 
-    /// An id, for tests (`"#id"` targets) and debugging. Borrowed text is
-    /// kept as it is.
+    /// An id: say that something refers to this element (delegation,
+    /// focus and scroll targets, tests). Its path is the enclosing
+    /// [`id_scope`](crate::view::id_scope)s' keys, then `key`.
     #[inline(always)]
-    fn id(mut self, id: impl Into<Text<'a>>) -> Self {
-        self.div_mut().id = Some(id.into());
+    fn id(mut self, key: impl IdKey) -> Self {
+        self.div_mut().id = Some(IdSpec::Key(crate::name::intern(&key)));
+        self
+    }
+
+    /// A kit part's id: `key` under the nearest element with an id, so a
+    /// component's parts follow whatever id its owner has.
+    #[inline(always)]
+    fn part(mut self, key: impl IdKey) -> Self {
+        self.div_mut().id = Some(IdSpec::Part(crate::name::intern(&key)));
+        self
+    }
+
+    /// A whole id path, as it is.
+    #[inline(always)]
+    fn id_path(mut self, id: Id) -> Self {
+        self.div_mut().id = Some(IdSpec::Path(id));
+        self
+    }
+
+    /// Run `handler` when a key bound to `action` is pressed while focus is
+    /// here or inside (or, with nothing focused, anywhere in the window).
+    #[inline(always)]
+    fn on_action(mut self, action: impl crate::keymap::Action, handler: impl Fn() + 'a) -> Self {
+        self.div_mut().handlers.actions.push((crate::name::intern(&action), Box::new(handler)));
         self
     }
 
@@ -520,10 +750,31 @@ pub trait InteractiveElement<'a>: Sized {
         self
     }
 
-    /// The element's accessible name, when its text does not say it.
+    /// The element's accessible name, when its text does not say it. A
+    /// message's text (`msg(…)`) records the message, as
+    /// [`aria_label_message`](Self::aria_label_message) does; text from a
+    /// closure is read once, untracked.
     #[inline(always)]
-    fn aria_label(mut self, label: impl Into<Text<'a>>) -> Self {
-        self.div_mut().aria_text.get_or_insert_with(Default::default).label = Some(label.into());
+    fn aria_label(mut self, label: impl crate::view::IntoText<'a>) -> Self {
+        let crate::view::TextSource(kind) = label.into_text();
+        let (label, message) = match kind {
+            crate::view::TextKind::Static(text) => (text, None),
+            crate::view::TextKind::Message(name, text) => (text, Some(name)),
+            crate::view::TextKind::Dynamic(read) => (Text::Owned(crate::reactive::untrack(|| read.with(|text: &str| String::from(text)))), None),
+        };
+        self.div_mut().aria_text.get_or_insert_with(Default::default).label = Some(label);
+        if let Some(name) = message {
+            self.div_mut().semantics.get_or_insert_with(Default::default).label_message = Some(name);
+        }
+        self
+    }
+
+    /// The element's accessible name, from a message: tests and scripts
+    /// name it by its key (`Role::Button.named(IssueMsg::Refresh)`).
+    #[inline(always)]
+    fn aria_label_message(mut self, message: impl crate::name::Message) -> Self {
+        self.div_mut().aria_text.get_or_insert_with(Default::default).label = Some(Text::Owned(crate::strings::text(&message)));
+        self.div_mut().semantics.get_or_insert_with(Default::default).label_message = Some(crate::name::intern(&message));
         self
     }
 
@@ -634,51 +885,121 @@ pub trait InteractiveElement<'a>: Sized {
         self
     }
 
-    /// The style while the pointer is over the element.
+    /// A style while `condition` holds (`crate::condition`): the
+    /// element's own state (`State::Checked`, an app's `StateKey`), a
+    /// group's or a peer's (`State::group(..)`, `State::peer(..)`), its
+    /// subtree's (`State::has(..)`), or a container's size
+    /// (`Pane::Sidebar.width_below(240.0)`). Later conditions win.
     #[inline(always)]
-    fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        let div = self.div_mut();
-        let slot = div.hover.get_or_insert_with(Default::default);
-        **slot = f(core::mem::take(&mut **slot));
+    fn when_state(mut self, condition: impl Into<crate::condition::Condition>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.div_mut().add_condition(condition.into(), f);
         self
     }
 
-    /// The style while the element is pressed.
+    /// A style while preference `key` is on (`Pref::ReducedMotion`, an
+    /// app's `Density::Compact`).
     #[inline(always)]
-    fn active(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        let div = self.div_mut();
-        let slot = div.active.get_or_insert_with(Default::default);
-        **slot = f(core::mem::take(&mut **slot));
+    fn when_pref(mut self, key: impl crate::name::PrefKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.div_mut().add_condition(crate::condition::Condition::pref(key), f);
         self
     }
 
-    /// The style while the element has focus.
+    /// A style while the nearest container passes `query`
+    /// (`Pane::Sidebar.width_below(240.0)`, `AnyContainer.width_at_least(600.0)`).
     #[inline(always)]
-    fn focus(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        let div = self.div_mut();
-        let slot = div.focus.get_or_insert_with(Default::default);
-        **slot = f(core::mem::take(&mut **slot));
+    fn when_container(mut self, query: crate::condition::ContainerQuery, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.div_mut().add_condition(query.into(), f);
         self
     }
 
-    /// Name a group, whose hover and press its descendants can style with
-    /// `group_hover` and `group_active`.
+    /// Ease `props` when they change, over `motion`'s duration (a motion
+    /// token, retuned by the theme and reduced motion), as CSS
+    /// `transition` does: `.transition(Props::OPACITY | Props::TRANSFORM,
+    /// Motion::Normal)`.
     #[inline(always)]
-    fn group(mut self, name: impl Into<Text<'a>>) -> Self {
-        self.div_mut().group = Some(name.into());
+    fn transition(mut self, props: crate::motion::Props, motion: crate::motion::Motion) -> Self {
+        self.div_mut().transition = Some((props, motion));
+        self
+    }
+
+    /// Set an app's own state on the element (`.state(Drop::Over,
+    /// hovering)`), for its styles and its groups', peers' and ancestors'
+    /// (`State::has`). The kit's states have their own setters
+    /// (`.checked`, `.expanded`, …) or go through [`State`](crate::a11y::State)
+    /// here too.
+    #[inline(always)]
+    fn state(mut self, key: impl crate::name::StateKey, on: impl IntoProp<'a, bool>) -> Self {
+        let on = on.into_prop();
+        match (&key as &dyn core::any::Any).downcast_ref::<crate::a11y::State>() {
+            Some(state) => self.div_mut().states.push((*state, on)),
+            None => self.div_mut().app_states.push((crate::condition::state_bit(&key), on)),
+        }
+        self
+    }
+
+    /// Name the element as a peer: later siblings style themselves by its
+    /// states (`State::peer(Field::Email, State::Invalid)`).
+    #[inline(always)]
+    fn peer(mut self, name: impl crate::name::PeerKey) -> Self {
+        self.div_mut().names.get_or_insert_with(Default::default).0 = Some(crate::name::intern(&name));
+        self
+    }
+
+    /// Name the element as a container for size conditions inside it.
+    #[inline(always)]
+    fn container(mut self, name: impl crate::name::ContainerKey) -> Self {
+        self.div_mut().names.get_or_insert_with(Default::default).1 = Some(crate::name::intern(&name));
+        self
+    }
+
+    /// The style while the pointer is over the element: `when_state(State::Hover, …)`.
+    #[inline(always)]
+    fn hover(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::Hover, f)
+    }
+
+    /// The style while the element is pressed: `when_state(State::Pressed, …)`.
+    #[inline(always)]
+    fn active(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::Pressed, f)
+    }
+
+    /// The style while the element has focus: `when_state(State::Focus, …)`.
+    #[inline(always)]
+    fn focus(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::Focus, f)
+    }
+
+    /// A style while focus is on this element or inside it (CSS
+    /// `:focus-within`): `when_state(State::FocusWithin, …)`.
+    #[inline(always)]
+    fn focus_within(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::FocusWithin, f)
+    }
+
+    /// A style while focus is anywhere in group `name` (Tailwind's
+    /// `group-focus-within`).
+    #[inline(always)]
+    fn group_focus_within(self, name: impl crate::name::GroupKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::group(name, crate::a11y::State::FocusWithin), f)
+    }
+
+    /// Name a group, whose states its descendants can style with
+    /// `State::group(name, state)` (and `group_hover`, …).
+    #[inline(always)]
+    fn group(mut self, name: impl crate::name::GroupKey) -> Self {
+        self.div_mut().group = Some(crate::name::intern(&name));
         self
     }
 
     #[inline(always)]
-    fn group_hover(mut self, name: impl Into<Text<'a>>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        self.div_mut().group_hover.push((name.into(), f(StyleRefinement::default())));
-        self
+    fn group_hover(self, name: impl crate::name::GroupKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::group(name, crate::a11y::State::Hover), f)
     }
 
     #[inline(always)]
-    fn group_active(mut self, name: impl Into<Text<'a>>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        self.div_mut().group_active.push((name.into(), f(StyleRefinement::default())));
-        self
+    fn group_active(self, name: impl crate::name::GroupKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.when_state(crate::a11y::State::group(name, crate::a11y::State::Pressed), f)
     }
 
     /// A style that follows signals: `f` runs tracked and again when what it
@@ -778,10 +1099,17 @@ pub trait InteractiveElement<'a>: Sized {
     }
 }
 
-impl<'a> InteractiveElement<'a> for Div<'a> {
+impl<'a> InteractiveElement<'a> for Element<'a> {
     #[inline(always)]
-    fn div_mut(&mut self) -> &mut Div<'a> {
+    fn div_mut(&mut self) -> &mut Element<'a> {
         self
+    }
+}
+
+impl<'a, L: Arrangement> InteractiveElement<'a> for Div<'a, L> {
+    #[inline(always)]
+    fn div_mut(&mut self) -> &mut Element<'a> {
+        &mut self.el
     }
 }
 

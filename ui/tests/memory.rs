@@ -1,6 +1,10 @@
 //! What an element costs: live heap bytes per element, measured by a
 //! counting allocator over two tree sizes (fixed costs cancel).
 use craft_ui::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Row(u32);
+impl IdKey for Row {}
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
@@ -137,7 +141,7 @@ fn mounted(n: usize, item: for<'x> fn(Cx<'x>, usize) -> View<'x>) -> isize {
     let blocks = COUNT.load(Ordering::Relaxed);
     TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
     let mut app = Harness::new(800.0, 600.0, move |cx| {
-        let mut column = v_flex();
+        let mut column = column();
         for i in 0..n {
             column = column.child(item(cx, i));
         }
@@ -209,11 +213,11 @@ fn attribution() {
     let n = 4000;
     TRACK.store(2, Ordering::Relaxed);
     let mut app = Harness::new(800.0, 600.0, move |_| {
-        let mut column = v_flex();
+        let mut list = column();
         for _ in 0..n {
-            column = column.child(div().into_view());
+            list = list.child(column().into_view());
         }
-        column.into_view()
+        list.into_view()
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
@@ -228,7 +232,8 @@ fn attribution() {
 #[test]
 fn element_costs() {
     per_layout_node();
-    per_element("empty div", |_, _| div().into_view());
-    per_element("styled div", |_, _| div().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into_view());
+    per_element("empty div", |_, _| column().into_view());
+    per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into_view());
     per_element("text", |_, i| text(format!("row {i}")).into_view());
+    per_element("div with id", |_, i| column().id(Row(i as u32)).into_view());
 }

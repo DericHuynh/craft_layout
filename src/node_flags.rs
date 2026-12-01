@@ -33,24 +33,10 @@ impl NodeFlags {
     pub(crate) const FLEX_CHILD_X: u32 = 1 << (2 * N_SLOTS + 2);
     pub(crate) const FLEX_CHILD_Y: u32 = 1 << (2 * N_SLOTS + 3);
     pub(crate) const GRID_SPANS: u32 = 1 << (2 * N_SLOTS + 4);
-    pub(crate) const BLOCK_ITEM: u32 = 1 << (2 * N_SLOTS + 5);
-    pub(crate) const BLOCK_PARENT_AUTO_HEIGHT: u32 = 1 << (2 * N_SLOTS + 6);
-    pub(crate) const BLOCK_CONTAINER: u32 = 1 << (2 * N_SLOTS + 7);
     pub(crate) const WRAP_CONTAINER: u32 = 1 << (2 * N_SLOTS + 8);
     pub(crate) const WRAP_LINE_START: u32 = 1 << (2 * N_SLOTS + 9);
     pub(crate) const DESCENDANTS_NEED_SOLVE: u32 = 1 << (2 * N_SLOTS + 10);
     pub(crate) const FIXED_LEAF: u32 = 1 << (2 * N_SLOTS + 11);
-
-    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.is_block_item(), no_unwind))]
-    pub(crate) fn is_block_item(self) -> bool {
-        self.0 & Self::BLOCK_ITEM != 0
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(block => ensures block == (self.0 & Self::BLOCK_CONTAINER != 0), no_unwind))]
-    pub(crate) fn is_block_container(self) -> bool {
-        self.0 & Self::BLOCK_CONTAINER != 0
-    }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     pub(crate) fn starts_wrap_line(self) -> bool {

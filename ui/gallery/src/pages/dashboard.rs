@@ -1,25 +1,65 @@
 //! A responsive grid of animated stat tiles, a chart drawn on a canvas,
 //! and a card that keeps a dark theme of its own.
 
-use crate::ui::{caption, card, card_title, heading};
-use alloc::format;
+use crate::ui::{caption, card, card_title, heading, t};
 use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Shuffle,
+    Tiles,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+craft_ui::messages! {
+/// What the Dashboard page says.
+pub enum DashboardMsg in dashboard_msg_views {
+    Title => "Dashboard",
+    Subtitle => "Tiles reflow with their container's width, values ease to new targets, and the chart redraws from a memo.",
+    Shuffle => "Shuffle data",
+    Revenue => "Revenue",
+    ActiveUsers => "Active users",
+    ResponseTime => "Response time",
+    Uptime => "Uptime",
+    Thousands(u32) => "{0}k$",
+    Count(u32) => "{0}",
+    Millis(u32) => "{0}ms",
+    Percent(u32) => "{0}%",
+    MonthlyVolume => "Monthly volume",
+    TwelveMonths => "12 months",
+    AboveTarget => "Above target",
+    BelowTarget => "Below target",
+    Deploys => "Deploys",
+    Healthy => "Healthy",
+    OwnTheme => "This card keeps a dark theme of its own: a theme scope.",
+    Api => "api",
+    Web => "web",
+    Worker => "worker",
+}
+}
+
+use DashboardMsg as M;
+
+
 struct Metric {
-    label: &'static str,
+    label: DashboardMsg,
     icon: IconName,
-    unit: &'static str,
+    /// The value with its unit.
+    unit: fn(u32) -> DashboardMsg,
     /// The tile's bar is the value as a share of this.
     goal: f32,
 }
 
 const METRICS: [Metric; 4] = [
-    Metric { label: "Revenue", icon: IconName::CreditCard, unit: "k$", goal: 120.0 },
-    Metric { label: "Active users", icon: IconName::User, unit: "", goal: 9000.0 },
-    Metric { label: "Response time", icon: IconName::Clock, unit: "ms", goal: 400.0 },
-    Metric { label: "Uptime", icon: IconName::TrendingUp, unit: "%", goal: 100.0 },
+    Metric { label: M::Revenue, icon: IconName::CreditCard, unit: M::Thousands, goal: 120.0 },
+    Metric { label: M::ActiveUsers, icon: IconName::User, unit: M::Count, goal: 9000.0 },
+    Metric { label: M::ResponseTime, icon: IconName::Clock, unit: M::Millis, goal: 400.0 },
+    Metric { label: M::Uptime, icon: IconName::TrendingUp, unit: M::Percent, goal: 100.0 },
 ];
 
 /// A deterministic shuffle: the same seed gives the same numbers.
@@ -38,21 +78,21 @@ pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
 
     let tiles = METRICS.iter().enumerate().map(move |(i, metric)| stat_tile(cx, metric, move || 0.35 + 0.6 * noise(seed.get(), 100 + i as u32)));
 
-    v_flex()
+    column()
         .gap_6()
         .child(
-            h_flex()
+            row().items_center()
                 .justify_between()
-                .child(heading("Dashboard", "Tiles reflow with their container's width, values ease to new targets, and the chart redraws from a memo."))
-                .child(Button::new("shuffle").label("Shuffle data").icon(IconName::Refresh).primary().on_click(move |_| seed.set_with(|seed| seed + 1))),
+                .child(heading(msg(M::Title), msg(M::Subtitle)))
+                .child(Button::new().id(Ids::Shuffle).label(msg(M::Shuffle)).icon(IconName::Refresh).primary().on_click(move |_| seed.set_with(|seed| seed + 1))),
         )
         // A container query: as many columns as the grid's own width fits.
-        .child(div().id("tiles").grid().gap_4().container_query(|bounds, s| s.grid_cols(if bounds.width > 860.0 { 4 } else if bounds.width > 440.0 { 2 } else { 1 })).children(tiles))
+        .child(grid().id(Ids::Tiles).gap_4().container_query(|bounds, s| s.grid_cols(if bounds.width > 860.0 { 4 } else if bounds.width > 440.0 { 2 } else { 1 })).children(tiles))
         .child(
-            h_flex()
+            row().items_center()
                 .gap_4()
                 .items_start()
-                .child(card().flex_1().child(card_title("Monthly volume", Tag::info().child("12 months"))).child(chart(series)))
+                .item(card().child(card_title(msg(M::MonthlyVolume), Tag::info().child(text(msg(M::TwelveMonths))))).child(chart(series)), |it| it.flex_1())
                 .child(dark_card()),
         )
         .into_view()
@@ -66,19 +106,19 @@ fn stat_tile<'a>(cx: Cx<'a>, metric: &'a Metric, share: impl Fn() -> f32 + 'a) -
     card()
         .gap_2()
         .child(
-            h_flex()
+            row().items_center()
                 .justify_between()
-                .child(caption(metric.label))
+                .child(caption(msg(metric.label.clone())))
                 .child(Icon::new(metric.icon).size(px(16.0)).text_color(colors().muted_foreground)),
         )
-        .child(div().text_2xl().font_bold().child(text(move || format!("{:.0}{}", eased.get() * metric.goal, metric.unit))))
-        .child(div().h_2().w_full().rounded_full().bg(colors().muted).child(div().h_full().rounded_full().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0x22d3ee))).reactive(move |s| s.w(relative(eased.get())))))
+        .child(column().text_2xl().font_bold().child(text(move || t((metric.unit)((eased.get() * metric.goal + 0.5) as u32)))))
+        .child(column().h_2().w_full().rounded_full().bg(colors().muted).child(column().h_full().rounded_full().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0x22d3ee))).reactive(move |s| s.w(relative(eased.get())))))
         .child(
-            h_flex()
+            row().items_center()
                 .gap_1()
                 .reactive(move |s| s.text_color(if rising() { rgb(0x16a34a) } else { rgb(0xdc2626) }))
                 .child(dynamic(move || Icon::new(if rising() { IconName::TrendingUp } else { IconName::TrendingDown }).size(px(14.0))))
-                .child(text(move || if rising() { "Above target" } else { "Below target" }).text_xs()),
+                .child(text(move || t(if rising() { M::AboveTarget } else { M::BelowTarget })).text_xs()),
         )
         .into_view()
 }
@@ -107,17 +147,17 @@ fn chart<'a>(series: &'a Memo<Vec<f32>>) -> Div<'a> {
 
 /// A subtree with its own theme: dark here whatever the window's is.
 fn dark_card<'a>() -> View<'a> {
-    theme_scope(Theme::dark, |_| {
+    with_theme(Theme::dark, |_| {
         card()
             .w_72()
-            .child(card_title("Deploys", Tag::success().child("Healthy")))
-            .child(caption("This card keeps a dark theme of its own: a theme scope."))
-            .children(["api", "web", "worker"].into_iter().map(|service| {
-                h_flex()
+            .child(card_title(msg(M::Deploys), Tag::success().child(text(msg(M::Healthy)))))
+            .child(caption(msg(M::OwnTheme)))
+            .children([M::Api, M::Web, M::Worker].into_iter().map(|service| {
+                row().items_center()
                     .gap_2()
-                    .child(div().size_2().rounded_full().bg(rgb(0x22c55e)))
-                    .child(div().flex_1().text_sm().child(service))
-                    .child(Kbd::new("cmd-enter"))
+                    .child(column().size_2().rounded_full().bg(rgb(0x22c55e)))
+                    .item(column().text_sm().child(text(msg(service))), |it| it.flex_1())
+                    .child(Kbd::new(craft_ui::shortcut!("cmd-enter")))
             }))
             .into_view()
     })

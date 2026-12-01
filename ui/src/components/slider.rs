@@ -4,18 +4,22 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
+use crate::name::IdSpec;
+use crate::model::{IntoModel, Model};
 use super::common::{Disableable, styled_component};
 use crate::a11y::Role;
-use crate::events::{Key, MouseButton};
+use crate::events::MouseButton;
 use crate::reactive::Signal;
 use crate::style::{StyleRefinement, Styled, px, relative};
-use crate::theme::colors;
-use crate::view::{InteractiveElement, IntoProp, IntoView, ParentElement, Prop, Text, View, constant, div, scoped};
+use crate::view::{InteractiveElement, IntoProp, IntoView, ParentElement, Prop, View, constant, scoped};
+
+identified_component!(Slider<'_> => id);
 
 /// A slider editing `value`.
 pub struct Slider<'a> {
-    id: Text<'a>,
-    value: &'a Signal<f32>,
+    id: Option<IdSpec>,
+    value: Model<'a, f32>,
     min: f32,
     max: f32,
     step: f32,
@@ -26,8 +30,10 @@ pub struct Slider<'a> {
 styled_component!(Slider<'_>);
 
 impl<'a> Slider<'a> {
-    pub fn new(id: impl Into<Text<'a>>, value: &'a Signal<f32>) -> Self {
-        Self { id: id.into(), value, min: 0.0, max: 100.0, step: 1.0, disabled: constant(false), style: StyleRefinement::default() }
+    /// A slider over `value`: a signal it changes, a store field,
+    /// `controlled(…)`, or read-only.
+    pub fn new(value: impl IntoModel<'a, f32>) -> Self {
+        Self { id: None, value: value.into_model(), min: 0.0, max: 100.0, step: 1.0, disabled: constant(false), style: StyleRefinement::default() }
     }
 
     pub fn min(mut self, min: f32) -> Self {
@@ -100,23 +106,22 @@ impl<'a> IntoView<'a> for Slider<'a> {
     fn into_view(self) -> View<'a> {
         let Slider { id, value, min, max, step, disabled, style } = self;
         scoped(move |cx| {
+            let value = value.signal(cx);
             let state = cx.alloc(SliderState { value, min, max, step, disabled });
             let inert = crate::reactive::untrack(|| state.disabled.get());
             let at = move |event: &crate::events::PointerEvent| {
                 let t = if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 };
                 state.set(value_at(t, state.min, state.max, state.step));
             };
-            let mut root = div()
-                .id(id)
+            let look = |part| cx.look::<crate::looks::Slider>(&part);
+            let root_look: &crate::recipe::Look = cx.alloc(look(crate::looks::SliderPart::Root));
+            let mut root = column()
+                .id_spec(id)
                 .role(Role::Slider)
                 .aria_value(move || Some([state.value.get(), state.min, state.max]))
                 .aria_disabled(move || state.disabled.get())
-                .relative()
-                .w_full()
-                .h_5()
-                .flex()
-                .items_center()
-                .reactive(move |s| if state.disabled.get() { s.opacity(0.5).cursor_not_allowed() } else { s.cursor_pointer() })
+                .look(root_look)
+                .reactive(move |s| if state.disabled.get() { s.refine_style(&root_look.disabled) } else { s })
                 .on_mouse_down(MouseButton::Left, move |event| at(event))
                 .on_mouse_move(move |event| {
                     if event.pressed {
@@ -126,27 +131,22 @@ impl<'a> IntoView<'a> for Slider<'a> {
                 .on_key_down(move |event| {
                     let value = state.value.get_untracked();
                     let step = if state.step > 0.0 { state.step } else { (state.max - state.min) / 100.0 };
-                    let next = match event.key {
-                        Key::Left | Key::Down => value - step,
-                        Key::Right | Key::Up => value + step,
-                        Key::Home => state.min,
-                        Key::End => state.max,
+                    let next = match event.kit_action() {
+                        Some(crate::keymap::KitAction::Left | crate::keymap::KitAction::Down) => value - step,
+                        Some(crate::keymap::KitAction::Right | crate::keymap::KitAction::Up) => value + step,
+                        Some(crate::keymap::KitAction::First) => state.min,
+                        Some(crate::keymap::KitAction::Last) => state.max,
                         _ => return,
                     };
                     state.set(next);
                     event.stop_propagation();
                 })
-                .child(div().w_full().h_1p5().rounded_full().bg(colors().muted).child(div().h_full().rounded_full().bg(colors().primary).reactive(move |s| s.w(relative(state.share())))))
-                .child(
-                    div()
-                        .absolute()
-                        .size_4()
-                        .rounded_full()
-                        .border_2()
-                        .border_color(colors().primary)
-                        .bg(colors().background)
-                        .shadow_xs()
-                        .reactive(move |s| s.left(relative(state.share())).ml(px(-8.0))),
+                .child(column().look(&look(crate::looks::SliderPart::Track)).child(column().look(&look(crate::looks::SliderPart::Fill)).reactive(move |s| s.w(relative(state.share())))))
+                .overlay(
+                    column().look(&look(crate::looks::SliderPart::Thumb)),
+                    // On the track's middle, centered on the value: its left
+                    // edge is half its width before it.
+                    |at| at.top(relative(0.5)).translate_center_y().reactive(move |at| at.left(relative(state.share())).ml(px(-8.0))),
                 );
             if !inert {
                 root = root.focusable();

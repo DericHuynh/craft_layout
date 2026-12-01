@@ -13,27 +13,32 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
+use crate::name::IdSpec;
+use crate::model::{IntoModel, Model};
 use crate::a11y::Role;
 use crate::editing::{self, Editor, caret_of, next_boundary, prev_boundary, word_after, word_before};
 use crate::events::{Key, MouseButton};
 use crate::graph;
-use crate::reactive::Signal;
 use crate::style::{Styled, px};
-use crate::theme::colors;
-use crate::view::{InteractiveElement, IntoView, ParentElement, Text, View, div, scoped, text};
+use crate::view::{InteractiveElement, IntoView, ParentElement, Text, View, scoped, text};
+
+identified_component!(TextInput<'_> => id);
 
 /// A text field editing `value`.
 /// Its strings are [`Text`]: borrowed text is never copied.
 pub struct TextInput<'a> {
-    id: Text<'a>,
-    value: &'a Signal<String>,
+    id: Option<IdSpec>,
+    value: Model<'a, String>,
     placeholder: Text<'a>,
     label: Option<Text<'a>>,
 }
 
 impl<'a> TextInput<'a> {
-    pub fn new(id: impl Into<Text<'a>>, value: &'a Signal<String>) -> Self {
-        Self { id: id.into(), value, placeholder: Text::Borrowed(""), label: None }
+    /// A field editing `value`: a signal it changes, a store field,
+    /// `controlled(…)`, or read-only (shown, not editable by typing).
+    pub fn new(value: impl IntoModel<'a, String>) -> Self {
+        Self { id: None, value: value.into_model(), placeholder: Text::Borrowed(""), label: None }
     }
 
     /// Text shown while the field is empty.
@@ -53,6 +58,7 @@ impl<'a> IntoView<'a> for TextInput<'a> {
     fn into_view(self) -> View<'a> {
         let TextInput { id, value, placeholder, label } = self;
         scoped(move |cx| {
+        let value = value.signal(cx);
         let len = value.with_untracked(String::len);
         let caret = cx.signal(len);
         let anchor = cx.signal(len);
@@ -186,20 +192,12 @@ impl<'a> IntoView<'a> for TextInput<'a> {
         // one is shared, not copied).
         let aria_name: Option<Text<'a>> = Some(label.unwrap_or_else(|| placeholder.clone())).filter(|name| !name.is_empty());
         let empty = move || value.with(String::is_empty) && preedit.with(String::is_empty);
-        let mut root = div()
-            .id(id)
+        let mut root = column()
+            .id_spec(id)
             .focusable()
             .role(Role::TextInput)
-            .relative()
             .overflow_hidden()
-            .px_3()
-            .py_2()
-            .text_sm()
-            .line_height(px(20.0))
-            .border_1()
-            .rounded_md()
-            .border_color(colors().input)
-            .bg(colors().background)
+            .look(&crate::recipe::ambient_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field))
             .on_key_down(on_key)
             .on_text_input({
                 move |typed| editor.insert(typed)
@@ -207,36 +205,35 @@ impl<'a> IntoView<'a> for TextInput<'a> {
             .on_mouse_down(MouseButton::Left, press)
             .on_mouse_move(drag)
             .on_focus_change(focus)
-            .child(
-                div()
-                    .absolute()
-                    .bg(colors().selection)
+            .overlay(
+                column()
+                    .look(&crate::recipe::ambient_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Selection))
                     .reactive(move |s| match selection() {
-                        Some((x, y, w, h)) => s.left(px(x)).top(px(y)).w(px(w)).h(px(h)),
+                        Some((_, _, w, h)) => s.w(px(w)).h(px(h)),
                         None => s.invisible().w(px(0.0)).h(px(0.0)),
                     }),
-            )
+                |at| at.reactive(move |at| match selection() {
+                    Some((x, y, _, _)) => at.left(px(x)).top(px(y)),
+                    None => at,
+                }))
             // One line tall even while empty; the placeholder overlays it.
-            .child(text(shown).whitespace_nowrap().min_h(px(20.0)).node_ref(text_ref))
-            .child(
+            .child(text(shown).whitespace_no_wrap().min_h(px(20.0)).node_ref(text_ref))
+            .overlay(
                 text(placeholder)
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(0.0))
-                    .whitespace_nowrap()
-                    .text_color(colors().muted_foreground)
-                    .reactive(move |s| if empty() { s } else { s.hidden() }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .w(px(1.0))
-                    .bg(colors().caret)
+                    .whitespace_no_wrap()
+                    .look(&crate::recipe::ambient_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Placeholder))
+                    .reactive(move |s| if empty() { s } else { s.hidden() }), |at| at.left(px(0.0)).top(px(0.0)))
+            .overlay(
+                column()
+                    .look(&crate::recipe::ambient_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Caret))
                     .reactive(move |s| match (focused.get(), caret_place2()) {
-                        (true, Some((x, y, h))) => s.left(px(x)).top(px(y)).h(px(h)),
+                        (true, Some((_, _, h))) => s.h(px(h)),
                         _ => s.invisible().h(px(0.0)),
                     }),
-            );
+                |at| at.reactive(move |at| match (focused.get(), caret_place2()) {
+                    (true, Some((x, y, _))) => at.left(px(x)).top(px(y)),
+                    _ => at,
+                }));
         if let Some(name) = aria_name {
             root = root.aria_label(name);
         }
@@ -291,14 +288,15 @@ pub fn selectable_text<'a>(content: impl Into<String>) -> View<'a> {
             out
         },
     );
+    // A line's highlight: out of the flow at the text's origin, drawn over
+    // its line (a paint-time offset: one for each of the list's lines).
     let highlight = move |line: usize| {
-        div().absolute().bg(colors().selection).reactive(move |s| match rects.with(|rects| rects.get(line).copied()) {
-            Some((x, y, w, h)) => s.left(px(x)).top(px(y)).w(px(w)).h(px(h)),
+        column().look(&crate::recipe::ambient_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Selection)).reactive(move |s| match rects.with(|rects| rects.get(line).copied()) {
+            Some((x, y, w, h)) => s.translate(x, y).w(px(w)).h(px(h)),
             None => s.invisible().w(px(0.0)).h(px(0.0)),
         })
     };
-    let mut root = div()
-        .relative()
+    let mut root = column()
         .focusable()
         .role(Role::Text)
         .node_ref(root_ref)
@@ -336,7 +334,7 @@ pub fn selectable_text<'a>(content: impl Into<String>) -> View<'a> {
         });
     // One highlight per line the selection touches.
     let count = cx.memo(move || rects.with(Vec::len));
-    root = root.child(crate::view::for_each(move || (0..count.get()).collect::<Vec<usize>>(), |line| *line, move |_, line, _| highlight(line.get_untracked()).into_view()));
+    root = root.overlay(crate::view::for_each(move || (0..count.get()).collect::<Vec<usize>>(), |line| *line, move |_, line, _| highlight(line.get_untracked()).into_view()), |at| at);
     root.child(text(move || value.get()).node_ref(text_ref)).into_view()
     })
 }

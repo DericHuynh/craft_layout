@@ -21,7 +21,21 @@ mod app;
 mod pages;
 mod ui;
 
-pub use app::gallery;
+pub use app::{GalleryMessage, Page, ShellMsg, gallery};
+pub use pages::controls::ControlsMsg;
+
+/// Lookups over the gallery's semantic tree, shared by its Rust tests and
+/// its `craft_ui_script` scripts: the same function finds the same element
+/// in-process and over CDP or a socket.
+pub mod lookups {
+    use crate::{ControlsMsg, GalleryMessage};
+    use craft_ui::a11y::{Role, Semantic};
+
+    /// The Controls page's "Airplane mode" switch.
+    pub fn airplane_switch(tree: &Semantic<GalleryMessage>) -> Option<&Semantic<GalleryMessage>> {
+        tree.find(|node| node.role == Role::Switch && node.label.message() == Some(&GalleryMessage::Controls(ControlsMsg::Airplane)))
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 craft_ui::export_app!(gallery);

@@ -7,6 +7,7 @@
 //! cargo test --test conformance                     # scoreboard + ratchet check
 //! cargo test --test conformance -- --filter flex/   # restrict by category or name
 //! cargo test --test conformance -- --verbose        # print every failure
+//! cargo test --test conformance -- --unsupported    # print every unsupported fixture's reason
 //! cargo test --test conformance -- --update         # rewrite the ratchet
 //! ```
 //!
@@ -14,6 +15,7 @@
 
 mod ahem;
 mod css;
+mod grid_lines;
 mod translate;
 
 use craft_layout::{NodeId, PixelScale, Xy};
@@ -35,7 +37,8 @@ enum Outcome {
 
 struct Expected {
     rect: [f32; 4],
-    tracks: bool,
+    /// The resolved column and row sizes Chrome reports for a grid.
+    tracks: Option<(Vec<f32>, Vec<f32>)>,
     children: Vec<Expected>,
 }
 
@@ -43,7 +46,10 @@ fn expectation(node: roxmltree::Node) -> Expected {
     let number = |name: &str| node.attribute(name).and_then(|v| v.parse().ok()).unwrap_or(f32::NAN);
     Expected {
         rect: [number("x"), number("y"), number("width"), number("height")],
-        tracks: node.attribute("resolved-rows").is_some() || node.attribute("resolved-columns").is_some(),
+        tracks: (node.attribute("resolved-rows").is_some() || node.attribute("resolved-columns").is_some()).then(|| {
+            let sizes = |name: &str| node.attribute(name).unwrap_or("").split_whitespace().filter_map(|v| v.strip_suffix("px")?.parse().ok()).collect();
+            (sizes("resolved-columns"), sizes("resolved-rows"))
+        }),
         children: node.children().filter(|c| c.is_element()).map(expectation).collect(),
     }
 }
@@ -79,10 +85,14 @@ fn run(path: &Path) -> Outcome {
     let root = tree.root();
     let Some(input_root) = input.first_element_child() else { return Outcome::Fail("empty input".into()) };
     let context = Parent::Viewport { definite: Xy::new(window.x.is_some(), window.y.is_some()) };
-    let built = match translate::build(&mut tree, &root, input_root, context) {
+    let mut flow = craft_css::BlockFlow::new();
+    let built = match translate::build(&mut tree, &mut flow, &root, input_root, context) {
         Ok(built) => built,
         Err(reason) => return Outcome::Unsupported(reason),
     };
+    if let Err(error) = flow.lower(&mut tree) {
+        return Outcome::Fail(format!("block flow: {error}"));
+    }
     if rounding {
         tree.set_pixel_scale(Some(PixelScale::ONE));
     }
@@ -105,8 +115,19 @@ fn compare(tree: &Tree, built: &Built, expected: &Expected, origin: [f32; 2], pa
     if actual.iter().zip(expected.rect).any(|(a, e)| !((a - e).abs() < TOLERANCE)) {
         failures.push(format!("{path}: expected {:?}, got {:?}", expected.rect, actual));
     }
-    if expected.tracks {
-        failures.push(format!("{path}: resolved grid tracks are not reported"));
+    if let Some((columns, rows)) = &expected.tracks {
+        let sizes = |tracks: &[[f32; 2]]| tracks.iter().map(|t| t[1] - t[0]).collect::<Vec<f32>>();
+        match tree.view(&built.node).ok().and_then(|view| view.grid_geometry()) {
+            Some(geometry) => {
+                // An empty list (a `none` template) says nothing about sizes.
+                let close = |a: &[f32], b: &[f32]| b.is_empty() || (a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < TOLERANCE));
+                let (got_columns, got_rows) = (sizes(&geometry.columns), sizes(&geometry.rows));
+                if !close(&got_columns, columns) || !close(&got_rows, rows) {
+                    failures.push(format!("{path}: tracks expected {columns:?} x {rows:?}, got {got_columns:?} x {got_rows:?}"));
+                }
+            }
+            None => failures.push(format!("{path}: resolved grid tracks are not reported")),
+        }
     }
     if built.children.len() != expected.children.len() {
         failures.push(format!("{path}: child count {} != {}", built.children.len(), expected.children.len()));
@@ -155,6 +176,7 @@ fn main() {
     let flag = |name: &str| args.iter().any(|a| a == name);
     let filter = args.iter().position(|a| a == "--filter").and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
     let verbose = flag("--verbose");
+    let list_unsupported = flag("--unsupported");
     let update = flag("--update");
     let ratchet_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/passing.txt");
 
@@ -194,6 +216,9 @@ fn main() {
             }
             Outcome::Unsupported(reason) => {
                 tally.unsupported += 1;
+                if list_unsupported {
+                    println!("UNSUPPORTED {name}: {reason}");
+                }
                 let key = reason.split(['=', ' ']).next().unwrap_or(reason).to_string();
                 *reasons.entry(key).or_default() += 1;
             }

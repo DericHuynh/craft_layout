@@ -20,6 +20,9 @@ pub enum Axis {
 pub enum Request {
     /// Unwrapped text width.
     TextWidth,
+    /// The width of the text's longest unbreakable run: its width when it
+    /// wraps wherever it can.
+    TextMinWidth,
     /// Text height with an optional width constraint.
     TextHeight {
         /// Width bits, or `None` for unwrapped text.
@@ -45,6 +48,7 @@ impl Request {
     pub fn same_input(&self, other: &Self) -> bool {
         match (*self, *other) {
             (Self::TextWidth, Self::TextWidth) => true,
+            (Self::TextMinWidth, Self::TextMinWidth) => true,
             (Self::TextHeight { wrap_width: a }, Self::TextHeight { wrap_width: b }) => same_word(a, b),
             (
                 Self::Content { axis: axis_a, known_dimensions: known_a, max_size: max_a },

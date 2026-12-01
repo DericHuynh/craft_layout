@@ -90,9 +90,9 @@ pub fn random_children_layout(rng: &mut StdRng) -> ChildrenLayout {
     let axis = random_axis(rng);
     match rng.random_range(0..10) {
         0..3 => ChildrenLayout::Free,
-        3..8 => ChildrenLayout::Stack { arrange: random_arrange(rng), axis, spacing: rng.random_range(0.0..10.0f32).round() },
-        8 => ChildrenLayout::Grid { columns: MainAxisCellSize::Count(rng.random_range(1..5)), spacing_x: 4.0, spacing_y: 4.0, main_axis: axis, backfill: rng.random_bool(0.3) },
-        _ => ChildrenLayout::Grid { columns: MainAxisCellSize::Width(rng.random_range(20.0..60.0f32).round()), spacing_x: 4.0, spacing_y: 4.0, main_axis: axis, backfill: rng.random_bool(0.3) },
+        3..8 => ChildrenLayout::Sequence { arrange: random_arrange(rng), axis, spacing: rng.random_range(0.0..10.0f32).round(), lines: None },
+        8 => ChildrenLayout::Grid { columns: MainAxisCellSize::Count(rng.random_range(1..5)), spacing_x: 4.0, spacing_y: 4.0, main_axis: axis, backfill: rng.random_bool(0.3), lanes: false },
+        _ => ChildrenLayout::Grid { columns: MainAxisCellSize::Width(rng.random_range(20.0..60.0f32).round()), spacing_x: 4.0, spacing_y: 4.0, main_axis: axis, backfill: rng.random_bool(0.3), lanes: false },
     }
 }
 
@@ -243,7 +243,7 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation:
                     true
                 }
                 4 => match &mut params.children_layout {
-                    ChildrenLayout::Stack { spacing, .. } => {
+                    ChildrenLayout::Sequence { spacing, lines: None, .. } => {
                         *spacing = rng.random_range(0.0..10.0f32).round();
                         true
                     }
@@ -252,7 +252,7 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation:
                         *spacing_y = rng.random_range(0.0..10.0f32).round();
                         true
                     }
-                    ChildrenLayout::Free | ChildrenLayout::Wrap { .. } | ChildrenLayout::Block => false,
+                    ChildrenLayout::Free | ChildrenLayout::Sequence { lines: Some(_), .. } => false,
                 },
                 5 => match &mut params.children_layout {
                     ChildrenLayout::Grid { columns: MainAxisCellSize::Width(width), .. } => {
@@ -297,7 +297,7 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation:
             2 => params.children_origin_flipped[axis] = ! params.children_origin_flipped[axis],
             3 => params.window_overflow[axis] = random_window_overflow(rng),
             _ => match &mut params.children_layout {
-                ChildrenLayout::Stack { arrange, .. } => *arrange = random_arrange(rng),
+                ChildrenLayout::Sequence { arrange, lines: None, .. } => *arrange = random_arrange(rng),
                 _ => params.position[axis] = random_pos(rng),
             },
         },

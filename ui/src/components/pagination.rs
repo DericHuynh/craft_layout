@@ -4,13 +4,15 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
 use super::button::Button;
+use crate::name::{IdSpec, Part};
+use crate::model::{Bound, IntoModel, Model};
 use super::common::{Disableable, styled_component};
 use super::icon::IconName;
 use crate::a11y::Role;
 use crate::style::{StyleRefinement, Styled};
-use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoView, ParentElement, Prop, Text, View, constant, dynamic, h_flex, scoped};
-use alloc::boxed::Box;
+use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoView, ParentElement, Prop, Text, View, constant, dynamic, scoped};
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -131,39 +133,40 @@ fn calculate_items(current: usize, total: usize, max_visible: usize) -> Vec<Pagi
     pages
 }
 
-/// A pagination control. It shows `current_page` and calls `on_click` with
-/// the page the user asks for.
+/// A pagination control over a page number (from 1) held in a model.
 pub struct Pagination<'a> {
-    id: Text<'a>,
-    current_page: Prop<'a, usize>,
+    id: Option<IdSpec>,
+    page: Model<'a, usize>,
     total_pages: Prop<'a, usize>,
     visible_pages: usize,
     compact: bool,
     disabled: Prop<'a, bool>,
-    accessibility_label: Text<'a>,
-    on_click: Option<Box<dyn Fn(usize) + 'a>>,
+    /// `None`: "Pagination" in the active strings.
+    accessibility_label: Option<Text<'a>>,
     style: StyleRefinement,
 }
 
 styled_component!(Pagination<'_>);
+identified_component!(Pagination<'_> => id);
 
 impl<'a> Pagination<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
+    pub fn new() -> Self {
         Self {
-            id: id.into(),
-            current_page: constant(1),
+            id: None,
+            page: Model::local(1),
             total_pages: constant(1),
             visible_pages: 5,
             compact: false,
             disabled: constant(false),
-            accessibility_label: Text::from("Pagination"),
-            on_click: None,
+            accessibility_label: None,
             style: StyleRefinement::default(),
         }
     }
 
-    pub fn current_page(mut self, page: impl IntoProp<'a, usize>) -> Self {
-        self.current_page = page.into_prop();
+    /// The current page (from 1): a signal it changes, a store field,
+    /// `controlled(…)`, or read-only. Without one, it keeps its own.
+    pub fn page(mut self, page: impl IntoModel<'a, usize>) -> Self {
+        self.page = page.into_model();
         self
     }
 
@@ -185,12 +188,7 @@ impl<'a> Pagination<'a> {
 
     /// The landmark's name, "Pagination" by default.
     pub fn accessibility_label(mut self, label: impl Into<Text<'a>>) -> Self {
-        self.accessibility_label = label.into();
-        self
-    }
-
-    pub fn on_click(mut self, on_click: impl Fn(usize) + 'a) -> Self {
-        self.on_click = Some(Box::new(on_click));
+        self.accessibility_label = Some(label.into());
         self
     }
 }
@@ -202,47 +200,61 @@ impl<'a> Disableable<'a> for Pagination<'a> {
     }
 }
 
-struct Props<'a> {
-    current_page: Prop<'a, usize>,
-    total_pages: Prop<'a, usize>,
+struct Props<'c> {
+    page: Bound<'c, usize>,
+    /// Set by a request from one of the buttons: whether its focus showed a
+    /// ring, so focus can follow to the new current page.
+    refocus: core::cell::Cell<Option<bool>>,
+    total_pages: Prop<'c, usize>,
     visible_pages: usize,
-    disabled: Prop<'a, bool>,
-    on_click: Option<Box<dyn Fn(usize) + 'a>>,
+    disabled: Prop<'c, bool>,
 }
 
 impl Props<'_> {
     fn state(&self) -> PaginationState {
-        PaginationState::new(self.current_page.get(), self.total_pages.get()).visible_pages(self.visible_pages).disabled(self.disabled.get())
+        PaginationState::new(self.page.get(), self.total_pages.get()).visible_pages(self.visible_pages).disabled(self.disabled.get())
     }
 
     fn request(&self, page: usize) {
         let state = crate::reactive::untrack(|| self.state());
-        if let (Some(page), Some(on_click)) = (state.request_page(page), &self.on_click) {
-            on_click(page);
+        if let Some(page) = state.request_page(page) {
+            self.refocus.set(crate::events::focus_visibility());
+            self.page.set(page);
         }
     }
 }
 
 impl<'a> IntoView<'a> for Pagination<'a> {
     fn into_view(self) -> View<'a> {
-        let Pagination { id, current_page, total_pages, visible_pages, compact, disabled, accessibility_label, on_click, style } = self;
+        let Pagination { id, page, total_pages, visible_pages, compact, disabled, accessibility_label, style } = self;
         scoped(move |cx| {
-            let props = cx.alloc(Props { current_page, total_pages, visible_pages, disabled, on_click });
-            let id_prefix: &str = cx.alloc(String::from(&*id));
+            let props = cx.alloc(Props { page: page.mount(cx), refocus: core::cell::Cell::new(None), total_pages, visible_pages, disabled });
+            // The page buttons are rebuilt when the page changes: when the
+            // button that had focus went with them (a page, an ellipsis),
+            // focus moves to the new current page's button.
+            let current_ref = cx.node_ref();
+            cx.effect(move || current_ref.get(), move |current, _| {
+                let Some(visible) = props.refocus.take() else { return };
+                if let Some(current) = current
+                    && crate::events::focus_visibility().is_none()
+                {
+                    crate::events::focus_with(Some(current.0), visible);
+                }
+            });
             let nav = move |previous: bool| {
                 let target = move || if previous { props.state().previous_page() } else { props.state().next_page() };
-                let (name, label, icon) = if previous { ("previous", "Previous", IconName::ChevronLeft) } else { ("next", "Next", IconName::ChevronRight) };
-                let button = Button::new(alloc::format!("{id_prefix}-{name}")).ghost().compact().icon(icon).disabled(move || target().is_none()).on_click(move |_| {
+                let (part, label, icon) = if previous { (Part::Previous, crate::strings::KitMessage::Previous, IconName::ChevronLeft) } else { (Part::Next, crate::strings::KitMessage::Next, IconName::ChevronRight) };
+                let button = Button::new().part(part).ghost().compact().icon(icon).disabled(move || target().is_none()).on_click(move |_| {
                     if let Some(page) = crate::reactive::untrack(target) {
                         props.request(page);
                     }
                 });
-                if compact { button.tooltip(label) } else { button.label(label) }
+                if compact { button.tooltip(crate::view::msg(label)) } else { button.label(crate::view::msg(label)) }
             };
-            h_flex()
-                .id(id)
+            row().items_center()
+                .id_spec(id)
                 .role(Role::Navigation)
-                .aria_label(accessibility_label)
+                .aria_label(accessibility_label.map_or_else(|| crate::view::msg(crate::strings::KitMessage::Pagination), crate::view::TextSource::fixed))
                 .items_center()
                 .gap_1()
                 .child(nav(true))
@@ -250,15 +262,15 @@ impl<'a> IntoView<'a> for Pagination<'a> {
                     row.child(dynamic(move || {
                         let state = props.state();
                         let current = state.current_page();
-                        h_flex().gap_1().children(state.items().into_iter().map(move |item| match item {
+                        crate::view::row().items_center().gap_1().children(state.items().into_iter().map(move |item| match item {
                             PaginationItem::Page(page) => {
-                                let button = Button::new(alloc::format!("{id_prefix}-page-{page}")).compact().label(page.to_string()).disabled(state.is_disabled()).on_click(move |_| props.request(page));
-                                (if page == current { button.outline() } else { button.ghost() }).into_view()
+                                let button = Button::new().part(Part::Page(page as u32)).compact().label(page.to_string()).disabled(state.is_disabled()).on_click(move |_| props.request(page));
+                                (if page == current { button.outline().node_ref(current_ref) } else { button.ghost() }).into_view()
                             }
                             PaginationItem::Ellipsis(hidden) => {
                                 // Jumps to the hidden page nearest the current one.
                                 let jump = if hidden.start > current { hidden.start } else { hidden.end - 1 };
-                                Button::new(alloc::format!("{id_prefix}-ellipsis-{}-{}", hidden.start, hidden.end)).ghost().compact().icon(IconName::Ellipsis).tooltip(alloc::format!("Page {jump}")).disabled(state.is_disabled()).on_click(move |_| props.request(jump)).into_view()
+                                Button::new().part(Part::Ellipsis(hidden.start as u32, hidden.end as u32)).ghost().compact().icon(IconName::Ellipsis).tooltip(crate::view::msg(crate::strings::KitMessage::Page(jump))).disabled(state.is_disabled()).on_click(move |_| props.request(jump)).into_view()
                             }
                         }))
                     }))

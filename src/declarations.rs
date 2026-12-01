@@ -149,9 +149,18 @@ pub enum Size {
     Fill,
     /// As big as the element's children or the intrinsic content such as text, plus the `padding`.
     FitContent,
-    /// In-flow block width fills the containing block, while height fits the content.
-    /// In other layouts both axes fit the content.
-    Auto,
+    /// The smallest the element's content can be without overflowing: text at
+    /// its longest unbreakable run, and children at their own min-content
+    /// contributions (their `MinContent` minimum where they declare one,
+    /// otherwise their content size), plus the `padding`. Mainly a `min_size`
+    /// floor for items that shrink, so their words stay whole.
+    MinContent,
+    /// As a minimum, CSS's automatic minimum (`min-width: auto`): the
+    /// min-content, as `MinContent`, where it applies. In a grid it applies
+    /// to an item spanning a track with an `auto` lower bound (and, spanning
+    /// several, no flexible one), and is no floor otherwise; outside a grid
+    /// it always applies. As a size, the same as `MinContent`.
+    Automatic,
     /// A size that depends on the size of this same element in the other axis, according to an aspect ratio.
     AspectRatio(f32),
 }
@@ -176,6 +185,318 @@ pub enum MainAxisCellSize {
     /// A grid with `FitContent` on its main axis uses one track. A cell width and
     /// spacing that add to zero also produce one track.
     Width(f32),
+    /// As `Width`, but with fewer items than tracks the items' tracks take
+    /// the whole row (CSS's `auto-fit` over `auto-fill`). The count follows
+    /// the items' total span, known before sizing, so an item spanning every
+    /// track cannot turn the collapse off as it does in CSS.
+    FitWidth(f32),
+    /// One track per entry, in order: fixed tracks, `fr` tracks that share the
+    /// rest of the grid's inner size by weight, and `minmax` tracks that share
+    /// it but never shrink below their base (CSS `grid-template-columns` with
+    /// `px`, `fr` and `minmax(px, fr)`). An item spanning several tracks gets
+    /// their sizes and the gaps between them. A grid sized by its content
+    /// makes each `fr` track as wide as its widest item per `fr` unit.
+    Tracks(GridTracks),
+    /// The parent grid's tracks this grid spans, on the same main axis
+    /// (CSS `subgrid`): its cells line up with its parent's columns. Its
+    /// column count is its span there (at most [`MAX_GRID_TRACKS`]), sized
+    /// as the parent sizes them, with the parent's gap. Under a parent that
+    /// is not a grid on the same axis it is one column.
+    Subgrid,
+}
+
+impl MainAxisCellSize {
+    /// The track count when it is fixed before sizing: `Count` (at least
+    /// one) and `Tracks`. A `Width` grid's count depends on its size.
+    #[inline(always)]
+    pub(crate) fn fixed_count(&self) -> Option<u32> {
+        match self {
+            Self::Count(columns) => Some(if *columns == 0 { 1 } else { *columns }),
+            Self::Tracks(tracks) => Some(tracks.len().min(MAX_GRID_TRACKS) as u32),
+            Self::Width(_) | Self::FitWidth(_) | Self::Subgrid => None,
+        }
+    }
+}
+
+/// Whether a grid child needs its parent's span search (`NodeFlags::GRID_SPANS`): it
+/// spans more than one track, or is placed explicitly (`grid_start` on either axis).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns grid_searched(params), no_unwind))]
+pub fn grid_searched(params: &LayoutParams) -> bool {
+    params.grid_span.x > 1 || params.grid_span.y > 1 || params.grid_start.x != 0 || params.grid_start.y != 0
+}
+
+impl LayoutParams {
+    /// A grid's main-axis track count when it is fixed before sizing,
+    /// including a subgrid's (its span there, at most [`MAX_GRID_TRACKS`]).
+    #[inline(always)]
+    pub(crate) fn grid_fixed_count(&self) -> Option<u32> {
+        match self.children_layout {
+            ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, main_axis, .. } => {
+                let span = *self.grid_span.component(main_axis);
+                Some((if span == 0 { 1 } else { span } as u32).min(MAX_GRID_TRACKS as u32))
+            }
+            ChildrenLayout::Grid { columns, .. } => columns.fixed_count(),
+            _ => None,
+        }
+    }
+}
+
+/// A grid's columns as one track list (CSS `grid-template-columns`): fixed,
+/// flexible and `minmax` tracks, repeated a number of times or as many as
+/// fit, or a subgrid's share of its parent's. It lowers to the solver's
+/// representation, which has fast paths for uniform repeats
+/// ([`MainAxisCellSize`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridTemplate(MainAxisCellSize);
+
+impl GridTemplate {
+    /// These tracks, in order (at most [`MAX_GRID_TRACKS`]).
+    pub const fn list(tracks: &[Track]) -> Option<Self> {
+        match GridTracks::new(tracks) { Some(tracks) => Some(Self(MainAxisCellSize::Tracks(tracks))), None => None }
+    }
+
+    /// `count` copies of `track` (CSS `repeat(count, track)`). Equal
+    /// flexible tracks are a uniform grid of any count; other tracks repeat
+    /// at most [`MAX_GRID_TRACKS`] times.
+    pub const fn repeat(count: u32, track: Track) -> Self {
+        if let (TrackMin::Px(base), TrackMax::Fr(fr)) = (track.min, track.max) && base == 0.0 && fr > 0.0 {
+            return Self(MainAxisCellSize::Count(if count == 0 { 1 } else { count }));
+        }
+        let count = if count == 0 { 1 } else if count as usize > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { count as usize };
+        match GridTracks::repeat(count, track) {
+            Some(tracks) => Self(MainAxisCellSize::Tracks(tracks)),
+            None => Self(MainAxisCellSize::Count(1)),
+        }
+    }
+
+    /// As many tracks at least `min` wide as fit, sharing the row (CSS
+    /// `repeat(auto-fill, minmax(min, 1fr))`); a short last row keeps the
+    /// empty tracks.
+    pub const fn auto_fill(min: f32) -> Self { Self(MainAxisCellSize::Width(min)) }
+
+    /// As `auto_fill`, but with fewer items than tracks the items take the
+    /// row (CSS `auto-fit`), decided by the items' spans.
+    pub const fn auto_fit(min: f32) -> Self { Self(MainAxisCellSize::FitWidth(min)) }
+
+    /// The parent grid's tracks this grid spans (CSS `subgrid`).
+    pub const fn subgrid() -> Self { Self(MainAxisCellSize::Subgrid) }
+
+    /// When the tracks' bases add up to more than the grid has, scale them
+    /// down in proportion instead of overflowing (track lists only).
+    pub const fn shrink_bases(self) -> Self {
+        match self.0 {
+            MainAxisCellSize::Tracks(tracks) => Self(MainAxisCellSize::Tracks(tracks.shrink_bases())),
+            other => Self(other),
+        }
+    }
+
+    /// The solver's representation.
+    pub const fn columns(self) -> MainAxisCellSize { self.0 }
+
+    /// The template of the solver's representation `columns`.
+    pub const fn from_columns(columns: MainAxisCellSize) -> Self { Self(columns) }
+}
+
+/// `n` equal flexible columns, as `grid-cols-n`.
+impl From<u16> for GridTemplate {
+    fn from(columns: u16) -> Self { Self::repeat(u32::from(columns), Track::fr(1.0)) }
+}
+
+impl From<GridTemplate> for MainAxisCellSize {
+    fn from(template: GridTemplate) -> Self { template.0 }
+}
+
+/// How a node's size on an axis combines its Regular size, minimum and
+/// maximum: `clamp(base, min, max)`. Every size the solver gives a node goes
+/// through this one rule; its two choices are orthogonal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SizeRule {
+    /// What the clamp starts from.
+    pub base: SizeBase,
+    /// What a `Fill` minimum or maximum counts in.
+    pub fill_unit: FillUnit,
+}
+
+impl SizeRule {
+    /// `clamp(Regular, min, max)`, `Fill` in pixels.
+    pub const DEFAULT: SizeRule = SizeRule { base: SizeBase::Regular, fill_unit: FillUnit::Pixels };
+}
+
+impl Default for SizeRule {
+    fn default() -> Self { Self::DEFAULT }
+}
+
+/// What a node's size starts from before its bounds clamp it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SizeBase {
+    /// Its Regular size.
+    Regular,
+    /// Its `Fill` maximum, outside a stack's main axis: the parent's space
+    /// there, floored by its minimum. Its Regular size still counts toward
+    /// a content-sized parent (a stretched child that keeps its minimum
+    /// free, for example for `MinContent`).
+    Maximum,
+}
+
+/// What a `Fill` bound counts in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FillUnit {
+    /// Logical pixels: the share times the weight.
+    Pixels,
+    /// Units of the node's Regular size (its content), when that is
+    /// positive and not `Fill`: it weighs `fill_weight` times its content in
+    /// its parent's share, and its bound is the share times that weight. A
+    /// row of content-capped items then shrinks each in proportion to its
+    /// content, as CSS's `flex-shrink: 1` does.
+    Content,
+}
+
+impl LayoutParams {
+    /// Whether either axis departs from the default size rule (fast paths
+    /// that recompute sizes leave such nodes to the general path).
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    pub(crate) fn custom_size_rule(&self) -> bool {
+        !(matches!(self.size_rule.x.base, SizeBase::Regular) && matches!(self.size_rule.x.fill_unit, FillUnit::Pixels)
+            && matches!(self.size_rule.y.base, SizeBase::Regular) && matches!(self.size_rule.y.fill_unit, FillUnit::Pixels))
+    }
+}
+
+/// The most tracks a [`GridTracks`] template holds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_GRID_TRACKS: usize = 8;
+
+/// A track's lower bound (CSS's minimum track sizing function).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TrackMin {
+    /// At least this many logical pixels.
+    Px(f32),
+    /// At least its items' minimum contributions (CSS `auto`): an item's
+    /// declared minimum where it has one, otherwise its size.
+    Auto,
+    /// At least its items' minimum contributions (CSS `min-content`).
+    MinContent,
+    /// At least its items' sizes (CSS `max-content`).
+    MaxContent,
+    /// At least this fraction of the grid's inner size when that is
+    /// definite; otherwise as `Auto` (CSS percentages).
+    Percent(f32),
+}
+
+/// A track's upper bound (CSS's maximum track sizing function).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TrackMax {
+    /// Grows to this many logical pixels when there is room.
+    Px(f32),
+    /// A weight in the space left after every other track (CSS `fr`).
+    Fr(f32),
+    /// Grows to its items' sizes, then shares what is left with the other
+    /// `Auto` tracks (CSS `auto`).
+    Auto,
+    /// Grows to its items' minimum contributions (CSS `min-content`).
+    MinContent,
+    /// Grows to its items' sizes (CSS `max-content`).
+    MaxContent,
+    /// Grows to its items' sizes but not past this many logical pixels
+    /// (CSS `fit-content(px)`).
+    FitContent(f32),
+    /// Grows to this fraction of the grid's inner size when that is
+    /// definite; otherwise as `Auto` (CSS percentages).
+    Percent(f32),
+    /// `FitContent` with its limit a fraction of the grid's inner size;
+    /// without a definite size, unlimited.
+    FitContentPercent(f32),
+}
+
+/// One track of a grid template: a lower bound and an upper bound, as CSS's
+/// `minmax(min, max)`. Fixed and `fr` tracks size from the grid's space
+/// alone; the others also read the items placed in them (single-track
+/// items; an item spanning several tracks does not size them).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Track {
+    /// The size the track never goes below.
+    pub min: TrackMin,
+    /// How far the track grows.
+    pub max: TrackMax,
+}
+
+impl Track {
+    /// A fixed track, `px` logical pixels.
+    pub const fn px(px: f32) -> Self { Self { min: TrackMin::Px(px), max: TrackMax::Px(px) } }
+    /// A flexible track with weight `fr` that can shrink to nothing (CSS
+    /// `minmax(0, 1fr)`; CSS's plain `1fr` is `Track::between(TrackMin::Auto, TrackMax::Fr(1.0))`).
+    pub const fn fr(fr: f32) -> Self { Self { min: TrackMin::Px(0.0), max: TrackMax::Fr(fr) } }
+    /// A flexible track that never shrinks below `min` (CSS `minmax(min, fr)`).
+    pub const fn minmax(min: f32, fr: f32) -> Self { Self { min: TrackMin::Px(min), max: TrackMax::Fr(fr) } }
+    /// Sized by its items, stretching into what is left (CSS `auto`).
+    pub const fn auto() -> Self { Self { min: TrackMin::Auto, max: TrackMax::Auto } }
+    /// As wide as its items' minimum contributions (CSS `min-content`).
+    pub const fn min_content() -> Self { Self { min: TrackMin::MinContent, max: TrackMax::MinContent } }
+    /// As wide as its items (CSS `max-content`).
+    pub const fn max_content() -> Self { Self { min: TrackMin::MaxContent, max: TrackMax::MaxContent } }
+    /// As wide as its items, but not past `limit` unless their minimums are
+    /// (CSS `fit-content(limit)`).
+    pub const fn fit_content(limit: f32) -> Self { Self { min: TrackMin::Auto, max: TrackMax::FitContent(limit) } }
+    /// Any lower and upper bound (CSS `minmax(min, max)`).
+    pub const fn between(min: TrackMin, max: TrackMax) -> Self { Self { min, max } }
+}
+
+/// The tracks of a grid's main axis, at most [`MAX_GRID_TRACKS`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct GridTracks {
+    pub(crate) len: u8,
+    pub(crate) tracks: [Track; MAX_GRID_TRACKS],
+    /// When the bases add up to more than the space, scale every track down
+    /// in proportion instead of overflowing (`shrink_bases`).
+    pub(crate) shrink: bool,
+}
+
+impl GridTracks {
+    /// The template of `tracks`, or `None` for none or more than [`MAX_GRID_TRACKS`].
+    pub const fn new(tracks: &[Track]) -> Option<Self> {
+        if tracks.is_empty() || tracks.len() > MAX_GRID_TRACKS { return None; }
+        let mut out = [Track::px(0.0); MAX_GRID_TRACKS];
+        let mut i = 0;
+        while i < tracks.len() {
+            out[i] = tracks[i];
+            i += 1;
+        }
+        Some(Self { len: tracks.len() as u8, tracks: out, shrink: false })
+    }
+
+    /// `count` copies of `track` (CSS `repeat(count, track)`).
+    pub const fn repeat(count: usize, track: Track) -> Option<Self> {
+        if count == 0 || count > MAX_GRID_TRACKS { return None; }
+        Some(Self { len: count as u8, tracks: [track; MAX_GRID_TRACKS], shrink: false })
+    }
+
+    /// When the tracks' bases add up to more than the grid has, scale every
+    /// track down in proportion to its base rather than overflow (CSS grids
+    /// overflow: csswg-drafts #12071). Flexible tracks then get nothing
+    /// beyond their scaled base.
+    pub const fn shrink_bases(mut self) -> Self {
+        self.shrink = true;
+        self
+    }
+
+    /// The tracks, in order.
+    pub fn tracks(&self) -> &[Track] { &self.tracks[..self.len as usize] }
+
+    /// How many tracks there are.
+    pub const fn len(&self) -> usize { self.len as usize }
+
+    /// Always false: a template has at least one track.
+    pub const fn is_empty(&self) -> bool { self.len == 0 }
 }
 
 /// Whether the node is a stack or a grid that arranges its children according to a specific rule.
@@ -186,31 +507,20 @@ pub enum MainAxisCellSize {
 pub enum ChildrenLayout {
     /// Every child can position itself freely according to its `Pos`.
     Free,
-    /// Children are arranged on a stack.
+    /// Children one after another along `axis`: a row or a column. With
+    /// `lines`, a child that would overflow starts a new line (a wrap).
     ///
-    /// This means that the children's `Pos` value on the stack's axis is ignored, but it can still be used to control alignment on the cross axis.
-    Stack {
-        /// The way that the stack's children are arranged along its main axis.
-        arrange: Arrange,
-        /// The "main" axis along which the children are stacked.
+    /// The children's `Pos` on `axis` is ignored; on the cross axis it aligns them.
+    Sequence {
+        /// The "main" axis along which the children follow each other.
         axis: Axis,
-        /// The spacing between the stacked children.
-        spacing: f32,
-    },
-    /// Place children in successive rows or columns. A child that would overflow starts a new line.
-    Wrap {
-        /// Primary direction of each line.
-        axis: Axis,
-        /// How children are distributed along each line.
+        /// The way the children are arranged along `axis` (on each line when wrapping).
         arrange: Arrange,
-        /// Space between items on the same line.
+        /// The spacing between neighboring children.
         spacing: f32,
-        /// Space between lines.
-        line_spacing: f32,
+        /// How the sequence breaks into lines; `None` keeps one line.
+        lines: Option<Lines>,
     },
-    /// Normal block flow. Children stack vertically with adjoining block margins collapsed.
-    /// Block positions come from flow and inline margins. Flip the X origin for right-to-left placement.
-    Block,
     /// Children are arranged in a grid.
     ///
     /// The `Pos` value of the children on both axes can still be used to place them within the space of the grid cell.
@@ -227,7 +537,78 @@ pub enum ChildrenLayout {
         ///
         /// Gaps can only be left when elements have span greater than the default of one.
         backfill: bool,
+        /// Lay the cross axis out in lanes (masonry, CSS's `grid-lanes`): each column is a
+        /// lane, items in source order go to the window of lanes that ends highest (the
+        /// earliest on a tie) and keep their own size across the lanes, stacked under what
+        /// those lanes already hold; the grid's cross size is its tallest lane. At most
+        /// 64 lanes. Lanes are equal (`Count`, `Width`, `FitWidth` columns): in a template an
+        /// item's width would depend on the lane its height picks, so a template grid lays
+        /// out rows. Explicit start lines and `backfill` do not apply.
+        lanes: bool,
     },
+}
+
+impl ChildrenLayout {
+    /// A sequence that breaks into lines.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.wraps(), no_unwind))]
+    pub(crate) fn wraps(&self) -> bool {
+        matches!(self, ChildrenLayout::Sequence { lines: Some(_), .. })
+    }
+
+    /// A wrapping sequence with balanced lines.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.balanced(), no_unwind))]
+    pub(crate) fn balanced(&self) -> bool {
+        matches!(self, ChildrenLayout::Sequence { lines: Some(Lines { balance: true, .. }), .. })
+    }
+
+    /// How a wrapping sequence arranges its last line; `Same` otherwise.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.last_line(), no_unwind))]
+    pub(crate) fn last_line(&self) -> LastLine {
+        match self {
+            ChildrenLayout::Sequence { lines: Some(lines), .. } => lines.last_line,
+            _ => LastLine::Same,
+        }
+    }
+}
+
+/// How a wrapping [`ChildrenLayout::Sequence`] breaks and arranges its lines.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Lines {
+    /// Space between lines.
+    pub gap: f32,
+    /// Lines of similar length: break at the narrowest width that keeps the
+    /// number of lines the full width gives (as `text-wrap: balance` does for
+    /// words), so a wrap of four equal items in room for three makes two
+    /// lines of two, not three and one. Fill items still share the full line.
+    pub balance: bool,
+    /// How the last line is arranged when there is more than one.
+    pub last_line: LastLine,
+}
+
+impl Lines {
+    /// Greedy lines `gap` apart, the last arranged like the others.
+    pub const fn new(gap: f32) -> Lines { Lines { gap, balance: false, last_line: LastLine::Same } }
+}
+
+/// How a wrap's last line is arranged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LastLine {
+    /// Like the other lines.
+    Same,
+    /// At the start of the line.
+    Start,
+    /// In the middle of the line.
+    Center,
+    /// At the end of the line.
+    End,
 }
 
 /// The text content of a node, if any. The solver will measure it with `Kernel::measure_text_width()` and `Kernel::measure_text_height()`.
@@ -258,10 +639,6 @@ impl Margin {
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.is_zero(), no_unwind))]
     pub(crate) fn is_zero(self) -> bool { self.0 == 0 }
 
-    /// Share the unused inline space in block flow. On other edges it is zero.
-    #[cfg(not(verus_keep_ghost))]
-    pub const AUTO: Self = Self(f32::NAN.to_bits());
-
     /// A finite margin in logical pixels. Negative values are allowed.
     ///
     /// Returns `None` for infinite or NaN values.
@@ -276,7 +653,7 @@ impl Margin {
     /// The margin in logical pixels, or `None` for an automatic margin.
     #[cfg(not(verus_keep_ghost))]
     pub const fn as_px(self) -> Option<f32> {
-        if self.0 == Self::AUTO.0 { None } else { Some(f32::from_bits(self.0)) }
+        Some(f32::from_bits(self.0))
     }
 
     #[inline(always)]
@@ -340,14 +717,52 @@ pub struct LayoutParams {
     /// The space that this node keeps for itself as padding before giving space to its children.
     pub padding: Xy<[f32; 2]>,
     /// Space outside the node's box in a stack, wrap, grid, or block. Each pair uses physical
-    /// start/end order (left/right or top/bottom). Free placement ignores margins.
+    /// start/end order (left/right or top/bottom). Free placement ignores margins unless
+    /// [`free_margins`](Self::free_margins) is set.
     pub margin: Xy<[Margin; 2]>,
     /// How this node positions its children.
     pub children_layout: ChildrenLayout,
     /// Place this node freely within the parent, outside the parent's in-flow layout.
     pub free_placement: bool,
+    /// When placed freely, whether its margins move it, as CSS margins move an absolutely
+    /// positioned box: placed from its start (`Pos::Start`, `Pixels`, a `Frac` anchored at
+    /// the start) the start margin pushes it in; from its end the end margin pulls it back;
+    /// anchored between, both weigh by the anchor. Off by default.
+    pub free_margins: bool,
+    /// In a `Grid`, the tracks across its main axis (its rows, for a grid of
+    /// columns; CSS `grid-template-rows`), sized from its inner size as the
+    /// main axis's template is: fixed, `fr` and `minmax(px, fr)` tracks, and
+    /// in a grid sized by its content each `fr` track as large as its
+    /// largest item per `fr` unit. Rows past the template are empty tracks
+    /// (zero size, no gap of their own). `None`: the rows share the grid
+    /// evenly, each as tall as the tallest item.
+    pub grid_rows: Option<GridTracks>,
+    /// In a `Grid`, the tracks past its template on each physical axis (CSS
+    /// `grid-auto-columns`, `grid-auto-rows`), sized by their items with
+    /// the template's tracks (`grid_sizing`). `None`: rows without a
+    /// template share the grid evenly (each as tall as the tallest item),
+    /// and rows past a template are empty.
+    pub implicit_tracks: Xy<Option<Track>>,
+    /// In a `Grid` whose tracks on an axis are sized by their items, how they
+    /// sit in its inner size (CSS `justify-content`, `align-content`).
+    /// `None`: `auto` tracks stretch into the free space (CSS `normal`).
+    pub track_align: Xy<Option<Arrange>>,
+    /// Whether the node is a scroll container on each axis (CSS `overflow`
+    /// other than `visible`): its automatic minimum (`Size::Automatic`) is
+    /// no floor there, and a grid sizes its tracks with it as CSS does a
+    /// scroll container.
+    pub scrolls: Xy<bool>,
     /// Whether this node should occupy more than one cell if this node is a child of a grid.
     pub grid_span: Xy<u16>,
+    /// Explicit grid placement: the lines this node starts at on each axis, from 1, as
+    /// CSS's `grid-column-start` and `grid-row-start` (0: auto). A node with both set
+    /// takes that cell before the auto-placed siblings fill around it (its span clamped
+    /// to the columns, as for auto items, and its column moved back until the span fits:
+    /// the grid keeps its columns where CSS would add implicit ones), and may overlap
+    /// other explicit nodes as in CSS. With one set, it is auto-placed along the other
+    /// axis after the explicit nodes, as CSS places it (`grid_place`); with neither, it
+    /// is auto-placed.
+    pub grid_start: Xy<u16>,
     /// The text content of this node, if any.
     pub text: TextContent,
     /// Optional content measured by `Kernel::measure_content()`.
@@ -362,6 +777,10 @@ pub struct LayoutParams {
     pub window_overflow: Xy<WindowOverflow>,
     /// In a stack, the `Fill` children share the free space in proportion to their weight. It has no effect on the other axis.
     pub fill_weight: f32,
+    /// How the node's size on each axis combines its declarations
+    /// (`SizeRule`): by default `clamp(Regular, min, max)` with `Fill`
+    /// measured in pixels.
+    pub size_rule: Xy<SizeRule>,
     /// True if a node should be ignored by the layout solver. When a node is disabled, all its descendants must be disabled too.
     pub disabled: bool,
 
@@ -388,11 +807,18 @@ impl LayoutParams {
         min_size: Xy { x: None, y: None },
         max_size: Xy { x: None, y: None },
         fill_weight: 1.0,
+        size_rule: Xy { x: SizeRule::DEFAULT, y: SizeRule::DEFAULT },
         padding: Xy { x: [0.0, 0.0], y: [0.0, 0.0] },
         margin: Xy::new_symm([Margin::ZERO; 2]),
         children_layout: ChildrenLayout::Free,
         free_placement: false,
+        free_margins: false,
+        grid_rows: None,
+        implicit_tracks: Xy { x: None, y: None },
+        track_align: Xy { x: None, y: None },
+        scrolls: Xy { x: false, y: false },
         grid_span: Xy { x: 1, y: 1 },
+        grid_start: Xy { x: 0, y: 0 },
         text: TextContent::None,
         content_measure: ContentMeasure::None,
         image: None,

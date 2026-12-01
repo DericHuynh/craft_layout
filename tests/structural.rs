@@ -10,7 +10,7 @@ fn fixed_fill_group_matches_the_general_path_on_both_axes() {
             let root = tree.root();
             tree.update_node_params(&root, LayoutParams {
                 size: Xy::new(Size::Pixels(320.0), Size::Pixels(96.0)),
-                children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 0.0 },
+                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 0.0, lines: None },
                 ..LayoutParams::DEFAULT
             }).unwrap();
             let children = [16_777_216.0, 1.0, 2.0, 4096.0].map(|fill_weight| {
@@ -46,7 +46,7 @@ fn warm_unit_fill_rechecks_current_count_and_weights() {
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams {
             size: Xy::new(Size::Pixels(320.0), Size::Pixels(96.0)),
-            children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0 },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let children = (0..128).map(|_| tree.add_node(&root, LayoutParams::DEFAULT).unwrap()).collect::<Vec<_>>();
@@ -87,7 +87,7 @@ fn warm_fill_pair_rechecks_the_current_siblings() {
             let panel = tree.add_node(&root, LayoutParams {
                 size: Xy::new(Size::Pixels(103.25), Size::Pixels(85.5)),
                 position: Xy::new_symm(Pos::Start),
-                children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 0.0 },
+                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 0.0, lines: None },
                 ..LayoutParams::DEFAULT
             }).unwrap();
             let children = [1.0, 2.25].map(|fill_weight| {
@@ -132,7 +132,7 @@ fn warm_fill_pair_rechecks_the_current_siblings() {
 fn row() -> LayoutParams {
     LayoutParams {
         size: Xy::new(Size::Pixels(180.0), Size::Pixels(80.0)),
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, lines: None },
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
     }
@@ -267,7 +267,7 @@ fn a_structural_batch_includes_content_edits_in_either_order() {
     for content_first in [true, false] {
         let (mut tree, row, other_label) = independent_panels();
         tree.add_node(&tree.root(), LayoutParams {
-            children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, line_spacing: 0.0 },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: Some(craft_layout::Lines::new(0.0)) },
             ..LayoutParams::DEFAULT
         }).unwrap();
         solve(&mut tree, WINDOW).0.unwrap();
@@ -314,7 +314,7 @@ fn reparent_and_coalesced_edits_preserve_subsequent_dependencies() {
         size: Xy::new(Size::Frac(0.5), Size::Pixels(45.0)),
         children_layout: ChildrenLayout::Grid {
             columns: MainAxisCellSize::Count(3), main_axis: Axis::X,
-            spacing_x: 2.5, spacing_y: 3.0, backfill: true,
+            spacing_x: 2.5, spacing_y: 3.0, backfill: true, lanes: false
         },
         ..row()
     }).unwrap();
@@ -501,7 +501,7 @@ fn resizing_a_large_fill_group_reuses_unchanged_intrinsic_measurements() {
     let mut tree = LayoutTree::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..*tree.params(&root).unwrap()
     }).unwrap();
     let item = LayoutParams {
@@ -527,7 +527,7 @@ fn stack_tail_batches_cross_the_zero_share_boundary() {
     let root = tree.root();
     let stack = tree.add_node(&root, LayoutParams {
         size: Xy::new(Size::Pixels(80.0), Size::Pixels(10.0)),
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 3.5 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 3.5, lines: None },
         ..row()
     }).unwrap();
     let item = LayoutParams { size: Xy::new(Size::FitContent, Size::Fill), ..label() };
@@ -570,7 +570,7 @@ fn changing_a_stack_tail_redistributes_space_around_pixel_bounds() {
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
         size: Xy::new_symm(Size::Pixels(100.0)),
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..row()
     }).unwrap();
     let item = LayoutParams { size: Xy::new(Size::FitContent, Size::Fill), ..label() };
@@ -614,7 +614,7 @@ fn structural_style_and_content_edits_use_the_new_window() {
     solve(&mut tree, WINDOW).0.unwrap();
 
     tree.update_node_context(&child, Some(45)).unwrap();
-    style.children_layout = ChildrenLayout::Block;
+    style.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
     tree.update_node_params(&panel, style).unwrap();
     let measured = compare_structural(&mut tree, Xy::new(400.0, 300.0));
     assert!(measured.contains(&child));
@@ -654,11 +654,11 @@ fn a_clean_fixed_panel_keeps_its_internal_flow_and_measurements() {
     tree.update_node_params(&root, row()).unwrap();
     let panel = tree.add_node(&root, LayoutParams {
         size: Xy::new(Size::Pixels(68.0), Size::Pixels(76.0)),
-        children_layout: ChildrenLayout::Block,
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..row()
     }).unwrap();
     let container = tree.add_node_with_context(&panel, LayoutParams {
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 1.0, line_spacing: 2.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 1.0, lines: Some(craft_layout::Lines::new(2.0)) },
         size: Xy::new(Size::Fill, Size::FitContent),
         ..label()
     }, 37).unwrap();
@@ -704,7 +704,7 @@ fn reparenting_reuses_content_at_the_same_width_and_refreshes_changed_inputs() {
 }
 
 #[test]
-fn cyclic_block_region_keeps_nested_margins_and_full_placement() {
+fn cyclic_column_region_keeps_full_placement() {
     let mut tree: LayoutTree<u32> = LayoutTree::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
@@ -715,14 +715,14 @@ fn cyclic_block_region_keeps_nested_margins_and_full_placement() {
     let cold = tree.add_node_with_context(&root, label(), 37).unwrap();
     let parent = tree.add_node(&root, LayoutParams {
         size: Xy::new(Size::Pixels(100.0), Size::FitContent),
-        children_layout: ChildrenLayout::Block,
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let nested = tree.add_node(&parent, LayoutParams {
-        size: Xy::new(Size::Auto, Size::Fill),
+        size: Xy::new(Size::Fill, Size::Fill),
         min_size: Xy::new(None, Some(Size::Frac(0.65))),
         margin: Xy::new([Margin::ZERO; 2], [Margin::px(4.0).unwrap(), Margin::px(-3.0).unwrap()]),
-        children_layout: ChildrenLayout::Block,
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     tree.set_pixel_scale(Some(PixelScale::new(1.25).unwrap()));
@@ -737,17 +737,17 @@ fn cyclic_block_region_keeps_nested_margins_and_full_placement() {
     let measured = compare_structural(&mut tree, WINDOW);
     assert!(!measured.contains(&cold));
     assert!(tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { node, .. } if node == &*cyclic)));
-    assert_eq!(tree.layout(&nested).unwrap().y[0], tree.layout(&cyclic).unwrap().y[0]);
-    let before = tree.layout(&parent).unwrap().y;
+    // The separator pushes its following sibling down the column.
+    let before = tree.layout(&cyclic).unwrap().y;
 
     let separator = tree.add_node(&nested, LayoutParams {
-        size: Xy::new(Size::Auto, Size::Pixels(6.5)),
+        size: Xy::new(Size::Fill, Size::Pixels(6.5)),
         margin: Xy::new([Margin::ZERO; 2], [Margin::px(13.25).unwrap(), Margin::px(5.0).unwrap()]),
         ..LayoutParams::DEFAULT
     }).unwrap();
     tree.move_node(&separator, Destination::Before(&cyclic)).unwrap();
     assert!(!compare_structural(&mut tree, WINDOW).contains(&cold));
-    assert_ne!(before, tree.layout(&parent).unwrap().y);
+    assert_ne!(before, tree.layout(&cyclic).unwrap().y);
 
     tree.remove(&cyclic).unwrap();
     assert!(!compare_structural(&mut tree, WINDOW).contains(&cold));
@@ -766,7 +766,7 @@ fn cyclic_stack_share_replays_declared_bounds_in_document_order() {
     let cold = tree.add_node_with_context(&root, label(), 37).unwrap();
     let stack = tree.add_node(&root, LayoutParams {
         size: Xy::new(Size::FitContent, Size::Pixels(20.0)),
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 2.75 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.75, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let fill = tree.add_node(&stack, LayoutParams {

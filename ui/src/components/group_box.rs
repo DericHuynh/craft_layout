@@ -4,14 +4,14 @@
 use crate::alloc_prelude::*;
 use super::common::styled_component;
 use crate::a11y::Role;
-use crate::style::{StyleRefinement, Styled, StyledExt};
-use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoText, IntoView, ParentElement, TextSource, View, text, v_flex};
+use crate::style::{StyleRefinement, Styled};
+use crate::view::{FluentBuilder, InteractiveElement, IntoText, IntoView, ParentElement, TextSource, View, text};
 use alloc::vec::Vec;
 
+crate::open_enum! {
 /// How a group box sets off its content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GroupBoxVariant {
+pub enum GroupBoxVariant in group_box_variant_views {
     /// No frame.
     #[default]
     Normal,
@@ -19,6 +19,7 @@ pub enum GroupBoxVariant {
     Fill,
     /// A bordered panel.
     Outline,
+}
 }
 
 impl GroupBoxVariant {
@@ -38,7 +39,7 @@ impl GroupBoxVariant {
 pub struct GroupBox<'a> {
     title: Option<TextSource<'a>>,
     variant: GroupBoxVariant,
-    children: Vec<View<'a>>,
+    children: Vec<crate::view::Child<'a>>,
     style: StyleRefinement,
 }
 
@@ -75,26 +76,26 @@ impl Default for GroupBox<'_> {
 }
 
 impl<'a> ParentElement<'a> for GroupBox<'a> {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>> {
+    type Layout = crate::view::Sequence;
+
+    fn children_mut(&mut self) -> &mut Vec<crate::view::Child<'a>> {
         &mut self.children
     }
 }
 
 impl<'a> IntoView<'a> for GroupBox<'a> {
     fn into_view(self) -> View<'a> {
-        let body = v_flex().gap_3().children(self.children);
-        let body = match self.variant {
-            GroupBoxVariant::Normal => body,
-            GroupBoxVariant::Fill => body.p_4().rounded_lg().bg(colors().group_box),
-            GroupBoxVariant::Outline => body.p_4().rounded_lg().border_1().border_color(colors().border),
-        };
-        v_flex()
-            .role(Role::Group)
-            .gap_2()
-            .when_some(self.title, |group, title| group.child(text(title).text_sm().font_medium().text_color(colors().muted_foreground)))
-            .child(body)
-            .refine_style(&self.style)
-            .into_view()
+        let GroupBox { variant, title, children, style, .. } = self;
+        crate::view::scoped(move |cx| {
+            let look = |part| cx.look::<crate::looks::GroupBox>(&crate::looks::GroupBoxOptions { variant, part });
+            column()
+                .role(Role::Group)
+                .look(&look(crate::looks::GroupBoxPart::Root))
+                .when_some(title, |group, title| group.child(text(title).look(&look(crate::looks::GroupBoxPart::Title))))
+                .child(column().look(&look(crate::looks::GroupBoxPart::Body)).child_items(children))
+                .refine_style(&style)
+                .into_view()
+        })
     }
 }
 

@@ -9,7 +9,7 @@ use super::retained_view::Outputs;
 
 verus! {
 
-pub enum Mode { Free, Stack, Wrap, Block, Grid }
+pub enum Mode { Free, Stack, Wrap, Grid }
 
 /// All ambient inputs read by positioning and output rounding. A window
 /// change affects clamping, and a scale change affects output and origins.
@@ -40,8 +40,8 @@ pub proof fn unchanged_scale_gate_keeps_bits(previous:Option<u32>, edits:Seq<Opt
 
 
 /// Per-child inputs of coupled positioning. Free placement reads no row from
-/// this group. Stack and Wrap use sibling extents and margins, Block uses
-/// heights and collapsed margins, and Grid uses its track and cell outputs.
+/// this group. Stack and Wrap use sibling extents and margins, and Grid uses
+/// its track and cell outputs.
 pub struct Contribution {
     pub child: Key,
     pub free: bool,

@@ -6,8 +6,13 @@
 //! screenshot is the frame the window shows, read back from the GPU.
 //! `--quit` closes the window after the script.
 //!
+//! `--script ADDR` (`127.0.0.1:7878`) serves the script protocol
+//! (`craft_ui::remote`) on a socket, one request per line, for
+//! `craft_ui_script`; `--locale identity` (or `pseudo`) shows message keys
+//! (or pseudo-text) from the first frame.
+//!
 //! ```text
-//! cargo run --example gallery -- --do click:#nav-tasks --do shot:tasks.png --quit
+//! cargo run --example gallery -- --do 'click:#Page::Tasks' --do shot:tasks.png --quit
 //! ```
 
 use craft_ui::events::{Key, Modifiers, MouseButton};
@@ -26,70 +31,25 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// One scripted step.
+/// One scripted step: an input (`craft_ui::input`'s text form, the same
+/// the harness, the differential harness and scripts use), or a screenshot.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
-    Click(String),
-    Hover(String),
-    Type(String),
-    Key(Key),
-    Scroll(String, f32),
-    Wait(Duration),
-    Resize(f32, f32),
+    /// An input's text form, checked when the step is parsed.
+    Input(String),
     Shot(PathBuf),
 }
 
 impl Step {
-    /// A step from its `--do` form.
+    /// A step from its `--do` form: `shot:PATH`, or an input
+    /// (`click:#Page::Tasks`, `key:shift-Tab`, `wait:200`, ...).
     pub fn parse(text: &str) -> Result<Self, String> {
-        let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
-        Ok(match verb {
-            "click" => Step::Click(rest.into()),
-            "hover" => Step::Hover(rest.into()),
-            "type" => Step::Type(rest.into()),
-            "key" => Step::Key(key_named(rest).ok_or_else(|| format!("unknown key {rest:?}"))?),
-            "scroll" => {
-                let (target, dy) = rest.rsplit_once(':').ok_or("scroll:target:pixels")?;
-                Step::Scroll(target.into(), dy.parse().map_err(|_| "scroll pixels must be a number")?)
-            }
-            "wait" => Step::Wait(Duration::from_millis(rest.parse().map_err(|_| "wait takes milliseconds")?)),
-            "resize" => {
-                let (w, h) = rest.split_once('x').ok_or("resize:WIDTHxHEIGHT")?;
-                Step::Resize(w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?)
-            }
-            "shot" => Step::Shot(rest.into()),
-            _ => return Err(format!("unknown step {verb:?}")),
-        })
-    }
-}
-
-fn key_named(name: &str) -> Option<Key> {
-    Some(match name {
-        "Enter" => Key::Enter,
-        "Escape" => Key::Escape,
-        "Tab" => Key::Tab,
-        "Backspace" => Key::Backspace,
-        "Delete" => Key::Delete,
-        "Space" => Key::Space,
-        "Left" => Key::Left,
-        "Right" => Key::Right,
-        "Up" => Key::Up,
-        "Down" => Key::Down,
-        "Home" => Key::Home,
-        "End" => Key::End,
-        "PageUp" => Key::PageUp,
-        "PageDown" => Key::PageDown,
-        "ContextMenu" => Key::ContextMenu,
-        f if f.len() > 1 && f.starts_with('F') && f[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) => Key::F(f[1..].parse().ok()?),
-        _ => {
-            let mut chars = name.chars();
-            let c = chars.next()?;
-            if chars.next().is_some() {
-                return None;
-            }
-            Key::Char(c)
+        if let Some(path) = text.strip_prefix("shot:") {
+            return Ok(Step::Shot(path.into()));
         }
-    })
+        craft_ui::input::Input::parse(text)?;
+        Ok(Step::Input(text.into()))
+    }
 }
 
 /// How to run: the window's title and size, and a script.
@@ -99,18 +59,27 @@ pub struct Options {
     pub size: (f32, f32),
     pub script: Vec<Step>,
     pub quit: bool,
+    /// Where to serve the script protocol (`craft_ui::remote`).
+    pub serve: Option<String>,
+    /// A tool locale to start in.
+    pub locale: Option<craft_ui::strings::Locale>,
 }
 
 impl Options {
     /// Defaults, then the command line: `--size WxH`, `--do STEP` (any
     /// number), `--quit`.
     pub fn from_args(title: &str) -> Result<Self, String> {
-        let mut options = Options { title: title.into(), size: (1280.0, 820.0), script: Vec::new(), quit: false };
+        let mut options = Options { title: title.into(), size: (1280.0, 820.0), script: Vec::new(), quit: false, serve: None, locale: None };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--do" => options.script.push(Step::parse(&args.next().ok_or("--do takes a step")?)?),
                 "--quit" => options.quit = true,
+                "--script" => options.serve = Some(args.next().ok_or("--script takes an address")?),
+                "--locale" => {
+                    let name = args.next().ok_or("--locale takes identity, pseudo or translated")?;
+                    options.locale = Some(craft_ui::remote::parse_locale(&name).ok_or_else(|| format!("unknown locale {name:?}"))?);
+                }
                 "--size" => {
                     let size = args.next().ok_or("--size takes WIDTHxHEIGHT")?;
                     let (w, h) = size.split_once('x').ok_or("--size takes WIDTHxHEIGHT")?;
@@ -131,7 +100,8 @@ struct Desktop {
 }
 
 impl craft_ui::platform::Platform for Desktop {
-    fn open_url(&self, url: &str) {
+    fn open_url(&self, url: &craft_ui::url::Url<'_>) {
+        let url = url.as_str();
         if self.scripted {
             eprintln!("open {url}");
             return;
@@ -153,8 +123,18 @@ impl craft_ui::platform::Platform for Desktop {
 /// `quit`).
 pub fn run(options: Options, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'static) -> Result<(), String> {
     craft_ui::platform::set_platform(Desktop { scripted: options.quit });
+    // winit does not report the system's reduced-motion setting: take it from
+    // the environment (`CRAFT_REDUCED_MOTION=1`).
+    craft_ui::motion::set_reduced_motion(std::env::var("CRAFT_REDUCED_MOTION").is_ok_and(|value| value == "1"));
+    if let Some(locale) = options.locale {
+        craft_ui::strings::set_locale(locale);
+    }
+    let requests = match &options.serve {
+        Some(address) => Some(serve(address)?),
+        None => None,
+    };
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
-    let mut runner = Runner { options, app: Some(Box::new(app)), state: None, error: None };
+    let mut runner = Runner { options, app: Some(Box::new(app)), state: None, error: None, requests };
     event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
     match runner.error {
         Some(error) => Err(error),
@@ -164,11 +144,44 @@ pub fn run(options: Options, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'sta
 
 type AppFn = Box<dyn for<'a> FnOnce(Cx<'a>) -> View<'a>>;
 
+/// A script request and where its response goes.
+type Request = (String, std::sync::mpsc::Sender<String>);
+
+/// Listen on `address`; each connection's lines become requests for the
+/// event loop, which answers them between frames.
+fn serve(address: &str) -> Result<std::sync::mpsc::Receiver<Request>, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind(address).map_err(|e| format!("{address}: {e}"))?;
+    eprintln!("craft_ui: script protocol on {}", listener.local_addr().map_err(|e| e.to_string())?);
+    let (to_loop, requests) = std::sync::mpsc::channel::<Request>();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let to_loop = to_loop.clone();
+            std::thread::spawn(move || {
+                let Ok(mut writer) = stream.try_clone() else { return };
+                for line in BufReader::new(stream).lines() {
+                    let Ok(line) = line else { return };
+                    let (reply, response) = std::sync::mpsc::channel();
+                    if to_loop.send((line, reply)).is_err() {
+                        return;
+                    }
+                    let Ok(response) = response.recv() else { return };
+                    if writeln!(writer, "{response}").is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    Ok(requests)
+}
+
 struct Runner {
     options: Options,
     app: Option<AppFn>,
     state: Option<State>,
     error: Option<String>,
+    requests: Option<std::sync::mpsc::Receiver<Request>>,
 }
 
 /// The window, its surface and the app it shows.
@@ -294,29 +307,23 @@ impl State {
         while let Some(step) = self.script.pop_front() {
             let harness = self.app.harness();
             match step {
-                Step::Click(target) => {
-                    harness.click(target.as_str());
-                }
-                Step::Hover(target) => {
-                    harness.hover(target.as_str());
-                }
-                Step::Type(text) => {
-                    harness.type_text(&text);
-                }
-                Step::Key(key) => {
-                    harness.press(key);
-                }
-                Step::Scroll(target, dy) => {
-                    harness.scroll(target.as_str(), dy);
-                }
-                Step::Wait(duration) => {
-                    self.resume_at = Some(Instant::now() + duration);
-                    return Ok(false);
-                }
-                Step::Resize(width, height) => {
-                    let _ = self.window.request_inner_size(LogicalSize::new(width, height));
-                    self.resume_at = Some(Instant::now() + Duration::from_millis(200));
-                    return Ok(false);
+                Step::Input(text) => {
+                    use craft_ui::input::Input;
+                    match Input::parse(&text)? {
+                        // Real time passes, and the real window resizes.
+                        Input::Wait(ms) => {
+                            self.resume_at = Some(Instant::now() + Duration::from_millis(ms as u64));
+                            return Ok(false);
+                        }
+                        Input::Resize(width, height) => {
+                            let _ = self.window.request_inner_size(LogicalSize::new(width, height));
+                            self.resume_at = Some(Instant::now() + Duration::from_millis(200));
+                            return Ok(false);
+                        }
+                        input => {
+                            harness.apply(&input);
+                        }
+                    }
                 }
                 Step::Shot(path) => {
                     self.tick();
@@ -447,6 +454,13 @@ impl ApplicationHandler for Runner {
                 self.error = Some(error);
                 event_loop.exit();
                 return;
+            }
+        }
+        if let Some(requests) = &self.requests {
+            while let Ok((line, reply)) = requests.try_recv() {
+                let response = craft_ui::remote::respond(state.app.harness(), &line);
+                state.tick();
+                let _ = reply.send(response);
             }
         }
         state.tick();

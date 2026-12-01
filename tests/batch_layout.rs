@@ -88,10 +88,11 @@ fn first_stack_solve_checks_an_inexact_allocation_range() {
             .add_node(
                 &root,
                 LayoutParams {
-                    children_layout: ChildrenLayout::Stack {
+                    children_layout: ChildrenLayout::Sequence {
                         axis: Axis::X,
                         arrange: Arrange::Start,
                         spacing: 0.0,
+                        lines: None,
                     },
                     ..pixels(1_600.0, 40.0)
                 },
@@ -123,10 +124,11 @@ fn forced_stack_recompute_uses_the_new_sibling_weight_order() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::X,
                 arrange: Arrange::Start,
                 spacing: 0.0,
+                lines: None,
             },
             ..LayoutParams::DEFAULT
         },
@@ -168,10 +170,11 @@ fn warm_stack_runs_rebind_prepared_sizes_and_margins() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::Y,
                 arrange: Arrange::Start,
                 spacing: 0.5,
+                lines: None,
             },
             size: Xy::new(Size::Fill, Size::FitContent),
             ..LayoutParams::DEFAULT
@@ -216,10 +219,11 @@ fn a_new_structural_dependency_repairs_the_retained_order() {
     capture_batch(&mut tree, window);
     let fit = LayoutParams {
         size: Xy::new(Size::FitContent, Size::Fill),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: 2.0,
+            lines: None,
         },
         ..LayoutParams::DEFAULT
     };
@@ -271,10 +275,11 @@ fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     // intrinsic root needs it before the root's existing width producers.
     let fit = LayoutParams {
         size: Xy::new(Size::FitContent, Size::Fill),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: 0.0,
+            lines: None,
         },
         ..LayoutParams::DEFAULT
     };
@@ -501,10 +506,11 @@ fn visibility_recomputes_a_stack_fraction_when_its_parent_keeps_the_same_size() 
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::X,
                 arrange: Arrange::Start,
                 spacing: 10.0,
+                lines: None,
             },
             ..LayoutParams::DEFAULT
         },
@@ -645,11 +651,11 @@ fn wrap_resize_replaces_old_line_boundaries() {
             &tree.root(),
             LayoutParams {
                 size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Wrap {
+                children_layout: ChildrenLayout::Sequence {
                     axis: Axis::X,
                     arrange: Arrange::Start,
                     spacing: 2.0,
-                    line_spacing: 3.0,
+                    lines: Some(craft_layout::Lines::new(3.0)),
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -674,10 +680,11 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let mut root_style = LayoutParams {
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::Y,
             arrange: Arrange::Start,
             spacing: 0.375,
+            lines: None,
         },
         padding: Xy::new([0.125, 0.25], [-0.0, 1.5]),
         ..LayoutParams::DEFAULT
@@ -685,10 +692,11 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
     tree.update_node_params(&root, root_style).unwrap();
     let mut group_style = LayoutParams {
         size: Xy::new(Size::Pixels(62.5), Size::FitContent),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: 0.625,
+            lines: None,
         },
         margin: Xy::new(
             [Margin::px(-0.625).unwrap(), Margin::ZERO],
@@ -715,10 +723,11 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
     assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, zero);
 
-    root_style.children_layout = ChildrenLayout::Stack {
+    root_style.children_layout = ChildrenLayout::Sequence {
         axis: Axis::Y,
         arrange: Arrange::Center,
         spacing: 0.375,
+        lines: None,
     };
     tree.update_node_params(&root, root_style).unwrap();
     assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
@@ -771,10 +780,11 @@ fn returning_viewport_reuses_only_unchanged_measurements_and_declarations() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::Y,
                 arrange: Arrange::Start,
                 spacing: 1.0,
+                lines: None,
             },
             ..LayoutParams::DEFAULT
         },
@@ -830,21 +840,22 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::Y,
                 arrange: Arrange::Start,
                 spacing: 1.25,
+                lines: None,
             },
             ..LayoutParams::DEFAULT
         },
     )
     .unwrap();
     let banner_style = LayoutParams {
-        children_layout: ChildrenLayout::Wrap {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: 1.0,
-            line_spacing: 1.0,
+            lines: Some(craft_layout::Lines::new(1.0)),
         },
         ..pixels(8.0, 4.0)
     };
@@ -859,7 +870,7 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
                     columns: MainAxisCellSize::Width(25.0),
                     spacing_x: 2.0,
                     spacing_y: 1.0,
-                    backfill: false,
+                    backfill: false, lanes: false
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -937,10 +948,11 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
         tree.update_node_params(
             &root,
             LayoutParams {
-                children_layout: ChildrenLayout::Stack {
+                children_layout: ChildrenLayout::Sequence {
                     axis: Axis::Y,
                     spacing: 1.375,
                     arrange: Arrange::Start,
+                    lines: None,
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -967,10 +979,11 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
                     &root,
                     LayoutParams {
                         size: Xy::new(Size::Fill, Size::FitContent),
-                        children_layout: ChildrenLayout::Stack {
+                        children_layout: ChildrenLayout::Sequence {
                             axis: Axis::Y,
                             spacing: 2.875,
                             arrange: Arrange::Center,
+                            lines: None,
                         },
                         ..LayoutParams::DEFAULT
                     },
@@ -1038,10 +1051,11 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::Y,
                 spacing: 6.0,
                 arrange: Arrange::Start,
+                lines: None,
             },
             ..LayoutParams::DEFAULT
         },

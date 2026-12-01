@@ -17,6 +17,20 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Dec,
+    Count,
+    Inc,
+    Bump,
+    Target,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+
 const WIDTH: f32 = 1024.0;
 const HEIGHT: f32 = 768.0;
 // Fixed geometry, identical in both frameworks.
@@ -25,8 +39,10 @@ const BUMP: (f32, f32) = (50.0, 20.0);
 
 mod craft {
     use craft_ui::prelude::*;
+    // GPUI's constructor, as the GPUI side is written.
+    use craft_ui::view::div;
+    use super::Ids;
     use craft_ui::style::rgb;
-    use std::cell::Cell;
 
     thread_local! {
         /// The value a click updates: host state, for updates without input.
@@ -63,7 +79,7 @@ mod craft {
                     .gap_3()
                     .child(
                         button()
-                            .id("dec")
+                            .id(Ids::Dec)
                             .size_9()
                             .flex()
                             .items_center()
@@ -74,10 +90,10 @@ mod craft {
                             .child("-")
                             .on_click(move |_| TARGET.with(|target| target.borrow().as_ref().expect("mounted").set_with(|c| c - 1))),
                     )
-                    .child(div().w_12().text_2xl().font_bold().child(text(move || count().to_string()).id("count")))
+                    .child(div().w_12().text_2xl().font_bold().child(text(move || count().to_string()).id(Ids::Count)))
                     .child(
                         button()
-                            .id("inc")
+                            .id(Ids::Inc)
                             .size_9()
                             .flex()
                             .items_center()
@@ -98,9 +114,9 @@ mod craft {
         let target = host_value();
         v_flex()
             .child(
-                div().h_10().px_2().flex().items_center().child(
+                craft_ui::view::row().h_10().px_2().items_center().child(
                     button()
-                        .id("bump")
+                        .id(Ids::Bump)
                         .w_24()
                         .h_8()
                         .rounded_md()
@@ -124,7 +140,7 @@ mod craft {
     fn row<'a>(i: usize, value: impl Fn() -> i32 + 'a, target: bool) -> craft_ui::view::Div<'a> {
         let mut value_text = text(move || value().to_string());
         if target {
-            value_text = value_text.id("target");
+            value_text = value_text.id(Ids::Target);
         }
         h_flex()
             .h_8()
@@ -133,7 +149,7 @@ mod craft {
             .py_1()
             .border_b_1()
             .border_color(rgb(0xe5e5e5))
-            .child(div().flex_1().child(format!("Item {i}")))
+            .item(div().child(format!("Item {i}")), |it| it.flex_1())
             .child(value_text)
             .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child("tag"))
     }
@@ -502,7 +518,7 @@ fn measure(ui: Ui, engine: Engine, mounts: usize, updates: usize, resizes: usize
                     black_box(paint(&mut h));
                 }));
             }
-            let id = if ui == Ui::Counter { "count" } else { "target" };
+            let id = if ui == Ui::Counter { Ids::Count } else { Ids::Target };
             assert_eq!(h.text(id), (5 + 2 * updates).to_string(), "craft clicks and updates landed");
             for i in 0..resizes {
                 let width = if i % 2 == 0 { WIDTH - 24.0 } else { WIDTH };

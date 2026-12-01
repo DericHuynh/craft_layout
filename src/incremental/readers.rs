@@ -44,8 +44,8 @@ impl Filter {
     pub(crate) fn accepts(self, size: Size) -> bool {
         match self {
             Self::Flexible => size.is_flex(),
-            Self::FitContent => matches!(size, Size::FitContent),
-            Self::Own { intrinsic, fill } => intrinsic && matches!(size, Size::FitContent) || fill && size.is_fill(),
+            Self::FitContent => matches!(size, Size::FitContent | Size::MinContent | Size::Automatic),
+            Self::Own { intrinsic, fill } => intrinsic && matches!(size, Size::FitContent | Size::MinContent | Size::Automatic) || fill && size.is_fill(),
             Self::ParentFinal { in_stack } => matches!(size.dependency_form().input(in_stack), Input::ParentFinal),
         }
     }
@@ -125,7 +125,7 @@ pub(crate) open spec fn has_fill<I>(inputs: ReaderInputs<I>, node: I, axis: Axis
 
 pub(crate) open spec fn width_grid_axis<I>(inputs: ReaderInputs<I>, node: I, axis: Axis) -> bool {
     match (inputs.parameters)(node).children_layout {
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_), main_axis, .. } =>
+        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } =>
             main_axis.index() == axis.index(),
         _ => false,
     }
@@ -143,7 +143,7 @@ pub(crate) open spec fn content_requests<I>(inputs: ReaderInputs<I>, node: I) ->
 
 pub(crate) open spec fn width_grid_main(layout: ChildrenLayout) -> Option<Axis> {
     match layout {
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_), main_axis, .. } => Some(main_axis),
+        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
         _ => None,
     }
 }
@@ -187,6 +187,10 @@ pub(crate) open spec fn axis_edit_seeds<I>(
         placed_parent, parent_stack_axis: same_axis(parent_stack, axis),
         stack_axis: same_axis(stack, axis), width_grid: grid.is_some(), grid_main: same_axis(grid, axis),
         wraps_text: (inputs.parameters)(node).text_wraps_on(axis),
+        parent_templated: match parent {
+            Some(parent) => crate::grid_content::templated((inputs.parameters)(parent.id), axis is Y),
+            None => false,
+        },
     })
 }
 
@@ -203,7 +207,8 @@ pub(crate) open spec fn edit_axis_requests<I>(
         let with_intrinsic = if work.parent_intrinsic {
             with_share + filtered_kinds(inputs, parent.id, axis, Filter::FitContent, 3)
         } else { with_share };
-        if work.parent_share { with_intrinsic.push((parent.id, axis, Kind::EvenShare)) } else { with_intrinsic }
+        let with_parent_share = if work.parent_share { with_intrinsic.push((parent.id, axis, Kind::EvenShare)) } else { with_intrinsic };
+        if work.parent_final { with_parent_share.push((parent.id, axis, Kind::Final)) } else { with_parent_share }
     } else { with_share }
 }
 
@@ -406,7 +411,7 @@ pub(crate) fn same_axis(found: Option<Axis>, axis: Axis) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(returns stack_axis(layout), no_unwind))]
 pub(crate) fn stack_axis(layout: ChildrenLayout) -> Option<Axis> {
     match layout {
-        ChildrenLayout::Stack { axis, .. } | ChildrenLayout::Wrap { axis, .. } => Some(axis),
+        ChildrenLayout::Sequence { axis, .. } => Some(axis),
         _ => None,
     }
 }
@@ -529,6 +534,10 @@ fn seed_axis<S: Access + ?Sized>(
         in_flow: !params.free_placement, placed_parent, parent_stack_axis: same_axis(parent_stack, axis),
         stack_axis: same_axis(stack, axis), width_grid: grid.is_some(), grid_main: same_axis(grid, axis),
         wraps_text: params.text_wraps_on(axis),
+        parent_templated: match parent {
+            Some(parent) => crate::grid_content::templated(*source.parameters(parent.id), matches!(axis, Axis::Y)),
+            None => false,
+        },
     });
     if work.own_intrinsic || work.own_fill {
         declarations(source, node, axis, Filter::Own { intrinsic: work.own_intrinsic, fill: work.own_fill });
@@ -538,6 +547,7 @@ fn seed_axis<S: Access + ?Sized>(
     if let Some(parent) = parent {
         if work.parent_intrinsic { declarations(source, parent.id, axis, Filter::FitContent); }
         if work.parent_share { source.enqueue(parent.id, axis, Kind::EvenShare); }
+        if work.parent_final { source.enqueue(parent.id, axis, Kind::Final); }
     }
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -570,7 +580,7 @@ fn seed_additional_edits<S: Access + ?Sized>(
     let layout = source.parameters(node).children_layout;
     let stack = stack_axis(layout);
     let grid = match layout {
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_), main_axis, .. } => Some(main_axis),
+        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
         _ => None,
     };
     let x = seed_axis(source, node, X, change, horizontal, parent, stack, grid);
@@ -658,7 +668,7 @@ pub(crate) open spec fn wrap_readers<I>(inputs: ReaderInputs<I>, node: I, axis: 
 {
     let style = (inputs.parameters)(node);
     let own = match style.children_layout {
-        ChildrenLayout::Wrap { axis: main, .. } => {
+        ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } => {
             if kind is EvenShare && main.index() == axis.index() {
                 seq![(node, wrap_cross_axis(axis), Kind::Flow)]
             } else if kind is Flow && main.index() != axis.index() {
@@ -673,7 +683,7 @@ pub(crate) open spec fn wrap_readers<I>(inputs: ReaderInputs<I>, node: I, axis: 
         } else {
             match (inputs.links.parents[node], (inputs.declaration)(node, axis, kind)) {
                 (Some(parent), Some(size)) => match (inputs.parameters)(parent).children_layout {
-                    ChildrenLayout::Wrap { axis: main, .. } => {
+                    ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } => {
                         if main.index() != axis.index() && size.dependency_form().contributes_to_intrinsic() {
                             seq![(parent, axis, Kind::Flow)]
                         } else { Seq::empty() }
@@ -695,7 +705,7 @@ pub(crate) proof fn native_wrap_share_requests_flow<I: Copy>(
 )
     requires
         match (inputs.parameters)(node).children_layout {
-            ChildrenLayout::Wrap { axis, .. } => axis == main,
+            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => axis == main,
             _ => false,
         },
         (topology.flow_mode)(node) == crate::dependencies::sizing_requests::FlowMode::Wrap(main is Y),
@@ -730,7 +740,7 @@ pub(crate) open spec fn wrap_edit_requests<I>(inputs: ReaderInputs<I>, node: I, 
         Seq::empty()
     } else {
         let own = match style.children_layout {
-            ChildrenLayout::Wrap { axis, .. } => {
+            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => {
                 let cross = wrap_cross_axis(axis);
                 if changed_on_axis(change.inner, cross) { seq![(node, cross, Kind::Flow)] }
                 else { Seq::empty() }
@@ -742,7 +752,7 @@ pub(crate) open spec fn wrap_edit_requests<I>(inputs: ReaderInputs<I>, node: I, 
         } else {
             match inputs.links.parents[node] {
                 Some(parent) => match (inputs.parameters)(parent).children_layout {
-                    ChildrenLayout::Wrap { axis, .. } => {
+                    ChildrenLayout::Sequence { axis, lines: Some(_), .. } => {
                         let cross = wrap_cross_axis(axis);
                         if changed_on_axis(change.margin, cross) { seq![(parent, cross, Kind::Flow)] }
                         else { Seq::empty() }
@@ -772,13 +782,13 @@ pub(crate) fn wrap_edit<S: Access + ?Sized>(source: &mut S, node: S::Id, change:
     let p = source.parameters(node);
     if p.disabled { return; }
     let placed = !p.free_placement;
-    if let ChildrenLayout::Wrap { axis, .. } = p.children_layout {
+    if let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = p.children_layout {
         let cross = axis.other();
         if *change.inner.component(cross) { source.enqueue(node, cross, Kind::Flow); }
     }
     if placed {
         if let Some(parent) = source.parent_id(node) {
-            if let ChildrenLayout::Wrap { axis, .. } = source.parameters(parent).children_layout {
+            if let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = source.parameters(parent).children_layout {
                 let cross = axis.other();
                 if *change.margin.component(cross) { source.enqueue(parent, cross, Kind::Flow); }
             }

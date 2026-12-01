@@ -1,0 +1,16 @@
+[package]
+name = "craft_reactive"
+description = "Lazy, synchronous, borrow-checked fine-grained reactivity (ComptuationEngineDesignDoc.md)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Its own workspace, so the layout engine's builds and proofs are unaffected.
+[workspace]
+
+[dependencies]
+
+[profile.release]
+debug = 1
+codegen-units = 1

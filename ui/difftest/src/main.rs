@@ -9,9 +9,11 @@
 
 use craft_ui::a11y::A11yNode;
 use craft_ui::events::{Key, Modifiers};
+use craft_ui::input::Input;
 use craft_ui::prelude::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
 
 /// A small deterministic generator (SplitMix64).
 struct Rng(u64);
@@ -77,8 +79,25 @@ fn state(app: &Harness) -> String {
             b.height.round(),
         ));
     }
+    // The scene without its layer brackets (group opacity, phase C): the
+    // members keep their opacities, so this is the scene as it was before
+    // layers, and the digest compares across that change.
+    let mut scene = app.paint();
+    let mut groups: Vec<bool> = Vec::new();
+    scene.ops.retain(|op| match op {
+        craft_ui::paint::PaintOp::PushLayer { .. } => {
+            groups.push(true);
+            false
+        }
+        craft_ui::paint::PaintOp::PushClip { .. } => {
+            groups.push(false);
+            true
+        }
+        craft_ui::paint::PaintOp::PopClip => !groups.pop().unwrap_or(false),
+        _ => true,
+    });
     let mut hasher = DefaultHasher::new();
-    format!("{:?}", app.paint()).hash(&mut hasher);
+    scene_text(&scene).hash(&mut hasher);
     out.push_str(&format!("paint {:016x}\n", hasher.finish()));
     out
 }
@@ -92,60 +111,60 @@ fn act(app: &mut Harness, rng: &mut Rng) -> String {
     match rng.below(100) {
         0..=39 if !interactive.is_empty() => {
             let node = interactive[rng.below(interactive.len())];
-            app.click(center(node));
+            app.apply(&Input::Click(Target::from(center(node))));
             format!("click {:?} {:?}", node.role, node.name)
         }
         40..=44 if !visible.is_empty() => {
             let node = visible[rng.below(visible.len())];
-            app.click(center(node));
+            app.apply(&Input::Click(Target::from(center(node))));
             format!("click-any {:?} {:?}", node.role, node.name)
         }
         45..=69 => {
             let keys = [Key::Tab, Key::Tab, Key::Enter, Key::Space, Key::Escape, Key::Up, Key::Down, Key::Left, Key::Right, Key::Home, Key::End];
             let key = keys[rng.below(keys.len())].clone();
             if key == Key::Tab && rng.below(4) == 0 {
-                app.press_with(Key::Tab, shift);
+                app.apply(&Input::Press(Key::Tab, shift));
                 "key shift-Tab".to_string()
             } else {
-                app.press(key.clone());
+                app.apply(&Input::Press(key, Modifiers::default()));
                 format!("key {key:?}")
             }
         }
         70..=74 => {
             let text = ["ab", "Hello", " ", "x1"][rng.below(4)];
-            app.type_text(text);
-            app.press(Key::Backspace);
+            app.apply(&Input::Type(text.into()));
+            app.apply(&Input::Press(Key::Backspace, Modifiers::default()));
             format!("type {text:?} + Backspace")
         }
         75..=79 => {
             let point = ((rng.below(WIDTH as usize)) as f32, (rng.below(HEIGHT as usize)) as f32);
-            app.right_click(point);
+            app.apply(&Input::RightClick(Target::from(point)));
             format!("right-click {point:?}")
         }
         80..=84 if !visible.is_empty() => {
             let node = visible[rng.below(visible.len())];
-            app.hover(center(node));
+            app.apply(&Input::Hover(Target::from(center(node))));
             format!("hover {:?} {:?}", node.role, node.name)
         }
         85..=89 => {
             let point = ((rng.below(WIDTH as usize)) as f32, (rng.below(HEIGHT as usize)) as f32);
             let dy = [-300.0, 300.0, 900.0][rng.below(3)];
-            app.scroll(point, dy);
+            app.apply(&Input::Scroll(Target::from(point), dy));
             format!("scroll {point:?} {dy}")
         }
         90..=94 => {
             let point = ((rng.below(WIDTH as usize)) as f32, (rng.below(HEIGHT as usize)) as f32);
-            app.click(point);
+            app.apply(&Input::Click(Target::from(point)));
             format!("click-point {point:?}")
         }
         _ => {
             // A sidebar page, so every page is visited often.
-            let pages = ["#nav-dashboard", "#nav-tasks", "#nav-controls", "#nav-data", "#nav-overlays", "#nav-lists"];
+            let pages = craft_ui_gallery::Page::ALL;
             let page = pages[rng.below(pages.len())];
             if app.exists(page) {
-                app.click(page);
+                app.apply(&Input::Click(Target::from(page)));
             }
-            format!("page {page}")
+            format!("page #nav-{}", format!("{page:?}").to_lowercase())
         }
     }
 }
@@ -164,4 +183,36 @@ fn main() {
         app.advance(SETTLE_MS);
         print!("step {step} {action}\n{}", state(&app));
     }
+}
+
+/// The scene as text, with each quad described as it was before phase F
+/// when it can be (at most one plain black drop shadow, one border color):
+/// so the digest compares across that change of representation, and
+/// differs only when what is painted does.
+fn scene_text(scene: &craft_ui::paint::Scene) -> String {
+    use craft_ui::paint::PaintOp;
+    let ops: Vec<String> = scene
+        .ops
+        .iter()
+        .map(|op| match op {
+            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => {
+                let plain = |s: &craft_ui::style::Shadow| s.x == 0.0 && s.spread == 0.0 && !s.inset && (s.color.r, s.color.g, s.color.b) == (0.0, 0.0, 0.0);
+                let uniform = border_color.iter().all(|color| color == &border_color[0]);
+                if shadows.len() <= 1 && shadows.iter().all(plain) && uniform {
+                    let shadow = match shadows.first() {
+                        Some(s) => format!("Some(Shadow {{ y: {:?}, blur: {:?}, alpha: {:?} }})", s.y, s.blur, s.color.a),
+                        None => String::from("None"),
+                    };
+                    format!(
+                        "Quad {{ bounds: {bounds:?}, background: {background:?}, border: {border:?}, border_color: {:?}, dashed: {dashed:?}, radius: {radius:?}, shadow: {shadow}, opacity: {opacity:?} }}",
+                        border_color[0]
+                    )
+                } else {
+                    format!("{op:?}")
+                }
+            }
+            other => format!("{other:?}"),
+        })
+        .collect();
+    format!("Scene {{ ops: [{}], glyphs: {:?} }}", ops.join(", "), scene.glyphs)
 }

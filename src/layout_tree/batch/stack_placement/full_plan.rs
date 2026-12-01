@@ -157,10 +157,11 @@ fn get_style(frame: &Frame, row: usize) -> Option<Style> {
     }
     let (flow, spacing) = match params.children_layout {
         ChildrenLayout::Free => (Flow::Free, 0.0),
-        ChildrenLayout::Stack {
+        ChildrenLayout::Sequence {
             axis,
             arrange: Arrange::Start,
             spacing,
+            lines: None,
         } => (if axis == Axis::X { Flow::X } else { Flow::Y }, spacing),
         _ => return None,
     };

@@ -22,10 +22,11 @@ fn stack(axis: Axis, spacing: f32, size: Xy<Size>) -> LayoutParams {
     LayoutParams {
         size,
         position: Xy::new_symm(Pos::Start),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis,
             arrange: Arrange::Start,
             spacing,
+            lines: None,
         },
         ..LayoutParams::DEFAULT
     }
@@ -92,17 +93,20 @@ fn article() -> Case {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Block,
+            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
             ..LayoutParams::DEFAULT
         },
     )
     .unwrap();
+    // CSS block flow, lowered by `craft_css` once the page is built.
+    let mut flow = craft_css::BlockFlow::new();
+    flow.container(&root);
     add_text(
         &mut tree,
         &root,
         LayoutParams {
             padding: Xy::new([20.0; 2], [14.0; 2]),
-            ..wrapping_text(Size::Auto)
+            ..wrapping_text(Size::Fill)
         },
         "City transport journal  /  Local reporting".into(),
     );
@@ -110,35 +114,37 @@ fn article() -> Case {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new_symm(Size::Auto),
+                size: Xy::new(Size::Fill, Size::FitContent),
                 max_size: Xy::new(Some(Size::Pixels(760.0)), None),
-                margin: Xy::new([Margin::AUTO; 2], [margin(18.0), margin(32.0)]),
+                margin: Xy::new([Margin::ZERO; 2], [margin(18.0), margin(32.0)]),
                 padding: Xy::new([24.0; 2], [16.0; 2]),
-                children_layout: ChildrenLayout::Block,
+                children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
                 ..LayoutParams::DEFAULT
             },
         )
         .unwrap();
+    flow.container(&article);
+    flow.auto_margins(&article, [true, true]);
     add_text(
         &mut tree,
         &article,
         LayoutParams {
             padding: Xy::new([0.0; 2], [8.0; 2]),
-            ..wrapping_text(Size::Auto)
+            ..wrapping_text(Size::Fill)
         },
         "How a new crossing changed the journey across town".into(),
     );
     add_text(
         &mut tree,
         &article,
-        wrapping_text(Size::Auto),
+        wrapping_text(Size::Fill),
         "A field report on the station rebuild and the small changes that made daily trips easier."
             .into(),
     );
     tree.add_node(
         &article,
         LayoutParams {
-            size: Xy::new(Size::Auto, Size::Pixels(220.0)),
+            size: Xy::new(Size::Fill, Size::Pixels(220.0)),
             margin: Xy::new([Margin::ZERO; 2], [margin(16.0); 2]),
             ..LayoutParams::DEFAULT
         },
@@ -151,19 +157,20 @@ fn article() -> Case {
             .add_node(
                 &article,
                 LayoutParams {
-                    size: Xy::new_symm(Size::Auto),
+                    size: Xy::new(Size::Fill, Size::FitContent),
                     margin: Xy::new([Margin::ZERO; 2], [margin(15.0), margin(10.0)]),
-                    children_layout: ChildrenLayout::Block,
+                    children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
                     ..LayoutParams::DEFAULT
                 },
             )
             .unwrap();
+        flow.container(&section);
         add_text(
             &mut tree,
             &section,
             LayoutParams {
                 padding: Xy::new([0.0; 2], [5.0; 2]),
-                ..wrapping_text(Size::Auto)
+                ..wrapping_text(Size::Fill)
             },
             (*heading).into(),
         );
@@ -179,7 +186,7 @@ fn article() -> Case {
                 &section,
                 LayoutParams {
                     margin: Xy::new([Margin::ZERO; 2], [margin(8.0), margin(10.0)]),
-                    ..wrapping_text(Size::Auto)
+                    ..wrapping_text(Size::Fill)
                 },
                 text.into(),
             );
@@ -193,11 +200,12 @@ fn article() -> Case {
         &article,
         LayoutParams {
             margin: Xy::new([Margin::ZERO; 2], [margin(18.0), Margin::ZERO]),
-            ..wrapping_text(Size::Auto)
+            ..wrapping_text(Size::Fill)
         },
         "The next passenger count will appear in the June edition.".into(),
     );
     let editable = editable.unwrap();
+    flow.lower(&mut tree).unwrap();
     let mut revised = false;
 
     Case {
@@ -317,11 +325,11 @@ fn catalog() -> Case {
             &root,
             LayoutParams {
                 size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Wrap {
+                children_layout: ChildrenLayout::Sequence {
                     axis: Axis::X,
                     arrange: Arrange::Start,
                     spacing: 8.0,
-                    line_spacing: 8.0,
+                    lines: Some(craft_layout::Lines::new(8.0)),
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -353,7 +361,7 @@ fn catalog() -> Case {
                     columns: MainAxisCellSize::Width(214.0),
                     spacing_x: 14.0,
                     spacing_y: 14.0,
-                    backfill: false,
+                    backfill: false, lanes: false
                 },
                 position: Xy::new_symm(Pos::Start),
                 ..LayoutParams::DEFAULT
@@ -389,10 +397,11 @@ fn catalog() -> Case {
                 LayoutParams {
                     size: Xy::new(Size::Fill, Size::Pixels(22.0)),
                     position: Xy::new_symm(Pos::Start),
-                    children_layout: ChildrenLayout::Stack {
+                    children_layout: ChildrenLayout::Sequence {
                         axis: Axis::X,
                         arrange: Arrange::SpaceBetween,
                         spacing: 8.0,
+                        lines: None,
                     },
                     ..LayoutParams::DEFAULT
                 },

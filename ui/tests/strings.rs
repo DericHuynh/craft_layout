@@ -1,0 +1,319 @@
+//! Phase D's gates (`STYLING.md` §5): recipes and strings injected per
+//! subtree, a complete French translation, the identity and pseudo
+//! locales, messages' keys, and one component driven by a signal, a store
+//! field and `controlled(…)`.
+
+use craft_ui::components::{AlertDialog, Button, ButtonVariant, Checkbox, Disableable};
+use craft_ui::exhaustive;
+use craft_ui::looks::{self, ButtonOptions};
+use craft_ui::name::Message;
+use craft_ui::prelude::*;
+use craft_ui::recipe::{Kit, Look, Recipe, with_recipe};
+use craft_ui::strings::{self, KitMessage, Locale, Strings, with_strings};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Ids {
+    Branded,
+    Plain,
+    Agree,
+}
+impl IdKey for Ids {}
+
+/// French for every kit message. Matched exhaustively: when the kit adds a
+/// message, this stops compiling until it is translated.
+struct French;
+
+impl Strings<KitMessage> for French {
+    fn text(&self, message: &KitMessage) -> String {
+        match message.as_exhaustive() {
+            exhaustive::KitMessageRef::Close => "Fermer".into(),
+            exhaustive::KitMessageRef::Ok => "Valider".into(),
+            exhaustive::KitMessageRef::Cancel => "Annuler".into(),
+            exhaustive::KitMessageRef::Previous => "Précédent".into(),
+            exhaustive::KitMessageRef::Next => "Suivant".into(),
+            exhaustive::KitMessageRef::Page(n) => format!("Page {n}"),
+            exhaustive::KitMessageRef::Pagination => "Pagination".into(),
+            exhaustive::KitMessageRef::Breadcrumb => "Fil d'Ariane".into(),
+            exhaustive::KitMessageRef::Select => "Choisir…".into(),
+            exhaustive::KitMessageRef::Search => "Rechercher…".into(),
+            exhaustive::KitMessageRef::NoMatches => "Aucun résultat".into(),
+            exhaustive::KitMessageRef::Dismiss => "Ignorer".into(),
+            exhaustive::KitMessageRef::Icon(icon) => format!("Icône {}", icon.name()),
+            exhaustive::KitMessageRef::Initials(initials) => initials.clone(),
+            exhaustive::KitMessageRef::EscapeKey => "Échap".into(),
+            exhaustive::KitMessageRef::SpaceKey => "Espace".into(),
+            exhaustive::KitMessageRef::HomeKey => "Début".into(),
+            exhaustive::KitMessageRef::EndKey => "Fin".into(),
+            exhaustive::KitMessageRef::PageUpKey => "Pg préc".into(),
+            exhaustive::KitMessageRef::PageDownKey => "Pg suiv".into(),
+            exhaustive::KitMessageRef::MenuKey => "Menu".into(),
+        }
+    }
+}
+
+/// A brand written with a fallback: primary buttons are taller, every
+/// other look is the kit's, including variants the kit adds later.
+struct Tall;
+
+impl Recipe<looks::Button> for Tall {
+    fn look(&self, options: &ButtonOptions, look: Look) -> Look {
+        let look = Recipe::<looks::Button>::look(&Kit, options, look);
+        match options.variant {
+            ButtonVariant::Primary => look.h(px(77.0)),
+            _ => look,
+        }
+    }
+}
+
+/// The same brand written exhaustively: a variant the kit adds later is a
+/// compile error here, so a complete design system can't miss one.
+struct TallExhaustive;
+
+impl Recipe<looks::Button> for TallExhaustive {
+    fn look(&self, options: &ButtonOptions, look: Look) -> Look {
+        let look = Recipe::<looks::Button>::look(&Kit, options, look);
+        match options.variant.as_exhaustive() {
+            exhaustive::ButtonVariantRef::Primary => look.h(px(77.0)),
+            exhaustive::ButtonVariantRef::Secondary
+            | exhaustive::ButtonVariantRef::Ghost
+            | exhaustive::ButtonVariantRef::Danger
+            | exhaustive::ButtonVariantRef::Warning
+            | exhaustive::ButtonVariantRef::Success
+            | exhaustive::ButtonVariantRef::Info
+            | exhaustive::ButtonVariantRef::Link
+            | exhaustive::ButtonVariantRef::Text => look,
+        }
+    }
+}
+
+/// A branded subtree beside a plain one: the recipe and the strings apply
+/// only under the scope that provides them.
+fn branded_beside_plain<'a>(cx: Cx<'a>, recipe: impl Recipe<looks::Button>) -> View<'a> {
+    let open = cx.signal(true);
+    column()
+        .child(with_recipe::<looks::Button>(recipe, move |_| {
+            with_strings::<KitMessage>(French, move |_| column().child(Button::new().id(Ids::Branded).primary().label("Save")).child(AlertDialog::new(open).title("Supprimer ?")).into_view())
+        }))
+        .child(Button::new().id(Ids::Plain).primary().label("Save"))
+        .into_view()
+}
+
+#[test]
+fn a_subtree_overrides_button_and_strings() {
+    for recipe in [0, 1] {
+        let (_root, ()) = root(|cx| {
+            craft_ui::motion::set_reduced_motion(true);
+            let view = if recipe == 0 { branded_beside_plain(cx, Tall) } else { branded_beside_plain(cx, TallExhaustive) };
+            let app = Harness::mount(cx, 600.0, 400.0, view);
+            assert_eq!(app.bounds(Ids::Branded).height, 77.0, "the provided recipe styles the subtree");
+            assert_ne!(app.bounds(Ids::Plain).height, 77.0, "and nothing outside it");
+            assert!(app.exists("Valider") && app.exists("Annuler"), "the dialog under the French strings speaks French");
+            assert!(!app.exists("OK"));
+            assert!(app.exists(Role::Button.named(KitMessage::Ok)), "and is still found by its message, in any language");
+        });
+    }
+}
+
+#[test]
+fn outside_a_provided_scope_the_kit_speaks_english() {
+    let (_root, ()) = root(|cx| {
+        craft_ui::motion::set_reduced_motion(true);
+        let open = cx.signal(true);
+        let app = Harness::mount(cx, 600.0, 400.0, AlertDialog::new(open).title("Delete?").into_view());
+        assert!(app.exists("OK") && app.exists("Cancel"));
+    });
+}
+
+#[test]
+fn the_identity_locale_shows_keys_scripts_decode() {
+    let (_root, ()) = root(|cx| {
+        craft_ui::motion::set_reduced_motion(true);
+        strings::set_locale(Locale::Identity);
+        let _ = craft_ui::take_warnings();
+        let open = cx.signal(true);
+        let app = Harness::mount(cx, 600.0, 400.0, AlertDialog::new(open).title(msg(KitMessage::Pagination)).into_view());
+        assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
+        let tree = app.semantics::<KitMessage>();
+        let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
+        assert!(decoded.contains(&KitMessage::Ok) && decoded.contains(&KitMessage::Cancel), "{decoded:?}");
+        assert_eq!(strings::identity_key("⟦KitMessage::Page(3)⟧").and_then(KitMessage::decode), Some(KitMessage::Page(3)));
+        strings::set_locale(Locale::Translated);
+    });
+}
+
+#[test]
+fn a_tool_locale_warns() {
+    strings::set_locale(Locale::Pseudo);
+    assert!(craft_ui::take_warnings().iter().any(|warning| warning.contains("Pseudo")));
+    strings::set_locale(Locale::Translated);
+}
+
+#[test]
+fn the_pseudo_locale_is_accented_and_longer() {
+    let english = KitMessage::NoMatches.english();
+    let pseudo = strings::pseudo(&english);
+    assert!(pseudo.starts_with('[') && pseudo.ends_with(']'));
+    assert!(pseudo.chars().count() as f32 >= english.chars().count() as f32 * 1.4, "{pseudo}");
+    assert!(pseudo.contains('ô'), "{pseudo}");
+    strings::set_locale(Locale::Pseudo);
+    assert_eq!(strings::text(&KitMessage::NoMatches), pseudo);
+    strings::set_locale(Locale::Translated);
+}
+
+craft_ui::messages! {
+    /// A feature's messages.
+    pub enum IssueMsg in issue_msg_views {
+        NewIssue => "New issue",
+        Count(usize) => "{0} issues",
+        Assigned(String, usize) => "{0} has {1}",
+        Close(KitMessage) => "{0}",
+    }
+}
+
+craft_ui::message_root! {
+    /// The app's root.
+    pub enum AppMessage { Kit(KitMessage), Issues(IssueMsg) }
+}
+
+#[test]
+fn keys_are_stable_and_round_trip() {
+    let samples = [IssueMsg::NewIssue, IssueMsg::Count(3), IssueMsg::Assigned("Ana \"A\", B".into(), 2), IssueMsg::Close(KitMessage::Page(4))];
+    for message in samples {
+        let key = message.encode();
+        assert_eq!(IssueMsg::decode(&key), Some(message.clone()), "{key}");
+        assert_eq!(AppMessage::decode(&key), Some(AppMessage::Issues(message)), "the root tries each child");
+    }
+    assert_eq!(IssueMsg::Count(3).encode(), "IssueMsg::Count(3)");
+    assert_eq!(IssueMsg::Assigned("Ana".into(), 2).english(), "Ana has 2");
+    assert_eq!(KitMessage::Icon(craft_ui::components::IconName::ChevronDown).english(), "Chevron down");
+    assert_eq!(AppMessage::decode("KitMessage::Close"), Some(AppMessage::Kit(KitMessage::Close)));
+    assert_eq!(IssueMsg::decode("IssueMsg::Count(x)"), None, "a malformed argument");
+    assert_eq!(IssueMsg::decode("Other::NewIssue"), None, "another namespace");
+}
+
+#[derive(Clone, Default)]
+struct Settings {
+    agreed: bool,
+}
+
+#[test]
+fn one_component_with_a_signal_a_store_field_and_controlled() {
+    let (_root, ()) = root(|cx| {
+        // A signal: the checkbox writes it.
+        let agreed = cx.signal(false);
+        let mut app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).label("Agree").checked(agreed).into_view());
+        app.click(Ids::Agree);
+        assert!(agreed.get());
+        drop(app);
+
+        // A store's field: the checkbox edits the store in place.
+        let settings = cx.store(Settings::default());
+        let mut app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).label("Agree").checked(settings.field(|s| s.agreed, |s, v| s.agreed = v)).into_view());
+        app.click(Ids::Agree);
+        assert!(settings.with(|s| s.agreed));
+        drop(app);
+
+        // Controlled: the owner decides; refusing leaves it unchecked.
+        let asked = cx.signal(None::<bool>);
+        let mut app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).label("Agree").checked(controlled(false, move |v| asked.set(Some(v)))).into_view());
+        app.click(Ids::Agree);
+        assert_eq!(asked.get(), Some(true), "asked to check it");
+        let checked = app.semantics::<KitMessage>().find(|node| node.role == Role::Checkbox).and_then(|node| node.states.checked);
+        assert_eq!(checked, Some(false), "and shows the owner's value");
+        drop(app);
+
+        // Read-only and disabled still compose.
+        let app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).checked(true).disabled(true).into_view());
+        assert!(app.exists(Ids::Agree));
+    });
+}
+
+craft_ui::messages! {
+    /// The app's icon names.
+    pub enum AppIconMsg in app_icon_msg_views {
+        Logo => "Acme logo",
+    }
+}
+
+/// An app's own icon: its path and its name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum AppIcon {
+    Logo,
+}
+
+impl craft_ui::components::IconKey for AppIcon {
+    fn path(&self) -> &'static str {
+        "M3 3h18v18H3z"
+    }
+
+    fn label(&self) -> craft_ui::view::TextSource<'static> {
+        msg(AppIconMsg::Logo)
+    }
+}
+
+/// A house drawn differently: the rest of the kit's icons stay Lucide's.
+struct Squares;
+
+impl craft_ui::components::IconSet for Squares {
+    fn path(&self, icon: craft_ui::components::IconName) -> Option<&'static str> {
+        (icon == craft_ui::components::IconName::House).then_some("M4 4h16v16H4z")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum IconIds {
+    Logo,
+    Home,
+    Plain,
+}
+impl IdKey for IconIds {}
+
+#[test]
+fn icons_are_the_apps_or_a_set_and_always_named() {
+    use craft_ui::components::{IconName, with_icons};
+    let app = Harness::new(400.0, 200.0, |_| {
+        column()
+            .child(Button::new().id(IconIds::Logo).icon(AppIcon::Logo))
+            .child(with_icons(Squares, |_| Button::new().id(IconIds::Home).icon(IconName::House).into_view()))
+            .child(Button::new().id(IconIds::Plain).icon(IconName::House))
+            .into_view()
+    });
+    assert!(app.exists(Role::Button.named(AppIconMsg::Logo)), "an icon-only button is named by its icon's message");
+    assert!(app.exists(Role::Button.named(KitMessage::Icon(IconName::House))), "the kit's icons by `KitMessage::Icon`");
+    let svg = app.svg();
+    assert!(svg.contains("M3 3h18v18H3z"), "the app's path is drawn");
+    assert_eq!(svg.matches("M4 4h16v16H4z").count(), 1, "the set draws the house under it only");
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum TokenIds {
+    Roomy,
+    Plain,
+}
+impl IdKey for TokenIds {}
+
+/// A recipe in tokens: its padding is the theme's `SpaceToken::Xl`.
+struct Spaced;
+
+impl Recipe<looks::Button> for Spaced {
+    fn look(&self, options: &ButtonOptions, look: Look) -> Look {
+        Recipe::<looks::Button>::look(&Kit, options, look).h(craft_ui::theme::scale::space(craft_ui::theme::SpaceToken::Xl))
+    }
+}
+
+#[test]
+fn token_families_come_from_the_theme() {
+    use craft_ui::theme::{RadiusToken, SpaceToken, TextToken};
+    let theme = Theme::light();
+    assert_eq!((theme.space(SpaceToken::Md), theme.radius_of(RadiusToken::Md), theme.text_step(TextToken::Sm).size), (12.0, 6.0, 14.0));
+    let app = Harness::new(400.0, 200.0, |_| {
+        with_recipe::<looks::Button>(Spaced, |_| {
+            column()
+                .child(with_theme(|| Theme::light().with_space(SpaceToken::Xl, 40.0), |_| Button::new().id(TokenIds::Roomy).label("Roomy").into_view()))
+                .child(Button::new().id(TokenIds::Plain).label("Plain"))
+                .into_view()
+        })
+    });
+    assert_eq!(app.bounds(TokenIds::Roomy).height, 40.0, "a theme scope's spacing reaches a recipe written in tokens");
+    assert_eq!(app.bounds(TokenIds::Plain).height, 24.0, "the default scale elsewhere");
+}

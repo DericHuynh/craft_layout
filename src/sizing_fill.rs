@@ -118,11 +118,11 @@ impl<I> WrappedFill<I> {
     pub(crate) open spec fn valid<F: FrameFloat>(self, cross: Axis) -> bool {
         &&& on_axis(self.child_style.size, cross) is Fill
         &&& !self.child_style.free_placement && no_bounds(self.child_style, cross)
-        &&& matches!(self.child_style.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+        &&& matches!(self.child_style.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         &&& phase(self.child_flags, cross, Kind::Regular) == UNSOLVED
         &&& phase(self.child_flags, cross, Kind::Final) == UNSOLVED
         &&& phase(self.flow_flags, cross, Kind::Flow) == SOLVED
-        &&& matches!(self.parent_style.children_layout, ChildrenLayout::Wrap { axis, .. } if axis.index() != cross.index())
+        &&& matches!(self.parent_style.children_layout, ChildrenLayout::Sequence { axis, lines: Some(_), .. } if axis.index() != cross.index())
         &&& self.size == sizing_finish::subtract_margins::<F>(
             F::decode(self.cross_word), sizing_finish::margin_pair::<F>(self.child_style, cross),
         )
@@ -138,7 +138,7 @@ pub(crate) open spec fn wrapped_fill_at<A: RecordModel + ?Sized>(tree: &A, child
     let params = tree.layout_params(child);
     let data = tree.layout_record(child);
     if !(on_axis(params.size, cross) is Fill) || params.free_placement || !no_bounds(params, cross)
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         || (tree.order().first)(child).is_some()
         || phase(data.flags, cross, Kind::Regular) != UNSOLVED || phase(data.flags, cross, Kind::Final) != UNSOLVED
     {
@@ -151,7 +151,7 @@ pub(crate) open spec fn wrapped_fill_at<A: RecordModel + ?Sized>(tree: &A, child
             A::Float::decode(cross_word), sizing_finish::margin_pair::<A::Float>(params, cross),
         );
         if phase(parent_data.flags, cross, Kind::Flow) == SOLVED
-            && matches!(parent_style.children_layout, ChildrenLayout::Wrap { axis, .. } if axis.index() != cross.index())
+            && matches!(parent_style.children_layout, ChildrenLayout::Sequence { axis, lines: Some(_), .. } if axis.index() != cross.index())
             && A::Float::finite_word(size)
         {
             Some(WrappedFill {
@@ -182,12 +182,10 @@ pub(crate) proof fn wrapped_fill_matches_declared_scalar<A: sizing_finish::Finis
             let regular = crate::dependencies::sizing_requests::target(child, cross is Y, Kind::Regular);
             (reference.topology().stack_parent)(regular).is_none()
         }),
-        reference.finish_flags(child).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT == 0,
         phase(reference.finish_flags(work.parent), cross, Kind::Flow) == SOLVED,
         reference.wrap_words().contains_key(child),
         reference.wrap_words()[child].1 == work.cross_word,
         with_regular.finish_layout(child) == work.child_style,
-        !with_regular.finish_flags(child).is_block_item(),
         ({
             let regular = crate::dependencies::sizing_requests::target(child, cross is Y, Kind::Regular);
             sizing_finish::declared_scalar(reference, regular)
@@ -209,7 +207,7 @@ pub(crate) proof fn wrapped_fill_matches_declared_scalar<A: sizing_finish::Finis
     assert(regular.axis() == cross);
     assert(axis_lane(cross, Kind::Flow) == sizing_finish::key(flow).1);
     assert(sizing_finish::producer_phase(reference, flow) == SOLVED);
-    assert(resolved_size(work.child_style, cross is Y, Kind::Regular, flags.is_block_item(), false) == Some(Size::Fill));
+    assert(resolved_size(work.child_style, cross is Y, Kind::Regular) == Some(Size::Fill));
     assert(sizing_finish::scalar_declaration(reference, regular) == Some(Size::Fill));
     assert(sizing_finish::parent_extent(reference, regular, true) == work.size);
     assert(sizing_finish::has_unbounded_final_inputs(work.child_style, cross, false));
@@ -235,7 +233,7 @@ pub(crate) fn wrapped<A: sizing_pass::Access + ?Sized>(tree: &mut A, child: A::I
     let params = tree.params(child);
     if !matches!(params.size.component(cross), Size::Fill) || params.free_placement
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         || tree.first(child).is_some()
     {
         return false;
@@ -249,7 +247,7 @@ pub(crate) fn wrapped<A: sizing_pass::Access + ?Sized>(tree: &mut A, child: A::I
     let Some(parent) = tree.parent_id(child) else { return false; };
     let parent_data = tree.record(parent);
     if parent_data.flags.check_state(cross, Kind::Flow) != SOLVED
-        || !matches!(tree.params(parent).children_layout, ChildrenLayout::Wrap { axis, .. } if axis.index() != cross.index())
+        || !matches!(tree.params(parent).children_layout, ChildrenLayout::Sequence { axis, lines: Some(_), .. } if axis.index() != cross.index())
     {
         return false;
     }
@@ -328,7 +326,7 @@ fn grid<A: Access + ?Sized>(tree: &mut A, node: A::Id, spacing: Xy<f32>) -> bool
         if params.free_placement || !matches!(params.size.x, Size::Fill) || !matches!(params.size.y, Size::Fill)
             || params.min_size.x.is_some() || params.min_size.y.is_some()
             || params.max_size.x.is_some() || params.max_size.y.is_some()
-            || !matches!(params.children_layout, ChildrenLayout::Stack { .. } | ChildrenLayout::Free)
+            || !matches!(params.children_layout, ChildrenLayout::Sequence { lines: None, .. } | ChildrenLayout::Free)
             || tree.first(child).is_some() || tree.record(child).flags.0 != NodeFlags::EMPTY.0
         {
             return false;
@@ -377,15 +375,14 @@ struct LocalChild<I> {
 ))]
 fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Axis) -> Option<LocalChild<A::Id>> {
     let params = tree.params(node);
-    if params.disabled || params.free_placement || !A::Float::finite(params.fill_weight)
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+    if params.disabled || params.free_placement || !A::Float::finite(params.fill_weight) || params.custom_size_rule()
+        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
     {
         return None;
     }
     let data = tree.record(node);
     let flags = data.flags;
-    if flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::BLOCK_ITEM | NodeFlags::BLOCK_PARENT_AUTO_HEIGHT
-        | NodeFlags::BLOCK_CONTAINER | NodeFlags::WRAP_CONTAINER) != 0
+    if flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::WRAP_CONTAINER) != 0
         || flags.check_state(cross, Kind::Final) != SOLVED || flags.check_state(axis, Kind::Final) != UNSOLVED
         || flags.check_state(axis, Kind::Min) != UNSOLVED || flags.check_state(axis, Kind::Max) != UNSOLVED
     {
@@ -591,8 +588,7 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
 fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> f32 {
-    let (ChildrenLayout::Stack { axis: main, spacing, .. } | ChildrenLayout::Wrap { axis: main, spacing, .. })
-        = tree.params(node).children_layout else { return 0.0; };
+    let ChildrenLayout::Sequence { axis: main, spacing, .. } = tree.params(node).children_layout else { return 0.0; };
     if main.index() != axis.index() { return 0.0; }
     let n = tree.record(node).n_placed_children as f32;
     spacing * A::Float::max(n - 1.0, 0.0)
@@ -641,9 +637,12 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
         let params = tree.params(child);
         let flags = tree.record(child).flags;
         if params.free_placement || !matches!(params.size.component(axis), Size::Fill)
-            || flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::BLOCK_CONTAINER | NodeFlags::WRAP_CONTAINER) != 0
+            || flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::WRAP_CONTAINER) != 0
             || matches!(tree.params(child).children_layout,
                 ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_), main_axis, .. } if main_axis.index() == axis.index())
+            || matches!(tree.params(child).children_layout,
+                ChildrenLayout::Grid { columns: MainAxisCellSize::FitWidth(_), main_axis, .. } if main_axis.index() == axis.index())
+            || crate::grid_content::templated(*tree.params(child), matches!(axis, Axis::Y))
         {
             return Batch::General;
         }
@@ -705,7 +704,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     no_unwind
 ))]
 pub(crate) fn ready_bounded_children<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id) -> bool {
-    let ChildrenLayout::Stack { axis, .. } = tree.params(node).children_layout else { return false; };
+    let ChildrenLayout::Sequence { axis, lines: None, .. } = tree.params(node).children_layout else { return false; };
     ready_bounds_on_axis(tree, node, axis)
 }
 
@@ -720,7 +719,7 @@ fn ready_bounds_on_axis<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axi
     let data = tree.record(node);
     let flags = data.flags;
     data.n_placed_children > 0 && data.n_placed_children <= LOCAL_BOUNDS as u32
-        && flags.0 & (NodeFlags::BLOCK_CONTAINER | NodeFlags::WRAP_CONTAINER) == 0
+        && flags.0 & NodeFlags::WRAP_CONTAINER == 0
         && flags.check_state(axis, Kind::Final) == SOLVED
         && flags.check_state(axis, Kind::EvenShare) == UNSOLVED
         && local_bounds(tree, node, axis)
@@ -735,8 +734,9 @@ fn ready_bounds_on_axis<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axi
 ))]
 pub(crate) fn children<A: Access + ?Sized>(tree: &mut A, node: A::Id) -> bool {
     let axis = match tree.params(node).children_layout {
-        ChildrenLayout::Stack { axis, .. } => axis,
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Count(_), spacing_x, spacing_y, .. } => {
+        ChildrenLayout::Sequence { axis, lines: None, .. } => axis,
+        // Equal rows only: a row template sizes rows apart (the general path).
+        ChildrenLayout::Grid { columns: MainAxisCellSize::Count(_), spacing_x, spacing_y, .. } if tree.params(node).grid_rows.is_none() => {
             return grid(tree, node, Xy::new(spacing_x, spacing_y));
         }
         _ => return false,

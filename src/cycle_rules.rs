@@ -156,9 +156,9 @@ pub(crate) fn declared_kind(index: usize) -> Option<Kind> {
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns ready_pixel_finals(finite, has_min, has_max, block_item, width_grid_axis), no_unwind))]
-pub fn ready_pixel_finals(finite: bool, has_min: bool, has_max: bool, block_item: bool, width_grid_axis: bool) -> bool {
-    finite && !has_min && !has_max && !block_item && !width_grid_axis
+#[cfg_attr(verus_keep_ghost, verus_spec(returns ready_pixel_finals(finite, has_min, has_max, width_grid_axis), no_unwind))]
+pub fn ready_pixel_finals(finite: bool, has_min: bool, has_max: bool, width_grid_axis: bool) -> bool {
+    finite && !has_min && !has_max && !width_grid_axis
 }
 
 /// Every fresh slot reads as zero on a back edge, except Max, which starts at infinity.

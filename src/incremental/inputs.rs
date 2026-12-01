@@ -66,7 +66,8 @@ impl SameInput for MainAxisCellSize {
     fn same_input(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Count(a), Self::Count(b)) => a == b,
-            (Self::Width(a), Self::Width(b)) => a.same_input(b),
+            (Self::Width(a), Self::Width(b)) | (Self::FitWidth(a), Self::FitWidth(b)) => a.same_input(b),
+            (Self::Tracks(a), Self::Tracks(b)) => a.same_tracks(b),
             _ => false,
         }
     }
@@ -76,34 +77,82 @@ impl SameInput for ChildrenLayout {
     fn same_input(&self, other: &Self) -> bool {
         use ChildrenLayout::*;
         match (self, other) {
-            (Free, Free) | (Block, Block) => true,
-            (Stack { axis, arrange, spacing },
-             Stack { axis: other_axis, arrange: other_arrange, spacing: other_spacing }) =>
-                axis == other_axis && arrange == other_arrange && spacing.same_input(other_spacing),
-            (Wrap { axis, arrange, spacing, line_spacing },
-             Wrap { axis: other_axis, arrange: other_arrange, spacing: other_spacing, line_spacing: other_line_spacing }) =>
-                axis == other_axis && arrange == other_arrange
-                    && spacing.same_input(other_spacing) && line_spacing.same_input(other_line_spacing),
-            (Grid { columns, spacing_x, spacing_y, main_axis, backfill },
-             Grid { columns: other_columns, spacing_x: other_x, spacing_y: other_y, main_axis: other_axis, backfill: other_backfill }) =>
-                main_axis == other_axis && backfill == other_backfill && columns.same_input(other_columns)
+            (Free, Free) => true,
+            (Sequence { axis, arrange, spacing, lines },
+             Sequence { axis: other_axis, arrange: other_arrange, spacing: other_spacing, lines: other_lines }) =>
+                axis == other_axis && arrange == other_arrange && spacing.same_input(other_spacing)
+                    && match (lines, other_lines) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.gap.same_input(&b.gap) && a.balance == b.balance && a.last_line == b.last_line,
+                        _ => false,
+                    },
+            (Grid { columns, spacing_x, spacing_y, main_axis, backfill, lanes },
+             Grid { columns: other_columns, spacing_x: other_x, spacing_y: other_y, main_axis: other_axis, backfill: other_backfill, lanes: other_lanes }) =>
+                main_axis == other_axis && backfill == other_backfill && lanes == other_lanes && columns.same_input(other_columns)
                     && spacing_x.same_input(other_x) && spacing_y.same_input(other_y),
             _ => false,
         }
     }
 }
 
+/// Two implicit track lists (`LayoutParams::implicit_tracks`) are the same
+/// input when each axis has none on both or the same track (`f32` by bits).
+fn same_implicit(a: &crate::Xy<Option<crate::Track>>, b: &crate::Xy<Option<crate::Track>>) -> bool {
+    let same = |a: &Option<crate::Track>, b: &Option<crate::Track>| match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same_track(b),
+        _ => false,
+    };
+    same(&a.x, &b.x) && same(&a.y, &b.y)
+}
+
+/// Two row templates (`LayoutParams::grid_rows`) are the same input when both
+/// are none or their tracks are (`f32` by bits).
+fn same_rows(a: &Option<crate::GridTracks>, b: &Option<crate::GridTracks>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same_tracks(b),
+        _ => false,
+    }
+}
+
+impl crate::GridTracks {
+    /// The same tracks, `f32` by bits.
+    pub(crate) fn same_tracks(&self, other: &Self) -> bool {
+        self.len == other.len && self.shrink == other.shrink
+            && self.tracks.iter().zip(&other.tracks).all(|(x, y)| x.same_track(y))
+    }
+}
+
+impl crate::Track {
+    /// The same bounds, `f32` by bits.
+    fn same_track(&self, other: &Self) -> bool {
+        use crate::{TrackMax, TrackMin};
+        let min = match (self.min, other.min) {
+            (TrackMin::Px(a), TrackMin::Px(b)) | (TrackMin::Percent(a), TrackMin::Percent(b)) => a.same_input(&b),
+            (a, b) => core::mem::discriminant(&a) == core::mem::discriminant(&b),
+        };
+        let max = match (self.max, other.max) {
+            (TrackMax::Px(a), TrackMax::Px(b)) | (TrackMax::Fr(a), TrackMax::Fr(b))
+            | (TrackMax::FitContent(a), TrackMax::FitContent(b)) | (TrackMax::Percent(a), TrackMax::Percent(b))
+            | (TrackMax::FitContentPercent(a), TrackMax::FitContentPercent(b)) => a.same_input(&b),
+            (a, b) => core::mem::discriminant(&a) == core::mem::discriminant(&b),
+        };
+        min && max
+    }
+}
+
 impl SameInput for LayoutParams {
     fn same_input(&self, other: &Self) -> bool {
-        let Self { position, size, min_size, max_size, padding, margin, children_layout, free_placement,
-            grid_span, text, content_measure, image, anchor, children_origin_flipped, window_overflow,
-            fill_weight, disabled } = self;
+        let Self { position, size, min_size, max_size, padding, margin, children_layout, free_placement, free_margins, grid_rows, implicit_tracks, track_align, scrolls,
+            grid_span, grid_start, text, content_measure, image, anchor, children_origin_flipped, window_overflow,
+            fill_weight, size_rule, disabled } = self;
         size.same_input(&other.size) && min_size.same_input(&other.min_size) && max_size.same_input(&other.max_size)
             && padding.same_input(&other.padding) && *margin == other.margin && children_layout.same_input(&other.children_layout)
-            && *free_placement == other.free_placement && *grid_span == other.grid_span && *text == other.text
+            && *free_placement == other.free_placement && *free_margins == other.free_margins && same_rows(grid_rows, &other.grid_rows) && same_implicit(implicit_tracks, &other.implicit_tracks) && *track_align == other.track_align && *scrolls == other.scrolls && *grid_span == other.grid_span && *grid_start == other.grid_start && *text == other.text
             && *content_measure == other.content_measure && image.same_input(&other.image)
             && position.same_input(&other.position) && anchor.same_input(&other.anchor)
             && *children_origin_flipped == other.children_origin_flipped && *window_overflow == other.window_overflow
-            && fill_weight.same_input(&other.fill_weight) && *disabled == other.disabled
+            && fill_weight.same_input(&other.fill_weight) && *size_rule == other.size_rule && *disabled == other.disabled
     }
 }

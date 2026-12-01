@@ -31,7 +31,7 @@
 //! tail append: each live slot's inputs, as the request dispatcher gives
 //! them, must precede it in the sequence, and the reader search must find
 //! the slot from each of them. A frame that fails (aspect ratios across axes,
-//! block flow, wrapping, grids, cycles) keeps the scheduler. With strictly
+//! wrapping, grids, cycles) keeps the scheduler. With strictly
 //! increasing ranks there is no cycle, so no back edge is involved.
 //!
 //! The sequence, its certification, the reader search, the sweep, the walk
@@ -174,14 +174,13 @@ impl Frame {
     /// them.
     pub(super) fn try_order<A: Kernel<NodeId = NodeKey>>(&mut self, source: &mut A, keys: &[WalkNode]) -> bool {
         self.ordered = None;
-        if self.has_block
-            || self.has_width_grid
+        if self.has_width_grid
             || self.data.has_flow
             || !self.count_grids.is_empty()
             // Hidden rows too: the frame is certified for any visibility, and
             // `collect` summarizes only the visible rows above.
             || keys.iter().any(|row| {
-                !matches!(self.params[row.dense].children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+                !matches!(self.params[row.dense].children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
             })
         {
             return false;
@@ -458,7 +457,7 @@ fn compute<A: Kernel<NodeId = NodeKey>>(
     let (direct, parent) = if kind == Kind::EvenShare {
         (DirectSize::Generic, 0)
     } else {
-        direct_size(host.nodes, host.params, host.records, node, axis, kind)
+        direct_size(host.nodes, host.params, node, axis, kind)
     };
     if let Some(value) = host.direct_fill(direct, node, parent as usize, axis, &mut grid_tracks[axis]) {
         host.records[node].publish_slot(slot_index(axis, kind), value);

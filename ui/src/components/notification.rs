@@ -14,6 +14,7 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::name::Part;
 use super::alert::AlertVariant;
 use super::button::Button;
 use super::icon::{Icon, IconName};
@@ -21,7 +22,7 @@ use crate::a11y::Role;
 use crate::reactive::{Cx, Scope, Signal, now, sleep};
 use crate::style::{Styled, StyledExt, px};
 use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoView, ParentElement, View, div, dynamic, h_flex, portal, scoped, v_flex};
+use crate::view::{FluentBuilder, InteractiveElement, IntoView, ParentElement, View, dynamic, portal, scoped};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,6 +42,12 @@ impl ToastMotion {
     pub fn sonner() -> Self {
         Self { duration: 400.0, exit_duration: 200.0 }
     }
+
+    /// The current theme's toast motion (`Motion::ToastEnter` and
+    /// `Motion::ToastExit`): zero under reduced motion.
+    pub fn from_theme() -> Self {
+        crate::reactive::untrack(|| Self { duration: crate::motion::Motion::ToastEnter.ms(), exit_duration: crate::motion::Motion::ToastExit.ms() })
+    }
 }
 
 impl Default for ToastMotion {
@@ -56,15 +63,17 @@ pub struct ToastOptions {
     pub timeout: Option<f64>,
 }
 
+crate::open_enum! {
 /// Where a toast is in its life.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ToastTransitionStatus {
+pub enum ToastTransitionStatus in toast_transition_status_views {
     /// Just added: entering.
     #[default]
     Starting,
     Present,
     /// Closing, mounted until its exit has run.
     Ending,
+}
 }
 
 #[derive(Debug)]
@@ -103,6 +112,22 @@ pub struct ToastManager<I, T> {
 impl<I, T> ToastManager<I, T> {
     pub fn new(motion: ToastMotion) -> Self {
         Self { entries: VecDeque::new(), transition_duration: motion.duration, exit_duration: motion.exit_duration }
+    }
+
+    /// How far in the toast `id` is at `now`: rising from 0 to 1 through
+    /// its entrance, 1 while present, falling to 0 through its exit.
+    pub fn presence(&self, id: &I, now: f64) -> f32
+    where
+        I: PartialEq,
+    {
+        let Some(entry) = self.entries.iter().find(|entry| &entry.id == id) else { return 0.0 };
+        let elapsed = entry.transition_elapsed + (now - entry.last_advance).max(0.0);
+        let part = |duration: f64| if duration > 0.0 { (elapsed / duration).clamp(0.0, 1.0) as f32 } else { 1.0 };
+        match entry.status {
+            ToastTransitionStatus::Starting => part(self.transition_duration),
+            ToastTransitionStatus::Present => 1.0,
+            ToastTransitionStatus::Ending => 1.0 - part(self.exit_duration),
+        }
     }
 
     /// Mounted toasts, ending ones included.
@@ -228,7 +253,7 @@ impl<I: Clone + Eq, T> ToastManager<I, T> {
 /// A message to show.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notification {
-    id: Option<String>,
+    id: Option<crate::name::Id>,
     kind: AlertVariant,
     title: Option<String>,
     message: String,
@@ -262,8 +287,8 @@ impl Notification {
     }
 
     /// A key: pushing another with the same id replaces this one.
-    pub fn id(mut self, id: impl Into<String>) -> Self {
-        self.id = Some(id.into());
+    pub fn id(mut self, key: impl crate::name::NotificationKey) -> Self {
+        self.id = Some(crate::name::Id::under(None, crate::name::intern(&key)));
         self
     }
 
@@ -279,16 +304,25 @@ impl Notification {
     }
 }
 
-/// A notification's key in the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NotificationKey {
+/// A notification's key in the list, and its toast's id part.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ToastId {
     Auto(u64),
-    Named(String),
+    Named(crate::name::Id),
+}
+
+impl crate::name::IdKey for ToastId {}
+
+impl ToastId {
+    /// The id of a notification pushed with `.id(key)`.
+    pub fn named(key: impl crate::name::NotificationKey) -> Self {
+        ToastId::Named(crate::name::Id::under(None, crate::name::intern(&key)))
+    }
 }
 
 /// The notifications shown in a window, made with `cx.notifications()`.
 pub struct Notifications<'a> {
-    manager: RefCell<ToastManager<NotificationKey, Notification>>,
+    manager: RefCell<ToastManager<ToastId, Notification>>,
     /// Bumped on every change the toaster shows.
     version: &'a Signal<u64>,
     next: Cell<u64>,
@@ -307,7 +341,7 @@ impl<'a, 'p> Scope<'a, 'p> {
         // A scope is covariant in its parent's lifetime.
         let cx: Cx<'a> = self;
         let version = self.signal(0u64);
-        let list = self.alloc(Notifications { manager: RefCell::new(ToastManager::new(ToastMotion::sonner())), version, next: Cell::new(0), paused: Cell::new(false), running: Cell::new(false), limit: 5, cx, me: Cell::new(None) });
+        let list = self.alloc(Notifications { manager: RefCell::new(ToastManager::new(ToastMotion::from_theme())), version, next: Cell::new(0), paused: Cell::new(false), running: Cell::new(false), limit: 5, cx, me: Cell::new(None) });
         list.me.set(Some(list));
         list
     }
@@ -317,10 +351,10 @@ impl<'a> Notifications<'a> {
     /// Show `notification`; one with the same id is replaced.
     pub fn push(&self, notification: Notification) {
         let key = match &notification.id {
-            Some(id) => NotificationKey::Named(id.clone()),
+            Some(id) => ToastId::Named(*id),
             None => {
                 self.next.set(self.next.get() + 1);
-                NotificationKey::Auto(self.next.get())
+                ToastId::Auto(self.next.get())
             }
         };
         let options = ToastOptions { timeout: notification.autohide };
@@ -330,7 +364,7 @@ impl<'a> Notifications<'a> {
     }
 
     /// Close the notification with `key`.
-    pub fn dismiss(&self, key: &NotificationKey) {
+    pub fn dismiss(&self, key: &ToastId) {
         if self.manager.borrow_mut().dismiss(key, now()) {
             self.changed();
             self.run();
@@ -406,14 +440,11 @@ impl<'a> IntoView<'a> for Toaster<'a> {
     fn into_view(self) -> View<'a> {
         let list = self.notifications;
         scoped(move |_| {
-            portal(
-                v_flex()
-                    .id("notifications")
+            portal(crate::view::out_of_flow(
+                column()
+                    .part(Part::Toaster)
                     // Above dialogs and sheets.
                     .z_index(100)
-                    .absolute()
-                    .bottom(px(16.0))
-                    .right(px(16.0))
                     .w(px(356.0))
                     .gap_2()
                     .on_hover(move |over| list.paused.set(over))
@@ -421,16 +452,18 @@ impl<'a> IntoView<'a> for Toaster<'a> {
                         list.version.get();
                         let manager = list.manager.borrow();
                         let toasts: Vec<View<'_>> = manager.visible(list.limit).map(|(key, notification, status)| toast(list, key.clone(), notification.clone(), status)).collect();
-                        v_flex().gap_2().children(toasts)
+                        column().gap_2().children(toasts)
                     })),
-            )
+                // In the bottom-right corner of the window.
+                |at| at.bottom(px(16.0)).right(px(16.0)),
+            ))
             .into_view()
         })
     }
 }
 
 /// One notification.
-fn toast<'a>(list: &'a Notifications<'a>, key: NotificationKey, notification: Notification, status: ToastTransitionStatus) -> View<'a> {
+fn toast<'a>(list: &'a Notifications<'a>, key: ToastId, notification: Notification, status: ToastTransitionStatus) -> View<'a> {
     let color = match notification.kind {
         AlertVariant::Info => colors().info,
         AlertVariant::Success => colors().success,
@@ -443,32 +476,27 @@ fn toast<'a>(list: &'a Notifications<'a>, key: NotificationKey, notification: No
         AlertVariant::Warning => IconName::TriangleAlert,
         AlertVariant::Error => IconName::CircleX,
     };
-    let close_id = match &key {
-        NotificationKey::Auto(n) => alloc::format!("notification-{n}-close"),
-        NotificationKey::Named(name) => alloc::format!("notification-{name}-close"),
-    };
-    h_flex()
+    row().items_center()
+        .part(key.clone())
         .role(Role::Alert)
         .items_start()
         .gap_3()
         .p_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(colors().border)
-        .bg(colors().popover)
-        .text_color(colors().popover_foreground)
-        .shadow_lg()
-        .when(status == ToastTransitionStatus::Ending, |toast| toast.opacity(0.0))
-        .child(div().pt_0p5().text_color(color).child(Icon::new(icon)))
-        .child(
-            v_flex()
-                .flex_1()
+        .look(&crate::recipe::ambient_look::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
+        .when(status == ToastTransitionStatus::Ending, |toast| toast.inert(true))
+        // Fading in and out on the animation clock, read only while moving.
+        .when(status != ToastTransitionStatus::Present, |toast| {
+            let key = key.clone();
+            toast.reactive(move |s| s.opacity(list.manager.borrow().presence(&key, crate::app::animation_time())))
+        })
+        .child(column().pt_0p5().text_color(color).child(Icon::new(icon)))
+        .item(
+            column()
                 .gap_1()
                 .text_sm()
-                .when_some(notification.title, |column, title| column.child(div().font_semibold().child(title)))
-                .child(div().text_color(colors().muted_foreground).child(notification.message)),
-        )
-        .child(Button::new(close_id).ghost().compact().icon(IconName::Close).tooltip("Close").on_click(move |_| list.dismiss(&key)))
+                .when_some(notification.title, |head, title| head.child(column().font_semibold().child(title)))
+                .child(column().text_color(colors().muted_foreground).child(notification.message)), |it| it.flex_1())
+        .child(Button::new().part(Part::Close).ghost().compact().icon(IconName::Close).tooltip(crate::view::msg(crate::strings::KitMessage::Close)).on_click(move |_| list.dismiss(&key)))
         .into_view()
 }
 

@@ -9,10 +9,12 @@ pub mod tasks;
 
 pub use tasks::Task;
 
-/// How much room rows take: set in the sidebar, read from context by the
-/// pages that lay out rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How much room rows take: an app preference, chosen in the sidebar
+/// (`choose_pref`); rows style themselves with `when_pref(Density::Compact, …)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Density {
     Comfortable,
     Compact,
 }
+
+impl craft_ui::name::PrefKey for Density {}

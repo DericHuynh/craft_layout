@@ -5,7 +5,7 @@ use crate::alloc_prelude::*;
 use super::common::styled_component;
 use crate::style::{StyleRefinement, Styled};
 use crate::theme::colors;
-use crate::view::{IntoProp, IntoText, IntoView, ParentElement, Prop, View, constant, h_flex, text};
+use crate::view::{IntoProp, IntoText, IntoView, ParentElement, Prop, View, constant, text};
 
 /// A line of text with optional secondary text, as GPUI-Kit's `Label`.
 pub struct Label<'a> {
@@ -45,7 +45,7 @@ impl<'a> IntoView<'a> for Label<'a> {
         } else {
             text(move || content.with_text(|text| if masked.get() { "•".repeat(text.chars().count()) } else { text.to_string() }))
         };
-        let mut row = h_flex().gap_1().child(shown);
+        let mut row = row().items_center().gap_1().child(shown);
         if let Some(secondary) = self.secondary {
             row = row.child(text(secondary).text_color(colors().muted_foreground));
         }

@@ -6,7 +6,7 @@ use craft_layout::{Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Node
 fn fit_stack(axis: Axis) -> LayoutParams {
     LayoutParams {
         size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     }
 }

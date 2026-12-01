@@ -96,13 +96,19 @@ impl Program {
     }
 
     fn add(&mut self, frame: &Frame, parent: usize, edits: &mut Vec<(usize, Edit)>) -> Option<()> {
-        if frame.records[parent].prepared_placement & NodeLayoutData::PREPARED_WRAP_START == 0 {
+        // The roster breaks lines greedily and arranges the last like the
+        // others: a balanced wrap, or one with its own last line, takes the
+        // verified path.
+        if frame.records[parent].prepared_placement & NodeLayoutData::PREPARED_WRAP_START == 0
+            || frame.params[parent].children_layout.balanced()
+            || frame.params[parent].children_layout.last_line() != crate::LastLine::Same
+        {
             return None;
         }
-        let ChildrenLayout::Wrap {
+        let ChildrenLayout::Sequence {
             axis,
             spacing,
-            line_spacing,
+            lines: Some(crate::declarations::Lines { gap: line_spacing, .. }),
             ..
         } = frame.params[parent].children_layout
         else {
@@ -125,7 +131,7 @@ impl Program {
             if node.first().is_some()
                 || !matches!(
                     params.children_layout,
-                    ChildrenLayout::Free | ChildrenLayout::Stack { .. }
+                    ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }
                 )
                 || self.leaves.len() - start == population
             {

@@ -67,7 +67,6 @@ mod robust_order;
 mod fill_budget;
 mod flow;
 mod input_words;
-mod margin_storage;
 mod node_data;
 mod node_flags;
 pub mod measurement;
@@ -75,6 +74,17 @@ mod place;
 mod full_layout;
 mod placement_adapter;
 mod placement_geometry;
+mod layout_facts;
+mod grid_template;
+mod grid_content;
+mod grid_sizing;
+mod grid_place;
+mod lanes;
+mod wrap_balance;
+mod attribute_grammar;
+mod model;
+pub use model::{Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place, Sequence, SequenceItem};
+pub use layout_facts::{GridGeometry, LayoutFacts};
 mod packed_stack_leaf;
 mod placement_work;
 mod prepare_frame;
@@ -91,7 +101,7 @@ mod layout_tree;
 
 use core::fmt::Debug;
 
-pub use declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, MainAxisCellSize, Margin, Size, TextContent, Xy, XyRect};
+pub use declarations::{Axis, ChildrenLayout, ContentMeasure, GridTemplate, GridTracks, LayoutParams, MainAxisCellSize, Margin, MAX_GRID_TRACKS, FillUnit, Size, SizeBase, SizeRule, TextContent, Track, TrackMax, TrackMin, LastLine, Lines, Xy, XyRect};
 pub(crate) use declarations::{X, Y};
 pub use placement_geometry::{Anchor, Arrange, Pos, WindowOverflow};
 pub use solve::NodeLayoutData;
@@ -143,6 +153,12 @@ pub trait TreeAdapter {
     fn layout_data(&mut self) -> &mut LayoutData<Self::NodeId>;
     /// The width of the text in a node, without any wrapping, in logical pixels.
     fn measure_text_width(&mut self, _i: Self::NodeId) -> f32 { 0.0 }
+
+    /// The width of the longest unbreakable run of the text in a node (its
+    /// width when wrapped wherever it can), in logical pixels. Read for
+    /// [`Size::MinContent`]. The default, the unwrapped width, keeps text
+    /// from shrinking at all.
+    fn measure_text_min_width(&mut self, i: Self::NodeId) -> f32 { self.measure_text_width(i) }
     
     /// The height of the text in a node, with its width optionally fixed to `wrap_width`, in logical pixels.
     fn measure_text_height(&mut self, _i: Self::NodeId, _wrap_width: Option<f32>) -> f32 { 0.0 }
@@ -459,12 +475,14 @@ impl TryFrom<f32> for PixelScale {
 #[derive(Debug, Clone)]
 pub struct LayoutData<I> {
     pub(crate) fills_scratch: Vec<FillChild>,
+    /// Each content grid's tracks across an axis as its Final resolved them
+    /// from its items (`grid_content`), read by the items' sizes and placement.
+    pub(crate) content_tracks: Vec<(I, bool, crate::grid_sizing::SizedTracks)>,
     pub(crate) occupied_scratch: Vec<u64>,
     /// The `window_size` of the last solve.
     pub(crate) window_size: Xy<f32>,
     pub(crate) pixel_scale: Option<f32>,
     pub(crate) placement_scale_changed: bool,
-    pub(crate) block_margins: Vec<BlockMargins>,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
     pub(crate) sizing_stack: Vec<SizingTask<I>>,
     pub(crate) packed_stack_leaves: crate::packed_stack_leaf::PackedStackLeaves<I>,
@@ -491,11 +509,11 @@ impl<I> LayoutData<I> {
             sizing_warned: false,
             adapter: layout_tree::external::AdapterSlot::new(),
             fills_scratch: Vec::new(),
+            content_tracks: Vec::new(),
             occupied_scratch: Vec::new(),
             window_size: Xy::new(0.0, 0.0),
             pixel_scale: None,
             placement_scale_changed: false,
-            block_margins: Vec::new(),
             prepare_stack: Vec::new(),
             sizing_stack: Vec::new(),
         }
@@ -547,8 +565,6 @@ mod numeric_input_tests {
         assert_eq!(Margin::px(f32::MAX).unwrap().as_px(), Some(f32::MAX));
         assert_eq!(Margin::px(-0.0), Some(Margin::ZERO));
         assert_eq!(Margin::ZERO.as_px().unwrap().to_bits(), 0);
-        assert_eq!(Margin::AUTO.as_px(), None);
-        assert_ne!(Margin::AUTO, Margin::ZERO);
         assert_eq!(Margin::px(f32::INFINITY), None);
         assert_eq!(Margin::px(f32::NEG_INFINITY), None);
         assert_eq!(INVALID, None);

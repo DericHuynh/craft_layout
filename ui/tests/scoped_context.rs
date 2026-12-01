@@ -5,6 +5,16 @@ use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::reactive::ScopedKey;
 
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Save,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+
 struct Toasts;
 impl ScopedKey for Toasts {
     type Value<'a> = Notifications<'a>;
@@ -19,7 +29,7 @@ impl ScopedKey for Label {
 /// Deep inside the tree, a button pushes a notification it found in context.
 fn deep_button<'a>(cx: Cx<'a>) -> View<'a> {
     cx.with_scoped::<Toasts, _>(|list| {
-        Button::new("save").label("Save").on_click(move |_| list.push(Notification::success("Saved").autohide(None))).into_view()
+        Button::new().id(Ids::Save).label("Save").on_click(move |_| list.push(Notification::success("Saved").autohide(None))).into_view()
     })
     .unwrap_or_else(View::empty)
 }
@@ -29,8 +39,8 @@ fn a_nested_component_reaches_a_scoped_handle() {
     let (_root, ()) = root(|cx| {
         let list = cx.notifications();
         cx.provide_scoped::<Toasts>(list);
-        let view = v_flex()
-            .child(scoped(|cx| div().child(scoped(|cx| deep_button(cx))).into_view()))
+        let view = column()
+            .child(scoped(|cx| column().child(scoped(|cx| deep_button(cx))).into_view()))
             .child(Toaster::new(list))
             .into_view();
         let mut app = Harness::mount(cx, 600.0, 400.0, view);

@@ -1,25 +1,31 @@
 //! Radios, after GPUI-Kit's `Radio` and `RadioGroup`: one choice of
 //! several, chosen by a click, Enter or Space, and moved with the arrows.
+//! A group chooses among the app's own values (`RadioGroup<V>`), held in a
+//! [`Model`](crate::model::Model); the look is the
+//! [`Choice`](crate::looks::Choice) recipe's.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
+use crate::name::{IdSpec, Part};
 use super::common::{Disableable, styled_component};
 use crate::a11y::Role;
-use crate::events::Key;
-use crate::style::{StyleRefinement, Styled, StyledExt};
-use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Prop, Text, TextSource, View, constant, div, dynamic, scoped, text};
-use alloc::boxed::Box;
+use crate::looks::ChoicePart;
+use crate::model::{Bound, IntoModel, Model};
+use crate::recipe::Look;
+use crate::style::{StyleRefinement, Styled};
+use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Prop, Text, TextSource, View, constant, dynamic, scoped, text};
 use alloc::vec::Vec;
 
-/// One radio: a circle and a label.
+identified_component!(Radio<'_> => id);
+
+/// One radio: a circle and a label. Choosing it sets its value to `true`.
 pub struct Radio<'a> {
-    id: Text<'a>,
+    id: Option<IdSpec>,
     label: Option<TextSource<'a>>,
     accessibility_label: Option<Text<'a>>,
-    checked: Prop<'a, bool>,
+    checked: Model<'a, bool>,
     disabled: Prop<'a, bool>,
-    on_click: Option<Box<dyn Fn(bool) + 'a>>,
     /// Set by a group: whether Tab stops here, and the element, to focus.
     tab_stop: Option<Prop<'a, bool>>,
     node_ref: Option<&'a NodeRef>,
@@ -29,8 +35,8 @@ pub struct Radio<'a> {
 styled_component!(Radio<'_>);
 
 impl<'a> Radio<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), label: None, accessibility_label: None, checked: constant(false), disabled: constant(false), on_click: None, tab_stop: None, node_ref: None, style: StyleRefinement::default() }
+    pub fn new() -> Self {
+        Self { id: None, label: None, accessibility_label: None, checked: Model::local(false), disabled: constant(false), tab_stop: None, node_ref: None, style: StyleRefinement::default() }
     }
 
     pub fn label(mut self, label: impl IntoText<'a>) -> Self {
@@ -43,8 +49,9 @@ impl<'a> Radio<'a> {
         self
     }
 
-    pub fn checked(mut self, checked: impl IntoProp<'a, bool>) -> Self {
-        self.checked = checked.into_prop();
+    /// Whether it is the one chosen: choosing it sets this to `true`.
+    pub fn checked(mut self, checked: impl IntoModel<'a, bool>) -> Self {
+        self.checked = checked.into_model();
         self
     }
 
@@ -53,11 +60,11 @@ impl<'a> Radio<'a> {
         self.node_ref = Some(node_ref);
         self
     }
+}
 
-    /// Called with `true` when the user chooses it.
-    pub fn on_click(mut self, on_click: impl Fn(bool) + 'a) -> Self {
-        self.on_click = Some(Box::new(on_click));
-        self
+impl Default for Radio<'_> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -68,49 +75,42 @@ impl<'a> Disableable<'a> for Radio<'a> {
     }
 }
 
-struct RadioState<'a> {
-    checked: Prop<'a, bool>,
-    disabled: Prop<'a, bool>,
-    on_click: Option<Box<dyn Fn(bool) + 'a>>,
+struct RadioState<'c> {
+    checked: Bound<'c, bool>,
+    disabled: Prop<'c, bool>,
 }
 
 impl<'a> IntoView<'a> for Radio<'a> {
     fn into_view(self) -> View<'a> {
-        let Radio { id, label, accessibility_label, checked, disabled, on_click, tab_stop, node_ref, style } = self;
+        let Radio { id, label, accessibility_label, checked, disabled, tab_stop, node_ref, style } = self;
         scoped(move |cx| {
-            let state = cx.alloc(RadioState { checked, disabled, on_click });
+            let state = cx.alloc(RadioState { checked: checked.mount(cx), disabled });
+            let look = |part| cx.look::<crate::looks::Choice>(&part);
+            let row: &Look = cx.alloc(look(ChoicePart::Row));
+            let circle = look(ChoicePart::Circle);
+            let circle_on = circle.selected.clone();
+            let dot: &Look = cx.alloc(look(ChoicePart::Dot));
             let inert = crate::reactive::untrack(|| state.disabled.get());
-            div()
-                .id(id)
+            column()
+                .id_spec(id)
                 .role(Role::Radio)
                 .checked(move || state.checked.get())
                 .when_some(tab_stop, |root, stop| root.tab_stop(stop))
                 .when_some(node_ref, |root, node_ref| root.node_ref(node_ref))
                 .when_some(accessibility_label, |root, name| root.aria_label(name))
                 .when(!inert, |root| root.focusable().cursor_pointer())
-                .h_flex()
-                .gap_2()
-                .items_center()
-                .reactive(move |s| if state.disabled.get() { s.opacity(0.5).cursor_not_allowed() } else { s })
+                .look(row)
+                .reactive(move |s| if state.disabled.get() { s.refine_style(&row.disabled) } else { s })
                 .on_click(move |_| {
-                    if !state.disabled.get()
-                        && !state.checked.get()
-                        && let Some(on_click) = &state.on_click
-                    {
-                        on_click(true);
+                    if !state.disabled.get() && !state.checked.get() {
+                        state.checked.set(true);
                     }
                 })
                 .child(
-                    div()
-                        .size_4()
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .border_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .reactive(move |s| s.border_color(if state.checked.get() { colors().primary } else { colors().input }))
-                        .child(dynamic(move || state.checked.get().then(|| div().size_2().rounded_full().bg(colors().primary)))),
+                    column()
+                        .look(&circle)
+                        .reactive(move |s| if state.checked.get() { s.refine_style(&circle_on) } else { s })
+                        .child(dynamic(move || state.checked.get().then(|| column().look(dot)))),
                 )
                 .when_some(label, |root, label| root.child(text(label).text_sm()))
                 .refine_style(&style)
@@ -119,63 +119,76 @@ impl<'a> IntoView<'a> for Radio<'a> {
     }
 }
 
-/// Radios of which one is chosen, as GPUI-Kit's `RadioGroup`. Up and Left
+/// Radios of which one is chosen, as GPUI-Kit's `RadioGroup`: one per
+/// value of the app's type `V`, and the chosen one in a model. Up and Left
 /// choose the previous one, Down and Right the next.
-pub struct RadioGroup<'a> {
-    id: Text<'a>,
+pub struct RadioGroup<'a, V> {
+    id: Option<IdSpec>,
     vertical: bool,
-    labels: Vec<TextSource<'a>>,
-    selected: Prop<'a, Option<usize>>,
+    options: Vec<(V, TextSource<'a>)>,
+    value: Model<'a, Option<V>>,
     disabled: Prop<'a, bool>,
-    on_change: Option<Box<dyn Fn(usize) + 'a>>,
     style: StyleRefinement,
 }
 
-styled_component!(RadioGroup<'_>);
+impl<V> crate::style::Styled for RadioGroup<'_, V> {
+    #[inline(always)]
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
 
-impl<'a> RadioGroup<'a> {
-    pub fn vertical(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), vertical: true, labels: Vec::new(), selected: constant(None), disabled: constant(false), on_change: None, style: StyleRefinement::default() }
+impl<'a, V: Clone + PartialEq + 'a> RadioGroup<'a, V> {
+    pub fn vertical() -> Self {
+        Self { id: None, vertical: true, options: Vec::new(), value: Model::local(None), disabled: constant(false), style: StyleRefinement::default() }
     }
 
-    pub fn horizontal(id: impl Into<Text<'a>>) -> Self {
-        Self { vertical: false, ..Self::vertical(id) }
+    pub fn horizontal() -> Self {
+        Self { vertical: false, ..Self::vertical() }
     }
 
-    /// A choice, labeled.
-    pub fn child(mut self, label: impl IntoText<'a>) -> Self {
-        self.labels.push(label.into_text());
+    /// A choice: `value`, labeled.
+    pub fn option(mut self, value: V, label: impl IntoText<'a>) -> Self {
+        self.options.push((value, label.into_text()));
         self
     }
 
-    pub fn selected_index(mut self, selected: impl IntoProp<'a, Option<usize>>) -> Self {
-        self.selected = selected.into_prop();
+    /// The chosen value (`None`: none yet): a signal it changes, a store
+    /// field, `controlled(…)`, or read-only.
+    pub fn value(mut self, value: impl IntoModel<'a, Option<V>>) -> Self {
+        self.value = value.into_model();
         self
     }
 
-    /// Called with the index the user chose.
-    pub fn on_change(mut self, on_change: impl Fn(usize) + 'a) -> Self {
-        self.on_change = Some(Box::new(on_change));
+    /// An id: say that something refers to this group. Its radios are its
+    /// parts, `Part::Item(n)`.
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self {
+        self.id = Some(IdSpec::Key(crate::name::intern(&key)));
         self
     }
 }
 
-impl<'a> Disableable<'a> for RadioGroup<'a> {
+impl<'a, V> Disableable<'a> for RadioGroup<'a, V> {
     fn disabled(mut self, disabled: impl IntoProp<'a, bool>) -> Self {
         self.disabled = disabled.into_prop();
         self
     }
 }
 
-struct GroupState<'a> {
-    count: usize,
-    selected: Prop<'a, Option<usize>>,
-    disabled: Prop<'a, bool>,
-    on_change: Option<Box<dyn Fn(usize) + 'a>>,
-    refs: Vec<&'a NodeRef>,
+struct GroupState<'c, V> {
+    values: Vec<V>,
+    value: Bound<'c, Option<V>>,
+    disabled: Prop<'c, bool>,
+    refs: Vec<&'c NodeRef>,
 }
 
-impl GroupState<'_> {
+impl<V: Clone + PartialEq> GroupState<'_, V> {
+    /// The chosen value's index.
+    fn index(&self) -> Option<usize> {
+        let value = self.value.get()?;
+        self.values.iter().position(|candidate| *candidate == value)
+    }
+
     /// Choose `index` and move focus to it.
     fn move_to(&self, index: usize) {
         if let Some(el) = crate::reactive::untrack(|| self.refs[index].get()) {
@@ -185,48 +198,45 @@ impl GroupState<'_> {
     }
 
     fn choose(&self, index: usize) {
-        if !self.disabled.get()
-            && let Some(on_change) = &self.on_change
-        {
-            on_change(index);
+        if !self.disabled.get() {
+            self.value.set(Some(self.values[index].clone()));
         }
     }
 }
 
-impl<'a> IntoView<'a> for RadioGroup<'a> {
+impl<'a, V: Clone + PartialEq + 'a> IntoView<'a> for RadioGroup<'a, V> {
     fn into_view(self) -> View<'a> {
-        let RadioGroup { id, vertical, labels, selected, disabled, on_change, style } = self;
+        let RadioGroup { id, vertical, options, value, disabled, style } = self;
         scoped(move |cx| {
-            let refs = labels.iter().map(|_| cx.node_ref()).collect();
-            let state = cx.alloc(GroupState { count: labels.len(), selected, disabled, on_change, refs });
-            let id_prefix: &str = cx.alloc(String::from(&*id));
+            let refs = options.iter().map(|_| cx.node_ref()).collect();
+            let (values, labels): (Vec<V>, Vec<TextSource<'a>>) = options.into_iter().unzip();
+            let state = cx.alloc(GroupState { values, value: value.mount(cx), disabled, refs });
             let radios = labels.into_iter().enumerate().map(move |(index, label)| {
-                Radio::new(alloc::format!("{id_prefix}-{index}"))
+                Radio::new()
+                    .part(Part::Item(index as u32))
                     .label(label)
-                    .checked(move || state.selected.get() == Some(index))
+                    .checked(crate::model::controlled(move || state.index() == Some(index), move |_| state.choose(index)))
                     .disabled(move || state.disabled.get())
-                    .on_click(move |_| state.choose(index))
                     // One Tab stop: the chosen radio, or the first if none is.
-                    .group_member(move || state.selected.get().unwrap_or(0) == index, state.refs[index])
+                    .group_member(move || state.index().unwrap_or(0) == index, state.refs[index])
             });
-            div()
-                .id(id)
+            row()
+                .id_spec(id)
                 .role(Role::RadioGroup)
-                .flex()
                 .gap_3()
                 .when(vertical, |root| root.flex_col())
                 .when(!vertical, |root| root.flex_row())
                 .on_key_down(move |event| {
-                    let step: isize = match event.key {
-                        Key::Up | Key::Left => -1,
-                        Key::Down | Key::Right => 1,
+                    let step: isize = match event.kit_action() {
+                        Some(crate::keymap::KitAction::Up | crate::keymap::KitAction::Left) => -1,
+                        Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Right) => 1,
                         _ => return,
                     };
-                    let count = state.count as isize;
+                    let count = state.values.len() as isize;
                     if count == 0 {
                         return;
                     }
-                    let current = state.selected.get().map_or(-1, |at| at as isize);
+                    let current = state.index().map_or(-1, |at| at as isize);
                     let next = (current + step).rem_euclid(count) as usize;
                     state.move_to(next);
                     event.stop_propagation();

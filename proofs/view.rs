@@ -11,11 +11,8 @@ pub mod capture_order;
 pub mod dependency_rows;
 pub mod frame_equivalence;
 pub mod removal;
-pub mod margin_storage;
 #[path = "../src/input_words.rs"]
 mod input_words;
-pub mod block_flow;
-pub mod block_schedule;
 pub mod stack_share;
 #[path = "../src/measurement.rs"]
 pub mod measurement_contract;
@@ -27,6 +24,18 @@ mod vec_memory;
 mod work_stack;
 #[path = "../src/placement_walk.rs"]
 mod placement_walk;
+#[path = "../src/layout_facts.rs"]
+pub mod layout_facts;
+#[path = "../src/grid_template.rs"]
+pub mod grid_template;
+#[path = "../src/grid_content.rs"]
+pub mod grid_content;
+#[path = "../src/lanes.rs"]
+pub mod lanes;
+#[path = "../src/wrap_balance.rs"]
+pub mod wrap_balance;
+#[path = "../src/attribute_grammar.rs"]
+pub mod attribute_grammar;
 #[path = "../src/placement_adapter.rs"]
 mod placement_adapter;
 #[path = "../src/prepare_walk.rs"]

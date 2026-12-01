@@ -1,4 +1,4 @@
-//! Control flow and boundaries, after Solid 2.0: `show`, `switch`,
+//! Control flow and boundaries, after Solid 2.0: `show`,
 //! `for_each` (keyed, with item and index accessors), `repeat`, `dynamic`,
 //! `loading` (initial "not ready" UI), `errored` (failures, with a reset),
 //! `provide` (context) and `portal` (the overlay layer).
@@ -7,12 +7,13 @@
 //! own scope, `|cx| ..`: what it makes lives while the content is shown.
 //! The closure may use anything of the enclosing component (its `'a`).
 
-use super::{ErrorContext, IntoView, LoadingContext, View, mount, mount_scoped_region, region};
+use super::{ErrorContext, IntoView, ItemSpec, LoadingContext, View, mount, mount_item, mount_scoped_region, region};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::graph::{self, El};
 use crate::reactive::{Child, Memo, RawSignal, ReadSignal, Scope, untrack};
 use crate::style::{NodeKind, StyleRefinement, Styled};
+use crate::view::arrange::{ItemBuilder, OverlayItem};
 use crate::view::element::{Div, ParentElement};
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -22,10 +23,10 @@ use core::cell::RefCell;
 type Content<'a> = Box<dyn for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a>;
 
 /// Build `content` in `cx` and mount it under `parent` before `anchor`.
-fn mount_content<'r, 'a: 'r>(content: &(dyn for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a), cx: Scope<'r, '_>, parent: El, anchor: El) -> Vec<El> {
+fn mount_content<'r, 'a: 'r>(content: &(dyn for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a), cx: Scope<'r, '_>, parent: El, anchor: El, item: Option<&'r ItemSpec<'r>>) -> Vec<El> {
     let cx: Scope<'r, 'a> = cx.reparent();
     let view = untrack(|| content(cx));
-    mount(view, cx, parent, Some(anchor)) }
+    mount_item(view, cx, parent, Some(anchor), item) }
 
 /// A region that shows content only while a condition holds. Build with
 /// [`show`].
@@ -55,53 +56,10 @@ impl<'a> IntoView<'a> for Show<'a> {
         let Show { when, then, fallback } = self;
         View::mount_with(move |cursor| {
             let condition = cursor.scope.memo(move || when());
-            mount_scoped_region(cursor, move |scope, parent, anchor| {
+            mount_scoped_region(cursor, move |scope, parent, anchor, item| {
                 let content = if condition.get() { Some(&*then) } else { fallback.as_deref() };
                 match content {
-                    Some(content) => mount_content(content, scope, parent, anchor),
-                    None => Vec::new(),
-                }
-            });
-        })
-    }
-}
-
-/// The first matching case of several. Build with [`switch`].
-pub struct Switch<'a> {
-    cases: Vec<(Box<dyn Fn() -> bool + 'a>, Content<'a>)>,
-    fallback: Option<Content<'a>>,
-}
-
-pub fn switch<'a>() -> Switch<'a> {
-    Switch { cases: Vec::new(), fallback: None }
-}
-
-impl<'a> Switch<'a> {
-    /// Show `then` when `when` is the first true condition, as `<Match>`.
-    pub fn case(mut self, when: impl Fn() -> bool + 'a, then: impl for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a) -> Self {
-        self.cases.push((Box::new(when), Box::new(then)));
-        self
-    }
-
-    pub fn fallback(mut self, fallback: impl for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a) -> Self {
-        self.fallback = Some(Box::new(fallback));
-        self
-    }
-}
-
-impl<'a> IntoView<'a> for Switch<'a> {
-    fn into_view(self) -> View<'a> {
-        let Switch { cases, fallback } = self;
-        View::mount_with(move |cursor| {
-            let (conditions, contents): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
-            let chosen = cursor.scope.memo(move || conditions.iter().position(|when| when()));
-            mount_scoped_region(cursor, move |scope, parent, anchor| {
-                let content = match chosen.get() {
-                    Some(index) => contents.get(index).map(|content| &**content),
-                    None => fallback.as_deref(),
-                };
-                match content {
-                    Some(content) => mount_content(content, scope, parent, anchor),
+                    Some(content) => mount_content(content, scope, parent, anchor, item),
                     None => Vec::new(),
                 }
             });
@@ -120,11 +78,11 @@ pub fn dynamic<'a, V: IntoView<'a>>(render: impl Fn() -> V + 'a) -> View<'a> {
 pub fn repeat<'a>(count: impl Fn() -> usize + 'a, render: impl for<'b> Fn(Scope<'b, 'a>, usize) -> View<'b> + 'a) -> View<'a> {
     View::mount_with(move |cursor| {
         let count = cursor.scope.memo(count);
-        mount_scoped_region(cursor, move |scope, parent, anchor| {
+        mount_scoped_region(cursor, move |scope, parent, anchor, item| {
             let count = count.get();
             let cx: Scope<'_, 'a> = scope.reparent();
             let views: Vec<View<'_>> = untrack(|| (0..count).map(|index| render(cx, index)).collect());
-            mount(View(super::ViewInner::Fragment(views)), cx, parent, Some(anchor)) });
+            mount_item(View(super::ViewInner::Fragment(views)), cx, parent, Some(anchor), item) });
     })
 }
 
@@ -164,6 +122,7 @@ where
     let view = View::mount_with(move |cursor| {
         let parent = cursor.parent;
         let cx = cursor.scope;
+        let place = cursor.item;
         let Some(anchor) = graph::with(|graph| graph.create(NodeKind::Anchor, parent, cursor.before)).flatten() else { return };
         cursor.out.push(anchor);
         let rows: &RefCell<Vec<Row<'_, (K, usize), T>>> = cx.alloc(RefCell::new(Vec::new()));
@@ -199,7 +158,7 @@ where
                         let (signals, elements) = cx.child(|row| {
                             let pair = row.read_signals(item, index);
                             let view = render(row.reparent(), &pair.0, &pair.1);
-                            (pair, mount(view, row, parent, Some(anchor)))
+                            (pair, mount_item(view, row, parent, Some(anchor), place))
                         });
                         next.push(Row { key: item_key, signals, elements });
                     }
@@ -241,7 +200,7 @@ pub struct Loading<'a> {
 /// Solid 2.0's `<Loading>`. Later refetches keep the content on screen; read
 /// `is_pending` to show them. The boundary is a block box that can be styled.
 pub fn loading<'a>(children: impl for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a) -> Loading<'a> {
-    Loading { container: super::div(), children: Box::new(children), fallback: None }
+    Loading { container: column(), children: Box::new(children), fallback: None }
 }
 
 impl<'a> Loading<'a> {
@@ -263,7 +222,7 @@ impl<'a> IntoView<'a> for Loading<'a> {
         let Loading { container, children, fallback } = self;
         View::mount_with(move |cursor| {
             let cx = cursor.scope;
-            let Some(wrapper) = container.mount(cx, cursor.parent, cursor.before) else { return };
+            let Some(wrapper) = container.mount_item(cx, cursor.parent, cursor.before, cursor.item) else { return };
             cursor.out.push(wrapper);
             let Some(content) = graph::with(|graph| graph.create(NodeKind::Box, wrapper, None)).flatten() else { return };
             graph::send(graph::Command::Hidden(content, true));
@@ -279,8 +238,8 @@ impl<'a> IntoView<'a> for Loading<'a> {
             // The fallback shows until the boundary has nothing pending, once.
             let revealed = cx.signal(false);
             let fallback = cx.alloc(fallback);
-            let mut region = super::Cursor { scope: cx, parent: wrapper, before: None, out: Vec::new() };
-            mount_scoped_region(&mut region, move |child, parent, anchor| {
+            let mut region = super::Cursor { scope: cx, parent: wrapper, before: None, out: Vec::new(), item: None };
+            mount_scoped_region(&mut region, move |child, parent, anchor, item| {
                 let _ = version.get();
                 if revealed.get() || pending.pending.borrow().is_empty() {
                     if !revealed.get_untracked() {
@@ -290,7 +249,7 @@ impl<'a> IntoView<'a> for Loading<'a> {
                     Vec::new()
                 } else {
                     match fallback.as_deref() {
-                        Some(fallback) => mount_content(fallback, child, parent, anchor),
+                        Some(fallback) => mount_content(fallback, child, parent, anchor, item),
                         None => Vec::new(),
                     }
                 }
@@ -310,7 +269,7 @@ pub struct Errored<'a> {
 /// under it fails or a value it reads fails, as Solid 2.0's `<Errored>`.
 /// `reset()` mounts the children again.
 pub fn errored<'a>(children: impl for<'b> Fn(Scope<'b, 'a>) -> View<'b> + 'a) -> Errored<'a> {
-    Errored { container: super::div(), children: Box::new(children), fallback: None }
+    Errored { container: column(), children: Box::new(children), fallback: None }
 }
 
 impl<'a> Errored<'a> {
@@ -335,7 +294,7 @@ impl<'a> IntoView<'a> for Errored<'a> {
             let error = RawSignal::<Option<String>>::new(None);
             cx.on_cleanup(move || error.dispose());
             let attempt = cx.signal(0u32);
-            mount_scoped_region(cursor, move |scope, parent, anchor| {
+            mount_scoped_region(cursor, move |scope, parent, anchor, item| {
                 let _ = attempt.get();
                 let inner: Scope<'_, 'a> = scope.reparent();
                 match error.get().flatten() {
@@ -348,7 +307,7 @@ impl<'a> IntoView<'a> for Errored<'a> {
                             Some(fallback) => fallback(inner, &message, reset),
                             None => super::text(message).into_view(),
                         });
-                        mount(view, inner, parent, Some(anchor))
+                        mount_item(view, inner, parent, Some(anchor), item)
                     }
                     None => {
                         inner.provide(ErrorContext { error });
@@ -359,7 +318,7 @@ impl<'a> IntoView<'a> for Errored<'a> {
                                 error.set(Some(message));
                                 Vec::new()
                             }
-                            None => mount(view, inner, parent, Some(anchor)),
+                            None => mount_item(view, inner, parent, Some(anchor), item),
                         }
                     }
                 }
@@ -376,8 +335,10 @@ pub fn provide<'a, T: 'static>(value: T, children: impl for<'b> FnOnce(Scope<'b,
     View::mount_with(move |cursor| {
         let cx = cursor.scope.sub();
         cx.provide(value);
-        let view = children(cx);
-        let elements = mount(view, cx, cursor.parent, cursor.before);
+        // Built as the new scope, so lookups made while building (an
+        // ambient theme, recipe, strings or icon set) see what it provides.
+        let view = crate::reactive::with_owner(cx.raw(), || children(cx));
+        let elements = mount_item(view, cx, cursor.parent, cursor.before, cursor.item);
         cursor.out.extend(elements);
     })
 }
@@ -388,8 +349,88 @@ pub(crate) fn provide_with<'a>(setup: impl for<'b> FnOnce(Scope<'b, 'a>) + 'a, c
     View::mount_with(move |cursor| {
         let cx = cursor.scope.sub();
         setup(cx);
-        let view = children(cx);
-        let elements = mount(view, cx, cursor.parent, cursor.before);
+        let view = crate::reactive::with_owner(cx.raw(), || children(cx));
+        let elements = mount_item(view, cx, cursor.parent, cursor.before, cursor.item);
+        cursor.out.extend(elements);
+    })
+}
+
+/// Content that is shown while a condition holds and animates in and out
+/// (see [`presence`]): how far in it is, and whether it is leaving.
+pub struct Presence<'a> {
+    open: &'a Memo<bool>,
+    progress: &'a Memo<f32>,
+}
+
+impl Presence<'_> {
+    /// 0 when out, 1 when in; eases between them over the motion token's
+    /// duration. Reactive.
+    pub fn progress(&self) -> f32 {
+        self.progress.get()
+    }
+
+    /// Whether it is on its way out: still shown, but `inert` (it takes no
+    /// pointer, focus or reading). Reactive.
+    pub fn leaving(&self) -> bool {
+        !self.open.get()
+    }
+}
+
+/// Show `children` while `when()` holds, as [`show`], but keep them mounted
+/// while they leave: their [`Presence`] eases from 1 to 0 over `motion`'s
+/// duration (and back in from 0 when shown again, from wherever it is), and
+/// they are unmounted once it reaches 0. Give the content `.inert(move ||
+/// presence.leaving())`, so it lets go of focus and input the moment it
+/// starts leaving. Under reduced motion it comes and goes in one frame.
+pub fn presence<'a>(when: impl Fn() -> bool + 'a, motion: crate::motion::Motion, children: impl for<'b> Fn(Scope<'b, 'a>, &'b Presence<'b>) -> View<'b> + 'a) -> View<'a> {
+    View::mount_with(move |cursor| {
+        let cx = cursor.scope;
+        let open = cx.memo(when);
+        let progress = cx.animated_with(move || if open.get() { 1.0 } else { 0.0 }, move || motion.ms());
+        let mounted = cx.memo(move || open.get() || progress.get() > 0.0);
+        let presence: &Presence<'_> = cx.alloc(Presence { open, progress });
+        let children = cx.alloc(children);
+        mount_scoped_region(cursor, move |scope, parent, anchor, item| {
+            if !mounted.get() {
+                return Vec::new();
+            }
+            let inner: Scope<'_, 'a> = scope.reparent();
+            let view = untrack(|| children(inner, presence));
+            mount_item(view, inner, parent, Some(anchor), item)
+        });
+    })
+}
+
+/// Mount `view` with every id inside it under `key`: what a page or feature
+/// is mounted in, so it composes without knowing where it is
+/// (`Page::Issues / Issues::Row(42)`). Scopes nest.
+pub fn id_scope<'a>(key: impl crate::name::IdKey, view: impl IntoView<'a>) -> View<'a> {
+    let view = view.into_view();
+    View::mount_with(move |cursor| {
+        let cx = cursor.scope.sub();
+        let outer = cx.use_context::<crate::name::IdScope>().map(|scope| scope.0);
+        let id = match outer {
+            Some(outer) => outer.child(key),
+            None => crate::name::Id::new(key),
+        };
+        cx.provide(crate::name::IdScope(id));
+        let elements = mount_item(view, cx, cursor.parent, cursor.before, cursor.item);
+        cursor.out.extend(elements);
+    })
+}
+
+/// `child` out of its parent's flow, placed by the insets `at` gives it:
+/// what `.overlay(child, at)` does, said by the child. Every arrangement
+/// places an overlay item, so the child can say it wherever it goes: rows
+/// of a `for_each` each at its own offset, or content for the overlay layer
+/// (`portal(out_of_flow(toasts, |at| at.bottom(px(16.0)).right(px(16.0))))`).
+/// It replaces the item its parent gave it.
+pub fn out_of_flow<'a>(child: impl IntoView<'a>, at: impl FnOnce(OverlayItem<'a>) -> OverlayItem<'a>) -> View<'a> {
+    let view = child.into_view();
+    let item = at(OverlayItem::out_of_flow()).into_spec();
+    View::mount_with(move |cursor| {
+        let item: &ItemSpec<'_> = cursor.scope.alloc(item);
+        let elements = mount_item(view, cursor.scope, cursor.parent, cursor.before, Some(item));
         cursor.out.extend(elements);
     })
 }
@@ -400,7 +441,18 @@ pub fn portal<'a>(children: impl IntoView<'a>) -> View<'a> {
     let view = children.into_view();
     View::mount_with(move |cursor| {
         let Some(overlay) = graph::with(|graph| graph.overlay) else { return };
+        // Parts inside are named under the portal's owner, though they
+        // mount in the overlay.
+        let owner = graph::with(|graph| graph.nearest_id(cursor.parent)).flatten().or_else(|| cursor.scope.use_context::<crate::name::PartOwner>().map(|owner| owner.0));
         let cx = cursor.scope;
+        let cx = match owner {
+            Some(owner) => {
+                let sub = cx.sub();
+                sub.provide(crate::name::PartOwner(owner));
+                sub
+            }
+            None => cx,
+        };
         let elements = mount(view, cx, overlay, None);
         let elements = cx.alloc(elements);
         cx.on_cleanup(move || elements.iter().for_each(|&el| graph::send(graph::Command::Remove(el))));

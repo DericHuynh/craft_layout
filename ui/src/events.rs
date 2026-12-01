@@ -11,7 +11,7 @@ use core::cell::Cell;
 use alloc::boxed::Box;
 
 /// Keyboard modifiers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     pub shift: bool,
     pub control: bool,
@@ -20,18 +20,21 @@ pub struct Modifiers {
     pub platform: bool,
 }
 
+crate::open_enum! {
 /// A mouse button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MouseButton {
+pub enum MouseButton in mouse_button_views {
     #[default]
     Left,
     Right,
     Middle,
 }
+}
 
+crate::open_enum! {
 /// A key.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Key {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key in key_views {
     Char(char),
     Enter,
     Escape,
@@ -52,6 +55,61 @@ pub enum Key {
     /// A function key, F1 to F24.
     F(u8),
 }
+}
+
+impl Key {
+    /// The key's code on the web host's wire (`web/craft-canvas.js` sends
+    /// it): the one table both sides use (`tests/wire_codes.rs` checks the
+    /// JavaScript against it).
+    pub fn wire_code(&self) -> u32 {
+        match self {
+            Key::Enter => 1,
+            Key::Escape => 2,
+            Key::Tab => 3,
+            Key::Backspace => 4,
+            Key::Delete => 5,
+            Key::Space => 6,
+            Key::Left => 7,
+            Key::Right => 8,
+            Key::Up => 9,
+            Key::Down => 10,
+            Key::Home => 11,
+            Key::End => 12,
+            Key::PageUp => 13,
+            Key::PageDown => 14,
+            Key::ContextMenu => 15,
+            Key::F(n) => 100 + *n as u32,
+            Key::Char(c) => CHAR_KEY | *c as u32,
+        }
+    }
+
+    /// The key with this wire code.
+    pub fn from_wire(code: u32) -> Option<Key> {
+        Some(match code {
+            1 => Key::Enter,
+            2 => Key::Escape,
+            3 => Key::Tab,
+            4 => Key::Backspace,
+            5 => Key::Delete,
+            6 => Key::Space,
+            7 => Key::Left,
+            8 => Key::Right,
+            9 => Key::Up,
+            10 => Key::Down,
+            11 => Key::Home,
+            12 => Key::End,
+            13 => Key::PageUp,
+            14 => Key::PageDown,
+            15 => Key::ContextMenu,
+            code @ 101..=124 => Key::F((code - 100) as u8),
+            code if code & CHAR_KEY != 0 => Key::Char(char::from_u32(code & !CHAR_KEY)?),
+            _ => return None,
+        })
+    }
+}
+
+/// The wire code bit that marks a character key (its scalar value below).
+pub const CHAR_KEY: u32 = 0x8000_0000;
 
 /// A pointer event delivered to one element.
 #[derive(Clone, Debug)]
@@ -144,6 +202,8 @@ pub struct Handlers<'a> {
     /// Text typed while the element has focus.
     pub(crate) text: Vec<Box<dyn Fn(&str) + 'a>>,
     pub(crate) focus: Vec<Box<dyn Fn(bool) + 'a>>,
+    /// Actions it runs (`on_action`), by interned name.
+    pub(crate) actions: Vec<(crate::name::NameId, Box<dyn Fn() + 'a>)>,
 }
 
 impl Handlers<'_> {
@@ -157,6 +217,7 @@ impl Handlers<'_> {
             && self.key_down.is_empty()
             && self.text.is_empty()
             && self.focus.is_empty()
+            && self.actions.is_empty()
     }
 }
 
@@ -497,6 +558,11 @@ pub(crate) fn focus(target: Option<El>) {
     focus_with(target, true);
 }
 
+/// Whether something has focus, and if so whether it shows a ring.
+pub(crate) fn focus_visibility() -> Option<bool> {
+    graph::with(|graph| graph.focused.map(|el| graph.data(el).is_some_and(|data| data.state & FOCUS_VISIBLE != 0))).flatten()
+}
+
 /// Move focus to `target`; `visible` when the keyboard moved it, so it
 /// shows a ring, and not when a pointer press did.
 pub(crate) fn focus_with(target: Option<El>, visible: bool) {
@@ -511,9 +577,11 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
         if let Some(previous) = previous {
             graph.set_state_bit(previous, FOCUS, false);
             graph.set_state_bit(previous, FOCUS_VISIBLE, false);
+            graph.set_focus_within(previous, false);
         }
         if let Some(target) = target {
             graph.set_state_bit(target, FOCUS, true);
+            graph.set_focus_within(target, true);
         }
         graph.focused = target;
         Some(previous)
@@ -567,6 +635,13 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     if stopped.get() {
         return;
     }
+    // The actions bound to the key, from the focused element up (with
+    // nothing focused, from the window's content).
+    let bound = crate::keymap::actions_for(&key, modifiers);
+    if !bound.is_empty() && run_actions(&bound) {
+        settle();
+        return;
+    }
     // Enter and Space on a focused button click it, as in the DOM: the
     // click starts at the button and bubbles.
     let space = key == Key::Space || key == Key::Char(' ');
@@ -577,28 +652,53 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
             return;
         }
     }
-    match key {
-        Key::Tab => {
-            let next = graph::with(|graph| {
-                let order = graph.focus_order();
-                if order.is_empty() {
-                    return None;
-                }
-                let index = graph.focused.and_then(|el| order.iter().position(|&o| o == el));
-                // `routing::tab_visits_all`, `routing::tab_back_undoes`.
-                order.get(crate::routing::tab_next(index, order.len(), modifiers.shift)).copied()
-            })
-            .flatten();
-            focus(next);
-            settle();
-        }
-        Key::Escape => {
-            if call_dismiss(|| graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
-                settle();
+    let kit = |action: crate::keymap::KitAction| bound.contains(&crate::name::intern(&action));
+    let (next, previous) = (kit(crate::keymap::KitAction::FocusNext), kit(crate::keymap::KitAction::FocusPrevious));
+    if next || previous {
+        let next = graph::with(|graph| {
+            let order = graph.focus_order();
+            if order.is_empty() {
+                return None;
+            }
+            let index = graph.focused.and_then(|el| order.iter().position(|&o| o == el));
+            // `routing::tab_visits_all`, `routing::tab_back_undoes`.
+            order.get(crate::routing::tab_next(index, order.len(), previous && !next)).copied()
+        })
+        .flatten();
+        focus(next);
+        settle();
+    } else if kit(crate::keymap::KitAction::Dismiss) && call_dismiss(|| graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
+        settle();
+    }
+}
+
+/// Run `action` as if its keys were pressed: from the focused element up.
+pub(crate) fn run_action(action: crate::name::NameId) {
+    settle();
+    if run_actions(&[action]) {
+        settle();
+    }
+}
+
+/// Run the first handler for one of `bound` (newest binding first) on the
+/// focused element or an ancestor, or, with nothing focused, on the
+/// window's content and its ancestors. Whether one ran.
+fn run_actions(bound: &[crate::name::NameId]) -> bool {
+    let path = graph::with(|graph| match graph.focused {
+        Some(el) => graph.path(el),
+        None => graph.children(graph.body).first().map(|&el| graph.path(el)).unwrap_or_else(|| vec![graph.body]),
+    })
+    .unwrap_or_default();
+    for el in path {
+        let Some((handlers, _)) = handlers(el) else { continue };
+        for action in bound {
+            if let Some((_, handler)) = handlers.actions.iter().find(|(name, _)| name == action) {
+                handler();
+                return true;
             }
         }
-        _ => {}
     }
+    false
 }
 
 /// Text typed on the keyboard, delivered to the focused element.

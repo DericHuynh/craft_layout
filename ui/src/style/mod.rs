@@ -8,14 +8,23 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 pub mod palette;
+pub mod areas;
+pub use areas::{AreaError, AreaRect, GridAreas, GridPlace};
 mod refinement;
+#[doc(hidden)]
+pub use refinement::{color_views, fill_views};
 mod styled;
 
-pub use refinement::{Color, Fill, FontWeight, InsetValue, StyleRefinement, linear_gradient};
+pub use refinement::{Color, Fill, FontWeight, InsetValue, StyleRefinement, conic_gradient, linear_gradient, radial_gradient};
 pub(crate) use refinement::{ALL, B, BL, BR, L, R, T, TL, TR};
 #[doc(hidden)]
 pub use refinement::Op;
-pub use styled::{Styled, StyledExt};
+pub use styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
+
+/// Every builder trait of styles and items, for `use crate::style::traits::*`.
+pub mod traits {
+    pub use super::styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
+}
 
 use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Margin, Pos, Size, TextContent, Xy};
 
@@ -60,9 +69,10 @@ impl Rgba {
     }
 }
 
+crate::open_enum! {
 /// A length on one axis.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Length {
+pub enum Length in length_views {
     /// Sized by the parent's layout: stretched or fitted to content.
     #[default]
     Auto,
@@ -71,8 +81,76 @@ pub enum Length {
     Frac(f32),
     /// The window's extent.
     Screen,
-    /// The content's extent.
+    /// The content's extent: never stretched across a row or a column. Along
+    /// a row it still shrinks with its line, as an auto width does.
     Fit,
+    /// The space its parent gives it: across a sequence, stretched to the
+    /// line, whatever the container's `items_*`; along it, an equal share
+    /// of the free space.
+    Fill,
+    /// The smallest the content can be: text at its longest word, and
+    /// children at their own min-content. Mainly a minimum, so a shrinking
+    /// item keeps its words whole (`min_w_content`).
+    MinContent,
+}
+}
+
+/// Lines in the gaps between a container's columns or rows (CSS's proposed
+/// gap decorations). Rules paint above the container's background and below
+/// its children, row rules over column rules.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GapRule {
+    /// The line's thickness in logical pixels.
+    pub width: f32,
+    /// Its color; `None` is the theme's border color.
+    pub color: Option<crate::style::refinement::Color>,
+    /// How far each line stops short of its ends.
+    pub inset: f32,
+    /// Whether a line breaks where an item spans across its gap.
+    pub extent: RuleExtent,
+}
+
+impl GapRule {
+    /// A `width` line in the theme's border color, broken around spanning items.
+    pub const fn new(width: f32) -> Self { Self { width, color: None, inset: 0.0, extent: RuleExtent::Segmented } }
+    /// In `color`.
+    pub fn color(mut self, color: impl Into<crate::style::refinement::Color>) -> Self { self.color = Some(color.into()); self }
+    /// Stopping `inset` short of each end.
+    pub const fn inset(mut self, inset: f32) -> Self { self.inset = inset; self }
+    /// Running the whole length, over items that span the gap.
+    pub const fn full(mut self) -> Self { self.extent = RuleExtent::Full; self }
+}
+
+/// Where a gap rule runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum RuleExtent {
+    /// Broken where an item spans across the gap.
+    #[default]
+    Segmented,
+    /// The whole length of the container.
+    Full,
+}
+
+/// A gap rule with its color resolved.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ResolvedRule {
+    pub width: f32,
+    pub color: Rgba,
+    pub inset: f32,
+    pub extent: RuleExtent,
+}
+
+/// The order an element's children are read in, by assistive technology and
+/// by Tab, when `order` moves them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ReadingOrder {
+    /// As the code lists them, whatever `order` does to the layout (the
+    /// accessible default: CSS's `order` breaks this, and `reading-flow`
+    /// came years later to fix it).
+    #[default]
+    Source,
+    /// As they are laid out.
+    Visual,
 }
 
 /// A length in logical pixels, as GPUI's `px`.
@@ -85,24 +163,50 @@ pub const fn relative(fraction: f32) -> Length {
     Length::Frac(fraction)
 }
 
+/// How a wrapping container breaks and arranges its lines beyond the greedy
+/// default (`flex_wrap_balance`, `wrap_last_line`); the line gap comes from
+/// the gap. Lowered into `craft_layout::Lines`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrapLines {
+    /// Lines of similar length (`craft_layout::Lines::balance`).
+    pub balance: bool,
+    /// How the last line is arranged when there is more than one.
+    pub last_line: craft_layout::LastLine,
+}
+
+impl WrapLines {
+    /// Greedy lines, the last arranged like the others.
+    pub const DEFAULT: WrapLines = WrapLines { balance: false, last_line: craft_layout::LastLine::Same };
+}
+
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Display {
+pub enum Display in display_views {
+    /// A sequence (`row`, `column`): `Block` and `Flex` are the same, along
+    /// `direction`.
     #[default]
     Block,
     Flex,
     Grid,
+    /// Each child alone in the content box (`overlay`).
+    Overlay,
     Hidden,
 }
-
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Direction {
-    #[default]
-    Row,
-    Column,
 }
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Justify {
+pub enum Direction in direction_views {
+    Row,
+    /// The default: a plain element (`column`, `div`) stacks its children.
+    #[default]
+    Column,
+}
+}
+
+crate::open_enum! {
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Justify in justify_views {
     #[default]
     Start,
     End,
@@ -111,34 +215,43 @@ pub enum Justify {
     Around,
     Evenly,
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Align {
+pub enum Align in align_views {
     #[default]
     Stretch,
     Start,
     Center,
     End,
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Position {
+pub enum Position in position_views {
     #[default]
     Static,
     Relative,
     Absolute,
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Inset {
+pub enum Inset in inset_views {
     Px(f32),
     Frac(f32),
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum MarginValue {
+pub enum MarginValue in margin_value_views {
     Px(f32),
     Auto,
+}
 }
 
 impl Default for MarginValue {
@@ -147,41 +260,96 @@ impl Default for MarginValue {
     }
 }
 
+crate::open_enum! {
+/// Which way rows and text run (HTML's `dir`). Right to left mirrors the
+/// layout: rows, grids and wraps start at the right, alignment's start is
+/// the right, the two sides of padding, margins, borders, corners, insets
+/// and text alignment trade places, arrows and chevrons point the other
+/// way, and text runs right to left (its bidirectional base level). A
+/// layout rule (`LayoutDefaults::dir`), so it inherits as the others do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Dir in dir_views with cases {
+    /// Left to right.
+    #[default]
+    Ltr,
+    /// Right to left.
+    Rtl,
+}
+}
+
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum TextAlign {
+pub enum TextAlign in text_align_views {
     Left,
     Center,
     Right,
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Decoration {
+pub enum Decoration in decoration_views {
     None,
     Underline,
     LineThrough,
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Transform {
+pub enum Transform in transform_views {
     None,
     Upper,
     Lower,
     Capitalize,
 }
+}
 
+crate::open_enum! {
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum LineHeight {
+pub enum LineHeight in line_height_views {
     /// A multiple of the font size.
     Relative(f32),
     Px(f32),
 }
+}
 
-/// A drop shadow: its offset, blur and opacity.
+/// An axis-aligned transform: a translation in pixels and a scale, about
+/// an origin given as fractions of the element's box.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Transform2 {
+    pub translate: [f32; 2],
+    pub scale: [f32; 2],
+    pub origin: [f32; 2],
+    /// Degrees, clockwise (CSS `rotate`), about the origin, after the
+    /// translation and scale.
+    pub rotate: f32,
+}
+
+impl Default for Transform2 {
+    fn default() -> Self {
+        Transform2 { translate: [0.0; 2], scale: [1.0; 2], origin: [0.5; 2], rotate: 0.0 }
+    }
+}
+
+/// A box shadow, as CSS `box-shadow`: its offset, blur radius, spread and
+/// color; `inset` draws it inside the box.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Shadow {
+    pub x: f32,
     pub y: f32,
     pub blur: f32,
-    pub alpha: f32,
+    pub spread: f32,
+    pub color: Rgba,
+    pub inset: bool,
+}
+
+impl Shadow {
+    /// A black drop shadow `y` below, `blur` wide, at `alpha` (Tailwind's
+    /// `shadow-*` presets).
+    pub const fn drop(y: f32, blur: f32, alpha: f32) -> Shadow {
+        Shadow { x: 0.0, y, blur, spread: 0.0, color: Rgba { r: 0.0, g: 0.0, b: 0.0, a: alpha }, inset: false }
+    }
 }
 
 /// Inherited text properties. `None` inherits from the parent.
@@ -197,7 +365,7 @@ pub struct TextStyle {
     pub transform: Option<Transform>,
     /// Letter spacing in em.
     pub tracking: Option<f32>,
-    pub nowrap: Option<bool>,
+    pub no_wrap: Option<bool>,
     pub ellipsis: Option<bool>,
 }
 
@@ -222,7 +390,7 @@ impl TextStyle {
             decoration: self.decoration.unwrap_or(parent.decoration),
             transform: self.transform.unwrap_or(parent.transform),
             tracking: self.tracking.unwrap_or(parent.tracking),
-            nowrap: self.nowrap.unwrap_or(parent.nowrap),
+            no_wrap: self.no_wrap.unwrap_or(parent.no_wrap),
             ellipsis: self.ellipsis.unwrap_or(parent.ellipsis),
         }
     }
@@ -254,7 +422,7 @@ pub struct ResolvedText {
     pub decoration: Decoration,
     pub transform: Transform,
     pub tracking: f32,
-    pub nowrap: bool,
+    pub no_wrap: bool,
     pub ellipsis: bool,
 }
 
@@ -270,7 +438,7 @@ impl Default for ResolvedText {
             decoration: Decoration::None,
             transform: Transform::None,
             tracking: 0.0,
-            nowrap: false,
+            no_wrap: false,
             ellipsis: false,
         }
     }
@@ -283,8 +451,20 @@ pub struct Style {
     pub direction: Direction,
     pub reverse: bool,
     pub wrap: bool,
-    pub grid_cols: u16,
+    /// A grid's columns (`grid_cols`); `None` is one column.
+    pub grid_columns: Option<craft_layout::MainAxisCellSize>,
+    /// A grid's rows (`grid_rows`); `None` is equal rows.
+    pub grid_rows: Option<craft_layout::GridTracks>,
     pub col_span: u16,
+    /// Explicit placement: start lines, row span, named area.
+    pub grid_place: GridPlace,
+    /// A grid's named areas (`grid_areas`).
+    pub grid_areas: Option<alloc::rc::Rc<GridAreas>>,
+    /// A grid laid out in lanes (masonry, `grid_lanes`).
+    pub lanes: bool,
+    /// A wrap's line breaking and last line (`flex_wrap_balance`,
+    /// `wrap_last_line`).
+    pub wrap_lines: crate::style::WrapLines,
     pub position: Position,
     /// Top, right, bottom, left.
     pub inset: [Option<Inset>; 4],
@@ -307,16 +487,56 @@ pub struct Style {
     pub items: Align,
     pub self_align: Option<Align>,
     pub grow: f32,
+    /// Where the item goes among its siblings for layout and paint: by
+    /// `order`, ties in source order. Reading and Tab order stay in source
+    /// order unless the parent asks for `ReadingOrder::Visual`.
+    pub order: i32,
+    /// Whether this element's children are read and tabbed through in
+    /// source order or in the order they are laid out.
+    pub reading_order: ReadingOrder,
+    /// Lines between the columns and between the rows (`column_rules`, `row_rules`).
+    pub gap_rules: [Option<ResolvedRule>; 2],
+    /// The `with_layout` scope the element was built in; `None` outside one.
+    pub layout: Option<ScopeRules>,
+    /// Changes to its own layout rules (`with_layout_edits`).
+    pub layout_edit: LayoutEdit,
+    /// Changes to the rules its children receive (`with_child_layout_edits`).
+    pub layout_for_children: LayoutEdit,
+    /// Whether the item shrinks along its parent's main axis when the row
+    /// overflows (`None`: items sized by their content shrink, items with
+    /// an explicit size do not).
+    pub shrink: Option<bool>,
+    /// The item's size along its parent's main axis before it grows or
+    /// shrinks, over its width or height there.
+    pub basis: Option<Length>,
     pub z: i32,
     pub bg: Option<Background>,
     pub border: [f32; 4],
-    pub border_color: Option<Rgba>,
+    /// Top, right, bottom, left; `None` is the theme's border color.
+    pub border_color: [Option<Rgba>; 4],
     pub dashed: bool,
     /// Top-left, top-right, bottom-right, bottom-left.
     pub radius: [f32; 4],
-    pub shadow: Option<Shadow>,
-    pub ring: f32,
-    pub ring_color: Option<Rgba>,
+    /// Box shadows, drawn in order (the first on top, as CSS lists them).
+    pub shadows: Vec<Shadow>,
+    /// A paint-time transform (CSS `translate`, `scale`,
+    /// `transform-origin`): it moves what the element and its subtree draw,
+    /// where they are hit and where assistive technology finds them, and
+    /// not the layout.
+    pub transform: Option<Transform2>,
+    /// Sticky insets, top, right, bottom, left (CSS `position: sticky`): the
+    /// element shows where layout put it until scrolling its nearest scroll
+    /// container would take that side past the inset, then holds there,
+    /// within its parent. A paint-time offset (`frame::sticky_offset`), as a
+    /// transform is: it costs nothing at layout.
+    pub sticky: Option<[Option<f32>; 4]>,
+    /// An outline outside the border box, as CSS `outline`, but with a width
+    /// per side like `border`: top, right, bottom, left. It takes no room.
+    pub outline: [f32; 4],
+    /// The gap between the border box and the outline (`outline-offset`).
+    pub outline_offset: f32,
+    pub outline_color: Option<Rgba>,
+    pub outline_dashed: bool,
     pub opacity: f32,
     pub clip: bool,
     pub text: TextStyle,
@@ -326,23 +546,36 @@ pub struct Style {
     pub visible: bool,
 }
 
+crate::open_enum! {
 /// A resolved fill.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Background {
+pub enum Background in background_views {
     Solid(Rgba),
     /// A CSS linear gradient: its angle in degrees and its color stops.
     Linear(f32, Vec<(f32, Rgba)>),
+    /// A circular gradient from a center (fractions of the box) out to the
+    /// farthest corner, as `radial-gradient(circle farthest-corner at …)`.
+    Radial([f32; 2], Vec<(f32, Rgba)>),
+    /// A sweep around a center (fractions of the box), starting at an angle
+    /// in degrees clockwise from the top, as `conic-gradient(from … at …)`.
+    Conic(f32, [f32; 2], Vec<(f32, Rgba)>),
+}
 }
 
 impl Default for Style {
     fn default() -> Self {
         Self {
             display: Display::Block,
-            direction: Direction::Row,
+            direction: Direction::Column,
             reverse: false,
             wrap: false,
-            grid_cols: 1,
+            grid_columns: None,
+            grid_rows: None,
             col_span: 1,
+            grid_place: GridPlace::default(),
+            grid_areas: None,
+            lanes: false,
+            wrap_lines: crate::style::WrapLines::DEFAULT,
             position: Position::Static,
             inset: [None; 4],
             center_anchor: [false; 2],
@@ -360,15 +593,27 @@ impl Default for Style {
             items: Align::Stretch,
             self_align: None,
             grow: 0.0,
+            order: 0,
+            reading_order: ReadingOrder::Source,
+            gap_rules: [None; 2],
+            layout: None,
+            layout_edit: LayoutEdit::new(),
+            layout_for_children: LayoutEdit::new(),
+            shrink: None,
+            basis: None,
             z: 0,
             bg: None,
             border: [0.0; 4],
-            border_color: None,
+            border_color: [None; 4],
             dashed: false,
             radius: [0.0; 4],
-            shadow: None,
-            ring: 0.0,
-            ring_color: None,
+            shadows: Vec::new(),
+            transform: None,
+            sticky: None,
+            outline: [0.0; 4],
+            outline_offset: 0.0,
+            outline_color: None,
+            outline_dashed: false,
             opacity: 1.0,
             clip: false,
             text: TextStyle::default(),
@@ -381,14 +626,14 @@ impl Default for Style {
 
 impl Style {
     /// Whether this element's children are laid out along `axis`.
-    fn main_axis(&self) -> Option<Axis> {
+    pub(crate) fn main_axis(&self) -> Option<Axis> {
         match self.display {
-            Display::Flex => Some(match self.direction {
+            Display::Block | Display::Flex => Some(match self.direction {
                 Direction::Row => Axis::X,
                 Direction::Column => Axis::Y,
             }),
-            Display::Block | Display::Hidden => Some(Axis::Y),
-            Display::Grid => None,
+            Display::Hidden => Some(Axis::Y),
+            Display::Grid | Display::Overlay => None,
         }
     }
 }
@@ -404,17 +649,273 @@ pub(crate) enum NodeKind {
     Body,
 }
 
+/// The layout rules craft applies when an element does not say otherwise.
+/// Each is a documented choice where CSS has an implicit, context-dependent
+/// one. How an element gets them is its `Inherit` mode; its own
+/// `with_layout_edits` and its parent's `with_child_layout_edits` change them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LayoutDefaults {
+    /// How an item sized by its content shrinks along a row that overflows
+    /// (`Proportional`: CSS's `flex-shrink: 1`, down to nothing rather than to
+    /// its content, which `min_w_content` asks for). Items with an explicit
+    /// width keep it unless they say `flex_shrink()`.
+    pub row_items: Shrink,
+    /// A shrinking row item stops at what its content cannot give up: text
+    /// that does not wrap keeps its line, boxes that do not shrink keep
+    /// their size, and wrapping text gives up all but its widest glyph (it
+    /// breaks inside words before anything overlaps). Without it an item
+    /// shrinks past such content, which then spills over its neighbors.
+    pub row_items_keep_content: bool,
+    /// The same along a column (`None`: items keep their content height, so
+    /// text never overlaps).
+    pub column_items: Shrink,
+    /// A child stretched across a parent that is sized by its content counts
+    /// its content toward the parent and then takes the parent's size, as
+    /// CSS stretch does in a shrink-to-fit box. Off, it is plain `Fill`: it
+    /// takes the parent's size, and the parent sizes by its other children.
+    pub stretch_in_fitted_parent: bool,
+    /// `min_w_content` also floors everything inside the element that has no
+    /// width or minimum of its own, so its words stay whole too.
+    pub min_content_inherits: bool,
+    /// A scroll container sized by its content shrinks to the space it is
+    /// given on the axes it scrolls, so its content scrolls instead of
+    /// growing it (CSS needs `min-h-0` for this).
+    pub scroll_containers_shrink: bool,
+    /// Which way rows and text run (`Dir`).
+    pub dir: Dir,
+}
+
+pub use crate::inherit::{Inherit, Lookup, Terminal};
+
+/// Changes to layout rules, and to how an element inherits them: each field
+/// set replaces that rule or setting, the rest pass through. An edit is
+/// data, so a parent can say what its children receive
+/// (`with_child_layout_edits`); a full `LayoutDefaults` is the edit that sets
+/// every rule.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct LayoutEdit {
+    pub row_items: Option<Shrink>,
+    pub row_items_keep_content: Option<bool>,
+    pub column_items: Option<Shrink>,
+    pub stretch_in_fitted_parent: Option<bool>,
+    pub min_content_inherits: Option<bool>,
+    pub scroll_containers_shrink: Option<bool>,
+    pub dir: Option<Dir>,
+    /// How the element inherits (and, passing down, its descendants).
+    pub inherit: Option<Inherit<LayoutDefaults>>,
+    /// Whether the element offers its rules to `Lookup::Parent` and
+    /// `Lookup::Offering` (on by default; never passed down).
+    pub offers: Option<bool>,
+}
+
+impl LayoutEdit {
+    /// No change.
+    pub const fn new() -> Self {
+        Self {
+            row_items: None, row_items_keep_content: None, column_items: None, stretch_in_fitted_parent: None, min_content_inherits: None,
+            scroll_containers_shrink: None, dir: None, inherit: None, offers: None,
+        }
+    }
+    /// How row items shrink.
+    pub const fn row_items(mut self, shrink: Shrink) -> Self { self.row_items = Some(shrink); self }
+    /// Whether shrinking row items stop at what their content cannot give up.
+    pub const fn row_items_keep_content(mut self, on: bool) -> Self { self.row_items_keep_content = Some(on); self }
+    /// How column items shrink.
+    pub const fn column_items(mut self, shrink: Shrink) -> Self { self.column_items = Some(shrink); self }
+    /// Whether stretched children of content-sized parents take their size.
+    pub const fn stretch_in_fitted_parent(mut self, on: bool) -> Self { self.stretch_in_fitted_parent = Some(on); self }
+    /// Whether `min_w_content` floors the subtree.
+    pub const fn min_content_inherits(mut self, on: bool) -> Self { self.min_content_inherits = Some(on); self }
+    /// Whether scroll containers shrink on the axes they scroll.
+    pub const fn scroll_containers_shrink(mut self, on: bool) -> Self { self.scroll_containers_shrink = Some(on); self }
+    /// Which way rows and text run.
+    pub const fn dir(mut self, dir: Dir) -> Self { self.dir = Some(dir); self }
+    /// How the element gets its starting rules.
+    pub const fn inherit(mut self, inherit: Inherit<LayoutDefaults>) -> Self { self.inherit = Some(inherit); self }
+    /// Whether the element offers its rules to descendants that look them up.
+    pub const fn offers(mut self, on: bool) -> Self { self.offers = Some(on); self }
+
+    /// `rules` with this edit's rule changes.
+    pub fn apply(self, rules: LayoutDefaults) -> LayoutDefaults {
+        LayoutDefaults {
+            row_items: self.row_items.unwrap_or(rules.row_items),
+            row_items_keep_content: self.row_items_keep_content.unwrap_or(rules.row_items_keep_content),
+            column_items: self.column_items.unwrap_or(rules.column_items),
+            stretch_in_fitted_parent: self.stretch_in_fitted_parent.unwrap_or(rules.stretch_in_fitted_parent),
+            min_content_inherits: self.min_content_inherits.unwrap_or(rules.min_content_inherits),
+            scroll_containers_shrink: self.scroll_containers_shrink.unwrap_or(rules.scroll_containers_shrink),
+            dir: self.dir.unwrap_or(rules.dir),
+        }
+    }
+
+    /// This edit, then `later`'s changes over it.
+    pub fn then(self, later: LayoutEdit) -> LayoutEdit {
+        LayoutEdit {
+            row_items: later.row_items.or(self.row_items),
+            row_items_keep_content: later.row_items_keep_content.or(self.row_items_keep_content),
+            column_items: later.column_items.or(self.column_items),
+            stretch_in_fitted_parent: later.stretch_in_fitted_parent.or(self.stretch_in_fitted_parent),
+            min_content_inherits: later.min_content_inherits.or(self.min_content_inherits),
+            scroll_containers_shrink: later.scroll_containers_shrink.or(self.scroll_containers_shrink),
+            dir: later.dir.or(self.dir),
+            inherit: later.inherit.or(self.inherit),
+            offers: later.offers.or(self.offers),
+        }
+    }
+}
+
+/// Every rule set (inheritance and offering unchanged).
+impl From<LayoutDefaults> for LayoutEdit {
+    fn from(rules: LayoutDefaults) -> Self {
+        LayoutEdit {
+            row_items: Some(rules.row_items),
+            row_items_keep_content: Some(rules.row_items_keep_content),
+            column_items: Some(rules.column_items),
+            stretch_in_fitted_parent: Some(rules.stretch_in_fitted_parent),
+            min_content_inherits: Some(rules.min_content_inherits),
+            scroll_containers_shrink: Some(rules.scroll_containers_shrink),
+            dir: Some(rules.dir),
+            inherit: None,
+            offers: None,
+        }
+    }
+}
+
+/// How the mode of inheritance is set.
+impl From<Inherit<LayoutDefaults>> for LayoutEdit {
+    fn from(inherit: Inherit<LayoutDefaults>) -> Self { LayoutEdit::new().inherit(inherit) }
+}
+
+/// How items shrink when their line overflows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shrink {
+    /// They keep their size and the line overflows.
+    None,
+    /// By equal shares.
+    Equal,
+    /// In proportion to their size.
+    Proportional,
+}
+
+impl LayoutDefaults {
+    /// craft's defaults.
+    pub const CRAFT: LayoutDefaults = LayoutDefaults {
+        row_items: Shrink::Proportional,
+        row_items_keep_content: true,
+        column_items: Shrink::None,
+        stretch_in_fitted_parent: true,
+        min_content_inherits: true,
+        scroll_containers_shrink: true,
+        dir: Dir::Ltr,
+    };
+
+    /// No implicit rule: items keep their size, stretched children are plain
+    /// `Fill`, no min-content inheritance, scroll containers do not shrink
+    /// (the engine's plain semantics; `Terminal::Value(LayoutDefaults::NONE)`).
+    pub const NONE: LayoutDefaults = LayoutDefaults {
+        row_items: Shrink::None,
+        row_items_keep_content: false,
+        column_items: Shrink::None,
+        stretch_in_fitted_parent: false,
+        min_content_inherits: false,
+        scroll_containers_shrink: false,
+        dir: Dir::Ltr,
+    };
+}
+
+impl Default for LayoutDefaults {
+    fn default() -> Self { Self::CRAFT }
+}
+
+/// The layout rules a `with_layout` scope provides, with the scope's
+/// identity: where an element's scope differs from its parent's, it enters
+/// the scope.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ScopeRules {
+    pub(crate) id: u32,
+    pub(crate) rules: LayoutDefaults,
+}
+
+/// The layout rules of the nearest enclosing `with_layout`, else the window's.
+pub fn layout_defaults() -> LayoutDefaults {
+    scoped_layout().map(|scope| scope.rules).unwrap_or_else(|| crate::graph::with(|graph| graph.layout_defaults).unwrap_or_default())
+}
+
+/// Replace the window's layout rules (`Terminal::Root`): every element is
+/// laid out again.
+pub fn set_layout_defaults(defaults: LayoutDefaults) {
+    crate::graph::with(|graph| graph.set_layout_defaults(defaults));
+}
+
+/// What a `with_layout` scope provides in the view scope.
+pub(crate) struct ScopedLayout(pub(crate) ScopeRules);
+
+/// The nearest enclosing `with_layout`'s rules, if any.
+pub(crate) fn scoped_layout() -> Option<ScopeRules> {
+    crate::reactive::ambient_context_value::<ScopedLayout, _>(|scoped| scoped.0)
+}
+
+/// A fresh scope identity.
+pub(crate) fn new_scope(rules: LayoutDefaults) -> ScopeRules {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    ScopeRules { id: NEXT.fetch_add(1, Ordering::Relaxed), rules }
+}
+
+/// Mount `children` in a layout scope with `defaults`, as `with_theme` gives
+/// them their own tokens. The scope is a node lookups can find
+/// (`Lookup::Offering`, `Lookup::Scope`); its elements inherit by their modes,
+/// portals included, since they belong to the scope they were built in.
+pub fn with_layout<'a>(defaults: LayoutDefaults, children: impl for<'b> FnOnce(crate::reactive::Scope<'b, 'a>) -> crate::view::View<'b> + 'a) -> crate::view::View<'a> {
+    let scope = new_scope(defaults);
+    crate::view::provide_with(move |cx| cx.provide(ScopedLayout(scope)), children)
+}
+
 pub(crate) struct ParamsContext {
     pub kind: NodeKind,
     pub viewport: Xy<f32>,
     /// Hidden by a boundary, such as a `loading` boundary showing its fallback.
     pub hidden: bool,
-    pub nowrap: bool,
+    pub no_wrap: bool,
     /// Whether the parent's size on each axis comes from its content. A
     /// stretched child of such a parent keeps its content size as a minimum,
     /// so the parent takes the widest child's size and every child stretches
     /// to it, as CSS stretch does in a shrink-to-fit box.
     pub parent_fit: [bool; 2],
+    /// The parent's min-content floor (its minimum width is `MinContent`):
+    /// an element under it without a width or minimum of its own takes the
+    /// same floor, down to the text.
+    pub parent_floor: ContentFloor,
+    /// The rules in effect (`LayoutDefaults`).
+    pub defaults: LayoutDefaults,
+    /// Whether it scrolls on each axis (`scroll_containers_shrink`).
+    pub scroll: [bool; 2],
+}
+
+/// How far an element's content gives way when it is floored at its
+/// min-content (`Size::MinContent`), which its text reports.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum ContentFloor {
+    /// No floor.
+    #[default]
+    None,
+    /// Wrapping text gives up all but its widest glyph: it breaks inside
+    /// words rather than overflow (`row_items_keep_content`).
+    Glyphs,
+    /// Words stay whole (`min_w_content`, and everything inside it).
+    Words,
+}
+
+/// The floor of an element laid out with `params` (from `layout_params`
+/// with `context`), for its text and its children's `parent_floor`.
+pub(crate) fn content_floor(style: &Style, params: &LayoutParams, context: &ParamsContext) -> ContentFloor {
+    if params.min_size.x != Some(Size::MinContent) {
+        ContentFloor::None
+    } else if style.min_w == Some(Length::MinContent) || context.parent_floor == ContentFloor::Words {
+        ContentFloor::Words
+    } else {
+        ContentFloor::Glyphs
+    }
 }
 
 /// Whether `params` sizes its node from content on `axis`.
@@ -429,19 +930,42 @@ fn size_of(length: Length, viewport: f32) -> Option<Size> {
         Length::Frac(fraction) => Some(Size::Frac(fraction)),
         Length::Screen => Some(Size::Pixels(viewport)),
         Length::Fit => Some(Size::FitContent),
+        Length::Fill => Some(Size::Fill),
+        Length::MinContent => Some(Size::MinContent),
     }
 }
 
 fn margin_of(value: MarginValue) -> Margin {
     match value {
         MarginValue::Px(value) => Margin::px(value).unwrap_or(Margin::ZERO),
-        MarginValue::Auto => Margin::AUTO,
+        // An `auto` margin centers or pushes across a sequence (by the item's
+        // alignment, set where it is placed); as a length it is zero.
+        MarginValue::Auto => Margin::ZERO,
     }
 }
 
 /// The craft layout parameters for an element with `style` under a parent
-/// with `parent` (`None` under the window).
+/// with `parent` (`None` under the window): the base translation of the
+/// style, then the rules `context.defaults` turns on, in their documented
+/// order (`RULES`), then where the element sits.
 pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &ParamsContext) -> LayoutParams {
+    let Some(mut term) = translate(style, parent, context) else {
+        return leaf_params(style, context);
+    };
+    for rule in RULES.iter().filter(|rule| rule.phase == Phase::Sizing) {
+        (rule.apply)(&mut term, style, context);
+    }
+    proportion(&mut term.params, style);
+    for rule in RULES.iter().filter(|rule| rule.phase == Phase::Final) {
+        (rule.apply)(&mut term, style, context);
+    }
+    place(&mut term, style, parent);
+    term.params
+}
+
+/// The parameters of an anchor or of the body, which no rule changes (the
+/// body's frame still mirrors).
+fn leaf_params(style: &Style, context: &ParamsContext) -> LayoutParams {
     let mut params = LayoutParams::DEFAULT;
     if context.kind == NodeKind::Anchor {
         params.disabled = true;
@@ -449,6 +973,49 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
         return params;
     }
     params.disabled = context.hidden || style.display == Display::Hidden;
+    arrangement(&mut params, style);
+    params.padding = padding_of(style);
+    params.size = Xy::new(Size::Fill, Size::Fill);
+    params.position = Xy::new(Pos::Start, Pos::Start);
+    params.anchor = Xy::new(Anchor::Start, Anchor::Start);
+    mirror(&mut params, context);
+    params
+}
+
+/// An element's parameters as the base translation leaves them, and what it
+/// knows about each axis, for the rules.
+struct Term<'s> {
+    params: LayoutParams,
+    parent: Option<&'s Style>,
+    /// Out of its parent's flow.
+    absolute: bool,
+    /// `mx-auto` (centered across a column).
+    auto_x: bool,
+    axes: [AxisFacts; 2],
+}
+
+#[derive(Clone, Copy)]
+struct AxisFacts {
+    /// Along its parent's sequence.
+    main: bool,
+    /// Its width or height, as a size.
+    declared: Option<Size>,
+    /// Its basis along the sequence, or its width or height.
+    explicit: Option<Size>,
+    /// Whether it shrinks with its line when the line overflows (the
+    /// `row_items` and `column_items` rules, or its own `flex_shrink`).
+    shrinks: bool,
+    /// Whether the shrink rule capped it at its share.
+    shrank: bool,
+}
+
+fn axis_index(axis: Axis) -> usize {
+    if axis == Axis::X { 0 } else { 1 }
+}
+
+/// How an element arranges its children (`LAYOUT.md` §2.1): a grid, a
+/// sequence along its direction (wrapping or not) or an overlay.
+fn arrangement(params: &mut LayoutParams, style: &Style) {
     let gap = Xy::new(style.gap[0], style.gap[1]);
     let arrange = match style.justify {
         Justify::Start => Arrange::Start,
@@ -458,18 +1025,28 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
         Justify::Around => Arrange::SpaceAround,
         Justify::Evenly => Arrange::SpaceEvenly,
     };
+    if style.lanes && style.display == Display::Grid && matches!(style.grid_columns, Some(MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid)) {
+        crate::log::warn("grid_lanes needs equal lanes (grid_cols(n), grid_cols_fill, grid_cols_fit): a track template lays out rows".into());
+    }
+    if style.display == Display::Grid {
+        params.grid_rows = style.grid_rows;
+    }
     params.children_layout = match (style.display, style.main_axis()) {
         (Display::Grid, _) => ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Count(u32::from(style.grid_cols.max(1))),
+            columns: style.grid_columns.or(style.grid_areas.as_ref().map(|areas| MainAxisCellSize::Count(areas.columns() as u32))).unwrap_or(MainAxisCellSize::Count(1)),
             spacing_x: gap.x,
             spacing_y: gap.y,
             main_axis: Axis::X,
             backfill: false,
+            lanes: style.lanes,
         },
-        (Display::Flex, Some(axis)) if style.wrap => {
-            ChildrenLayout::Wrap { axis, arrange, spacing: gap[axis], line_spacing: gap[axis.other()] }
+        (Display::Block | Display::Flex, Some(axis)) if style.wrap => {
+            let lines = craft_layout::Lines {
+                gap: gap[axis.other()], balance: style.wrap_lines.balance, last_line: style.wrap_lines.last_line,
+            };
+            ChildrenLayout::Sequence { axis, arrange, spacing: gap[axis], lines: Some(lines) }
         }
-        (_, Some(axis)) => ChildrenLayout::Stack { axis, arrange, spacing: gap[axis] },
+        (_, Some(axis)) => ChildrenLayout::Sequence { axis, arrange, spacing: gap[axis], lines: None },
         (_, None) => ChildrenLayout::Free,
     };
     if style.reverse
@@ -477,32 +1054,45 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
     {
         params.children_origin_flipped[axis] = true;
     }
+}
+
+/// Padding and border, left and right then top and bottom.
+fn padding_of(style: &Style) -> Xy<[f32; 2]> {
     let [top, right, bottom, left] = style.padding;
     let [border_top, border_right, border_bottom, border_left] = style.border;
-    params.padding = Xy::new([left + border_left, right + border_right], [top + border_top, bottom + border_bottom]);
-    let [margin_top, margin_right, margin_bottom, margin_left] = style.margin;
+    Xy::new([left + border_left, right + border_right], [top + border_top, bottom + border_bottom])
+}
 
-    if context.kind == NodeKind::Body {
-        params.size = Xy::new(Size::Fill, Size::Fill);
-        params.position = Xy::new(Pos::Start, Pos::Start);
-        params.anchor = Xy::new(Anchor::Start, Anchor::Start);
-        return params;
+/// The base translation: the element's arrangement, sizes, bounds, padding,
+/// margins and item, before any rule. `None` for an anchor or the body.
+fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsContext) -> Option<Term<'s>> {
+    if matches!(context.kind, NodeKind::Anchor | NodeKind::Body) {
+        return None;
     }
-
-    let absolute = style.position == Position::Absolute;
+    let mut params = LayoutParams::DEFAULT;
+    params.disabled = context.hidden || style.display == Display::Hidden;
+    arrangement(&mut params, style);
+    params.padding = padding_of(style);
+    // Out of the flow: placed by its parent with `.overlay`, or a child of
+    // an overlay, where every child is.
+    let absolute = style.position == Position::Absolute || parent.is_some_and(|parent| parent.display == Display::Overlay);
     params.free_placement = absolute;
+    // As in CSS, margins move an absolutely positioned box from its insets.
+    params.free_margins = absolute;
     params.text = match context.kind {
-        NodeKind::Text if context.nowrap => TextContent::Fixed,
+        NodeKind::Text if context.no_wrap => TextContent::Fixed,
         NodeKind::Text => TextContent::Wrapping,
         _ => TextContent::None,
     };
     if style.grow > 0.0 {
         params.fill_weight = style.grow;
     }
-    params.grid_span = Xy::new(style.col_span.max(1), 1);
-
-    // Margins apply in flow. `mx-auto` in a block centers instead, since
-    // block children here are laid out as a vertical stack.
+    let (start, span) = areas::lower(&style.grid_place, style.col_span, parent.and_then(|parent| parent.grid_areas.as_deref()));
+    params.grid_span = Xy::new(span[0], span[1]);
+    params.grid_start = Xy::new(start[0], start[1]);
+    // Margins apply in flow, and move absolute boxes. `mx-auto` in a column
+    // centers instead.
+    let [margin_top, margin_right, margin_bottom, margin_left] = style.margin;
     let auto_x = margin_left == MarginValue::Auto && margin_right == MarginValue::Auto;
     params.margin = Xy::new(
         if auto_x { [Margin::ZERO; 2] } else { [margin_of(margin_left), margin_of(margin_right)] },
@@ -513,15 +1103,23 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
     let parent_grid = parent.is_some_and(|parent| parent.display == Display::Grid);
     let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items));
     let lengths = Xy::new(style.width, style.height);
+    let mut axes = [AxisFacts { main: false, declared: None, explicit: None, shrinks: false, shrank: false }; 2];
     for axis in [Axis::X, Axis::Y] {
-        let explicit = size_of(lengths[axis], context.viewport[axis]);
+        let main = parent_main == Some(axis) && !absolute && !parent_grid;
+        // Along the parent's main axis, a basis replaces the width or height.
+        let basis = if main { style.basis.and_then(|basis| size_of(basis, context.viewport[axis])) } else { None };
+        let declared = size_of(lengths[axis], context.viewport[axis]);
+        let explicit = basis.or(declared);
         params.size[axis] = explicit.unwrap_or_else(|| {
             if absolute {
                 let (start, end) = if axis == Axis::X { (style.inset[3], style.inset[1]) } else { (style.inset[0], style.inset[2]) };
                 return if start.is_some() && end.is_some() { Size::Fill } else { Size::FitContent };
             }
             if parent_grid {
-                return Size::Fill;
+                // In lanes, an item keeps its content height and stacks; an
+                // item aligned in its cell keeps its content height there.
+                let fitted = parent.is_some_and(|parent| parent.lanes) || alignment != Align::Stretch;
+                return if axis == Axis::Y && fitted { Size::FitContent } else { Size::Fill };
             }
             match parent_main {
                 Some(main) if main == axis => {
@@ -538,45 +1136,46 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
         let max = if axis == Axis::X { style.max_w } else { style.max_h };
         params.min_size[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
         params.max_size[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
-        // An auto-width item of a row shrinks to fit, down to nothing (CSS
-        // `flex-shrink: 1` without the `min-width: auto` floor people work
-        // around with `min-w-0`): its content width, capped by its share of
-        // the row. Text then wraps instead of overflowing. Columns keep their
-        // items' content heights, so text never overlaps.
-        if explicit.is_none() && !absolute && !parent_grid && style.grow == 0.0 && params.max_size[axis].is_none()
-            && parent_main == Some(axis) && axis == Axis::X && !(parent.is_some_and(|parent| parent.wrap))
-        {
-            params.max_size[axis] = Some(Size::Fill);
-        }
-        let stretched = explicit.is_none() && params.size[axis] == Size::Fill && style.grow == 0.0 && !absolute;
-        // A stretched child of a content-sized parent: its content counts
-        // toward the parent's size, and it then takes exactly the parent's
-        // inner size (content, held between Fill and Fill), as CSS stretch
-        // does in a shrink-to-fit box. Its content is no floor, so a parent
-        // that shrinks takes it along and its text wraps.
-        if stretched && context.parent_fit[if axis == Axis::X { 0 } else { 1 }] && params.min_size[axis].is_none()
-            && params.max_size[axis].is_none()
-        {
-            params.size[axis] = Size::FitContent;
+        // A growing item with a basis takes at least its basis.
+        if main && basis.is_some() && style.grow > 0.0 && params.min_size[axis].is_none() {
             params.min_size[axis] = Some(Size::Fill);
-            params.max_size[axis] = Some(Size::Fill);
         }
+        // Whether it shrinks with its line: its own `flex_shrink`, or the
+        // rule for its parent's axis when it has no size of its own (a
+        // content-sized `Length::Fit` shrinks as an auto one does).
+        let default_shrink = if axis == Axis::X { context.defaults.row_items } else { context.defaults.column_items };
+        let shrinks = match style.shrink {
+            Some(shrinks) => shrinks,
+            None => (declared.is_none() || lengths[axis] == Length::Fit) && default_shrink != Shrink::None,
+        };
+        axes[axis_index(axis)] = AxisFacts { main, declared, explicit, shrinks, shrank: false };
     }
+    Some(Term { params, parent, absolute, auto_x, axes })
+}
+
+/// The auto axis of an element with an aspect ratio follows the other.
+fn proportion(params: &mut LayoutParams, style: &Style) {
     if let Some(ratio) = style.aspect {
-        // The auto axis follows the other one.
         if style.height == Length::Auto {
             params.size.y = Size::AspectRatio(ratio);
         } else if style.width == Length::Auto {
             params.size.x = Size::AspectRatio(ratio);
         }
     }
+}
 
+/// Where the element sits: at its insets out of the flow, or across its
+/// parent's sequence by its alignment.
+fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
+    let params = &mut term.params;
     params.position = Xy::new(Pos::Start, Pos::Start);
     params.anchor = Xy::new(Anchor::Start, Anchor::Start);
-    if absolute {
+    let parent_main = parent.and_then(Style::main_axis);
+    let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items));
+    if term.absolute {
         for axis in [Axis::X, Axis::Y] {
             let (start, end) = if axis == Axis::X { (style.inset[3], style.inset[1]) } else { (style.inset[0], style.inset[2]) };
-            let center = style.center_anchor[if axis == Axis::X { 0 } else { 1 }];
+            let center = style.center_anchor[axis_index(axis)];
             let (position, anchor) = match (start, end) {
                 (Some(Inset::Px(value)), _) => (Pos::Pixels(value), Anchor::Start),
                 (Some(Inset::Frac(fraction)), _) => (Pos::Frac(fraction), Anchor::Start),
@@ -588,6 +1187,18 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
             params.position[axis] = position;
             params.anchor[axis] = if center { Anchor::Center } else { anchor };
         }
+    } else if parent.is_some_and(|parent| parent.display == Display::Grid) {
+        // In its cell, vertically (CSS `align-self`).
+        params.position.y = match alignment {
+            Align::Start | Align::Stretch => Pos::Start,
+            Align::Center => Pos::Center,
+            Align::End => Pos::End,
+        };
+        params.anchor.y = match alignment {
+            Align::Start | Align::Stretch => Anchor::Start,
+            Align::Center => Anchor::Center,
+            Align::End => Anchor::End,
+        };
     } else if let Some(main) = parent_main {
         let cross = main.other();
         params.position[cross] = match alignment {
@@ -600,10 +1211,141 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
             Align::Center => Anchor::Center,
             Align::End => Anchor::End,
         };
-        if auto_x && cross == Axis::X {
+        if term.auto_x && cross == Axis::X {
             params.position.x = Pos::Center;
             params.anchor.x = Anchor::Center;
         }
     }
-    params
 }
+
+/// When a rule applies: while sizes are being decided (before the aspect
+/// ratio), or on the finished sizes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Sizing,
+    Final,
+}
+
+/// One of the rules `LayoutDefaults` turns on (`LAYOUT.md` §3): a rewrite of
+/// the base translation, with a name and its own test. They apply in the
+/// order listed.
+struct Rule {
+    #[allow(dead_code)]
+    name: &'static str,
+    phase: Phase,
+    apply: fn(&mut Term<'_>, &Style, &ParamsContext),
+}
+
+const RULES: [Rule; 6] = [
+    Rule { name: "row_items, column_items", phase: Phase::Sizing, apply: shrink_items },
+    Rule { name: "row_items_keep_content", phase: Phase::Sizing, apply: keep_content },
+    Rule { name: "stretch_in_fitted_parent", phase: Phase::Sizing, apply: stretch_in_fitted_parent },
+    Rule { name: "min_content_inherits", phase: Phase::Sizing, apply: min_content_inherits },
+    Rule { name: "scroll_containers_shrink", phase: Phase::Final, apply: scroll_containers_shrink },
+    Rule { name: "dir", phase: Phase::Final, apply: |term, _, context| mirror(&mut term.params, context) },
+];
+
+/// `row_items`, `column_items`: an item without a size of its own shrinks to
+/// fit its line, down to nothing (CSS `flex-shrink: 1` without the
+/// `min-width: auto` floor people work around with `min-w-0`): its content
+/// size, capped by its share. Text then wraps instead of overflowing.
+/// Shrinking items share the line in proportion to their size, as CSS's
+/// `flex-shrink: 1` does (`Shrink::Equal`: equally). A wrapping parent's
+/// items wrap instead.
+fn shrink_items(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
+    let wraps = term.parent.is_some_and(|parent| parent.wrap);
+    for axis in [Axis::X, Axis::Y] {
+        let facts = &mut term.axes[axis_index(axis)];
+        let params = &mut term.params;
+        if facts.main && facts.shrinks && style.grow == 0.0 && params.max_size[axis].is_none() && !wraps {
+            params.max_size[axis] = Some(Size::Fill);
+            facts.shrank = true;
+            let default_shrink = if axis == Axis::X { context.defaults.row_items } else { context.defaults.column_items };
+            // An explicit `flex_shrink()` shrinks in proportion, as CSS's does.
+            if default_shrink != Shrink::Equal || style.shrink.is_some() {
+                params.size_rule[axis].fill_unit = craft_layout::FillUnit::Content;
+            }
+        }
+    }
+}
+
+/// `row_items_keep_content`: a row item that shrinks stops at what its
+/// content cannot give up (its min-content), so nothing it holds spills
+/// over its neighbors.
+fn keep_content(term: &mut Term<'_>, _: &Style, context: &ParamsContext) {
+    if context.defaults.row_items_keep_content && term.axes[0].shrank && term.params.min_size.x.is_none() {
+        term.params.min_size.x = Some(Size::MinContent);
+    }
+}
+
+/// `stretch_in_fitted_parent`: a stretched child of a content-sized parent
+/// counts its content toward the parent's size and then takes exactly the
+/// parent's inner size (content, held between Fill and Fill), as CSS
+/// stretch does in a shrink-to-fit box. Its content is no floor, so a parent
+/// that shrinks takes it along and its text wraps.
+fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
+    if !context.defaults.stretch_in_fitted_parent {
+        return;
+    }
+    for axis in [Axis::X, Axis::Y] {
+        let facts = term.axes[axis_index(axis)];
+        let params = &mut term.params;
+        let stretched = facts.explicit.is_none() && params.size[axis] == Size::Fill && style.grow == 0.0 && !term.absolute;
+        if stretched && context.parent_fit[axis_index(axis)] && params.min_size[axis].is_none() && params.max_size[axis].is_none() {
+            params.size[axis] = Size::FitContent;
+            params.max_size[axis] = Some(Size::Fill);
+            if axis == Axis::X && context.parent_floor != ContentFloor::None {
+                // Under an element that keeps its words whole, the parent's
+                // space is its size (`SizeBase::Maximum`), which leaves the
+                // minimum for its min-content to reach the parent's.
+                params.min_size[axis] = Some(Size::MinContent);
+                params.size_rule[axis].base = craft_layout::SizeBase::Maximum;
+            } else {
+                params.min_size[axis] = Some(Size::Fill);
+            }
+        }
+    }
+}
+
+/// `min_content_inherits`: under a floored element, so is an element
+/// without a width or minimum of its own, unless it is a row item that does
+/// not shrink: that one keeps its content's size, and counts it toward the
+/// parent's min-content.
+fn min_content_inherits(term: &mut Term<'_>, _: &Style, context: &ParamsContext) {
+    let facts = term.axes[0];
+    if context.parent_floor != ContentFloor::None && context.defaults.min_content_inherits && facts.declared.is_none() && term.params.min_size.x.is_none() && !term.absolute
+        && !(facts.main && !facts.shrinks)
+    {
+        term.params.min_size.x = Some(Size::MinContent);
+    }
+}
+
+/// `scroll_containers_shrink`: a scroll container sized by its content on an
+/// axis it scrolls shrinks to the space it is given there, so its content
+/// scrolls instead of growing it (no `min-h-0` needed, as CSS needs for a
+/// scrolling flex item).
+fn scroll_containers_shrink(term: &mut Term<'_>, _: &Style, context: &ParamsContext) {
+    if !context.defaults.scroll_containers_shrink {
+        return;
+    }
+    let params = &mut term.params;
+    for (axis, scrolls) in [(Axis::X, context.scroll[0]), (Axis::Y, context.scroll[1])] {
+        if scrolls && params.size[axis] == Size::FitContent && params.max_size[axis].is_none() && !params.free_placement {
+            params.max_size[axis] = Some(Size::Fill);
+        }
+    }
+}
+
+/// `dir`: right to left (`Mirror`), children start from the right (a
+/// reversed row then runs left to right, as CSS's `row-reverse` does), and
+/// the two sides of the padding, border and margins trade places, so every
+/// box mirrors in its parent. Paint mirrors with it (`frame::sided`).
+fn mirror(params: &mut LayoutParams, context: &ParamsContext) {
+    if context.defaults.dir != Dir::Rtl {
+        return;
+    }
+    params.children_origin_flipped.x = !params.children_origin_flipped.x;
+    params.padding.x.swap(0, 1);
+    params.margin.x.swap(0, 1);
+}
+

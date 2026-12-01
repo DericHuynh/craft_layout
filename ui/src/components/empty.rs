@@ -6,9 +6,9 @@
 use crate::alloc_prelude::*;
 use super::common::styled_component;
 use super::icon::{Icon, IconName};
-use crate::style::{StyleRefinement, Styled, StyledExt, px};
+use crate::style::{StyleRefinement, Styled, px};
 use crate::theme::colors;
-use crate::view::{FluentBuilder, IntoText, IntoView, ParentElement, TextSource, View, div, h_flex, text, v_flex};
+use crate::view::{FluentBuilder, IntoText, IntoView, ParentElement, TextSource, View, text};
 use alloc::vec::Vec;
 
 /// An empty state.
@@ -16,7 +16,7 @@ pub struct Empty<'a> {
     media: Option<View<'a>>,
     title: Option<TextSource<'a>>,
     description: Option<TextSource<'a>>,
-    content: Vec<View<'a>>,
+    content: Vec<crate::view::Child<'a>>,
     style: StyleRefinement,
 }
 
@@ -29,7 +29,7 @@ impl<'a> Empty<'a> {
 
     /// An icon in a tinted circle.
     pub fn icon(self, icon: IconName) -> Self {
-        self.media(div().size_12().rounded_full().bg(colors().muted).flex().items_center().justify_center().text_color(colors().muted_foreground).child(Icon::new(icon).size(px(22.0))))
+        self.media(row().size_12().rounded_full().bg(colors().muted).items_center().justify_center().text_color(colors().muted_foreground).child(Icon::new(icon).size(px(22.0))))
     }
 
     /// Any picture above the title.
@@ -56,31 +56,32 @@ impl Default for Empty<'_> {
 }
 
 impl<'a> ParentElement<'a> for Empty<'a> {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>> {
+    type Layout = crate::view::Sequence;
+
+    fn children_mut(&mut self) -> &mut Vec<crate::view::Child<'a>> {
         &mut self.content
     }
 }
 
 impl<'a> IntoView<'a> for Empty<'a> {
     fn into_view(self) -> View<'a> {
-        let has_content = !self.content.is_empty();
-        v_flex()
-            .items_center()
-            .justify_center()
-            .text_center()
-            .gap_4()
-            .p_8()
-            .when_some(self.media, |root, media| root.child(media))
-            .child(
-                v_flex()
-                    .items_center()
-                    .gap_1()
-                    .max_w(px(360.0))
-                    .when_some(self.title, |header, title| header.child(text(title).text_base().font_semibold()))
-                    .when_some(self.description, |header, description| header.child(text(description).text_sm().text_color(colors().muted_foreground))),
-            )
-            .when(has_content, |root| root.child(h_flex().gap_2().flex_wrap().justify_center().children(self.content)))
-            .refine_style(&self.style)
-            .into_view()
+        let Empty { media, title, description, content, style } = self;
+        let has_content = !content.is_empty();
+        crate::view::scoped(move |cx| {
+            let look = |part| cx.look::<crate::looks::Empty>(&part);
+            use crate::looks::EmptyPart;
+            column()
+                .look(&look(EmptyPart::Root))
+                .when_some(media, |root, media| root.child(media))
+                .child(
+                    column()
+                        .look(&look(EmptyPart::Header))
+                        .when_some(title, |header, title| header.child(text(title).look(&look(EmptyPart::Title))))
+                        .when_some(description, |header, description| header.child(text(description).look(&look(EmptyPart::Description)))),
+                )
+                .when(has_content, |root| root.child(row().items_center().look(&look(EmptyPart::Actions)).child_items(content)))
+                .refine_style(&style)
+                .into_view()
+        })
     }
 }

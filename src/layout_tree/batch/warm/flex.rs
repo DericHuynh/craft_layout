@@ -20,7 +20,7 @@ impl FlexRun {
         let (start, parent, main) = fill_box(slots)?;
         if !matches!(
             params.get(parent as usize)?.children_layout,
-            ChildrenLayout::Stack { axis, .. } if axis == main
+            ChildrenLayout::Sequence { axis, lines: None, .. } if axis == main
         ) {
             return None;
         }

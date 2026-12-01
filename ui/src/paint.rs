@@ -62,9 +62,10 @@ impl Bounds {
 
 pub use crate::style::Background;
 
+crate::open_enum! {
 /// A path command in a canvas's own coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PathCommand {
+pub enum PathCommand in path_command_views {
     MoveTo(f32, f32),
     LineTo(f32, f32),
     QuadTo(f32, f32, f32, f32),
@@ -73,25 +74,29 @@ pub enum PathCommand {
     ArcTo(f32, f32, bool, bool, f32, f32),
     Close,
 }
+}
 
+crate::open_enum! {
 /// One paint operation.
 #[derive(Clone, Debug, PartialEq)]
-pub enum PaintOp {
+pub enum PaintOp in paint_op_views {
+    /// Draw what follows, up to the matching `PopClip`, through `matrix`
+    /// (`[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`, in
+    /// logical pixels), composed with any open transform: a rotated subtree.
+    PushTransform {
+        matrix: [f32; 6],
+    },
+    /// A box: its background, borders (widths and colors top, right,
+    /// bottom, left), corner radii and box shadows (the first on top).
     Quad {
         bounds: Bounds,
         background: Option<Background>,
         border: [f32; 4],
-        border_color: Rgba,
+        border_color: [Rgba; 4],
         dashed: bool,
         radius: [f32; 4],
-        shadow: Option<Shadow>,
+        shadows: Vec<Shadow>,
         opacity: f32,
-    },
-    Ring {
-        bounds: Bounds,
-        width: f32,
-        color: Rgba,
-        radius: [f32; 4],
     },
     /// Shaped glyphs `start..end` of [`Scene::glyphs`], with baseline
     /// positions, filled from `font`'s outlines at `size` pixels. `skew`
@@ -127,7 +132,61 @@ pub enum PaintOp {
         bounds: Bounds,
         radius: [f32; 4],
     },
+    /// What follows, up to the `PopClip` closing it, is one group
+    /// composited at `opacity`: its members' own opacities already include
+    /// it (so the frame's damage logic needs nothing new), and a renderer
+    /// draws each at its opacity over the open layers' and composites the
+    /// group at this one.
+    PushLayer {
+        opacity: f32,
+    },
+    /// Closes the innermost open clip or layer.
     PopClip,
+}
+}
+
+impl PaintOp {
+    /// This operation as drawn inside open layers whose alpha multiplies to
+    /// `layer` (in `(0, 1]`): its opacity without theirs, since compositing
+    /// the group applies it.
+    pub fn over_layer(&self, layer: f32) -> PaintOp {
+        let rescale = |opacity: f32| (opacity / layer).min(1.0);
+        let mut op = self.clone();
+        match &mut op {
+            PaintOp::Quad { opacity, .. } | PaintOp::Glyphs { opacity, .. } | PaintOp::Path { opacity, .. } | PaintOp::Icon { opacity, .. } => *opacity = rescale(*opacity),
+            PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } | PaintOp::PushTransform { .. } | PaintOp::PopClip => {}
+        }
+        op
+    }
+
+    /// The operation's code on the frame wire (`crate::wire`, which the
+    /// canvas host's decoder and the verified frame grammar share).
+    pub fn wire_code(&self) -> u32 {
+        match self {
+            PaintOp::Quad { .. } => crate::wire::QUAD,
+            PaintOp::Glyphs { .. } => crate::wire::GLYPHS,
+            PaintOp::Path { .. } => crate::wire::PATH,
+            PaintOp::Icon { .. } => crate::wire::ICON,
+            PaintOp::PushClip { .. } => crate::wire::PUSH_CLIP,
+            PaintOp::PushLayer { .. } => crate::wire::PUSH_LAYER,
+            PaintOp::PushTransform { .. } => crate::wire::PUSH_TRANSFORM,
+            PaintOp::PopClip => crate::wire::POP_CLIP,
+        }
+    }
+}
+
+impl PathCommand {
+    /// The command's code inside a `PATH` operation.
+    pub fn wire_code(&self) -> u32 {
+        match self {
+            PathCommand::MoveTo(..) => 0,
+            PathCommand::LineTo(..) => 1,
+            PathCommand::QuadTo(..) => 2,
+            PathCommand::CubicTo(..) => 3,
+            PathCommand::Close => 4,
+            PathCommand::ArcTo(..) => 5,
+        }
+    }
 }
 
 /// A frame's paint operations and the glyphs its glyph runs place.
@@ -248,11 +307,40 @@ fn stroke_attr(color: Rgba, width: f32) -> String {
     out
 }
 
+/// The corner radii (top-left, top-right, bottom-right, bottom-left) a box
+/// `width` × `height` asking for `radius` is drawn with: each between none
+/// and half the box's shorter side (so `rounded_full` is a pill or a
+/// circle). The one definition of a box's shape: painting emits radii
+/// through it (boxes, outlines, clips, through transforms), every renderer
+/// draws them as given, and hit testing tests the same shape
+/// (`within_corners`). Applying it again changes nothing. (CSS instead
+/// shrinks every radius by one factor when two corners along a side ask
+/// for more than the side; that differs only when a corner asks for more
+/// than half the shorter side while its neighbors ask for less. The GPU
+/// shader's corner test relies on no corner passing the middle.)
+pub fn corner_radii(width: f32, height: f32, radius: [f32; 4]) -> [f32; 4] {
+    let most = width.min(height) / 2.0;
+    // `!(r > 0)` also turns NaN into no radius.
+    radius.map(|r| if r > 0.0 { if r < most { r } else { most.max(0.0) } } else { 0.0 })
+}
+
+/// Whether `(x, y)` is inside the corners of the box `[x, y, width,
+/// height]` with corner radii `radii` (from `corner_radii`): in each
+/// corner's square (`radius` on a side), within that corner's circle.
+/// Points in no corner's square are left to the rectangle. The GPU
+/// shader's `rrect_cover` draws the same shape (`gpu/src/shader.wgsl`).
+pub fn within_corners(rect: [f32; 4], radii: [f32; 4], x: f32, y: f32) -> bool {
+    let [x0, y0, w, h] = rect;
+    let (x1, y1) = (x0 + w, y0 + h);
+    let [tl, tr, br, bl] = radii;
+    let corners = [(tl, x0 + tl, y0 + tl, x < x0 + tl && y < y0 + tl), (tr, x1 - tr, y0 + tr, x > x1 - tr && y < y0 + tr), (br, x1 - br, y1 - br, x > x1 - br && y > y1 - br), (bl, x0 + bl, y1 - bl, x < x0 + bl && y > y1 - bl)];
+    corners.iter().all(|&(r, cx, cy, zone)| !(r > 0.0 && zone) || (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r)
+}
+
 /// An SVG path for a rectangle with corner radii (top-left, top-right,
 /// bottom-right, bottom-left).
 fn rounded_rect_path(b: &Bounds, radius: [f32; 4]) -> String {
-    let max = b.width.min(b.height) / 2.0;
-    let [tl, tr, br, bl] = radius.map(|r| r.min(max).max(0.0));
+    let [tl, tr, br, bl] = corner_radii(b.width, b.height, radius);
     let (x, y, r, bt) = (b.x, b.y, b.right(), b.bottom());
     format!(
         "M{:.2},{:.2} H{:.2} A{tr:.2},{tr:.2} 0 0 1 {:.2},{:.2} V{:.2} A{br:.2},{br:.2} 0 0 1 {:.2},{:.2} H{:.2} A{bl:.2},{bl:.2} 0 0 1 {:.2},{:.2} V{:.2} A{tl:.2},{tl:.2} 0 0 1 {:.2},{:.2} Z",
@@ -352,19 +440,35 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
     let mut body = String::new();
     let mut next_id = 0usize;
     let mut clips = 0usize;
+    // Open groups (`true`: a layer) and the open layers' alpha: members
+    // are drawn at their opacity over it, the `<g opacity>` adds it back.
+    let mut groups: Vec<(bool, f32)> = Vec::new();
+    let mut layer = 1.0f32;
     for op in ops {
+        let scaled;
+        let op = if layer < 1.0 && layer > 0.0 {
+            scaled = op.over_layer(layer);
+            &scaled
+        } else {
+            op
+        };
         match op {
-            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadow, opacity } => {
+            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => {
                 if bounds.width <= 0.0 || bounds.height <= 0.0 {
                     continue;
                 }
                 let shape = rounded_rect_path(bounds, *radius);
                 let group_opacity = if *opacity < 0.999 { format!(" opacity=\"{opacity:.3}\"") } else { String::new() };
-                if let Some(shadow) = shadow {
+                // CSS lists the top shadow first: draw them last to first.
+                for shadow in shadows.iter().rev().filter(|shadow| !shadow.inset) {
+                    let grown = bounds.inset(-shadow.spread);
                     let _ = writeln!(
                         body,
-                        "<path d=\"{shape}\" fill=\"#000\" fill-opacity=\"{:.3}\" transform=\"translate(0 {})\" style=\"filter: blur({:.1}px)\"{group_opacity}/>",
-                        shadow.alpha * 1.5,
+                        "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" transform=\"translate({} {})\" style=\"filter: blur({:.1}px)\"{group_opacity}/>",
+                        rounded_rect_path(&grown, radius.map(|r| (r + shadow.spread).max(0.0))),
+                        shadow.color.hex(),
+                        (shadow.color.a * 1.5).min(1.0),
+                        shadow.x,
                         shadow.y,
                         shadow.blur / 2.0
                     );
@@ -372,6 +476,27 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
                 match background {
                     Some(Background::Solid(color)) if color.a > 0.0 => {
                         let _ = writeln!(body, "<path d=\"{shape}\" fill=\"{}\"{group_opacity}/>", color_attr(*color));
+                    }
+                    Some(Background::Radial(center, stops)) => {
+                        let id = format!("g{next_id}");
+                        next_id += 1;
+                        // To the farthest corner, in the box's own units.
+                        let r = [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+                            .into_iter()
+                            .map(|(x, y)| crate::math::sqrt((x - center[0]) * (x - center[0]) + (y - center[1]) * (y - center[1])))
+                            .fold(0.0, f32::max);
+                        let _ = write!(defs, "<radialGradient id=\"{id}\" cx=\"{:.3}\" cy=\"{:.3}\" r=\"{r:.3}\">", center[0], center[1]);
+                        for (offset, color) in stops {
+                            let _ = write!(defs, "<stop offset=\"{offset:.3}\" stop-color=\"{}\" stop-opacity=\"{:.3}\"/>", color.hex(), color.a);
+                        }
+                        defs.push_str("</radialGradient>\n");
+                        let _ = writeln!(body, "<path d=\"{shape}\" fill=\"url(#{id})\"{group_opacity}/>");
+                    }
+                    // SVG has no sweep gradient: its first stop stands in.
+                    Some(Background::Conic(_, _, stops)) => {
+                        if let Some((_, color)) = stops.first() {
+                            let _ = writeln!(body, "<path d=\"{shape}\" fill=\"{}\"{group_opacity}/>", color_attr(*color));
+                        }
                     }
                     Some(Background::Linear(angle, stops)) => {
                         let id = format!("g{next_id}");
@@ -394,8 +519,22 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
                     }
                     _ => {}
                 }
-                if border.iter().any(|&width| width > 0.0) && border_color.a > 0.0 {
-                    let uniform = border.iter().all(|&width| width == border[0]);
+                for shadow in shadows.iter().rev().filter(|shadow| shadow.inset) {
+                    let id = format!("c{next_id}");
+                    next_id += 1;
+                    let _ = writeln!(defs, "<clipPath id=\"{id}\"><path d=\"{shape}\"/></clipPath>");
+                    let width = 2.0 * shadow.blur + shadow.spread.max(0.0);
+                    let _ = writeln!(
+                        body,
+                        "<path d=\"{shape}\" fill=\"none\" {} transform=\"translate({} {})\" clip-path=\"url(#{id})\" style=\"filter: blur({:.1}px)\"{group_opacity}/>",
+                        stroke_attr(shadow.color, width),
+                        shadow.x,
+                        shadow.y,
+                        shadow.blur / 2.0
+                    );
+                }
+                if border.iter().any(|&width| width > 0.0) && border_color.iter().any(|color| color.a > 0.0) {
+                    let uniform = border.iter().all(|&width| width == border[0]) && border_color.iter().all(|color| *color == border_color[0]);
                     let dash = if *dashed { " stroke-dasharray=\"4 3\"" } else { "" };
                     if uniform {
                         let half = border[0] / 2.0;
@@ -405,7 +544,7 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
                             body,
                             "<path d=\"{}\" fill=\"none\" {}{dash}{group_opacity}/>",
                             rounded_rect_path(&inner, radius),
-                            stroke_attr(*border_color, border[0])
+                            stroke_attr(border_color[0], border[0])
                         );
                     } else {
                         let [top, right, bottom, left] = *border;
@@ -415,22 +554,17 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
                             (bottom, bounds.x, bounds.bottom() - bottom / 2.0, bounds.right(), bounds.bottom() - bottom / 2.0),
                             (left, bounds.x + left / 2.0, bounds.y, bounds.x + left / 2.0, bounds.bottom()),
                         ];
-                        for (width, x1, y1, x2, y2) in lines {
-                            if width > 0.0 {
+                        for (side, (width, x1, y1, x2, y2)) in lines.into_iter().enumerate() {
+                            if width > 0.0 && border_color[side].a > 0.0 {
                                 let _ = writeln!(
                                     body,
                                     "<line x1=\"{x1:.2}\" y1=\"{y1:.2}\" x2=\"{x2:.2}\" y2=\"{y2:.2}\" {}{dash}{group_opacity}/>",
-                                    stroke_attr(*border_color, width)
+                                    stroke_attr(border_color[side], width)
                                 );
                             }
                         }
                     }
                 }
-            }
-            PaintOp::Ring { bounds, width, color, radius } => {
-                let outer = Bounds::new(bounds.x - width / 2.0, bounds.y - width / 2.0, bounds.width + width, bounds.height + width);
-                let radius = radius.map(|r| r + width / 2.0);
-                let _ = writeln!(body, "<path d=\"{}\" fill=\"none\" {}/>", rounded_rect_path(&outer, radius), stroke_attr(*color, *width));
             }
             PaintOp::Glyphs { font, size, color, skew, opacity, start, end } => {
                 let alpha = color.a * opacity;
@@ -483,11 +617,26 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
                 let _ = writeln!(defs, "<clipPath id=\"{id}\"><path d=\"{}\"/></clipPath>", rounded_rect_path(bounds, *radius));
                 let _ = writeln!(body, "<g clip-path=\"url(#{id})\">");
                 clips += 1;
+                groups.push((false, layer));
+            }
+            PaintOp::PushTransform { matrix: [a, b, c, d, e, f] } => {
+                let _ = writeln!(body, "<g transform=\"matrix({a} {b} {c} {d} {e} {f})\">");
+                clips += 1;
+                groups.push((false, layer));
+            }
+            PaintOp::PushLayer { opacity } => {
+                let _ = writeln!(body, "<g opacity=\"{:.3}\">", opacity.clamp(0.0, 1.0));
+                clips += 1;
+                groups.push((true, layer));
+                layer *= opacity.clamp(0.0, 1.0);
             }
             PaintOp::PopClip => {
                 if clips > 0 {
                     body.push_str("</g>\n");
                     clips -= 1;
+                }
+                if let Some((_, outer)) = groups.pop() {
+                    layer = outer;
                 }
             }
         }

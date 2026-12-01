@@ -2633,7 +2633,7 @@ pub(crate) open spec fn hides<A: CaptureSource, B: CaptureSource>(a: &A, b: &B) 
     &&& u.form == t.form && u.stack_parent == t.stack_parent && u.parent == t.parent
     &&& u.parent_flow == t.parent_flow && u.parent_other == t.parent_other
     &&& u.intrinsic_flow == t.intrinsic_flow && u.intrinsic_other == t.intrinsic_other
-    &&& u.flow_mode == t.flow_mode
+    &&& u.flow_mode == t.flow_mode && u.content_tracks == t.content_tracks
     &&& forall|p: usize| #[trigger] (u.children)(p).len() == (t.children)(p).len()
     &&& forall|p: usize, j: int| 0 <= j < (t.children)(p).len() ==> {
         &&& (#[trigger] (u.children)(p)[j]).node == (t.children)(p)[j].node
@@ -2855,7 +2855,19 @@ pub(crate) proof fn inputs_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: 
     match slot.kind {
         Kind::Final => {
             declaration_prefix_same(t, u, slot, false, 3);
-            declaration_prefix_placed(u, slot, false, 3, input);
+            let declared = sizing_requests::declaration_prefix(u, slot, false, 3);
+            let content = sizing_requests::content_inputs(u, slot);
+            assert(ins == declared + content);
+            assert(sizing_requests::inputs(t, slot) == declared + sizing_requests::content_inputs(t, slot));
+            concat_contains(declared, content, input);
+            concat_contains(declared, sizing_requests::content_inputs(t, slot), input);
+            if declared.contains(input) {
+                declaration_prefix_placed(u, slot, false, 3, input);
+            } else {
+                assert((u.content_tracks)(slot));
+                let count = (u.children)(slot.node).len();
+                child_prefix_hidden(a, b, slot, count, input);
+            }
         }
         Kind::EvenShare => {
             let main = slot.vertical;

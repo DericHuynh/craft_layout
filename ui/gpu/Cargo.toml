@@ -3,13 +3,15 @@ name = "craft_ui_gpu"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "A GPU renderer for craft_ui scenes: Vello on wgpu, in the browser through WebGPU."
+description = "A GPU renderer for craft_ui scenes on wgpu, in the browser through WebGPU: analytic coverage, Scanline Sweeper glyphs, drawn in place under the frame's damage."
 
 [workspace]
 
 [dependencies]
 craft_ui = { path = "..", default-features = false, features = ["std"] }
-vello = "0.12.0"
+wgpu = "30.0.2"
+kurbo = "0.13.1"
+bytemuck = "1.25"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
@@ -23,3 +25,5 @@ png = "0.17"
 [dev-dependencies]
 craft_ui = { path = "..", default-features = false, features = ["std", "font-inter"] }
 craft_ui_gallery = { path = "../gallery" }
+craft_ui_script = { path = "../script" }
+serde_json = "1"

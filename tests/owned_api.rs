@@ -155,7 +155,7 @@ fn moved_descendant_remeasures_after_its_hidden_cache_expires() {
     use craft_layout::{Arrange, Axis, Pos};
 
     let branch = LayoutParams {
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         size: Xy::new(Size::Fill, Size::FitContent),
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
@@ -269,7 +269,7 @@ fn reenabled_width_grid_subtree_reloads_after_late_edits() {
     use craft_layout::{Arrange, Axis, MainAxisCellSize, Pos};
     let branch = LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0, lines: None },
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
     };
@@ -285,7 +285,7 @@ fn reenabled_width_grid_subtree_reloads_after_late_edits() {
             let grid = tree.add_node(&tree.root(), LayoutParams {
                 children_layout: ChildrenLayout::Grid {
                     main_axis: Axis::X, columns: MainAxisCellSize::Width(100.0),
-                    spacing_x: 7.0, spacing_y: 9.0, backfill: false,
+                    spacing_x: 7.0, spacing_y: 9.0, backfill: false, lanes: false
                 },
                 size: Xy::new(Size::Fill, Size::FitContent),
                 ..LayoutParams::DEFAULT
@@ -347,21 +347,22 @@ fn flow_replay_publishes_the_same_nan_edges_as_full_layout() {
     };
     tree.update_node_params(&root, fit).unwrap();
     let wrap = tree.add_node(&root, LayoutParams {
-        children_layout: ChildrenLayout::Wrap {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::SpaceBetween,
             spacing: f32::NEG_INFINITY,
-            line_spacing: f32::MAX,
+            lines: Some(craft_layout::Lines::new(f32::MAX)),
         },
         ..fit
     }).unwrap();
     let stack = tree.add_node(&root, LayoutParams {
         size: Xy::new(Size::Pixels(16.0), Size::FitContent),
         padding: Xy::new([0.0; 2], [0.0, f32::from_bits(0xffa2_4abc)]),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis: Axis::Y,
             arrange: Arrange::SpaceBetween,
             spacing: f32::NEG_INFINITY,
+            lines: None,
         },
         ..fit
     }).unwrap();
@@ -421,7 +422,7 @@ fn the_moved_log_reports_exactly_the_rectangles_that_changed() {
     tree.track_moved(true);
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let row = |height: f32| LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), ..LayoutParams::DEFAULT };
@@ -444,4 +445,59 @@ fn the_moved_log_reports_exactly_the_rectangles_that_changed() {
     // An idle frame moves nothing.
     tree.solve_layout(window).unwrap();
     assert!(tree.take_moved().is_empty());
+}
+
+/// With `free_margins`, a free node's margins move it as CSS margins move an
+/// absolutely positioned box; without it they are ignored. Editing them
+/// re-places the node the same way a fresh solve does.
+#[test]
+fn free_margins_offset_a_free_node_and_edits_match_a_fresh_solve() {
+    use craft_layout::{Anchor, Margin, Pos};
+
+    let mut tree = LayoutTree::<()>::new();
+    let root = tree.root();
+    tree.update_node_params(&root, LayoutParams { size: Xy::new_symm(Size::Pixels(200.0)), ..LayoutParams::DEFAULT }).unwrap();
+    let margin = |start: f32, end: f32| [Margin::px(start).unwrap(), Margin::px(end).unwrap()];
+    // `left: 50%; margin-left: -8px` on a 16px thumb: centered on the middle.
+    let mut params = LayoutParams {
+        size: Xy::new_symm(Size::Pixels(16.0)),
+        position: Xy::new(Pos::Frac(0.5), Pos::Start),
+        anchor: Xy::new_symm(Anchor::Start),
+        margin: Xy::new(margin(-8.0, 0.0), margin(0.0, 0.0)),
+        free_placement: true,
+        ..LayoutParams::DEFAULT
+    };
+    let thumb = tree.add_node(&root, params).unwrap();
+    let window = Xy::new_symm(400.0);
+    let fresh = |tree: &LayoutTree<()>| {
+        let mut reference = tree.clone();
+        let child = reference.children(&reference.root()).unwrap().next().unwrap();
+        reference.invalidate();
+        reference.solve_layout(window).unwrap();
+        reference.layout(&child).unwrap()
+    };
+
+    tree.solve_layout(window).unwrap();
+    assert_eq!(tree.layout(&thumb).unwrap().x, [100.0, 116.0], "off by default: margins are ignored");
+
+    params.free_margins = true;
+    tree.update_node_params(&thumb, params).unwrap();
+    tree.solve_layout(window).unwrap();
+    assert_eq!(tree.layout(&thumb).unwrap().x, [92.0, 108.0], "the start margin pulls it back by half its width");
+    assert_eq!(tree.layout(&thumb).unwrap(), fresh(&tree));
+
+    params.margin.x = margin(4.0, 0.0);
+    tree.update_node_params(&thumb, params).unwrap();
+    tree.solve_layout(window).unwrap();
+    assert_eq!(tree.layout(&thumb).unwrap().x, [104.0, 120.0]);
+    assert_eq!(tree.layout(&thumb).unwrap(), fresh(&tree));
+
+    // From the far edge, `right: 10px; margin-right: 6px`.
+    params.position.x = Pos::PixelsFromEnd(10.0);
+    params.anchor.x = Anchor::End;
+    params.margin.x = margin(0.0, 6.0);
+    tree.update_node_params(&thumb, params).unwrap();
+    tree.solve_layout(window).unwrap();
+    assert_eq!(tree.layout(&thumb).unwrap().x, [168.0, 184.0]);
+    assert_eq!(tree.layout(&thumb).unwrap(), fresh(&tree));
 }

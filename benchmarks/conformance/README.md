@@ -13,15 +13,15 @@ A fixture is unsupported when it uses CSS that craft cannot express yet. The tra
 
 | Category | Pass | Fail | Unsupported | Total |
 | --- | ---: | ---: | ---: | ---: |
-| block | 170 | 34 | 916 | 1,120 |
-| blockflex | 12 | 8 | 32 | 52 |
-| blockgrid | 0 | 0 | 56 | 56 |
+| block | 396 | 64 | 660 | 1,120 |
+| blockflex | 24 | 16 | 12 | 52 |
+| blockgrid | 12 | 44 | 0 | 56 |
 | contain | 0 | 0 | 32 | 32 |
-| flex | 353 | 145 | 2,242 | 2,740 |
+| flex | 744 | 316 | 1,680 | 2,740 |
 | float | 0 | 0 | 160 | 160 |
-| grid | 0 | 0 | 2,340 | 2,340 |
-| gridflex | 0 | 0 | 44 | 44 |
-| leaf | 10 | 4 | 46 | 60 |
-| **All** | **545** | **191** | **5,868** | **6,604** |
+| grid | 586 | 738 | 1,016 | 2,340 |
+| gridflex | 0 | 16 | 28 | 44 |
+| leaf | 20 | 8 | 32 | 60 |
+| **All** | **1,782** | **1,202** | **3,620** | **6,604** |
 
-This baseline uses the full solver before the 0.2 changes. Most unsupported fixtures use right-to-left direction, grid, floats, overflow, or flex features craft lacks.
+Scored 2026-11-29 (phase H). Right-to-left fixtures translate to craft's mirrored frame (`children_origin_flipped.x`), with padding, margins and absolute insets kept physical as CSS keeps them; they pass at the left-to-right rate (593 and 567 of each half). Grids translate when craft can express them: column templates of px, `fr`, `minmax(px, fr)` and `repeat`, gaps, dense packing, explicit lines and spans, item alignment; the resolved column and row sizes Chrome reports are compared with `NodeView::grid_geometry`. Row templates translate too, from the same track vocabulary (`LayoutParams::grid_rows`, 2026-11-29: grid 38 → 254 passing). Block containers translate through `craft_css::BlockFlow`, which lowers them to columns with statically collapsed margins, shrink-to-fit widths and auto inline margins as alignment (2026-11-29: block 354 → 396 passing). Content-sized tracks translate too (`auto`, `min-content`, `max-content`, `fit-content(px)`, `minmax()` of those, and CSS's `fr` as `minmax(auto, fr)`), resolved by `grid_content` from each track's single-track items (2026-11-29: grid 254 → 586 passing). A grid item without a size counts its content toward its tracks while it stretches, and gets CSS's automatic minimum where its tracks read their items. Most failing grid fixtures now need implicit `auto` rows (craft's rows without a template are uniform), items spanning content tracks, or percentage and `auto-fill` tracks. Before phase H (the full solver, before 0.2): 545 pass, 191 fail, 5,868 unsupported. Most unsupported fixtures now use `auto` or content tracks, multi-line flex, flex-grow with a basis, overflow or floats.

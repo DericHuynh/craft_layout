@@ -53,19 +53,27 @@ type Drawn = (PaintOp, Option<(u32, u32, u32)>, Rc<[PaintOp]>);
 
 /// The units of a scene as drawn: glyphs one by one, each with the clips
 /// open around it.
+///
+/// A layer (`PushLayer`) is not a unit and not a clip: its members' own
+/// opacities already include its alpha, so the damage model sees them as
+/// it would without the layer (see `PaintOp::PushLayer`).
 fn scene_units(scene: &Scene) -> Vec<Drawn> {
     let mut out = Vec::new();
-    let mut open: Vec<PaintOp> = Vec::new();
+    // Open groups: `Some` a clip, `None` a layer.
+    let mut open: Vec<Option<PaintOp>> = Vec::new();
     let mut clips: Rc<[PaintOp]> = Rc::from(Vec::new());
+    let clips_of = |open: &[Option<PaintOp>]| -> Rc<[PaintOp]> { open.iter().flatten().cloned().collect::<Vec<_>>().into() };
     for op in &scene.ops {
         match op {
-            PaintOp::PushClip { .. } => {
-                open.push(op.clone());
-                clips = open.clone().into();
+            // A rotation shapes how what follows paints, as a clip does.
+            PaintOp::PushClip { .. } | PaintOp::PushTransform { .. } => {
+                open.push(Some(op.clone()));
+                clips = clips_of(&open);
             }
+            PaintOp::PushLayer { .. } => open.push(None),
             PaintOp::PopClip => {
                 open.pop();
-                clips = open.clone().into();
+                clips = clips_of(&open);
             }
             PaintOp::Glyphs { start, end, .. } => {
                 let stripped = strip_range(op);
@@ -98,6 +106,10 @@ impl Graph {
         let segment = compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale);
         let mut scene = Scene::default();
         let offset = place.offset(self.scale);
+        // Its own units draw through its rotation, if it has one.
+        let parent = place;
+        let own = super::own_place(parent, data, super::layout_bounds(&self.tree, el), self.scale);
+        let place = &own;
         let mut units = Vec::new();
         segment.units(&mut units);
         for index in 0..segment.ops.len() {
@@ -111,12 +123,12 @@ impl Graph {
             paint.units.push(ModelUnit { op, glyph, clips: place.clips.clone(), footprint, opaque: place.device_opaque(opaque), color });
         }
         let next_inherited = inherited.child(data);
-        let next = child_place(&self.tree, el, data, place, self.scale);
+        let next = child_place(&self.tree, el, data, parent, self.scale);
         let mut children = Vec::new();
         Graph::paint_order(&self.tree, el, data, &mut children);
         // `covers`, in device pixels: the extent holds the element's drawn
         // rectangle and every showing child's extent.
-        let extent = place.device(data.extent.get());
+        let extent = parent.device(data.extent.get());
         if paint.uncovered.is_none() {
             if !damage::includes_rect(&extent, &place.device(segment.drawn)) {
                 paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses its drawn {:?}", place.device(segment.drawn)));
@@ -131,10 +143,13 @@ impl Graph {
             }
             // `hit::bounded`, in content space: the extent holds the
             // element's bounds and, unless it clips, its children's extents.
+            // A rotated element's extent is in its parent's space: it holds
+            // its bounds and its children's extents rotated.
+            let rotate = |r: IRect| super::rotation_at(&self.tree, el, self.scale).map_or(r, |m| m.rect(r));
             let own = data.extent.get();
             if let Some(bounds) = super::device_bounds(&self.tree, el, self.scale)
                 && !damage::is_empty(&bounds)
-                && !damage::includes_rect(&own, &bounds)
+                && !damage::includes_rect(&own, &rotate(bounds))
             {
                 paint.uncovered = Some(format!("{el:?}: extent {own:?} misses its bounds {bounds:?}"));
             }
@@ -142,7 +157,7 @@ impl Graph {
                 for &child in &children {
                     if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid))
                         && !damage::is_empty(&kid.extent.get())
-                        && !damage::includes_rect(&own, &kid.extent.get())
+                        && !damage::includes_rect(&own, &rotate(kid.extent.get()))
                     {
                         paint.uncovered = Some(format!("{el:?}: extent {own:?} misses child {child:?}'s extent {:?}", kid.extent.get()));
                     }

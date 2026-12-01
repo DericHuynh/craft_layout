@@ -6,6 +6,14 @@
 //! its size and caches the lines for the last wrap width, so the layout
 //! solver's measurements and the painter read the same lines.
 
+pub mod sweep;
+pub mod outline;
+
+/// A plain 16 px format, for tests.
+#[cfg(test)]
+pub(crate) fn tests_format() -> TextFormat {
+    TextFormat { size: 16.0, weight: 400, italic: false, tracking: 0.0, line_height: 24.0, rtl: false }
+}
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::rc::Rc;
@@ -51,6 +59,9 @@ pub struct TextFormat {
     pub tracking: f32,
     /// Line box height in logical pixels.
     pub line_height: f32,
+    /// Paragraphs run right to left (the element's `Dir`): bidi's base level
+    /// is right to left, so neutral characters at the ends go to its side.
+    pub rtl: bool,
 }
 
 /// Vertical metrics of a font instance, in ems.
@@ -118,7 +129,7 @@ impl Shaped {
 /// The fonts and caches. One per UI.
 pub(crate) struct TextSystem {
     faces: Vec<Face>,
-    shaped: HashMap<FontKey, HashMap<Box<str>, Rc<Shaped>>>,
+    shaped: HashMap<(FontKey, bool), HashMap<Box<str>, Rc<Shaped>>>,
     shaped_count: usize,
     outlines: HashMap<(FontKey, u32), Rc<[f32]>>,
     /// Each font instance's glyph ink boxes, by glyph id, from the
@@ -267,8 +278,8 @@ impl TextSystem {
     /// level runs (Unicode's algorithm, `unicode_bidi`), and each glyph
     /// keeps its level, so lines break in logical order and `visual_xs`
     /// reorders each line for display.
-    fn shape(&mut self, font: FontKey, text: &str) -> Rc<Shaped> {
-        if let Some(shaped) = self.shaped.get(&font).and_then(|strings| strings.get(text)) {
+    fn shape(&mut self, font: FontKey, text: &str, rtl: bool) -> Rc<Shaped> {
+        if let Some(shaped) = self.shaped.get(&(font, rtl)).and_then(|strings| strings.get(text)) {
             return shaped.clone();
         }
         if self.shaped_count >= SHAPE_CACHE_LIMIT {
@@ -276,12 +287,15 @@ impl TextSystem {
             self.shaped_count = 0;
         }
         let (mut ids, mut advances, mut dx, mut dy, mut clusters, mut levels) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let bidi = !text.is_ascii() && {
+        // Right to left, the paragraph's base level is right to left, so
+        // even plain ASCII goes through bidi (its ends' neutrals move).
+        let base = rtl.then(unicode_bidi::Level::rtl);
+        let bidi = rtl || (!text.is_ascii() && {
             let info = unicode_bidi::BidiInfo::new(text, None);
             info.levels.iter().any(|level| level.number() != 0)
-        };
+        });
         if bidi {
-            let info = unicode_bidi::BidiInfo::new(text, None);
+            let info = unicode_bidi::BidiInfo::new(text, base);
             let mut start = 0;
             while start < text.len() {
                 let level = info.levels[start].number();
@@ -368,7 +382,7 @@ impl TextSystem {
             breaks.push(Break { next, end });
         }
         let shaped = Rc::new(Shaped { ids, advances, dx, dy, breaks, clusters, levels, fonts });
-        self.shaped.entry(font).or_default().insert(text.into(), shaped.clone());
+        self.shaped.entry((font, rtl)).or_default().insert(text.into(), shaped.clone());
         self.shaped_count += 1;
         shaped
     }
@@ -388,7 +402,7 @@ impl TextSystem {
                 let start = base;
                 base += paragraph.len() + 1;
                 let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
-                let shaped = self.shape(font, paragraph);
+                let shaped = self.shape(font, paragraph, format.rtl);
                 let mut xs = Vec::with_capacity(shaped.len() + 1);
                 let mut x = 0.0;
                 for &advance in &shaped.advances {
@@ -406,7 +420,7 @@ impl TextSystem {
 
     /// The ellipsis glyph and its advance at `size`, for truncation.
     pub(crate) fn ellipsis(&mut self, font: FontKey, size: f32) -> Option<(u32, f32)> {
-        let shaped = self.shape(font, "…");
+        let shaped = self.shape(font, "…", false);
         shaped.ids.first().map(|&id| (id, shaped.advances[0] * size))
     }
 
@@ -727,6 +741,39 @@ impl TextBlock {
         }
     }
 
+    /// The width of the widest glyph: the narrowest the text wraps to when
+    /// lines may break inside words (`lines` keeps a glyph on each line).
+    pub(crate) fn widest_glyph(&self) -> f32 {
+        let mut widest = 0.0f32;
+        for paragraph in &self.paragraphs {
+            for g in 0..paragraph.shaped.len() as u32 {
+                widest = widest.max(paragraph.visible_width(g, g + 1));
+            }
+        }
+        widest
+    }
+
+    /// The width of the longest run between break opportunities: the
+    /// narrowest the text wraps to without breaking inside a word (CSS's
+    /// min-content width).
+    pub(crate) fn min_content_width(&self) -> f32 {
+        let mut widest = 0.0f32;
+        for paragraph in &self.paragraphs {
+            let count = paragraph.shaped.len() as u32;
+            let mut start = 0u32;
+            for candidate in paragraph.shaped.breaks.iter() {
+                if candidate.end > start {
+                    widest = widest.max(paragraph.visible_width(start, candidate.end.min(count)));
+                }
+                start = start.max(candidate.next.min(count));
+            }
+            if count > start {
+                widest = widest.max(paragraph.visible_width(start, count));
+            }
+        }
+        widest
+    }
+
     /// The size of the text with lines wrapped at `wrap`.
     pub(crate) fn measure(&self, wrap: Option<f32>) -> (f32, f32) {
         if self.paragraphs.is_empty() {
@@ -929,7 +976,7 @@ mod tests {
     use super::*;
 
     fn format() -> TextFormat {
-        TextFormat { size: 16.0, weight: 400, italic: false, tracking: 0.0, line_height: 24.0 }
+        tests_format()
     }
 
     #[test]

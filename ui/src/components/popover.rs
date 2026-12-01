@@ -2,14 +2,19 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
+use crate::name::{IdSpec, Part};
 use super::common::styled_component;
 use crate::graph::Placement;
 use crate::events::current_press;
 use crate::reactive::{Scope, Signal};
-use crate::style::{StyleRefinement, Styled, StyledExt};
-use crate::view::{InteractiveElement, IntoView, ParentElement, Text, View, div, portal, scoped, show};
+use crate::style::{StyleRefinement, Styled};
+use crate::view::{InteractiveElement, IntoView, ParentElement, View, portal, scoped, presence};
+use crate::motion::Motion;
 use alloc::boxed::Box;
 use core::cell::Cell;
+
+identified_component!(Popover<'_> => id);
 
 /// Open and close state shared by an overlay and its trigger, made with
 /// `cx.overlay_state()`. A press that closes the overlay from outside does
@@ -54,7 +59,7 @@ type Content<'a> = Box<dyn for<'b> Fn(Scope<'b, 'a>, &'b OverlayState<'b>) -> Vi
 /// A trigger that toggles content anchored next to it, as GPUI-Kit's
 /// `Popover`. The content closes on an outside press or Escape.
 pub struct Popover<'a> {
-    id: Text<'a>,
+    id: Option<IdSpec>,
     trigger: Option<View<'a>>,
     content: Option<Content<'a>>,
     placement: Placement,
@@ -65,8 +70,8 @@ pub struct Popover<'a> {
 styled_component!(Popover<'_>);
 
 impl<'a> Popover<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), trigger: None, content: None, placement: Placement::BottomStart, state: None, style: StyleRefinement::default() }
+    pub fn new() -> Self {
+        Self { id: None, trigger: None, content: None, placement: Placement::BottomStart, state: None, style: StyleRefinement::default() }
     }
 
     pub fn trigger(mut self, trigger: impl IntoView<'a>) -> Self {
@@ -103,21 +108,24 @@ impl<'a> IntoView<'a> for Popover<'a> {
             };
             let anchor = cx.node_ref();
             // The content's id, formatted once and borrowed by every opening.
-            let content_id: &str = cx.alloc(alloc::format!("{id}-content"));
             let (content, style) = (cx.alloc(content), cx.alloc(style));
-            div()
-                .id(id)
+            column()
+                .id_spec(id)
                 .node_ref(anchor)
                 .on_click(move |_| state.toggle())
                 .when_some_view(trigger)
-                .child(show(
+                .child(presence(
                     move || state.is_open(),
-                    move |inner| {
+                    Motion::Fast,
+                    move |inner, shown| {
                         let inner = inner.nest(cx);
                         portal(
-                            div()
-                                .id(content_id)
-                                .popover_style()
+                            column()
+                                .part(Part::Content)
+                                // In and out with a fade; inert while leaving.
+                                .inert(move || shown.leaving())
+                                .reactive(move |s| s.opacity(shown.progress()))
+                                .look(&crate::recipe::ambient_look::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover))
                                 .p_3()
                                 .anchored(anchor, placement, 4.0)
                                 .on_dismiss(move || state.dismiss())

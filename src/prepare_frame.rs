@@ -259,8 +259,6 @@ pub(crate) struct KnownStack {
 pub(crate) struct PrepareFrame<I> {
     pub(crate) node: I,
     pub(crate) next: Option<I>,
-    pub(crate) block_parent: Option<bool>,
-    pub(crate) block_children: Option<bool>,
     pub(crate) stack_axis: Option<Axis>,
     pub(crate) spacing: f32,
     pub(crate) pixel_fit_axis: Option<Axis>,
@@ -327,7 +325,7 @@ impl<I> PrepareFrame<I> {
 pub(crate) fn child_flag_mask(params: &LayoutParams) -> u32 {
     let x = if params.size.x.is_flex() { NodeFlags::FLEX_CHILD_X } else { 0 };
     let y = if params.size.y.is_flex() { NodeFlags::FLEX_CHILD_Y } else { 0 };
-    let spans = if params.grid_span.x > 1 || params.grid_span.y > 1 { NodeFlags::GRID_SPANS } else { 0 };
+    let spans = if crate::declarations::grid_searched(params) { NodeFlags::GRID_SPANS } else { 0 };
     x | y | spans
 }
 
@@ -360,14 +358,15 @@ pub(crate) open spec fn pixel_decl(params: LayoutParams, axis: Axis) -> Option<f
 }
 
 pub(crate) open spec fn pixel_final<F: FrameFloat>(
-    params: LayoutParams, axis: Axis, block_item: bool, width_grid_axis: Option<Axis>,
+    params: LayoutParams, axis: Axis, width_grid_axis: Option<Axis>,
 ) -> bool {
     let declaration = pixel_decl(params, axis);
     declaration.is_some() && cycle_rules::ready_pixel_finals(
         F::finite_word(declaration.unwrap()),
         (if axis is X { params.min_size.x } else { params.min_size.y }).is_some(),
         (if axis is X { params.max_size.x } else { params.max_size.y }).is_some(),
-        block_item, width_grid_axis.is_some() && width_grid_axis.unwrap().index() == axis.index(),
+        (width_grid_axis.is_some() && width_grid_axis.unwrap().index() == axis.index())
+            || crate::grid_content::templated(params, axis is Y),
     )
 }
 
@@ -389,7 +388,7 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(ready =>
-    ensures ready == pixel_final::<F>(*params, axis, block_item, width_grid_axis),
+    ensures ready == pixel_final::<F>(*params, axis, width_grid_axis),
         ({
             let reg = cycle_rules::slot_index(axis.index(), Kind::Regular) as int;
             let fin = cycle_rules::slot_index(axis.index(), Kind::Final) as int;
@@ -405,7 +404,7 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
     no_unwind
 ))]
 fn seed_axis<F: FrameFloat>(
-    params: &LayoutParams, axis: Axis, block_item: bool, width_grid_axis: Option<Axis>,
+    params: &LayoutParams, axis: Axis, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [f32; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
@@ -418,10 +417,10 @@ fn seed_axis<F: FrameFloat>(
     let grid_depends_on_axis = match width_grid_axis {
         Some(main) => main.index() == axis.index(),
         None => false,
-    };
+    } || crate::grid_content::templated(*params, matches!(axis, Axis::Y));
     if !cycle_rules::ready_pixel_finals(
         F::finite(pixels), params.min_size.component(axis).is_some(), params.max_size.component(axis).is_some(),
-        block_item, grid_depends_on_axis,
+        grid_depends_on_axis,
     ) {
         return false;
     }
@@ -437,8 +436,8 @@ fn seed_axis<F: FrameFloat>(
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(ready =>
-    ensures ready == (pixel_final::<F>(*params, X, block_item, width_grid_axis)
-                       && pixel_final::<F>(*params, Y, block_item, width_grid_axis)),
+    ensures ready == (pixel_final::<F>(*params, X, width_grid_axis)
+                       && pixel_final::<F>(*params, Y, width_grid_axis)),
         ready ==> ({
             let x = F::word(pixel_decl(*params, X).unwrap());
             let y = F::word(pixel_decl(*params, Y).unwrap());
@@ -449,11 +448,11 @@ fn seed_axis<F: FrameFloat>(
     no_unwind
 ))]
 pub(crate) fn seed_pixels<F: FrameFloat>(
-    params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>,
+    params: &LayoutParams, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [f32; N_SLOTS],
 ) -> bool {
-    let x = seed_axis::<F>(params, X, block_item, width_grid_axis, flags, values);
-    let y = seed_axis::<F>(params, Y, block_item, width_grid_axis, flags, values);
+    let x = seed_axis::<F>(params, X, width_grid_axis, flags, values);
+    let y = seed_axis::<F>(params, Y, width_grid_axis, flags, values);
     #[cfg(verus_keep_ghost)]
     proof! {
         if x && y {
@@ -497,10 +496,9 @@ pub(crate) fn pixel_fit(params: &LayoutParams, stack_axis: Option<Axis>) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn stack_cross_pixels<F: FrameFloat>(
-    params: &LayoutParams, mode: ChildrenLayout, block_parent: Option<bool>,
+    params: &LayoutParams, mode: ChildrenLayout,
 ) -> Option<(Axis, f32)> {
-    if block_parent.is_some() { return None; }
-    let ChildrenLayout::Stack { axis, .. } = mode else { return None; };
+    let ChildrenLayout::Sequence { axis, lines: None, .. } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
         Size::Pixels(size) if F::finite(size) && params.min_size.component(cross).is_none()
@@ -515,19 +513,12 @@ impl<I> PrepareFrame<I> {
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     pub(crate) fn mode_flags(&self, children_layout: ChildrenLayout) -> (u32, u32, Option<Axis>) {
         let mut flags = self.flags;
-        if let Some(auto_height) = self.block_parent {
-            flags |= NodeFlags::BLOCK_ITEM;
-            if auto_height { flags |= NodeFlags::BLOCK_PARENT_AUTO_HEIGHT; }
-        }
-        let count = if self.block_children.is_some() {
-            flags |= NodeFlags::BLOCK_CONTAINER;
-            if self.n_placed_children != 0 { 1 } else { 0 }
-        } else { self.n_placed_children };
-        if matches!(children_layout, ChildrenLayout::Wrap { .. }) {
+        let count = self.n_placed_children;
+        if children_layout.wraps() {
             flags |= NodeFlags::WRAP_CONTAINER;
         }
         let width_grid_axis = match children_layout {
-            ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_), main_axis, .. } => Some(main_axis),
+            ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
             _ => None,
         };
         (flags, count, width_grid_axis)

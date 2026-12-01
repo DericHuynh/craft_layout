@@ -1,21 +1,26 @@
-//! craft_ui scenes on the GPU, drawn by Vello through wgpu.
+//! craft_ui scenes on the GPU, through wgpu (WebGPU in the browser).
 //!
-//! [`Painter`] turns a [`Scene`] into a Vello scene: the same rounded
-//! boxes, gradients, borders, shadows, rings, glyphs, paths, icons and
-//! clips that `web/craft-canvas.js` draws with the 2D canvas, with the same
-//! geometry. [`Gpu`] renders it to a surface. In the browser, [`web`] binds
-//! both to a canvas through WebGPU.
+//! The renderer draws a frame's damage straight into a texture that keeps
+//! its pixels: each damage rectangle is a scissored pass that clears it and
+//! replays the operations meeting it, as the 2D canvas renderer does
+//! (`web/craft-canvas.js`). Coverage is analytic per pixel: exact box
+//! coverage on axis-aligned edges, distances on corners and under rotation,
+//! a Gaussian for shadows, and the Scanline Sweeper (Rook 2026) for glyphs,
+//! filled icons and paths, from outlines prepared by
+//! `craft_ui::text::outline` (verified monotonic decomposition and bands).
+//! A pixel's value depends only on its position and the operations over it,
+//! so an incremental frame equals a full repaint.
 
-mod paint;
+mod encode;
+mod outlines;
+mod renderer;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-pub use paint::Painter;
+pub use renderer::{FORMAT, Renderer, Stats, frame_texture};
+pub use wgpu;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{Gpu, Target, save_png};
-/// The native renderer's version of `vello::wgpu`, for windows that share its device.
-#[cfg(not(target_arch = "wasm32"))]
-pub use vello::wgpu;

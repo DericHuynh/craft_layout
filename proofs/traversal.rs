@@ -80,7 +80,7 @@ pub open spec fn sibling_remaining(rows: Seq<PlacementRow>, cursor: Option<usize
     }
 }
 
-/// Check the loop shared by Free, Stack, Wrap, Block, and Grid placement.
+/// Check the loop shared by Free, Stack, Wrap, and Grid placement.
 /// Siblings already skipped cannot reenter the cursor. On a branch, the child
 /// range and the later siblings together contain strictly fewer pending nodes.
 pub fn placement_prefix(rows: &[PlacementRow], cursor: &mut Option<usize>, end: usize)

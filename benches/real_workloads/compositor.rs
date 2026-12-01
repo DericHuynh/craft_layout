@@ -13,10 +13,11 @@ fn stack(axis: Axis, spacing: f32, padding: f32) -> LayoutParams {
     LayoutParams {
         position: Xy::new_symm(Pos::Start),
         padding: Xy::new_symm([padding, padding]),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis,
             spacing,
             arrange: Arrange::Start,
+            lines: None,
         },
         ..LayoutParams::DEFAULT
     }
@@ -114,10 +115,11 @@ fn tiled_workspace() -> Case {
         &root,
         LayoutParams {
             size: Xy::new(Size::Fill, Size::Pixels(34.0)),
-            children_layout: ChildrenLayout::Stack {
+            children_layout: ChildrenLayout::Sequence {
                 axis: Axis::X,
                 spacing: 7.0,
                 arrange: Arrange::Center,
+                lines: None,
             },
             ..LayoutParams::DEFAULT
         },

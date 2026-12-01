@@ -17,6 +17,7 @@ pub(crate) mod external;
 mod batch;
 #[cfg(target_arch = "x86_64")]
 mod ascii_width;
+mod specs;
 
 use crate::*;
 use arena::{Arena, ArenaKey, Column, arena_key};
@@ -520,6 +521,16 @@ impl<T> LayoutTree<T> {
         output::lookup(self, node.belongs_to(&self.owner), node.key(), node.incarnation())
     }
 
+    /// The scheduler's record for `key` after the last solve.
+    pub(crate) fn solved_record(&self, key: NodeKey) -> Option<&NodeLayoutData> {
+        self.batch.first()?.record(key)
+    }
+
+    /// A grid's track sizes across `vertical` as the last solve sized them from its items.
+    pub(crate) fn solved_tracks(&self, key: NodeKey, vertical: bool) -> Option<&crate::grid_sizing::SizedTracks> {
+        self.batch.first()?.resolved_tracks(key, vertical)
+    }
+
     /// The warnings from the last `solve_layout`, including a `Cycle` warning for each size that was
     /// collapsed to break a dependency cycle. A rejected solve keeps the previous warnings.
     pub fn warnings(&self) -> &[LayoutWarning<NodeId>] {
@@ -528,7 +539,7 @@ impl<T> LayoutTree<T> {
 
     /// Solves the layout. `window_size` is the size of the window, in logical pixels. The text of all nodes measures as zero.
     pub fn solve_layout(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve(window_size, zero_text::<T>, zero_content::<T>)
+        self.solve(window_size, zero_text::<T>, zero_content::<T>, None)
     }
 
     /// Solves the layout. `window_size` is the size of the window, in logical pixels. `measure` gives the size of the text of a node, with its width optionally fixed to a wrap width.
@@ -539,7 +550,21 @@ impl<T> LayoutTree<T> {
         &mut self, window_size: Xy<f32>,
         measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve(window_size, measure, zero_content::<T>)
+        self.solve(window_size, measure, zero_content::<T>, None)
+    }
+
+    /// As [`Self::solve_layout_with_measure`], with `min_width` giving the
+    /// width of a node's longest unbreakable run of text, which
+    /// [`Size::MinContent`](crate::Size::MinContent) reads. Without it the
+    /// solver measures the text wrapped at width zero, which is the same
+    /// for a measurer that never breaks inside a word. The same rules for
+    /// unchanged inputs apply.
+    pub fn solve_layout_with_text_measures(
+        &mut self, window_size: Xy<f32>,
+        measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
+        mut min_width: impl FnMut(NodeId, Option<&mut T>) -> f32,
+    ) -> Result<BatchLayoutStats, BatchLayoutError> {
+        self.solve(window_size, measure, zero_content::<T>, Some(&mut min_width))
     }
 
     /// Solves the layout using a custom intrinsic content callback and zero text measurements.
@@ -549,7 +574,7 @@ impl<T> LayoutTree<T> {
         window_size: Xy<f32>,
         measure: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve(window_size, zero_text::<T>, measure)
+        self.solve(window_size, zero_text::<T>, measure, None)
     }
 
     /// Solves the layout using callbacks for both text and custom intrinsic content.
@@ -567,7 +592,7 @@ impl<T> LayoutTree<T> {
         text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
         content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        self.solve(window_size, text, content)
+        self.solve(window_size, text, content, None)
     }
 
     fn solve(
@@ -575,6 +600,7 @@ impl<T> LayoutTree<T> {
         window: Xy<f32>,
         text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
         content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
+        mut min_width: Option<&mut dyn FnMut(NodeId, Option<&mut T>) -> f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let mut text = text;
         let mut content = content;
@@ -589,6 +615,10 @@ impl<T> LayoutTree<T> {
         let previous_warnings = core::mem::take(&mut self.warnings);
         let population = self.nodes.len();
         let mut adapter = Adapter::new(self, &mut text, &mut content);
+        adapter.min_width = match &mut min_width {
+            Some(measure) => Some(&mut **measure),
+            None => None,
+        };
         let result = batch[0].solve(&mut adapter, population, window, scale);
         self.batch = batch;
         if result.is_ok() {
@@ -908,6 +938,8 @@ struct Adapter<'a, T, M, C> {
     tree: &'a mut LayoutTree<T>,
     text: M,
     content: C,
+    /// The host's longest-run text width, when it gave one.
+    min_width: Option<&'a mut dyn FnMut(NodeId, Option<&mut T>) -> f32>,
     // The solver's borrowed-data interface is total. A missing internal key
     // has no links or callbacks and its writes stay in this adapter.
     missing_layout: NodeLayoutData,
@@ -915,7 +947,7 @@ struct Adapter<'a, T, M, C> {
 
 impl<'a, T, M, C> Adapter<'a, T, M, C> {
     fn new(tree: &'a mut LayoutTree<T>, text: M, content: C) -> Self {
-        Self { tree, text, content, missing_layout: NodeLayoutData::new() }
+        Self { tree, text, content, min_width: None, missing_layout: NodeLayoutData::new() }
     }
 }
 
@@ -987,6 +1019,15 @@ where
     fn measure_text_width(&mut self, i: NodeKey) -> f32 {
         let Some((id, context)) = self.tree.measurement_inputs(i) else { return 0.0; };
         (self.text)(id, context, None).x
+    }
+
+    // The host's longest run, or, wrapped wherever it can, the widest line.
+    fn measure_text_min_width(&mut self, i: NodeKey) -> f32 {
+        let Some((id, context)) = self.tree.measurement_inputs(i) else { return 0.0; };
+        match &mut self.min_width {
+            Some(min_width) => min_width(id, context),
+            None => (self.text)(id, context, Some(0.0)).x,
+        }
     }
 
     fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<f32>) -> f32 {
@@ -1281,10 +1322,11 @@ mod tests {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         let mut frame = *tree.params(&root).unwrap();
-        frame.children_layout = ChildrenLayout::Stack {
+        frame.children_layout = ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: 1.0,
+            lines: None,
         };
         tree.update_node_params(&root, frame).unwrap();
         let mut params = LayoutParams {
@@ -1328,7 +1370,7 @@ mod tests {
         let mut group_style = LayoutParams {
             size: Xy::new(Size::Pixels(125.0), Size::Pixels(34.5)),
             max_size: Xy::new(Some(Size::Pixels(101.25)), None),
-            children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 2.25 },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.25, lines: None },
             position: Xy::new_symm(Pos::Start),
             ..LayoutParams::DEFAULT
         };
@@ -1367,12 +1409,11 @@ mod tests {
     fn placement_only_edits_retain_exact_geometry() {
         let modes = [
             ChildrenLayout::Free,
-            ChildrenLayout::Stack { axis: Axis::Y, spacing: 1.375, arrange: Arrange::Center },
-            ChildrenLayout::Wrap { axis: Axis::X, spacing: 1.75, line_spacing: 2.625, arrange: Arrange::End },
-            ChildrenLayout::Block,
+            ChildrenLayout::Sequence { axis: Axis::Y, spacing: 1.375, arrange: Arrange::Center, lines: None },
+            ChildrenLayout::Sequence { axis: Axis::X, spacing: 1.75, arrange: Arrange::End, lines: Some(crate::declarations::Lines::new(2.625)) },
             ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Count(2), spacing_x: 3.125, spacing_y: 2.375,
-                main_axis: Axis::X, backfill: false,
+                main_axis: Axis::X, backfill: false, lanes: false
             },
         ];
         for mode in modes {
@@ -1388,7 +1429,7 @@ mod tests {
             };
             let clean = tree.add_node(&root, leaf).unwrap();
             let branch = tree.add_node(&root, LayoutParams {
-                children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 1.75 },
+                children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 1.75, lines: None },
                 ..leaf
             }).unwrap();
             let nested = tree.add_node(&branch, LayoutParams {

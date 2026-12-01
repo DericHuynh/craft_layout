@@ -34,7 +34,6 @@ pub enum Anchor {
 /// If the node is a child of a stack, its `Pos` value on the stack's main axis is ignored, as the stack positions the child according to its own logic.
 ///
 /// In a grid, the `Pos` value controls how the node is placed within the space of a grid cell.
-/// In normal block flow, margins and the containing block determine in-flow positions.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Pos {
     /// The left or top side of the parent.
@@ -217,6 +216,20 @@ pub(crate) open spec fn positioned<F: FrameFloat>(range: [f32; 2], position: Pos
     }
 }
 
+/// How a free node's two margins move it, as CSS moves an absolutely
+/// positioned box: placed from its start (`left`) the start margin pushes it
+/// in; from its end (`right`) the end margin pulls it back; anchored between,
+/// both weighed by the anchor. The shift is `start - f * (start + end)`.
+pub(crate) open spec fn margin_shift<F: FrameFloat>(margin: [f32; 2], fraction: f32) -> f32 {
+    F::difference(margin[0], F::product(fraction, F::sum(margin[0], margin[1])))
+}
+
+/// `rect` moved by `shift` along the axis, the logical way when `flipped`.
+pub(crate) open spec fn shifted<F: FrameFloat>(rect: [f32; 2], shift: f32, flipped: bool) -> [f32; 2] {
+    if !flipped { [F::sum(rect[0], shift), F::sum(rect[1], shift)] }
+    else { [F::difference(rect[0], shift), F::difference(rect[1], shift)] }
+}
+
 pub(crate) open spec fn strict<F: FrameFloat>(left: f32, right: f32) -> bool {
     F::at_most(left, right) && !F::number_eq(left, right)
 }
@@ -258,6 +271,31 @@ pub(crate) fn anchor_fraction(anchor: Anchor) -> f32 {
         Anchor::End => 1.0,
         Anchor::Frac(f) => f,
     }
+}
+
+/// Which margin a free node's position follows (see [`margin_shift`]): the
+/// start's for `Pos::Start`, the end's for `Pos::End`, both halved when
+/// centered, else its anchor's.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns margin_fraction(position, anchor), no_unwind))]
+pub(crate) fn margin_fraction(position: Pos, anchor: Anchor) -> f32 {
+    match position {
+        Pos::Start => 0.0,
+        Pos::End => 1.0,
+        Pos::Center => 0.5,
+        _ => anchor_fraction(anchor),
+    }
+}
+
+/// `rect` moved by the free node's margins (see [`margin_shift`]).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns shifted::<F>(rect, margin_shift::<F>(margin, fraction), flipped), no_unwind))]
+pub(crate) fn shift_by_margins<F: FrameFloat>(rect: [f32; 2], margin: [f32; 2], fraction: f32, flipped: bool) -> [f32; 2] {
+    let shift = F::subtract(margin[0], F::multiply(fraction, F::add(margin[0], margin[1])));
+    if !flipped { [F::add(rect[0], shift), F::add(rect[1], shift)] }
+    else { [F::subtract(rect[0], shift), F::subtract(rect[1], shift)] }
 }
 
 #[inline(always)]
@@ -353,27 +391,6 @@ pub(crate) fn window_overflow<F: FrameFloat>(win_high: f32, behavior: WindowOver
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn block_inline_edges<F: FloatBounds>([left, right]: [f32; 2], size: f32, [left_margin, right_margin]: [f32; 2],
-    [left_auto, right_auto]: [bool; 2], flipped: bool,
-) -> [f32; 2] {
-    let spare = F::max(right - left - size - left_margin - right_margin, 0.0);
-    let auto_count = left_auto as usize + right_auto as usize;
-    let (margin, auto) = if flipped { (right_margin, right_auto) } else { (left_margin, left_auto) };
-    #[cfg(verus_keep_ghost)]
-    proof! { assert(auto ==> 0 < auto_count <= 2); }
-    let leading = if auto { spare / auto_count as f32 } else { margin };
-    if flipped {
-        let end = right - leading;
-        [end - size, end]
-    } else {
-        let start = left + leading;
-        [start, start + size]
-    }
-}
-
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn grid_track_size<F: FloatBounds>(size: f32, [pad_start, pad_end]: [f32; 2], spacing: f32, n: f32) -> f32 {
     F::max((size - pad_start - pad_end - spacing * (n - 1.0)) / F::max(n, 1.0), 0.0)
 }
@@ -421,5 +438,25 @@ mod tests {
         assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::End, true), [16.0, 116.0]);
         // It mirrors `Pixels` from the origin edge.
         assert_eq!(at(Pos::Pixels(16.0), Anchor::Start, true), [684.0, 784.0]);
+    }
+
+    #[test]
+    fn margins_offset_a_free_box_as_css_does() {
+        let placed = |pos, anchor, flipped, margin| {
+            let rect = resolve_position::<RustFloat>([0.0, 800.0], pos, anchor, flipped, 100.0);
+            shift_by_margins::<RustFloat>(rect, margin, margin_fraction(pos, anchor), flipped)
+        };
+        // `left: 50%; margin-left: -8px`: a slider thumb centered on its value.
+        assert_eq!(placed(Pos::Frac(0.5), Anchor::Start, false, [-8.0, 0.0]), [392.0, 492.0]);
+        // `left: 16px; margin-left: 4px`: the start margin pushes it in.
+        assert_eq!(placed(Pos::Pixels(16.0), Anchor::Start, false, [4.0, 30.0]), [20.0, 120.0]);
+        // `right: 16px; margin-right: 4px`: the end margin pulls it back.
+        assert_eq!(placed(Pos::PixelsFromEnd(16.0), Anchor::End, false, [30.0, 4.0]), [680.0, 780.0]);
+        // Centered: the two margins weigh equally.
+        assert_eq!(placed(Pos::Center, Anchor::Start, false, [10.0, 4.0]), [353.0, 453.0]);
+        // A flipped axis moves the other way: its start is the right edge.
+        assert_eq!(placed(Pos::Pixels(16.0), Anchor::Start, true, [4.0, 0.0]), [680.0, 780.0]);
+        // No margins, no move.
+        assert_eq!(placed(Pos::Frac(0.25), Anchor::Start, false, [0.0, 0.0]), [200.0, 300.0]);
     }
 }

@@ -90,7 +90,7 @@ fn rounded_stack_and_grid_keep_preorder_and_parent_local_bits() {
     tree.params[4].disabled = true;
     tree.params[6].grid_span = Xy::new(3, 2);
     tree.params[12].free_placement = true;
-    tree.params[17].children_layout = ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 };
+    tree.params[17].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
     tree.params[17].padding.x[0] = 0.225;
     let window = Xy::new(120.0, 10.0);
     let scale = 1.25_f64;
@@ -100,8 +100,8 @@ fn rounded_stack_and_grid_keep_preorder_and_parent_local_bits() {
     let snap = |edge: f32| ((f64::from(edge) * scale).round() / scale) as f32;
     let bits = |rect: XyRect| Xy::new(rect.x.map(f32::to_bits), rect.y.map(f32::to_bits));
     for mode in [
-        ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 0.05 },
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Count(7), main_axis: Axis::X, spacing_x: 0.05, spacing_y: 0.15, backfill: false },
+        ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.05, lines: None },
+        ChildrenLayout::Grid { columns: MainAxisCellSize::Count(7), main_axis: Axis::X, spacing_x: 0.05, spacing_y: 0.15, backfill: false, lanes: false },
     ] {
         tree.params[0].children_layout = mode;
         let (mut raw_tree, mut rounded) = (tree.clone(), tree.clone());
@@ -111,24 +111,11 @@ fn rounded_stack_and_grid_keep_preorder_and_parent_local_bits() {
         assert_eq!(raw_tree.write_order, expected_order);
         assert_eq!(rounded.write_order, expected_order);
         assert!(rounded.output[4].is_none());
-        if matches!(mode, ChildrenLayout::Stack { .. }) {
-            let mut general = tree.clone();
-            // This resolves to zero after bypassing the plain Start prefix.
-            general.params[1].margin.x[1] = Margin::AUTO;
-            general.solve_layout(window);
-            assert_eq!(general.write_order, expected_order);
-            for &node in &expected_order {
-                let (absolute, local) = raw_tree.output[node].unwrap();
-                let (general_absolute, general_local) = general.output[node].unwrap();
-                assert_eq!(bits(absolute), bits(general_absolute));
-                assert_eq!(bits(local), bits(general_local));
-            }
-        }
         let general_grid = matches!(mode, ChildrenLayout::Grid { .. }).then(|| {
             let mut general = tree.clone();
             for params in &mut general.params[1..] {
-                // Grid resolves an auto margin to zero, through the general position resolver.
-                params.margin.x[1] = Margin::AUTO;
+                // An explicit zero margin, through the general position resolver.
+                params.margin.x[1] = Margin::px(0.0).unwrap();
             }
             general.layout.set_pixel_scale(Some(PixelScale::new(scale as f32).unwrap()));
             general.solve_layout(window);
@@ -210,12 +197,12 @@ fn a_retained_width_grid_supplies_a_nonzero_cell_to_a_rebuilt_subtree() {
         size: Xy::new(Size::Pixels(60.0), Size::Pixels(80.0)),
         children_layout: ChildrenLayout::Grid {
             columns: MainAxisCellSize::Width(30.0), main_axis: Axis::X,
-            spacing_x: 0.0, spacing_y: 0.0, backfill: true,
+            spacing_x: 0.0, spacing_y: 0.0, backfill: true, lanes: false
         },
         ..LayoutParams::DEFAULT
     };
     tree.params[2] = LayoutParams {
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     };
     tree.solve_layout(window);
@@ -265,7 +252,7 @@ fn grid_replay_keeps_the_clean_spanned_cell_and_publishes_the_edited_subtree() {
             size: Xy::new(Size::Pixels(94.25), Size::Pixels(82.5)),
             children_layout: ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Width(30.0), main_axis: Axis::X,
-                spacing_x: 1.25, spacing_y: 2.25, backfill: true,
+                spacing_x: 1.25, spacing_y: 2.25, backfill: true, lanes: false
             },
             ..LayoutParams::DEFAULT
         };
@@ -279,7 +266,7 @@ fn grid_replay_keeps_the_clean_spanned_cell_and_publishes_the_edited_subtree() {
         tree.params[2] = LayoutParams {
             grid_span: Xy::new(1, 2),
             padding: Xy::new([1.75, 1.25], [2.5, 2.0]),
-            children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Center, spacing: 1.25 },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Center, spacing: 1.25, lines: None },
             ..LayoutParams::DEFAULT
         };
         tree.params[3].size = Xy::new(Size::Pixels(11.5), Size::Pixels(12.25));
@@ -324,7 +311,7 @@ fn a_retained_fractional_parent_supplies_its_size_to_a_rebuilt_subtree() {
     };
     tree.params[2] = LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     };
     tree.layout.set_pixel_scale(Some(PixelScale::new(2.0).unwrap()));
@@ -354,7 +341,7 @@ fn a_retained_fractional_parent_supplies_its_size_to_a_rebuilt_subtree() {
 #[test]
 fn partial_placement_rejects_ineligible_nodes_before_writing() {
     let mut tree = Adapter::default();
-    tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0 };
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0, lines: None };
     tree.solve_layout(Xy::new_symm(100.0));
     let rect = Xy::new([4.0, 84.0], [7.0, 87.0]);
     let output = tree.output;
@@ -408,8 +395,11 @@ fn partial_placement_requires_solved_sizes_throughout_the_visible_subtree() {
 #[test]
 fn partial_placement_rejects_a_new_wrap_bound_until_it_is_solved() {
     let mut tree = Adapter::default();
-    tree.params[1].children_layout = ChildrenLayout::Wrap {
-        axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, line_spacing: 0.0,
+    tree.params[1].children_layout = ChildrenLayout::Sequence {
+        axis: Axis::X,
+        arrange: Arrange::Start,
+        spacing: 0.0,
+        lines: Some(craft_layout::Lines::new(0.0)),
     };
     let window = Xy::new_symm(100.0);
     let rect = Xy::new_symm([10.0, 50.0]);
@@ -432,7 +422,7 @@ fn partial_placement_rejects_a_new_wrap_bound_until_it_is_solved() {
 #[test]
 fn partial_placement_writes_an_explicitly_free_child_and_its_descendants() {
     let mut tree = Adapter::default();
-    tree.params[0].children_layout = ChildrenLayout::Block;
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
     tree.params[1].free_placement = true;
     for params in &mut tree.params[1..=2] {
         params.size = Xy::new_symm(Size::Pixels(5.0));
@@ -452,11 +442,11 @@ fn rounded_local_coordinates_share_the_absolute_edges() {
         size: Xy::new(Size::Pixels(10.25), Size::Pixels(5.0)),
         position: Xy::new_symm(Pos::Pixels(0.3)),
         anchor: Xy::new_symm(Anchor::Start),
-        children_layout: ChildrenLayout::Block,
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     };
     tree.params[2] = LayoutParams {
-        size: Xy::new_symm(Size::Auto),
+        size: Xy::new(Size::Fill, Size::FitContent),
         content_measure: ContentMeasure::HeightForWidth,
         ..LayoutParams::DEFAULT
     };
@@ -598,7 +588,7 @@ fn numeric_width_grid_reuses_cells_only_while_columns_agree() {
         template.params[0] = LayoutParams {
             children_layout: ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Width(22.5), main_axis: main,
-                spacing_x: 0.375, spacing_y: 0.25, backfill: true,
+                spacing_x: 0.375, spacing_y: 0.25, backfill: true, lanes: false
             },
             ..LayoutParams::DEFAULT
         };
@@ -695,7 +685,7 @@ fn checked_solve_compares_placement_even_when_every_size_agrees() {
     tree.next[1] = Some(2);
     tree.params[0].children_layout = ChildrenLayout::Grid {
         columns: MainAxisCellSize::Count(2), main_axis: Axis::X,
-        spacing_x: 0.0, spacing_y: 0.0, backfill: true,
+        spacing_x: 0.0, spacing_y: 0.0, backfill: true, lanes: false
     };
     for node in [1, 2] {
         tree.params[node].size = Xy::new_symm(Size::Pixels(10.0));
@@ -768,7 +758,7 @@ fn unspecified_child_list_edits_handle_reorder_removal_and_reused_ids() {
     tree.first[1] = None;
     tree.next[1] = Some(2);
     tree.parent[2] = Some(0);
-    tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 3.0 };
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 3.0, lines: None };
     tree.params[1].size.x = Size::Pixels(15.0);
     tree.params[2].size.x = Size::Fill;
     tree.solve_layout(window);
@@ -897,7 +887,7 @@ fn leaving_a_stack_flow_repositions_retained_siblings() {
     tree.parent[2] = Some(0);
     tree.first[1] = None;
     tree.next[1] = Some(2);
-    tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 3.0 };
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 3.0, lines: None };
     tree.params[1].size = Xy::new_symm(Size::Pixels(14.0));
     tree.params[2].size = Xy::new_symm(Size::Pixels(21.0));
     let window = Xy::new_symm(100.0);
@@ -952,7 +942,7 @@ fn reattaching_a_detached_subtree_rebuilds_its_block_and_descendant_caches() {
     tree.parent[3] = Some(2);
     tree.params[1].size = Xy::new_symm(Size::Pixels(80.0));
     tree.params[2].size = Xy::new_symm(Size::Pixels(60.0));
-    tree.params[2].children_layout = ChildrenLayout::Block;
+    tree.params[2].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
     tree.params[3].size = Xy::new_symm(Size::FitContent);
     tree.params[3].image = Some(Xy::new(21.0, 8.0));
     tree.solve_layout(window);
@@ -1025,7 +1015,7 @@ fn first_unlocalized_edit_after_full_solves_reuses_unchanged_pixel_sizes() {
     tree.next[1] = Some(2);
     tree.parent[2] = Some(0);
     tree.params[0].size = Xy::new_symm(Size::Pixels(80.0));
-    tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0 };
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, lines: None };
     tree.params[1].size = Xy::new_symm(Size::Pixels(11.0));
     tree.params[2].size = Xy::new_symm(Size::Pixels(14.0));
     let window = Xy::new_symm(80.0);
@@ -1052,7 +1042,7 @@ fn reordering_fixed_root_stack_children_only_repositions_them() {
     tree.parent[2] = Some(0);
     tree.first[1] = None;
     tree.next[1] = Some(2);
-    tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0 };
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, lines: None };
     tree.params[1].size = Xy::new_symm(Size::Pixels(12.0));
     tree.params[2].size = Xy::new(Size::Pixels(10.25), Size::FitContent);
     tree.params[2].content_measure = ContentMeasure::HeightForWidth;
@@ -1235,10 +1225,11 @@ fn check_fill_leaf_count(main: Axis, cross: Axis) {
         params.size[main] = if index == 0 { Size::Pixels(100.0) } else { Size::Fill };
         params.size[cross] = if index < 2 { Size::FitContent } else { Size::Pixels(2.25 + index as f32) };
         if index < 2 {
-            params.children_layout = ChildrenLayout::Stack {
+            params.children_layout = ChildrenLayout::Sequence {
                 axis: if index == 0 { cross } else { main },
                 arrange: Arrange::Start,
                 spacing: 0.35,
+                lines: None,
             };
         }
     }
@@ -1313,14 +1304,17 @@ fn cross_fill_line_matches_late_fallback() {
         tree.params[0].size[main] = Size::FitContent;
         tree.params[0].padding[cross] = [5.75, 0.5];
         tree.params[0].padding[main] = [1.25, 2.75];
-        tree.params[0].children_layout = ChildrenLayout::Stack {
-            axis: main, arrange: Arrange::Start, spacing: 0.1875,
+        tree.params[0].children_layout = ChildrenLayout::Sequence {
+            axis: main,
+            arrange: Arrange::Start,
+            spacing: 0.1875,
+            lines: None,
         };
         let cross_margins = [
             [Margin::ZERO, Margin::ZERO],
             [margin(0.75), margin(-0.25)],
             [margin(28.5), margin(17.0)],
-            [Margin::AUTO, margin(-3.0)],
+            [Margin::ZERO, margin(-3.0)],
             [margin(-6.5), margin(0.25)],
             [margin(-2.5), margin(2.5)],
         ];
@@ -1365,9 +1359,9 @@ fn cross_fill_line_matches_late_fallback() {
 fn prepared_stack_rows_are_separate_from_enclosing_grid_and_wrap_metrics() {
     const N: usize = 11;
     let modes = [
-        ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0, line_spacing: 0.5 },
+        ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0, lines: Some(craft_layout::Lines::new(0.5)) },
         ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Count(2), main_axis: Axis::X, spacing_x: 1.25, spacing_y: 0.5, backfill: false,
+            columns: MainAxisCellSize::Count(2), main_axis: Axis::X, spacing_x: 1.25, spacing_y: 0.5, backfill: false, lanes: false
         },
     ];
     for parent_mode in modes {
@@ -1390,8 +1384,11 @@ fn prepared_stack_rows_are_separate_from_enclosing_grid_and_wrap_metrics() {
             tree.params[id].size = Xy::new(Size::Pixels(32.0 + id as f32 * 3.5), Size::FitContent);
             tree.params[id].padding = Xy::new([0.25, 0.75], [0.125, 1.375]);
             tree.params[id].position = Xy::new_symm(Pos::Start);
-            tree.params[id].children_layout = ChildrenLayout::Stack {
-                axis: Axis::Y, arrange: Arrange::Start, spacing: 0.15,
+            tree.params[id].children_layout = ChildrenLayout::Sequence {
+                axis: Axis::Y,
+                arrange: Arrange::Start,
+                spacing: 0.15,
+                lines: None,
             };
         }
         for id in 3..=8 {
@@ -1430,9 +1427,9 @@ fn fixed_fraction_ratio_run_preserves_nested_output_and_fallback() {
     for outer in [
         ChildrenLayout::Grid {
             columns: MainAxisCellSize::Count(2), main_axis: Axis::X,
-            spacing_x: 0.375, spacing_y: 0.625, backfill: false,
+            spacing_x: 0.375, spacing_y: 0.625, backfill: false, lanes: false
         },
-        ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.125, line_spacing: 0.5 },
+        ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.125, lines: Some(craft_layout::Lines::new(0.5)) },
     ] {
         for axis in [Axis::X, Axis::Y] {
             let mut fast = Adapter::<N> {
@@ -1457,7 +1454,7 @@ fn fixed_fraction_ratio_run_preserves_nested_output_and_fallback() {
                 size: Xy::new(Size::Pixels(113.25), Size::Pixels(89.125)),
                 position: Xy::new_symm(Pos::Start),
                 padding: Xy::new([0.375, 0.5], [0.625, -0.125]),
-                children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 0.375 },
+                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 0.375, lines: None },
                 ..LayoutParams::DEFAULT
             };
             fast.params[2] = LayoutParams {
@@ -1478,7 +1475,7 @@ fn fixed_fraction_ratio_run_preserves_nested_output_and_fallback() {
                     size,
                     position: Xy::new_symm(Pos::Start),
                     margin: if offset % 2 == 0 {
-                        Xy::new([Margin::px(0.375).unwrap(), Margin::AUTO], [Margin::ZERO, Margin::px(-0.5).unwrap()])
+                        Xy::new([Margin::px(0.375).unwrap(), Margin::ZERO], [Margin::ZERO, Margin::px(-0.5).unwrap()])
                     } else { Xy::new_symm([Margin::ZERO; 2]) },
                     ..LayoutParams::DEFAULT
                 };
@@ -1550,19 +1547,19 @@ fn warm_wrap_rows_keep_preorder_and_exact_edges_after_fallback() {
         write_order: Vec::new(),
         retained: false,
     };
-    tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.25 };
+    tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.25, lines: None };
     tree.params[GRID].children_layout = ChildrenLayout::Grid {
-        columns: MainAxisCellSize::Count(2), main_axis: Axis::X, spacing_x: 0.125, spacing_y: 0.5, backfill: false,
+        columns: MainAxisCellSize::Count(2), main_axis: Axis::X, spacing_x: 0.125, spacing_y: 0.5, backfill: false, lanes: false
     };
     tree.params[GRID].size = Xy::new(Size::Pixels(40.0), Size::FitContent);
-    tree.params[STACK].children_layout = ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.25 };
+    tree.params[STACK].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.25, lines: None };
     tree.params[STACK].size = Xy::new(Size::Pixels(10.0), Size::FitContent);
     for child in &mut tree.params[STACK + 1..VERTICAL] {
         child.size = Xy::new(Size::Fill, Size::Pixels(1.625));
         child.position = Xy::new_symm(Pos::Start);
     }
     for (wrap, axis) in [(HORIZONTAL, Axis::X), (VERTICAL, Axis::Y)] {
-        tree.params[wrap].children_layout = ChildrenLayout::Wrap { axis, arrange: Arrange::Start, spacing: 0.125, line_spacing: 0.625 };
+        tree.params[wrap].children_layout = ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 0.125, lines: Some(craft_layout::Lines::new(0.625)) };
         tree.params[wrap].size = Xy::new_symm(Size::FitContent);
         tree.params[wrap].size[axis] = Size::Pixels(12.0);
         for (offset, child) in tree.params[wrap + 1..wrap + LEAVES + 1].iter_mut().enumerate() {
@@ -1646,8 +1643,7 @@ fn checked_flow_replay_matches_the_full_adapter_view() {
         assert_eq!(rectangles(tree), rectangles(&full));
     };
     for mode in [
-        ChildrenLayout::Block,
-        ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.75, line_spacing: 1.0 },
+        ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.75, lines: Some(craft_layout::Lines::new(1.0)) },
     ] {
         let window = Xy::new(41.0, 0.0);
         let mut tree = Measured {
@@ -1713,10 +1709,10 @@ fn checked_flow_replay_matches_the_full_adapter_view() {
         height: [0.0, 0.0, 7.25, 12.5],
         calls: [0; 4],
     };
-    tree.tree.params[0].children_layout = ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0 };
+    tree.tree.params[0].children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
     tree.tree.params[1] = LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.75, line_spacing: 1.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.75, lines: Some(craft_layout::Lines::new(1.0)) },
         ..LayoutParams::DEFAULT
     };
     tree.tree.params[2].size = Xy::new(Size::Frac(0.5), Size::FitContent);
@@ -1741,8 +1737,7 @@ fn flow_replay_publishes_exact_rounded_rectangles_in_document_order() {
     let scale = PixelScale::new(1.25).unwrap();
     let bits = |r: XyRect| [r.x.map(f32::to_bits), r.y.map(f32::to_bits)];
     let modes = [
-        ChildrenLayout::Block,
-        ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::SpaceAround, spacing: 0.75, line_spacing: 2.125 },
+        ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::SpaceAround, spacing: 0.75, lines: Some(craft_layout::Lines::new(2.125)) },
     ];
     for mode in modes {
         for retained in [false, true] {
@@ -1781,10 +1776,7 @@ fn flow_replay_publishes_exact_rounded_rectangles_in_document_order() {
                 match frame {
                     0 => {
                         let old = tree.params[4];
-                        match mode {
-                            ChildrenLayout::Block => tree.params[4].size.y = Size::Pixels(16.5),
-                            _ => tree.params[4].size.x = Size::Pixels(16.5),
-                        }
+                        tree.params[4].size.x = Size::Pixels(16.5);
                         tree.register_node_change(4, &old);
                     }
                     1 => window.x = 28.75,
@@ -1824,25 +1816,34 @@ fn flow_replay_publishes_exact_rounded_rectangles_in_document_order() {
 fn width_grid_updates_a_fixed_cross_stack_around_ready_intrinsic_leaves() {
     const N: usize = 6;
     let mut params = [LayoutParams::DEFAULT; N];
-    params[0].children_layout = ChildrenLayout::Stack {
-        axis: Axis::Y, arrange: Arrange::Start, spacing: 2.25,
+    params[0].children_layout = ChildrenLayout::Sequence {
+        axis: Axis::Y,
+        arrange: Arrange::Start,
+        spacing: 2.25,
+        lines: None,
     };
     params[0].padding.x = [3.5, 1.25];
     params[1].children_layout = ChildrenLayout::Grid {
         main_axis: Axis::X, columns: MainAxisCellSize::Width(20.0),
-        spacing_x: 3.25, spacing_y: 4.0, backfill: false,
+        spacing_x: 3.25, spacing_y: 4.0, backfill: false, lanes: false
     };
     params[1].size.y = Size::FitContent;
     params[1].padding.x = [0.5, 1.75];
     params[2].size.y = Size::Pixels(10.0);
-    params[2].children_layout = ChildrenLayout::Stack {
-        axis: Axis::X, arrange: Arrange::SpaceBetween, spacing: 1.375,
+    params[2].children_layout = ChildrenLayout::Sequence {
+        axis: Axis::X,
+        arrange: Arrange::SpaceBetween,
+        spacing: 1.375,
+        lines: None,
     };
     params[3].size = Xy::new(Size::FitContent, Size::Pixels(3.5));
     params[3].image = Some(Xy::new(6.25, 0.0));
     params[4].size.y = Size::Pixels(8.0);
-    params[4].children_layout = ChildrenLayout::Wrap {
-        axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, line_spacing: 1.0,
+    params[4].children_layout = ChildrenLayout::Sequence {
+        axis: Axis::X,
+        arrange: Arrange::Start,
+        spacing: 2.0,
+        lines: Some(craft_layout::Lines::new(1.0)),
     };
     params[5].size = Xy::new(Size::FitContent, Size::Pixels(4.25));
     params[5].image = Some(Xy::new(4.125, 0.0));

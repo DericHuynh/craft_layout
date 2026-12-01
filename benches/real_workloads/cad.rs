@@ -17,10 +17,11 @@ fn stack(axis: Axis, size: Xy<Size>, spacing: f32, padding: f32) -> LayoutParams
         size,
         position: Xy::new_symm(Pos::Start),
         padding: Xy::new_symm([padding; 2]),
-        children_layout: ChildrenLayout::Stack {
+        children_layout: ChildrenLayout::Sequence {
             axis,
             arrange: Arrange::Start,
             spacing,
+            lines: None,
         },
         ..LayoutParams::DEFAULT
     }
@@ -190,11 +191,11 @@ fn docked_viewport() -> Case {
         .add_node(
             &root,
             LayoutParams {
-                children_layout: ChildrenLayout::Wrap {
+                children_layout: ChildrenLayout::Sequence {
                     axis: Axis::X,
                     arrange: Arrange::Start,
                     spacing: 8.0,
-                    line_spacing: 4.0,
+                    lines: Some(craft_layout::Lines::new(4.0)),
                 },
                 ..stack(Axis::X, Xy::new(Size::Fill, Size::FitContent), 8.0, 4.0)
             },

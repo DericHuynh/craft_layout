@@ -4,20 +4,23 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use super::common::{Disableable, styled_component};
+use crate::name::IdSpec;
+use super::common::Disableable;
 use super::icon::{Icon, IconName};
 use crate::a11y::Role;
-use crate::events::Key;
 use crate::reactive::untrack;
-use crate::style::{StyleRefinement, Styled, StyledExt};
-use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Prop, Text, TextSource, View, constant, div, h_flex, scoped, text};
+use crate::events::ClickEvent;
+use crate::looks::{TabPart, TabsOptions};
+use crate::model::{Bound, IntoModel, Model};
+use crate::style::{StyleRefinement, Styled};
+use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Text, TextSource, View, scoped, text};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+crate::open_enum! {
 /// How a tab bar looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TabVariant {
+pub enum TabVariant in tab_variant_views {
     /// A line under the selected tab.
     #[default]
     Underline,
@@ -28,19 +31,22 @@ pub enum TabVariant {
     /// Outlined tabs.
     Outline,
 }
+}
 
-/// One tab.
-pub struct Tab<'a> {
+/// One tab: the value it selects, and how it reads.
+pub struct Tab<'a, V> {
+    value: V,
     label: Option<TextSource<'a>>,
     accessibility_label: Option<Text<'a>>,
     icon: Option<IconName>,
     disabled: bool,
-    on_click: Option<Box<dyn Fn() + 'a>>,
+    on_click: Option<Box<dyn Fn(&ClickEvent) + 'a>>,
 }
 
-impl<'a> Tab<'a> {
-    pub fn new() -> Self {
-        Self { label: None, accessibility_label: None, icon: None, disabled: false, on_click: None }
+impl<'a, V> Tab<'a, V> {
+    /// The tab selecting `value`.
+    pub fn new(value: V) -> Self {
+        Self { value, label: None, accessibility_label: None, icon: None, disabled: false, on_click: None }
     }
 
     pub fn label(mut self, label: impl IntoText<'a>) -> Self {
@@ -59,20 +65,14 @@ impl<'a> Tab<'a> {
         self
     }
 
-    /// Called when it is clicked, unless the bar has its own `on_click`.
-    pub fn on_click(mut self, on_click: impl Fn() + 'a) -> Self {
+    /// Called when it is activated (after the bar selects it).
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent) + 'a) -> Self {
         self.on_click = Some(Box::new(on_click));
         self
     }
 }
 
-impl Default for Tab<'_> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<'a> Disableable<'a> for Tab<'a> {
+impl<'a, V> Disableable<'a> for Tab<'a, V> {
     /// A disabled tab can't be selected; it is not reactive.
     fn disabled(mut self, disabled: impl IntoProp<'a, bool>) -> Self {
         self.disabled = untrack(|| disabled.into_prop().get());
@@ -80,44 +80,52 @@ impl<'a> Disableable<'a> for Tab<'a> {
     }
 }
 
-/// A row of tabs, one of them selected.
-pub struct TabBar<'a> {
-    id: Text<'a>,
-    tabs: Vec<Tab<'a>>,
-    selected: Prop<'a, usize>,
-    on_click: Option<Box<dyn Fn(usize) + 'a>>,
+/// A row of tabs, one of them selected: tabs select values of the app's
+/// type `V` (an enum, matched exhaustively by the content it switches),
+/// and the selected value is a model.
+pub struct TabBar<'a, V> {
+    id: Option<IdSpec>,
+    tabs: Vec<Tab<'a, V>>,
+    selected: Option<Model<'a, V>>,
     variant: TabVariant,
     prefix: Option<View<'a>>,
     suffix: Option<View<'a>>,
     style: StyleRefinement,
 }
 
-styled_component!(TabBar<'_>);
+impl<V> Styled for TabBar<'_, V> {
+    #[inline(always)]
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
 
-impl<'a> TabBar<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), tabs: Vec::new(), selected: constant(0), on_click: None, variant: TabVariant::Underline, prefix: None, suffix: None, style: StyleRefinement::default() }
+impl<'a, V: Clone + PartialEq + 'a> TabBar<'a, V> {
+    pub fn new() -> Self {
+        Self { id: None, tabs: Vec::new(), selected: None, variant: TabVariant::Underline, prefix: None, suffix: None, style: StyleRefinement::default() }
     }
 
-    pub fn child(mut self, tab: Tab<'a>) -> Self {
+    pub fn child(mut self, tab: Tab<'a, V>) -> Self {
         self.tabs.push(tab);
         self
     }
 
-    pub fn children(mut self, tabs: impl IntoIterator<Item = Tab<'a>>) -> Self {
+    pub fn children(mut self, tabs: impl IntoIterator<Item = Tab<'a, V>>) -> Self {
         self.tabs.extend(tabs);
         self
     }
 
-    pub fn selected_index(mut self, selected: impl IntoProp<'a, usize>) -> Self {
-        self.selected = selected.into_prop();
+    /// The selected tab's value: a signal it changes, a store field,
+    /// `controlled(…)`, or read-only. Without one, the bar keeps its own,
+    /// starting at the first tab.
+    pub fn selected(mut self, selected: impl IntoModel<'a, V>) -> Self {
+        self.selected = Some(selected.into_model());
         self
     }
 
-    /// Called with the index of the tab chosen. It replaces the tabs' own
-    /// `on_click`.
-    pub fn on_click(mut self, on_click: impl Fn(usize) + 'a) -> Self {
-        self.on_click = Some(Box::new(on_click));
+    /// An id: say that something refers to this bar.
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self {
+        self.id = Some(IdSpec::Key(crate::name::intern(&key)));
         self
     }
 
@@ -151,24 +159,35 @@ impl<'a> TabBar<'a> {
     }
 }
 
-struct BarState<'a> {
-    selected: Prop<'a, usize>,
-    on_click: Option<Box<dyn Fn(usize) + 'a>>,
-    tab_clicks: Vec<Option<Box<dyn Fn() + 'a>>>,
-    disabled: Vec<bool>,
-    refs: Vec<&'a NodeRef>,
+impl<'a, V: Clone + PartialEq + 'a> Default for TabBar<'a, V> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
-impl BarState<'_> {
-    /// Choose tab `index`: the bar's callback, or else the tab's.
-    fn choose(&self, index: usize) {
+struct BarState<'c, V> {
+    values: Vec<V>,
+    selected: Bound<'c, V>,
+    tab_clicks: Vec<Option<Box<dyn Fn(&ClickEvent) + 'c>>>,
+    disabled: Vec<bool>,
+    refs: Vec<&'c NodeRef>,
+}
+
+impl<V: Clone + PartialEq> BarState<'_, V> {
+    /// The selected tab's index (the first if the value is none of them).
+    fn index(&self) -> usize {
+        let selected = self.selected.get();
+        self.values.iter().position(|value| *value == selected).unwrap_or(0)
+    }
+
+    /// Select tab `index`, then let it hear its click.
+    fn choose(&self, index: usize, event: Option<&ClickEvent>) {
         if self.disabled.get(index).copied().unwrap_or(true) {
             return;
         }
-        match (&self.on_click, self.tab_clicks.get(index)) {
-            (Some(on_click), _) => on_click(index),
-            (None, Some(Some(on_click))) => on_click(),
-            _ => {}
+        self.selected.set(self.values[index].clone());
+        if let (Some(event), Some(Some(on_click))) = (event, self.tab_clicks.get(index)) {
+            on_click(event);
         }
     }
 
@@ -183,97 +202,81 @@ impl BarState<'_> {
         if let Some(el) = untrack(|| self.refs[index].get()) {
             el.focus();
         }
-        self.choose(index);
+        self.choose(index, None);
     }
 }
 
-impl<'a> IntoView<'a> for TabBar<'a> {
+impl<'a, V: Clone + PartialEq + 'a> IntoView<'a> for TabBar<'a, V> {
     fn into_view(self) -> View<'a> {
-        let TabBar { id, tabs, selected, on_click, variant, prefix, suffix, style } = self;
+        let TabBar { id, tabs, selected, variant, prefix, suffix, style } = self;
         scoped(move |cx| {
             let mut labels = Vec::new();
+            let mut values = Vec::new();
             let mut tab_clicks = Vec::new();
             let mut disabled = Vec::new();
             let mut refs = Vec::new();
             for tab in tabs {
                 labels.push((tab.label, tab.accessibility_label, tab.icon));
+                values.push(tab.value);
                 tab_clicks.push(tab.on_click);
                 disabled.push(tab.disabled);
                 refs.push(cx.node_ref());
             }
-            let state = cx.alloc(BarState { selected, on_click, tab_clicks, disabled, refs });
+            let selected = match selected {
+                Some(model) => model,
+                None => Model::local(values.first().cloned().expect("a tab bar has a tab when it has no model")),
+            };
+            let state = cx.alloc(BarState { values, selected: selected.mount(cx), tab_clicks, disabled, refs });
+            let look = |part| cx.look::<crate::looks::Tabs>(&TabsOptions { variant, part });
+            let tab_look: &crate::recipe::Look = cx.alloc(look(TabPart::Tab));
             let tabs = labels.into_iter().enumerate().map(move |(index, (label, accessibility_label, icon))| {
-                let is_selected = move || state.selected.get() == index;
+                let is_selected = move || state.index() == index;
                 let off = state.disabled[index];
-                h_flex()
+                row().items_center()
                     .role(Role::Tab)
                     .node_ref(state.refs[index])
                     .selected_state(is_selected)
-                    .when(off, |tab| tab.aria_disabled(true).opacity(0.5).cursor_not_allowed())
+                    .when(off, |tab| tab.aria_disabled(true).refine_style(&tab_look.disabled))
                     .when(!off, |tab| tab.focusable().cursor_pointer())
                     // The selected tab is the bar's one Tab stop.
                     .tab_stop(is_selected)
                     .when_some(accessibility_label, |tab, name| tab.aria_label(name))
-                    .items_center()
-                    .justify_center()
-                    .gap_1p5()
-                    .h_8()
-                    .px_3()
-                    .text_sm()
-                    .flex_shrink_0()
-                    .reactive(move |s| tab_style(s, variant, is_selected()))
-                    .on_click(move |_| state.choose(index))
+                    .look(tab_look)
+                    .reactive(move |s| if is_selected() { s.refine_style(&tab_look.selected) } else { s })
+                    .on_click(move |event| state.choose(index, Some(event)))
                     .when_some(icon, |tab, icon| tab.child(Icon::new(icon)))
                     .when_some(label, |tab, label| tab.child(text(label)))
             });
-            let list = h_flex()
+            // Tabs keep their size when the bar is narrow: it scrolls.
+            let list = tabs.fold(row().items_center(), |list, tab| list.item(tab, |it| it.flex_shrink_0()))
                 .role(Role::TabList)
-                .items_center()
-                .when(variant == TabVariant::Segmented, |list| list.p_1().gap_1().rounded_lg().bg(colors().muted))
-                .when(variant == TabVariant::Pill || variant == TabVariant::Outline, |list| list.gap_1())
+                .look(&look(TabPart::List))
                 .on_key_down(move |event| {
                     let count = state.disabled.len();
                     if count == 0 {
                         return;
                     }
-                    let current = untrack(|| state.selected.get()).min(count - 1);
-                    let next = match event.key {
-                        Key::Left => state.next_enabled(current, -1),
-                        Key::Right => state.next_enabled(current, 1),
-                        Key::Home => state.next_enabled(count - 1, 1),
-                        Key::End => state.next_enabled(0, -1),
+                    let current = untrack(|| state.index()).min(count - 1);
+                    let next = match event.kit_action() {
+                        Some(crate::keymap::KitAction::Left) => state.next_enabled(current, -1),
+                        Some(crate::keymap::KitAction::Right) => state.next_enabled(current, 1),
+                        Some(crate::keymap::KitAction::First) => state.next_enabled(count - 1, 1),
+                        Some(crate::keymap::KitAction::Last) => state.next_enabled(0, -1),
                         _ => return,
                     };
                     if let Some(next) = next {
                         state.move_to(next);
                     }
                     event.stop_propagation();
-                })
-                .children(tabs);
-            h_flex()
-                .id(id)
-                .items_center()
-                .gap_2()
-                .when(variant == TabVariant::Underline, |bar| bar.border_b_1().border_color(colors().border))
+                });
+            row().items_center()
+                .id_spec(id)
+                .look(&look(TabPart::Bar))
                 .when_some(prefix, |bar, prefix| bar.child(prefix))
                 .child(list)
-                .when_some(suffix, |bar, suffix| bar.child(div().ml_auto().child(suffix)))
+                .when_some(suffix, |bar, suffix| bar.item(column().child(suffix), |it| it.ml_auto()))
                 .refine_style(&style)
                 .into_view()
         })
-    }
-}
-
-fn tab_style(s: StyleRefinement, variant: TabVariant, selected: bool) -> StyleRefinement {
-    let c = colors();
-    match (variant, selected) {
-        (TabVariant::Underline, true) => s.text_color(c.foreground).border_b_2().border_color(c.primary).font_medium(),
-        (TabVariant::Underline, false) => s.text_color(c.muted_foreground).border_b_2().border_color(crate::style::Color::Fixed(crate::style::Rgba::TRANSPARENT)),
-        (TabVariant::Pill, true) => s.rounded_full().bg(c.primary).text_color(c.primary_foreground),
-        (TabVariant::Pill, false) => s.rounded_full().text_color(c.muted_foreground),
-        (TabVariant::Segmented, true) => s.h_7().rounded_md().bg(c.background).shadow_xs().text_color(c.foreground),
-        (TabVariant::Segmented, false) => s.h_7().rounded_md().text_color(c.muted_foreground),
-        (TabVariant::Outline, true) => s.rounded_md().border_1().border_color(c.border).bg(c.background).text_color(c.foreground),
-        (TabVariant::Outline, false) => s.rounded_md().border_1().border_color(crate::style::Color::Fixed(crate::style::Rgba::TRANSPARENT)).text_color(c.muted_foreground),
     }
 }

@@ -7,6 +7,16 @@ use craft_ui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    L,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+
 #[test]
 fn a_self_feeding_effect_cannot_hang_a_flush() {
     let (done, rx) = std::sync::mpsc::channel();
@@ -41,8 +51,8 @@ fn repeated_keys_keep_their_own_rows() {
     let (_root, ()) = root(|cx| {
         let items = cx.signal(vec![1, 1, 2]);
         let renders = cx.alloc(Cell::new(0));
-        let view = v_flex()
-            .id("l")
+        let view = column()
+            .id(Ids::L)
             .child(for_each(
                 move || items.get(),
                 |x| *x,
@@ -53,10 +63,10 @@ fn repeated_keys_keep_their_own_rows() {
             ))
             .into_view();
         let h = Harness::mount(cx, 100.0, 100.0, view);
-        assert_eq!(h.text("l"), "1 1 2");
+        assert_eq!(h.text(Ids::L), "1 1 2");
         items.set(vec![2, 1, 1, 1]);
         settle();
-        assert_eq!(h.text("l"), "2 1 1 1");
+        assert_eq!(h.text(Ids::L), "2 1 1 1");
         assert_eq!(renders.get(), 4, "the existing rows were kept; only the new 1 was made");
     });
 }
@@ -67,7 +77,7 @@ fn a_missing_context_says_which() {
     let result = std::panic::catch_unwind(|| {
         let _h = Harness::new(100.0, 100.0, |cx| {
             let _: &Missing = cx.expect_context();
-            div().into_view()
+            column().into_view()
         });
     });
     let message = result.expect_err("a missing context is an error");
@@ -91,7 +101,7 @@ fn a_task_ends_with_its_component() {
                     let _ = local.get();
                     f.set(true);
                 });
-                div().into_view()
+                column().into_view()
             },
         )
         .into_view();

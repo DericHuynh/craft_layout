@@ -7,12 +7,13 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::graph;
+use crate::name::{Id, IdKey};
 use crate::events::{self, Key, Modifiers, MouseButton};
 use crate::paint::{Bounds, Scene, to_svg};
 use crate::reactive::{self, Cx, RawScope, RawSignal, flush};
 use crate::style::Styled;
 use crate::theme::colors;
-use crate::view::{View, div, mount};
+use crate::view::{View, mount};
 
 crate::local::ui_local! {
     static CLOCK: core::cell::OnceCell<RawSignal<f64>> = core::cell::OnceCell::new();
@@ -72,24 +73,77 @@ pub fn settle() {
     }
 }
 
-/// What a harness action targets. Borrows the string it was made from.
+/// What a harness action targets: an element by [`Id`] (or a key, the
+/// one-segment path), by its text, or a window point.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum Target<'a> {
-    /// The element with this `id`.
-    Id(&'a str),
+    /// The element with this id.
+    Id(Id),
+    /// The element whose id's text form is this (`Page::Issues /
+    /// Issues::Row(42)`): for scripts outside Rust, which name ids as text.
+    IdText(&'a str),
     /// The smallest element whose text is exactly this.
     Text(&'a str),
     /// A window point.
     Point(f32, f32),
+    /// The first element in reading order with a role and a name:
+    /// `Role::Button.named(IssueMsg::Refresh)`. Tests accessibility too.
+    Role(RoleTarget<'a>),
+}
+
+/// An element by role and name (see [`Role::named`](crate::a11y::Role::named)).
+#[derive(Clone, Copy, Debug)]
+pub struct RoleTarget<'a> {
+    role: crate::a11y::Role,
+    name: RoleName<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum RoleName<'a> {
+    Message(crate::name::NameId),
+    Text(&'a str),
+}
+
+impl crate::a11y::Role {
+    /// The element with this role whose name is `message`, in any locale.
+    pub fn named(self, message: impl crate::name::Message) -> RoleTarget<'static> {
+        RoleTarget { role: self, name: RoleName::Message(crate::name::intern(&message)) }
+    }
+
+    /// The element with this role whose name is the text `name`.
+    pub fn labeled(self, name: &str) -> RoleTarget<'_> {
+        RoleTarget { role: self, name: RoleName::Text(name) }
+    }
+}
+
+impl<'a> From<RoleTarget<'a>> for Target<'a> {
+    fn from(target: RoleTarget<'a>) -> Self {
+        Target::Role(target)
+    }
 }
 
 impl<'a> From<&'a str> for Target<'a> {
-    /// `"#id"` targets an id; anything else targets text.
+    /// `"#Page::Issues / Issues::Row(42)"` targets an id by its text form
+    /// (for scripts); anything else targets text.
     fn from(target: &'a str) -> Self {
         match target.strip_prefix('#') {
-            Some(id) => Target::Id(id),
+            Some(id) => Target::IdText(id),
             None => Target::Text(target),
         }
+    }
+}
+
+impl From<Id> for Target<'_> {
+    fn from(id: Id) -> Self {
+        Target::Id(id)
+    }
+}
+
+impl<K: IdKey> From<K> for Target<'_> {
+    /// The element whose id is the one-segment path `key`.
+    fn from(key: K) -> Self {
+        Target::Id(Id::new(key))
     }
 }
 
@@ -149,7 +203,7 @@ impl Harness {
         });
         let observer = reactive::untrack(|| {
             // The window surface follows the theme, as GPUI-Kit's Root.
-            let surface = div().bg(colors().background).text_color(colors().foreground).text_sm();
+            let surface = column().bg(colors().background).text_color(colors().foreground).text_sm();
             let refinement = surface_refinement(surface);
             crate::view::bind(cx, move || {
                 let theme = crate::theme::theme();
@@ -171,14 +225,36 @@ impl Harness {
     }
 
     fn locate(&self, target: &Target<'_>) -> Option<Bounds> {
+        Self::locate_in(target, None)
+    }
+
+    /// Where `target` is drawn, among the elements under `within` (all
+    /// elements without it).
+    fn locate_in(target: &Target<'_>, within: Option<graph::El>) -> Option<Bounds> {
         settle();
-        graph::with(|graph| match target {
+        graph::with(|graph| {
+            let inside = |graph: &graph::Graph, el: graph::El| within.is_none_or(|root| graph.path(el).contains(&root));
+            match target {
             Target::Point(x, y) => Some(Bounds::new(*x, *y, 0.0, 0.0)),
-            Target::Id(id) => graph.all().into_iter().find(|&el| graph.data(el).and_then(|data| data.id()) == Some(*id)).and_then(|el| graph.bounds(el)),
+            Target::Id(id) => graph.find_id(*id).filter(|&el| inside(graph, el)).and_then(|el| graph.bounds(el)),
+            Target::IdText(text) => graph.find_id_text(text).filter(|&el| inside(graph, el)).and_then(|el| graph.bounds(el)),
+            Target::Role(RoleTarget { role, name }) => graph
+                .accessibility()
+                .into_iter()
+                .find(|node| {
+                    node.role == *role
+                        && match name {
+                            RoleName::Message(message) => node.label_message == Some(*message),
+                            RoleName::Text(text) => node.name == *text,
+                        }
+                        && inside(graph, node.element)
+                })
+                .map(|node| node.bounds),
             Target::Text(text) => {
                 let mut best: Option<(f32, Bounds)> = None;
                 for el in graph.all() {
                     if graph.text_content(el) == *text
+                        && inside(graph, el)
                         && let Some(bounds) = graph.bounds(el)
                     {
                         let area = bounds.width * bounds.height;
@@ -188,6 +264,7 @@ impl Harness {
                     }
                 }
                 best.map(|(_, bounds)| bounds)
+            }
             }
         })
         .flatten()
@@ -213,17 +290,27 @@ impl Harness {
         self.locate(&target).unwrap_or_else(|| panic!("no element matches {target:?}"))
     }
 
-    /// The text of the element with `id` and its descendants.
-    pub fn text(&self, id: &str) -> String {
+    /// Every visible text run in the window, in reading order: in the
+    /// identity locale, a run that isn't a message's key (`⟦…⟧`) never went
+    /// through a message.
+    pub fn texts(&self) -> Vec<String> {
         settle();
-        graph::with(|graph| {
-            graph.all()
-                .into_iter()
-                .find(|&el| graph.data(el).and_then(|data| data.id()) == Some(id))
-                .map(|el| graph.text_content(el))
-                .unwrap_or_default()
-        })
-        .unwrap_or_default()
+        graph::with(|graph| graph.texts()).unwrap_or_default()
+    }
+
+    /// Every visible text run with the box its glyphs are drawn in (each
+    /// line placed as painting places it): for checking that no text spills
+    /// over another.
+    pub fn text_inks(&self) -> Vec<(String, Bounds)> {
+        settle();
+        graph::with(|graph| graph.text_inks()).unwrap_or_default()
+    }
+
+    /// The text of the element with `id` and its descendants.
+    pub fn text(&self, id: impl Into<Id>) -> String {
+        let id = id.into();
+        settle();
+        graph::with(|graph| graph.find_id(id).map(|el| graph.text_content(el)).unwrap_or_default()).unwrap_or_default()
     }
 
     /// Move the pointer over `target`.
@@ -357,6 +444,11 @@ impl Harness {
     pub fn inspect<'t>(&self, target: impl Into<Target<'t>>) -> String {
         settle();
         let target = target.into();
+        // An id names the element itself (even one that takes no hits);
+        // anything else is what is hit at its point.
+        if let Target::Id(id) = target {
+            return graph::with(|graph| graph.find_id(id).map(|el| graph.inspect(el))).flatten().unwrap_or_default();
+        }
         let (x, y) = self.point(target);
         graph::with(|graph| graph.hit(x, y).map(|el| graph.inspect(el))).flatten().unwrap_or_default()
     }
@@ -365,6 +457,38 @@ impl Harness {
     pub fn accessibility(&self) -> Vec<crate::a11y::A11yNode> {
         settle();
         graph::with(|graph| graph.accessibility()).unwrap_or_default()
+    }
+
+    /// Do `input` (see [`crate::input`]): the one entry point the desktop
+    /// runner, the differential harness and scripts share.
+    pub fn apply(&mut self, input: &crate::input::Input<'_>) -> &mut Self {
+        use crate::input::Input;
+        match input {
+            Input::Click(target) => self.click(*target),
+            Input::RightClick(target) => self.right_click(*target),
+            Input::Hover(target) => self.hover(*target),
+            Input::Press(key, modifiers) => self.press_with(*key, *modifiers),
+            Input::Type(text) => self.type_text(text),
+            Input::Scroll(target, dy) => self.scroll(*target, *dy),
+            Input::Wait(ms) => self.advance(*ms),
+            Input::Resize(width, height) => self.resize(*width, *height),
+        }
+    }
+
+    /// The window's headless identity: every exposed element's id, role,
+    /// label and states, as a tree, with labels from `M`'s messages typed
+    /// (`STYLING.md` §4.10).
+    pub fn semantics<M: crate::name::Message>(&self) -> crate::a11y::Semantic<M> {
+        crate::a11y::semantic_tree(&self.accessibility())
+    }
+
+    /// Actions on the elements under the one with `id` only:
+    /// `app.within(row).click(Role::Checkbox.named(IssueMsg::Done))`.
+    pub fn within(&mut self, id: impl Into<Id>) -> Within<'_> {
+        let id = id.into();
+        settle();
+        let root = graph::with(|graph| graph.find_id(id)).flatten().unwrap_or_else(|| panic!("no element has the id {id}"));
+        Within { harness: self, root }
     }
 
     /// Element count, for diagnostics.
@@ -382,4 +506,43 @@ impl Drop for Harness {
 
 fn surface_refinement(mut div: crate::view::Div<'_>) -> crate::style::StyleRefinement {
     div.style().clone()
+}
+
+/// A harness narrowed to one element's subtree (see [`Harness::within`]).
+pub struct Within<'h> {
+    harness: &'h mut Harness,
+    root: graph::El,
+}
+
+impl Within<'_> {
+    fn point<'t>(&self, target: impl Into<Target<'t>>) -> (f32, f32) {
+        let target = target.into();
+        let bounds = Harness::locate_in(&target, Some(self.root)).unwrap_or_else(|| panic!("no element under the scope matches {target:?}"));
+        bounds.center()
+    }
+
+    /// Whether an element under the scope matches `target`.
+    pub fn exists<'t>(&self, target: impl Into<Target<'t>>) -> bool {
+        Harness::locate_in(&target.into(), Some(self.root)).is_some()
+    }
+
+    /// Where the element under the scope matching `target` is drawn.
+    pub fn bounds<'t>(&self, target: impl Into<Target<'t>>) -> Bounds {
+        let target = target.into();
+        Harness::locate_in(&target, Some(self.root)).unwrap_or_else(|| panic!("no element under the scope matches {target:?}"))
+    }
+
+    /// Click the element under the scope matching `target`.
+    pub fn click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
+        let point = self.point(target);
+        self.harness.click(point);
+        self
+    }
+
+    /// Move the pointer over the element under the scope matching `target`.
+    pub fn hover<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
+        let point = self.point(target);
+        self.harness.hover(point);
+        self
+    }
 }

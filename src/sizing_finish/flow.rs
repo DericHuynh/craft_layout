@@ -1,4 +1,4 @@
-//! Sizing continuations for wrapping lines and Block margins.
+//! Sizing continuations for wrapping lines.
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
@@ -24,16 +24,9 @@ use crate::solve::fill_compaction as fill;
 use crate::vec_memory::CapacityMemory;
 #[cfg(verus_keep_ghost)]
 use crate::vec_memory::capacity_limit;
-use crate::node_data::NodeLayoutData;
 use crate::vec_memory::VecMemory;
-#[path = "block.rs"]
-pub(crate) mod block;
 #[cfg(verus_keep_ghost)]
 use crate::declarations::Y;
-#[cfg(not(verus_keep_ghost))]
-use crate::flow::{BlockFlow, BlockItem, BlockMargins, BlockScalar as Scalar, edge_adjoins, implicit_edges, item_adjoins};
-#[cfg(verus_keep_ghost)]
-use crate::block_flow::kernel::{BlockFlow, BlockItem, BlockMargins, Scalar, edge_adjoins, implicit_edges, item_adjoins};
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -126,8 +119,7 @@ pub(crate) open spec fn cache_rows<A: FinishModel + ?Sized>(access: &A, slot: Re
 
 pub(crate) open spec fn flow_mode(layout: ChildrenLayout) -> sizing_requests::FlowMode {
     match layout {
-        ChildrenLayout::Block => sizing_requests::FlowMode::Block,
-        ChildrenLayout::Wrap { axis, .. } => sizing_requests::FlowMode::Wrap(axis is Y),
+        ChildrenLayout::Sequence { axis, lines: Some(_), .. } => sizing_requests::FlowMode::Wrap(axis is Y),
         _ => sizing_requests::FlowMode::Other,
     }
 }
@@ -137,20 +129,6 @@ fn snapshot_line_words<A: FinishModel + ?Sized>(access: &A) -> (words: Ghost<Map
     no_unwind
 {
     Ghost(access.wrap_words())
-}
-
-fn start_blocks() -> (index: Ghost<nat>)
-    ensures index@ == 0,
-    no_unwind
-{
-    Ghost(0nat)
-}
-
-fn step_block(index: Ghost<nat>) -> (next: Ghost<nat>)
-    ensures next@ == index@ + 1,
-    no_unwind
-{
-    Ghost(index@ + 1)
 }
 
 } // verus!
@@ -286,9 +264,7 @@ pub(crate) open spec fn line_range<A: FinishModel + ?Sized>(access: &A, slot: Re
 }
 
 pub(crate) open spec fn child_inputs<A: FinishModel + ?Sized>(access: &A, child: A::Id) -> sizing_child::ChildInputs {
-    let flags = access.finish_flags(child);
-    sizing_child::ChildInputs { layout: access.finish_layout(child), values: access.finish_values(child),
-        block_item: flags.is_block_item(), block_parent_auto_height: flags.0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0 }
+    sizing_child::ChildInputs { layout: access.finish_layout(child), values: access.finish_values(child) }
 }
 
 closed spec fn margin_extent<A: FlowShareModel + ?Sized>(size: f32, params: LayoutParams, vertical: bool) -> f32 {
@@ -656,7 +632,7 @@ proof fn matching_cross_traces<A: FlowShareModel + ?Sized>(
 /// `cross` axis.
 pub(crate) open spec fn child_cross_data<A: FinishModel + ?Sized>(a: &A, b: &A, child: A::Id, cross: bool) -> bool {
     let (x, y) = (child_inputs(a, child), child_inputs(b, child));
-    &&& x.layout == y.layout && x.block_item == y.block_item && x.block_parent_auto_height == y.block_parent_auto_height
+    &&& x.layout == y.layout
     &&& (a.finish_flags(child).0 & NodeFlags::WRAP_LINE_START != 0) == (b.finish_flags(child).0 & NodeFlags::WRAP_LINE_START != 0)
     &&& forall|kind: Kind| #[trigger] sizing_child::growth_reads(x, cross, true, kind)
         ==> sizing_child::input_word(x, cross, kind) == sizing_child::input_word(y, cross, kind)
@@ -778,7 +754,7 @@ pub(crate) closed spec fn segment_fill_rows<A: FlowShareModel + ?Sized>(access: 
 /// layout, its flag bits, and the `fill_reads` words.
 pub(crate) open spec fn child_fill_data<A: FinishModel + ?Sized>(a: &A, b: &A, child: A::Id, vertical: bool) -> bool {
     let (x, y) = (child_inputs(a, child), child_inputs(b, child));
-    &&& x.layout == y.layout && x.block_item == y.block_item && x.block_parent_auto_height == y.block_parent_auto_height
+    &&& x.layout == y.layout
     &&& forall|kind: Kind| #[trigger] sizing_child::fill_reads(x, vertical, kind)
         ==> sizing_child::input_word(x, vertical, kind) == sizing_child::input_word(y, vertical, kind)
 }
@@ -964,7 +940,7 @@ pub(crate) trait FlowShareModel: FinishModel {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) trait FlowAccess: IntrinsicRows + block::Model<Self::Id> + FlowShareModel {
+pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
     type MarkedScan<'a>: LineSource<Id = Self::Id, Metric = f32> where Self: 'a;
     type FreshScan<'a>: LineSource<Id = Self::Id, Metric = f32> where Self: 'a;
     type LineRecords<'a>: wrap_metrics::LineRecordAccess<Id = Self::Id> where Self: 'a;
@@ -1056,37 +1032,6 @@ pub(crate) trait FlowAccess: IntrinsicRows + block::Model<Self::Id> + FlowShareM
         no_unwind
     ))]
     fn return_fill_spill(&mut self, spill: Vec<fill::FillChild>);
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(record =>
-        ensures *record == self.block_record_value(node), record.values == self.finish_values(node),
-            record.flags == self.finish_flags(node), no_unwind
-    ))]
-    fn block_record(&self, node: Self::Id) -> &NodeLayoutData;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(record =>
-        ensures *record == old(self).block_record_value(node), *final(record) == final(self).block_record_value(node),
-            final(self).topology() == old(self).topology(), final(self).ready() == old(self).ready(),
-            final(self).wrap_effects() == old(self).wrap_effects(), final(self).block_margin_arena() == old(self).block_margin_arena(),
-            forall |id: Self::Id| id != node ==> #[trigger] final(self).block_record_value(id) == old(self).block_record_value(id),
-        no_unwind
-    ))]
-    fn edit_block_record(&mut self, node: Self::Id) -> &mut NodeLayoutData;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(arena =>
-        ensures arena@ == old(self).block_margin_arena(), final(arena)@ == final(self).block_margin_arena(),
-            arena.len() < isize::MAX as usize, final(self).topology() == old(self).topology(),
-            final(self).ready() == old(self).ready(), final(self).wrap_effects() == old(self).wrap_effects(),
-            forall |id: Self::Id| #[trigger] final(self).block_record_value(id) == old(self).block_record_value(id),
-            forall |id: Self::Id| #[trigger] final(self).finish_layout(id) == old(self).finish_layout(id),
-        no_unwind
-    ))]
-    fn block_margins(&mut self) -> &mut Vec<BlockMargins<Self::Block>>;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == Self::lift(value), no_unwind))]
-    fn lift_block(value: f32) -> Self::Block;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == Self::lower(value), no_unwind))]
-    fn lower_block(value: Self::Block) -> f32;
 }
 
 #[inline]
@@ -1123,6 +1068,22 @@ fn stamp_line<A: FlowAccess>(access: &mut A, slot: Request<A::Id>, first: Option
             metric_plan::stamp_preserves_other_words(run, run.len(), before, metric, bits, id);
         }
     }
+}
+
+/// The width the share scan breaks lines at (`break_limit`).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires valid_cursor(cache_rows(access, slot), first), ready_inputs(access, slot),
+    ensures out == break_limit(access, slot, axis, first, own, spacing),
+    no_unwind
+))]
+fn line_limit<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis, first: Option<A::Id>, own: f32, spacing: f32) -> f32 {
+    if !access.params(slot.node).children_layout.balanced() || first.is_none() {
+        return own;
+    }
+    let source = access.fresh_scan(slot, axis, first, Some(own), spacing);
+    let extents = line_kernel::line_extents::<_, A::ShareMemory>(&source, first);
+    crate::wrap_balance::balanced_limit::<A::Float>(&extents, own, spacing)
 }
 
 #[inline]
@@ -1323,7 +1284,7 @@ pub(crate) open spec fn share_inner<A: FinishModel + ?Sized>(access: &A, slot: R
 }
 
 pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
-    if access.finish_layout(slot.node).children_layout is Wrap {
+    if access.finish_layout(slot.node).children_layout.wraps() {
         0.0f32
     } else {
         let first = sizing_requests::child_at(cache_rows(access, slot), 0);
@@ -1342,7 +1303,7 @@ pub(crate) open spec fn same_stack_share_inputs<A: FlowShareModel + ?Sized>(
     let first_numeric = sizing_requests::child_at(cache_rows(numeric, slot), 0);
     let first_full = sizing_requests::child_at(cache_rows(full, slot), 0);
     &&& numeric.finish_layout(node).children_layout == full.finish_layout(node).children_layout
-    &&& !(numeric.finish_layout(node).children_layout is Wrap)
+    &&& !numeric.finish_layout(node).children_layout.wraps()
     &&& numeric.finish_values(node)[size] == full.finish_values(node)[size]
     &&& numeric.finish_layout(node).padding == full.finish_layout(node).padding
     &&& numeric.finish_child_count(node) == full.finish_child_count(node)
@@ -1373,10 +1334,35 @@ pub(crate) open spec fn share_line_writes<A: FlowShareModel + ?Sized>(before: &A
     } else { start }
 }
 
+/// The width a Wrap's share scan from `first` breaks lines at: its inner
+/// size `own`, or for a balanced wrap (`Lines::balance`) the balanced
+/// width over its items' extents (`wrap_balance::balanced`).
+pub(crate) open spec fn break_limit<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, axis: Axis,
+    first: Option<A::Id>, own: f32, spacing: f32) -> f32
+{
+    if access.finish_layout(slot.node).children_layout.balanced() && first.is_some() {
+        crate::wrap_balance::balanced::<A::Float>(wrap_plan::share_extents(suffix_scan_rows(access, slot, axis, first, false)), own, spacing)
+    } else { own }
+}
+
+/// Items a share scan reads alike have the same extents.
+pub(crate) proof fn share_extents_agree<I>(l: Seq<wrap_plan::Item<I, f32>>, r: Seq<wrap_plan::Item<I, f32>>)
+    requires same_share_items(l, r),
+    ensures wrap_plan::share_extents(l) == wrap_plan::share_extents(r),
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        assert(same_share_items(l.drop_last(), r.drop_last()));
+        share_extents_agree(l.drop_last(), r.drop_last());
+        assert(l.last() == l[l.len() - 1] && r.last() == r[r.len() - 1]);
+    }
+}
+
 /// A Wrap share scan from `first` to `next` writes `writes`, line by line,
-/// as the state `before` determines.
+/// as the state `before` determines: lines break within `limit`
+/// (`break_limit`), and their Fill items share `own`.
 pub(crate) open spec fn share_trace<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: f32,
-    spacing: f32, first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, next: Option<A::Id>) -> bool
+    limit: f32, spacing: f32, first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, next: Option<A::Id>) -> bool
     decreases remaining(cache_rows(before, slot), first),
 {
     if first == next { writes.len() == 0 }
@@ -1384,30 +1370,30 @@ pub(crate) open spec fn share_trace<A: FlowShareModel + ?Sized>(before: &A, slot
     else {
         let rows = cache_rows(before, slot);
         let items = suffix_scan_rows(before, slot, axis, first, false);
-        let i = choose |i: nat| line_endpoint::<A>(items, Some(own), spacing, i);
+        let i = choose |i: nat| line_endpoint::<A>(items, Some(limit), spacing, i);
         let stop = wrap_plan::at(items, i as int);
-        let m = line_summary::<A>(items, Some(own), spacing, i);
+        let m = line_summary::<A>(items, Some(limit), spacing, i);
         let head = share_line_writes(before, slot, axis, own, first, stop, m.count, m.has_fill, spacing);
         if remaining(rows, stop) < remaining(rows, first) {
             &&& writes.len() >= head.len() && writes.take(head.len() as int) == head
-            &&& share_trace(before, slot, axis, own, spacing, stop, writes.skip(head.len() as int), next)
+            &&& share_trace(before, slot, axis, own, limit, spacing, stop, writes.skip(head.len() as int), next)
         } else { false }
     }
 }
 
 /// Extending a share trace by the line from its end.
-proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: f32, spacing: f32,
+proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: f32, limit: f32, spacing: f32,
     first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, f: Option<A::Id>, i: nat)
     requires
-        share_trace(before, slot, axis, own, spacing, first, writes, f), f.is_some(),
-        line_endpoint::<A>(suffix_scan_rows(before, slot, axis, f, false), Some(own), spacing, i),
+        share_trace(before, slot, axis, own, limit, spacing, first, writes, f), f.is_some(),
+        line_endpoint::<A>(suffix_scan_rows(before, slot, axis, f, false), Some(limit), spacing, i),
         remaining(cache_rows(before, slot), wrap_plan::at(suffix_scan_rows(before, slot, axis, f, false), i as int))
             < remaining(cache_rows(before, slot), f),
     ensures ({
         let items = suffix_scan_rows(before, slot, axis, f, false);
         let stop = wrap_plan::at(items, i as int);
-        let m = line_summary::<A>(items, Some(own), spacing, i);
-        share_trace(before, slot, axis, own, spacing, first,
+        let m = line_summary::<A>(items, Some(limit), spacing, i);
+        share_trace(before, slot, axis, own, limit, spacing, first,
             writes + share_line_writes(before, slot, axis, own, f, stop, m.count, m.has_fill, spacing), stop)
     }),
     decreases remaining(cache_rows(before, slot), first),
@@ -1415,11 +1401,11 @@ proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Reques
     let rows = cache_rows(before, slot);
     let items = suffix_scan_rows(before, slot, axis, f, false);
     let stop = wrap_plan::at(items, i as int);
-    let m = line_summary::<A>(items, Some(own), spacing, i);
+    let m = line_summary::<A>(items, Some(limit), spacing, i);
     let head = share_line_writes(before, slot, axis, own, f, stop, m.count, m.has_fill, spacing);
     reveal_with_fuel(share_trace, 2);
-    let j = choose |j: nat| line_endpoint::<A>(items, Some(own), spacing, j);
-    line_endpoint_unique::<A>(items, Some(own), spacing, i, j);
+    let j = choose |j: nat| line_endpoint::<A>(items, Some(limit), spacing, j);
+    line_endpoint_unique::<A>(items, Some(limit), spacing, i, j);
     assert(j == i);
     if first == f {
         assert(writes.len() == 0);
@@ -1427,39 +1413,39 @@ proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Reques
         assert(head.take(head.len() as int) =~= head);
         assert(head.skip(head.len() as int) =~= Seq::<LineWrite<A::Id>>::empty());
         assert(stop != f);
-        assert(share_trace(before, slot, axis, own, spacing, stop, head.skip(head.len() as int), stop));
-        assert(share_trace(before, slot, axis, own, spacing, f, head, stop));
+        assert(share_trace(before, slot, axis, own, limit, spacing, stop, head.skip(head.len() as int), stop));
+        assert(share_trace(before, slot, axis, own, limit, spacing, f, head, stop));
     } else {
         let fi = suffix_scan_rows(before, slot, axis, first, false);
-        let k = choose |k: nat| line_endpoint::<A>(fi, Some(own), spacing, k);
+        let k = choose |k: nat| line_endpoint::<A>(fi, Some(limit), spacing, k);
         let s1 = wrap_plan::at(fi, k as int);
-        let m1 = line_summary::<A>(fi, Some(own), spacing, k);
+        let m1 = line_summary::<A>(fi, Some(limit), spacing, k);
         let h1 = share_line_writes(before, slot, axis, own, first, s1, m1.count, m1.has_fill, spacing);
         let rest = writes.skip(h1.len() as int);
-        share_trace_append(before, slot, axis, own, spacing, s1, rest, f, i);
+        share_trace_append(before, slot, axis, own, limit, spacing, s1, rest, f, i);
         assert((writes + head).take(h1.len() as int) =~= writes.take(h1.len() as int));
         assert((writes + head).skip(h1.len() as int) =~= rest + head);
         if first == stop {
             // A trace never returns to a cursor it left.
-            share_trace_advances(before, slot, axis, own, spacing, s1, rest, f);
+            share_trace_advances(before, slot, axis, own, limit, spacing, s1, rest, f);
         }
     }
 }
 
 /// A trace's end is never before its start.
-proof fn share_trace_advances<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: f32, spacing: f32,
+proof fn share_trace_advances<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: f32, limit: f32, spacing: f32,
     first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, next: Option<A::Id>)
-    requires share_trace(before, slot, axis, own, spacing, first, writes, next),
+    requires share_trace(before, slot, axis, own, limit, spacing, first, writes, next),
     ensures remaining(cache_rows(before, slot), next) <= remaining(cache_rows(before, slot), first),
     decreases remaining(cache_rows(before, slot), first),
 {
     if first != next && first.is_some() {
         let items = suffix_scan_rows(before, slot, axis, first, false);
-        let i = choose |i: nat| line_endpoint::<A>(items, Some(own), spacing, i);
+        let i = choose |i: nat| line_endpoint::<A>(items, Some(limit), spacing, i);
         let stop = wrap_plan::at(items, i as int);
-        let m = line_summary::<A>(items, Some(own), spacing, i);
+        let m = line_summary::<A>(items, Some(limit), spacing, i);
         let head = share_line_writes(before, slot, axis, own, first, stop, m.count, m.has_fill, spacing);
-        share_trace_advances(before, slot, axis, own, spacing, stop, writes.skip(head.len() as int), next);
+        share_trace_advances(before, slot, axis, own, limit, spacing, stop, writes.skip(head.len() as int), next);
     }
 }
 
@@ -1475,25 +1461,25 @@ pub(crate) open spec fn same_share_items<I>(l: Seq<wrap_plan::Item<I, f32>>, r: 
 }
 
 proof fn share_summaries_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Item<A::Id, f32>>, r: Seq<wrap_plan::Item<A::Id, f32>>,
-    own: f32, spacing: f32, n: nat)
+    limit: f32, spacing: f32, n: nat)
     requires same_share_items(l, r), n <= l.len(),
-    ensures line_summary::<A>(l, Some(own), spacing, n) == line_summary::<A>(r, Some(own), spacing, n),
+    ensures line_summary::<A>(l, Some(limit), spacing, n) == line_summary::<A>(r, Some(limit), spacing, n),
     decreases n,
 {
-    if n > 0 { share_summaries_agree::<A>(l, r, own, spacing, (n - 1) as nat); }
+    if n > 0 { share_summaries_agree::<A>(l, r, limit, spacing, (n - 1) as nat); }
 }
 
 proof fn share_endpoints_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Item<A::Id, f32>>, r: Seq<wrap_plan::Item<A::Id, f32>>,
-    own: f32, spacing: f32, i: nat)
-    requires same_share_items(l, r), line_endpoint::<A>(l, Some(own), spacing, i),
-    ensures line_endpoint::<A>(r, Some(own), spacing, i), wrap_plan::at(l, i as int) == wrap_plan::at(r, i as int),
-        line_summary::<A>(l, Some(own), spacing, i) == line_summary::<A>(r, Some(own), spacing, i),
+    limit: f32, spacing: f32, i: nat)
+    requires same_share_items(l, r), line_endpoint::<A>(l, Some(limit), spacing, i),
+    ensures line_endpoint::<A>(r, Some(limit), spacing, i), wrap_plan::at(l, i as int) == wrap_plan::at(r, i as int),
+        line_summary::<A>(l, Some(limit), spacing, i) == line_summary::<A>(r, Some(limit), spacing, i),
 {
-    assert forall |j: int| #![trigger line_stop::<A>(l, Some(own), spacing, j)] #![trigger line_stop::<A>(r, Some(own), spacing, j)]
-        0 <= j < l.len() implies line_stop::<A>(l, Some(own), spacing, j) == line_stop::<A>(r, Some(own), spacing, j) by {
-        share_summaries_agree::<A>(l, r, own, spacing, j as nat);
+    assert forall |j: int| #![trigger line_stop::<A>(l, Some(limit), spacing, j)] #![trigger line_stop::<A>(r, Some(limit), spacing, j)]
+        0 <= j < l.len() implies line_stop::<A>(l, Some(limit), spacing, j) == line_stop::<A>(r, Some(limit), spacing, j) by {
+        share_summaries_agree::<A>(l, r, limit, spacing, j as nat);
     }
-    share_summaries_agree::<A>(l, r, own, spacing, i);
+    share_summaries_agree::<A>(l, r, limit, spacing, i);
     if i < l.len() { assert(l[i as int].id == r[i as int].id); }
 }
 
@@ -1579,7 +1565,7 @@ pub(crate) proof fn share_reads_local<A: FlowShareModel + ?Sized>(a: &A, b: &A, 
 
 /// Two share scans over agreeing reads write the same lines.
 pub(crate) proof fn share_traces_agree<A: FlowShareModel + ?Sized>(a: &A, b: &A, slot: Request<A::Id>, axis: Axis,
-    own: f32, spacing: f32, first: Option<A::Id>, wa: Seq<LineWrite<A::Id>>, wb: Seq<LineWrite<A::Id>>)
+    own: f32, limit: f32, spacing: f32, first: Option<A::Id>, wa: Seq<LineWrite<A::Id>>, wb: Seq<LineWrite<A::Id>>)
     requires
         a.topology() == b.topology(), valid_cursor(cache_rows(a, slot), first),
         forall |f: Option<A::Id>| valid_cursor(cache_rows(a, slot), f) ==>
@@ -1587,8 +1573,8 @@ pub(crate) proof fn share_traces_agree<A: FlowShareModel + ?Sized>(a: &A, b: &A,
         forall |f: Option<A::Id>, g: Option<A::Id>| valid_cursor(cache_rows(a, slot), f) && valid_cursor(cache_rows(a, slot), g)
             && remaining(cache_rows(a, slot), g) <= remaining(cache_rows(a, slot), f) ==>
             #[trigger] segment_fill_rows(a, slot, axis, f, g) == segment_fill_rows(b, slot, axis, f, g),
-        share_trace(a, slot, axis, own, spacing, first, wa, None),
-        share_trace(b, slot, axis, own, spacing, first, wb, None),
+        share_trace(a, slot, axis, own, limit, spacing, first, wa, None),
+        share_trace(b, slot, axis, own, limit, spacing, first, wb, None),
     ensures wa == wb,
     decreases remaining(cache_rows(a, slot), first),
 {
@@ -1596,11 +1582,11 @@ pub(crate) proof fn share_traces_agree<A: FlowShareModel + ?Sized>(a: &A, b: &A,
         let rows = cache_rows(a, slot);
         let la = suffix_scan_rows(a, slot, axis, first, false);
         let lb = suffix_scan_rows(b, slot, axis, first, false);
-        line_endpoint_exists::<A>(la, Some(own), spacing);
-        let i = choose |i: nat| line_endpoint::<A>(la, Some(own), spacing, i);
-        let j = choose |j: nat| line_endpoint::<A>(lb, Some(own), spacing, j);
-        share_endpoints_agree::<A>(la, lb, own, spacing, i);
-        line_endpoint_unique::<A>(lb, Some(own), spacing, i, j);
+        line_endpoint_exists::<A>(la, Some(limit), spacing);
+        let i = choose |i: nat| line_endpoint::<A>(la, Some(limit), spacing, i);
+        let j = choose |j: nat| line_endpoint::<A>(lb, Some(limit), spacing, j);
+        share_endpoints_agree::<A>(la, lb, limit, spacing, i);
+        line_endpoint_unique::<A>(lb, Some(limit), spacing, i, j);
         let stop = wrap_plan::at(la, i as int);
         // The stop is a valid cursor.
         reveal(suffix_scan_rows);
@@ -1610,31 +1596,17 @@ pub(crate) proof fn share_traces_agree<A: FlowShareModel + ?Sized>(a: &A, b: &A,
             assert(la[i as int].id == rows[idx as int].node);
             assert(sizing_requests::child_at(rows, idx) == stop);
         }
-        let m = line_summary::<A>(la, Some(own), spacing, i);
+        let m = line_summary::<A>(la, Some(limit), spacing, i);
         let ha = share_line_writes(a, slot, axis, own, first, stop, m.count, m.has_fill, spacing);
         let hb = share_line_writes(b, slot, axis, own, first, stop, m.count, m.has_fill, spacing);
         assert(ha == hb);
-        share_traces_agree(a, b, slot, axis, own, spacing, stop, wa.skip(ha.len() as int), wb.skip(hb.len() as int));
+        share_traces_agree(a, b, slot, axis, own, limit, spacing, stop, wa.skip(ha.len() as int), wb.skip(hb.len() as int));
         assert(wa =~= wa.take(ha.len() as int) + wa.skip(ha.len() as int));
         assert(wb =~= wb.take(hb.len() as int) + wb.skip(hb.len() as int));
     } else {
         assert(wa.len() == 0 && wb.len() == 0);
         assert(wa =~= wb);
     }
-}
-
-/// The line-start bit aside, flags keep the bits scans read.
-proof fn masked_flags(f: u32, g: u32)
-    requires f & !NodeFlags::WRAP_LINE_START == g & !NodeFlags::WRAP_LINE_START,
-    ensures
-        (f & NodeFlags::BLOCK_ITEM != 0) == (g & NodeFlags::BLOCK_ITEM != 0),
-        (f & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0) == (g & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0),
-{
-    assert(NodeFlags::WRAP_LINE_START == 1u32 << 29u32);
-    assert(NodeFlags::BLOCK_ITEM == 1u32 << 25u32);
-    assert(NodeFlags::BLOCK_PARENT_AUTO_HEIGHT == 1u32 << 26u32);
-    assert((f & !(1u32 << 29u32)) == (g & !(1u32 << 29u32)) ==> ((f & (1u32 << 25u32) != 0) == (g & (1u32 << 25u32) != 0)
-        && (f & (1u32 << 26u32) != 0) == (g & (1u32 << 26u32) != 0))) by (bit_vector);
 }
 
 /// What share scans read survives line marks and stamps.
@@ -1655,9 +1627,7 @@ proof fn share_frame_rows<A: FlowShareModel + ?Sized>(before: &A, after: &A, slo
 {
     reveal(suffix_scan_rows);
     reveal(segment_fill_rows);
-    assert forall |c: A::Id| #[trigger] child_inputs(before, c) == child_inputs(after, c) by {
-        masked_flags(before.finish_flags(c).0, after.finish_flags(c).0);
-    }
+    assert forall |c: A::Id| #[trigger] child_inputs(before, c) == child_inputs(after, c) by {}
     assert(suffix_scan_rows(before, slot, axis, first, false) =~= suffix_scan_rows(after, slot, axis, first, false));
     assert(segment_fill_rows(before, slot, axis, first, next) =~= segment_fill_rows(after, slot, axis, first, next));
 }
@@ -1675,7 +1645,9 @@ proof fn share_frame_rows<A: FlowShareModel + ?Sized>(before: &A, after: &A, slo
                 && final(access).wrap_words() == old(access).wrap_words()
         ),
         match old(access).finish_layout(slot.node).children_layout {
-            ChildrenLayout::Wrap { spacing, .. } => share_trace(old(access), slot, slot.axis(), share_inner(old(access), slot), spacing,
+            ChildrenLayout::Sequence { spacing, lines: Some(_), .. } => share_trace(old(access), slot, slot.axis(), share_inner(old(access), slot),
+                break_limit(old(access), slot, slot.axis(), sizing_requests::child_at(cache_rows(old(access), slot), 0), share_inner(old(access), slot), spacing),
+                spacing,
                 sizing_requests::child_at(cache_rows(old(access), slot), 0),
                 final(access).wrap_effects().skip(old(access).wrap_effects().len() as int), None),
             _ => true,
@@ -1695,7 +1667,8 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
     let first = access.first_fill(slot.node, axis);
     #[cfg(verus_keep_ghost)]
     proof! { empty_extension(access.wrap_effects(), |event| is_share_write(event)); }
-    if let ChildrenLayout::Wrap { spacing, .. } = access.flow_layout(slot.node) {
+    if let ChildrenLayout::Sequence { spacing, lines: Some(_), .. } = access.flow_layout(slot.node) {
+        let limit = line_limit(access, slot, axis, first, own, spacing);
         let mut first = first;
         #[cfg(verus_keep_ghost)]
         proof_decl! { let ghost first0 = first; }
@@ -1712,14 +1685,14 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
                 same_channel(old(access).wrap_words(), access.wrap_words(), wrap_metrics::Metric::Cross),
                 share_frame(old(access), access),
                 access.wrap_effects().len() >= old(access).wrap_effects().len(),
-                share_trace(old(access), slot, axis, own, spacing, first0,
+                share_trace(old(access), slot, axis, own, limit, spacing, first0,
                     access.wrap_effects().skip(old(access).wrap_effects().len() as int), first),
             decreases remaining(cache_rows(access, slot), first),
         ))]
         while first.is_some() {
             #[cfg(verus_keep_ghost)]
             proof_decl! { let ghost scanned = *access; let ghost w0 = access.wrap_effects(); }
-            let line = scan_line(access, slot, axis, first, Some(own), spacing, false);
+            let line = scan_line(access, slot, axis, first, Some(limit), spacing, false);
             #[cfg(verus_keep_ghost)]
             proof! { share_frame_rows(old(access), access, slot, axis, first, line.next); }
             if let Some(next) = line.next {
@@ -1745,15 +1718,15 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
             #[cfg(verus_keep_ghost)]
             proof! {
                 let items = suffix_scan_rows(old(access), slot, axis, first, false);
-                let i = choose |i: nat| #[trigger] line_endpoint::<A>(items, Some(own), spacing, i)
+                let i = choose |i: nat| #[trigger] line_endpoint::<A>(items, Some(limit), spacing, i)
                     && line.next == wrap_plan::at(items, i as int)
-                    && line.count == line_summary::<A>(items, Some(own), spacing, i).count
-                    && line.has_fill == line_summary::<A>(items, Some(own), spacing, i).has_fill;
+                    && line.count == line_summary::<A>(items, Some(limit), spacing, i).count
+                    && line.has_fill == line_summary::<A>(items, Some(limit), spacing, i).has_fill;
                 let n0 = old(access).wrap_effects().len() as int;
                 let before_writes = w0.skip(n0);
                 let head = share_line_writes(old(access), slot, axis, own, first, line.next, line.count as nat, line.has_fill, spacing);
                 assert(access.wrap_effects().skip(n0) =~= before_writes + head);
-                share_trace_append(old(access), slot, axis, own, spacing, first0, before_writes, first, i);
+                share_trace_append(old(access), slot, axis, own, limit, spacing, first0, before_writes, first, i);
             }
             first = line.next;
         }
@@ -1763,124 +1736,16 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
     resolve_flow_fill(access, axis, budget, first, None)
 }
 
-#[cfg(verus_keep_ghost)]
-verus! {
-pub(crate) open spec fn block_items<A: FlowAccess>(access: &A, slot: Request<A::Id>, count: nat) -> Seq<BlockItem<A::Block>>
-    decreases count,
-{
-    if count == 0 { Seq::empty() } else {
-        let prev = (count - 1) as nat;
-        let row = cache_rows(access, slot)[prev as int];
-        let items = block_items(access, slot, prev);
-        if row.in_flow { items.push(block::item(access, row.node)) } else { items }
-    }
-}
-
-proof fn block_items_local<A: FlowAccess>(a: &A, b: &A, slot: Request<A::Id>, count: nat)
-    requires
-        a.topology() == b.topology(), count <= cache_rows(a, slot).len(),
-        forall|j: int| 0 <= j < cache_rows(a, slot).len() && (#[trigger] cache_rows(a, slot)[j]).in_flow
-            ==> block::same_item(a, b, cache_rows(a, slot)[j].node),
-    ensures block_items(a, slot, count) == block_items(b, slot, count),
-    decreases count,
-{
-    if count > 0 {
-        block_items_local(a, b, slot, (count - 1) as nat);
-        let row = cache_rows(a, slot)[count - 1];
-        if row.in_flow { block::item_local(a, b, row.node); }
-    }
-}
-
-/// A Block's flow reads its own parameters and flag bits and each in-flow
-/// child's Block item data.
-pub(crate) proof fn block_result_local<A: FlowAccess>(a: &A, b: &A, slot: Request<A::Id>)
-    requires
-        a.topology() == b.topology(),
-        a.finish_layout(slot.node) == b.finish_layout(slot.node),
-        a.finish_flags(slot.node).is_block_item() == b.finish_flags(slot.node).is_block_item(),
-        (a.finish_flags(slot.node).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0) == (b.finish_flags(slot.node).0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0),
-        forall|j: int| 0 <= j < cache_rows(a, slot).len() && (#[trigger] cache_rows(a, slot)[j]).in_flow
-            ==> block::same_item(a, b, cache_rows(a, slot)[j].node),
-    ensures block_result(a, slot) == block_result(b, slot),
-{
-    block_items_local(a, b, slot, cache_rows(a, slot).len());
-    assert(block::edges(a, slot.node) == block::edges(b, slot.node));
-}
-
-pub(crate) open spec fn block_result<A: FlowAccess>(access: &A, slot: Request<A::Id>) -> (A::Block, BlockMargins<A::Block>) {
-    let (top, bottom) = block::edges(access, slot.node);
-    crate::block_flow::finish(crate::block_flow::replay(block_items(access, slot, cache_rows(access, slot).len()), top, bottom))
-}
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(size =>
-    ensures final(access).topology() == old(access).topology(), final(access).ready() == old(access).ready(),
-        final(access).wrap_effects() == old(access).wrap_effects(),
-        size == A::lower(block_result(old(access), slot).0),
-        final(access).block_margin_arena() == if block::explicit::<A>(old(access).block_record_value(slot.node), block_result(old(access), slot).1) {
-            old(access).block_margin_arena().push(block_result(old(access), slot).1)
-        } else { old(access).block_margin_arena() },
-    no_unwind
-))]
-fn block_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) -> f32 {
-    let mut flow = block::start(access, slot.node);
-    let mut next = access.first_child(slot.node);
-    #[cfg(verus_keep_ghost)]
-    let mut cursor = start_blocks();
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant access.topology() == old(access).topology(), access.ready() == old(access).ready(),
-            access.wrap_effects() == old(access).wrap_effects(), access.block_margin_arena() == old(access).block_margin_arena(),
-            forall |id: A::Id| #[trigger] access.block_record_value(id) == old(access).block_record_value(id),
-            forall |id: A::Id| #[trigger] access.finish_layout(id) == old(access).finish_layout(id),
-            flow == crate::block_flow::replay(block_items(old(access), slot, cursor@),
-                block::edges(old(access), slot.node).0, block::edges(old(access), slot.node).1),
-            cursor@ <= cache_rows(access, slot).len(),
-            next == sizing_requests::child_at(cache_rows(access, slot), cursor@),
-        decreases cache_rows(access, slot).len() - cursor@,
-    ))]
-    loop {
-        let Some(child) = next else {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                if cursor@ < cache_rows(access, slot).len() {
-                    assert(sizing_requests::child_at(cache_rows(access, slot), cursor@).is_some());
-                }
-                assert(cursor@ == cache_rows(access, slot).len());
-            }
-            let (height, margins) = flow.finish();
-            block::store(access, slot.node, margins);
-            return A::lower_block(height);
-        };
-        let (following, in_flow) = access.child(slot.node, child);
-        next = following;
-        if in_flow {
-            let item = block::read_child(access, child);
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                let items = block_items(old(access), slot, cursor@ + 1);
-                assert(item == block::item(old(access), child));
-                assert(items == block_items(old(access), slot, cursor@).push(item));
-                assert(items.drop_last() =~= block_items(old(access), slot, cursor@));
-            }
-            flow.push(item);
-        }
-        #[cfg(verus_keep_ghost)]
-        { cursor = step_block(cursor); }
-    }
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
     requires slot.kind is Flow, ready_inputs(old(access), slot),
     ensures final(access).topology() == old(access).topology(), final(access).ready() == old(access).ready(),
         writes_extend(old(access).wrap_effects(), final(access).wrap_effects(), |event| is_cross_write(event)),
-        (old(access).topology().flow_mode)(slot.node) is Block ==> extent == A::lower(block_result(old(access), slot).0),
         (old(access).topology().flow_mode)(slot.node) is Other ==> extent == 0.0f32,
         (old(access).topology().flow_mode)(slot.node) is Wrap
             || final(access).wrap_effects() == old(access).wrap_effects(),
         match old(access).finish_layout(slot.node).children_layout {
-            ChildrenLayout::Wrap { axis, line_spacing, .. } => {
+            ChildrenLayout::Sequence { axis, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
                 &&& cross_writes_from(old(access), final(access), slot, axis, None)
                 &&& cross_extent_and_words(old(access), final(access), slot, line_spacing, extent)
                 &&& same_channel(old(access).wrap_words(), final(access).wrap_words(), wrap_metrics::Metric::Share)
@@ -1893,7 +1758,7 @@ pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
     #[cfg(verus_keep_ghost)]
     proof! { empty_extension(access.wrap_effects(), |event| is_cross_write(event)); }
     match access.flow_layout(slot.node) {
-        ChildrenLayout::Wrap { axis, spacing, line_spacing, .. } => {
+        ChildrenLayout::Sequence { axis, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
             #[cfg(verus_keep_ghost)]
             proof! {
                 let share = target(slot.node, axis is Y, Kind::EvenShare);
@@ -1945,7 +1810,6 @@ pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
             }
             extent
         }
-        ChildrenLayout::Block => block_flow(access, slot),
         _ => 0.0,
     }
 }

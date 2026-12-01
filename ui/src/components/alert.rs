@@ -7,16 +7,18 @@ use super::icon::{Icon, IconName};
 use crate::a11y::Role;
 use crate::style::{Color, StyleRefinement, Styled, StyledExt};
 use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoText, IntoView, ParentElement, TextSource, View, div, h_flex, text, v_flex};
+use crate::view::{FluentBuilder, InteractiveElement, IntoText, IntoView, ParentElement, TextSource, View, text};
 
+crate::open_enum! {
 /// What kind of message an alert is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AlertVariant {
+pub enum AlertVariant in alert_variant_views {
     #[default]
     Info,
     Success,
     Warning,
     Error,
+}
 }
 
 impl AlertVariant {
@@ -29,7 +31,7 @@ impl AlertVariant {
         }
     }
 
-    fn color(self) -> Color {
+    pub(crate) fn color(self) -> Color {
         let c = colors();
         match self {
             AlertVariant::Info => c.info,
@@ -83,26 +85,20 @@ impl<'a> Alert<'a> {
 
 impl<'a> IntoView<'a> for Alert<'a> {
     fn into_view(self) -> View<'a> {
-        let color = self.variant.color();
-        h_flex()
+        let Alert { variant, title, message, style } = self;
+        crate::view::scoped(move |cx| {
+        let looks = |icon| cx.look::<crate::looks::Alert>(&crate::looks::AlertOptions { variant, icon });
+        row().items_center()
             .role(Role::Alert)
-            .items_start()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(color.opacity(0.4))
-            .bg(color.opacity(0.08))
-            .child(div().pt_0p5().text_color(color).child(Icon::new(self.variant.icon())))
-            .child(
-                v_flex()
-                    .flex_1()
+            .look(&looks(false))
+            .child(column().look(&looks(true)).child(Icon::new(variant.icon())))
+            .item(
+                column()
                     .gap_1()
-                    .when_some(self.title, |column, title| column.child(text(title).text_sm().font_semibold()))
-                    .child(text(self.message).text_sm()),
-            )
-            .refine_style(&self.style)
+                    .when_some(title, |column, title| column.child(text(title).text_sm().font_semibold()))
+                    .child(text(message).text_sm()), |it| it.flex_1())
+            .refine_style(&style)
             .into_view()
+        })
     }
 }

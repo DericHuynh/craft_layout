@@ -5,7 +5,7 @@ use crate::alloc_prelude::*;
 use super::common::styled_component;
 use crate::style::{StyleRefinement, Styled, relative};
 use crate::theme::colors;
-use crate::view::{FluentBuilder, IntoText, IntoView, ParentElement, TextSource, View, div, h_flex, text, v_flex};
+use crate::view::{FluentBuilder, IntoText, IntoView, ParentElement, TextSource, View, text};
 use alloc::vec::Vec;
 
 /// A label and its value, taking `span` columns (one by default); or a
@@ -40,12 +40,14 @@ impl<'a> DescriptionItem<'a> {
     }
 }
 
+crate::open_enum! {
 /// How a description list places a label beside or above its value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DescriptionLayout {
+pub enum DescriptionLayout in description_layout_views {
     #[default]
     Horizontal,
     Vertical,
+}
 }
 
 /// Items in rows of `columns` columns.
@@ -133,20 +135,22 @@ impl<'a> IntoView<'a> for DescriptionList<'a> {
         let rows = rows.into_iter().enumerate().map(move |(row_index, row)| {
             let cells = row.into_iter().map(move |item| {
                 let Some(label) = item.label else {
-                    return div().w_full().h_px().my_1().bg(colors().border);
+                    return (true, column().w_full().h_px().bg(colors().border));
                 };
                 let span = item.span.unwrap_or(columns).min(columns);
-                let label = div().text_color(colors().muted_foreground).child(text(label));
-                let value = div().flex_1().min_w_0().when_some(item.value, |value, view| value.child(view));
+                let label = column().text_color(colors().muted_foreground).child(text(label));
+                let value = column().min_w_0().when_some(item.value, |value, view| value.child(view));
                 let cell = match layout {
-                    DescriptionLayout::Horizontal => h_flex().items_start().gap_3().child(label.w(crate::style::px(label_width)).flex_shrink_0()).child(value),
-                    DescriptionLayout::Vertical => v_flex().gap_1().child(label).child(value),
+                    DescriptionLayout::Horizontal => crate::view::row().items_start().gap_3().item(label.w(crate::style::px(label_width)), |it| it.flex_shrink_0()).item(value, |it| it.flex_1()),
+                    DescriptionLayout::Vertical => column().gap_1().child(label).item(value, |it| it.flex_1()),
                 };
-                div().w(relative(span as f32 / columns as f32)).px_3().py_2().child(cell)
+                (false, column().w(relative(span as f32 / columns as f32)).px_3().py_2().child(cell))
             });
-            h_flex().items_start().when(bordered && row_index + 1 < row_count, |row| row.border_b_1().border_color(colors().border)).children(cells)
+            let row = crate::view::row().items_start().when(bordered && row_index + 1 < row_count, |row| row.border_b_1().border_color(colors().border));
+            // A divider keeps a little room above and below.
+            cells.fold(row, |row, (divider, cell)| row.item(cell, |it| it.when(divider, |it| it.my_1())))
         });
-        v_flex()
+        column()
             .text_sm()
             .when(bordered, |list| list.rounded_lg().border_1().border_color(colors().border))
             .children(rows)

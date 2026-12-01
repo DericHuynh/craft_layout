@@ -3,18 +3,22 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
+use crate::name::IdSpec;
 use super::common::{Disableable, Selectable, Sizable, Size, styled_component};
-use super::icon::{Icon, IconName};
+use super::icon::{Glyph, Icon, IconKey, IconName};
 use super::spinner::Spinner;
 use crate::events::ClickEvent;
-use crate::style::{Color, StyleRefinement, Styled, StyledExt};
+use crate::model::{IntoModel, Model};
+use crate::style::{Color, StyleRefinement, Styled};
 use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Prop, Text, TextSource, View, button, constant, h_flex, scoped, text};
+use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Prop, TextSource, View, button, constant, scoped, text};
 use alloc::boxed::Box;
 
+crate::open_enum! {
 /// A button's color scheme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ButtonVariant {
+pub enum ButtonVariant in button_variant_views {
     Primary,
     #[default]
     Secondary,
@@ -25,6 +29,7 @@ pub enum ButtonVariant {
     Ghost,
     Link,
     Text,
+}
 }
 
 impl ButtonVariant {
@@ -45,11 +50,13 @@ impl ButtonVariant {
     }
 }
 
+identified_component!(Button<'_> => id, Toggle<'_> => id);
+
 /// A button, as GPUI-Kit's `Button`.
 pub struct Button<'a> {
-    id: Text<'a>,
+    id: Option<IdSpec>,
     label: Option<TextSource<'a>>,
-    icon: Option<IconName>,
+    icon: Option<Glyph>,
     variant: ButtonVariant,
     outline: bool,
     size: Size,
@@ -59,18 +66,18 @@ pub struct Button<'a> {
     selected: Prop<'a, bool>,
     caret: bool,
     on_click: Option<Box<dyn Fn(&ClickEvent) + 'a>>,
-    tooltip: Option<Text<'a>>,
+    tooltip: Option<TextSource<'a>>,
     node_ref: Option<&'a NodeRef>,
-    children: Vec<View<'a>>,
+    children: Vec<crate::view::Child<'a>>,
     style: StyleRefinement,
 }
 
 styled_component!(Button<'_>);
 
 impl<'a> Button<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
+    pub fn new() -> Self {
         Self {
-            id: id.into(),
+            id: None,
             label: None,
             icon: None,
             variant: ButtonVariant::Secondary,
@@ -94,8 +101,10 @@ impl<'a> Button<'a> {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    /// An icon before the label: the kit's (`IconName`) or the app's
+    /// (`impl IconKey`). Alone, it also names the button.
+    pub fn icon(mut self, icon: impl IconKey) -> Self {
+        self.icon = Some(Glyph::of(&icon));
         self
     }
 
@@ -169,8 +178,9 @@ impl<'a> Button<'a> {
         self
     }
 
-    pub fn tooltip(mut self, tooltip: impl Into<Text<'a>>) -> Self {
-        self.tooltip = Some(tooltip.into());
+    /// Text shown on hover; an icon-only button is also named by it.
+    pub fn tooltip(mut self, tooltip: impl IntoText<'a>) -> Self {
+        self.tooltip = Some(tooltip.into_text());
         self
     }
 
@@ -203,7 +213,9 @@ impl<'a> Selectable<'a> for Button<'a> {
 }
 
 impl<'a> ParentElement<'a> for Button<'a> {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>> {
+    type Layout = crate::view::Sequence;
+
+    fn children_mut(&mut self) -> &mut Vec<crate::view::Child<'a>> {
         &mut self.children
     }
 }
@@ -235,110 +247,103 @@ impl<'a> IntoView<'a> for Button<'a> {
         let Button { id, label, icon, variant, outline, size, compact, loading, disabled, selected, caret, on_click, tooltip, node_ref, children, style } = self;
         scoped(move |cx| {
         let state = cx.alloc(ButtonState { loading, disabled, selected, on_click });
-        let (bg, fg, hover, active) = variant.colors();
-        let border = colors().border;
         let icon_only = label.is_none() && children.is_empty() && icon.is_some();
-        let (text_size, leading) = size.text();
-        let padding = if compact || icon_only { 4.0 } else { size.padding_x() };
-        let height = size.height();
-        // An icon-only button is named by its tooltip, else its icon, so
-        // assistive technology can say what it does.
+        let look: &crate::recipe::Look = cx.alloc(cx.look::<crate::looks::Button>(&crate::looks::ButtonOptions { variant, outline, size, compact, icon_only }));
+        // An icon-only button always has a name: its tooltip's, else its
+        // icon's (`KitMessage::Icon`), so assistive technology can say what
+        // it does.
         let spoken = if icon_only {
-            tooltip.clone().or_else(|| icon.map(|icon| {
-                let name = alloc::format!("{icon:?}");
-                let mut words = String::new();
-                for (i, c) in name.chars().enumerate() {
-                    if c.is_uppercase() && i > 0 {
-                        words.push(' ');
-                    }
-                    words.push(if i > 0 { c.to_ascii_lowercase() } else { c });
-                }
-                Text::Owned(words)
-            }))
+            match &tooltip {
+                Some(tip) => Some(tip.borrow_owned()),
+                None => icon.as_ref().map(|icon| icon.label.borrow_owned()),
+            }
         } else {
             None
         };
         let mut root = button()
-            .id(id)
+            .id_spec(id)
             .when_some(spoken, |root, name| root.aria_label(name))
             .aria_disabled(move || state.disabled.get())
-            .h_flex()
-            .justify_center()
-            .gap_1p5()
-            .h(crate::style::px(height))
-            .px(crate::style::px(padding))
-            .rounded_theme()
-            .text_size(crate::style::px(text_size))
-            .line_height(crate::style::px(leading))
-            .font_medium()
-            .text_color(fg)
-            .when(icon_only, |s| s.w(crate::style::px(height)).px_0())
-            .when(variant == ButtonVariant::Text || variant == ButtonVariant::Link, |s| s.px_0().h_auto())
-            .when(!outline, |s| s.when_some(bg, |s, bg| s.bg(bg)))
-            .when(outline, |s| s.border_1().border_color(border))
-            .when(variant == ButtonVariant::Secondary && !outline, |s| s.shadow_xs())
-            .hover(|s| match (variant, hover) {
-                (ButtonVariant::Link, _) => s.underline(),
-                (_, Some(hover)) if !outline => s.bg(hover),
-                (_, _) if outline => s.bg(colors().accent),
-                _ => s,
-            })
-            .active(|s| match active {
-                Some(active) if !outline => s.bg(active),
-                _ => s,
-            })
-            .reactive(move |s| s.when(state.inert(), |s| s.opacity(0.5).cursor_not_allowed()).when(state.selected.get(), |s| s.when_some(active, |s, active| s.bg(active))))
+            .look(look)
+            .reactive(move |s| s.when(state.inert(), |s| s.refine_style(&look.disabled)).when(state.selected.get(), |s| s.refine_style(&look.selected)))
             .on_click(move |event| state.click(event));
         if let Some(node_ref) = node_ref {
             root = root.node_ref(node_ref);
         }
         let icon_size = crate::style::px(size.icon());
+        let icon_path = icon.as_ref().map(|icon| (icon.path, icon.mirrored));
         root = root.child(crate::view::dynamic(move || {
             if state.loading.get() {
                 Some(Spinner::new().size(icon_size).into_view())
             } else {
-                icon.map(|icon| Icon::new(icon).size(icon_size).into_view())
+                icon_path.map(|(path, mirrored)| crate::view::icon_element(path, 2.0, false).mirrored_icon(mirrored).size(icon_size).into_view())
             }
         }));
         if let Some(label) = label {
-            root = root.child(text(label).whitespace_nowrap());
+            root = root.child(text(label).whitespace_no_wrap());
         }
-        root = root.children(children);
+        root = root.child_items(children);
         if caret {
             root = root.child(Icon::new(IconName::ChevronDown).size(icon_size).opacity(0.6));
         }
         let root = root.refine_style(&style);
         match tooltip {
-            Some(tip) => super::tooltip::with_tooltip(root, tip).into_view(),
+            Some(tip) => super::tooltip::with_tooltip(root, tip.into_fixed()).into_view(),
             None => root.into_view(),
         }
         })
     }
 }
 
-/// Buttons joined into one control, as GPUI-Kit's `ButtonGroup`. With
-/// `multiple`, several can be selected.
-pub struct ButtonGroup<'a> {
-    id: Text<'a>,
-    buttons: Vec<Button<'a>>,
+/// Buttons joined into one control, as GPUI-Kit's `ButtonGroup`. Buttons
+/// added with [`ButtonGroup::option`] stand for values of the app's type
+/// `V`: the chosen one is a model, shown selected and set by a click.
+pub struct ButtonGroup<'a, V = ()> {
+    id: Option<IdSpec>,
+    buttons: Vec<(Option<V>, Button<'a>)>,
+    selected: Option<Model<'a, V>>,
     variant: Option<ButtonVariant>,
     outline: bool,
     size: Size,
     compact: bool,
-    on_click: Option<Box<dyn Fn(usize) + 'a>>,
     style: StyleRefinement,
 }
 
-styled_component!(ButtonGroup<'_>);
+impl<V> Styled for ButtonGroup<'_, V> {
+    #[inline(always)]
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
 
-impl<'a> ButtonGroup<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), buttons: Vec::new(), variant: None, outline: false, size: Size::Medium, compact: false, on_click: None, style: StyleRefinement::default() }
+impl<'a, V: Clone + PartialEq + 'a> ButtonGroup<'a, V> {
+    pub fn new() -> Self {
+        Self { id: None, buttons: Vec::new(), selected: None, variant: None, outline: false, size: Size::Medium, compact: false, style: StyleRefinement::default() }
     }
 
-    /// A button; `selected` marks it as chosen.
+    /// A button that stands for nothing: it only runs its own `on_click`.
     pub fn child(mut self, button: Button<'a>) -> Self {
-        self.buttons.push(button);
+        self.buttons.push((None, button));
+        self
+    }
+
+    /// A button standing for `value`: selected while the group's value is
+    /// it, and choosing it when clicked.
+    pub fn option(mut self, value: V, button: Button<'a>) -> Self {
+        self.buttons.push((Some(value), button));
+        self
+    }
+
+    /// The chosen value: a signal it changes, a store field,
+    /// `controlled(…)`, or read-only.
+    pub fn selected(mut self, selected: impl IntoModel<'a, V>) -> Self {
+        self.selected = Some(selected.into_model());
+        self
+    }
+
+    /// An id: say that something refers to this group.
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self {
+        self.id = Some(IdSpec::Key(crate::name::intern(&key)));
         self
     }
 
@@ -361,72 +366,63 @@ impl<'a> ButtonGroup<'a> {
         self.compact = true;
         self
     }
-
-    /// Called with the clicked button's index.
-    pub fn on_click(mut self, handler: impl Fn(usize) + 'a) -> Self {
-        self.on_click = Some(Box::new(handler));
-        self
-    }
 }
 
-impl Sizable for ButtonGroup<'_> {
+impl<V> Sizable for ButtonGroup<'_, V> {
     fn with_size(mut self, size: Size) -> Self {
         self.size = size;
         self
     }
 }
 
-impl<'a> IntoView<'a> for ButtonGroup<'a> {
+impl<'a, V: Clone + PartialEq + 'a> IntoView<'a> for ButtonGroup<'a, V> {
     fn into_view(self) -> View<'a> {
-        let ButtonGroup { id, buttons, variant, outline, size, compact, on_click, style } = self;
+        let ButtonGroup { id, buttons, selected, variant, outline, size, compact, style } = self;
         scoped(move |cx| {
-        let count = buttons.len();
-        let on_click = cx.alloc(on_click);
-        let (this_variant, this_outline, this_compact, this_size) = (variant, outline, compact, size);
-        let buttons = buttons.into_iter().enumerate().map(|(index, mut button)| {
-            if let Some(variant) = this_variant {
-                button.variant = variant;
-            }
-            button.outline |= this_outline;
-            button.compact |= this_compact;
-            button.size = this_size;
-            let first = index == 0;
-            let last = index + 1 == count;
-            let inner = button.on_click.take();
-            button
-                .on_click(move |event| {
-                    if let Some(inner) = &inner {
-                        inner(event);
-                    }
-                    if let Some(handler) = on_click {
-                        handler(index);
-                    }
-                })
-                .when(!first, |b| b.rounded_l_none().ml_neg_px())
-                .when(!last, |b| b.rounded_r_none())
-        });
-        h_flex().id(id).children(buttons.collect::<Vec<_>>()).refine_style(&style).into_view()
+            let count = buttons.len();
+            let selected = selected.map(|model| &*cx.alloc(model.mount(cx)));
+            let buttons = buttons.into_iter().enumerate().map(|(index, (value, mut button))| {
+                if let Some(variant) = variant {
+                    button.variant = variant;
+                }
+                button.outline |= outline;
+                button.compact |= compact;
+                button.size = size;
+                let (first, last) = (index == 0, index + 1 == count);
+                if let (Some(value), Some(selected)) = (value, selected) {
+                    let value: &V = cx.alloc(value);
+                    let inner = button.on_click.take();
+                    button = button.selected(move || selected.get() == *value).on_click(move |event| {
+                        selected.set(value.clone());
+                        if let Some(inner) = &inner {
+                            inner(event);
+                        }
+                    });
+                }
+                (first, button.when(!first, |b| b.rounded_l_none()).when(!last, |b| b.rounded_r_none()))
+            });
+            // Each button after the first overlaps its neighbor's border.
+            buttons.fold(row().items_center().id_spec(id), |row, (first, button)| row.item(button, |it| it.when(!first, |it| it.ml_neg_px()))).refine_style(&style).into_view()
         })
     }
 }
 
 /// A button that stays pressed while checked, as GPUI-Kit's `Toggle`.
 pub struct Toggle<'a> {
-    id: Text<'a>,
+    id: Option<IdSpec>,
     label: Option<TextSource<'a>>,
-    icon: Option<IconName>,
-    checked: Prop<'a, bool>,
+    icon: Option<Glyph>,
+    checked: Model<'a, bool>,
     size: Size,
     outline: bool,
-    on_click: Option<Box<dyn Fn(bool) + 'a>>,
     style: StyleRefinement,
 }
 
 styled_component!(Toggle<'_>);
 
 impl<'a> Toggle<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), label: None, icon: None, checked: constant(false), size: Size::Medium, outline: false, on_click: None, style: StyleRefinement::default() }
+    pub fn new() -> Self {
+        Self { id: None, label: None, icon: None, checked: Model::local(false), size: Size::Medium, outline: false, style: StyleRefinement::default() }
     }
 
     pub fn label(mut self, label: impl IntoText<'a>) -> Self {
@@ -434,13 +430,15 @@ impl<'a> Toggle<'a> {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl IconKey) -> Self {
+        self.icon = Some(Glyph::of(&icon));
         self
     }
 
-    pub fn checked(mut self, checked: impl IntoProp<'a, bool>) -> Self {
-        self.checked = checked.into_prop();
+    /// Whether it is pressed: a signal it changes, a store field,
+    /// `controlled(…)`, or read-only.
+    pub fn checked(mut self, checked: impl IntoModel<'a, bool>) -> Self {
+        self.checked = checked.into_model();
         self
     }
 
@@ -448,11 +446,11 @@ impl<'a> Toggle<'a> {
         self.outline = true;
         self
     }
+}
 
-    /// Called with the new checked state.
-    pub fn on_click(mut self, handler: impl Fn(bool) + 'a) -> Self {
-        self.on_click = Some(Box::new(handler));
-        self
+impl Default for Toggle<'_> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -465,19 +463,15 @@ impl Sizable for Toggle<'_> {
 
 impl<'a> IntoView<'a> for Toggle<'a> {
     fn into_view(self) -> View<'a> {
-        let Toggle { id, label, icon, checked, size, outline, on_click, style } = self;
+        let Toggle { id, label, icon, checked, size, outline, style } = self;
         scoped(move |cx| {
-            let (checked, handler) = (cx.alloc(checked), cx.alloc(on_click));
-            let mut button = Button::new(id).ghost().with_size(size).selected(move || checked.get()).on_click(move |_| {
-                if let Some(handler) = handler {
-                    handler(!crate::reactive::untrack(|| checked.get()));
-                }
-            });
+            let checked = cx.alloc(checked.mount(cx));
+            let mut button = Button::new().id_spec(id).ghost().with_size(size).selected(move || checked.get()).on_click(move |_| checked.set(!checked.get_untracked()));
             if outline {
                 button = button.outline();
             }
-            if let Some(icon) = icon {
-                button = button.icon(icon);
+            if icon.is_some() {
+                button.icon = icon;
             }
             if let Some(label) = label {
                 button = button.label(label);

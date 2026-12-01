@@ -99,7 +99,7 @@ pub(crate) open spec fn committed_uniform<T: Records + ?Sized>(tree: &T, parent:
     &&& workspace.uniform_ids@.len() >= 128
     &&& !params.children_origin_flipped.x && !params.children_origin_flipped.y
     &&& match (params.children_layout, (tree.order().first)(parent)) {
-        (ChildrenLayout::Stack { axis, arrange: Arrange::Start, .. }, Some(first)) =>
+        (ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: None, .. }, Some(first)) =>
             uniform_cache(tree, parent, first, axis.other()),
         _ => false,
     }
@@ -163,8 +163,8 @@ fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) 
     if UNIT && T::Float::bits(p.fill_weight) != T::Float::bits(1.0) { return None; }
     if p.disabled || p.free_placement || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
         || !no_bounds(p) || !zero_margins(p)
-        || !matches!(p.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
-        || p.grid_span.x > 1 || p.grid_span.y > 1
+        || !matches!(p.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+        || crate::declarations::grid_searched(p)
         || (!UNIT && (p.fill_weight <= 0.0 || !T::Float::finite(p.fill_weight)))
         || tree.first(child).is_some()
     {
@@ -429,8 +429,8 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
 fn fixed_size(params: &LayoutParams, cross: Axis) -> Option<[f32; 2]> {
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     if params.disabled || params.free_placement || !no_bounds(params) || !zero_margins(params)
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
-        || (params.grid_span.x | params.grid_span.y) > 1
+        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+        || crate::declarations::grid_searched(params)
         || !matches!(*params.position.component(cross), Pos::Start)
     {
         return None;
@@ -554,9 +554,9 @@ fn prepare_fixed_queue<T: StartActions + ?Sized>(
     }
     if tree.first(first).is_some() { return None; }
     let mut leaf = T::empty_record();
-    if !seed_pixels::<T::Float>(&mut leaf, params, false, None) { return None; }
+    if !seed_pixels::<T::Float>(&mut leaf, params, None) { return None; }
     let mut parent_record = T::empty_record();
-    if !seed_pixels::<T::Float>(&mut parent_record, tree.params(parent), false, None) { return None; }
+    if !seed_pixels::<T::Float>(&mut parent_record, tree.params(parent), None) { return None; }
     let workspace = tree.packed_stack_leaves();
     if !workspace.uniform_capture_open || workspace.uniform_run.is_some() || tree.stack_leaf_hint().is_none() {
         return None;
@@ -638,7 +638,7 @@ fn prepare_two<T: Records + ?Sized>(
 ))]
 pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
-    let ChildrenLayout::Stack { axis, spacing, arrange } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, spacing, arrange, lines: None } = params.children_layout else { return None; };
     let forward = !params.children_origin_flipped.x && !params.children_origin_flipped.y
         && matches!(arrange, Arrange::Start);
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
@@ -822,7 +822,7 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
     for (axis, fixed) in [(X, false), (Y, false), (X, true), (Y, true)] {
         let parent = LayoutParams {
             size: Xy::new(Size::Pixels(95.0), Size::Pixels(103.25)),
-            children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: -0.0 },
+            children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: -0.0, lines: None },
             padding: Xy::new_symm([-0.0, 0.0]),
             ..LayoutParams::DEFAULT
         };

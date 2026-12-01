@@ -63,9 +63,9 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
         _ => return None,
     };
     if params.disabled || params.free_placement
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.fill_weight)
+        || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.fill_weight) || params.custom_size_rule()
     {
         return None;
     }
@@ -76,7 +76,7 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
     let outer_cross = if cross_margins == 0.0 { cross_size } else { cross_size + cross_margins };
     Some(BoundedLeaf {
         main, cross: cross_size, margins, outer_cross, weight: params.fill_weight, bound,
-        spans: params.grid_span.x > 1 || params.grid_span.y > 1,
+        spans: crate::declarations::grid_searched(params),
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
     })
@@ -124,7 +124,7 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: f32,
 ))]
 pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, f32)> {
     let params = tree.params(node);
-    let ChildrenLayout::Stack { axis, spacing, .. } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.children_layout else { return None; };
     match axis {
         Axis::X => ready_on_axis::<T, true>(tree, node, spacing),
         Axis::Y => ready_on_axis::<T, false>(tree, node, spacing),
@@ -249,7 +249,7 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     if !matches!(*params.size.component(axis), Size::Fill) { return None; }
     let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
     if params.disabled || params.free_placement
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
         || !F::finite(cross_size) || !F::finite(params.fill_weight)
     {
@@ -265,7 +265,7 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     let outer_cross = if cross_margins == 0.0 { cross_size } else { cross_size + cross_margins };
     Some(FillLeaf {
         min, max, cross: cross_size, margins, outer_cross, weight: params.fill_weight,
-        spans: params.grid_span.x > 1 || params.grid_span.y > 1,
+        spans: crate::declarations::grid_searched(params),
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
     })
@@ -318,7 +318,9 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
         _ => {
             let (bounded, other) = if a_bound { (&a, &b) } else { (&b, &a) };
             let terms = fill::FillChild::new_with::<T::BoundFloat>(None, bounded.min, bounded.max, false, bounded.weight);
-            fill::single_constraint_share::<T::BoundFloat>(terms, available, weight, Some(T::BoundFloat::abs(other.weight)))?
+            let share = fill::single_constraint_share::<T::BoundFloat>(terms, available, weight, Some(T::BoundFloat::abs(other.weight)))?;
+            // As the general resolver: a floor that overflows leaves the other nothing.
+            if T::BoundFloat::below(share, 0.0) { 0.0 } else { share }
         }
     };
 
@@ -368,7 +370,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
         for (minimum, maximum) in [(Some(91.25), None), (None, Some(26.5))] {
             let mut root = LayoutParams {
                 size: Xy::new_symm(Size::FitContent),
-                children_layout: ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 1.25 },
+                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 1.25, lines: None },
                 ..LayoutParams::DEFAULT
             };
             root.size[axis] = Size::Pixels(108.5);
@@ -387,7 +389,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
             let mut ordinary = tree.clone();
 
             assert!(ready(&mut tree, 0).is_some());
-            ordinary.prepare(0, None);
+            ordinary.prepare(0);
             for node in 0..3 {
                 ordinary.solve_slot(node, X, Kind::Final);
                 ordinary.solve_slot(node, Y, Kind::Final);
@@ -434,7 +436,7 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
     }
 
     for axis in [X, Y] {
-        let mode = ChildrenLayout::Stack { axis, arrange: Arrange::Start, spacing: 1.25 };
+        let mode = ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 1.25, lines: None };
         let root = LayoutParams { size: Xy::new_symm(Size::Pixels(250.0)), children_layout: mode, ..LayoutParams::DEFAULT };
         let leading = LayoutParams { size: Xy::new_symm(Size::Pixels(13.5)), ..LayoutParams::DEFAULT };
         let mut parent = LayoutParams { size: Xy::new_symm(Size::FitContent), children_layout: mode, ..LayoutParams::DEFAULT };

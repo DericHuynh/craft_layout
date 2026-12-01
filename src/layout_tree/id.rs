@@ -117,6 +117,7 @@ impl fmt::Display for TreeError {
             Self::BeforeSelf => "a node cannot be moved before itself",
             Self::LayoutUnavailable => "the node has no published rectangle",
             Self::Capacity => "layout tree capacity could not be reserved",
+            Self::ItemMismatch => "the item is not of a kind its parent's layout places",
         })
     }
 }

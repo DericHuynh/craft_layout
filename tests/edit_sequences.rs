@@ -69,8 +69,8 @@ fn single_edits_match_full() {
 fn stack_only(tree: &mut Tree) {
     for node in reachable(tree) {
         let mut params = *tree.params(&node).unwrap();
-        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. }) {
-            params.children_layout = ChildrenLayout::Stack { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0 };
+        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
+            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0, lines: None };
             tree.update_node_params(&node, params).unwrap();
         }
     }
@@ -96,8 +96,8 @@ fn ordered_only(tree: &mut Tree) {
             params.min_size[axis] = params.min_size[axis].map(unratio);
             params.max_size[axis] = params.max_size[axis].map(unratio);
         }
-        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. }) {
-            params.children_layout = ChildrenLayout::Stack { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0 };
+        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
+            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0, lines: None };
         }
         if params != before {
             tree.update_node_params(&node, params).unwrap();

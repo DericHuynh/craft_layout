@@ -81,7 +81,7 @@ impl StackFit {
     fn build(&mut self, frame: &Frame) -> Result<(), BatchLayoutError> {
         self.recipes.clear();
         self.inputs.clear();
-        if frame.has_block || frame.active_nodes != frame.indices.len() {
+        if frame.active_nodes != frame.indices.len() {
             return Ok(());
         }
         let limit = frame
@@ -126,9 +126,10 @@ impl StackFit {
     ) -> Result<Option<Recipe>, BatchLayoutError> {
         let (sum, gaps, free) = match params.children_layout {
             ChildrenLayout::Free => (false, 0.0, true),
-            ChildrenLayout::Stack {
+            ChildrenLayout::Sequence {
                 axis: main,
                 spacing,
+                lines: None,
                 ..
             } => {
                 let gaps = if main == axis {

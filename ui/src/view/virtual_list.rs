@@ -12,7 +12,7 @@
 use crate::alloc_prelude::*;
 use crate::reactive::{Scope, untrack};
 use crate::style::{StyleRefinement, Styled, px};
-use crate::view::{Div, InteractiveElement, IntoView, ParentElement, View, div, for_each, scoped};
+use crate::view::{Div, InteractiveElement, IntoView, ParentElement, View, for_each, scoped};
 use crate::virtual_window::{UNIT, anchored_offset, window};
 use alloc::boxed::Box;
 use core::cell::RefCell;
@@ -42,7 +42,7 @@ pub fn virtual_list<'a>(
     estimate: f32,
     row: impl for<'b> Fn(Scope<'b, 'a>, usize) -> View<'b> + 'a,
 ) -> VirtualList<'a> {
-    VirtualList { container: div(), count: Box::new(count), estimate, row: Box::new(row) }
+    VirtualList { container: column(), count: Box::new(count), estimate, row: Box::new(row) }
 }
 
 /// A list built by [`virtual_list`].
@@ -60,8 +60,8 @@ impl Styled for VirtualList<'_> {
 }
 
 impl<'a> InteractiveElement<'a> for VirtualList<'a> {
-    fn div_mut(&mut self) -> &mut Div<'a> {
-        &mut self.container
+    fn div_mut(&mut self) -> &mut crate::view::Element<'a> {
+        self.container.div_mut()
     }
 }
 
@@ -118,12 +118,10 @@ impl<'a> IntoView<'a> for VirtualList<'a> {
             let spacer_top = move || tops.with(|t| t[shown.with(|s| s.0)]) as f32 / UNIT as f32;
             let spacer_bottom = move || tops.with(|t| t[t.len() - 1] - t[shown.with(|s| s.1)]) as f32 / UNIT as f32;
             container
-                .flex()
-                .flex_col()
                 .overflow_y_scroll()
                 .track_scroll(handle)
                 .node_ref(own)
-                .child(div().reactive(move |s| s.h(px(spacer_top()))))
+                .child(column().reactive(move |s| s.h(px(spacer_top()))))
                 .child(for_each(
                     move || {
                         let (a, b) = shown.get();
@@ -151,10 +149,10 @@ impl<'a> IntoView<'a> for VirtualList<'a> {
                                 }
                             },
                         );
-                        div().node_ref(slot).child(row(cx, index)).into_view()
+                        column().node_ref(slot).child(row(cx, index)).into_view()
                     },
                 ))
-                .child(div().reactive(move |s| s.h(px(spacer_bottom()))))
+                .child(column().reactive(move |s| s.h(px(spacer_bottom()))))
                 .into_view()
         })
     }

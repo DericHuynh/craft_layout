@@ -15,13 +15,12 @@ pub struct NodeRequests {
     pub node: int,
     pub x: int,
     pub y: int,
-    pub block_flow: Option<int>,
     pub wrap_share: Option<int>,
 }
 
 impl NodeRequests {
     pub open spec fn order(self) -> Seq<int> {
-        seq![self.x, self.y] + extra(self.block_flow) + extra(self.wrap_share)
+        seq![self.x, self.y] + extra(self.wrap_share)
     }
 
     pub open spec fn owned_by(self, owner: spec_fn(int) -> int) -> bool {
@@ -31,14 +30,13 @@ impl NodeRequests {
 
 // Use the same inlined root visits as solve_subtree. Requests for slots already
 // initialized by preparation have no Begin/Finish events in the DFS model.
-pub fn canonical_requests(x: int, y:int, flow: Option<int>, share: Option<int>) -> (out: Vec<int>)
-    ensures out@ == seq![x,y] + extra(flow) + extra(share),
+pub fn canonical_requests(x: int, y:int, share: Option<int>) -> (out: Vec<int>)
+    ensures out@ == seq![x,y] + extra(share),
 {
     let mut out = Vec::new();
     visit_sizing_roots!(
         x, y;
         axis => { out.push(axis); };
-        flow.is_some() => { out.push(flow.unwrap()); };
         share.is_some() => { out.push(share.unwrap()); }
     );
     out
@@ -82,7 +80,7 @@ proof fn projection_homogeneous(keys: Seq<int>, inside: Region, include: bool)
     }
 }
 
-/// Ordinary, Block and Wrap nodes retain their same intra-node entry order,
+/// Ordinary and Wrap nodes retain their same intra-node entry order,
 /// including when a measurement region begins between two such nodes.
 pub proof fn canonical_order_projects(nodes: Seq<NodeRequests>, inside: Region, owner: spec_fn(int) -> int)
     requires forall |i:int| 0 <= i < nodes.len() ==> (#[trigger] nodes[i]).owned_by(owner),

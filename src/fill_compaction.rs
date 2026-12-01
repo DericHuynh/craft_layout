@@ -1072,7 +1072,17 @@ pub(crate) closed spec fn ordered_share<F: FloatOps>(
     }
 }
 
+/// The share the bounded resolver settles on, never below zero: when the
+/// children frozen at their floors already overflow the budget, the others
+/// get nothing rather than a negative size. A NaN share stays NaN.
 pub(crate) open spec fn resolved_share<F: FloatOps>(
+    active: Seq<FillChild>, budget: f32, weight: f32, worst: Option<f32>,
+) -> f32 {
+    let share = frozen_share::<F>(active, budget, weight, worst);
+    if F::less(share, 0.0f32) { 0.0f32 } else { share }
+}
+
+pub(crate) open spec fn frozen_share<F: FloatOps>(
     active: Seq<FillChild>, budget: f32, weight: f32, worst: Option<f32>,
 ) -> f32 {
     let short = if active.len() == 1 { single_share::<F>(active[0], budget, weight, worst) } else { None };
@@ -1129,6 +1139,20 @@ pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: f32
 pub(crate) fn resolve_fill_share_with<F: FloatOps>(
     fills: &mut [FillChild], budget: f32, weight: f32, max_unconstrained_weight: Option<f32>,
 ) -> f32 {
+    let share = freeze_fill_share::<F>(fills, budget, weight, max_unconstrained_weight);
+    if F::below(share, 0.0) { 0.0 } else { share }
+}
+
+/// The freeze loop: the share for the children left unfrozen, which goes
+/// negative when the frozen children's floors exceed the budget.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures out == frozen_share::<F>(old(fills)@, budget, weight, max_unconstrained_weight),
+    no_unwind
+))]
+fn freeze_fill_share<F: FloatOps>(
+    fills: &mut [FillChild], budget: f32, weight: f32, max_unconstrained_weight: Option<f32>,
+) -> f32 {
     let mut unfrozen_weight = weight;
     if fills.len() == 1 {
         if let Some(share) = single_constraint_share::<F>(fills[0], budget, unfrozen_weight, max_unconstrained_weight) {
@@ -1140,7 +1164,7 @@ pub(crate) fn resolve_fill_share_with<F: FloatOps>(
     let mut share = 0.0;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant resolved_share::<F>(old(fills)@, budget, weight, max_unconstrained_weight)
+        invariant frozen_share::<F>(old(fills)@, budget, weight, max_unconstrained_weight)
             == ordered_share::<F>(active@, budget, (frozen_total, unfrozen_weight), max_unconstrained_weight, share),
         decreases active.len(),
     ))]

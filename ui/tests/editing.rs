@@ -6,8 +6,18 @@ use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Name,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+
 fn field<'a>(cx: Cx<'a>, value: &'a Signal<String>) -> WebApp {
-    WebApp::mount(cx, 400.0, 200.0, v_flex().p_4().child(TextInput::new("name", value).placeholder("Your name")).into_view())
+    WebApp::mount(cx, 400.0, 200.0, column().p_4().child(TextInput::new(value).id(Ids::Name).placeholder("Your name")).into_view())
 }
 
 fn ctrl() -> Modifiers {
@@ -24,7 +34,7 @@ fn typing_editing_and_moving_the_caret() {
     let value = cx.signal(String::new());
     let mut web = field(cx, value);
     web.frame(0.0);
-    web.harness().click("#name");
+    web.harness().click(Ids::Name);
     for c in "héllo".chars() {
         web.key_down(Key::Char(c), Modifiers::default());
     }
@@ -49,7 +59,7 @@ fn selection_copy_cut_and_paste() {
     let value = cx.signal("hello world".to_string());
     let mut web = field(cx, value);
     web.frame(0.0);
-    web.harness().click("#name");
+    web.harness().click(Ids::Name);
     web.key_down(Key::End, Modifiers::default());
     for _ in 0..5 {
         web.key_down(Key::Left, shift());
@@ -71,7 +81,7 @@ fn input_method_composition_shows_then_commits() {
     let value = cx.signal("a".to_string());
     let mut web = field(cx, value);
     web.frame(0.0);
-    web.harness().click("#name");
+    web.harness().click(Ids::Name);
     web.key_down(Key::End, Modifiers::default());
     let before = web.ime_rect().expect("a focused field has a caret");
     web.compose("にほ");
@@ -92,7 +102,7 @@ fn a_press_places_the_caret_and_a_drag_selects() {
     web.frame(0.0);
     let text = web.harness().bounds("abcdefghij");
     // Where the glyphs end: the caret's place at End.
-    web.harness().click("#name");
+    web.harness().click(Ids::Name);
     web.key_down(Key::End, Modifiers::default());
     let end = web.ime_rect().unwrap().x;
     let y = text.y + text.height / 2.0;
@@ -117,7 +127,7 @@ fn the_field_is_a_named_textbox() {
 
 #[test]
 fn static_text_selects_and_copies() {
-    let mut web = WebApp::new(400.0, 200.0, |_| v_flex().p_4().child(selectable_text("Read me, then copy me.")).into_view());
+    let mut web = WebApp::new(400.0, 200.0, |_| column().p_4().child(selectable_text("Read me, then copy me.")).into_view());
     web.frame(0.0);
     let text = web.harness().bounds("Read me, then copy me.");
     let y = text.y + text.height / 2.0;
@@ -137,7 +147,7 @@ fn the_caret_is_drawn_at_the_caret() {
         let value = cx.signal(String::new());
         let mut web = field(cx, value);
         web.frame(0.0);
-        web.harness().click("#name");
+        web.harness().click(Ids::Name);
         web.harness().type_text("Infra");
         let caret = web.ime_rect().expect("a focused field has a caret");
         let drawn = format!("{:?}", web.harness().paint().ops);
@@ -155,7 +165,7 @@ fn clearing_the_value_from_outside_resets_the_caret() {
         let value = cx.signal(String::new());
         let mut web = field(cx, value);
         web.frame(0.0);
-        web.harness().click("#name");
+        web.harness().click(Ids::Name);
         let empty = web.ime_rect().expect("a caret").x;
         web.harness().type_text("Ship it");
         assert!(web.ime_rect().unwrap().x > empty);

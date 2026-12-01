@@ -7,13 +7,13 @@ use crate::prepare_frame::FrameFloat;
 #[cfg(verus_keep_ghost)]
 use crate::prepare_frame::FrameWords;
 #[cfg(not(verus_keep_ghost))]
-use crate::{flow::wrap_metrics, margin_storage, solve::{cycle_rules, grid_state}};
+use crate::{flow::wrap_metrics, solve::{cycle_rules, grid_state}};
 #[cfg(not(verus_keep_ghost))]
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_work::PlacementWork;
 #[cfg(verus_keep_ghost)]
 use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules,
-    grid::frame::state as grid_state, margin_storage::kernel as margin_storage, placement::kernel::PlacementWork,
+    grid::frame::state as grid_state, placement::kernel::PlacementWork,
     wrap_metrics::kernel as wrap_metrics};
 use cycle_rules::{Kind, N_SLOTS};
 #[cfg(verus_keep_ghost)]
@@ -87,8 +87,7 @@ pub struct NodeLayoutData {
     pub(crate) values: [f32; N_SLOTS],
     /// A grid item's two cell coordinates, or a wrap item's line metric.
     pub(crate) parent_flow: [u32; 2],
-    /// In-flow child count. A Block stores presence in bit zero and the high
-    /// bits of its one-based margin index in the rest of the word.
+    /// In-flow child count.
     pub(crate) n_placed_children: u32,
     // Identifies this record in a custom adapter's last solved topology.
     pub(crate) topology_index: TopologyTicket,
@@ -161,54 +160,6 @@ impl NodeLayoutData {
         Xy::new(values[slot_index(X, Kind::Final)], values[slot_index(Y, Kind::Final)])
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(has_children =>
-        ensures has_children == if self.flags.0 & NodeFlags::BLOCK_CONTAINER != 0 {
-            margin_storage::block_has_children(self.n_placed_children)
-        } else { self.n_placed_children != 0 },
-        no_unwind
-    ))]
-    pub(crate) fn has_in_flow_children(&self) -> bool {
-        if self.flags.is_block_container() {
-            margin_storage::block_has_children(self.n_placed_children)
-        } else {
-            self.n_placed_children != 0
-        }
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(index =>
-        ensures index == if self.flags.0 & NodeFlags::BLOCK_CONTAINER != 0 {
-            margin_storage::margin_index(F::word(self.values@[cycle_rules::slot_index(0, Kind::EvenShare) as int]),
-                self.n_placed_children)
-        } else { None },
-        no_unwind
-    ))]
-    pub(crate) fn block_margin_index<F: FrameFloat>(&self) -> Option<usize> {
-        if self.flags.is_block_container() {
-            margin_storage::margin_index(F::bits(self.values[slot_index(X, Kind::EvenShare)]), self.n_placed_children)
-        } else {
-            None
-        }
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures *final(self) == (NodeLayoutData {
-            values: final(self).values, n_placed_children: final(self).n_placed_children, ..*old(self)
-        }),
-        final(self).values@ == old(self).values@.update(cycle_rules::slot_index(0, Kind::EvenShare) as int,
-            final(self).values@[cycle_rules::slot_index(0, Kind::EvenShare) as int]),
-        margin_storage::margin_index(
-            F::word(final(self).values@[cycle_rules::slot_index(0, Kind::EvenShare) as int]), final(self).n_placed_children)
-            == match index { Some(i) if i < isize::MAX as usize => Some(i), _ => None },
-        margin_storage::block_has_children(final(self).n_placed_children)
-            == margin_storage::block_has_children(old(self).n_placed_children),
-        no_unwind
-    ))]
-    pub(crate) fn set_block_margin_index<F: FrameFloat>(&mut self, index: Option<usize>) {
-        let (word, children) = margin_storage::margin_words(index, self.n_placed_children);
-        self.values[slot_index(X, Kind::EvenShare)] = F::from_word(word);
-        self.n_placed_children = children;
-    }
-
     #[cfg_attr(verus_keep_ghost, verus_spec(cell =>
         ensures F::word(cell.x) == self.parent_flow[0], F::word(cell.y) == self.parent_flow[1],
         no_unwind
@@ -229,7 +180,7 @@ impl NodeLayoutData {
         self.parent_flow = grid_state::physical_pair(F::bits(position), F::bits(line), main.index() == 1);
     }
 
-    // Grids hold track dimensions in the slots used by Stack and Block producers.
+    // Grids hold track dimensions in the slots used by Stack producers.
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures *final(self) == (NodeLayoutData { values: final(self).values, ..*old(self) }),
             final(self).values@ == old(self).values@
@@ -300,7 +251,6 @@ impl NodeLayoutData {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(published =>
         ensures if published {
-            &&& !old(self).flags.is_block_item()
             &&& F::finite_word(old(self).values[cycle_rules::slot_index(axis.index(), Kind::Regular) as int])
             &&& !intrinsic || old(self).flags.0 & NodeFlags::flex_child(axis) == 0
             &&& final(self).values@ == old(self).values@.update(
@@ -317,7 +267,7 @@ impl NodeLayoutData {
     ))]
     pub(crate) fn try_finish_unbounded_final<F: FrameFloat>(&mut self, axis: Axis, intrinsic: bool) -> bool {
         let value = self.values[slot_index(axis, Kind::Regular)];
-        if self.flags.is_block_item() || !F::finite(value)
+        if !F::finite(value)
             || intrinsic && self.flags.0 & NodeFlags::flex_child(axis) != 0
         {
             return false;

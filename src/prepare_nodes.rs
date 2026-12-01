@@ -10,7 +10,7 @@ mod ratio_stack;
 #[path = "wrap_ready.rs"]
 mod wrap_ready;
 
-use crate::declarations::{Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Size, Xy};
+use crate::declarations::{MAX_GRID_TRACKS, Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Size, Xy};
 use crate::node_data::NodeLayoutData;
 use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::{self, FrameFloat, KnownAxis, KnownStack, PrepareFrame};
@@ -31,7 +31,7 @@ use crate::Pos;
 #[cfg(verus_keep_ghost)]
 use crate::declarations::{X, Y};
 #[cfg(not(verus_keep_ghost))]
-use crate::solve::{block_schedule, cycle_rules, sizing_fill::{self, BoundRecords}, sizing_finish};
+use crate::solve::{cycle_rules, sizing_fill::{self, BoundRecords}, sizing_finish};
 #[cfg(not(verus_keep_ghost))]
 use crate::fill_budget;
 #[cfg(verus_keep_ghost)]
@@ -39,7 +39,7 @@ use crate::{dependencies::sizing_finish, fill::budget as fill_budget, sizing_pas
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::FloatBounds;
 #[cfg(verus_keep_ghost)]
-use crate::{block_schedule::kernel as block_schedule, cycles::kernel as cycle_rules, sizing_fill::{self, BoundRecords},
+use crate::{cycles::kernel as cycle_rules, sizing_fill::{self, BoundRecords},
     placement::geometry::FloatBounds};
 #[cfg(verus_keep_ghost)]
 use crate::prepare_leaf::no_bounds;
@@ -251,8 +251,8 @@ impl<T: crate::Kernel + ?Sized> Records for T {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(ready =>
-    ensures ready == (prepare_frame::pixel_final::<F>(*params, X, block_item, width_grid_axis)
-                       && prepare_frame::pixel_final::<F>(*params, Y, block_item, width_grid_axis)),
+    ensures ready == (prepare_frame::pixel_final::<F>(*params, X, width_grid_axis)
+                       && prepare_frame::pixel_final::<F>(*params, Y, width_grid_axis)),
         ready ==> ({
             let x = F::word(prepare_frame::pixel_decl(*params, X).unwrap());
             let y = F::word(prepare_frame::pixel_decl(*params, Y).unwrap());
@@ -263,8 +263,8 @@ impl<T: crate::Kernel + ?Sized> Records for T {
         *final(data) == (NodeLayoutData { flags: final(data).flags, values: final(data).values, ..*old(data) }),
     no_unwind
 ))]
-pub(crate) fn seed_pixels<F: FrameFloat>(data: &mut NodeLayoutData, params: &LayoutParams, block_item: bool, width_grid_axis: Option<Axis>) -> bool {
-    prepare_frame::seed_pixels::<F>(params, block_item, width_grid_axis, &mut data.flags.0, &mut data.values)
+pub(crate) fn seed_pixels<F: FrameFloat>(data: &mut NodeLayoutData, params: &LayoutParams, width_grid_axis: Option<Axis>) -> bool {
+    prepare_frame::seed_pixels::<F>(params, width_grid_axis, &mut data.flags.0, &mut data.values)
 }
 
 #[inline(always)]
@@ -381,7 +381,7 @@ fn reserve_leaf_rows<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id, coun
     if count == 0 || count > 16_777_216 { return None; }
     let params = tree.params(parent);
     if params.children_origin_flipped.x || params.children_origin_flipped.y
-        || !matches!(params.children_layout, ChildrenLayout::Stack { arrange: Arrange::Start, .. })
+        || !matches!(params.children_layout, ChildrenLayout::Sequence { arrange: Arrange::Start, lines: None, .. })
     {
         return None;
     }
@@ -486,7 +486,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         };
         let unsupported = params.disabled | params.free_placement | params.min_size.x.is_some()
             | params.min_size.y.is_some() | params.max_size.x.is_some() | params.max_size.y.is_some()
-            | !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+            | !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
             | !left.is_zero() | !right.is_zero() | !T::Float::finite(pixels) | (params.fill_weight != 1.0);
         if unsupported || tree.first(child).is_some()
         {
@@ -502,7 +502,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         };
         let packed_style = matches!(*params.position.component(cross), Pos::Start);
         frame.extent = T::Float::max(frame.extent, extent);
-        if (params.grid_span.x | params.grid_span.y) > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
+        if crate::declarations::grid_searched(params) { frame.flags |= NodeFlags::GRID_SPANS; }
         let pack = if packed_style && rows.is_some() {
             true
         } else if packed_style && count == 0 {
@@ -632,7 +632,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         };
         let unsupported = params.disabled | params.free_placement | params.min_size.x.is_some()
             | params.min_size.y.is_some() | params.max_size.x.is_some() | params.max_size.y.is_some()
-            | !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+            | !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
             | !T::Float::finite(pixels);
         if unsupported || tree.first(child).is_some() { return None; }
 
@@ -657,7 +657,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         let packed_style = matches!(*params.position.component(cross), Pos::Start) && count < expected;
 
         frame.extent += extent;
-        if (params.grid_span.x | params.grid_span.y) > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
+        if crate::declarations::grid_searched(params) { frame.flags |= NodeFlags::GRID_SPANS; }
         let pack = if packed_style && rows.is_some() {
             true
         } else if packed_style && count == 0 {
@@ -753,7 +753,7 @@ fn inherited_axis<F: FrameFloat, I>(frame: &PrepareFrame<I>, params: &LayoutPara
     no_unwind
 ))]
 pub(crate) fn begin<T: StartActions + ?Sized>(
-    tree: &mut T, node: T::Id, block_parent: Option<bool>, inherited: Option<KnownAxis>,
+    tree: &mut T, node: T::Id, inherited: Option<KnownAxis>,
 ) -> State<PrepareFrame<T::Id>, Summary> {
     let params = tree.params(node);
     if params.disabled {
@@ -762,28 +762,19 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
         return State::Done(Summary { nodes: 0, needs_solve: false });
     }
     let children_layout = params.children_layout;
-    let block_parent = block_schedule::in_flow_parent(block_parent, params.free_placement);
-    if block_parent.is_none() {
-        if let Some(summary) = fill_stack::try_prepare(tree, node) {
-            return State::Done(summary);
-        }
-        if let Some(summary) = ratio_stack::try_prepare(tree, node) {
-            return State::Done(summary);
-        }
+    if let Some(summary) = fill_stack::try_prepare(tree, node) {
+        return State::Done(summary);
+    }
+    if let Some(summary) = ratio_stack::try_prepare(tree, node) {
+        return State::Done(summary);
     }
     let params = tree.params(node);
-    let block_children = if matches!(children_layout, ChildrenLayout::Block) {
-        Some(block_schedule::auto_content_height(
-            matches!(params.size.y, Size::Auto | Size::FitContent), params.size.y.is_flex(),
-            matches!(block_parent, Some(true)),
-        ))
-    } else { None };
     let (stack_axis, spacing) = match children_layout {
-        ChildrenLayout::Stack { axis, spacing, .. } => (Some(axis), spacing),
+        ChildrenLayout::Sequence { axis, spacing, lines: None, .. } => (Some(axis), spacing),
         _ => (None, 0.0),
     };
     let pixel_fit_axis = prepare_frame::pixel_fit(params, stack_axis);
-    let fixed_cross = match prepare_frame::stack_cross_pixels::<T::Float>(params, children_layout, block_parent) {
+    let fixed_cross = match prepare_frame::stack_cross_pixels::<T::Float>(params, children_layout) {
         Some((axis, size)) => {
             let [start, end] = *tree.params(node).padding.component(axis);
             Some((axis, T::Float::max(size - (start + end), 0.0)))
@@ -793,11 +784,8 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     if matches!(params.size, Xy { x: Size::AspectRatio(_), y: Size::AspectRatio(_) }) {
         tree.warn_both_axes_ratio(node);
     }
-    if matches!(children_layout, ChildrenLayout::Block | ChildrenLayout::Wrap { .. }) { tree.note_flow(true); }
-
-    if block_parent.is_none()
-        && matches!(children_layout, ChildrenLayout::Wrap { .. })
-    {
+    if children_layout.wraps() {
+        tree.note_flow(true);
         if let Some(nodes) = wrap_ready::try_leaf_wrap(tree, node) {
             return State::Done(Summary { nodes, needs_solve: true });
         }
@@ -808,56 +796,54 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     #[cfg(verus_keep_ghost)]
     proof! { order@.node_facts(node); }
     let mut known = None;
-    if block_parent.is_none() {
-        if let (Some(fit), Some(main)) = (pixel_fit_axis, stack_axis) {
-            let axis = fit.other();
-            let params = tree.params(node);
-            let prepared = match inherited {
-                Some(value) if value.axis.index() == axis.index() => Some(value),
-                _ => match *params.size.component(axis) {
-                    Size::Pixels(size) if T::Float::finite(size) && params.min_size.component(axis).is_none()
-                        && params.max_size.component(axis).is_none() => Some(KnownAxis { axis, size, rank: 0 }),
-                    _ => None,
-                },
-            };
-            if let Some(prepared) = prepared {
-                let inner = sizing_finish::inner::<T::Float>(prepared.size, sizing_finish::padding(tree.params(node), prepared.axis));
-                let children = if prepared.axis.index() == main.index() {
-                    if matches!(next, Some(child) if tree.first(child).is_none()) {
-                        let frame = PrepareFrame {
-                            node, next, block_parent, block_children,
-                            stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
-                            fit_level: 0,
-                            #[cfg(verus_keep_ghost)] order,
-                            n_placed_children: 0, n_nodes: 1, flags: 0,
-                        };
-                        if let Some(summary) = prepare_fill_leaf_line(tree, frame, prepared, inner) {
-                            return State::Done(summary);
-                        }
-                        None
-                    } else {
-                        plain_fill_share(tree, node, next, main, inner, spacing)
+    if let (Some(fit), Some(main)) = (pixel_fit_axis, stack_axis) {
+        let axis = fit.other();
+        let params = tree.params(node);
+        let prepared = match inherited {
+            Some(value) if value.axis.index() == axis.index() => Some(value),
+            _ => match *params.size.component(axis) {
+                Size::Pixels(size) if T::Float::finite(size) && params.min_size.component(axis).is_none()
+                    && params.max_size.component(axis).is_none() => Some(KnownAxis { axis, size, rank: 0 }),
+                _ => None,
+            },
+        };
+        if let Some(prepared) = prepared {
+            let inner = sizing_finish::inner::<T::Float>(prepared.size, sizing_finish::padding(tree.params(node), prepared.axis));
+            let children = if prepared.axis.index() == main.index() {
+                if matches!(next, Some(child) if tree.first(child).is_none()) {
+                    let frame = PrepareFrame {
+                        node, next,
+                        stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
+                        fit_level: 0,
+                        #[cfg(verus_keep_ghost)] order,
+                        n_placed_children: 0, n_nodes: 1, flags: 0,
+                    };
+                    if let Some(summary) = prepare_fill_leaf_line(tree, frame, prepared, inner) {
+                        return State::Done(summary);
                     }
+                    None
                 } else {
-                    if let (Some((cross, available)), Some(_)) = (fixed_cross, next) {
-                        let frame = PrepareFrame {
-                            node, next, block_parent, block_children,
-                            stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
-                            fit_level: 0,
-                            #[cfg(verus_keep_ghost)] order,
-                            n_placed_children: 0, n_nodes: 1, flags: 0,
-                        };
-                        if let Some(summary) = prepare_cross_fill_line(tree, frame, cross, available) {
-                            return State::Done(summary);
-                        }
+                    plain_fill_share(tree, node, next, main, inner, spacing)
+                }
+            } else {
+                if let (Some((cross, available)), Some(_)) = (fixed_cross, next) {
+                    let frame = PrepareFrame {
+                        node, next,
+                        stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known: None,
+                        fit_level: 0,
+                        #[cfg(verus_keep_ghost)] order,
+                        n_placed_children: 0, n_nodes: 1, flags: 0,
+                    };
+                    if let Some(summary) = prepare_cross_fill_line(tree, frame, cross, available) {
+                        return State::Done(summary);
                     }
-                    Some(inner)
-                };
-                known = Some(KnownStack { own: prepared, child_space: children });
-            }
+                }
+                Some(inner)
+            };
+            known = Some(KnownStack { own: prepared, child_space: children });
         }
     }
-    if known.is_none() && block_parent.is_none() {
+    if known.is_none() {
         if let (Some(own), Some(main)) = (inherited, stack_axis) {
             let child_space = if own.axis.index() != main.index() {
                 Some(sizing_finish::inner::<T::Float>(own.size, sizing_finish::padding(tree.params(node), own.axis)))
@@ -868,7 +854,7 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
         }
     }
     State::Children(PrepareFrame {
-        node, next, block_parent, block_children,
+        node, next,
         #[cfg(verus_keep_ghost)] order,
         stack_axis, spacing, pixel_fit_axis, extent: 0.0, fixed_cross, known,
         fit_level: 0,
@@ -887,7 +873,7 @@ pub(crate) fn leaf<T: Records + ?Sized>(
 ) -> bool {
     let params = tree.params(child);
     let mut data = T::empty_record();
-    if seed_pixels::<T::Float>(&mut data, params, false, None) {
+    if seed_pixels::<T::Float>(&mut data, params, None) {
         install_fixed::<T::Float>(tree.edit(child), data);
         return true;
     }
@@ -910,27 +896,27 @@ pub(crate) fn leaf<T: Records + ?Sized>(
 pub(crate) fn direct_child<T: Records + ?Sized>(
     tree: &mut T, frame: &mut PrepareFrame<T::Id>, child: T::Id,
 ) -> bool {
-    let no_parent_specialty = frame.pixel_fit_axis.is_none() && frame.block_children.is_none();
+    let no_parent_specialty = frame.pixel_fit_axis.is_none();
     let params = tree.params(child);
     // Fixed leaves in a full solve need no child frame or flex flags.
     if no_parent_specialty
         && matches!(params.size, Xy { x: Size::Pixels(_), y: Size::Pixels(_) })
-        && !params.disabled && matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+        && !params.disabled && matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         && tree.first(child).is_none()
     {
         let mut record = T::empty_record();
-        if seed_pixels::<T::Float>(&mut record, params, false, None) {
+        if seed_pixels::<T::Float>(&mut record, params, None) {
             if !params.free_placement {
                 frame.n_placed_children = cycle_rules::add_count(frame.n_placed_children, 1);
-                if params.grid_span.x > 1 || params.grid_span.y > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
+                if crate::declarations::grid_searched(params) { frame.flags |= NodeFlags::GRID_SPANS; }
             }
             frame.n_nodes = cycle_rules::add_count(frame.n_nodes, 1);
             install_fixed::<T::Float>(tree.edit(child), record);
             return true;
         }
     }
-    if frame.block_children.is_none() && !params.disabled
-        && matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+    if !params.disabled
+        && matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         && tree.first(child).is_none()
         && !matches!(params.size, Xy { x: Size::AspectRatio(_), y: Size::AspectRatio(_) })
     {
@@ -941,7 +927,7 @@ pub(crate) fn direct_child<T: Records + ?Sized>(
                 if !params.free_placement {
                     frame.n_placed_children = cycle_rules::add_count(frame.n_placed_children, 1);
                     frame.flags |= NodeFlags::flex_child(cross);
-                    if params.grid_span.x > 1 || params.grid_span.y > 1 { frame.flags |= NodeFlags::GRID_SPANS; }
+                    if crate::declarations::grid_searched(params) { frame.flags |= NodeFlags::GRID_SPANS; }
                     if let Some(axis) = frame.pixel_fit_axis {
                         if !independent || axis.index() == cross.index() {
                             frame.pixel_fit_axis = None;
@@ -982,7 +968,7 @@ pub(crate) fn finish<T: Records + ?Sized>(tree: &mut T, frame: PrepareFrame<T::I
     let (flags, count, width_grid_axis) = frame.mode_flags(children_layout);
     data.n_placed_children = count;
     data.flags.0 = flags;
-    let mut both_axes_fixed = seed_pixels::<T::Float>(&mut data, params, frame.block_parent.is_some(), width_grid_axis);
+    let mut both_axes_fixed = seed_pixels::<T::Float>(&mut data, params, width_grid_axis);
     // A previewed width grid still needs its normal Final to assign cells.
     if let Some(KnownStack { own, child_space }) = if width_grid_axis.is_some() { None } else { frame.known } {
         data.publish_axis(own.axis, own.size, own.size, own.rank);
@@ -1001,8 +987,7 @@ pub(crate) fn finish<T: Records + ?Sized>(tree: &mut T, frame: PrepareFrame<T::I
             frame.n_placed_children, padding_start + padding_end, &mut data.flags.0, &mut data.values);
         let regular = slot_index(axis, Kind::Regular);
         let size = data.values[regular];
-        if frame.block_parent.is_none()
-            && params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()
+        if params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()
             && data.flags.0 & NodeFlags::flex_child(axis) == 0 && T::Float::finite(size)
         {
             let rank = 0u16;
@@ -1010,12 +995,12 @@ pub(crate) fn finish<T: Records + ?Sized>(tree: &mut T, frame: PrepareFrame<T::I
             both_axes_fixed = data.flags.check_state(axis.other(), Kind::Final) == cycle_rules::SOLVED;
         }
     }
-    if matches!(children_layout, ChildrenLayout::Wrap { .. }) {
+    if children_layout.wraps() {
         wrap_ready::try_prepare(tree, node, &mut data);
     }
     *tree.edit(node) = data;
     let needs_solve = !both_axes_fixed
-        || data.flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::BLOCK_CONTAINER | NodeFlags::WRAP_CONTAINER) != 0;
+        || data.flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::WRAP_CONTAINER) != 0;
     Summary { nodes: frame.n_nodes, needs_solve }
 }
 
@@ -1115,16 +1100,15 @@ impl<T: StartActions + ?Sized> prepare_walk::Driver
             assert(frame_live(*frame, order));
             assert(remaining(*frame) < remaining(before@));
         }
-        let try_pair = frame.block_children.is_none();
-        let tried_pair = try_pair && match frame.pixel_fit_axis {
+        let tried_pair = match frame.pixel_fit_axis {
             Some(axis) => matches!(*tree.params(child).size.component(axis), Size::FitContent),
             None => false,
         };
         if tried_pair && include_ready_pair(tree, frame, child) { return ChildStep::Prepared; }
         if direct_child(tree, frame, child) { return ChildStep::Prepared; }
-        if try_pair && !tried_pair && include_ready_pair(tree, frame, child) { return ChildStep::Prepared; }
+        if !tried_pair && include_ready_pair(tree, frame, child) { return ChildStep::Prepared; }
         let inherited = inherited_axis::<T::Float, _>(frame, tree.params(child));
-        let subtree = begin(tree, child, frame.block_children, inherited);
+        let subtree = begin(tree, child, inherited);
         match subtree {
             State::Done(summary) => {
                 self.include(tree, frame, child, summary, #[cfg(verus_keep_ghost)] suspended);
@@ -1162,11 +1146,20 @@ impl<T: StartActions + ?Sized> prepare_walk::Driver
         let mut summary = finish(tree, frame);
         if let ChildrenLayout::Grid { columns: MainAxisCellSize::Count(columns), main_axis, backfill, .. } = children_layout {
             tree.assign_fixed_grid(frame.node, if columns == 0 { 1 } else { columns }, main_axis, backfill);
+        } else if let ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(tracks), main_axis, backfill, .. } = children_layout {
+            // A template's tracks are known before sizing, as a count is.
+            let count = if (tracks.len as usize) < MAX_GRID_TRACKS { tracks.len as u32 } else { MAX_GRID_TRACKS as u32 };
+            tree.assign_fixed_grid(frame.node, if count == 0 { 1 } else { count }, main_axis, backfill);
+        } else if let ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, main_axis, backfill, .. } = children_layout {
+            // A subgrid's columns are the parent tracks it spans.
+            let span = *tree.params(frame.node).grid_span.component(main_axis) as u32;
+            let count = if span == 0 { 1 } else if span > MAX_GRID_TRACKS as u32 { MAX_GRID_TRACKS as u32 } else { span };
+            tree.assign_fixed_grid(frame.node, count, main_axis, backfill);
         }
         if frame.flags & NodeFlags::DESCENDANTS_NEED_SOLVE != 0
             && frame.flags & (NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y) == 0
-            && frame.n_placed_children <= 4 && frame.block_parent.is_none()
-            && matches!(children_layout, ChildrenLayout::Stack { .. })
+            && frame.n_placed_children <= 4
+            && matches!(children_layout, ChildrenLayout::Sequence { lines: None, .. })
             && sizing_fill::ready_bounded_children(tree, frame.node)
         {
             let data = tree.edit(frame.node);
@@ -1204,9 +1197,9 @@ pub(crate) fn finish_tree<T: StartActions + ?Sized, M: VecMemory>(
     no_unwind
 ))]
 pub(crate) fn prepare<T: StartActions + ?Sized, M: VecMemory>(
-    tree: &mut T, node: T::Id, block_parent: Option<bool>,
+    tree: &mut T, node: T::Id,
 ) -> (u32, bool) {
-    let start = begin(tree, node, block_parent, None);
+    let start = begin(tree, node, None);
     let spill = M::take(tree.prepare_scratch());
     let (summary, spill) = finish_tree::<T, M>(tree, start, spill);
     *tree.prepare_scratch() = spill;

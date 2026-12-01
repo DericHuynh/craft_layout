@@ -15,14 +15,16 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_spec(returns same_sizing_layout(old, current), no_unwind))]
 pub(crate) fn same_sizing_layout(old: ChildrenLayout, current: ChildrenLayout) -> bool {
     match (old, current) {
-        (ChildrenLayout::Free, ChildrenLayout::Free) | (ChildrenLayout::Block, ChildrenLayout::Block) => true,
-        (ChildrenLayout::Stack { axis: left, .. }, ChildrenLayout::Stack { axis: right, .. })
-        | (ChildrenLayout::Wrap { axis: left, .. }, ChildrenLayout::Wrap { axis: right, .. }) => left.index() == right.index(),
-        (ChildrenLayout::Grid { columns: left, main_axis: axis, backfill, .. },
-            ChildrenLayout::Grid { columns: right, main_axis: next_axis, backfill: next_backfill, .. }) => {
-            axis.index() == next_axis.index() && backfill == next_backfill && match (left, right) {
+        (ChildrenLayout::Free, ChildrenLayout::Free) => true,
+        (ChildrenLayout::Sequence { axis: left, lines: None, .. }, ChildrenLayout::Sequence { axis: right, lines: None, .. })
+        | (ChildrenLayout::Sequence { axis: left, lines: Some(_), .. }, ChildrenLayout::Sequence { axis: right, lines: Some(_), .. }) => left.index() == right.index(),
+        (ChildrenLayout::Grid { columns: left, main_axis: axis, backfill, lanes, .. },
+            ChildrenLayout::Grid { columns: right, main_axis: next_axis, backfill: next_backfill, lanes: next_lanes, .. }) => {
+            axis.index() == next_axis.index() && backfill == next_backfill && lanes == next_lanes && match (left, right) {
                 (MainAxisCellSize::Count(a), MainAxisCellSize::Count(b)) => a == b,
-                (MainAxisCellSize::Width(_), MainAxisCellSize::Width(_)) => true,
+                (MainAxisCellSize::Width(_), MainAxisCellSize::Width(_)) | (MainAxisCellSize::FitWidth(_), MainAxisCellSize::FitWidth(_)) => true,
+                // Track values size the children: any edit of a template
+                // grid re-registers it (unchanged parameters never get here).
                 _ => false,
             }
         },
@@ -38,10 +40,11 @@ pub(crate) fn declaration_kind(size: Option<Size>) -> u8 {
         None => 0,
         Some(Size::Fill) => 1,
         Some(Size::FitContent) => 2,
-        Some(Size::Auto) => 3,
         Some(Size::Pixels(_)) => 4,
         Some(Size::Frac(_)) => 5,
         Some(Size::AspectRatio(_)) => 6,
+        Some(Size::MinContent) => 7,
+        Some(Size::Automatic) => 8,
     }
 }
 
@@ -68,10 +71,16 @@ pub(crate) fn sizing_structure_changed(old: &LayoutParams, current: &LayoutParam
     old.disabled != current.disabled
         || old.free_placement != current.free_placement
         || old.grid_span.x != current.grid_span.x || old.grid_span.y != current.grid_span.y
+        || old.grid_start.x != current.grid_start.x || old.grid_start.y != current.grid_start.y
         || old.text as u8 != current.text as u8
         || old.content_measure as u8 != current.content_measure as u8
         || old.image.is_some() != current.image.is_some()
         || !same_sizing_layout(old.children_layout, current.children_layout)
+        // How a size combines its declarations changes what every axis reads.
+        || old.size_rule.x.base as u8 != current.size_rule.x.base as u8
+        || old.size_rule.y.base as u8 != current.size_rule.y.base as u8
+        || old.size_rule.x.fill_unit as u8 != current.size_rule.x.fill_unit as u8
+        || old.size_rule.y.fill_unit as u8 != current.size_rule.y.fill_unit as u8
         || !same_axis_declarations(old, current, X)
         || !same_axis_declarations(old, current, Y)
 }
@@ -97,6 +106,9 @@ pub struct Context {
     pub width_grid: bool,
     pub grid_main: bool,
     pub wraps_text: bool,
+    /// The parent is a grid whose tracks on this axis come from a template:
+    /// its Final there may resolve content tracks from its items' margins.
+    pub parent_templated: bool,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -108,6 +120,7 @@ pub struct Seeds {
     pub own_share: bool,
     pub parent_intrinsic: bool,
     pub parent_share: bool,
+    pub parent_final: bool,
     pub child_available: bool,
 }
 
@@ -126,6 +139,7 @@ impl AxisEdits {
             own_share: c.stack_axis && self.inner,
             parent_intrinsic: margin || (c.in_flow && self.regular_fraction),
             parent_share: c.parent_stack_axis && (margin || weight),
+            parent_final: margin && c.parent_templated,
             child_available,
         }
     }
@@ -177,10 +191,11 @@ pub(crate) open spec fn declaration_input<F: FrameFloat>(size: Option<Size>) -> 
         None => (0, 0),
         Some(Size::Fill) => (1, 0),
         Some(Size::FitContent) => (2, 0),
-        Some(Size::Auto) => (3, 0),
         Some(Size::Pixels(value)) => (4, F::word(value)),
         Some(Size::Frac(value)) => (5, F::word(value)),
         Some(Size::AspectRatio(value)) => (6, F::word(value)),
+        Some(Size::MinContent) => (7, 0),
+        Some(Size::Automatic) => (8, 0),
     }
 }
 
@@ -217,10 +232,11 @@ fn encoded_declaration<F: FrameFloat>(size: Option<Size>) -> (u8, u32) {
         None => (0, 0),
         Some(Size::Fill) => (1, 0),
         Some(Size::FitContent) => (2, 0),
-        Some(Size::Auto) => (3, 0),
         Some(Size::Pixels(value)) => (4, F::bits(value)),
         Some(Size::Frac(value)) => (5, F::bits(value)),
         Some(Size::AspectRatio(value)) => (6, F::bits(value)),
+        Some(Size::MinContent) => (7, 0),
+        Some(Size::Automatic) => (8, 0),
     }
 }
 

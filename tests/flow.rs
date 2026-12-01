@@ -20,7 +20,7 @@ fn width_grid_with_zero_track_step_uses_one_column() {
         tree.update_node_params(&root, LayoutParams {
             children_layout: ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Width(width), main_axis: Axis::X,
-                spacing_x: spacing, spacing_y: 0.0, backfill: true,
+                spacing_x: spacing, spacing_y: 0.0, backfill: true, lanes: false
             },
             ..LayoutParams::DEFAULT
         }).unwrap();
@@ -39,8 +39,8 @@ fn wrap_reflows_on_resize_and_stretches_cross_fill_to_its_line() {
     let mut tree: LayoutTree = LayoutTree::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Fill, Size::Auto),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 5.0, line_spacing: 4.0 },
+        size: Xy::new(Size::Fill, Size::FitContent),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 5.0, lines: Some(craft_layout::Lines::new(4.0)) },
         padding: Xy::new([3.0, 7.0], [5.0, 6.0]),
         ..LayoutParams::DEFAULT
     }).unwrap();
@@ -87,7 +87,7 @@ fn vertical_wrap_places_an_oversized_item_on_the_first_flipped_line() {
     tree.update_node_params(&root, LayoutParams {
         size: px(50.0, 25.0),
         children_origin_flipped: Xy::new_symm(true),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0, line_spacing: 3.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0, lines: Some(craft_layout::Lines::new(3.0)) },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let first = tree.add_node(&root, LayoutParams { size: px(10.0, 30.0), ..LayoutParams::DEFAULT }).unwrap();
@@ -102,8 +102,8 @@ fn weighted_fill_is_distributed_within_each_wrap_line() {
     let mut tree: LayoutTree = LayoutTree::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Fill, Size::Auto),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, line_spacing: 3.0 },
+        size: Xy::new(Size::Fill, Size::FitContent),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, lines: Some(craft_layout::Lines::new(3.0)) },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let proportional = |min, weight| LayoutParams {
@@ -129,14 +129,14 @@ fn inserting_into_a_fill_stack_rebuilds_the_enclosing_wraps_main_axis_share() {
     let start = Xy::new_symm(Pos::Start);
     let wrap = tree.add_node(&tree.root(), LayoutParams {
         size: Xy::new(Size::Pixels(180.0), Size::FitContent),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, line_spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: Some(craft_layout::Lines::new(0.0)) },
         position: start, ..LayoutParams::DEFAULT
     }).unwrap();
     let fill = LayoutParams {
         size: Xy::new(Size::Fill, Size::Pixels(10.0)), position: start, ..LayoutParams::DEFAULT
     };
     let stack = tree.add_node(&wrap, LayoutParams {
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0 }, ..fill
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None }, ..fill
     }).unwrap();
     let first = tree.add_node(&stack, fill).unwrap();
     tree.add_node(&stack, fill).unwrap();
@@ -156,7 +156,7 @@ fn stack_fill_items_follow_incremental_weight_margin_and_pixel_changes() {
     let root = tree.root();
     let mut stack = LayoutParams {
         size: Xy::new(Size::Pixels(110.0), Size::FitContent),
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 6.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 6.0, lines: None },
         padding: Xy::new([2.0, 2.0], [0.0; 2]),
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
@@ -202,7 +202,7 @@ fn margins_consume_stack_fill_and_grid_cell_space() {
     let root = tree.root();
     let stack = tree.add_node(&root, LayoutParams {
         size: px(100.0, 40.0),
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let first = tree.add_node(&stack, LayoutParams { margin: Xy::new(edges(2.0, 6.0), edges(3.0, 5.0)), ..LayoutParams::DEFAULT }).unwrap();
@@ -210,7 +210,7 @@ fn margins_consume_stack_fill_and_grid_cell_space() {
     let grid = tree.add_node(&root, LayoutParams {
         size: px(100.0, 40.0),
         children_layout: ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Count(2), spacing_x: 4.0, spacing_y: 0.0, main_axis: Axis::X, backfill: false,
+            columns: MainAxisCellSize::Count(2), spacing_x: 4.0, spacing_y: 0.0, main_axis: Axis::X, backfill: false, lanes: false
         },
         ..LayoutParams::DEFAULT
     }).unwrap();
@@ -220,63 +220,6 @@ fn margins_consume_stack_fill_and_grid_cell_space() {
     assert_eq!(tree.layout(&second).unwrap(), rect([56.0, 100.0], [0.0, 40.0]));
     assert_eq!(tree.layout(&cell).unwrap(), rect([3.0, 43.0], [1.0, 38.0]));
     assert!(tree.warnings().is_empty());
-}
-
-#[test]
-fn block_auto_width_and_collapsing_positive_negative_and_empty_margins() {
-    let mut tree: LayoutTree = LayoutTree::new();
-    let root = tree.root();
-    tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Fill, Size::Auto),
-        children_layout: ChildrenLayout::Block,
-        padding: Xy::new([5.0, 5.0], [0.0; 2]),
-        ..LayoutParams::DEFAULT
-    }).unwrap();
-    let first = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Auto, Size::Pixels(10.0)),
-        margin: Xy::new(edges(2.0, 3.0), edges(12.0, 20.0)),
-        ..LayoutParams::DEFAULT
-    }).unwrap();
-    tree.add_node(&root, LayoutParams { size: px(0.0, 0.0), margin: Xy::new(edges(0.0, 0.0), edges(-8.0, -15.0)), ..LayoutParams::DEFAULT }).unwrap();
-    let centered = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(30.0), Size::Frac(1.0)),
-        margin: Xy::new([Margin::AUTO; 2], edges(7.0, 9.0)),
-        image: Some(Xy::new(0.0, 5.0)),
-        ..LayoutParams::DEFAULT
-    }).unwrap();
-
-    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
-    assert_eq!(tree.layout(&first).unwrap(), rect([7.0, 92.0], [12.0, 22.0]));
-    assert_eq!(tree.layout(&centered).unwrap(), rect([35.0, 65.0], [27.0, 32.0]));
-    assert_eq!(tree.layout(&root).unwrap().y, [0.0, 41.0]);
-    assert!(tree.warnings().is_empty());
-}
-
-#[test]
-fn nested_block_margins_collapse_with_parent_unless_padding_separates_them() {
-    let mut tree: LayoutTree = LayoutTree::new();
-    let root = tree.root();
-    let block = LayoutParams { size: Xy::new_symm(Size::Auto), children_layout: ChildrenLayout::Block, ..LayoutParams::DEFAULT };
-    tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::Fill, Size::Auto), ..block }).unwrap();
-    let parent = tree.add_node(&root, LayoutParams { margin: Xy::new(edges(0.0, 0.0), edges(7.0, 8.0)), ..block }).unwrap();
-    let child = tree.add_node(&parent, LayoutParams {
-        size: Xy::new(Size::Auto, Size::Pixels(10.0)),
-        margin: Xy::new(edges(0.0, 0.0), edges(12.0, 18.0)),
-        ..LayoutParams::DEFAULT
-    }).unwrap();
-
-    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
-    assert_eq!(tree.layout(&parent).unwrap().y, [12.0, 22.0]);
-    assert_eq!(tree.layout(&child).unwrap().y, [12.0, 22.0]);
-    assert_eq!(tree.layout(&root).unwrap().y, [0.0, 40.0]);
-    let mut params = *tree.params(&parent).unwrap();
-    params.padding.y = [2.0, 3.0];
-    tree.update_node_params(&parent, params).unwrap();
-
-    assert!(matches!(tree.solve_layout(Xy::new_symm(100.0)), Ok(_)));
-    assert_eq!(tree.layout(&parent).unwrap().y, [7.0, 52.0]);
-    assert_eq!(tree.layout(&child).unwrap().y, [21.0, 31.0]);
-    assert_eq!(tree.layout(&root).unwrap().y, [0.0, 60.0]);
 }
 
 #[test]
@@ -316,7 +259,7 @@ fn custom_content_can_use_a_resolved_height_without_replacing_text_measurement()
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let child = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Auto, Size::Frac(0.5)),
+        size: Xy::new(Size::FitContent, Size::Frac(0.5)),
         padding: Xy::new([2.0, 3.0], [4.0, 6.0]),
         content_measure: ContentMeasure::WidthForHeight,
         text: TextContent::Fixed,
@@ -340,7 +283,7 @@ fn pixel_rounding_tiles_nested_fractional_rectangles_and_can_be_disabled() {
     let root = tree.root();
     let row = tree.add_node(&root, LayoutParams {
         size: px(10.0, 3.0),
-        children_layout: ChildrenLayout::Stack { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None },
         position: Xy::new_symm(Pos::Pixels(0.3)),
         anchor: Xy::new_symm(Anchor::Start),
         ..LayoutParams::DEFAULT
@@ -363,8 +306,8 @@ fn wrap_reuses_measured_lines_for_arrangement_edits() {
     let mut tree: LayoutTree = LayoutTree::new();
     let root = tree.root();
     let flow = |arrange, spacing, line_spacing| LayoutParams {
-        size: Xy::new(Size::Fill, Size::Auto),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange, spacing, line_spacing },
+        size: Xy::new(Size::Fill, Size::FitContent),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange, spacing, lines: Some(craft_layout::Lines::new(line_spacing)) },
         ..LayoutParams::DEFAULT
     };
     let window = Xy::new_symm(100.0);
@@ -396,7 +339,7 @@ fn explicit_invalidation_remeasures_every_leaf_after_content_flow_replay() {
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Block,
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let text = LayoutParams {
@@ -427,20 +370,20 @@ fn ordinary_block_root_replay_matches_a_fresh_reflow() {
     let mut tree = LayoutTree::<f32>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        children_layout: ChildrenLayout::Block,
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let section = LayoutParams {
-        size: Xy::new_symm(Size::Auto),
+        size: Xy::new_symm(Size::FitContent),
         max_size: Xy::new(Some(Size::Pixels(55.25)), None),
-        margin: Xy::new([Margin::AUTO; 2], edges(5.0, -2.75)),
-        children_layout: ChildrenLayout::Block,
+        margin: Xy::new([Margin::ZERO; 2], edges(5.0, -2.75)),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
         ..LayoutParams::DEFAULT
     };
     let page = tree.add_node(&root, section).unwrap();
     let nested = tree.add_node(&page, section).unwrap();
     let text = LayoutParams {
-        size: Xy::new(Size::Auto, Size::FitContent),
+        size: Xy::new(Size::FitContent, Size::FitContent),
         text: TextContent::Wrapping,
         padding: Xy::new([1.25, 0.5], [0.75, 0.0]),
         margin: Xy::new([Margin::ZERO; 2], edges(-2.0, 4.75)),
@@ -486,4 +429,109 @@ fn ordinary_block_root_replay_matches_a_fresh_reflow() {
         assert!(tree.warnings().is_empty());
         assert!(fresh.warnings().is_empty());
     }
+}
+
+/// Layout facts (`LayoutFacts`): a wrap's items know their line and whether
+/// they start or end it; a container knows its content overflows.
+#[test]
+fn facts_report_wrap_lines_and_overflow() {
+    use craft_layout::{Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Size, Xy};
+    for flipped in [false, true] {
+        let mut tree: LayoutTree = LayoutTree::new();
+        let root = tree.root();
+        tree.update_node_params(&root, LayoutParams {
+            size: Xy::new(Size::Pixels(100.0), Size::Pixels(30.0)),
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: Some(craft_layout::Lines::new(0.0)) },
+            children_origin_flipped: Xy::new(flipped, false),
+            ..LayoutParams::DEFAULT
+        }).unwrap();
+        // Four 40-wide items: two per 100-wide line, on three lines' worth
+        // of height in a 30-high box, so the content overflows downward.
+        let items: Vec<_> = (0..5).map(|_| tree.add_node(&root, LayoutParams { size: Xy::new(Size::Pixels(40.0), Size::Pixels(20.0)), ..LayoutParams::DEFAULT }).unwrap()).collect();
+        tree.solve_layout(Xy::new(200.0, 200.0)).unwrap();
+        let facts: Vec<_> = items.iter().map(|item| tree.view(item).unwrap().facts().unwrap()).collect();
+        assert_eq!(facts.iter().map(|f| f.line).collect::<Vec<_>>(), [Some(0), Some(0), Some(1), Some(1), Some(2)], "flipped {flipped}");
+        assert_eq!(facts.iter().map(|f| (f.first_in_line, f.last_in_line)).collect::<Vec<_>>(), [(true, false), (false, true), (true, false), (false, true), (true, true)]);
+        let root_facts = tree.view(&root).unwrap().facts().unwrap();
+        assert_eq!(root_facts.overflowing, [false, true], "60 high of content in a 30-high box");
+        assert_eq!(root_facts.line, None, "the root is no wrap item");
+    }
+}
+
+/// A wrap of `items` (width, height) in a `width`-wide row, with its
+/// `lines`: the items' rectangles, after a solve and after a fresh solve of
+/// a copy (with and without ordered frames), which must agree.
+fn wrap_items(width: f32, arrange: Arrange, lines: Lines, items: &[(f32, f32)]) -> Vec<XyRect> {
+    let mut tree = LayoutTree::<()>::new();
+    let root = tree.root();
+    tree.update_node_params(&root, LayoutParams {
+        size: Xy::new(Size::Pixels(width), Size::FitContent),
+        position: Xy::new_symm(Pos::Start),
+        anchor: Xy::new_symm(Anchor::Start),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange, spacing: 0.0, lines: Some(lines) },
+        ..LayoutParams::DEFAULT
+    }).unwrap();
+    let nodes: Vec<_> = items.iter().map(|&(w, h)| tree.add_node(&root, LayoutParams { size: px(w, h), ..LayoutParams::DEFAULT }).unwrap()).collect();
+    tree.solve_layout(Xy::new(400.0, 400.0)).unwrap();
+    let rects: Vec<XyRect> = nodes.iter().map(|n| tree.layout(n).unwrap()).collect();
+    for ordered in [false, true] {
+        let mut fresh = tree.clone();
+        fresh.set_ordered_frames(ordered).unwrap();
+        fresh.invalidate();
+        fresh.solve_layout(Xy::new(400.0, 400.0)).unwrap();
+        let root = fresh.root();
+        let again: Vec<XyRect> = fresh.children(&root).unwrap().map(NodeId::from).map(|n| fresh.layout(&n).unwrap()).collect();
+        assert_eq!(again, rects, "a fresh solve agrees (ordered frames {ordered})");
+    }
+    rects
+}
+
+fn rows(rects: &[XyRect]) -> Vec<usize> {
+    let mut tops: Vec<f32> = rects.iter().map(|r| r.y[0]).collect();
+    tops.dedup();
+    tops.iter().map(|top| rects.iter().filter(|r| r.y[0] == *top).count()).collect()
+}
+
+#[test]
+fn balanced_wrap_lines_are_of_similar_length() {
+    let balanced = Lines { balance: true, ..Lines::new(0.0) };
+    let four = [(30.0, 10.0); 4];
+    assert_eq!(rows(&wrap_items(100.0, Arrange::Start, Lines::new(0.0), &four)), [3, 1], "greedy: three, then one");
+    assert_eq!(rows(&wrap_items(100.0, Arrange::Start, balanced, &four)), [2, 2], "balanced: two and two");
+    // Unequal items: greedy fills the first line; balanced evens them out
+    // with as many lines.
+    let mixed = [(50.0, 10.0), (20.0, 10.0), (20.0, 10.0), (30.0, 10.0), (20.0, 10.0)];
+    assert_eq!(rows(&wrap_items(100.0, Arrange::Start, Lines::new(0.0), &mixed)), [3, 2], "greedy: lines of 90 and 50");
+    let even = wrap_items(100.0, Arrange::Start, balanced, &mixed);
+    assert_eq!(rows(&even), [2, 3], "balanced: lines of 70 and 70");
+    assert_eq!((even[1].x[1], even[4].x[1]), (70.0, 70.0));
+    // One line, or one item per line, stays as it is.
+    assert_eq!(rows(&wrap_items(200.0, Arrange::Start, balanced, &four)), [4]);
+    assert_eq!(rows(&wrap_items(40.0, Arrange::Start, balanced, &four)), [1, 1, 1, 1]);
+    // Balancing makes as many lines, none wider than greedy's widest (which
+    // can pass the wrap only by an item wider than it).
+    let right = |rects: &[XyRect]| rects.iter().fold(0.0f32, |m, r| m.max(r.x[1]));
+    for width in [45.0, 61.0, 90.0, 119.0, 150.0] {
+        let greedy = wrap_items(width, Arrange::Start, Lines::new(0.0), &mixed);
+        let even = wrap_items(width, Arrange::Start, balanced, &mixed);
+        assert_eq!(rows(&even).len(), rows(&greedy).len(), "{width}: as many lines");
+        assert!(right(&even) <= right(&greedy) + 0.001, "{width}: no wider than greedy");
+    }
+}
+
+#[test]
+fn a_wraps_last_line_takes_its_own_arrangement() {
+    let five = [(30.0, 10.0); 5];
+    let x0 = |rects: &[XyRect], i: usize| rects[i].x[0];
+    // Centered lines: three, then two centered too.
+    let same = wrap_items(100.0, Arrange::Center, Lines::new(0.0), &five);
+    assert_eq!((x0(&same, 0), x0(&same, 3)), (5.0, 20.0));
+    for (last_line, expected) in [(LastLine::Start, 0.0), (LastLine::Center, 20.0), (LastLine::End, 40.0)] {
+        let rects = wrap_items(100.0, Arrange::Center, Lines { last_line, ..Lines::new(0.0) }, &five);
+        assert_eq!(x0(&rects, 0), 5.0, "{last_line:?}: the first line keeps the wrap's arrangement");
+        assert_eq!(x0(&rects, 3), expected, "{last_line:?}: the last line");
+    }
+    // A single line is not a last line among others.
+    let one = wrap_items(100.0, Arrange::Center, Lines { last_line: LastLine::Start, ..Lines::new(0.0) }, &five[..2]);
+    assert_eq!(x0(&one, 0), 20.0);
 }

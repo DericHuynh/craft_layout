@@ -29,7 +29,7 @@ use root_requests::visit_sizing_roots;
 #[cfg(verus_keep_ghost)]
 use crate::production_schedule::kernel::visit_sizing_roots;
 #[cfg(verus_keep_ghost)]
-use crate::{grid::frame::state as grid_state, margin_storage::kernel as margin_storage};
+use crate::grid::frame::state as grid_state;
 #[cfg(verus_keep_ghost)]
 use crate::prepare_nodes::live;
 #[cfg(verus_keep_ghost)]
@@ -80,7 +80,6 @@ pub(crate) struct RootVisit<I> {
     pub before: NodeFlags,
     pub horizontal_final: FinalRoute<I>,
     pub vertical_final: FinalRoute<I>,
-    pub block_flow: bool,
     pub wrap_share: Option<Axis>,
 }
 
@@ -88,7 +87,6 @@ impl<I> RootVisit<I> {
     pub(crate) open spec fn calls(self) -> Seq<RootCall<I>> {
         (if self.horizontal_final is Request { seq![(self.node, X, Kind::Final)] } else { Seq::empty() })
         + (if self.vertical_final is Request { seq![(self.node, Y, Kind::Final)] } else { Seq::empty() })
-        + (if self.block_flow { seq![(self.node, Y, Kind::Flow)] } else { Seq::empty() })
         + (if let Some(axis) = self.wrap_share { seq![(self.node, axis, Kind::EvenShare)] } else { Seq::empty() })
     }
 
@@ -203,7 +201,7 @@ fn walk_evidence<T: RecordModel + ?Sized>(
 
 pub(crate) open spec fn unbounded_viewport_fill(params: LayoutParams) -> bool {
     &&& !params.disabled
-    &&& matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+    &&& matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
     &&& matches!(params.size, Xy { x: Size::Fill, y: Size::Fill })
     &&& params.min_size.x.is_none() && params.min_size.y.is_none()
     &&& params.max_size.x.is_none() && params.max_size.y.is_none()
@@ -216,8 +214,6 @@ pub(crate) open spec fn seeded_viewport(record: crate::node_data::NodeLayoutData
     let fy = cycle_rules::slot_index(Y.index(), Kind::Final) as int;
     &&& record.values@[rx] == window.x && record.values@[fx] == window.x
     &&& record.values@[ry] == window.y && record.values@[fy] == window.y
-    &&& !record.flags.is_block_item()
-    &&& record.flags.0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT == 0
     &&& cycle_rules::read_state(record.flags.0, rx as u32) == SOLVED
     &&& cycle_rules::read_state(record.flags.0, ry as u32) == SOLVED
     &&& cycle_rules::read_state(record.flags.0, fx as u32) == SOLVED
@@ -230,15 +226,15 @@ fn no_visits<I>() -> (visits: Ghost<Seq<RootVisit<I>>>)
     Ghost(Seq::empty())
 }
 
-fn record_visits_at_node<I>(node: I, flags: NodeFlags, x: Ghost<FinalRoute<I>>, y: Ghost<FinalRoute<I>>, flow: bool, share: Option<Axis>)
+fn record_visits_at_node<I>(node: I, flags: NodeFlags, x: Ghost<FinalRoute<I>>, y: Ghost<FinalRoute<I>>, share: Option<Axis>)
     -> (visit: Ghost<RootVisit<I>>)
     ensures visit@ == (RootVisit {
-        node, before: flags, horizontal_final: x@, vertical_final: y@, block_flow: flow, wrap_share: share,
+        node, before: flags, horizontal_final: x@, vertical_final: y@, wrap_share: share,
     }),
     no_unwind
 {
     Ghost(RootVisit {
-        node, before: flags, horizontal_final: x@, vertical_final: y@, block_flow: flow, wrap_share: share,
+        node, before: flags, horizontal_final: x@, vertical_final: y@, wrap_share: share,
     })
 }
 
@@ -302,16 +298,11 @@ fn full_sizing<I>(#[cfg(verus_keep_ghost)] evidence: Ghost<FullMeasurement<I>>) 
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait Access: StartActions {
-    type Margin: Copy;
-
     #[cfg_attr(verus_keep_ghost, verus_spec(root => ensures live(self, root), no_unwind))]
     fn root_id(&self) -> Self::Id;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn sizing_window(&mut self) -> &mut Xy<f32>;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
-    fn margins(&mut self) -> &mut Vec<Self::Margin>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool);
@@ -780,26 +771,25 @@ fn visit_sizing_slots<T: Access + ?Sized>(tree: &mut T, node: T::Id, flags: Node
         assert!(X_FINAL == 2 * cycle_rules::slot_index(X.index(), Kind::Final));
         assert!(Y_FINAL == 2 * cycle_rules::slot_index(Y.index(), Kind::Final));
     };
-    const MASK: u32 = (3 << X_FINAL) | (3 << Y_FINAL) | NodeFlags::BLOCK_CONTAINER
-        | NodeFlags::WRAP_CONTAINER | NodeFlags::DESCENDANTS_NEED_SOLVE;
+    const MASK: u32 = (3 << X_FINAL) | (3 << Y_FINAL) | NodeFlags::WRAP_CONTAINER | NodeFlags::DESCENDANTS_NEED_SOLVE;
     const SOLVED_LEAF: u32 = (SOLVED << X_FINAL) | (SOLVED << Y_FINAL);
     if flags.0 & MASK == SOLVED_LEAF {
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(X_FINAL == 4 && Y_FINAL == 6 && SOLVED_LEAF == 0xa0 && MASK == 0x580000f0)
+            assert(X_FINAL == 4 && Y_FINAL == 6 && SOLVED_LEAF == 0xa0 && MASK == 0x500000f0)
                 by(compute_only);
             assert(cycle_rules::slot_index(X.index(), Kind::Final) == 2
                 && cycle_rules::slot_index(Y.index(), Kind::Final) == 3) by(compute_only);
             let word = flags.0;
             assert((word >> 4) & 3 == 2 && (word >> 6) & 3 == 2)
-                by(bit_vector) requires word & 0x580000f0 == 0xa0;
+                by(bit_vector) requires word & 0x500000f0 == 0xa0;
             assert(sizing_fill::phase(flags, X, Kind::Final) == SOLVED);
             assert(sizing_fill::phase(flags, Y, Kind::Final) == SOLVED);
         }
         return NodeSizing {
             descend: false,
             #[cfg(verus_keep_ghost)]
-            visit: record_visits_at_node(node, flags, prepared_final(), prepared_final(), false, None),
+            visit: record_visits_at_node(node, flags, prepared_final(), prepared_final(), None),
             #[cfg(not(verus_keep_ghost))]
             id: core::marker::PhantomData,
         };
@@ -811,7 +801,6 @@ fn visit_sizing_slots<T: Access + ?Sized>(tree: &mut T, node: T::Id, flags: Node
     let mut y_path = final_sizing::<T::Id>(requested_final());
     #[cfg(verus_keep_ghost)]
     let mut share = None;
-    let flow = flags.0 & NodeFlags::BLOCK_CONTAINER != 0;
     visit_sizing_roots!(
         first, second;
         axis => {
@@ -819,9 +808,8 @@ fn visit_sizing_slots<T: Access + ?Sized>(tree: &mut T, node: T::Id, flags: Node
             #[cfg(verus_keep_ghost)]
             if matches!(axis, X) { x_path = _path; } else { y_path = _path; }
         };
-        flow => { tree.slot(node, Y, Kind::Flow); };
         flags.0 & NodeFlags::WRAP_CONTAINER != 0 => {
-            if let ChildrenLayout::Stack { axis, .. } | ChildrenLayout::Wrap { axis, .. } = tree.params(node).children_layout {
+            if let ChildrenLayout::Sequence { axis, .. } = tree.params(node).children_layout {
                 tree.slot(node, axis, Kind::EvenShare);
                 #[cfg(verus_keep_ghost)]
                 { share = Some(axis); }
@@ -830,7 +818,7 @@ fn visit_sizing_slots<T: Access + ?Sized>(tree: &mut T, node: T::Id, flags: Node
     );
     let descend = flags.0 & NodeFlags::DESCENDANTS_NEED_SOLVE != 0 && !tree.fill_children(node);
     #[cfg(verus_keep_ghost)]
-    let visit = record_visits_at_node(node, flags, x_path.route, y_path.route, flow, share);
+    let visit = record_visits_at_node(node, flags, x_path.route, y_path.route, share);
     NodeSizing {
         descend,
         #[cfg(verus_keep_ghost)]
@@ -905,13 +893,12 @@ pub(crate) fn solve_subtree<T: Access + ?Sized>(tree: &mut T, root: T::Id) -> Si
 ))]
 fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<f32>) -> bool {
     let flags = tree.record(root).flags.0;
-    const BLOCK_FLAGS: u32 = NodeFlags::BLOCK_ITEM | NodeFlags::BLOCK_PARENT_AUTO_HEIGHT;
-    const NEEDS_SIZING: u32 = NodeFlags::DESCENDANTS_NEED_SOLVE | BLOCK_FLAGS | NodeFlags::BLOCK_CONTAINER | NodeFlags::WRAP_CONTAINER;
+    const NEEDS_SIZING: u32 = NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::WRAP_CONTAINER;
     if flags & NEEDS_SIZING != 0 {
         return false;
     }
     let params = tree.params(root);
-    if params.disabled || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. })
+    if params.disabled || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
         || !matches!(params.size, Xy { x: Size::Fill, y: Size::Fill })
         || params.min_size.x.is_some() || params.min_size.y.is_some()
         || params.max_size.x.is_some() || params.max_size.y.is_some()
@@ -922,12 +909,6 @@ fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<f32
     let data = tree.edit(root);
     data.publish_axis(X, window.x, window.x, 0);
     data.publish_axis(Y, window.y, window.y, 0);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        let after = data.flags.0;
-        assert(after & NodeFlags::BLOCK_ITEM == 0 && after & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT == 0)
-            by(bit_vector) requires flags & NEEDS_SIZING == 0, after & 0xfff0_0000u32 == flags & 0xfff0_0000u32;
-    }
     true
 }
 
@@ -943,14 +924,13 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory>(
     tree: &mut T, window: Xy<f32>,
 ) -> FullSizing<T::Id> {
     *tree.sizing_window() = window;
-    M::clear(tree.margins());
     {
         let (cycle, flow) = tree.sizing_flags();
         *cycle = false;
         *flow = false;
     }
     let root = tree.root_id();
-    let _summary = prepare_nodes::prepare::<T, M>(tree, root, None);
+    let _summary = prepare_nodes::prepare::<T, M>(tree, root);
     { *tree.prepared_nodes() = _summary.0; }
     if !_summary.1 {
         return full_sizing(#[cfg(verus_keep_ghost)] prepared_evidence(root));

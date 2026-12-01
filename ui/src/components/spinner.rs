@@ -6,7 +6,7 @@ use super::common::styled_component;
 use crate::app::animation_time;
 use crate::style::{Color, Fill, Length, StyleRefinement, Styled, px};
 use crate::theme::{colors, theme};
-use crate::view::{InteractiveElement, IntoView, View, canvas, div};
+use crate::view::{InteractiveElement, IntoView, View, canvas};
 
 /// A rotating arc, as GPUI-Kit's `Spinner`. It turns with the animation
 /// clock.
@@ -59,7 +59,6 @@ impl<'a> IntoView<'a> for Spinner {
         })
         .w(self.size)
         .h(self.size)
-        .flex_shrink_0()
         .refine_style(&self.style)
         .into_view()
     }
@@ -86,7 +85,7 @@ impl Default for Skeleton {
 
 impl<'a> IntoView<'a> for Skeleton {
     fn into_view(self) -> View<'a> {
-        div()
+        column()
             .h_4()
             .rounded_md()
             .bg(colors().skeleton)
@@ -120,7 +119,7 @@ impl Default for Shimmer {
 
 impl<'a> IntoView<'a> for Shimmer {
     fn into_view(self) -> View<'a> {
-        div()
+        column()
             .h_4()
             .rounded_md()
             .reactive(|s| {

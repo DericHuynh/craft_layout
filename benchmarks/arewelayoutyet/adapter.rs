@@ -4,7 +4,7 @@
 
 use crate::pangui_template::{BenchmarkSize, FlowDirection, LayoutNode, SizeMode, WrapMode};
 use craft_layout::{
-    Arrange, Axis, ChildrenLayout, LayoutData, LayoutParams, Margin, NodeLayoutData, Pos, Size,
+    Arrange, Axis, ChildrenLayout, LayoutData, LayoutParams, Lines, Margin, NodeLayoutData, Pos, Size,
     TreeAdapter, Xy, XyRect,
 };
 
@@ -46,10 +46,10 @@ pub(crate) fn params(node: &LayoutNode, parent_axis: Option<Axis>) -> Option<Lay
     let axis = axis(node);
     let spacing = node.gap.unwrap_or(0.0);
     let children_layout = match node.wrap {
-        Some(WrapMode::Auto) => ChildrenLayout::Wrap {
-            axis, spacing, line_spacing: spacing, arrange: Arrange::Start,
+        Some(WrapMode::Auto) => ChildrenLayout::Sequence {
+            axis, spacing, arrange: Arrange::Start, lines: Some(Lines::new(spacing)),
         },
-        _ => ChildrenLayout::Stack { axis, spacing, arrange: Arrange::Start },
+        _ => ChildrenLayout::Sequence { axis, spacing, arrange: Arrange::Start, lines: None },
     };
     Some(LayoutParams {
         size: Xy::new(size(node.width, Axis::X), size(node.height, Axis::Y)),

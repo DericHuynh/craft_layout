@@ -31,13 +31,15 @@ pub(crate) mod stack_line;
 #[path = "placement_batch.rs"]
 mod placement_batch;
 
-struct NodeOutput<'tree, T: ?Sized, S, const UNSNAPPED: bool = false> {
+struct NodeOutput<'tree, T: ?Sized + Kernel, S, const UNSNAPPED: bool = false> {
     fresh_placement: bool,
     tree: &'tree mut T,
     snapper: Option<S>,
+    /// `LayoutData::content_tracks`, held for the placement pass.
+    tracks: alloc::vec::Vec<(T::NodeId, bool, crate::grid_sizing::SizedTracks)>,
 }
 
-impl<T: ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn snapper(&self) -> Option<&Snapper> { if UNSNAPPED { None } else { self.snapper.as_ref().map(Borrow::borrow) } }
 }
@@ -188,6 +190,11 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
+    fn wrap_last_line(&self, id: T::NodeId) -> crate::declarations::LastLine {
+        self.tree.node_layout_params(id).children_layout.last_line()
+    }
+
+    #[inline(always)]
     fn wrap_line_height(&self, id: T::NodeId) -> f32 {
         f32::from_bits(self.tree.node_layout_data(id).parent_flow[1])
     }
@@ -211,62 +218,6 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
 }
 
-impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::BlockTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
-    type Flow = BlockFlow;
-    type Item = BlockItem;
-    type Nested = BlockMargins;
-
-    #[inline(always)]
-    fn block_style(&self, id: T::NodeId) -> placement_modes::BlockStyle {
-        let params = self.tree.node_layout_params(id);
-        let [left, right] = params.margin.x;
-        placement_modes::BlockStyle {
-            free: params.free_placement,
-            inline_margin: [left.pixels(), right.pixels()], auto: [left == Margin::AUTO, right == Margin::AUTO],
-        }
-    }
-
-    #[inline(always)]
-    fn margin_index(&self, id: T::NodeId) -> Option<usize> { self.tree.node_layout_data(id).block_margin_index::<RustFloat>() }
-
-    #[inline(always)]
-    fn nested_margin(&mut self, index: usize) -> Option<Self::Nested> {
-        margin_storage::read_margin(&self.tree.layout_data().block_margins, index)
-    }
-
-    #[inline(always)]
-    fn block_item_inputs(&self, id: T::NodeId) -> placement_modes::BlockItemInputs {
-        let params = self.tree.node_layout_params(id);
-        let layout = self.tree.node_layout_data(id);
-        placement_modes::BlockItemInputs {
-            bounds: placement_modes::BlockEdges {
-                padding: params.padding.y, collapse: block_can_collapse(params), zero_minimum: zero_minimum(params),
-            },
-            height: layout.size().y, margins: margins(params, Y), children_empty: !layout.has_in_flow_children(),
-        }
-    }
-
-    #[inline(always)]
-    fn block_from_edges([top, bottom]: [f32; 2], height: f32, adjoins: bool, children_empty: bool, nested: Option<Self::Nested>) -> Self::Item {
-        BlockItem::from_edges(top, bottom, height, adjoins, children_empty, nested)
-    }
-
-    #[inline(always)]
-    fn append_block(flow: &mut Self::Flow, item: Self::Item) -> f32 { flow.push(item) }
-
-    #[inline(always)]
-    fn block_parent_edges(&self, id: T::NodeId) -> placement_modes::BlockEdges {
-        let params = self.tree.node_layout_params(id);
-        placement_modes::BlockEdges {
-            padding: params.padding.y,
-            collapse: self.tree.node_layout_data(id).flags.is_block_item() && block_can_collapse(params),
-            zero_minimum: zero_minimum(params),
-        }
-    }
-
-    #[inline(always)]
-    fn block_from_parent(before: bool, after: bool) -> Self::Flow { BlockFlow::from_edges(before, after) }
-}
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::GridTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
@@ -282,6 +233,31 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     #[inline(always)]
     fn grid_style(&self, id: T::NodeId) -> placement_modes::GridStyle {
         crate::placement_adapter::grid_style::<RustFloat>(self.tree.node_layout_params(id))
+    }
+
+    fn grid_rows(&self, grid: T::NodeId) -> Option<crate::declarations::GridTracks> {
+        self.tree.node_layout_params(grid).grid_rows
+    }
+
+    fn track_edges(&self, grid: T::NodeId, vertical: bool, start: f32, span: u16) -> Option<(f32, f32)> {
+        let params = self.tree.node_layout_params(grid);
+        if !crate::grid_content::sized_axis_of::<RustFloat>(params, vertical) { return None; }
+        let (_, _, tracks) = self.tracks.iter().find(|(node, axis, _)| *node == grid && *axis == vertical)?;
+        let start = if start.is_finite() && start >= 0.0 { start as usize } else { 0 };
+        Some(tracks.edges(start, span as usize))
+    }
+
+    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, f32) {
+        let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
+        let cell = crate::placement_adapter::grid_cell(self.tree, grid);
+        let params = self.tree.node_layout_params(grid);
+        // The assigned column along the parent's main axis.
+        let column = match parent.map(|outer| outer.children_layout) {
+            Some(crate::ChildrenLayout::Grid { main_axis, .. }) => cell[main_axis.index()],
+            _ => 0.0,
+        };
+        let column = if column.is_finite() && column >= 0.0 { column as u32 } else { 0 };
+        crate::sizing_finish::subgrid_of(params, parent.as_ref(), column)
     }
 
     #[inline(always)]
@@ -435,7 +411,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placeme
             free: params.free_placement,
             free_children: matches!(params.children_layout, ChildrenLayout::Free),
             wrap_cross_axis: match params.children_layout {
-                ChildrenLayout::Wrap { axis, .. } => Some(axis.other()),
+                ChildrenLayout::Sequence { axis, lines: Some(_), .. } => Some(axis.other()),
                 _ => None,
             },
         }
@@ -466,18 +442,28 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placeme
 pub(crate) trait Place: Solve {
 
     fn place_nodes_with<const PARTIAL: bool>(&mut self, fresh_placement: bool) -> placement_entry::RootPlacement<Self::NodeId> {
+        let tracks = core::mem::take(&mut self.layout_data().content_tracks);
         // Select the unrounded implementation once so each write can publish its edges directly.
-        if self.layout_data().pixel_scale.is_none() {
-            let mut target = NodeOutput::<_, _, true> { tree: self, snapper: None::<Snapper>, fresh_placement };
-            return placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target);
-        }
-        let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement };
-        placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target)
+        let (placed, tracks) = if self.layout_data().pixel_scale.is_none() {
+            let mut target = NodeOutput::<_, _, true> { tree: self, snapper: None::<Snapper>, fresh_placement, tracks };
+            let placed = placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target);
+            (placed, target.tracks)
+        } else {
+            let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement, tracks };
+            let placed = placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target);
+            (placed, target.tracks)
+        };
+        self.layout_data().content_tracks = tracks;
+        placed
     }
 
     fn place_free_node(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError> {
-        let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement: false };
-        placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [parent_rect.x, parent_rect.y])
+        let tracks = core::mem::take(&mut self.layout_data().content_tracks);
+        let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement: false, tracks };
+        let placed = placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [parent_rect.x, parent_rect.y]);
+        let tracks = target.tracks;
+        self.layout_data().content_tracks = tracks;
+        placed
     }
 
 }

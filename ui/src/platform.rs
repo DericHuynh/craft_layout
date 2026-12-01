@@ -14,11 +14,19 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use crate::url::Url;
 
 /// The host's services.
 pub trait Platform: 'static {
-    /// Open `url` with the system: a browser tab, the desktop's opener.
-    fn open_url(&self, url: &str);
+    /// Open `url` with the system: a browser tab, the desktop's opener. Its
+    /// scheme was checked when it was made (see [`Url`]).
+    fn open_url(&self, url: &Url<'_>);
+
+    /// Whether the primary modifier of shortcuts (`mod-s`) is Command, as on
+    /// macOS, rather than Control. Key caps show it as ⌘ or ⌃.
+    fn primary_is_command(&self) -> bool {
+        true
+    }
 }
 
 /// The default platform: it queues what it is asked, for the host to read.
@@ -28,8 +36,8 @@ pub struct Requests {
 }
 
 impl Platform for Requests {
-    fn open_url(&self, url: &str) {
-        self.urls.borrow_mut().push(String::from(url));
+    fn open_url(&self, url: &Url<'_>) {
+        self.urls.borrow_mut().push(String::from(url.as_str()));
     }
 }
 

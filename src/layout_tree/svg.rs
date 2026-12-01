@@ -479,7 +479,8 @@ impl SvgNumbers {
         let (value, suffix) = match size {
             Size::Fill => return svg.write_str("fill"),
             Size::FitContent => return svg.write_str("fit"),
-            Size::Auto => return svg.write_str("auto"),
+            Size::MinContent => return svg.write_str("min-content"),
+            Size::Automatic => return svg.write_str("auto"),
             Size::Pixels(value) => (value, "px"),
             Size::Frac(value) => (value, "fr"),
             Size::AspectRatio(value) => {

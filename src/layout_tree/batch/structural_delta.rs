@@ -193,9 +193,10 @@ impl State {
                 let style = source.node_layout_params(tail.parent);
                 let prefix_stays = match style.children_layout {
                     ChildrenLayout::Free => true,
-                    ChildrenLayout::Stack {
+                    ChildrenLayout::Sequence {
                         axis,
                         arrange: crate::Arrange::Start,
+                        lines: None,
                         ..
                     } => !style.children_origin_flipped[axis],
                     _ => false,
@@ -245,7 +246,7 @@ impl Frame {
         }
         let stack_axis = match style.children_layout {
             ChildrenLayout::Free => None,
-            ChildrenLayout::Stack { axis, .. } => Some(axis),
+            ChildrenLayout::Sequence { axis, lines: None, .. } => Some(axis),
             _ => return Err(BatchLayoutError::InvalidGraph),
         };
         let mut child_count = 0;
@@ -331,7 +332,7 @@ impl Frame {
             let style = source.node_layout_params(row.key);
             self.params.set(index, style);
             let record = &mut self.records[index];
-            crate::prepare_nodes::seed_pixels::<RustFloat>(record, style, false, None);
+            crate::prepare_nodes::seed_pixels::<RustFloat>(record, style, None);
             if parent_id >= first_row {
                 let parent_record = &mut self.records[parent_id];
                 crate::prepare_frame::summarize_child(
@@ -589,7 +590,7 @@ impl TailCapture {
             if style.disabled
                 || !matches!(
                     style.children_layout,
-                    ChildrenLayout::Stack { .. } | ChildrenLayout::Free
+                    ChildrenLayout::Sequence { lines: None, .. } | ChildrenLayout::Free
                 )
             {
                 return Err(BatchLayoutError::InvalidGraph);

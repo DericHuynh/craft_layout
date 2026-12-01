@@ -1,20 +1,185 @@
 //! Form controls, navigation and display components, each wired to state.
 
-use crate::ui::{caption, card, card_title, heading};
-use alloc::format;
-use alloc::string::String;
+use crate::ui::{caption, card, card_title, heading, t};
 use craft_ui::components::*;
 use craft_ui::prelude::*;
+use alloc::string::String;
 
-const NOTIFY: [&str; 3] = ["Mentions", "Direct messages", "Weekly digest"];
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    NotifyAll,
+    Airplane,
+    Locked,
+    Volume,
+    Upload,
+    SettingsTabs,
+    ViewTabs,
+    PillTabs,
+    Faq,
+    More,
+    MoreMenu,
+    Pages,
+    PagesCompact,
+    Compose,
+    OpenEdit,
+    OpenDelete,
+    OpenFilters,
+    MoreTrigger,
+    Priority,
+    Notify,
+    CanvasMenu,
+    EditDialog,
+    EditName,
+    EditCancel,
+    EditSave,
+    DeleteDialog,
+    FiltersSheet,
+    OnlyOpen,
+    Mine,
+    ApplyFilters,
+    Size,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+/// The page's commands, bound to keys in the keymap.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum EditAction {
+    Rename,
+}
+
+impl Action for EditAction {}
+
+
+craft_ui::messages! {
+/// What the Controls page says.
+pub enum ControlsMsg in controls_msg_views {
+    Title => "Controls",
+    Subtitle => "Checkable controls, ranges, tabs, disclosure, navigation and display — the GPUI-Kit set, keyboard first.",
+    Choices => "Choices",
+    OnCount(usize) => "{0} of 3 on",
+    AllNotifications => "All notifications",
+    Mentions => "Mentions",
+    DirectMessages => "Direct messages",
+    WeeklyDigest => "Weekly digest",
+    Airplane => "Airplane mode",
+    Managed => "Managed by your organization",
+    Small => "Small",
+    Medium => "Medium",
+    Large => "Large",
+    Ranges => "Ranges",
+    Percent(u32) => "{0}%",
+    Volume => "Volume",
+    Upload => "Upload",
+    Megabytes(u32) => "{0} of 100 MB",
+    SavedAsYouChange => "Settings are saved as you change them.",
+    Saved => "Saved",
+    AccountPanel => "Your name, email and avatar.",
+    SecurityPanel => "Change your password and two-factor settings.",
+    BillingPanel => "Plans, invoices and payment methods.",
+    TeamPanel => "Invite people and manage roles.",
+    Tabs => "Tabs",
+    Account => "Account",
+    Security => "Security",
+    Billing => "Billing",
+    Team => "Team",
+    List => "List",
+    Board => "Board",
+    Timeline => "Timeline",
+    Day => "Day",
+    Week => "Week",
+    Month => "Month",
+    Disclosure => "Disclosure",
+    OneOpen => "one open at a time",
+    Accessible => "Is it accessible?",
+    AccessibleAnswer => "Yes. Headers are buttons that report whether they are expanded, and Tab, Enter and Space work.",
+    Styled => "Is it styled?",
+    StyledAnswer => "With the theme's tokens, so the dark theme restyles it.",
+    Animated => "Is it animated?",
+    ShowLess => "Show less",
+    ShowMore => "Show more",
+    Unmounted => "Collapsed content is unmounted, so its state is dropped with it.",
+    Navigation => "Navigation",
+    PageOf(usize) => "page {0} of 24",
+    Home => "Home",
+    Documents => "Documents",
+    Reports => "Reports",
+    Display => "Display",
+    Name => "Name",
+    Role => "Role",
+    Admin => "Admin",
+    Email => "Email",
+    SampleName => "Ada Lovelace",
+    SampleEmail => "ada@example.com",
+    Inbox => "Inbox",
+    NoMessages => "No messages",
+    NewMessagesHere => "New messages show up here.",
+    Compose => "Compose",
+    Low => "Low",
+    Normal => "Normal",
+    High => "High",
+    Urgent => "Urgent",
+    Overlays => "Dialogs, menus and notifications",
+    FocusMoves => "focus moves in, and back when they close",
+    EditProfile => "Edit profile",
+    DeleteProject => "Delete project",
+    Filters => "Filters",
+    More => "More",
+    Project => "Project",
+    Rename => "Rename",
+    Duplicate => "Duplicate",
+    Duplicated => "Duplicated",
+    Archive => "Archive",
+    Pinned => "Pinned",
+    Priority => "Priority",
+    Notify => "Notify",
+    ChangesSaved => "Your changes were saved.",
+    Paste => "Paste",
+    Pasted => "Pasted",
+    SelectAll => "Select all",
+    SelectedAll => "Selected all",
+    RightClick => "Right-click here",
+    EditDescription => "Make changes to your profile. Save when you are done.",
+    Cancel => "Cancel",
+    Save => "Save",
+    SavedName(String) => "Saved {0}",
+    ProfileUpdated => "Profile updated",
+    DeleteQuestion => "Delete this project?",
+    DeleteDescription => "Its tasks and history go with it. This can't be undone.",
+    Delete => "Delete",
+    ProjectDeleted => "Project deleted",
+    Deleted => "Deleted",
+    NarrowTasks => "Narrow the task list.",
+    OnlyOpen => "Only open tasks",
+    Mine => "Assigned to me",
+    Apply => "Apply",
+}
+}
+
+use ControlsMsg as M;
+
+const NOTIFY: [ControlsMsg; 3] = [M::Mentions, M::DirectMessages, M::WeeklyDigest];
 
 pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
-    v_flex()
+    column()
         .gap_6()
-        .child(heading("Controls", "Checkable controls, ranges, tabs, disclosure, navigation and display — the GPUI-Kit set, keyboard first."))
-        .child(h_flex().gap_4().items_start().child(choices(cx)).child(ranges(cx)))
-        .child(h_flex().gap_4().items_start().child(tabs(cx)).child(disclosure()))
-        .child(h_flex().gap_4().items_start().child(navigation(cx)).child(display()))
+        .child(heading(msg(M::Title), msg(M::Subtitle)))
+        // As many lanes as fit at 420 px each (two on a wide window, one on
+        // a narrow one), each card under the one that ends highest.
+        .child(
+            grid()
+                .grid_cols(GridTemplate::auto_fill(420.0))
+                .grid_lanes()
+                .gap_4()
+                .child(choices(cx))
+                .child(ranges(cx))
+                .child(tabs(cx))
+                .child(disclosure())
+                .child(navigation(cx))
+                .child(display()),
+        )
         .child(cx.with_scoped::<Toasts, _>(|notifications| overlays(cx, notifications).into_view()).unwrap_or_else(View::empty))
         .into_view()
 }
@@ -27,17 +192,16 @@ fn choices<'a>(cx: Cx<'a>) -> Div<'a> {
     let airplane = cx.signal(false);
     let size = cx.signal(Some(1usize));
     card()
-        .flex_1()
-        .child(card_title("Choices", caption(move || format!("{} of 3 on", picked.with(|p| p.iter().filter(|&&on| on).count())))))
-        .child(Checkbox::new("notify-all").label("All notifications").checked(all).indeterminate(some).on_click(move |on| picked.set([on; 3])))
-        .child(v_flex().pl_6().gap_2().children(NOTIFY.into_iter().enumerate().map(move |(i, label)| {
-            Checkbox::new(label).label(label).checked(move || picked.with(|p| p[i])).on_click(move |on| picked.update(|p| p[i] = on))
+        .child(card_title(msg(M::Choices), caption(move || t(M::OnCount(picked.with(|p| p.iter().filter(|&&on| on).count()))))))
+        .child(Checkbox::new().id(Ids::NotifyAll).label(msg(M::AllNotifications)).checked(controlled(all, move |on| picked.set([on; 3]))).indeterminate(some))
+        .child(column().pl_6().gap_2().children(NOTIFY.into_iter().enumerate().map(move |(i, label)| {
+            Checkbox::new().label(msg(label)).checked(controlled(move || picked.with(|p| p[i]), move |on| picked.update(|p| p[i] = on)))
         })))
         .child(Separator::horizontal())
-        .child(Switch::new("airplane").label("Airplane mode").checked(airplane).on_click(move |on| airplane.set(on)))
-        .child(Switch::new("locked").label("Managed by your organization").checked(true).disabled(true))
+        .child(Switch::new().id(Ids::Airplane).label(msg(M::Airplane)).checked(airplane))
+        .child(Switch::new().id(Ids::Locked).label(msg(M::Managed)).checked(true).disabled(true))
         .child(Separator::horizontal())
-        .child(RadioGroup::horizontal("size").child("Small").child("Medium").child("Large").selected_index(size).on_change(move |i| size.set(Some(i))))
+        .child(RadioGroup::horizontal().id(Ids::Size).option(0, msg(M::Small)).option(1, msg(M::Medium)).option(2, msg(M::Large)).value(size))
 }
 
 /// A slider driving a progress bar.
@@ -45,40 +209,58 @@ fn ranges<'a>(cx: Cx<'a>) -> Div<'a> {
     let volume = cx.signal(40.0f32);
     let upload = cx.signal(64.0f32);
     card()
-        .flex_1()
-        .child(card_title("Ranges", caption(move || format!("{:.0}%", volume.get()))))
-        .child(Slider::new("volume", volume).step(5.0))
-        .child(Progress::new().value(volume).accessibility_label("Volume"))
+        .child(card_title(msg(M::Ranges), caption(move || t(M::Percent((volume.get() + 0.5) as u32)))))
+        .child(Slider::new(volume).id(Ids::Volume).step(5.0))
+        .child(Progress::new().value(volume).accessibility_label(t(M::Volume)))
         .child(Separator::horizontal())
-        .child(h_flex().justify_between().child(caption("Upload")).child(caption(move || format!("{:.0} of 100 MB", upload.get()))))
-        .child(Progress::new().value(upload).accessibility_label("Upload"))
-        .child(Slider::new("upload", upload).step(1.0))
-        .child(Alert::success("Settings are saved as you change them.").title("Saved"))
+        .child(row().items_center().justify_between().child(caption(msg(M::Upload))).child(caption(move || t(M::Megabytes((upload.get() + 0.5) as u32)))))
+        .child(Progress::new().value(upload).accessibility_label(t(M::Upload)))
+        .child(Slider::new(upload).id(Ids::Upload).step(1.0))
+        .child(Alert::success(t(M::SavedAsYouChange)).title(t(M::Saved)))
+}
+
+/// The settings page's tabs: the app's own enum, matched exhaustively by
+/// the panel it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsTab {
+    Account,
+    Security,
+    Billing,
+    Team,
+}
+
+fn panel(tab: SettingsTab) -> ControlsMsg {
+    match tab {
+        SettingsTab::Account => M::AccountPanel,
+        SettingsTab::Security => M::SecurityPanel,
+        SettingsTab::Billing => M::BillingPanel,
+        SettingsTab::Team => M::TeamPanel,
+    }
 }
 
 /// The tab bar variants, each switching a panel.
 fn tabs<'a>(cx: Cx<'a>) -> Div<'a> {
-    let tab = cx.signal(0usize);
+    let tab = cx.signal(SettingsTab::Account);
     let segment = cx.signal(1usize);
-    let panels = ["Your name, email and avatar.", "Change your password and two-factor settings.", "Plans, invoices and payment methods.", "Invite people and manage roles."];
     card()
-        .flex_1()
-        .child(card_title("Tabs", Kbd::new("←→")))
+        .child(card_title(msg(M::Tabs), Kbd::label("←→")))
         .child(
-            TabBar::new("settings-tabs")
-                .selected_index(tab)
-                .on_click(move |i| tab.set(i))
-                .child(Tab::new().label("Account"))
-                .child(Tab::new().label("Security"))
-                .child(Tab::new().label("Billing"))
-                .child(Tab::new().label("Team").disabled(true)),
+            TabBar::new().id(Ids::SettingsTabs)
+                .selected(tab)
+                .child(Tab::new(SettingsTab::Account).label(msg(M::Account)))
+                .child(Tab::new(SettingsTab::Security).label(msg(M::Security)))
+                .child(Tab::new(SettingsTab::Billing).label(msg(M::Billing)))
+                .child(Tab::new(SettingsTab::Team).label(msg(M::Team)).disabled(true)),
         )
-        .child(div().text_sm().text_color(colors().muted_foreground).min_h(px(40.0)).child(text(move || panels[tab.get()])))
+        .child(column().text_sm().text_color(colors().muted_foreground).min_h(px(40.0)).child(text(move || t(panel(tab.get())))))
         .child(
-            h_flex()
+            // Two bars side by side while they fit (longer translations
+            // put the second under the first).
+            row().items_center()
+                .flex_wrap()
                 .gap_3()
-                .child(TabBar::new("view-tabs").segmented().selected_index(segment).on_click(move |i| segment.set(i)).child(Tab::new().icon(IconName::Menu).accessibility_label("List")).child(Tab::new().label("Board")).child(Tab::new().label("Timeline")))
-                .child(TabBar::new("pill-tabs").pill().selected_index(segment).on_click(move |i| segment.set(i)).child(Tab::new().label("Day")).child(Tab::new().label("Week")).child(Tab::new().label("Month"))),
+                .child(TabBar::new().id(Ids::ViewTabs).segmented().selected(segment).child(Tab::new(0).icon(IconName::Menu).accessibility_label(t(M::List))).child(Tab::new(1).label(msg(M::Board))).child(Tab::new(2).label(msg(M::Timeline))))
+                .child(TabBar::new().id(Ids::PillTabs).pill().selected(segment).child(Tab::new(0).label(msg(M::Day))).child(Tab::new(1).label(msg(M::Week))).child(Tab::new(2).label(msg(M::Month)))),
         )
 }
 
@@ -87,19 +269,19 @@ fn disclosure<'a>() -> View<'a> {
     scoped(|cx| {
         let more = cx.signal(false);
         card()
-            .flex_1()
-            .child(card_title("Disclosure", caption("one open at a time")))
+            .child(card_title(msg(M::Disclosure), caption(msg(M::OneOpen))))
             .child(
-                Accordion::new("faq")
-                    .item(|item| item.title("Is it accessible?").open(true).content(|_| "Yes. Headers are buttons that report whether they are expanded, and Tab, Enter and Space work.".into_view()))
-                    .item(|item| item.title("Is it styled?").content(|_| "With the theme's tokens, so the dark theme restyles it.".into_view()))
-                    .item(|item| item.title("Is it animated?").disabled(true)),
+                Accordion::new().id(Ids::Faq)
+                    .open(Model::local(alloc::vec![0]))
+                    .item(0, |item| item.title(msg(M::Accessible)).content(|_| text(msg(M::AccessibleAnswer)).into_view()))
+                    .item(1, |item| item.title(msg(M::Styled)).content(|_| text(msg(M::StyledAnswer)).into_view()))
+                    .item(2, |item| item.title(msg(M::Animated)).disabled(true)),
             )
             .child(
                 Collapsible::new()
                     .open(more)
-                    .trigger(Button::new("more").ghost().label(move || if more.get() { "Show less" } else { "Show more" }).on_click(move |_| more.update(|m| *m = !*m)))
-                    .content(|_| caption("Collapsed content is unmounted, so its state is dropped with it.").into_view()),
+                    .trigger(Button::new().id(Ids::More).ghost().label(move || t(if more.get() { M::ShowLess } else { M::ShowMore })).on_click(move |_| more.update(|m| *m = !*m)))
+                    .content(|_| caption(msg(M::Unmounted)).into_view()),
             )
             .into_view()
     })
@@ -108,106 +290,126 @@ fn disclosure<'a>() -> View<'a> {
 /// A breadcrumb over a paginated list.
 fn navigation<'a>(cx: Cx<'a>) -> Div<'a> {
     let page = cx.signal(4usize);
-    let folder = cx.signal("Reports");
+    let folder = cx.signal(M::Reports);
     card()
-        .flex_1()
-        .child(card_title("Navigation", caption(move || format!("page {} of 24", page.get()))))
+        .child(card_title(msg(M::Navigation), caption(move || t(M::PageOf(page.get())))))
         .child(
             Breadcrumb::new()
-                .child(BreadcrumbItem::new("Home").icon(IconName::House).on_click(move || folder.set("Home")))
-                .child(BreadcrumbItem::new("Documents").on_click(move || folder.set("Documents")))
-                .child(BreadcrumbItem::new(move || folder.get())),
+                .child(BreadcrumbItem::new(msg(M::Home)).icon(IconName::House).on_click(move |_| folder.set(M::Home)))
+                .child(BreadcrumbItem::new(msg(M::Documents)).on_click(move |_| folder.set(M::Documents)))
+                .child(BreadcrumbItem::new(move || t(folder.get()))),
         )
-        .child(Pagination::new("pages").current_page(page).total_pages(24).on_click(move |to| page.set(to)))
-        .child(Pagination::new("pages-compact").compact().current_page(page).total_pages(24).on_click(move |to| page.set(to)))
+        .child(Pagination::new().id(Ids::Pages).page(page).total_pages(24))
+        .child(Pagination::new().id(Ids::PagesCompact).compact().page(page).total_pages(24))
 }
 
 /// A description list, a group box and an empty state.
 fn display<'a>() -> Div<'a> {
     card()
-        .flex_1()
-        .child(card_title("Display", caption("")))
+        .child(card_title(msg(M::Display), caption("")))
         .child(
             DescriptionList::new()
                 .columns(2)
-                .item("Name", "Ada Lovelace", 1)
-                .item("Role", Badge::new().child("Admin"), 1)
-                .item("Email", "ada@example.com", 2),
+                .item(t(M::Name), t(M::SampleName), 1)
+                .item(t(M::Role), Badge::new().child(text(msg(M::Admin))), 1)
+                .item(t(M::Email), t(M::SampleEmail), 2),
         )
-        .child(GroupBox::new().title("Inbox").fill().child(Empty::new().icon(IconName::Inbox).title("No messages").description("New messages show up here.").child(Button::new("compose").label("Compose").outline().compact())))
+        .child(GroupBox::new().title(msg(M::Inbox)).fill().child(Empty::new().icon(IconName::Inbox).title(msg(M::NoMessages)).description(msg(M::NewMessagesHere)).child(Button::new().id(Ids::Compose).label(msg(M::Compose)).outline().compact())))
 }
 
-const PRIORITIES: [&str; 4] = ["Low", "Normal", "High", "Urgent"];
+/// A task's priority, as the select lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Priority {
+    Low,
+    Normal,
+    High,
+    Urgent,
+}
+
+impl core::fmt::Display for Priority {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&t(match self {
+            Priority::Low => M::Low,
+            Priority::Normal => M::Normal,
+            Priority::High => M::High,
+            Priority::Urgent => M::Urgent,
+        }))
+    }
+}
+
+const PRIORITIES: [Priority; 4] = [Priority::Low, Priority::Normal, Priority::High, Priority::Urgent];
 
 /// Modal dialogs, a sheet, menus, a select and notifications.
 fn overlays<'a>(cx: Cx<'a>, notifications: &'a Notifications<'_>) -> Div<'a> {
     let edit = cx.signal(false);
     let confirm = cx.signal(false);
     let filters = cx.signal(false);
-    let priority = cx.signal(Some("Normal"));
-    let name = cx.signal(String::from("Ada Lovelace"));
+    let priority = cx.signal(Some(Priority::Normal));
+    let name = cx.signal(t(M::SampleName));
     let pinned = cx.signal(true);
     let notify = move |n: Notification| notifications.push(n);
+    // F2 renames: bound in the keymap, shown by the menu item.
+    craft_ui::keymap::rebind(EditAction::Rename, [craft_ui::shortcut!("f2")]);
     card()
-        .child(card_title("Dialogs, menus and notifications", caption("focus moves in, and back when they close")))
+        .child(card_title(msg(M::Overlays), caption(msg(M::FocusMoves))))
         .child(
-            h_flex()
+            row().items_center()
                 .gap_3()
                 .flex_wrap()
                 .items_center()
-                .child(Button::new("open-edit").label("Edit profile").outline().on_click(move |_| edit.set(true)))
-                .child(Button::new("open-delete").label("Delete project").danger().on_click(move |_| confirm.set(true)))
-                .child(Button::new("open-filters").label("Filters").icon(IconName::Filter).outline().on_click(move |_| filters.set(true)))
+                .child(Button::new().id(Ids::OpenEdit).label(msg(M::EditProfile)).outline().on_click(move |_| edit.set(true)))
+                .child(Button::new().id(Ids::OpenDelete).label(msg(M::DeleteProject)).danger().on_click(move |_| confirm.set(true)))
+                .child(Button::new().id(Ids::OpenFilters).label(msg(M::Filters)).icon(IconName::Filter).outline().on_click(move |_| filters.set(true)))
                 .child(
-                    DropdownMenu::new("more").trigger(Button::new("more-trigger").label("More").dropdown_caret(true).outline()).menu(move |menu| {
-                        menu.label("Project")
-                            .item(MenuItem::new("Rename").icon(IconName::Pencil).shortcut("F2").on_click(move || notify(Notification::info("Rename chosen"))))
-                            .item(MenuItem::new("Duplicate").icon(IconName::Copy).on_click(move || notify(Notification::info("Duplicated"))))
-                            .item(MenuItem::new("Archive").disabled(true))
+                    DropdownMenu::new().id(Ids::MoreMenu).trigger(Button::new().id(Ids::MoreTrigger).label(msg(M::More)).dropdown_caret(true).outline()).menu(move |menu| {
+                        menu.label(t(M::Project))
+                            .item(MenuItem::new(t(M::Rename)).icon(IconName::Pencil).action(EditAction::Rename))
+                            .item(MenuItem::new(t(M::Duplicate)).icon(IconName::Copy).on_click(move |_| notify(Notification::info(t(M::Duplicated)))))
+                            .item(MenuItem::new(t(M::Archive)).disabled(true))
                             .separator()
-                            .menu_with_check("Pinned", pinned, move || pinned.update(|p| *p = !*p))
+                            .menu_with_check(t(M::Pinned), pinned, move |_| pinned.update(|p| *p = !*p))
                     }),
                 )
-                .child(Select::new("priority", priority).items(PRIORITIES.to_vec()).placeholder("Priority").w(px(160.0)))
-                .child(Button::new("notify").label("Notify").ghost().on_click(move |_| notify(Notification::success("Your changes were saved.").title("Saved")))),
+                .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES.to_vec()).placeholder(t(M::Priority)).w(px(160.0)))
+                .child(Button::new().id(Ids::Notify).label(msg(M::Notify)).ghost().on_click(move |_| notify(Notification::success(t(M::ChangesSaved)).title(t(M::Saved))))),
         )
         .child(
-            ContextMenu::new("canvas-menu")
-                .menu(move |menu| menu.menu("Paste", move || notify(Notification::info("Pasted"))).menu("Select all", move || notify(Notification::info("Selected all"))))
-                .child(div().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(colors().border).flex().items_center().justify_center().child(caption("Right-click here"))),
+            ContextMenu::new().id(Ids::CanvasMenu)
+                .menu(move |menu| menu.menu(t(M::Paste), move |_| notify(Notification::info(t(M::Pasted)))).menu(t(M::SelectAll), move |_| notify(Notification::info(t(M::SelectedAll)))))
+                .child(row().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(colors().border).items_center().justify_center().child(caption(msg(M::RightClick)))),
         )
         .child(
-            Dialog::new("edit-dialog", edit)
-                .title("Edit profile")
-                .description("Make changes to your profile. Save when you are done.")
-                .content(move |_| v_flex().gap_2().child(Label::new("Name")).child(TextInput::new("edit-name", name)).into_view())
+            Dialog::new(edit).id(Ids::EditDialog)
+                .title(t(M::EditProfile))
+                .description(t(M::EditDescription))
+                .content(move |_| column().gap_2().child(Label::new(t(M::Name))).child(TextInput::new(name).id(Ids::EditName)).into_view())
                 .footer(move |_| {
-                    h_flex()
+                    row().items_center()
                         .gap_2()
-                        .child(Button::new("edit-cancel").label("Cancel").outline().on_click(move |_| edit.set(false)))
-                        .child(Button::new("edit-save").label("Save").primary().on_click(move |_| {
+                        .child(Button::new().id(Ids::EditCancel).label(msg(M::Cancel)).outline().on_click(move |_| edit.set(false)))
+                        .child(Button::new().id(Ids::EditSave).label(msg(M::Save)).primary().on_click(move |_| {
                             edit.set(false);
-                            notify(Notification::success(format!("Saved {}", name.get())).title("Profile updated"));
+                            notify(Notification::success(t(M::SavedName(name.get()))).title(t(M::ProfileUpdated)));
                         }))
                         .into_view()
                 }),
         )
         .child(
-            AlertDialog::new("delete-dialog", confirm)
-                .title("Delete this project?")
-                .description("Its tasks and history go with it. This can't be undone.")
-                .ok_text("Delete")
+            AlertDialog::new(confirm).id(Ids::DeleteDialog)
+                .title(t(M::DeleteQuestion))
+                .description(t(M::DeleteDescription))
+                .ok_text(t(M::Delete))
                 .danger()
                 .on_ok(move || {
-                    notify(Notification::error("Project deleted").title("Deleted"));
+                    notify(Notification::error(t(M::ProjectDeleted)).title(t(M::Deleted)));
                     true
                 }),
         )
         .child(
-            Sheet::new("filters-sheet", filters)
-                .title("Filters")
-                .description("Narrow the task list.")
-                .content(|_| v_flex().gap_3().child(Checkbox::new("only-open").label("Only open tasks").checked(true)).child(Checkbox::new("mine").label("Assigned to me")).into_view())
-                .footer(move |_| Button::new("apply-filters").label("Apply").primary().on_click(move |_| filters.set(false)).into_view()),
+            Sheet::new(filters).id(Ids::FiltersSheet)
+                .title(t(M::Filters))
+                .description(t(M::NarrowTasks))
+                .content(|_| column().gap_3().child(Checkbox::new().id(Ids::OnlyOpen).label(msg(M::OnlyOpen)).checked(true)).child(Checkbox::new().id(Ids::Mine).label(msg(M::Mine))).into_view())
+                .footer(move |_| Button::new().id(Ids::ApplyFilters).label(msg(M::Apply)).primary().on_click(move |_| filters.set(false)).into_view()),
         )
 }

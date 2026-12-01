@@ -38,6 +38,28 @@ pub open spec fn indexed<I,M>(items: Seq<Item<I,M>>, id: I) -> Item<I,M> {
     items[index(items,id)]
 }
 
+/// The extent each in-flow item of `items` counts with on a line the share
+/// scan breaks (`scan_line` with a limit): a Fill item its base, any other
+/// item its main extent. What balancing (`wrap_balance`) searches over.
+pub open spec fn share_extents<I,M>(items: Seq<Item<I,M>>) -> Seq<M>
+    decreases items.len()
+{
+    if items.len() == 0 { Seq::empty() } else {
+        let prior = share_extents(items.drop_last());
+        let item = items.last();
+        if item.in_flow { prior.push(if item.fill { item.base } else { item.main }) } else { prior }
+    }
+}
+
+pub proof fn share_extents_step<I,M>(items: Seq<Item<I,M>>, n: nat)
+    requires n < items.len(),
+    ensures share_extents(items.take(n as int + 1)) == if items[n as int].in_flow {
+            share_extents(items.take(n as int)).push(if items[n as int].fill { items[n as int].base } else { items[n as int].main })
+        } else { share_extents(items.take(n as int)) },
+{
+    assert(items.take(n as int + 1).drop_last() =~= items.take(n as int));
+}
+
 pub proof fn locate<I,M>(items: Seq<Item<I,M>>, i: nat, id: I)
     requires valid_chain(items), i <= items.len(), at(items, i as int) == Some(id)
     ensures i < items.len(), present(items, id), index(items, id) == i

@@ -5,6 +5,335 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+crate::open_enum! {
+/// A color token: a key into the theme's color table (`STYLING.md` §4.9),
+/// named after GPUI-Kit's theme colors (`PrimaryForeground` is
+/// `primary.foreground`). Resolved where it is used, so switching themes
+/// restyles it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ColorToken in color_token_views {
+    Accent,
+    AccentForeground,
+    Accordion,
+    Background,
+    BaseBlue,
+    BaseBlueLight,
+    BaseCyan,
+    BaseCyanLight,
+    BaseGreen,
+    BaseGreenLight,
+    BaseMagenta,
+    BaseMagentaLight,
+    BaseRed,
+    BaseRedLight,
+    BaseYellow,
+    BaseYellowLight,
+    Border,
+    Caret,
+    Chart1,
+    Chart2,
+    Chart3,
+    Chart4,
+    Chart5,
+    ChartBearish,
+    ChartBullish,
+    ChartGrid,
+    Danger,
+    DangerForeground,
+    DescriptionListLabelForeground,
+    DragBorder,
+    DropTarget,
+    Foreground,
+    GroupBox,
+    GroupBoxForeground,
+    Info,
+    InfoForeground,
+    InputBorder,
+    LinkActiveForeground,
+    LinkForeground,
+    LinkHoverForeground,
+    ListActive,
+    ListActiveBorder,
+    List,
+    ListEven,
+    ListHead,
+    ListHighlightForeground,
+    ListHover,
+    Muted,
+    MutedForeground,
+    Overlay,
+    Popover,
+    PopoverForeground,
+    PrimaryActive,
+    Primary,
+    PrimaryForeground,
+    PrimaryHover,
+    ProgressBar,
+    Ring,
+    Scrollbar,
+    ScrollbarThumb,
+    ScrollbarThumbHover,
+    SecondaryActive,
+    Secondary,
+    SecondaryForeground,
+    SecondaryHover,
+    Selection,
+    SidebarAccent,
+    SidebarAccentForeground,
+    Sidebar,
+    SidebarBorder,
+    SidebarForeground,
+    SidebarPrimary,
+    SidebarPrimaryForeground,
+    Skeleton,
+    SliderBar,
+    SliderThumb,
+    StatusBar,
+    StatusBarBorder,
+    Success,
+    SuccessForeground,
+    Switch,
+    TabActive,
+    TabActiveForeground,
+    Tab,
+    TabForeground,
+    TabBar,
+    TabBarSegmented,
+    TableActive,
+    TableActiveBorder,
+    Table,
+    TableEven,
+    TableHead,
+    TableHeadForeground,
+    TableHover,
+    TableRowBorder,
+    TitleBar,
+    TitleBarBorder,
+    Warning,
+    WarningForeground,
+    WindowBorder,
+}
+}
+
+impl crate::name::TokenKey<crate::style::Rgba> for ColorToken {}
+
+impl ColorToken {
+    /// Every token, in table order.
+    pub const ALL: [ColorToken; 100] = [
+        ColorToken::Accent,
+        ColorToken::AccentForeground,
+        ColorToken::Accordion,
+        ColorToken::Background,
+        ColorToken::BaseBlue,
+        ColorToken::BaseBlueLight,
+        ColorToken::BaseCyan,
+        ColorToken::BaseCyanLight,
+        ColorToken::BaseGreen,
+        ColorToken::BaseGreenLight,
+        ColorToken::BaseMagenta,
+        ColorToken::BaseMagentaLight,
+        ColorToken::BaseRed,
+        ColorToken::BaseRedLight,
+        ColorToken::BaseYellow,
+        ColorToken::BaseYellowLight,
+        ColorToken::Border,
+        ColorToken::Caret,
+        ColorToken::Chart1,
+        ColorToken::Chart2,
+        ColorToken::Chart3,
+        ColorToken::Chart4,
+        ColorToken::Chart5,
+        ColorToken::ChartBearish,
+        ColorToken::ChartBullish,
+        ColorToken::ChartGrid,
+        ColorToken::Danger,
+        ColorToken::DangerForeground,
+        ColorToken::DescriptionListLabelForeground,
+        ColorToken::DragBorder,
+        ColorToken::DropTarget,
+        ColorToken::Foreground,
+        ColorToken::GroupBox,
+        ColorToken::GroupBoxForeground,
+        ColorToken::Info,
+        ColorToken::InfoForeground,
+        ColorToken::InputBorder,
+        ColorToken::LinkActiveForeground,
+        ColorToken::LinkForeground,
+        ColorToken::LinkHoverForeground,
+        ColorToken::ListActive,
+        ColorToken::ListActiveBorder,
+        ColorToken::List,
+        ColorToken::ListEven,
+        ColorToken::ListHead,
+        ColorToken::ListHighlightForeground,
+        ColorToken::ListHover,
+        ColorToken::Muted,
+        ColorToken::MutedForeground,
+        ColorToken::Overlay,
+        ColorToken::Popover,
+        ColorToken::PopoverForeground,
+        ColorToken::PrimaryActive,
+        ColorToken::Primary,
+        ColorToken::PrimaryForeground,
+        ColorToken::PrimaryHover,
+        ColorToken::ProgressBar,
+        ColorToken::Ring,
+        ColorToken::Scrollbar,
+        ColorToken::ScrollbarThumb,
+        ColorToken::ScrollbarThumbHover,
+        ColorToken::SecondaryActive,
+        ColorToken::Secondary,
+        ColorToken::SecondaryForeground,
+        ColorToken::SecondaryHover,
+        ColorToken::Selection,
+        ColorToken::SidebarAccent,
+        ColorToken::SidebarAccentForeground,
+        ColorToken::Sidebar,
+        ColorToken::SidebarBorder,
+        ColorToken::SidebarForeground,
+        ColorToken::SidebarPrimary,
+        ColorToken::SidebarPrimaryForeground,
+        ColorToken::Skeleton,
+        ColorToken::SliderBar,
+        ColorToken::SliderThumb,
+        ColorToken::StatusBar,
+        ColorToken::StatusBarBorder,
+        ColorToken::Success,
+        ColorToken::SuccessForeground,
+        ColorToken::Switch,
+        ColorToken::TabActive,
+        ColorToken::TabActiveForeground,
+        ColorToken::Tab,
+        ColorToken::TabForeground,
+        ColorToken::TabBar,
+        ColorToken::TabBarSegmented,
+        ColorToken::TableActive,
+        ColorToken::TableActiveBorder,
+        ColorToken::Table,
+        ColorToken::TableEven,
+        ColorToken::TableHead,
+        ColorToken::TableHeadForeground,
+        ColorToken::TableHover,
+        ColorToken::TableRowBorder,
+        ColorToken::TitleBar,
+        ColorToken::TitleBarBorder,
+        ColorToken::Warning,
+        ColorToken::WarningForeground,
+        ColorToken::WindowBorder,
+    ];
+
+    /// Its row in a theme's color table.
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            ColorToken::Accent => 0,
+            ColorToken::AccentForeground => 1,
+            ColorToken::Accordion => 2,
+            ColorToken::Background => 3,
+            ColorToken::BaseBlue => 4,
+            ColorToken::BaseBlueLight => 5,
+            ColorToken::BaseCyan => 6,
+            ColorToken::BaseCyanLight => 7,
+            ColorToken::BaseGreen => 8,
+            ColorToken::BaseGreenLight => 9,
+            ColorToken::BaseMagenta => 10,
+            ColorToken::BaseMagentaLight => 11,
+            ColorToken::BaseRed => 12,
+            ColorToken::BaseRedLight => 13,
+            ColorToken::BaseYellow => 14,
+            ColorToken::BaseYellowLight => 15,
+            ColorToken::Border => 16,
+            ColorToken::Caret => 17,
+            ColorToken::Chart1 => 18,
+            ColorToken::Chart2 => 19,
+            ColorToken::Chart3 => 20,
+            ColorToken::Chart4 => 21,
+            ColorToken::Chart5 => 22,
+            ColorToken::ChartBearish => 23,
+            ColorToken::ChartBullish => 24,
+            ColorToken::ChartGrid => 25,
+            ColorToken::Danger => 26,
+            ColorToken::DangerForeground => 27,
+            ColorToken::DescriptionListLabelForeground => 28,
+            ColorToken::DragBorder => 29,
+            ColorToken::DropTarget => 30,
+            ColorToken::Foreground => 31,
+            ColorToken::GroupBox => 32,
+            ColorToken::GroupBoxForeground => 33,
+            ColorToken::Info => 34,
+            ColorToken::InfoForeground => 35,
+            ColorToken::InputBorder => 36,
+            ColorToken::LinkActiveForeground => 37,
+            ColorToken::LinkForeground => 38,
+            ColorToken::LinkHoverForeground => 39,
+            ColorToken::ListActive => 40,
+            ColorToken::ListActiveBorder => 41,
+            ColorToken::List => 42,
+            ColorToken::ListEven => 43,
+            ColorToken::ListHead => 44,
+            ColorToken::ListHighlightForeground => 45,
+            ColorToken::ListHover => 46,
+            ColorToken::Muted => 47,
+            ColorToken::MutedForeground => 48,
+            ColorToken::Overlay => 49,
+            ColorToken::Popover => 50,
+            ColorToken::PopoverForeground => 51,
+            ColorToken::PrimaryActive => 52,
+            ColorToken::Primary => 53,
+            ColorToken::PrimaryForeground => 54,
+            ColorToken::PrimaryHover => 55,
+            ColorToken::ProgressBar => 56,
+            ColorToken::Ring => 57,
+            ColorToken::Scrollbar => 58,
+            ColorToken::ScrollbarThumb => 59,
+            ColorToken::ScrollbarThumbHover => 60,
+            ColorToken::SecondaryActive => 61,
+            ColorToken::Secondary => 62,
+            ColorToken::SecondaryForeground => 63,
+            ColorToken::SecondaryHover => 64,
+            ColorToken::Selection => 65,
+            ColorToken::SidebarAccent => 66,
+            ColorToken::SidebarAccentForeground => 67,
+            ColorToken::Sidebar => 68,
+            ColorToken::SidebarBorder => 69,
+            ColorToken::SidebarForeground => 70,
+            ColorToken::SidebarPrimary => 71,
+            ColorToken::SidebarPrimaryForeground => 72,
+            ColorToken::Skeleton => 73,
+            ColorToken::SliderBar => 74,
+            ColorToken::SliderThumb => 75,
+            ColorToken::StatusBar => 76,
+            ColorToken::StatusBarBorder => 77,
+            ColorToken::Success => 78,
+            ColorToken::SuccessForeground => 79,
+            ColorToken::Switch => 80,
+            ColorToken::TabActive => 81,
+            ColorToken::TabActiveForeground => 82,
+            ColorToken::Tab => 83,
+            ColorToken::TabForeground => 84,
+            ColorToken::TabBar => 85,
+            ColorToken::TabBarSegmented => 86,
+            ColorToken::TableActive => 87,
+            ColorToken::TableActiveBorder => 88,
+            ColorToken::Table => 89,
+            ColorToken::TableEven => 90,
+            ColorToken::TableHead => 91,
+            ColorToken::TableHeadForeground => 92,
+            ColorToken::TableHover => 93,
+            ColorToken::TableRowBorder => 94,
+            ColorToken::TitleBar => 95,
+            ColorToken::TitleBarBorder => 96,
+            ColorToken::Warning => 97,
+            ColorToken::WarningForeground => 98,
+            ColorToken::WindowBorder => 99,
+        }
+    }
+
+    /// Its CSS-style name (`primary-foreground`).
+    pub fn name(self) -> &'static str {
+        TOKENS[self.index()]
+    }
+}
+
 /// Token names, indexed by token id.
 pub(crate) const TOKENS: &[&str] = &[
     "accent",
@@ -261,7 +590,7 @@ pub(crate) const DARK: &[(u32, f32)] = &[
     (0x171717, 0.400), // list-even
     (0x171717, 0.400), // list-head
     (0x60a5fa, 1.000), // list-highlight-foreground
-    (0xf5f5f5, 1.000), // list-hover
+    (0x262626, 1.0), // list-hover
     (0x262626, 1.000), // muted
     (0xa3a3a3, 1.000), // muted-foreground
     (0x000000, 0.200), // overlay
@@ -302,13 +631,13 @@ pub(crate) const DARK: &[(u32, f32)] = &[
     (0xd4d4d4, 1.000), // tab-foreground
     (0x171717, 1.000), // tab-bar
     (0x171717, 1.000), // tab-bar-segmented
-    (0xbfdbfe, 0.200), // table-active
+    (0x1e40af, 0.2), // table-active
     (0x60a5fa, 1.000), // table-active-border
     (0x0a0a0a, 1.000), // table
-    (0xfafafa, 1.000), // table-even
-    (0xfafafa, 1.000), // table-head
+    (0x171717, 0.4), // table-even
+    (0x171717, 1.0), // table-head
     (0x525252, 1.000), // table-head-foreground
-    (0xf5f5f5, 1.000), // table-hover
+    (0x262626, 1.0), // table-hover
     (0x262626, 0.702), // table-row-border
     (0x171717, 1.000), // title-bar
     (0x262626, 1.000), // title-bar-border
@@ -424,104 +753,227 @@ pub struct ThemeColors {
 }
 
 pub(crate) static COLORS: ThemeColors = ThemeColors {
-    accent: crate::style::Color::Token(0, 1.0),
-    accent_foreground: crate::style::Color::Token(1, 1.0),
-    accordion: crate::style::Color::Token(2, 1.0),
-    background: crate::style::Color::Token(3, 1.0),
-    blue: crate::style::Color::Token(4, 1.0),
-    blue_light: crate::style::Color::Token(5, 1.0),
-    cyan: crate::style::Color::Token(6, 1.0),
-    cyan_light: crate::style::Color::Token(7, 1.0),
-    green: crate::style::Color::Token(8, 1.0),
-    green_light: crate::style::Color::Token(9, 1.0),
-    magenta: crate::style::Color::Token(10, 1.0),
-    magenta_light: crate::style::Color::Token(11, 1.0),
-    red: crate::style::Color::Token(12, 1.0),
-    red_light: crate::style::Color::Token(13, 1.0),
-    yellow: crate::style::Color::Token(14, 1.0),
-    yellow_light: crate::style::Color::Token(15, 1.0),
-    border: crate::style::Color::Token(16, 1.0),
-    caret: crate::style::Color::Token(17, 1.0),
-    chart_1: crate::style::Color::Token(18, 1.0),
-    chart_2: crate::style::Color::Token(19, 1.0),
-    chart_3: crate::style::Color::Token(20, 1.0),
-    chart_4: crate::style::Color::Token(21, 1.0),
-    chart_5: crate::style::Color::Token(22, 1.0),
-    chart_bearish: crate::style::Color::Token(23, 1.0),
-    chart_bullish: crate::style::Color::Token(24, 1.0),
-    chart_grid: crate::style::Color::Token(25, 1.0),
-    danger: crate::style::Color::Token(26, 1.0),
-    danger_foreground: crate::style::Color::Token(27, 1.0),
-    description_list_label_foreground: crate::style::Color::Token(28, 1.0),
-    drag_border: crate::style::Color::Token(29, 1.0),
-    drop_target: crate::style::Color::Token(30, 1.0),
-    foreground: crate::style::Color::Token(31, 1.0),
-    group_box: crate::style::Color::Token(32, 1.0),
-    group_box_foreground: crate::style::Color::Token(33, 1.0),
-    info: crate::style::Color::Token(34, 1.0),
-    info_foreground: crate::style::Color::Token(35, 1.0),
-    input: crate::style::Color::Token(36, 1.0),
-    link_active: crate::style::Color::Token(37, 1.0),
-    link: crate::style::Color::Token(38, 1.0),
-    link_hover: crate::style::Color::Token(39, 1.0),
-    list_active: crate::style::Color::Token(40, 1.0),
-    list_active_border: crate::style::Color::Token(41, 1.0),
-    list: crate::style::Color::Token(42, 1.0),
-    list_even: crate::style::Color::Token(43, 1.0),
-    list_head: crate::style::Color::Token(44, 1.0),
-    list_highlight_foreground: crate::style::Color::Token(45, 1.0),
-    list_hover: crate::style::Color::Token(46, 1.0),
-    muted: crate::style::Color::Token(47, 1.0),
-    muted_foreground: crate::style::Color::Token(48, 1.0),
-    overlay: crate::style::Color::Token(49, 1.0),
-    popover: crate::style::Color::Token(50, 1.0),
-    popover_foreground: crate::style::Color::Token(51, 1.0),
-    primary_active: crate::style::Color::Token(52, 1.0),
-    primary: crate::style::Color::Token(53, 1.0),
-    primary_foreground: crate::style::Color::Token(54, 1.0),
-    primary_hover: crate::style::Color::Token(55, 1.0),
-    progress_bar: crate::style::Color::Token(56, 1.0),
-    ring: crate::style::Color::Token(57, 1.0),
-    scrollbar: crate::style::Color::Token(58, 1.0),
-    scrollbar_thumb: crate::style::Color::Token(59, 1.0),
-    scrollbar_thumb_hover: crate::style::Color::Token(60, 1.0),
-    secondary_active: crate::style::Color::Token(61, 1.0),
-    secondary: crate::style::Color::Token(62, 1.0),
-    secondary_foreground: crate::style::Color::Token(63, 1.0),
-    secondary_hover: crate::style::Color::Token(64, 1.0),
-    selection: crate::style::Color::Token(65, 1.0),
-    sidebar_accent: crate::style::Color::Token(66, 1.0),
-    sidebar_accent_foreground: crate::style::Color::Token(67, 1.0),
-    sidebar: crate::style::Color::Token(68, 1.0),
-    sidebar_border: crate::style::Color::Token(69, 1.0),
-    sidebar_foreground: crate::style::Color::Token(70, 1.0),
-    sidebar_primary: crate::style::Color::Token(71, 1.0),
-    sidebar_primary_foreground: crate::style::Color::Token(72, 1.0),
-    skeleton: crate::style::Color::Token(73, 1.0),
-    slider_bar: crate::style::Color::Token(74, 1.0),
-    slider_thumb: crate::style::Color::Token(75, 1.0),
-    status_bar: crate::style::Color::Token(76, 1.0),
-    status_bar_border: crate::style::Color::Token(77, 1.0),
-    success: crate::style::Color::Token(78, 1.0),
-    success_foreground: crate::style::Color::Token(79, 1.0),
-    switch: crate::style::Color::Token(80, 1.0),
-    tab_active: crate::style::Color::Token(81, 1.0),
-    tab_active_foreground: crate::style::Color::Token(82, 1.0),
-    tab: crate::style::Color::Token(83, 1.0),
-    tab_foreground: crate::style::Color::Token(84, 1.0),
-    tab_bar: crate::style::Color::Token(85, 1.0),
-    tab_bar_segmented: crate::style::Color::Token(86, 1.0),
-    table_active: crate::style::Color::Token(87, 1.0),
-    table_active_border: crate::style::Color::Token(88, 1.0),
-    table: crate::style::Color::Token(89, 1.0),
-    table_even: crate::style::Color::Token(90, 1.0),
-    table_head: crate::style::Color::Token(91, 1.0),
-    table_head_foreground: crate::style::Color::Token(92, 1.0),
-    table_hover: crate::style::Color::Token(93, 1.0),
-    table_row_border: crate::style::Color::Token(94, 1.0),
-    title_bar: crate::style::Color::Token(95, 1.0),
-    title_bar_border: crate::style::Color::Token(96, 1.0),
-    warning: crate::style::Color::Token(97, 1.0),
-    warning_foreground: crate::style::Color::Token(98, 1.0),
-    window_border: crate::style::Color::Token(99, 1.0),
+    accent: crate::style::Color::Token(ColorToken::Accent, 1.0),
+    accent_foreground: crate::style::Color::Token(ColorToken::AccentForeground, 1.0),
+    accordion: crate::style::Color::Token(ColorToken::Accordion, 1.0),
+    background: crate::style::Color::Token(ColorToken::Background, 1.0),
+    blue: crate::style::Color::Token(ColorToken::BaseBlue, 1.0),
+    blue_light: crate::style::Color::Token(ColorToken::BaseBlueLight, 1.0),
+    cyan: crate::style::Color::Token(ColorToken::BaseCyan, 1.0),
+    cyan_light: crate::style::Color::Token(ColorToken::BaseCyanLight, 1.0),
+    green: crate::style::Color::Token(ColorToken::BaseGreen, 1.0),
+    green_light: crate::style::Color::Token(ColorToken::BaseGreenLight, 1.0),
+    magenta: crate::style::Color::Token(ColorToken::BaseMagenta, 1.0),
+    magenta_light: crate::style::Color::Token(ColorToken::BaseMagentaLight, 1.0),
+    red: crate::style::Color::Token(ColorToken::BaseRed, 1.0),
+    red_light: crate::style::Color::Token(ColorToken::BaseRedLight, 1.0),
+    yellow: crate::style::Color::Token(ColorToken::BaseYellow, 1.0),
+    yellow_light: crate::style::Color::Token(ColorToken::BaseYellowLight, 1.0),
+    border: crate::style::Color::Token(ColorToken::Border, 1.0),
+    caret: crate::style::Color::Token(ColorToken::Caret, 1.0),
+    chart_1: crate::style::Color::Token(ColorToken::Chart1, 1.0),
+    chart_2: crate::style::Color::Token(ColorToken::Chart2, 1.0),
+    chart_3: crate::style::Color::Token(ColorToken::Chart3, 1.0),
+    chart_4: crate::style::Color::Token(ColorToken::Chart4, 1.0),
+    chart_5: crate::style::Color::Token(ColorToken::Chart5, 1.0),
+    chart_bearish: crate::style::Color::Token(ColorToken::ChartBearish, 1.0),
+    chart_bullish: crate::style::Color::Token(ColorToken::ChartBullish, 1.0),
+    chart_grid: crate::style::Color::Token(ColorToken::ChartGrid, 1.0),
+    danger: crate::style::Color::Token(ColorToken::Danger, 1.0),
+    danger_foreground: crate::style::Color::Token(ColorToken::DangerForeground, 1.0),
+    description_list_label_foreground: crate::style::Color::Token(ColorToken::DescriptionListLabelForeground, 1.0),
+    drag_border: crate::style::Color::Token(ColorToken::DragBorder, 1.0),
+    drop_target: crate::style::Color::Token(ColorToken::DropTarget, 1.0),
+    foreground: crate::style::Color::Token(ColorToken::Foreground, 1.0),
+    group_box: crate::style::Color::Token(ColorToken::GroupBox, 1.0),
+    group_box_foreground: crate::style::Color::Token(ColorToken::GroupBoxForeground, 1.0),
+    info: crate::style::Color::Token(ColorToken::Info, 1.0),
+    info_foreground: crate::style::Color::Token(ColorToken::InfoForeground, 1.0),
+    input: crate::style::Color::Token(ColorToken::InputBorder, 1.0),
+    link_active: crate::style::Color::Token(ColorToken::LinkActiveForeground, 1.0),
+    link: crate::style::Color::Token(ColorToken::LinkForeground, 1.0),
+    link_hover: crate::style::Color::Token(ColorToken::LinkHoverForeground, 1.0),
+    list_active: crate::style::Color::Token(ColorToken::ListActive, 1.0),
+    list_active_border: crate::style::Color::Token(ColorToken::ListActiveBorder, 1.0),
+    list: crate::style::Color::Token(ColorToken::List, 1.0),
+    list_even: crate::style::Color::Token(ColorToken::ListEven, 1.0),
+    list_head: crate::style::Color::Token(ColorToken::ListHead, 1.0),
+    list_highlight_foreground: crate::style::Color::Token(ColorToken::ListHighlightForeground, 1.0),
+    list_hover: crate::style::Color::Token(ColorToken::ListHover, 1.0),
+    muted: crate::style::Color::Token(ColorToken::Muted, 1.0),
+    muted_foreground: crate::style::Color::Token(ColorToken::MutedForeground, 1.0),
+    overlay: crate::style::Color::Token(ColorToken::Overlay, 1.0),
+    popover: crate::style::Color::Token(ColorToken::Popover, 1.0),
+    popover_foreground: crate::style::Color::Token(ColorToken::PopoverForeground, 1.0),
+    primary_active: crate::style::Color::Token(ColorToken::PrimaryActive, 1.0),
+    primary: crate::style::Color::Token(ColorToken::Primary, 1.0),
+    primary_foreground: crate::style::Color::Token(ColorToken::PrimaryForeground, 1.0),
+    primary_hover: crate::style::Color::Token(ColorToken::PrimaryHover, 1.0),
+    progress_bar: crate::style::Color::Token(ColorToken::ProgressBar, 1.0),
+    ring: crate::style::Color::Token(ColorToken::Ring, 1.0),
+    scrollbar: crate::style::Color::Token(ColorToken::Scrollbar, 1.0),
+    scrollbar_thumb: crate::style::Color::Token(ColorToken::ScrollbarThumb, 1.0),
+    scrollbar_thumb_hover: crate::style::Color::Token(ColorToken::ScrollbarThumbHover, 1.0),
+    secondary_active: crate::style::Color::Token(ColorToken::SecondaryActive, 1.0),
+    secondary: crate::style::Color::Token(ColorToken::Secondary, 1.0),
+    secondary_foreground: crate::style::Color::Token(ColorToken::SecondaryForeground, 1.0),
+    secondary_hover: crate::style::Color::Token(ColorToken::SecondaryHover, 1.0),
+    selection: crate::style::Color::Token(ColorToken::Selection, 1.0),
+    sidebar_accent: crate::style::Color::Token(ColorToken::SidebarAccent, 1.0),
+    sidebar_accent_foreground: crate::style::Color::Token(ColorToken::SidebarAccentForeground, 1.0),
+    sidebar: crate::style::Color::Token(ColorToken::Sidebar, 1.0),
+    sidebar_border: crate::style::Color::Token(ColorToken::SidebarBorder, 1.0),
+    sidebar_foreground: crate::style::Color::Token(ColorToken::SidebarForeground, 1.0),
+    sidebar_primary: crate::style::Color::Token(ColorToken::SidebarPrimary, 1.0),
+    sidebar_primary_foreground: crate::style::Color::Token(ColorToken::SidebarPrimaryForeground, 1.0),
+    skeleton: crate::style::Color::Token(ColorToken::Skeleton, 1.0),
+    slider_bar: crate::style::Color::Token(ColorToken::SliderBar, 1.0),
+    slider_thumb: crate::style::Color::Token(ColorToken::SliderThumb, 1.0),
+    status_bar: crate::style::Color::Token(ColorToken::StatusBar, 1.0),
+    status_bar_border: crate::style::Color::Token(ColorToken::StatusBarBorder, 1.0),
+    success: crate::style::Color::Token(ColorToken::Success, 1.0),
+    success_foreground: crate::style::Color::Token(ColorToken::SuccessForeground, 1.0),
+    switch: crate::style::Color::Token(ColorToken::Switch, 1.0),
+    tab_active: crate::style::Color::Token(ColorToken::TabActive, 1.0),
+    tab_active_foreground: crate::style::Color::Token(ColorToken::TabActiveForeground, 1.0),
+    tab: crate::style::Color::Token(ColorToken::Tab, 1.0),
+    tab_foreground: crate::style::Color::Token(ColorToken::TabForeground, 1.0),
+    tab_bar: crate::style::Color::Token(ColorToken::TabBar, 1.0),
+    tab_bar_segmented: crate::style::Color::Token(ColorToken::TabBarSegmented, 1.0),
+    table_active: crate::style::Color::Token(ColorToken::TableActive, 1.0),
+    table_active_border: crate::style::Color::Token(ColorToken::TableActiveBorder, 1.0),
+    table: crate::style::Color::Token(ColorToken::Table, 1.0),
+    table_even: crate::style::Color::Token(ColorToken::TableEven, 1.0),
+    table_head: crate::style::Color::Token(ColorToken::TableHead, 1.0),
+    table_head_foreground: crate::style::Color::Token(ColorToken::TableHeadForeground, 1.0),
+    table_hover: crate::style::Color::Token(ColorToken::TableHover, 1.0),
+    table_row_border: crate::style::Color::Token(ColorToken::TableRowBorder, 1.0),
+    title_bar: crate::style::Color::Token(ColorToken::TitleBar, 1.0),
+    title_bar_border: crate::style::Color::Token(ColorToken::TitleBarBorder, 1.0),
+    warning: crate::style::Color::Token(ColorToken::Warning, 1.0),
+    warning_foreground: crate::style::Color::Token(ColorToken::WarningForeground, 1.0),
+    window_border: crate::style::Color::Token(ColorToken::WindowBorder, 1.0),
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Surfaces a row or cell is drawn on stay dark in the dark theme: a
+    /// light value copied from the light table shows as a white band.
+    #[test]
+    fn dark_surfaces_are_dark() {
+        let dark = crate::theme::Theme::dark();
+        for token in [ColorToken::List, ColorToken::ListEven, ColorToken::ListHover, ColorToken::ListActive, ColorToken::Table, ColorToken::TableEven, ColorToken::TableHead, ColorToken::TableHover, ColorToken::TableActive, ColorToken::Accent, ColorToken::Muted, ColorToken::Secondary, ColorToken::Popover, ColorToken::Background] {
+            let c = dark.color(token);
+            let luminance = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+            assert!(luminance * c.a < 0.5, "{token:?} is light in the dark theme: {c:?}");
+        }
+    }
+}
+
+/// Ink on paper (`Theme::wireframe`): white surfaces, black text, borders
+/// and filled accents (with white text on them), light gray for hover,
+/// active and selection. The empty value for a theme (`Terminal::Value(Theme::wireframe())`).
+pub(crate) const WIREFRAME: &[(u32, f32)] = &[
+    (0xeeeeee, 1.000), // accent
+    (0x000000, 1.000), // accent-foreground
+    (0xffffff, 1.000), // accordion
+    (0xffffff, 1.000), // background
+    (0x000000, 1.000), // base-blue
+    (0xffffff, 1.000), // base-blue-light
+    (0x000000, 1.000), // base-cyan
+    (0xffffff, 1.000), // base-cyan-light
+    (0x000000, 1.000), // base-green
+    (0xffffff, 1.000), // base-green-light
+    (0x000000, 1.000), // base-magenta
+    (0xffffff, 1.000), // base-magenta-light
+    (0x000000, 1.000), // base-red
+    (0xffffff, 1.000), // base-red-light
+    (0x000000, 1.000), // base-yellow
+    (0xffffff, 1.000), // base-yellow-light
+    (0x000000, 1.000), // border
+    (0x000000, 1.000), // caret
+    (0x000000, 1.000), // chart-1
+    (0x000000, 1.000), // chart-2
+    (0x000000, 1.000), // chart-3
+    (0x000000, 1.000), // chart-4
+    (0x000000, 1.000), // chart-5
+    (0x000000, 1.000), // chart-bearish
+    (0x000000, 1.000), // chart-bullish
+    (0x555555, 1.000), // chart-grid
+    (0x000000, 1.000), // danger
+    (0xffffff, 1.000), // danger-foreground
+    (0x555555, 1.000), // description-list-label-foreground
+    (0x000000, 1.000), // drag-border
+    (0xeeeeee, 1.000), // drop-target
+    (0x000000, 1.000), // foreground
+    (0xffffff, 1.000), // group-box
+    (0x000000, 1.000), // group-box-foreground
+    (0x000000, 1.000), // info
+    (0xffffff, 1.000), // info-foreground
+    (0x000000, 1.000), // input-border
+    (0x000000, 1.000), // link-active-foreground
+    (0x000000, 1.000), // link-foreground
+    (0x000000, 1.000), // link-hover-foreground
+    (0xeeeeee, 1.000), // list-active
+    (0x000000, 1.000), // list-active-border
+    (0xffffff, 1.000), // list
+    (0xffffff, 1.000), // list-even
+    (0xffffff, 1.000), // list-head
+    (0x000000, 1.000), // list-highlight-foreground
+    (0xeeeeee, 1.000), // list-hover
+    (0xffffff, 1.000), // muted
+    (0x555555, 1.000), // muted-foreground
+    (0x000000, 0.051), // overlay
+    (0xffffff, 1.000), // popover
+    (0x000000, 1.000), // popover-foreground
+    (0x333333, 1.000), // primary-active
+    (0x000000, 1.000), // primary
+    (0xffffff, 1.000), // primary-foreground
+    (0x333333, 1.000), // primary-hover
+    (0x000000, 1.000), // progress-bar
+    (0x000000, 1.000), // ring
+    (0xffffff, 1.000), // scrollbar
+    (0x555555, 1.000), // scrollbar-thumb
+    (0x333333, 1.000), // scrollbar-thumb-hover
+    (0xeeeeee, 1.000), // secondary-active
+    (0xffffff, 1.000), // secondary
+    (0x000000, 1.000), // secondary-foreground
+    (0xeeeeee, 1.000), // secondary-hover
+    (0xdddddd, 1.000), // selection
+    (0xeeeeee, 1.000), // sidebar-accent
+    (0x000000, 1.000), // sidebar-accent-foreground
+    (0xffffff, 1.000), // sidebar
+    (0x000000, 1.000), // sidebar-border
+    (0x000000, 1.000), // sidebar-foreground
+    (0x000000, 1.000), // sidebar-primary
+    (0xffffff, 1.000), // sidebar-primary-foreground
+    (0xeeeeee, 1.000), // skeleton
+    (0x000000, 1.000), // slider-bar
+    (0xffffff, 1.000), // slider-thumb
+    (0xffffff, 1.000), // status-bar
+    (0x000000, 1.000), // status-bar-border
+    (0x000000, 1.000), // success
+    (0xffffff, 1.000), // success-foreground
+    (0xdddddd, 1.000), // switch
+    (0xeeeeee, 1.000), // tab-active
+    (0x000000, 1.000), // tab-active-foreground
+    (0xffffff, 1.000), // tab
+    (0x000000, 1.000), // tab-foreground
+    (0xffffff, 1.000), // tab-bar
+    (0xffffff, 1.000), // tab-bar-segmented
+    (0xeeeeee, 1.000), // table-active
+    (0x000000, 1.000), // table-active-border
+    (0xffffff, 1.000), // table
+    (0xffffff, 1.000), // table-even
+    (0xffffff, 1.000), // table-head
+    (0x000000, 1.000), // table-head-foreground
+    (0xeeeeee, 1.000), // table-hover
+    (0x000000, 1.000), // table-row-border
+    (0xffffff, 1.000), // title-bar
+    (0x000000, 1.000), // title-bar-border
+    (0x000000, 1.000), // warning
+    (0xffffff, 1.000), // warning-foreground
+    (0x000000, 1.000), // window-border
+];

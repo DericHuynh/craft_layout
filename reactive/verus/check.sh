@@ -1,0 +1,25 @@
+#!/bin/sh
+# Verifies the Verus specs and examples, checks that the cycle attempts are
+# rejected, then compiles the verified code against the engine and runs it.
+#   VERUS=/path/to/verus-x86-linux ./verus/check.sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+out=${TMPDIR:-/tmp}/craft_reactive_verus
+mkdir -p "$out"
+export PATH="${VERUS:-$HOME/git/FeroVCS/.tools/verus-pilot/verus-x86-linux}:$PATH"
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.99.1}
+verus --edition 2024 --no-cheating --crate-type lib "$here/scheduler.rs"
+for proof in semantics queue holds; do
+    verus --edition 2024 --no-cheating --crate-type lib "$here/$proof.rs"
+done
+rustc --edition 2024 --crate-type rlib --crate-name craft_reactive "$here/../src/lib.rs" --out-dir "$out"
+lib="craft_reactive=$out/libcraft_reactive.rlib"
+verus --edition 2024 --crate-type bin "$here/run.rs" --extern "$lib" --compile -o "$out/run"
+for case in cycle slot unchecked; do
+    if verus --edition 2024 --crate-type bin "$here/run.rs" --extern "$lib" --cfg "feature=\"$case\"" >"$out/$case.log" 2>&1; then
+        echo "expected the '$case' attempt to fail verification"; exit 1
+    fi
+    grep -q "precondition not satisfied" "$out/$case.log" || { cat "$out/$case.log"; exit 1; }
+done
+"$out/run"
+echo "verus: scheduler, the contract (consistent, minimal), queue and holds proved; specs verified, cycle attempts rejected, examples ran"

@@ -1,23 +1,19 @@
-//! Drawing apps with Vello on a native GPU (or software Vulkan): into a
-//! texture a window shows, or read back as an image for screenshots and
-//! checks. The desktop runner (`ui/desktop`) and the tests use it.
+//! Drawing apps on a native GPU (or software Vulkan): into a texture a
+//! window shows, or read back as an image for screenshots and checks. The
+//! desktop runner (`ui/desktop`) and the tests use it.
 
-use crate::Painter;
+use crate::renderer::{Renderer, frame_texture};
+use craft_ui::damage::IRect;
 use craft_ui::web::WebApp;
-use vello::peniko::Color;
-use vello::wgpu;
-use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions};
 
-/// A device, a Vello renderer and a painter.
+/// A device, a queue and a renderer.
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     renderer: Renderer,
-    painter: Painter,
-    scene: vello::Scene,
 }
 
-/// A texture Vello can draw into, and its view.
+/// A texture frames are drawn into, and its view.
 pub struct Target {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
@@ -28,26 +24,17 @@ pub struct Target {
 impl Target {
     pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
         let (width, height) = (width.max(1), height.max(1));
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("craft_ui frame"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let texture = frame_texture(device, width, height, "craft_ui frame");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self { texture, view, width, height }
     }
 }
 
 impl Gpu {
-    /// A Vello renderer on `device`.
+    /// A renderer on `device`.
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue) -> Option<Self> {
-        let renderer = Renderer::new(&device, RendererOptions { use_cpu: false, antialiasing_support: AaSupport::area_only(), num_init_threads: None, pipeline_cache: None }).ok()?;
-        Some(Self { device, queue, renderer, painter: Painter::default(), scene: vello::Scene::new() })
+        let renderer = Renderer::new(&device);
+        Some(Self { device, queue, renderer })
     }
 
     /// A renderer on the machine's preferred adapter, without a window.
@@ -61,15 +48,38 @@ impl Gpu {
         })
     }
 
-    /// Draw `app`'s current frame into `target` at `scale` device pixels
-    /// per logical pixel.
+    /// What the last draw sent the GPU.
+    pub fn stats(&self) -> crate::Stats {
+        self.renderer.stats
+    }
+
+    /// Draw `app`'s whole current scene into `target` at `scale` device
+    /// pixels per logical pixel.
     pub fn draw(&mut self, app: &mut WebApp, target: &Target, scale: f32) {
         let scene = app.harness().paint();
         let background = app.harness().background();
-        self.scene.reset();
-        self.painter.paint(&mut self.scene, &scene, background, (target.width, target.height), scale, |font, glyph| app.glyph_outline(font, glyph).to_vec());
-        let params = RenderParams { base_color: Color::new([background.r, background.g, background.b, 1.0]), width: target.width, height: target.height, antialiasing_method: AaConfig::Area };
-        self.renderer.render_to_texture(&self.device, &self.queue, &self.scene, &target.view, &params).expect("the scene renders");
+        let whole = IRect { x0: 0, y0: 0, x1: target.width as i32, y1: target.height as i32 };
+        self.renderer.render(&self.device, &self.queue, &target.texture, &[(whole, &scene)], background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
+    }
+
+    /// Advance `app` to `now` and redraw only its damage into `target`, as
+    /// the browser does. Whether anything changed.
+    pub fn draw_frame(&mut self, app: &mut WebApp, now: f64, target: &Target, scale: f32) -> bool {
+        let Some((frame, background)) = app.frame_passes(now) else { return false };
+        self.draw_passes(app, &frame, background, target, scale);
+        true
+    }
+
+    /// Draw `frame` (from `app.frame_passes`) into `target`.
+    pub fn draw_passes(&mut self, app: &mut WebApp, frame: &craft_ui::Frame, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+        let passes: Vec<(IRect, &craft_ui::paint::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
+        self.renderer.render(&self.device, &self.queue, &target.texture, &passes, background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
+    }
+
+    /// Draw `scene` (no glyphs) whole over `background` into `target`.
+    pub fn draw_scene(&mut self, scene: &craft_ui::paint::Scene, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+        let whole = IRect { x0: 0, y0: 0, x1: target.width as i32, y1: target.height as i32 };
+        self.renderer.render(&self.device, &self.queue, &target.texture, &[(whole, scene)], background, scale, &mut |_, _| Vec::new());
     }
 
     /// `target`'s pixels as RGBA rows.

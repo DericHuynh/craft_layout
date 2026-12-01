@@ -141,8 +141,7 @@ impl RatioRun {
         ))
     }
 
-    /// A warm run has no Block items. The caller discards cached recipes
-    /// on declaration changes. Nonfinite outputs replay the old scalar slice.
+    /// The caller discards cached recipes on declaration changes. Nonfinite outputs replay the old scalar slice.
     pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         let Some(size) = finite_sizes::<RustFloat>(
             self.axis,

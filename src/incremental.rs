@@ -9,8 +9,6 @@ mod inputs;
 pub(crate) mod readers;
 pub(crate) use readers::NodeChange;
 pub(crate) use inputs::SameInput;
-mod block_width;
-pub(crate) use block_width::{accepts_declarations as accepts_block_declarations, width as resolve_block_width};
 
 use crate::Axis::{X, Y};
 
@@ -39,10 +37,10 @@ impl NodeChange {
             change.inner.x || change.inner.y, max_changed,
         );
         match (old.children_layout, new.children_layout) {
-            (ChildrenLayout::Stack { spacing: a, .. }, ChildrenLayout::Stack { axis, spacing: b, .. }) if !a.same_input(&b) => {
+            (ChildrenLayout::Sequence { spacing: a, lines: None, .. }, ChildrenLayout::Sequence { axis, spacing: b, lines: None, .. }) if !a.same_input(&b) => {
                 change.inner[axis] = true;
             }
-            (ChildrenLayout::Wrap { spacing: a, line_spacing: line_a, .. }, ChildrenLayout::Wrap { axis, spacing: b, line_spacing: line_b, .. }) => {
+            (ChildrenLayout::Sequence { spacing: a, lines: Some(crate::declarations::Lines { gap: line_a, .. }), .. }, ChildrenLayout::Sequence { axis, spacing: b, lines: Some(crate::declarations::Lines { gap: line_b, .. }), .. }) => {
                 change.inner[axis] |= !a.same_input(&b);
                 change.inner[axis.other()] |= !line_a.same_input(&line_b);
             }

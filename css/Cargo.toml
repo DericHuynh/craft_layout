@@ -1,0 +1,10 @@
+[package]
+name = "craft_css"
+description = "CSS layout on craft_layout: what CSS means that craft's primitives do not say directly, translated before layout"
+license = "MIT"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+craft_layout = { path = "..", default-features = false }

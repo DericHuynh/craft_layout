@@ -26,6 +26,7 @@ corpus.forEach(({ ok, words, commands }, n) => {
   const env = {
     width: 4096, height: 4096, dpr: 2,
     glyphPath: () => ({}), iconPath: () => ({}), path2d: () => ({}),
+    layer: () => ctx,
     trace: (code, at) => seen.push([code, at]),
   };
   let error = null;

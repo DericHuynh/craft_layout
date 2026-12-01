@@ -1,0 +1,45 @@
+//! The gallery in the identity locale (`STYLING.md` §4.10): every word it
+//! shows is a message, so every visible text run is a message's key, and
+//! each key decodes as one of the gallery's messages.
+
+use craft_ui::name::Message;
+use craft_ui::strings::{self, Locale};
+use craft_ui::web::WebApp;
+use craft_ui_gallery::{GalleryMessage, gallery};
+
+/// Text in `run` outside `⟦…⟧` keys that has a letter: a literal.
+fn literal(run: &str) -> Option<String> {
+    let mut outside = String::new();
+    let mut rest = run;
+    while let Some(open) = rest.find('⟦') {
+        outside.push_str(&rest[..open]);
+        let close = rest[open..].find('⟧').map_or(rest.len(), |at| open + at + '⟧'.len_utf8());
+        let key = &rest[open..close];
+        let decoded = strings::identity_key(key).and_then(GalleryMessage::decode);
+        assert!(decoded.is_some(), "{key} is not a gallery message");
+        rest = &rest[close..];
+    }
+    outside.push_str(rest);
+    outside.chars().any(char::is_alphabetic).then_some(outside)
+}
+
+#[test]
+fn every_page_shows_only_messages() {
+    strings::set_locale(Locale::Identity);
+    let mut app = WebApp::new(1280.0, 820.0, gallery);
+    app.frame(0.0);
+    let mut literals = Vec::new();
+    for page in ["Dashboard", "Tasks", "Controls", "Data", "Overlays", "Lists"] {
+        app.harness().click(format!("#Page::{page}").as_str());
+        app.harness().advance(1000.0);
+        app.frame(16.0);
+        for run in app.harness().texts() {
+            if let Some(text) = literal(&run) {
+                literals.push(format!("{page}: {text:?}"));
+            }
+        }
+    }
+    strings::set_locale(Locale::Translated);
+    literals.dedup();
+    assert!(literals.is_empty(), "text that never went through a message:\n{}", literals.join("\n"));
+}

@@ -4,8 +4,7 @@
 use crate::alloc_prelude::*;
 use super::common::styled_component;
 use crate::style::{StyleRefinement, Styled};
-use crate::theme::colors;
-use crate::view::{Text, IntoView, ParentElement, View, div, h_flex, text};
+use crate::view::{Text, IntoView, ParentElement, View, text};
 
 /// A horizontal or vertical line with an optional label.
 pub struct Separator<'a> {
@@ -40,19 +39,16 @@ impl<'a> Separator<'a> {
 impl<'a> IntoView<'a> for Separator<'a> {
     fn into_view(self) -> View<'a> {
         let line = |vertical: bool, dashed: bool| {
-            let line = if vertical { div().w_px().self_stretch().border_l_1() } else { div().h_px().flex_1().border_t_1() };
-            let line = line.border_color(colors().border);
+            let line = if vertical { column().w_px().h_fill().border_l_1() } else { column().h_px().border_t_1() };
+            let line = line.look(&crate::recipe::ambient_look::<crate::looks::Separator>(&crate::looks::SeparatorPart::Line));
             if dashed { line.border_dashed() } else { line }
         };
         match self.label {
-            Some(label) if !self.vertical => h_flex()
-                .w_full()
-                .gap_2()
-                .text_xs()
-                .text_color(colors().muted_foreground)
-                .child(line(false, self.dashed))
-                .child(text(label).whitespace_nowrap())
-                .child(line(false, self.dashed))
+            Some(label) if !self.vertical => row().items_center()
+                .look(&crate::recipe::ambient_look::<crate::looks::Separator>(&crate::looks::SeparatorPart::Labeled))
+                .item(line(false, self.dashed), |it| it.flex_1())
+                .child(text(label).whitespace_no_wrap())
+                .item(line(false, self.dashed), |it| it.flex_1())
                 .refine_style(&self.style)
                 .into_view(),
             _ => {

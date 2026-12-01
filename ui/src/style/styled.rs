@@ -33,119 +33,16 @@ pub trait Styled: Sized {
         self.style().refine(refinement);
         self
     }
-
-    #[inline(always)]
-    fn block(self) -> Self { self.op(Op::Display(Display::Block)) }
-    #[inline(always)]
-    fn flex(self) -> Self { self.op(Op::Display(Display::Flex)) }
-    #[inline(always)]
-    fn grid(self) -> Self { self.op(Op::Display(Display::Grid)) }
     #[inline(always)]
     fn hidden(self) -> Self { self.op(Op::Display(Display::Hidden)) }
     #[inline(always)]
     fn visible(self) -> Self { self.op(Op::Visible(true)) }
     #[inline(always)]
     fn invisible(self) -> Self { self.op(Op::Visible(false)) }
+    /// Never narrower than the content's longest word, here and in what it
+    /// contains (CSS `min-width: min-content`).
     #[inline(always)]
-    fn relative(self) -> Self { self.op(Op::Position(Position::Relative)) }
-    #[inline(always)]
-    fn absolute(self) -> Self { self.op(Op::Position(Position::Absolute)) }
-
-    #[inline(always)]
-    fn flex_row(self) -> Self { self.op(Op::Direction(Direction::Row, false)) }
-    #[inline(always)]
-    fn flex_row_reverse(self) -> Self { self.op(Op::Direction(Direction::Row, true)) }
-    #[inline(always)]
-    fn flex_col(self) -> Self { self.op(Op::Direction(Direction::Column, false)) }
-    #[inline(always)]
-    fn flex_col_reverse(self) -> Self { self.op(Op::Direction(Direction::Column, true)) }
-    #[inline(always)]
-    fn flex_wrap(self) -> Self { self.op(Op::Wrap(true)) }
-    #[inline(always)]
-    fn flex_wrap_reverse(self) -> Self { self.op(Op::Wrap(true)) }
-    #[inline(always)]
-    fn flex_nowrap(self) -> Self { self.op(Op::Wrap(false)) }
-    /// Grow to fill the free space, as `flex: 1 1 0%`.
-    #[inline(always)]
-    fn flex_1(self) -> Self { self.op(Op::Grow(1.0)) }
-    #[inline(always)]
-    fn flex_auto(self) -> Self { self.op(Op::Grow(1.0)) }
-    #[inline(always)]
-    fn flex_initial(self) -> Self { self.op(Op::Grow(0.0)) }
-    #[inline(always)]
-    fn flex_none(self) -> Self { self.op(Op::Grow(0.0)) }
-    #[inline(always)]
-    fn flex_grow(self) -> Self { self.op(Op::Grow(1.0)) }
-    #[inline(always)]
-    fn flex_grow_0(self) -> Self { self.op(Op::Grow(0.0)) }
-    #[inline(always)]
-    fn flex_grow_1(self) -> Self { self.op(Op::Grow(1.0)) }
-    /// Grow with `weight` against the other growing siblings.
-    #[inline(always)]
-    fn flex_grow_by(self, weight: f32) -> Self { self.op(Op::Grow(weight)) }
-    /// Accepted for GPUI compatibility; craft does not shrink items.
-    #[inline(always)]
-    fn flex_shrink(self) -> Self { self }
-    #[inline(always)]
-    fn flex_shrink_0(self) -> Self { self }
-    #[inline(always)]
-    fn flex_shrink_1(self) -> Self { self }
-    #[inline(always)]
-    fn flex_basis(self, _basis: Length) -> Self { self }
-
-    #[inline(always)]
-    fn items_start(self) -> Self { self.op(Op::Items(Align::Start)) }
-    #[inline(always)]
-    fn items_end(self) -> Self { self.op(Op::Items(Align::End)) }
-    #[inline(always)]
-    fn items_center(self) -> Self { self.op(Op::Items(Align::Center)) }
-    #[inline(always)]
-    fn items_baseline(self) -> Self { self.op(Op::Items(Align::Start)) }
-    #[inline(always)]
-    fn items_stretch(self) -> Self { self.op(Op::Items(Align::Stretch)) }
-    #[inline(always)]
-    fn self_start(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
-    #[inline(always)]
-    fn self_end(self) -> Self { self.op(Op::SelfAlign(Some(Align::End))) }
-    #[inline(always)]
-    fn self_flex_start(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
-    #[inline(always)]
-    fn self_flex_end(self) -> Self { self.op(Op::SelfAlign(Some(Align::End))) }
-    #[inline(always)]
-    fn self_center(self) -> Self { self.op(Op::SelfAlign(Some(Align::Center))) }
-    #[inline(always)]
-    fn self_baseline(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
-    #[inline(always)]
-    fn self_stretch(self) -> Self { self.op(Op::SelfAlign(Some(Align::Stretch))) }
-    #[inline(always)]
-    fn justify_start(self) -> Self { self.op(Op::Justify(Justify::Start)) }
-    #[inline(always)]
-    fn justify_end(self) -> Self { self.op(Op::Justify(Justify::End)) }
-    #[inline(always)]
-    fn justify_center(self) -> Self { self.op(Op::Justify(Justify::Center)) }
-    #[inline(always)]
-    fn justify_between(self) -> Self { self.op(Op::Justify(Justify::Between)) }
-    #[inline(always)]
-    fn justify_around(self) -> Self { self.op(Op::Justify(Justify::Around)) }
-    #[inline(always)]
-    fn justify_evenly(self) -> Self { self.op(Op::Justify(Justify::Evenly)) }
-    /// Line alignment of wrapped content; craft wraps from the start.
-    #[inline(always)]
-    fn content_normal(self) -> Self { self }
-    #[inline(always)]
-    fn content_center(self) -> Self { self }
-    #[inline(always)]
-    fn content_start(self) -> Self { self }
-    #[inline(always)]
-    fn content_end(self) -> Self { self }
-    #[inline(always)]
-    fn content_between(self) -> Self { self }
-    #[inline(always)]
-    fn content_around(self) -> Self { self }
-    #[inline(always)]
-    fn content_evenly(self) -> Self { self }
-    #[inline(always)]
-    fn content_stretch(self) -> Self { self }
+    fn min_w_content(self) -> Self { self.op(Op::MinW(Some(Length::MinContent))) }
 
     /// Width over height.
     #[inline(always)]
@@ -154,13 +51,25 @@ pub trait Styled: Sized {
     fn aspect_square(self) -> Self { self.op(Op::Aspect(Some(1.0))) }
     #[inline(always)]
     fn aspect_video(self) -> Self { self.op(Op::Aspect(Some(16.0 / 9.0))) }
-
+    /// Change this element's layout rules (`LayoutDefaults`) over the ones
+    /// it inherits; a full `LayoutDefaults` sets them all. They pass on to
+    /// its children while `inherit` is on.
     #[inline(always)]
-    fn grid_cols(self, cols: u16) -> Self { self.op(Op::GridCols(cols)) }
+    fn with_layout_edits(self, edit: impl Into<crate::style::LayoutEdit>) -> Self { self.op(Op::LayoutEdit(edit.into())) }
+    /// Which way rows and text run in this element and what it holds (HTML's
+    /// `dir`): `Dir::Rtl` mirrors the layout (see `Dir`). A layout rule, so
+    /// it passes down as the others do.
     #[inline(always)]
-    fn col_span(self, span: u16) -> Self { self.op(Op::ColSpan(span)) }
+    fn dir(self, dir: crate::style::Dir) -> Self { self.op(Op::LayoutEdit(crate::style::LayoutEdit::new().dir(dir))) }
+    /// Change the layout rules this element's children receive, for example
+    /// `LayoutEdit::new().inherit(false)` so their own children start again
+    /// from the window's.
     #[inline(always)]
-    fn col_span_full(self) -> Self { self.op(Op::ColSpan(u16::MAX / 2)) }
+    fn with_child_layout_edits(self, edit: impl Into<crate::style::LayoutEdit>) -> Self { self.op(Op::ChildrenLayout(edit.into())) }
+    /// Read and tab through the children as laid out (`Visual`) or as listed
+    /// (`Source`, the default).
+    #[inline(always)]
+    fn reading_order(self, reading: crate::style::ReadingOrder) -> Self { self.op(Op::ReadingOrder(reading)) }
 
     /// The background: a color or a gradient.
     #[inline(always)]
@@ -170,7 +79,7 @@ pub trait Styled: Sized {
     #[inline(always)]
     fn text_color(self, color: impl Into<Color>) -> Self { self.op(Op::TextColor(color.into())) }
     #[inline(always)]
-    fn border_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(color.into())) }
+    fn border_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(ALL, color.into())) }
     #[inline(always)]
     fn border_dashed(self) -> Self { self.op(Op::Dashed(true)) }
     #[inline(always)]
@@ -257,7 +166,7 @@ pub trait Styled: Sized {
     #[inline(always)]
     fn whitespace_normal(self) -> Self { self.op(Op::NoWrap(false)) }
     #[inline(always)]
-    fn whitespace_nowrap(self) -> Self { self.op(Op::NoWrap(true)) }
+    fn whitespace_no_wrap(self) -> Self { self.op(Op::NoWrap(true)) }
     #[inline(always)]
     fn text_ellipsis(self) -> Self { self.op(Op::Ellipsis(true)) }
     /// A single line, cut with an ellipsis.
@@ -365,6 +274,21 @@ pub trait Styled: Sized {
     /// Sets the width. `auto`.
     #[inline(always)]
     fn w_auto(self) -> Self { self.op(Op::Width(Length::Auto)) }
+    /// As wide as its content (`Length::Fit`): not stretched across a column;
+    /// along a row it shrinks as an auto width does.
+    #[inline(always)]
+    fn w_fit(self) -> Self { self.op(Op::Width(Length::Fit)) }
+    /// As tall as its content (`Length::Fit`): not stretched across a row.
+    #[inline(always)]
+    fn h_fit(self) -> Self { self.op(Op::Height(Length::Fit)) }
+    /// As wide as its parent gives it (`Length::Fill`): stretched across a
+    /// column whatever its `items_*`.
+    #[inline(always)]
+    fn w_fill(self) -> Self { self.op(Op::Width(Length::Fill)) }
+    /// As tall as its parent gives it (`Length::Fill`): stretched across a
+    /// row whatever its `items_*` (a vertical rule in a centered row).
+    #[inline(always)]
+    fn h_fill(self) -> Self { self.op(Op::Height(Length::Fill)) }
     /// Sets the width. `px`.
     #[inline(always)]
     fn w_px(self) -> Self { self.op(Op::Width(Length::Px(1.0))) }
@@ -413,6 +337,16 @@ pub trait Styled: Sized {
     /// Sets the width.
     #[inline(always)]
     fn w(self, length: Length) -> Self { self.op(Op::Width(length)) }
+    /// CSS `width: clamp(lo, preferred, hi)`: `preferred`, held between
+    /// the two (the engine's minimum and maximum widths).
+    #[inline(always)]
+    fn w_clamp(self, lo: Length, preferred: Length, hi: Length) -> Self { self.op(Op::Width(preferred)).op(Op::MinW(Some(lo))).op(Op::MaxW(Some(hi))) }
+    /// CSS `width: min(a, b)`: `a`, never wider than `b`.
+    #[inline(always)]
+    fn w_min_of(self, a: Length, b: Length) -> Self { self.op(Op::Width(a)).op(Op::MaxW(Some(b))) }
+    /// CSS `width: max(a, b)`: `a`, never narrower than `b`.
+    #[inline(always)]
+    fn w_max_of(self, a: Length, b: Length) -> Self { self.op(Op::Width(a)).op(Op::MinW(Some(b))) }
     /// Sets the height. `0`.
     #[inline(always)]
     fn h_0(self) -> Self { self.op(Op::Height(Length::Px(0.0))) }
@@ -554,6 +488,15 @@ pub trait Styled: Sized {
     /// Sets the height.
     #[inline(always)]
     fn h(self, length: Length) -> Self { self.op(Op::Height(length)) }
+    /// CSS `height: clamp(lo, preferred, hi)`.
+    #[inline(always)]
+    fn h_clamp(self, lo: Length, preferred: Length, hi: Length) -> Self { self.op(Op::Height(preferred)).op(Op::MinH(Some(lo))).op(Op::MaxH(Some(hi))) }
+    /// CSS `height: min(a, b)`.
+    #[inline(always)]
+    fn h_min_of(self, a: Length, b: Length) -> Self { self.op(Op::Height(a)).op(Op::MaxH(Some(b))) }
+    /// CSS `height: max(a, b)`.
+    #[inline(always)]
+    fn h_max_of(self, a: Length, b: Length) -> Self { self.op(Op::Height(a)).op(Op::MinH(Some(b))) }
     /// Sets the width and height. `0`.
     #[inline(always)]
     fn size_0(self) -> Self { self.op(Op::Width(Length::Px(0.0))).op(Op::Height(Length::Px(0.0))) }
@@ -1541,294 +1484,6 @@ pub trait Styled: Sized {
     /// Sets the maximum width and height.
     #[inline(always)]
     fn max_size(self, length: Length) -> Self { self.op(Op::MaxW(Some(length))).op(Op::MaxH(Some(length))) }
-    /// Sets the gap between children. `0`.
-    #[inline(always)]
-    fn gap_0(self) -> Self { self.op(Op::Gap(3, 0.0)) }
-    /// Sets the gap between children. `0p5`.
-    #[inline(always)]
-    fn gap_0p5(self) -> Self { self.op(Op::Gap(3, 2.0)) }
-    /// Sets the gap between children. `1`.
-    #[inline(always)]
-    fn gap_1(self) -> Self { self.op(Op::Gap(3, 4.0)) }
-    /// Sets the gap between children. `1p5`.
-    #[inline(always)]
-    fn gap_1p5(self) -> Self { self.op(Op::Gap(3, 6.0)) }
-    /// Sets the gap between children. `2`.
-    #[inline(always)]
-    fn gap_2(self) -> Self { self.op(Op::Gap(3, 8.0)) }
-    /// Sets the gap between children. `2p5`.
-    #[inline(always)]
-    fn gap_2p5(self) -> Self { self.op(Op::Gap(3, 10.0)) }
-    /// Sets the gap between children. `3`.
-    #[inline(always)]
-    fn gap_3(self) -> Self { self.op(Op::Gap(3, 12.0)) }
-    /// Sets the gap between children. `3p5`.
-    #[inline(always)]
-    fn gap_3p5(self) -> Self { self.op(Op::Gap(3, 14.0)) }
-    /// Sets the gap between children. `4`.
-    #[inline(always)]
-    fn gap_4(self) -> Self { self.op(Op::Gap(3, 16.0)) }
-    /// Sets the gap between children. `5`.
-    #[inline(always)]
-    fn gap_5(self) -> Self { self.op(Op::Gap(3, 20.0)) }
-    /// Sets the gap between children. `6`.
-    #[inline(always)]
-    fn gap_6(self) -> Self { self.op(Op::Gap(3, 24.0)) }
-    /// Sets the gap between children. `7`.
-    #[inline(always)]
-    fn gap_7(self) -> Self { self.op(Op::Gap(3, 28.0)) }
-    /// Sets the gap between children. `8`.
-    #[inline(always)]
-    fn gap_8(self) -> Self { self.op(Op::Gap(3, 32.0)) }
-    /// Sets the gap between children. `9`.
-    #[inline(always)]
-    fn gap_9(self) -> Self { self.op(Op::Gap(3, 36.0)) }
-    /// Sets the gap between children. `10`.
-    #[inline(always)]
-    fn gap_10(self) -> Self { self.op(Op::Gap(3, 40.0)) }
-    /// Sets the gap between children. `11`.
-    #[inline(always)]
-    fn gap_11(self) -> Self { self.op(Op::Gap(3, 44.0)) }
-    /// Sets the gap between children. `12`.
-    #[inline(always)]
-    fn gap_12(self) -> Self { self.op(Op::Gap(3, 48.0)) }
-    /// Sets the gap between children. `16`.
-    #[inline(always)]
-    fn gap_16(self) -> Self { self.op(Op::Gap(3, 64.0)) }
-    /// Sets the gap between children. `20`.
-    #[inline(always)]
-    fn gap_20(self) -> Self { self.op(Op::Gap(3, 80.0)) }
-    /// Sets the gap between children. `24`.
-    #[inline(always)]
-    fn gap_24(self) -> Self { self.op(Op::Gap(3, 96.0)) }
-    /// Sets the gap between children. `32`.
-    #[inline(always)]
-    fn gap_32(self) -> Self { self.op(Op::Gap(3, 128.0)) }
-    /// Sets the gap between children. `40`.
-    #[inline(always)]
-    fn gap_40(self) -> Self { self.op(Op::Gap(3, 160.0)) }
-    /// Sets the gap between children. `48`.
-    #[inline(always)]
-    fn gap_48(self) -> Self { self.op(Op::Gap(3, 192.0)) }
-    /// Sets the gap between children. `56`.
-    #[inline(always)]
-    fn gap_56(self) -> Self { self.op(Op::Gap(3, 224.0)) }
-    /// Sets the gap between children. `64`.
-    #[inline(always)]
-    fn gap_64(self) -> Self { self.op(Op::Gap(3, 256.0)) }
-    /// Sets the gap between children. `72`.
-    #[inline(always)]
-    fn gap_72(self) -> Self { self.op(Op::Gap(3, 288.0)) }
-    /// Sets the gap between children. `80`.
-    #[inline(always)]
-    fn gap_80(self) -> Self { self.op(Op::Gap(3, 320.0)) }
-    /// Sets the gap between children. `96`.
-    #[inline(always)]
-    fn gap_96(self) -> Self { self.op(Op::Gap(3, 384.0)) }
-    /// Sets the gap between children. `112`.
-    #[inline(always)]
-    fn gap_112(self) -> Self { self.op(Op::Gap(3, 448.0)) }
-    /// Sets the gap between children. `128`.
-    #[inline(always)]
-    fn gap_128(self) -> Self { self.op(Op::Gap(3, 512.0)) }
-    /// Sets the gap between children. `px`.
-    #[inline(always)]
-    fn gap_px(self) -> Self { self.op(Op::Gap(3, 1.0)) }
-    /// Sets the gap between children.
-    #[inline(always)]
-    fn gap(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Gap(3, px)), _ => self } }
-    /// Sets the gap between columns. `0`.
-    #[inline(always)]
-    fn gap_x_0(self) -> Self { self.op(Op::Gap(1, 0.0)) }
-    /// Sets the gap between columns. `0p5`.
-    #[inline(always)]
-    fn gap_x_0p5(self) -> Self { self.op(Op::Gap(1, 2.0)) }
-    /// Sets the gap between columns. `1`.
-    #[inline(always)]
-    fn gap_x_1(self) -> Self { self.op(Op::Gap(1, 4.0)) }
-    /// Sets the gap between columns. `1p5`.
-    #[inline(always)]
-    fn gap_x_1p5(self) -> Self { self.op(Op::Gap(1, 6.0)) }
-    /// Sets the gap between columns. `2`.
-    #[inline(always)]
-    fn gap_x_2(self) -> Self { self.op(Op::Gap(1, 8.0)) }
-    /// Sets the gap between columns. `2p5`.
-    #[inline(always)]
-    fn gap_x_2p5(self) -> Self { self.op(Op::Gap(1, 10.0)) }
-    /// Sets the gap between columns. `3`.
-    #[inline(always)]
-    fn gap_x_3(self) -> Self { self.op(Op::Gap(1, 12.0)) }
-    /// Sets the gap between columns. `3p5`.
-    #[inline(always)]
-    fn gap_x_3p5(self) -> Self { self.op(Op::Gap(1, 14.0)) }
-    /// Sets the gap between columns. `4`.
-    #[inline(always)]
-    fn gap_x_4(self) -> Self { self.op(Op::Gap(1, 16.0)) }
-    /// Sets the gap between columns. `5`.
-    #[inline(always)]
-    fn gap_x_5(self) -> Self { self.op(Op::Gap(1, 20.0)) }
-    /// Sets the gap between columns. `6`.
-    #[inline(always)]
-    fn gap_x_6(self) -> Self { self.op(Op::Gap(1, 24.0)) }
-    /// Sets the gap between columns. `7`.
-    #[inline(always)]
-    fn gap_x_7(self) -> Self { self.op(Op::Gap(1, 28.0)) }
-    /// Sets the gap between columns. `8`.
-    #[inline(always)]
-    fn gap_x_8(self) -> Self { self.op(Op::Gap(1, 32.0)) }
-    /// Sets the gap between columns. `9`.
-    #[inline(always)]
-    fn gap_x_9(self) -> Self { self.op(Op::Gap(1, 36.0)) }
-    /// Sets the gap between columns. `10`.
-    #[inline(always)]
-    fn gap_x_10(self) -> Self { self.op(Op::Gap(1, 40.0)) }
-    /// Sets the gap between columns. `11`.
-    #[inline(always)]
-    fn gap_x_11(self) -> Self { self.op(Op::Gap(1, 44.0)) }
-    /// Sets the gap between columns. `12`.
-    #[inline(always)]
-    fn gap_x_12(self) -> Self { self.op(Op::Gap(1, 48.0)) }
-    /// Sets the gap between columns. `16`.
-    #[inline(always)]
-    fn gap_x_16(self) -> Self { self.op(Op::Gap(1, 64.0)) }
-    /// Sets the gap between columns. `20`.
-    #[inline(always)]
-    fn gap_x_20(self) -> Self { self.op(Op::Gap(1, 80.0)) }
-    /// Sets the gap between columns. `24`.
-    #[inline(always)]
-    fn gap_x_24(self) -> Self { self.op(Op::Gap(1, 96.0)) }
-    /// Sets the gap between columns. `32`.
-    #[inline(always)]
-    fn gap_x_32(self) -> Self { self.op(Op::Gap(1, 128.0)) }
-    /// Sets the gap between columns. `40`.
-    #[inline(always)]
-    fn gap_x_40(self) -> Self { self.op(Op::Gap(1, 160.0)) }
-    /// Sets the gap between columns. `48`.
-    #[inline(always)]
-    fn gap_x_48(self) -> Self { self.op(Op::Gap(1, 192.0)) }
-    /// Sets the gap between columns. `56`.
-    #[inline(always)]
-    fn gap_x_56(self) -> Self { self.op(Op::Gap(1, 224.0)) }
-    /// Sets the gap between columns. `64`.
-    #[inline(always)]
-    fn gap_x_64(self) -> Self { self.op(Op::Gap(1, 256.0)) }
-    /// Sets the gap between columns. `72`.
-    #[inline(always)]
-    fn gap_x_72(self) -> Self { self.op(Op::Gap(1, 288.0)) }
-    /// Sets the gap between columns. `80`.
-    #[inline(always)]
-    fn gap_x_80(self) -> Self { self.op(Op::Gap(1, 320.0)) }
-    /// Sets the gap between columns. `96`.
-    #[inline(always)]
-    fn gap_x_96(self) -> Self { self.op(Op::Gap(1, 384.0)) }
-    /// Sets the gap between columns. `112`.
-    #[inline(always)]
-    fn gap_x_112(self) -> Self { self.op(Op::Gap(1, 448.0)) }
-    /// Sets the gap between columns. `128`.
-    #[inline(always)]
-    fn gap_x_128(self) -> Self { self.op(Op::Gap(1, 512.0)) }
-    /// Sets the gap between columns. `px`.
-    #[inline(always)]
-    fn gap_x_px(self) -> Self { self.op(Op::Gap(1, 1.0)) }
-    /// Sets the gap between columns.
-    #[inline(always)]
-    fn gap_x(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Gap(1, px)), _ => self } }
-    /// Sets the gap between rows. `0`.
-    #[inline(always)]
-    fn gap_y_0(self) -> Self { self.op(Op::Gap(2, 0.0)) }
-    /// Sets the gap between rows. `0p5`.
-    #[inline(always)]
-    fn gap_y_0p5(self) -> Self { self.op(Op::Gap(2, 2.0)) }
-    /// Sets the gap between rows. `1`.
-    #[inline(always)]
-    fn gap_y_1(self) -> Self { self.op(Op::Gap(2, 4.0)) }
-    /// Sets the gap between rows. `1p5`.
-    #[inline(always)]
-    fn gap_y_1p5(self) -> Self { self.op(Op::Gap(2, 6.0)) }
-    /// Sets the gap between rows. `2`.
-    #[inline(always)]
-    fn gap_y_2(self) -> Self { self.op(Op::Gap(2, 8.0)) }
-    /// Sets the gap between rows. `2p5`.
-    #[inline(always)]
-    fn gap_y_2p5(self) -> Self { self.op(Op::Gap(2, 10.0)) }
-    /// Sets the gap between rows. `3`.
-    #[inline(always)]
-    fn gap_y_3(self) -> Self { self.op(Op::Gap(2, 12.0)) }
-    /// Sets the gap between rows. `3p5`.
-    #[inline(always)]
-    fn gap_y_3p5(self) -> Self { self.op(Op::Gap(2, 14.0)) }
-    /// Sets the gap between rows. `4`.
-    #[inline(always)]
-    fn gap_y_4(self) -> Self { self.op(Op::Gap(2, 16.0)) }
-    /// Sets the gap between rows. `5`.
-    #[inline(always)]
-    fn gap_y_5(self) -> Self { self.op(Op::Gap(2, 20.0)) }
-    /// Sets the gap between rows. `6`.
-    #[inline(always)]
-    fn gap_y_6(self) -> Self { self.op(Op::Gap(2, 24.0)) }
-    /// Sets the gap between rows. `7`.
-    #[inline(always)]
-    fn gap_y_7(self) -> Self { self.op(Op::Gap(2, 28.0)) }
-    /// Sets the gap between rows. `8`.
-    #[inline(always)]
-    fn gap_y_8(self) -> Self { self.op(Op::Gap(2, 32.0)) }
-    /// Sets the gap between rows. `9`.
-    #[inline(always)]
-    fn gap_y_9(self) -> Self { self.op(Op::Gap(2, 36.0)) }
-    /// Sets the gap between rows. `10`.
-    #[inline(always)]
-    fn gap_y_10(self) -> Self { self.op(Op::Gap(2, 40.0)) }
-    /// Sets the gap between rows. `11`.
-    #[inline(always)]
-    fn gap_y_11(self) -> Self { self.op(Op::Gap(2, 44.0)) }
-    /// Sets the gap between rows. `12`.
-    #[inline(always)]
-    fn gap_y_12(self) -> Self { self.op(Op::Gap(2, 48.0)) }
-    /// Sets the gap between rows. `16`.
-    #[inline(always)]
-    fn gap_y_16(self) -> Self { self.op(Op::Gap(2, 64.0)) }
-    /// Sets the gap between rows. `20`.
-    #[inline(always)]
-    fn gap_y_20(self) -> Self { self.op(Op::Gap(2, 80.0)) }
-    /// Sets the gap between rows. `24`.
-    #[inline(always)]
-    fn gap_y_24(self) -> Self { self.op(Op::Gap(2, 96.0)) }
-    /// Sets the gap between rows. `32`.
-    #[inline(always)]
-    fn gap_y_32(self) -> Self { self.op(Op::Gap(2, 128.0)) }
-    /// Sets the gap between rows. `40`.
-    #[inline(always)]
-    fn gap_y_40(self) -> Self { self.op(Op::Gap(2, 160.0)) }
-    /// Sets the gap between rows. `48`.
-    #[inline(always)]
-    fn gap_y_48(self) -> Self { self.op(Op::Gap(2, 192.0)) }
-    /// Sets the gap between rows. `56`.
-    #[inline(always)]
-    fn gap_y_56(self) -> Self { self.op(Op::Gap(2, 224.0)) }
-    /// Sets the gap between rows. `64`.
-    #[inline(always)]
-    fn gap_y_64(self) -> Self { self.op(Op::Gap(2, 256.0)) }
-    /// Sets the gap between rows. `72`.
-    #[inline(always)]
-    fn gap_y_72(self) -> Self { self.op(Op::Gap(2, 288.0)) }
-    /// Sets the gap between rows. `80`.
-    #[inline(always)]
-    fn gap_y_80(self) -> Self { self.op(Op::Gap(2, 320.0)) }
-    /// Sets the gap between rows. `96`.
-    #[inline(always)]
-    fn gap_y_96(self) -> Self { self.op(Op::Gap(2, 384.0)) }
-    /// Sets the gap between rows. `112`.
-    #[inline(always)]
-    fn gap_y_112(self) -> Self { self.op(Op::Gap(2, 448.0)) }
-    /// Sets the gap between rows. `128`.
-    #[inline(always)]
-    fn gap_y_128(self) -> Self { self.op(Op::Gap(2, 512.0)) }
-    /// Sets the gap between rows. `px`.
-    #[inline(always)]
-    fn gap_y_px(self) -> Self { self.op(Op::Gap(2, 1.0)) }
-    /// Sets the gap between rows.
-    #[inline(always)]
-    fn gap_y(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Gap(2, px)), _ => self } }
     /// Sets the padding. `0`.
     #[inline(always)]
     fn p_0(self) -> Self { self.op(Op::Padding(ALL, 0.0)) }
@@ -2501,6 +2156,1096 @@ pub trait Styled: Sized {
     /// Sets the vertical padding.
     #[inline(always)]
     fn py(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Padding(T | B, px)), _ => self } }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_none(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_xs(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_sm(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_md(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_lg(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_xl(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_2xl(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_3xl(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_full(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_theme(self) -> Self { self.op(Op::ThemeRadius(TL | TR | BR | BL)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_t_none(self) -> Self { self.op(Op::Radius(TL | TR, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_t_xs(self) -> Self { self.op(Op::Radius(TL | TR, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_t_sm(self) -> Self { self.op(Op::Radius(TL | TR, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_t_md(self) -> Self { self.op(Op::Radius(TL | TR, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_t_lg(self) -> Self { self.op(Op::Radius(TL | TR, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_t_xl(self) -> Self { self.op(Op::Radius(TL | TR, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_t_2xl(self) -> Self { self.op(Op::Radius(TL | TR, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_t_3xl(self) -> Self { self.op(Op::Radius(TL | TR, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_t_full(self) -> Self { self.op(Op::Radius(TL | TR, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_t_theme(self) -> Self { self.op(Op::ThemeRadius(TL | TR)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_b_none(self) -> Self { self.op(Op::Radius(BR | BL, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_b_xs(self) -> Self { self.op(Op::Radius(BR | BL, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_b_sm(self) -> Self { self.op(Op::Radius(BR | BL, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_b_md(self) -> Self { self.op(Op::Radius(BR | BL, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_b_lg(self) -> Self { self.op(Op::Radius(BR | BL, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_b_xl(self) -> Self { self.op(Op::Radius(BR | BL, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_b_2xl(self) -> Self { self.op(Op::Radius(BR | BL, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_b_3xl(self) -> Self { self.op(Op::Radius(BR | BL, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_b_full(self) -> Self { self.op(Op::Radius(BR | BL, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_b_theme(self) -> Self { self.op(Op::ThemeRadius(BR | BL)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_l_none(self) -> Self { self.op(Op::Radius(TL | BL, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_l_xs(self) -> Self { self.op(Op::Radius(TL | BL, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_l_sm(self) -> Self { self.op(Op::Radius(TL | BL, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_l_md(self) -> Self { self.op(Op::Radius(TL | BL, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_l_lg(self) -> Self { self.op(Op::Radius(TL | BL, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_l_xl(self) -> Self { self.op(Op::Radius(TL | BL, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_l_2xl(self) -> Self { self.op(Op::Radius(TL | BL, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_l_3xl(self) -> Self { self.op(Op::Radius(TL | BL, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_l_full(self) -> Self { self.op(Op::Radius(TL | BL, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_l_theme(self) -> Self { self.op(Op::ThemeRadius(TL | BL)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_r_none(self) -> Self { self.op(Op::Radius(TR | BR, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_r_xs(self) -> Self { self.op(Op::Radius(TR | BR, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_r_sm(self) -> Self { self.op(Op::Radius(TR | BR, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_r_md(self) -> Self { self.op(Op::Radius(TR | BR, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_r_lg(self) -> Self { self.op(Op::Radius(TR | BR, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_r_xl(self) -> Self { self.op(Op::Radius(TR | BR, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_r_2xl(self) -> Self { self.op(Op::Radius(TR | BR, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_r_3xl(self) -> Self { self.op(Op::Radius(TR | BR, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_r_full(self) -> Self { self.op(Op::Radius(TR | BR, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_r_theme(self) -> Self { self.op(Op::ThemeRadius(TR | BR)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_tl_none(self) -> Self { self.op(Op::Radius(TL, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_tl_xs(self) -> Self { self.op(Op::Radius(TL, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_tl_sm(self) -> Self { self.op(Op::Radius(TL, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_tl_md(self) -> Self { self.op(Op::Radius(TL, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_tl_lg(self) -> Self { self.op(Op::Radius(TL, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_tl_xl(self) -> Self { self.op(Op::Radius(TL, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_tl_2xl(self) -> Self { self.op(Op::Radius(TL, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_tl_3xl(self) -> Self { self.op(Op::Radius(TL, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_tl_full(self) -> Self { self.op(Op::Radius(TL, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_tl_theme(self) -> Self { self.op(Op::ThemeRadius(TL)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_tr_none(self) -> Self { self.op(Op::Radius(TR, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_tr_xs(self) -> Self { self.op(Op::Radius(TR, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_tr_sm(self) -> Self { self.op(Op::Radius(TR, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_tr_md(self) -> Self { self.op(Op::Radius(TR, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_tr_lg(self) -> Self { self.op(Op::Radius(TR, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_tr_xl(self) -> Self { self.op(Op::Radius(TR, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_tr_2xl(self) -> Self { self.op(Op::Radius(TR, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_tr_3xl(self) -> Self { self.op(Op::Radius(TR, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_tr_full(self) -> Self { self.op(Op::Radius(TR, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_tr_theme(self) -> Self { self.op(Op::ThemeRadius(TR)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_br_none(self) -> Self { self.op(Op::Radius(BR, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_br_xs(self) -> Self { self.op(Op::Radius(BR, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_br_sm(self) -> Self { self.op(Op::Radius(BR, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_br_md(self) -> Self { self.op(Op::Radius(BR, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_br_lg(self) -> Self { self.op(Op::Radius(BR, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_br_xl(self) -> Self { self.op(Op::Radius(BR, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_br_2xl(self) -> Self { self.op(Op::Radius(BR, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_br_3xl(self) -> Self { self.op(Op::Radius(BR, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_br_full(self) -> Self { self.op(Op::Radius(BR, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_br_theme(self) -> Self { self.op(Op::ThemeRadius(BR)) }
+    /// Corner radius 0px.
+    #[inline(always)]
+    fn rounded_bl_none(self) -> Self { self.op(Op::Radius(BL, 0.0)) }
+    /// Corner radius 2px.
+    #[inline(always)]
+    fn rounded_bl_xs(self) -> Self { self.op(Op::Radius(BL, 2.0)) }
+    /// Corner radius 4px.
+    #[inline(always)]
+    fn rounded_bl_sm(self) -> Self { self.op(Op::Radius(BL, 4.0)) }
+    /// Corner radius 6px.
+    #[inline(always)]
+    fn rounded_bl_md(self) -> Self { self.op(Op::Radius(BL, 6.0)) }
+    /// Corner radius 8px.
+    #[inline(always)]
+    fn rounded_bl_lg(self) -> Self { self.op(Op::Radius(BL, 8.0)) }
+    /// Corner radius 12px.
+    #[inline(always)]
+    fn rounded_bl_xl(self) -> Self { self.op(Op::Radius(BL, 12.0)) }
+    /// Corner radius 16px.
+    #[inline(always)]
+    fn rounded_bl_2xl(self) -> Self { self.op(Op::Radius(BL, 16.0)) }
+    /// Corner radius 24px.
+    #[inline(always)]
+    fn rounded_bl_3xl(self) -> Self { self.op(Op::Radius(BL, 24.0)) }
+    /// Corner radius 9999px.
+    #[inline(always)]
+    fn rounded_bl_full(self) -> Self { self.op(Op::Radius(BL, 9999.0)) }
+    /// The theme's corner radius.
+    #[inline(always)]
+    fn rounded_bl_theme(self) -> Self { self.op(Op::ThemeRadius(BL)) }
+    /// Every corner radius.
+    #[inline(always)]
+    fn rounded(self, radius: Length) -> Self { match radius { Length::Px(px) => self.op(Op::Radius(TL | TR | BR | BL, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_0(self) -> Self { self.op(Op::BorderWidth(ALL, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_1(self) -> Self { self.op(Op::BorderWidth(ALL, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_2(self) -> Self { self.op(Op::BorderWidth(ALL, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_3(self) -> Self { self.op(Op::BorderWidth(ALL, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_4(self) -> Self { self.op(Op::BorderWidth(ALL, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_5(self) -> Self { self.op(Op::BorderWidth(ALL, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_6(self) -> Self { self.op(Op::BorderWidth(ALL, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_7(self) -> Self { self.op(Op::BorderWidth(ALL, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_8(self) -> Self { self.op(Op::BorderWidth(ALL, 8.0)) }
+    /// A 1px border, as GPUI's `border_1`.
+    #[inline(always)]
+    fn border(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(ALL, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_t_0(self) -> Self { self.op(Op::BorderWidth(T, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_t_1(self) -> Self { self.op(Op::BorderWidth(T, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_t_2(self) -> Self { self.op(Op::BorderWidth(T, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_t_3(self) -> Self { self.op(Op::BorderWidth(T, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_t_4(self) -> Self { self.op(Op::BorderWidth(T, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_t_5(self) -> Self { self.op(Op::BorderWidth(T, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_t_6(self) -> Self { self.op(Op::BorderWidth(T, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_t_7(self) -> Self { self.op(Op::BorderWidth(T, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_t_8(self) -> Self { self.op(Op::BorderWidth(T, 8.0)) }
+    /// A 1px border, as GPUI's `border_t_1`.
+    #[inline(always)]
+    fn border_t(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(T, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_b_0(self) -> Self { self.op(Op::BorderWidth(B, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_b_1(self) -> Self { self.op(Op::BorderWidth(B, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_b_2(self) -> Self { self.op(Op::BorderWidth(B, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_b_3(self) -> Self { self.op(Op::BorderWidth(B, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_b_4(self) -> Self { self.op(Op::BorderWidth(B, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_b_5(self) -> Self { self.op(Op::BorderWidth(B, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_b_6(self) -> Self { self.op(Op::BorderWidth(B, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_b_7(self) -> Self { self.op(Op::BorderWidth(B, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_b_8(self) -> Self { self.op(Op::BorderWidth(B, 8.0)) }
+    /// A 1px border, as GPUI's `border_b_1`.
+    #[inline(always)]
+    fn border_b(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(B, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_l_0(self) -> Self { self.op(Op::BorderWidth(L, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_l_1(self) -> Self { self.op(Op::BorderWidth(L, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_l_2(self) -> Self { self.op(Op::BorderWidth(L, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_l_3(self) -> Self { self.op(Op::BorderWidth(L, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_l_4(self) -> Self { self.op(Op::BorderWidth(L, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_l_5(self) -> Self { self.op(Op::BorderWidth(L, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_l_6(self) -> Self { self.op(Op::BorderWidth(L, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_l_7(self) -> Self { self.op(Op::BorderWidth(L, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_l_8(self) -> Self { self.op(Op::BorderWidth(L, 8.0)) }
+    /// A 1px border, as GPUI's `border_l_1`.
+    #[inline(always)]
+    fn border_l(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(L, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_r_0(self) -> Self { self.op(Op::BorderWidth(R, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_r_1(self) -> Self { self.op(Op::BorderWidth(R, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_r_2(self) -> Self { self.op(Op::BorderWidth(R, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_r_3(self) -> Self { self.op(Op::BorderWidth(R, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_r_4(self) -> Self { self.op(Op::BorderWidth(R, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_r_5(self) -> Self { self.op(Op::BorderWidth(R, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_r_6(self) -> Self { self.op(Op::BorderWidth(R, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_r_7(self) -> Self { self.op(Op::BorderWidth(R, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_r_8(self) -> Self { self.op(Op::BorderWidth(R, 8.0)) }
+    /// A 1px border, as GPUI's `border_r_1`.
+    #[inline(always)]
+    fn border_r(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(R, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_x_0(self) -> Self { self.op(Op::BorderWidth(L | R, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_x_1(self) -> Self { self.op(Op::BorderWidth(L | R, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_x_2(self) -> Self { self.op(Op::BorderWidth(L | R, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_x_3(self) -> Self { self.op(Op::BorderWidth(L | R, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_x_4(self) -> Self { self.op(Op::BorderWidth(L | R, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_x_5(self) -> Self { self.op(Op::BorderWidth(L | R, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_x_6(self) -> Self { self.op(Op::BorderWidth(L | R, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_x_7(self) -> Self { self.op(Op::BorderWidth(L | R, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_x_8(self) -> Self { self.op(Op::BorderWidth(L | R, 8.0)) }
+    /// A 1px border, as GPUI's `border_x_1`.
+    #[inline(always)]
+    fn border_x(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(L | R, px)), _ => self } }
+    /// Border width 0px.
+    #[inline(always)]
+    fn border_y_0(self) -> Self { self.op(Op::BorderWidth(T | B, 0.0)) }
+    /// Border width 1px.
+    #[inline(always)]
+    fn border_y_1(self) -> Self { self.op(Op::BorderWidth(T | B, 1.0)) }
+    /// Border width 2px.
+    #[inline(always)]
+    fn border_y_2(self) -> Self { self.op(Op::BorderWidth(T | B, 2.0)) }
+    /// Border width 3px.
+    #[inline(always)]
+    fn border_y_3(self) -> Self { self.op(Op::BorderWidth(T | B, 3.0)) }
+    /// Border width 4px.
+    #[inline(always)]
+    fn border_y_4(self) -> Self { self.op(Op::BorderWidth(T | B, 4.0)) }
+    /// Border width 5px.
+    #[inline(always)]
+    fn border_y_5(self) -> Self { self.op(Op::BorderWidth(T | B, 5.0)) }
+    /// Border width 6px.
+    #[inline(always)]
+    fn border_y_6(self) -> Self { self.op(Op::BorderWidth(T | B, 6.0)) }
+    /// Border width 7px.
+    #[inline(always)]
+    fn border_y_7(self) -> Self { self.op(Op::BorderWidth(T | B, 7.0)) }
+    /// Border width 8px.
+    #[inline(always)]
+    fn border_y_8(self) -> Self { self.op(Op::BorderWidth(T | B, 8.0)) }
+    /// A 1px border, as GPUI's `border_y_1`.
+    #[inline(always)]
+    fn border_y(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(T | B, px)), _ => self } }
+    #[inline(always)]
+    fn shadow_2xs(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(1.0, 2.0, 0.05)])) }
+    #[inline(always)]
+    fn shadow_xs(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(1.0, 2.0, 0.05)])) }
+    #[inline(always)]
+    fn shadow_sm(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(1.0, 3.0, 0.1)])) }
+    #[inline(always)]
+    fn shadow_md(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(4.0, 6.0, 0.1)])) }
+    #[inline(always)]
+    fn shadow_lg(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(10.0, 15.0, 0.1)])) }
+    #[inline(always)]
+    fn shadow_xl(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(20.0, 25.0, 0.1)])) }
+    #[inline(always)]
+    fn shadow_2xl(self) -> Self { self.op(Op::Shadows(vec![Shadow::drop(25.0, 50.0, 0.25)])) }
+    #[inline(always)]
+    fn shadow_none(self) -> Self { self.op(Op::Shadows(Vec::new())) }
+    /// Move what the element draws by `x` and `y` pixels, at paint time
+    /// (CSS `translate`): layout keeps its place; hit testing and
+    /// assistive technology follow the drawing.
+    #[inline(always)]
+    fn translate(self, x: f32, y: f32) -> Self { self.op(Op::Translate(0, x)).op(Op::Translate(1, y)) }
+    #[inline(always)]
+    fn translate_x(self, x: f32) -> Self { self.op(Op::Translate(0, x)) }
+    #[inline(always)]
+    fn translate_y(self, y: f32) -> Self { self.op(Op::Translate(1, y)) }
+    /// Scale what the element draws about its origin (CSS `scale`), at
+    /// paint time.
+    #[inline(always)]
+    fn scale(self, factor: f32) -> Self { self.op(Op::Scale(3, factor)) }
+    #[inline(always)]
+    fn scale_x(self, factor: f32) -> Self { self.op(Op::Scale(1, factor)) }
+    #[inline(always)]
+    fn scale_y(self, factor: f32) -> Self { self.op(Op::Scale(2, factor)) }
+    /// Rotate what the element draws by `degrees` clockwise about its
+    /// origin (CSS `rotate`), at paint time: hit testing follows the
+    /// rotated shape.
+    #[inline(always)]
+    fn rotate(self, degrees: f32) -> Self { self.op(Op::Rotate(degrees)) }
+    /// Sticky at the top (CSS `position: sticky; top: …`): shown where it is
+    /// laid out until scrolling its nearest scroll container would take its
+    /// top above `inset` from the container's top, then held there while
+    /// its parent is in view. A paint-time offset, as `translate` is: hit
+    /// testing and the accessibility bounds follow it, layout does not.
+    #[inline(always)]
+    fn sticky_top(self, inset: f32) -> Self { self.op(Op::Sticky(0, inset)) }
+    /// Sticky at the right (`sticky_top` on that side).
+    #[inline(always)]
+    fn sticky_right(self, inset: f32) -> Self { self.op(Op::Sticky(1, inset)) }
+    /// Sticky at the bottom (`sticky_top` on that side).
+    #[inline(always)]
+    fn sticky_bottom(self, inset: f32) -> Self { self.op(Op::Sticky(2, inset)) }
+    /// Sticky at the left (`sticky_top` on that side).
+    #[inline(always)]
+    fn sticky_left(self, inset: f32) -> Self { self.op(Op::Sticky(3, inset)) }
+    /// Where scaling is centered, as fractions of the box (CSS
+    /// `transform-origin`; the center by default).
+    #[inline(always)]
+    fn transform_origin(self, x: f32, y: f32) -> Self { self.op(Op::Origin([x, y])) }
+    /// Box shadows, as CSS `box-shadow` lists them (the first on top).
+    #[inline(always)]
+    fn shadows(self, shadows: impl IntoIterator<Item = Shadow>) -> Self { self.op(Op::Shadows(shadows.into_iter().collect())) }
+    /// A color for the top border only (`border-t-color`).
+    #[inline(always)]
+    fn border_t_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(T, color.into())) }
+    #[inline(always)]
+    fn border_r_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(R, color.into())) }
+    #[inline(always)]
+    fn border_b_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(B, color.into())) }
+    #[inline(always)]
+    fn border_l_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(L, color.into())) }
+}
+
+/// GPUI-Kit's `StyledExt` helpers.
+pub trait StyledExt: Styled {
+    #[inline(always)]
+    fn font_thin(self) -> Self { self.font_weight(FontWeight::THIN) }
+    #[inline(always)]
+    fn font_light(self) -> Self { self.font_weight(FontWeight::LIGHT) }
+    #[inline(always)]
+    fn font_normal(self) -> Self { self.font_weight(FontWeight::NORMAL) }
+    #[inline(always)]
+    fn font_medium(self) -> Self { self.font_weight(FontWeight::MEDIUM) }
+    #[inline(always)]
+    fn font_semibold(self) -> Self { self.font_weight(FontWeight::SEMIBOLD) }
+    #[inline(always)]
+    fn font_bold(self) -> Self { self.font_weight(FontWeight::BOLD) }
+    #[inline(always)]
+    fn font_extrabold(self) -> Self { self.font_weight(FontWeight::EXTRA_BOLD) }
+    #[inline(always)]
+    fn text_4xl(self) -> Self { self.op(Op::TextSize(36.0, Some(40.0))) }
+    #[inline(always)]
+    fn text_5xl(self) -> Self { self.op(Op::TextSize(48.0, Some(48.0))) }
+    #[inline(always)]
+    fn text_6xl(self) -> Self { self.op(Op::TextSize(60.0, Some(60.0))) }
+    #[inline(always)]
+    fn uppercase(self) -> Self { self.op(Op::Transform(Transform::Upper)) }
+    #[inline(always)]
+    fn lowercase(self) -> Self { self.op(Op::Transform(Transform::Lower)) }
+    #[inline(always)]
+    fn capitalize(self) -> Self { self.op(Op::Transform(Transform::Capitalize)) }
+    #[inline(always)]
+    fn tracking_tight(self) -> Self { self.op(Op::Tracking(-0.025)) }
+    #[inline(always)]
+    fn tracking_wide(self) -> Self { self.op(Op::Tracking(0.025)) }
+    #[inline(always)]
+    fn tracking_wider(self) -> Self { self.op(Op::Tracking(0.05)) }
+    #[inline(always)]
+    fn leading_none(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.0))) }
+    #[inline(always)]
+    fn leading_tight(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.25))) }
+    #[inline(always)]
+    fn leading_snug(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.375))) }
+    #[inline(always)]
+    fn leading_normal(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.5))) }
+    #[inline(always)]
+    fn leading_relaxed(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.625))) }
+    /// A ring right outside the border, as Tailwind's `ring-{width}`: an
+    /// outline on every side with no offset.
+    #[inline(always)]
+    fn ring(self, width: f32, color: impl Into<Color>) -> Self { self.op(Op::OutlineWidth(ALL, width)).op(Op::OutlineOffset(0.0)).op(Op::OutlineColor(color.into())) }
+    /// An outline on every side, as CSS `outline: {width} solid {color}`.
+    /// It is drawn outside the border box and takes no room.
+    #[inline(always)]
+    fn outline(self, width: f32, color: impl Into<Color>) -> Self { self.op(Op::OutlineWidth(ALL, width)).op(Op::OutlineColor(color.into())) }
+    /// The outline's width on every side.
+    #[inline(always)]
+    fn outline_width(self, width: f32) -> Self { self.op(Op::OutlineWidth(ALL, width)) }
+    /// The outline's width on the top only, like `border-t`.
+    #[inline(always)]
+    fn outline_t(self, width: f32) -> Self { self.op(Op::OutlineWidth(T, width)) }
+    #[inline(always)]
+    fn outline_r(self, width: f32) -> Self { self.op(Op::OutlineWidth(R, width)) }
+    #[inline(always)]
+    fn outline_b(self, width: f32) -> Self { self.op(Op::OutlineWidth(B, width)) }
+    #[inline(always)]
+    fn outline_l(self, width: f32) -> Self { self.op(Op::OutlineWidth(L, width)) }
+    /// Left and right.
+    #[inline(always)]
+    fn outline_x(self, width: f32) -> Self { self.op(Op::OutlineWidth(L | R, width)) }
+    /// Top and bottom.
+    #[inline(always)]
+    fn outline_y(self, width: f32) -> Self { self.op(Op::OutlineWidth(T | B, width)) }
+    /// No outline on any side.
+    #[inline(always)]
+    fn outline_none(self) -> Self { self.op(Op::OutlineWidth(ALL, 0.0)) }
+    #[inline(always)]
+    fn outline_color(self, color: impl Into<Color>) -> Self { self.op(Op::OutlineColor(color.into())) }
+    /// The gap between the border box and the outline (`outline-offset`);
+    /// negative draws it inside.
+    #[inline(always)]
+    fn outline_offset(self, offset: f32) -> Self { self.op(Op::OutlineOffset(offset)) }
+    #[inline(always)]
+    fn outline_dashed(self) -> Self { self.op(Op::OutlineDashed(true)) }
+    /// The popover surface of GPUI-Kit: popover colors, border, radius and shadow.
+    #[inline(always)]
+    fn popover_style(self) -> Self {
+        let colors = crate::theme::colors();
+        self.bg(colors.popover).text_color(colors.popover_foreground).border_1().border_color(colors.border).rounded_theme().shadow_lg()
+    }
+}
+
+impl<T: Styled> StyledExt for T {}
+
+impl Styled for StyleRefinement {
+    #[inline(always)]
+    fn style(&mut self) -> &mut StyleRefinement {
+        self
+    }
+}
+
+// A refinement (a condition's, a look's) is applied to whatever element it
+// is given, so it takes every container's parameters; an element's own
+// builder takes only its arrangement's.
+impl SequenceStyle for StyleRefinement {}
+impl GridStyle for StyleRefinement {}
+impl ContainerStyle for StyleRefinement {}
+
+
+
+/// A sequence container's own parameters (`row`, `column`, `sequence`): its
+/// direction, line wrapping and how it shares free space along a line.
+/// Only a sequence reads them, so only a sequence has them
+/// (`LAYOUT.md` §2.3): `grid().flex_wrap()` does not compile.
+pub trait SequenceStyle: Styled {
+    /// Along `axis`: a row (`Axis::X`) or a column (`Axis::Y`).
+    #[inline(always)]
+    fn axis(self, axis: craft_layout::Axis) -> Self {
+        self.op(Op::Direction(match axis { craft_layout::Axis::X => Direction::Row, craft_layout::Axis::Y => Direction::Column }, false))
+    }
+
+    #[inline(always)]
+    fn flex_row(self) -> Self { self.op(Op::Direction(Direction::Row, false)) }
+    #[inline(always)]
+    fn flex_row_reverse(self) -> Self { self.op(Op::Direction(Direction::Row, true)) }
+    #[inline(always)]
+    fn flex_col(self) -> Self { self.op(Op::Direction(Direction::Column, false)) }
+    #[inline(always)]
+    fn flex_col_reverse(self) -> Self { self.op(Op::Direction(Direction::Column, true)) }
+    #[inline(always)]
+    fn flex_wrap(self) -> Self { self.op(Op::Wrap(true)) }
+    /// Wrapped lines of similar length (as `text-wrap: balance` for words):
+    /// four equal items with room for three make two lines of two, not
+    /// three and one. Implies `flex_wrap`.
+    #[inline(always)]
+    fn flex_wrap_balance(self) -> Self { self.op(Op::Wrap(true)).op(Op::WrapLines(crate::style::WrapLines { balance: true, ..crate::style::WrapLines::DEFAULT })) }
+    /// How a wrap's last line is arranged when lines come before it
+    /// (`LastLine::Start` keeps an incomplete last row of a centered or
+    /// spread wrap at the start, like a grid's).
+    #[inline(always)]
+    fn wrap_last_line(self, last: craft_layout::LastLine) -> Self { self.op(Op::WrapLines(crate::style::WrapLines { last_line: last, ..crate::style::WrapLines::DEFAULT })) }
+    #[inline(always)]
+    fn flex_wrap_reverse(self) -> Self { self.op(Op::Wrap(true)) }
+    /// Keep the items on one line.
+    #[inline(always)]
+    fn flex_no_wrap(self) -> Self { self.op(Op::Wrap(false)) }
+    #[inline(always)]
+    fn justify_start(self) -> Self { self.op(Op::Justify(Justify::Start)) }
+    #[inline(always)]
+    fn justify_end(self) -> Self { self.op(Op::Justify(Justify::End)) }
+    #[inline(always)]
+    fn justify_center(self) -> Self { self.op(Op::Justify(Justify::Center)) }
+    #[inline(always)]
+    fn justify_between(self) -> Self { self.op(Op::Justify(Justify::Between)) }
+    #[inline(always)]
+    fn justify_around(self) -> Self { self.op(Op::Justify(Justify::Around)) }
+    #[inline(always)]
+    fn justify_evenly(self) -> Self { self.op(Op::Justify(Justify::Evenly)) }
+    /// Line alignment of wrapped content; craft wraps from the start.
+    #[inline(always)]
+    fn content_normal(self) -> Self { self }
+    #[inline(always)]
+    fn content_center(self) -> Self { self }
+    #[inline(always)]
+    fn content_start(self) -> Self { self }
+    #[inline(always)]
+    fn content_end(self) -> Self { self }
+    #[inline(always)]
+    fn content_between(self) -> Self { self }
+    #[inline(always)]
+    fn content_around(self) -> Self { self }
+    #[inline(always)]
+    fn content_evenly(self) -> Self { self }
+    #[inline(always)]
+    fn content_stretch(self) -> Self { self }
+}
+
+/// A grid container's own parameters: its columns, lanes and named areas.
+pub trait GridStyle: Styled {
+
+    /// The grid's columns, as one track list: a count of equal columns
+    /// (`grid_cols(3)`), or a `GridTemplate` (`list` of `Track::px`/`fr`/
+    /// `minmax`, `repeat`, `auto_fill`, `auto_fit`, `subgrid`). A `Track::fr`
+    /// shrinks to nothing rather than to its content, unlike CSS's `1fr`.
+    #[inline(always)]
+    fn grid_cols(self, columns: impl Into<craft_layout::GridTemplate>) -> Self { self.op(Op::GridColumns(columns.into().columns())) }
+    /// The grid's rows, sized from its height as its columns are from its
+    /// width: `Track::px`, `fr` and `minmax` (CSS `grid-template-rows`). In a
+    /// grid sized by its content each `fr` row is as tall as its tallest
+    /// item per `fr`. Without it the rows share the grid evenly.
+    #[inline(always)]
+    fn grid_rows(self, rows: &[craft_layout::Track]) -> Self {
+        match craft_layout::GridTracks::new(rows) {
+            Some(rows) => self.op(Op::GridRows(rows)),
+            None => {
+                crate::log::warn(alloc::format!("grid_rows takes 1 to {} tracks", craft_layout::MAX_GRID_TRACKS));
+                self
+            }
+        }
+    }
+
+    /// Lay this grid out in lanes (masonry, CSS's `grid-lanes`): each column is
+    /// a lane, and items in order go to the lane that ends highest, keeping
+    /// their content height. Needs equal lanes (`grid_cols(n)`, `grid_cols_fill`,
+    /// `grid_cols_fit`); with a track template it warns and lays out rows.
+    #[inline(always)]
+    fn grid_lanes(self) -> Self { self.op(Op::Lanes(true)) }
+
+    /// This grid's named areas: items name the one they fill (`.area(key)`).
+    /// Without `grid_cols`, the grid takes the template's columns.
+    #[inline(always)]
+    fn grid_areas(self, areas: crate::style::GridAreas) -> Self { self.op(Op::GridAreas(alloc::rc::Rc::new(areas))) }
+}
+
+/// Parameters every container with lines of items has: the gaps between
+/// them, the lines drawn in those gaps, and where the items sit across a
+/// line by default (a sequence's cross axis, a grid cell's vertical).
+pub trait ContainerStyle: Styled {
+
+    #[inline(always)]
+    fn items_start(self) -> Self { self.op(Op::Items(Align::Start)) }
+    #[inline(always)]
+    fn items_end(self) -> Self { self.op(Op::Items(Align::End)) }
+    #[inline(always)]
+    fn items_center(self) -> Self { self.op(Op::Items(Align::Center)) }
+    #[inline(always)]
+    fn items_baseline(self) -> Self { self.op(Op::Items(Align::Start)) }
+    #[inline(always)]
+    fn items_stretch(self) -> Self { self.op(Op::Items(Align::Stretch)) }
+    /// Lines in the gaps between columns (vertical lines): in a grid, along
+    /// its tracks; in a row, between its items.
+    #[inline(always)]
+    fn column_rules(self, rule: crate::style::GapRule) -> Self { self.op(Op::GapRule(0, rule)) }
+    /// Lines in the gaps between rows (horizontal lines).
+    #[inline(always)]
+    fn row_rules(self, rule: crate::style::GapRule) -> Self { self.op(Op::GapRule(1, rule)) }
+    /// Sets the gap between children. `0`.
+    #[inline(always)]
+    fn gap_0(self) -> Self { self.op(Op::Gap(3, 0.0)) }
+    /// Sets the gap between children. `0p5`.
+    #[inline(always)]
+    fn gap_0p5(self) -> Self { self.op(Op::Gap(3, 2.0)) }
+    /// Sets the gap between children. `1`.
+    #[inline(always)]
+    fn gap_1(self) -> Self { self.op(Op::Gap(3, 4.0)) }
+    /// Sets the gap between children. `1p5`.
+    #[inline(always)]
+    fn gap_1p5(self) -> Self { self.op(Op::Gap(3, 6.0)) }
+    /// Sets the gap between children. `2`.
+    #[inline(always)]
+    fn gap_2(self) -> Self { self.op(Op::Gap(3, 8.0)) }
+    /// Sets the gap between children. `2p5`.
+    #[inline(always)]
+    fn gap_2p5(self) -> Self { self.op(Op::Gap(3, 10.0)) }
+    /// Sets the gap between children. `3`.
+    #[inline(always)]
+    fn gap_3(self) -> Self { self.op(Op::Gap(3, 12.0)) }
+    /// Sets the gap between children. `3p5`.
+    #[inline(always)]
+    fn gap_3p5(self) -> Self { self.op(Op::Gap(3, 14.0)) }
+    /// Sets the gap between children. `4`.
+    #[inline(always)]
+    fn gap_4(self) -> Self { self.op(Op::Gap(3, 16.0)) }
+    /// Sets the gap between children. `5`.
+    #[inline(always)]
+    fn gap_5(self) -> Self { self.op(Op::Gap(3, 20.0)) }
+    /// Sets the gap between children. `6`.
+    #[inline(always)]
+    fn gap_6(self) -> Self { self.op(Op::Gap(3, 24.0)) }
+    /// Sets the gap between children. `7`.
+    #[inline(always)]
+    fn gap_7(self) -> Self { self.op(Op::Gap(3, 28.0)) }
+    /// Sets the gap between children. `8`.
+    #[inline(always)]
+    fn gap_8(self) -> Self { self.op(Op::Gap(3, 32.0)) }
+    /// Sets the gap between children. `9`.
+    #[inline(always)]
+    fn gap_9(self) -> Self { self.op(Op::Gap(3, 36.0)) }
+    /// Sets the gap between children. `10`.
+    #[inline(always)]
+    fn gap_10(self) -> Self { self.op(Op::Gap(3, 40.0)) }
+    /// Sets the gap between children. `11`.
+    #[inline(always)]
+    fn gap_11(self) -> Self { self.op(Op::Gap(3, 44.0)) }
+    /// Sets the gap between children. `12`.
+    #[inline(always)]
+    fn gap_12(self) -> Self { self.op(Op::Gap(3, 48.0)) }
+    /// Sets the gap between children. `16`.
+    #[inline(always)]
+    fn gap_16(self) -> Self { self.op(Op::Gap(3, 64.0)) }
+    /// Sets the gap between children. `20`.
+    #[inline(always)]
+    fn gap_20(self) -> Self { self.op(Op::Gap(3, 80.0)) }
+    /// Sets the gap between children. `24`.
+    #[inline(always)]
+    fn gap_24(self) -> Self { self.op(Op::Gap(3, 96.0)) }
+    /// Sets the gap between children. `32`.
+    #[inline(always)]
+    fn gap_32(self) -> Self { self.op(Op::Gap(3, 128.0)) }
+    /// Sets the gap between children. `40`.
+    #[inline(always)]
+    fn gap_40(self) -> Self { self.op(Op::Gap(3, 160.0)) }
+    /// Sets the gap between children. `48`.
+    #[inline(always)]
+    fn gap_48(self) -> Self { self.op(Op::Gap(3, 192.0)) }
+    /// Sets the gap between children. `56`.
+    #[inline(always)]
+    fn gap_56(self) -> Self { self.op(Op::Gap(3, 224.0)) }
+    /// Sets the gap between children. `64`.
+    #[inline(always)]
+    fn gap_64(self) -> Self { self.op(Op::Gap(3, 256.0)) }
+    /// Sets the gap between children. `72`.
+    #[inline(always)]
+    fn gap_72(self) -> Self { self.op(Op::Gap(3, 288.0)) }
+    /// Sets the gap between children. `80`.
+    #[inline(always)]
+    fn gap_80(self) -> Self { self.op(Op::Gap(3, 320.0)) }
+    /// Sets the gap between children. `96`.
+    #[inline(always)]
+    fn gap_96(self) -> Self { self.op(Op::Gap(3, 384.0)) }
+    /// Sets the gap between children. `112`.
+    #[inline(always)]
+    fn gap_112(self) -> Self { self.op(Op::Gap(3, 448.0)) }
+    /// Sets the gap between children. `128`.
+    #[inline(always)]
+    fn gap_128(self) -> Self { self.op(Op::Gap(3, 512.0)) }
+    /// Sets the gap between children. `px`.
+    #[inline(always)]
+    fn gap_px(self) -> Self { self.op(Op::Gap(3, 1.0)) }
+    /// Sets the gap between children.
+    #[inline(always)]
+    fn gap(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Gap(3, px)), _ => self } }
+    /// Sets the gap between columns. `0`.
+    #[inline(always)]
+    fn gap_x_0(self) -> Self { self.op(Op::Gap(1, 0.0)) }
+    /// Sets the gap between columns. `0p5`.
+    #[inline(always)]
+    fn gap_x_0p5(self) -> Self { self.op(Op::Gap(1, 2.0)) }
+    /// Sets the gap between columns. `1`.
+    #[inline(always)]
+    fn gap_x_1(self) -> Self { self.op(Op::Gap(1, 4.0)) }
+    /// Sets the gap between columns. `1p5`.
+    #[inline(always)]
+    fn gap_x_1p5(self) -> Self { self.op(Op::Gap(1, 6.0)) }
+    /// Sets the gap between columns. `2`.
+    #[inline(always)]
+    fn gap_x_2(self) -> Self { self.op(Op::Gap(1, 8.0)) }
+    /// Sets the gap between columns. `2p5`.
+    #[inline(always)]
+    fn gap_x_2p5(self) -> Self { self.op(Op::Gap(1, 10.0)) }
+    /// Sets the gap between columns. `3`.
+    #[inline(always)]
+    fn gap_x_3(self) -> Self { self.op(Op::Gap(1, 12.0)) }
+    /// Sets the gap between columns. `3p5`.
+    #[inline(always)]
+    fn gap_x_3p5(self) -> Self { self.op(Op::Gap(1, 14.0)) }
+    /// Sets the gap between columns. `4`.
+    #[inline(always)]
+    fn gap_x_4(self) -> Self { self.op(Op::Gap(1, 16.0)) }
+    /// Sets the gap between columns. `5`.
+    #[inline(always)]
+    fn gap_x_5(self) -> Self { self.op(Op::Gap(1, 20.0)) }
+    /// Sets the gap between columns. `6`.
+    #[inline(always)]
+    fn gap_x_6(self) -> Self { self.op(Op::Gap(1, 24.0)) }
+    /// Sets the gap between columns. `7`.
+    #[inline(always)]
+    fn gap_x_7(self) -> Self { self.op(Op::Gap(1, 28.0)) }
+    /// Sets the gap between columns. `8`.
+    #[inline(always)]
+    fn gap_x_8(self) -> Self { self.op(Op::Gap(1, 32.0)) }
+    /// Sets the gap between columns. `9`.
+    #[inline(always)]
+    fn gap_x_9(self) -> Self { self.op(Op::Gap(1, 36.0)) }
+    /// Sets the gap between columns. `10`.
+    #[inline(always)]
+    fn gap_x_10(self) -> Self { self.op(Op::Gap(1, 40.0)) }
+    /// Sets the gap between columns. `11`.
+    #[inline(always)]
+    fn gap_x_11(self) -> Self { self.op(Op::Gap(1, 44.0)) }
+    /// Sets the gap between columns. `12`.
+    #[inline(always)]
+    fn gap_x_12(self) -> Self { self.op(Op::Gap(1, 48.0)) }
+    /// Sets the gap between columns. `16`.
+    #[inline(always)]
+    fn gap_x_16(self) -> Self { self.op(Op::Gap(1, 64.0)) }
+    /// Sets the gap between columns. `20`.
+    #[inline(always)]
+    fn gap_x_20(self) -> Self { self.op(Op::Gap(1, 80.0)) }
+    /// Sets the gap between columns. `24`.
+    #[inline(always)]
+    fn gap_x_24(self) -> Self { self.op(Op::Gap(1, 96.0)) }
+    /// Sets the gap between columns. `32`.
+    #[inline(always)]
+    fn gap_x_32(self) -> Self { self.op(Op::Gap(1, 128.0)) }
+    /// Sets the gap between columns. `40`.
+    #[inline(always)]
+    fn gap_x_40(self) -> Self { self.op(Op::Gap(1, 160.0)) }
+    /// Sets the gap between columns. `48`.
+    #[inline(always)]
+    fn gap_x_48(self) -> Self { self.op(Op::Gap(1, 192.0)) }
+    /// Sets the gap between columns. `56`.
+    #[inline(always)]
+    fn gap_x_56(self) -> Self { self.op(Op::Gap(1, 224.0)) }
+    /// Sets the gap between columns. `64`.
+    #[inline(always)]
+    fn gap_x_64(self) -> Self { self.op(Op::Gap(1, 256.0)) }
+    /// Sets the gap between columns. `72`.
+    #[inline(always)]
+    fn gap_x_72(self) -> Self { self.op(Op::Gap(1, 288.0)) }
+    /// Sets the gap between columns. `80`.
+    #[inline(always)]
+    fn gap_x_80(self) -> Self { self.op(Op::Gap(1, 320.0)) }
+    /// Sets the gap between columns. `96`.
+    #[inline(always)]
+    fn gap_x_96(self) -> Self { self.op(Op::Gap(1, 384.0)) }
+    /// Sets the gap between columns. `112`.
+    #[inline(always)]
+    fn gap_x_112(self) -> Self { self.op(Op::Gap(1, 448.0)) }
+    /// Sets the gap between columns. `128`.
+    #[inline(always)]
+    fn gap_x_128(self) -> Self { self.op(Op::Gap(1, 512.0)) }
+    /// Sets the gap between columns. `px`.
+    #[inline(always)]
+    fn gap_x_px(self) -> Self { self.op(Op::Gap(1, 1.0)) }
+    /// Sets the gap between columns.
+    #[inline(always)]
+    fn gap_x(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Gap(1, px)), _ => self } }
+    /// Sets the gap between rows. `0`.
+    #[inline(always)]
+    fn gap_y_0(self) -> Self { self.op(Op::Gap(2, 0.0)) }
+    /// Sets the gap between rows. `0p5`.
+    #[inline(always)]
+    fn gap_y_0p5(self) -> Self { self.op(Op::Gap(2, 2.0)) }
+    /// Sets the gap between rows. `1`.
+    #[inline(always)]
+    fn gap_y_1(self) -> Self { self.op(Op::Gap(2, 4.0)) }
+    /// Sets the gap between rows. `1p5`.
+    #[inline(always)]
+    fn gap_y_1p5(self) -> Self { self.op(Op::Gap(2, 6.0)) }
+    /// Sets the gap between rows. `2`.
+    #[inline(always)]
+    fn gap_y_2(self) -> Self { self.op(Op::Gap(2, 8.0)) }
+    /// Sets the gap between rows. `2p5`.
+    #[inline(always)]
+    fn gap_y_2p5(self) -> Self { self.op(Op::Gap(2, 10.0)) }
+    /// Sets the gap between rows. `3`.
+    #[inline(always)]
+    fn gap_y_3(self) -> Self { self.op(Op::Gap(2, 12.0)) }
+    /// Sets the gap between rows. `3p5`.
+    #[inline(always)]
+    fn gap_y_3p5(self) -> Self { self.op(Op::Gap(2, 14.0)) }
+    /// Sets the gap between rows. `4`.
+    #[inline(always)]
+    fn gap_y_4(self) -> Self { self.op(Op::Gap(2, 16.0)) }
+    /// Sets the gap between rows. `5`.
+    #[inline(always)]
+    fn gap_y_5(self) -> Self { self.op(Op::Gap(2, 20.0)) }
+    /// Sets the gap between rows. `6`.
+    #[inline(always)]
+    fn gap_y_6(self) -> Self { self.op(Op::Gap(2, 24.0)) }
+    /// Sets the gap between rows. `7`.
+    #[inline(always)]
+    fn gap_y_7(self) -> Self { self.op(Op::Gap(2, 28.0)) }
+    /// Sets the gap between rows. `8`.
+    #[inline(always)]
+    fn gap_y_8(self) -> Self { self.op(Op::Gap(2, 32.0)) }
+    /// Sets the gap between rows. `9`.
+    #[inline(always)]
+    fn gap_y_9(self) -> Self { self.op(Op::Gap(2, 36.0)) }
+    /// Sets the gap between rows. `10`.
+    #[inline(always)]
+    fn gap_y_10(self) -> Self { self.op(Op::Gap(2, 40.0)) }
+    /// Sets the gap between rows. `11`.
+    #[inline(always)]
+    fn gap_y_11(self) -> Self { self.op(Op::Gap(2, 44.0)) }
+    /// Sets the gap between rows. `12`.
+    #[inline(always)]
+    fn gap_y_12(self) -> Self { self.op(Op::Gap(2, 48.0)) }
+    /// Sets the gap between rows. `16`.
+    #[inline(always)]
+    fn gap_y_16(self) -> Self { self.op(Op::Gap(2, 64.0)) }
+    /// Sets the gap between rows. `20`.
+    #[inline(always)]
+    fn gap_y_20(self) -> Self { self.op(Op::Gap(2, 80.0)) }
+    /// Sets the gap between rows. `24`.
+    #[inline(always)]
+    fn gap_y_24(self) -> Self { self.op(Op::Gap(2, 96.0)) }
+    /// Sets the gap between rows. `32`.
+    #[inline(always)]
+    fn gap_y_32(self) -> Self { self.op(Op::Gap(2, 128.0)) }
+    /// Sets the gap between rows. `40`.
+    #[inline(always)]
+    fn gap_y_40(self) -> Self { self.op(Op::Gap(2, 160.0)) }
+    /// Sets the gap between rows. `48`.
+    #[inline(always)]
+    fn gap_y_48(self) -> Self { self.op(Op::Gap(2, 192.0)) }
+    /// Sets the gap between rows. `56`.
+    #[inline(always)]
+    fn gap_y_56(self) -> Self { self.op(Op::Gap(2, 224.0)) }
+    /// Sets the gap between rows. `64`.
+    #[inline(always)]
+    fn gap_y_64(self) -> Self { self.op(Op::Gap(2, 256.0)) }
+    /// Sets the gap between rows. `72`.
+    #[inline(always)]
+    fn gap_y_72(self) -> Self { self.op(Op::Gap(2, 288.0)) }
+    /// Sets the gap between rows. `80`.
+    #[inline(always)]
+    fn gap_y_80(self) -> Self { self.op(Op::Gap(2, 320.0)) }
+    /// Sets the gap between rows. `96`.
+    #[inline(always)]
+    fn gap_y_96(self) -> Self { self.op(Op::Gap(2, 384.0)) }
+    /// Sets the gap between rows. `112`.
+    #[inline(always)]
+    fn gap_y_112(self) -> Self { self.op(Op::Gap(2, 448.0)) }
+    /// Sets the gap between rows. `128`.
+    #[inline(always)]
+    fn gap_y_128(self) -> Self { self.op(Op::Gap(2, 512.0)) }
+    /// Sets the gap between rows. `px`.
+    #[inline(always)]
+    fn gap_y_px(self) -> Self { self.op(Op::Gap(2, 1.0)) }
+    /// Sets the gap between rows.
+    #[inline(always)]
+    fn gap_y(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Gap(2, px)), _ => self } }
+}
+
+/// An item under construction: what a parent says about one child
+/// (`.item(child, |it| ..)`), typed by the parent's arrangement. Each call
+/// records an operation in the item's refinement.
+pub trait ItemOps: Sized {
+    #[doc(hidden)]
+    fn op(self, op: Op) -> Self;
+}
+
+/// Margins around an item: in a sequence or a grid they space it from its
+/// neighbors; out of flow (`.overlay`) they move it from its insets, as CSS
+/// moves an absolutely positioned box.
+pub trait Margins: ItemOps {
     /// Sets the margin. `0`.
     #[inline(always)]
     fn m_0(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(0.0))) }
@@ -3845,6 +4590,11 @@ pub trait Styled: Sized {
     /// Sets the vertical margin.
     #[inline(always)]
     fn my(self, length: Length) -> Self { match length { Length::Px(px) => self.op(Op::Margin(T | B, MarginValue::Px(px))), Length::Auto => self.op(Op::Margin(T | B, MarginValue::Auto)), _ => self } }
+}
+
+/// Insets of an item out of flow (`.overlay`): where its sides sit in the
+/// parent's padding box.
+pub trait Insets: ItemOps {
     /// Sets every inset of a positioned element. `0`.
     #[inline(always)]
     fn inset_0(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(0.0))) }
@@ -5225,580 +5975,120 @@ pub trait Styled: Sized {
     /// Sets the right inset of a positioned element.
     #[inline(always)]
     fn right(self, length: Length) -> Self { self.op(Op::Inset(R, length.into())) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_none(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_xs(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_sm(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_md(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_lg(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_xl(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_2xl(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_3xl(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_full(self) -> Self { self.op(Op::Radius(TL | TR | BR | BL, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_theme(self) -> Self { self.op(Op::ThemeRadius(TL | TR | BR | BL)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_t_none(self) -> Self { self.op(Op::Radius(TL | TR, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_t_xs(self) -> Self { self.op(Op::Radius(TL | TR, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_t_sm(self) -> Self { self.op(Op::Radius(TL | TR, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_t_md(self) -> Self { self.op(Op::Radius(TL | TR, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_t_lg(self) -> Self { self.op(Op::Radius(TL | TR, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_t_xl(self) -> Self { self.op(Op::Radius(TL | TR, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_t_2xl(self) -> Self { self.op(Op::Radius(TL | TR, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_t_3xl(self) -> Self { self.op(Op::Radius(TL | TR, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_t_full(self) -> Self { self.op(Op::Radius(TL | TR, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_t_theme(self) -> Self { self.op(Op::ThemeRadius(TL | TR)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_b_none(self) -> Self { self.op(Op::Radius(BR | BL, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_b_xs(self) -> Self { self.op(Op::Radius(BR | BL, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_b_sm(self) -> Self { self.op(Op::Radius(BR | BL, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_b_md(self) -> Self { self.op(Op::Radius(BR | BL, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_b_lg(self) -> Self { self.op(Op::Radius(BR | BL, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_b_xl(self) -> Self { self.op(Op::Radius(BR | BL, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_b_2xl(self) -> Self { self.op(Op::Radius(BR | BL, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_b_3xl(self) -> Self { self.op(Op::Radius(BR | BL, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_b_full(self) -> Self { self.op(Op::Radius(BR | BL, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_b_theme(self) -> Self { self.op(Op::ThemeRadius(BR | BL)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_l_none(self) -> Self { self.op(Op::Radius(TL | BL, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_l_xs(self) -> Self { self.op(Op::Radius(TL | BL, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_l_sm(self) -> Self { self.op(Op::Radius(TL | BL, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_l_md(self) -> Self { self.op(Op::Radius(TL | BL, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_l_lg(self) -> Self { self.op(Op::Radius(TL | BL, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_l_xl(self) -> Self { self.op(Op::Radius(TL | BL, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_l_2xl(self) -> Self { self.op(Op::Radius(TL | BL, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_l_3xl(self) -> Self { self.op(Op::Radius(TL | BL, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_l_full(self) -> Self { self.op(Op::Radius(TL | BL, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_l_theme(self) -> Self { self.op(Op::ThemeRadius(TL | BL)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_r_none(self) -> Self { self.op(Op::Radius(TR | BR, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_r_xs(self) -> Self { self.op(Op::Radius(TR | BR, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_r_sm(self) -> Self { self.op(Op::Radius(TR | BR, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_r_md(self) -> Self { self.op(Op::Radius(TR | BR, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_r_lg(self) -> Self { self.op(Op::Radius(TR | BR, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_r_xl(self) -> Self { self.op(Op::Radius(TR | BR, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_r_2xl(self) -> Self { self.op(Op::Radius(TR | BR, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_r_3xl(self) -> Self { self.op(Op::Radius(TR | BR, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_r_full(self) -> Self { self.op(Op::Radius(TR | BR, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_r_theme(self) -> Self { self.op(Op::ThemeRadius(TR | BR)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_tl_none(self) -> Self { self.op(Op::Radius(TL, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_tl_xs(self) -> Self { self.op(Op::Radius(TL, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_tl_sm(self) -> Self { self.op(Op::Radius(TL, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_tl_md(self) -> Self { self.op(Op::Radius(TL, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_tl_lg(self) -> Self { self.op(Op::Radius(TL, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_tl_xl(self) -> Self { self.op(Op::Radius(TL, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_tl_2xl(self) -> Self { self.op(Op::Radius(TL, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_tl_3xl(self) -> Self { self.op(Op::Radius(TL, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_tl_full(self) -> Self { self.op(Op::Radius(TL, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_tl_theme(self) -> Self { self.op(Op::ThemeRadius(TL)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_tr_none(self) -> Self { self.op(Op::Radius(TR, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_tr_xs(self) -> Self { self.op(Op::Radius(TR, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_tr_sm(self) -> Self { self.op(Op::Radius(TR, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_tr_md(self) -> Self { self.op(Op::Radius(TR, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_tr_lg(self) -> Self { self.op(Op::Radius(TR, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_tr_xl(self) -> Self { self.op(Op::Radius(TR, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_tr_2xl(self) -> Self { self.op(Op::Radius(TR, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_tr_3xl(self) -> Self { self.op(Op::Radius(TR, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_tr_full(self) -> Self { self.op(Op::Radius(TR, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_tr_theme(self) -> Self { self.op(Op::ThemeRadius(TR)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_br_none(self) -> Self { self.op(Op::Radius(BR, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_br_xs(self) -> Self { self.op(Op::Radius(BR, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_br_sm(self) -> Self { self.op(Op::Radius(BR, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_br_md(self) -> Self { self.op(Op::Radius(BR, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_br_lg(self) -> Self { self.op(Op::Radius(BR, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_br_xl(self) -> Self { self.op(Op::Radius(BR, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_br_2xl(self) -> Self { self.op(Op::Radius(BR, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_br_3xl(self) -> Self { self.op(Op::Radius(BR, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_br_full(self) -> Self { self.op(Op::Radius(BR, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_br_theme(self) -> Self { self.op(Op::ThemeRadius(BR)) }
-    /// Corner radius 0px.
-    #[inline(always)]
-    fn rounded_bl_none(self) -> Self { self.op(Op::Radius(BL, 0.0)) }
-    /// Corner radius 2px.
-    #[inline(always)]
-    fn rounded_bl_xs(self) -> Self { self.op(Op::Radius(BL, 2.0)) }
-    /// Corner radius 4px.
-    #[inline(always)]
-    fn rounded_bl_sm(self) -> Self { self.op(Op::Radius(BL, 4.0)) }
-    /// Corner radius 6px.
-    #[inline(always)]
-    fn rounded_bl_md(self) -> Self { self.op(Op::Radius(BL, 6.0)) }
-    /// Corner radius 8px.
-    #[inline(always)]
-    fn rounded_bl_lg(self) -> Self { self.op(Op::Radius(BL, 8.0)) }
-    /// Corner radius 12px.
-    #[inline(always)]
-    fn rounded_bl_xl(self) -> Self { self.op(Op::Radius(BL, 12.0)) }
-    /// Corner radius 16px.
-    #[inline(always)]
-    fn rounded_bl_2xl(self) -> Self { self.op(Op::Radius(BL, 16.0)) }
-    /// Corner radius 24px.
-    #[inline(always)]
-    fn rounded_bl_3xl(self) -> Self { self.op(Op::Radius(BL, 24.0)) }
-    /// Corner radius 9999px.
-    #[inline(always)]
-    fn rounded_bl_full(self) -> Self { self.op(Op::Radius(BL, 9999.0)) }
-    /// The theme's corner radius.
-    #[inline(always)]
-    fn rounded_bl_theme(self) -> Self { self.op(Op::ThemeRadius(BL)) }
-    /// Every corner radius.
-    #[inline(always)]
-    fn rounded(self, radius: Length) -> Self { match radius { Length::Px(px) => self.op(Op::Radius(TL | TR | BR | BL, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_0(self) -> Self { self.op(Op::BorderWidth(ALL, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_1(self) -> Self { self.op(Op::BorderWidth(ALL, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_2(self) -> Self { self.op(Op::BorderWidth(ALL, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_3(self) -> Self { self.op(Op::BorderWidth(ALL, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_4(self) -> Self { self.op(Op::BorderWidth(ALL, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_5(self) -> Self { self.op(Op::BorderWidth(ALL, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_6(self) -> Self { self.op(Op::BorderWidth(ALL, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_7(self) -> Self { self.op(Op::BorderWidth(ALL, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_8(self) -> Self { self.op(Op::BorderWidth(ALL, 8.0)) }
-    /// A 1px border, as GPUI's `border_1`.
-    #[inline(always)]
-    fn border(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(ALL, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_t_0(self) -> Self { self.op(Op::BorderWidth(T, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_t_1(self) -> Self { self.op(Op::BorderWidth(T, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_t_2(self) -> Self { self.op(Op::BorderWidth(T, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_t_3(self) -> Self { self.op(Op::BorderWidth(T, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_t_4(self) -> Self { self.op(Op::BorderWidth(T, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_t_5(self) -> Self { self.op(Op::BorderWidth(T, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_t_6(self) -> Self { self.op(Op::BorderWidth(T, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_t_7(self) -> Self { self.op(Op::BorderWidth(T, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_t_8(self) -> Self { self.op(Op::BorderWidth(T, 8.0)) }
-    /// A 1px border, as GPUI's `border_t_1`.
-    #[inline(always)]
-    fn border_t(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(T, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_b_0(self) -> Self { self.op(Op::BorderWidth(B, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_b_1(self) -> Self { self.op(Op::BorderWidth(B, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_b_2(self) -> Self { self.op(Op::BorderWidth(B, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_b_3(self) -> Self { self.op(Op::BorderWidth(B, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_b_4(self) -> Self { self.op(Op::BorderWidth(B, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_b_5(self) -> Self { self.op(Op::BorderWidth(B, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_b_6(self) -> Self { self.op(Op::BorderWidth(B, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_b_7(self) -> Self { self.op(Op::BorderWidth(B, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_b_8(self) -> Self { self.op(Op::BorderWidth(B, 8.0)) }
-    /// A 1px border, as GPUI's `border_b_1`.
-    #[inline(always)]
-    fn border_b(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(B, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_l_0(self) -> Self { self.op(Op::BorderWidth(L, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_l_1(self) -> Self { self.op(Op::BorderWidth(L, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_l_2(self) -> Self { self.op(Op::BorderWidth(L, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_l_3(self) -> Self { self.op(Op::BorderWidth(L, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_l_4(self) -> Self { self.op(Op::BorderWidth(L, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_l_5(self) -> Self { self.op(Op::BorderWidth(L, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_l_6(self) -> Self { self.op(Op::BorderWidth(L, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_l_7(self) -> Self { self.op(Op::BorderWidth(L, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_l_8(self) -> Self { self.op(Op::BorderWidth(L, 8.0)) }
-    /// A 1px border, as GPUI's `border_l_1`.
-    #[inline(always)]
-    fn border_l(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(L, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_r_0(self) -> Self { self.op(Op::BorderWidth(R, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_r_1(self) -> Self { self.op(Op::BorderWidth(R, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_r_2(self) -> Self { self.op(Op::BorderWidth(R, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_r_3(self) -> Self { self.op(Op::BorderWidth(R, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_r_4(self) -> Self { self.op(Op::BorderWidth(R, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_r_5(self) -> Self { self.op(Op::BorderWidth(R, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_r_6(self) -> Self { self.op(Op::BorderWidth(R, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_r_7(self) -> Self { self.op(Op::BorderWidth(R, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_r_8(self) -> Self { self.op(Op::BorderWidth(R, 8.0)) }
-    /// A 1px border, as GPUI's `border_r_1`.
-    #[inline(always)]
-    fn border_r(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(R, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_x_0(self) -> Self { self.op(Op::BorderWidth(L | R, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_x_1(self) -> Self { self.op(Op::BorderWidth(L | R, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_x_2(self) -> Self { self.op(Op::BorderWidth(L | R, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_x_3(self) -> Self { self.op(Op::BorderWidth(L | R, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_x_4(self) -> Self { self.op(Op::BorderWidth(L | R, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_x_5(self) -> Self { self.op(Op::BorderWidth(L | R, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_x_6(self) -> Self { self.op(Op::BorderWidth(L | R, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_x_7(self) -> Self { self.op(Op::BorderWidth(L | R, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_x_8(self) -> Self { self.op(Op::BorderWidth(L | R, 8.0)) }
-    /// A 1px border, as GPUI's `border_x_1`.
-    #[inline(always)]
-    fn border_x(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(L | R, px)), _ => self } }
-    /// Border width 0px.
-    #[inline(always)]
-    fn border_y_0(self) -> Self { self.op(Op::BorderWidth(T | B, 0.0)) }
-    /// Border width 1px.
-    #[inline(always)]
-    fn border_y_1(self) -> Self { self.op(Op::BorderWidth(T | B, 1.0)) }
-    /// Border width 2px.
-    #[inline(always)]
-    fn border_y_2(self) -> Self { self.op(Op::BorderWidth(T | B, 2.0)) }
-    /// Border width 3px.
-    #[inline(always)]
-    fn border_y_3(self) -> Self { self.op(Op::BorderWidth(T | B, 3.0)) }
-    /// Border width 4px.
-    #[inline(always)]
-    fn border_y_4(self) -> Self { self.op(Op::BorderWidth(T | B, 4.0)) }
-    /// Border width 5px.
-    #[inline(always)]
-    fn border_y_5(self) -> Self { self.op(Op::BorderWidth(T | B, 5.0)) }
-    /// Border width 6px.
-    #[inline(always)]
-    fn border_y_6(self) -> Self { self.op(Op::BorderWidth(T | B, 6.0)) }
-    /// Border width 7px.
-    #[inline(always)]
-    fn border_y_7(self) -> Self { self.op(Op::BorderWidth(T | B, 7.0)) }
-    /// Border width 8px.
-    #[inline(always)]
-    fn border_y_8(self) -> Self { self.op(Op::BorderWidth(T | B, 8.0)) }
-    /// A 1px border, as GPUI's `border_y_1`.
-    #[inline(always)]
-    fn border_y(self, width: Length) -> Self { match width { Length::Px(px) => self.op(Op::BorderWidth(T | B, px)), _ => self } }
-    #[inline(always)]
-    fn shadow_2xs(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 1.0, blur: 2.0, alpha: 0.05 }))) }
-    #[inline(always)]
-    fn shadow_xs(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 1.0, blur: 2.0, alpha: 0.05 }))) }
-    #[inline(always)]
-    fn shadow_sm(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 1.0, blur: 3.0, alpha: 0.1 }))) }
-    #[inline(always)]
-    fn shadow_md(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 4.0, blur: 6.0, alpha: 0.1 }))) }
-    #[inline(always)]
-    fn shadow_lg(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 10.0, blur: 15.0, alpha: 0.1 }))) }
-    #[inline(always)]
-    fn shadow_xl(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 20.0, blur: 25.0, alpha: 0.1 }))) }
-    #[inline(always)]
-    fn shadow_2xl(self) -> Self { self.op(Op::Shadow(Some(Shadow { y: 25.0, blur: 50.0, alpha: 0.25 }))) }
-    #[inline(always)]
-    fn shadow_none(self) -> Self { self.op(Op::Shadow(None)) }
-}
-
-/// GPUI-Kit's `StyledExt` helpers.
-pub trait StyledExt: Styled {
-    /// A horizontal flex row with its items centered vertically.
-    #[inline(always)]
-    fn h_flex(self) -> Self { self.flex().flex_row().items_center() }
-    /// A vertical flex column.
-    #[inline(always)]
-    fn v_flex(self) -> Self { self.flex().flex_col() }
-    #[inline(always)]
-    fn font_thin(self) -> Self { self.font_weight(FontWeight::THIN) }
-    #[inline(always)]
-    fn font_light(self) -> Self { self.font_weight(FontWeight::LIGHT) }
-    #[inline(always)]
-    fn font_normal(self) -> Self { self.font_weight(FontWeight::NORMAL) }
-    #[inline(always)]
-    fn font_medium(self) -> Self { self.font_weight(FontWeight::MEDIUM) }
-    #[inline(always)]
-    fn font_semibold(self) -> Self { self.font_weight(FontWeight::SEMIBOLD) }
-    #[inline(always)]
-    fn font_bold(self) -> Self { self.font_weight(FontWeight::BOLD) }
-    #[inline(always)]
-    fn font_extrabold(self) -> Self { self.font_weight(FontWeight::EXTRA_BOLD) }
-    #[inline(always)]
-    fn text_4xl(self) -> Self { self.op(Op::TextSize(36.0, Some(40.0))) }
-    #[inline(always)]
-    fn text_5xl(self) -> Self { self.op(Op::TextSize(48.0, Some(48.0))) }
-    #[inline(always)]
-    fn text_6xl(self) -> Self { self.op(Op::TextSize(60.0, Some(60.0))) }
-    #[inline(always)]
-    fn uppercase(self) -> Self { self.op(Op::Transform(Transform::Upper)) }
-    #[inline(always)]
-    fn lowercase(self) -> Self { self.op(Op::Transform(Transform::Lower)) }
-    #[inline(always)]
-    fn capitalize(self) -> Self { self.op(Op::Transform(Transform::Capitalize)) }
-    #[inline(always)]
-    fn tracking_tight(self) -> Self { self.op(Op::Tracking(-0.025)) }
-    #[inline(always)]
-    fn tracking_wide(self) -> Self { self.op(Op::Tracking(0.025)) }
-    #[inline(always)]
-    fn tracking_wider(self) -> Self { self.op(Op::Tracking(0.05)) }
-    #[inline(always)]
-    fn leading_none(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.0))) }
-    #[inline(always)]
-    fn leading_tight(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.25))) }
-    #[inline(always)]
-    fn leading_snug(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.375))) }
-    #[inline(always)]
-    fn leading_normal(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.5))) }
-    #[inline(always)]
-    fn leading_relaxed(self) -> Self { self.op(Op::Leading(LineHeight::Relative(1.625))) }
-    /// A focus ring outside the border, as Tailwind's `ring-{width}`.
-    #[inline(always)]
-    fn ring(self, width: f32, color: impl Into<Color>) -> Self { self.op(Op::Ring(width)).op(Op::RingColor(color.into())) }
     /// Center a positioned element on its insets, as `-translate-x-1/2`
     /// and `-translate-y-1/2`.
     #[inline(always)]
     fn translate_center_x(self) -> Self { self.op(Op::CenterAnchor(0)) }
     #[inline(always)]
     fn translate_center_y(self) -> Self { self.op(Op::CenterAnchor(1)) }
-    /// The popover surface of GPUI-Kit: popover colors, border, radius and shadow.
-    #[inline(always)]
-    fn popover_style(self) -> Self {
-        let colors = crate::theme::colors();
-        self.bg(colors.popover).text_color(colors.popover_foreground).border_1().border_color(colors.border).rounded_theme().shadow_lg()
-    }
 }
 
-impl<T: Styled> StyledExt for T {}
-
-impl Styled for StyleRefinement {
+/// How a sequence's item grows into the free space along it or shrinks
+/// when the line overflows.
+pub trait Grows: ItemOps {
+    /// Grow with `weight` into the free space along the sequence, against
+    /// the other growing items (`grow(1.0)` is `flex_1`).
     #[inline(always)]
-    fn style(&mut self) -> &mut StyleRefinement {
-        self
-    }
+    fn grow(self, weight: f32) -> Self { self.op(Op::Grow(weight)) }
+    /// Keep its size when the line overflows (`flex_shrink_0`).
+    #[inline(always)]
+    fn no_shrink(self) -> Self { self.op(Op::Shrink(false)) }
+    /// Grow to fill the free space, as `flex: 1 1 0%`.
+    #[inline(always)]
+    fn flex_1(self) -> Self { self.op(Op::Grow(1.0)) }
+    #[inline(always)]
+    fn flex_auto(self) -> Self { self.op(Op::Grow(1.0)) }
+    #[inline(always)]
+    fn flex_initial(self) -> Self { self.op(Op::Grow(0.0)).op(Op::Shrink(true)) }
+    /// Neither grow nor shrink, as `flex: none`.
+    #[inline(always)]
+    fn flex_none(self) -> Self { self.op(Op::Grow(0.0)).op(Op::Shrink(false)) }
+    #[inline(always)]
+    fn flex_grow(self) -> Self { self.op(Op::Grow(1.0)) }
+    #[inline(always)]
+    fn flex_grow_0(self) -> Self { self.op(Op::Grow(0.0)) }
+    #[inline(always)]
+    fn flex_grow_1(self) -> Self { self.op(Op::Grow(1.0)) }
+    /// Grow with `weight` against the other growing siblings.
+    #[inline(always)]
+    fn flex_grow_by(self, weight: f32) -> Self { self.op(Op::Grow(weight)) }
+    /// Shrink when the row overflows, in proportion to the item's size,
+    /// also with an explicit width (items sized by their content shrink
+    /// already).
+    #[inline(always)]
+    fn flex_shrink(self) -> Self { self.op(Op::Shrink(true)) }
+    /// Never shrink below the item's size.
+    #[inline(always)]
+    fn flex_shrink_0(self) -> Self { self.op(Op::Shrink(false)) }
+    #[inline(always)]
+    fn flex_shrink_1(self) -> Self { self.op(Op::Shrink(true)) }
+    /// The item's size along its parent's main axis before it grows or
+    /// shrinks, over its width or height there. A growing item takes at
+    /// least its basis.
+    #[inline(always)]
+    fn flex_basis(self, basis: Length) -> Self { self.op(Op::Basis(basis)) }
 }
 
+/// Where an item sits across its line (a sequence) or its cell (a grid,
+/// vertically), over the container's `items_*`.
+pub trait Aligns: ItemOps {
+    /// Where it sits across its line or cell (`Align::Center` is `self_center`).
+    #[inline(always)]
+    fn align(self, align: Align) -> Self { self.op(Op::SelfAlign(Some(align))) }
+    #[inline(always)]
+    fn self_start(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
+    #[inline(always)]
+    fn self_end(self) -> Self { self.op(Op::SelfAlign(Some(Align::End))) }
+    #[inline(always)]
+    fn self_flex_start(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
+    #[inline(always)]
+    fn self_flex_end(self) -> Self { self.op(Op::SelfAlign(Some(Align::End))) }
+    #[inline(always)]
+    fn self_center(self) -> Self { self.op(Op::SelfAlign(Some(Align::Center))) }
+    #[inline(always)]
+    fn self_baseline(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
+    #[inline(always)]
+    fn self_stretch(self) -> Self { self.op(Op::SelfAlign(Some(Align::Stretch))) }
+}
+
+/// The cells a grid item covers.
+pub trait Spans: ItemOps {
+    /// The columns and rows it covers.
+    #[inline(always)]
+    fn span(self, columns: u16, rows: u16) -> Self { self.op(Op::ColSpan(columns)).op(Op::GridLine(2, rows)) }
+    #[inline(always)]
+    fn col_span(self, span: u16) -> Self { self.op(Op::ColSpan(span)) }
+    #[inline(always)]
+    fn col_span_full(self) -> Self { self.op(Op::ColSpan(u16::MAX / 2)) }
+
+    /// Rows a grid item spans (Tailwind's `row-span-n`).
+    #[inline(always)]
+    fn row_span(self, span: u16) -> Self { self.op(Op::GridLine(2, span)) }
+
+    /// The column line a grid item starts at, from 1 (`col-start-n`). With
+    /// `row_start` too it takes that cell before the auto-placed items,
+    /// which fill around it; alone it is auto-placed.
+    #[inline(always)]
+    fn col_start(self, line: u16) -> Self { self.op(Op::GridLine(0, line)) }
+
+    /// The row line a grid item starts at, from 1 (`row-start-n`).
+    #[inline(always)]
+    fn row_start(self, line: u16) -> Self { self.op(Op::GridLine(1, line)) }
+
+    /// The cell a grid item starts at, both lines from 1.
+    #[inline(always)]
+    fn grid_cell(self, col: u16, row: u16) -> Self { self.op(Op::GridLine(0, col)).op(Op::GridLine(1, row)) }
+
+    /// The named area this item fills, from its grid's `grid_areas`.
+    #[inline(always)]
+    fn area<A: crate::name::AreaKey>(self, area: A) -> Self { self.op(Op::Area(crate::name::intern(&area))) }
+}
+
+/// Where an item goes among its siblings for layout and paint.
+pub trait Orders: ItemOps {
+    /// Lay the element out (and paint it) at `order` among its siblings,
+    /// ties in source order (CSS `order`). It is still read and tabbed to in
+    /// source order unless the parent sets `reading_order(Visual)`.
+    #[inline(always)]
+    fn order(self, order: i32) -> Self { self.op(Op::Order(order)) }
+}

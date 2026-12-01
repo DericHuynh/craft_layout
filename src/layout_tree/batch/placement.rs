@@ -75,14 +75,9 @@ impl State {
             && !params.disabled
             && matches!(
                 params.children_layout,
-                ChildrenLayout::Free | ChildrenLayout::Stack { .. }
+                ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }
             )
-            && self.frame.as_ref().is_some_and(|frame| {
-                frame
-                    .indices
-                    .get(&parent)
-                    .is_some_and(|row| !frame.records[row].flags.is_block_item())
-            })
+            && self.frame.as_ref().is_some_and(|frame| frame.indices.get(&parent).is_some())
     }
 
     pub(in crate::layout_tree) fn retain_reorder(
@@ -112,7 +107,7 @@ impl State {
         }
         self.graph_dirty = false;
         let parent_style = table.get(records[parent].params);
-        if has_intrinsic_declaration(parent_style) || matches!(layout, ChildrenLayout::Stack { .. })
+        if has_intrinsic_declaration(parent_style) || matches!(layout, ChildrenLayout::Sequence { lines: None, .. })
         {
             // Recompute the parent producers because in-flow sizes are folded
             // in sibling order. Always refresh placement of the reordered stack.
@@ -136,7 +131,7 @@ pub(super) fn has_intrinsic_declaration(params: &LayoutParams) -> bool {
         params.max_size.y,
     ]
     .into_iter()
-    .any(|size| matches!(size, Some(Size::FitContent | Size::Auto)))
+    .any(|size| matches!(size, Some(Size::FitContent | Size::MinContent | Size::Automatic)))
 }
 
 impl Frame {
@@ -273,7 +268,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
                     |&parent| match self.node_layout_params(parent).children_layout {
                         ChildrenLayout::Free => false,
                         // A Stack cursor reads only its main-axis child sizes.
-                        ChildrenLayout::Stack { axis, .. } => {
+                        ChildrenLayout::Sequence { axis, lines: None, .. } => {
                             final_axis.is_none_or(|changed| changed == axis)
                         }
                         _ => true,
@@ -353,24 +348,24 @@ mod tests {
     fn local_placement_keeps_exact_rectangles_through_rounding_and_coupled_ancestors() {
         for mode in [
             ChildrenLayout::Free,
-            ChildrenLayout::Stack {
+            ChildrenLayout::Sequence {
                 axis: Axis::Y,
                 spacing: 1.375,
                 arrange: Arrange::Center,
+                lines: None,
             },
-            ChildrenLayout::Wrap {
+            ChildrenLayout::Sequence {
                 axis: Axis::X,
                 spacing: 1.75,
-                line_spacing: 2.625,
                 arrange: Arrange::End,
+                lines: Some(crate::declarations::Lines::new(2.625)),
             },
-            ChildrenLayout::Block,
             ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Count(2),
                 spacing_x: 3.125,
                 spacing_y: 2.375,
                 main_axis: Axis::X,
-                backfill: false,
+                backfill: false, lanes: false
             },
         ] {
             let mut tree = LayoutTree::<()>::new();
@@ -390,10 +385,11 @@ mod tests {
                 .add_node(
                     &root,
                     LayoutParams {
-                        children_layout: ChildrenLayout::Stack {
+                        children_layout: ChildrenLayout::Sequence {
                             axis: Axis::X,
                             arrange: Arrange::Start,
                             spacing: 1.75,
+                            lines: None,
                         },
                         ..fixed()
                     },
@@ -465,10 +461,11 @@ mod tests {
         tree.update_node_params(
             &root,
             LayoutParams {
-                children_layout: ChildrenLayout::Stack {
+                children_layout: ChildrenLayout::Sequence {
                     axis: Axis::Y,
                     arrange: Arrange::Start,
                     spacing: 3.25,
+                    lines: None,
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -655,10 +652,11 @@ mod tests {
                     LayoutParams {
                         size: Xy::new_symm(Size::FitContent),
                         position: Xy::new_symm(Pos::Start),
-                        children_layout: ChildrenLayout::Stack {
+                        children_layout: ChildrenLayout::Sequence {
                             axis: Axis::X,
                             spacing: 1.375,
                             arrange: Arrange::Start,
+                            lines: None,
                         },
                         ..LayoutParams::DEFAULT
                     },
@@ -683,10 +681,11 @@ mod tests {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         let mut style = *tree.params(&root).unwrap();
-        style.children_layout = ChildrenLayout::Stack {
+        style.children_layout = ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: 0.0,
+            lines: None,
         };
         tree.update_node_params(&root, style).unwrap();
         let child = |size| LayoutParams {
@@ -714,11 +713,15 @@ mod tests {
 
 /// Compare declarations with the four placement fields held constant.
 fn same_sizing_inputs(old: LayoutParams, new: LayoutParams) -> bool {
+    // A free node's margins only move it: they never size it.
+    let free = old.free_placement && new.free_placement;
     old.same_input(&LayoutParams {
         position: old.position,
         anchor: old.anchor,
         children_origin_flipped: old.children_origin_flipped,
         window_overflow: old.window_overflow,
+        free_margins: old.free_margins,
+        margin: if free { old.margin } else { new.margin },
         ..new
     })
 }

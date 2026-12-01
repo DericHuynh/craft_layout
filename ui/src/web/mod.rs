@@ -42,7 +42,6 @@ pub mod op {
     /// `x y w h r0 r1 r2 r3 opacity background border shadow` (see `encode`).
     pub const QUAD: u32 = crate::wire::QUAD;
     /// `x y w h width color r0 r1 r2 r3`.
-    pub const RING: u32 = crate::wire::RING;
     /// `font size color skew opacity n ids[n] x[n] y[n]`: glyph ids, then
     /// baseline x and y, each as a plane.
     pub const GLYPHS: u32 = crate::wire::GLYPHS;
@@ -53,6 +52,9 @@ pub mod op {
     /// `x y w h r0 r1 r2 r3`.
     pub const PUSH_CLIP: u32 = crate::wire::PUSH_CLIP;
     pub const POP_CLIP: u32 = crate::wire::POP_CLIP;
+    /// `alpha`: a group composited at `alpha`, closed by `POP_CLIP`.
+    pub const PUSH_LAYER: u32 = crate::wire::PUSH_LAYER;
+    pub const PUSH_TRANSFORM: u32 = crate::wire::PUSH_TRANSFORM;
 }
 
 fn color(color: Rgba) -> u32 {
@@ -139,47 +141,61 @@ fn encode_ops(scene: &Scene, out: &mut Writer, icons: &mut Vec<&'static str>) {
     let mut e = Encoder { out, icons, words: Vec::new() };
     for paint in &scene.ops {
         match paint {
-            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadow, opacity } => {
+            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => {
                 e.out.push(op::QUAD);
                 e.bounds(bounds);
                 e.radii(radius);
                 e.f(*opacity);
-                // Background: 0 none, 1 solid color, 2 linear gradient.
+                // Background: 0 none, 1 solid color, 2 linear (angle),
+                // 3 radial (center), 4 conic (from, center); gradients then
+                // their stops.
+                let stops_of = |e: &mut Encoder<'_>, stops: &[(f32, Rgba)]| {
+                    e.out.push(stops.len() as u32);
+                    for (offset, stop) in stops {
+                        e.f(*offset);
+                        e.out.push(color(*stop));
+                    }
+                };
                 match background {
                     None => e.out.push(0),
                     Some(Background::Solid(fill)) => e.out.extend(&[1, color(*fill)]),
                     Some(Background::Linear(angle, stops)) => {
                         e.out.push(2);
                         e.f(*angle);
-                        e.out.push(stops.len() as u32);
-                        for (offset, stop) in stops {
-                            e.f(*offset);
-                            e.out.push(color(*stop));
-                        }
+                        stops_of(&mut e, stops);
+                    }
+                    Some(Background::Radial(center, stops)) => {
+                        e.out.push(3);
+                        e.f(center[0]);
+                        e.f(center[1]);
+                        stops_of(&mut e, stops);
+                    }
+                    Some(Background::Conic(from, center, stops)) => {
+                        e.out.push(4);
+                        e.f(*from);
+                        e.f(center[0]);
+                        e.f(center[1]);
+                        stops_of(&mut e, stops);
                     }
                 }
-                // Border: widths, color, dashed.
+                // Border: widths, colors (top, right, bottom, left), dashed.
                 for &width in border {
                     e.f(width);
                 }
-                e.out.extend(&[color(*border_color), u32::from(*dashed)]);
-                // Shadow: 0 none, or 1 y blur alpha.
-                match shadow {
-                    None => e.out.push(0),
-                    Some(shadow) => {
-                        e.out.push(1);
-                        e.f(shadow.y);
-                        e.f(shadow.blur);
-                        e.f(shadow.alpha);
-                    }
+                for side in border_color {
+                    e.out.push(color(*side));
                 }
-            }
-            PaintOp::Ring { bounds, width, color: ring, radius } => {
-                e.out.push(op::RING);
-                e.bounds(bounds);
-                e.f(*width);
-                e.out.push(color(*ring));
-                e.radii(radius);
+                e.out.push(u32::from(*dashed));
+                // Shadows: their count, then x y blur spread color inset each.
+                e.out.push(shadows.len() as u32);
+                for shadow in shadows {
+                    e.f(shadow.x);
+                    e.f(shadow.y);
+                    e.f(shadow.blur);
+                    e.f(shadow.spread);
+                    e.out.push(color(shadow.color));
+                    e.out.push(u32::from(shadow.inset));
+                }
             }
             PaintOp::Glyphs { font, size, color: fill, skew, opacity, start, end } => {
                 e.out.extend(&[op::GLYPHS, *font]);
@@ -217,36 +233,36 @@ fn encode_ops(scene: &Scene, out: &mut Writer, icons: &mut Vec<&'static str>) {
                 for command in commands {
                     match *command {
                         PathCommand::MoveTo(x, y) => {
-                            e.out.push(0);
+                            e.out.push(command.wire_code());
                             e.f(x);
                             e.f(y);
                         }
                         PathCommand::LineTo(x, y) => {
-                            e.out.push(1);
+                            e.out.push(command.wire_code());
                             e.f(x);
                             e.f(y);
                         }
                         PathCommand::QuadTo(cx, cy, x, y) => {
-                            e.out.push(2);
+                            e.out.push(command.wire_code());
                             for v in [cx, cy, x, y] {
                                 e.f(v);
                             }
                         }
                         PathCommand::CubicTo(ax, ay, bx, by, x, y) => {
-                            e.out.push(3);
+                            e.out.push(command.wire_code());
                             for v in [ax, ay, bx, by, x, y] {
                                 e.f(v);
                             }
                         }
                         PathCommand::ArcTo(rx, ry, large, sweep, x, y) => {
-                            e.out.push(5);
+                            e.out.push(command.wire_code());
                             e.f(rx);
                             e.f(ry);
                             e.out.extend(&[u32::from(large), u32::from(sweep)]);
                             e.f(x);
                             e.f(y);
                         }
-                        PathCommand::Close => e.out.push(4),
+                        PathCommand::Close => e.out.push(command.wire_code()),
                     }
                 }
             }
@@ -264,6 +280,16 @@ fn encode_ops(scene: &Scene, out: &mut Writer, icons: &mut Vec<&'static str>) {
                 e.out.push(op::PUSH_CLIP);
                 e.bounds(bounds);
                 e.radii(radius);
+            }
+            PaintOp::PushLayer { opacity } => {
+                e.out.push(op::PUSH_LAYER);
+                e.f(*opacity);
+            }
+            PaintOp::PushTransform { matrix } => {
+                e.out.push(op::PUSH_TRANSFORM);
+                for &word in matrix {
+                    e.f(word);
+                }
             }
             PaintOp::PopClip => e.out.push(op::POP_CLIP),
         }
@@ -400,6 +426,21 @@ impl WebApp {
     }
 
     /// Repaint the whole canvas at the next frame.
+    /// Advance to `now` and return the incremental frame (damage and a pass
+    /// per damage rectangle) with the background, for a renderer that draws
+    /// passes itself (the WebGPU one), or `None` when nothing changed.
+    pub fn frame_passes(&mut self, now: f64) -> Option<(crate::graph::Frame, crate::style::Rgba)> {
+        let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
+        self.time = Some(now);
+        self.harness.advance(elapsed);
+        if graph::with(|graph| graph.paint_dirty) != Some(true) {
+            return None;
+        }
+        let frame = graph::with(|graph| graph.paint_frame())?;
+        let background = graph::with(|graph| graph.background)?;
+        Some((frame, background))
+    }
+
     pub fn repaint_all(&mut self) {
         graph::with(|graph| graph.invalidate_all());
     }
@@ -503,6 +544,16 @@ impl WebApp {
 
 #[cfg(test)]
 mod tests {
+
+    /// The ids this file names.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    #[allow(dead_code)]
+    enum Ids {
+        Count,
+    }
+
+    impl crate::name::IdKey for Ids {}
+
     use super::*;
     use crate::prelude::*;
 
@@ -510,7 +561,7 @@ mod tests {
     fn frames_encode_only_when_something_changes() {
         let (_root, ()) = root(|cx| {
         let count = cx.signal(0);
-        let mut app = WebApp::mount(cx, 200.0, 100.0, div().id("count").p_2().child(text(move || count.get().to_string())).into_view());
+        let mut app = WebApp::mount(cx, 200.0, 100.0, column().id(Ids::Count).p_2().child(text(move || count.get().to_string())).into_view());
         let first = app.frame(0.0).expect("the first frame").to_vec();
         // The first frame repaints the whole canvas in one pass.
         assert_eq!(&first[..4], &[op::DAMAGE, first[1], 1, 1]);
@@ -532,11 +583,11 @@ mod tests {
     #[test]
     fn glyph_placement_is_identical_on_every_target() {
         let mut app = WebApp::new(320.0, 600.0, |_| {
-            v_flex()
+            column()
                 .p_3()
                 .gap_2()
                 .children((0..6).map(|i| {
-                    div()
+                    column()
                         .text_sm()
                         .when(i % 2 == 1, |div| div.text_center().font_semibold())
                         .child("Kerning: AVA Wave. Ligatures: office, fluffy. Wrapped at break opportunities, placed in runs.")
@@ -556,7 +607,7 @@ mod tests {
 
     #[test]
     fn glyph_outlines_are_available_for_encoded_glyphs() {
-        let mut app = WebApp::new(200.0, 100.0, |_| div().child("Hi").into_view());
+        let mut app = WebApp::new(200.0, 100.0, |_| column().child("Hi").into_view());
         let frame = app.frame(0.0).unwrap().to_vec();
         let at = frame.iter().position(|&word| word == op::GLYPHS).unwrap();
         let (font, count, glyph) = (frame[at + 1], frame[at + 6], frame[at + 7]);

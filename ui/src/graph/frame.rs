@@ -132,26 +132,110 @@ pub(crate) struct Place {
     /// Pixels well inside every ancestor clip, where clipping changes
     /// nothing.
     pub interior: IRect,
-    /// The ancestors' clips as drawn, outermost first: they shape how every
-    /// operation under them paints.
+    /// The ancestors' clips and rotations as drawn, outermost first: they
+    /// shape how every operation under them paints.
     pub clips: Rc<[PaintOp]>,
+    /// The rotations around it, and the scroll offsets inside them, in
+    /// device pixels of its content space: under a rotation a rectangle
+    /// reaches the canvas at `base` plus the bounds of its corners through
+    /// this map (`Mat::rect`). `shift` stays the renderer's offset.
+    pub matrix: Option<Mat>,
+    /// The shift where the outermost rotation began.
+    pub base: (i32, i32),
+}
+
+/// A 2D affine map: `x' = a x + c y + e`, `y' = b x + d y + f`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mat {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub e: f32,
+    pub f: f32,
+}
+
+impl Mat {
+    /// A rotation by `degrees` clockwise (y down) about `(px, py)`.
+    pub(crate) fn rotation(px: f32, py: f32, degrees: f32) -> Mat {
+        let radians = degrees.to_radians();
+        let (sin, cos) = (crate::math::sin(radians), crate::math::cos(radians));
+        Mat { a: cos, b: sin, c: -sin, d: cos, e: px - cos * px + sin * py, f: py - sin * px - cos * py }
+    }
+
+    /// `inner`, then this.
+    pub(crate) fn then(self, inner: Mat) -> Mat {
+        Mat {
+            a: self.a * inner.a + self.c * inner.b,
+            b: self.b * inner.a + self.d * inner.b,
+            c: self.a * inner.c + self.c * inner.d,
+            d: self.b * inner.c + self.d * inner.d,
+            e: self.a * inner.e + self.c * inner.f + self.e,
+            f: self.b * inner.e + self.d * inner.f + self.f,
+        }
+    }
+
+    pub(crate) fn apply(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.a * x + self.c * y + self.e, self.b * x + self.d * y + self.f)
+    }
+
+    pub(crate) fn inverse(&self) -> Mat {
+        let det = self.a * self.d - self.b * self.c;
+        let k = if det.abs() > f32::EPSILON { 1.0 / det } else { 0.0 };
+        let (a, b, c, d) = (self.d * k, -self.b * k, -self.c * k, self.a * k);
+        Mat { a, b, c, d, e: -(a * self.e + c * self.f), f: -(b * self.e + d * self.f) }
+    }
+
+    /// The same map with lengths divided by `scale` (device to logical).
+    fn logical(self, scale: f32) -> Mat {
+        Mat { e: self.e / scale, f: self.f / scale, ..self }
+    }
+
+    pub(crate) fn translation(x: f32, y: f32) -> Mat {
+        Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: x, f: y }
+    }
+
+    /// The device pixels covering `r` through the map: the bounds of its
+    /// corners, a pixel out for antialiasing. Empty stays empty.
+    pub(crate) fn rect(&self, r: IRect) -> IRect {
+        if damage::is_empty(&r) {
+            return r;
+        }
+        let r = crate::space::bounded(&r);
+        let corners = [(r.x0, r.y0), (r.x1, r.y0), (r.x0, r.y1), (r.x1, r.y1)].map(|(x, y)| self.apply(x as f32, y as f32));
+        let fold = |pick: fn(&(f32, f32)) -> f32, min: bool| corners.iter().map(pick).fold(if min { f32::INFINITY } else { f32::NEG_INFINITY }, |acc, v| if min { acc.min(v) } else { acc.max(v) });
+        let clamp = |v: f32| v.clamp(-(crate::space::LIMIT as f32), crate::space::LIMIT as f32) as i32;
+        IRect {
+            x0: clamp(crate::math::floor(fold(|p| p.0, true))) - 1,
+            y0: clamp(crate::math::floor(fold(|p| p.1, true))) - 1,
+            x1: clamp(crate::math::ceil(fold(|p| p.0, false))) + 1,
+            y1: clamp(crate::math::ceil(fold(|p| p.1, false))) + 1,
+        }
+    }
 }
 
 impl Place {
     /// The root's place: the canvas `canvas` is the only clip. Pixels
     /// outside it do not exist.
     pub(crate) fn root(canvas: IRect) -> Self {
-        Self { shift: (0, 0), clip: canvas, interior: canvas, clips: Rc::from(Vec::new()) }
+        Self { shift: (0, 0), clip: canvas, interior: canvas, clips: Rc::from(Vec::new()), matrix: None, base: (0, 0) }
     }
 
     /// `rect`, in content space, on the canvas within the clips.
     pub(crate) fn device(&self, rect: IRect) -> IRect {
-        crate::extent::place_device(&rect, self.shift.0, self.shift.1, &self.clip)
+        match &self.matrix {
+            Some(m) => crate::extent::place_device(&m.rect(rect), self.base.0, self.base.1, &self.clip),
+            None => crate::extent::place_device(&rect, self.shift.0, self.shift.1, &self.clip),
+        }
     }
 
     /// An opaque interior `rect` on the canvas: where clipping leaves it
     /// whole.
     pub(crate) fn device_opaque(&self, rect: IRect) -> IRect {
+        // Under a rotation, no rectangle is whole on the canvas.
+        if self.matrix.is_some() {
+            return IRect::default();
+        }
         let rect = crate::space::device(&crate::space::bounded(&rect), self.shift.0, self.shift.1, &self.interior);
         if damage::is_empty(&rect) { IRect::default() } else { rect }
     }
@@ -255,10 +339,10 @@ fn opaque_of(op: &PaintOp, scale: f32) -> (IRect, u32) {
 /// wholly, or not at all), unless a shadow could show through a
 /// translucent fill. Anything else: its opaque interior.
 fn flat_of(op: &PaintOp, opaque: IRect, scale: f32) -> [IRect; 2] {
-    if let PaintOp::Quad { bounds, background, border, dashed, radius, shadow, opacity, .. } = op {
+    if let PaintOp::Quad { bounds, background, border, dashed, radius, shadows, opacity, .. } = op {
         let whole = |v: f32| (v * scale - crate::math::round(v * scale)).abs() < 1e-3;
-        let solid = !matches!(background, Some(Background::Linear(..)));
-        if shadow.is_none()
+        let solid = matches!(background, None | Some(Background::Solid(_)));
+        if shadows.is_empty()
             && solid
             && !*dashed
             && radius.iter().all(|&r| r == 0.0)
@@ -268,7 +352,11 @@ fn flat_of(op: &PaintOp, opaque: IRect, scale: f32) -> [IRect; 2] {
             return [all, all];
         }
         let see_through = *opacity < 1.0 || !matches!(background, Some(Background::Solid(fill)) if rgba8(*fill) & 0xff == 0xff);
-        if shadow.is_none() || !see_through {
+        // An inset shadow draws inside the box: nothing is flat there.
+        if shadows.iter().any(|shadow| shadow.inset) {
+            return [opaque, IRect::default()];
+        }
+        if shadows.is_empty() || !see_through {
             let inset = max4(border);
             return rounded_cross(bounds.x + inset, bounds.y + inset, bounds.right() - inset, bounds.bottom() - inset, max4(radius), scale);
         }
@@ -315,17 +403,17 @@ fn run_footprint(text: &mut TextSystem, glyphs: &GlyphPlanes, font: u32, size: f
 /// run's is `run`, from its glyphs.
 fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
     match op {
-        PaintOp::Quad { bounds, shadow, .. } => {
+        PaintOp::Quad { bounds, shadows, .. } => {
             let mut rect = px_bounds(bounds, 0.0, scale, 0);
-            if let Some(shadow) = shadow {
-                // A canvas shadow blurs with sigma blur / 2; three sigma
-                // and the offset bound it.
-                let reach = 2.0 * shadow.blur + shadow.y.abs();
+            // An inset shadow stays inside the box.
+            for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
+                // A canvas shadow blurs with sigma blur / 2; three sigma,
+                // the spread and the offset bound it.
+                let reach = 2.0 * shadow.blur + shadow.spread.max(0.0) + shadow.x.abs().max(shadow.y.abs());
                 rect = damage::union(&rect, &px_bounds(bounds, reach, scale, 2));
             }
             rect
         }
-        PaintOp::Ring { bounds, width, .. } => px_bounds(bounds, *width, scale, 0),
         PaintOp::Glyphs { .. } => run,
         PaintOp::Path { bounds, view, commands, stroke, .. } => {
             let sx = if view.0 > 0.0 { bounds.width / view.0 } else { 1.0 };
@@ -365,23 +453,233 @@ fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
             let unit = bounds.width.min(bounds.height) / 24.0;
             px_bounds(bounds, stroke_width * unit, scale, 1)
         }
-        PaintOp::PushClip { .. } | PaintOp::PopClip => IRect::default(),
+        PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } | PaintOp::PushTransform { .. } | PaintOp::PopClip => IRect::default(),
     }
 }
 
 /// `el`'s layout rectangle as bounds, in content space.
-fn layout_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
+/// `el`'s laid-out rectangle, before any paint-time transform.
+fn raw_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
     tree.layout(&el).ok().map(|rect| Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]))
 }
 
+/// Where `el` shows: its layout rectangle through its own and its
+/// ancestors' paint-time transforms. Painting, clipping, extents and hit
+/// testing all read this, so a transform is part of where a pixel lands
+/// and of `inside` (`crate::hit`).
+fn layout_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
+    let bounds = raw_bounds(tree, el)?;
+    Some(tree.view(&el).map_or(bounds, |view| transform_of(view).rect(&bounds)))
+}
+
 fn view_bounds(el: ElView<'_>) -> Option<Bounds> {
-    el.layout().ok().map(|rect| Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]))
+    let bounds = el.layout().ok().map(|rect| Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]))?;
+    Some(transform_of(el).rect(&bounds))
+}
+
+/// An axis-aligned affine map: `(x, y)` to `(sx x + tx, sy y + ty)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Affine2 {
+    pub sx: f32,
+    pub sy: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Affine2 {
+    pub(crate) const IDENTITY: Affine2 = Affine2 { sx: 1.0, sy: 1.0, tx: 0.0, ty: 0.0 };
+
+    pub(crate) fn is_identity(&self) -> bool {
+        *self == Self::IDENTITY
+    }
+
+    /// `inner`, then this.
+    fn after(self, inner: Affine2) -> Affine2 {
+        Affine2 { sx: self.sx * inner.sx, sy: self.sy * inner.sy, tx: self.sx * inner.tx + self.tx, ty: self.sy * inner.ty + self.ty }
+    }
+
+    pub(crate) fn rect(&self, b: &Bounds) -> Bounds {
+        if self.is_identity() {
+            return *b;
+        }
+        let (x0, x1) = (self.sx * b.x + self.tx, self.sx * b.right() + self.tx);
+        let (y0, y1) = (self.sy * b.y + self.ty, self.sy * b.bottom() + self.ty);
+        Bounds::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs())
+    }
+
+    /// How much a length grows: the smaller scale (radii, stroke widths).
+    fn length(&self) -> f32 {
+        self.sx.abs().min(self.sy.abs())
+    }
+}
+
+// How many stored styles have a transform: none means no element needs
+// its ancestors walked.
+crate::local::ui_local! {
+    static TRANSFORMED: core::cell::Cell<usize> = core::cell::Cell::new(0);
+}
+
+/// `style`'s own transform for an element laid out at `bounds`, in layout
+/// coordinates: about its origin, scale then translation.
+fn local_transform(style: &crate::style::Style, bounds: &Bounds) -> Affine2 {
+    let Some(t) = style.transform else { return Affine2::IDENTITY };
+    let (ox, oy) = (bounds.x + bounds.width * t.origin[0], bounds.y + bounds.height * t.origin[1]);
+    Affine2 { sx: t.scale[0], sy: t.scale[1], tx: ox + t.translate[0] - t.scale[0] * ox, ty: oy + t.translate[1] - t.scale[1] * oy }
+}
+
+/// The transform from `el`'s layout coordinates to where it shows: its own
+/// and every ancestor's, innermost first.
+pub(crate) fn transform_of(el: ElView<'_>) -> Affine2 {
+    if TRANSFORMED.with(core::cell::Cell::get) == 0 {
+        return Affine2::IDENTITY;
+    }
+    let mut total = Affine2::IDENTITY;
+    let mut at = Some(el);
+    while let Some(view) = at {
+        if let (Some(data), Ok(rect)) = (view.context(), view.layout()) {
+            let bounds = Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]);
+            total = match data.style.sticky {
+                // Held in view first, then its own transform about where it holds.
+                Some(insets) => {
+                    let (dx, dy) = sticky_offset(view, insets, &bounds);
+                    let held = Bounds::new(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
+                    local_transform(&data.style, &held).after(Affine2 { sx: 1.0, sy: 1.0, tx: dx, ty: dy }.after(total))
+                }
+                None => local_transform(&data.style, &bounds).after(total),
+            };
+        }
+        at = view.parent();
+    }
+    total
+}
+
+/// How far a sticky element laid out at `bounds` moves to hold in view
+/// (`Style::sticky`, insets top, right, bottom, left): within its nearest
+/// scroll container's padding box as scrolled, each side with an inset no
+/// closer to that edge than the inset, and the element kept inside its
+/// parent's content box (the scrolled content when the parent is the
+/// scroll container, as CSS's containing block is). Nothing without a
+/// scroll container.
+pub(crate) fn sticky_offset(el: ElView<'_>, insets: [Option<f32>; 4], bounds: &Bounds) -> (f32, f32) {
+    let box_of = |view: ElView<'_>| view.layout().ok().map(|r| Bounds::new(r.x[0], r.y[0], r.x[1] - r.x[0], r.y[1] - r.y[0]));
+    let parent = el.parent();
+    let mut at = parent;
+    let mut container = None;
+    while let Some(view) = at {
+        if let Some(data) = view.context()
+            && let Some(scroll) = data.scroll()
+        {
+            container = Some((view, data, scroll));
+            break;
+        }
+        at = view.parent();
+    }
+    let Some((scroller, data, scroll)) = container else { return (0.0, 0.0) };
+    let Some(view_box) = box_of(scroller) else { return (0.0, 0.0) };
+    let [bt, br, bb, bl] = data.style.border;
+    // The scrollport, in the coordinates the content is laid out in.
+    let port = [view_box.x + bl + scroll.offset.0, view_box.y + bt + scroll.offset.1, view_box.right() - br + scroll.offset.0, view_box.bottom() - bb + scroll.offset.1];
+    // The parent's content box, unless the parent is the scroller.
+    let within = match parent {
+        Some(p) if p.context().is_some_and(|d| d.scroll().is_none()) => box_of(p).zip(p.context()).map(|(b, d)| {
+            let [pt, pr, pb, pl] = d.style.padding;
+            let [qt, qr, qb, ql] = d.style.border;
+            [b.x + pl + ql, b.y + pt + qt, b.right() - pr - qr, b.bottom() - pb - qb]
+        }),
+        _ => None,
+    };
+    let [top, right, bottom, left] = insets;
+    let axis = |start: Option<f32>, end: Option<f32>, lo: f32, hi: f32, port: (f32, f32), within: Option<(f32, f32)>| {
+        let mut d = 0.0f32;
+        if let Some(inset) = start {
+            d = d.max(port.0 + inset - lo);
+        }
+        if let Some(inset) = end {
+            d = d.min(port.1 - inset - hi);
+        }
+        match within {
+            Some((_, last)) if d > 0.0 => d.min((last - hi).max(0.0)),
+            Some((first, _)) if d < 0.0 => d.max((first - lo).min(0.0)),
+            _ => d,
+        }
+    };
+    let dx = axis(left, right, bounds.x, bounds.right(), (port[0], port[2]), within.map(|w| (w[0], w[2])));
+    let dy = axis(top, bottom, bounds.y, bounds.bottom(), (port[1], port[3]), within.map(|w| (w[1], w[3])));
+    (dx, dy)
+}
+
+/// Radii drawn on a box after a transform scaled lengths by `k`, on the
+/// box it shows as (`shown`): one rule for quads, clips and hit testing.
+fn shown_radii(radius: &[f32; 4], k: f32, shown: &Bounds) -> [f32; 4] {
+    crate::paint::corner_radii(shown.width, shown.height, radius.map(|r| r * k))
+}
+
+/// The box `el` shows as and the corner radii it is drawn and clipped
+/// with, in logical pixels: exactly its quad's and its clip's (the same
+/// `corner_radii` in its own space, then through its transforms). Hit
+/// testing tests this shape.
+pub(crate) fn shown_shape(tree: &LayoutTree<Node>, el: El) -> Option<(Bounds, [f32; 4])> {
+    let bounds = raw_bounds(tree, el)?;
+    let view = tree.view(&el).ok()?;
+    let radius = sided(view.context()?).radius;
+    Some(shape_of(&bounds, radius, &transform_of(view)))
+}
+
+/// A box laid out at `bounds` asking for `radius`, shown through `shown`:
+/// where it shows and its corner radii there, as its quad is painted
+/// (radii from `corner_radii`, then `mapped` when there is a transform).
+fn shape_of(bounds: &Bounds, radius: [f32; 4], shown: &Affine2) -> (Bounds, [f32; 4]) {
+    let local = crate::paint::corner_radii(bounds.width, bounds.height, radius);
+    if shown.is_identity() {
+        return (*bounds, local);
+    }
+    let rect = shown.rect(bounds);
+    (rect, shown_radii(&local, shown.length(), &rect))
+}
+
+/// `op` through `a`: positions and sizes through the map, widths and radii
+/// by its smaller scale. Glyph positions move with their planes.
+fn mapped(op: &PaintOp, a: Affine2) -> PaintOp {
+    let k = a.length();
+    match op {
+        PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => PaintOp::Quad {
+            bounds: a.rect(bounds),
+            background: background.clone(),
+            border: [border[0] * a.sy.abs(), border[1] * a.sx.abs(), border[2] * a.sy.abs(), border[3] * a.sx.abs()],
+            border_color: *border_color,
+            dashed: *dashed,
+            radius: shown_radii(radius, k, &a.rect(bounds)),
+            shadows: shadows
+                .iter()
+                .map(|shadow| crate::style::Shadow { x: shadow.x * a.sx, y: shadow.y * a.sy, blur: shadow.blur * k, spread: shadow.spread * k, ..*shadow })
+                .collect(),
+            opacity: *opacity,
+        },
+        PaintOp::Glyphs { font, size, color, skew, opacity, start, end } => {
+            PaintOp::Glyphs { font: *font, size: size * a.sy.abs(), color: *color, skew: *skew, opacity: *opacity, start: *start, end: *end }
+        }
+        PaintOp::Path { bounds, view, commands, fill, stroke, opacity } => {
+            PaintOp::Path { bounds: a.rect(bounds), view: *view, commands: commands.clone(), fill: *fill, stroke: stroke.map(|(color, width)| (color, width * k)), opacity: *opacity }
+        }
+        PaintOp::Icon { bounds, data, color, stroke_width, fill, opacity } => {
+            PaintOp::Icon { bounds: a.rect(bounds), data, color: *color, stroke_width: stroke_width * k, fill: *fill, opacity: *opacity }
+        }
+        PaintOp::PushClip { bounds, radius } => PaintOp::PushClip { bounds: a.rect(bounds), radius: shown_radii(radius, k, &a.rect(bounds)) },
+        other => other.clone(),
+    }
 }
 
 /// `el`'s layout bounds in device pixels of its content space (the pixels
 /// they touch), as its segment records them.
 pub(crate) fn device_bounds(tree: &LayoutTree<Node>, el: El, scale: f32) -> Option<IRect> {
     layout_bounds(tree, el).map(|bounds| px_bounds(&bounds, 0.0, scale, 0))
+}
+
+/// Whether `data` draws its subtree as one group at its opacity (when it
+/// has children): translucent content fades as one surface, with nothing
+/// below showing through between its parts.
+pub(crate) fn layers(data: &Node) -> bool {
+    data.style.opacity < 1.0
 }
 
 /// Whether `data` clips its children to its bounds.
@@ -398,9 +696,88 @@ pub(crate) fn scroll_shift(data: &Node, scale: f32) -> (i32, i32) {
     data.scroll().map_or((0, 0), |scroll| (device(scroll.offset.0, scroll.max.0), device(scroll.offset.1, scroll.max.1)))
 }
 
+/// `data`'s rotation, if it has one: about its origin in its bounds as
+/// shown (`bounds`), in device pixels of its content space.
+pub(crate) fn rotation_of(data: &Node, bounds: &Bounds, scale: f32) -> Option<Mat> {
+    let t = data.style.transform.filter(|t| t.rotate != 0.0)?;
+    let (px, py) = ((bounds.x + bounds.width * t.origin[0]) * scale, (bounds.y + bounds.height * t.origin[1]) * scale);
+    Some(Mat::rotation(px, py, t.rotate))
+}
+
+/// Where `el` itself draws, given where its parent's content lands: there,
+/// rotated by its own rotation, if it has one. The rotation opens a
+/// transform the renderer draws its operations and its subtree through.
+pub(crate) fn own_place(place: &Place, data: &Node, bounds: Option<Bounds>, scale: f32) -> Place {
+    let Some(r) = bounds.and_then(|bounds| rotation_of(data, &bounds, scale)) else { return place.clone() };
+    // The renderer draws in logical pixels already moved by the shift.
+    let (dx, dy) = place.offset(scale);
+    let bracket = Mat::translation(dx, dy).then(r.logical(scale)).then(Mat::translation(-dx, -dy));
+    let mut clips = place.clips.to_vec();
+    clips.push(PaintOp::PushTransform { matrix: [bracket.a, bracket.b, bracket.c, bracket.d, bracket.e, bracket.f] });
+    let (matrix, base) = match place.matrix {
+        Some(m) => (m.then(r), place.base),
+        // The first rotation: rectangles go through it from here.
+        None => (r, place.shift),
+    };
+    Place { matrix: Some(matrix), base, interior: IRect::default(), clips: clips.into(), ..place.clone() }
+}
+
+/// `el`'s rotation as shown, if it has one (see `rotation_of`).
+pub(crate) fn rotation_at(tree: &LayoutTree<Node>, el: El, scale: f32) -> Option<Mat> {
+    let data = tree.context(&el).ok().flatten()?;
+    rotation_of(data, &layout_bounds(tree, el)?, scale)
+}
+
+/// The rotations of `el` and its ancestors, composed (outermost last
+/// applied), in device pixels: where it shows, as `Place::matrix` and its
+/// own rotation give it.
+pub(crate) fn rotations_of(tree: &LayoutTree<Node>, el: El, scale: f32) -> Option<Mat> {
+    if TRANSFORMED.with(core::cell::Cell::get) == 0 {
+        return None;
+    }
+    let mut total: Option<Mat> = None;
+    let mut at = Some(el);
+    while let Some(current) = at {
+        if let Some(r) = rotation_at(tree, current, scale) {
+            total = Some(total.map_or(r, |inner| r.then(inner)));
+        }
+        at = tree.parent(&current).ok().flatten();
+    }
+    total
+}
+
+/// Where the logical rectangle `rect` of `el` shows when a rotation is on
+/// its path: its corners through, from `el` outward, each ancestor's scroll
+/// (on its content) and each element's rotation, as `Place` maps them.
+/// `None` without a rotation (the caller then subtracts scroll offsets).
+pub(crate) fn shown_corners(tree: &LayoutTree<Node>, el: El, rect: &Bounds, scale: f32) -> Option<[(f32, f32); 4]> {
+    rotations_of(tree, el, scale)?;
+    let mut corners = [(rect.x, rect.y), (rect.right(), rect.y), (rect.x, rect.bottom()), (rect.right(), rect.bottom())].map(|(x, y)| (x * scale, y * scale));
+    let mut at = Some(el);
+    let mut first = true;
+    while let Some(current) = at {
+        let Some(data) = tree.context(&current).ok().flatten() else { break };
+        if !first {
+            let (sx, sy) = scroll_shift(data, scale);
+            corners = corners.map(|(x, y)| (x - sx as f32, y - sy as f32));
+        }
+        if let Some(r) = rotation_at(tree, current, scale) {
+            corners = corners.map(|(x, y)| r.apply(x, y));
+        }
+        first = false;
+        at = tree.parent(&current).ok().flatten();
+    }
+    Some(corners.map(|(x, y)| (x / scale, y / scale)))
+}
+
+/// Whether `data` rotates what it and its subtree draw.
+pub(crate) fn rotates(data: &Node) -> bool {
+    data.style.transform.is_some_and(|t| t.rotate != 0.0)
+}
+
 /// Where `el`'s children land, given where `el` does.
 pub(crate) fn child_place(tree: &LayoutTree<Node>, el: El, data: &Node, place: &Place, scale: f32) -> Place {
-    if !clips(data) {
+    if !clips(data) && !rotates(data) {
         return place.clone();
     }
     child_place_within(layout_bounds(tree, el), data, place, scale)
@@ -408,8 +785,10 @@ pub(crate) fn child_place(tree: &LayoutTree<Node>, el: El, data: &Node, place: &
 
 /// `child_place` for an element whose layout bounds are `bounds`.
 fn child_place_within(bounds: Option<Bounds>, data: &Node, place: &Place, scale: f32) -> Place {
+    let own = own_place(place, data, bounds, scale);
+    let place = &own;
     if !clips(data) {
-        return place.clone();
+        return own.clone();
     }
     // Without layout the element has no bounds to clip to, and nothing
     // under it paints: its children's clip is empty (`extent::nests`).
@@ -419,13 +798,132 @@ fn child_place_within(bounds: Option<Bounds>, data: &Node, place: &Place, scale:
     let (dx, dy) = place.offset(scale);
     let drawn = Bounds::new(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
     let mut clips = place.clips.to_vec();
-    clips.push(PaintOp::PushClip { bounds: drawn, radius: data.style.radius });
+    let radius = crate::paint::corner_radii(drawn.width, drawn.height, sided(data).radius);
+    clips.push(PaintOp::PushClip { bounds: drawn, radius });
     let (sx, sy) = scroll_shift(data, scale);
     Place {
         shift: crate::space::scrolled(place.shift.0, place.shift.1, sx, sy),
         clip: place.device(px_bounds(&bounds, 0.0, scale, 0)),
-        interior: damage::intersection(&place.interior, &shifted(clip_interior(&bounds, &data.style.radius, scale), place.shift)),
+        interior: if place.matrix.is_some() { IRect::default() } else { damage::intersection(&place.interior, &shifted(clip_interior(&bounds, &radius, scale), place.shift)) },
         clips: clips.into(),
+        // Inside a rotation, the scroll moves the content before the
+        // rotation does: it goes into the map.
+        matrix: place.matrix.map(|m| m.then(Mat::translation(-(sx as f32), -(sy as f32)))),
+        base: place.base,
+    }
+}
+
+/// An outline as a border-only quad around `bounds`: each side `offset`
+/// out and then its own width wide; rounded corners grow with it, as CSS
+/// outlines follow `border-radius`.
+pub(crate) fn outline_quad(bounds: Bounds, style: &crate::style::Style, color: Rgba, opacity: f32) -> PaintOp {
+    let [top, right, bottom, left] = style.outline;
+    let offset = style.outline_offset;
+    let outer = Bounds::new(bounds.x - offset - left, bounds.y - offset - top, bounds.width + 2.0 * offset + left + right, bounds.height + 2.0 * offset + top + bottom);
+    // Top-left, top-right, bottom-right, bottom-left, each with its two sides.
+    let sides = [(top, left), (top, right), (bottom, right), (bottom, left)];
+    let radius = core::array::from_fn(|corner| {
+        let r = style.radius[corner];
+        let (a, b) = sides[corner];
+        if r > 0.0 { (r + offset + a.max(b)).max(0.0) } else { 0.0 }
+    });
+    let radius = crate::paint::corner_radii(outer.width, outer.height, radius);
+    PaintOp::Quad { bounds: outer, background: None, border: style.outline, border_color: [color; 4], dashed: style.outline_dashed, radius, shadows: Vec::new(), opacity }
+}
+
+/// The quads of `el`'s gap rules, column rules first: in a grid along its
+/// tracks (broken where an item spans the gap unless the rule is full), in
+/// a stack midway between consecutive items.
+fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opacity: f32, ops: &mut Vec<PaintOp>) {
+    use crate::style::RuleExtent;
+    let Ok(view) = tree.view(&el) else { return };
+    let quad = |ops: &mut Vec<PaintOp>, rule: &crate::style::ResolvedRule, vertical: bool, at: f32, from: f32, to: f32| {
+        let (from, to) = (from + rule.inset, to - rule.inset);
+        if to <= from || rule.width <= 0.0 { return; }
+        let bounds = if vertical { Bounds::new(at - rule.width / 2.0, from, rule.width, to - from) } else { Bounds::new(from, at - rule.width / 2.0, to - from, rule.width) };
+        ops.push(PaintOp::Quad { bounds, background: Some(Background::Solid(rule.color)), border: [0.0; 4], border_color: [rule.color; 4], dashed: false, radius: [0.0; 4], shadows: Vec::new(), opacity });
+    };
+    let in_flow = |child: &NodeView<'_, Node>| !child.params().disabled && !child.params().free_placement;
+    if let Some(geometry) = view.grid_geometry() {
+        // Each in-flow item's columns and rows, `[start, end)`.
+        let x_main = matches!(geometry.main_axis, craft_layout::Axis::X);
+        let items: Vec<[[u32; 2]; 2]> = view.children().filter(in_flow).filter_map(|child| {
+            let [main, cross] = child.grid_cell()?;
+            let span = child.params().grid_span;
+            let (column, row, columns, rows) = if x_main { (main, cross, span.x, span.y) } else { (cross, main, span.y, span.x) };
+            Some([[column, column + u32::from(columns.max(1))], [row, row + u32::from(rows.max(1))]])
+        }).collect();
+        let tracks = [&geometry.columns, &geometry.rows];
+        for axis in 0..2 {
+            let Some(rule) = style.gap_rules[axis] else { continue };
+            let (across, along) = (tracks[axis], tracks[1 - axis]);
+            if along.is_empty() { continue; }
+            for gap in 1..across.len() {
+                let at = (across[gap - 1][1] + across[gap][0]) / 2.0;
+                if rule.extent == RuleExtent::Full {
+                    quad(ops, &rule, axis == 0, at, along[0][0], along[along.len() - 1][1]);
+                    continue;
+                }
+                // Runs of tracks along the gap that no item crosses.
+                let mut start: Option<f32> = None;
+                for (index, track) in along.iter().enumerate() {
+                    let crossed = items.iter().any(|item| {
+                        let [a, b] = item[axis];
+                        let [c, d] = item[1 - axis];
+                        a < gap as u32 && b > gap as u32 && c <= index as u32 && d > index as u32
+                    });
+                    match (crossed, start) {
+                        (false, None) => start = Some(track[0]),
+                        (true, Some(from)) => { quad(ops, &rule, axis == 0, at, from, along[index - 1][1]); start = None; }
+                        _ => {}
+                    }
+                }
+                if let Some(from) = start { quad(ops, &rule, axis == 0, at, from, along[along.len() - 1][1]); }
+            }
+        }
+        return;
+    }
+    // A stack: between consecutive items, across its content box.
+    let Some(axis) = style.main_axis() else { return };
+    let main = if axis == craft_layout::Axis::X { 0 } else { 1 };
+    let Some(rule) = style.gap_rules[main] else { return };
+    let Ok(own) = view.layout() else { return };
+    let pad = [[style.padding[3] + style.border[3], style.padding[1] + style.border[1]], [style.padding[0] + style.border[0], style.padding[2] + style.border[2]]];
+    let cross = if main == 0 { [own.y[0] + pad[1][0], own.y[1] - pad[1][1]] } else { [own.x[0] + pad[0][0], own.x[1] - pad[0][1]] };
+    let mut ranges: Vec<[f32; 2]> = view.children().filter(in_flow).filter_map(|child| child.layout().ok()).map(|r| if main == 0 { r.x } else { r.y }).collect();
+    ranges.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for pair in ranges.windows(2) {
+        quad(ops, &rule, main == 0, (pair[0][1] + pair[1][0]) / 2.0, cross[0], cross[1]);
+    }
+}
+
+/// `data`'s style as it is drawn and hit: right to left (`Node::rtl`), its
+/// left and right sides traded (padding, borders and their colors, corner
+/// radii, outline), so it mirrors in its parent as its layout does
+/// (`style::layout_params` trades its padding, borders and margins).
+pub(crate) fn sided(data: &Node) -> alloc::borrow::Cow<'_, crate::style::Style> {
+    if !data.rtl {
+        return alloc::borrow::Cow::Borrowed(&**data.style);
+    }
+    let mut style = (**data.style).clone();
+    let swap = |[top, right, bottom, left]: [f32; 4]| [top, left, bottom, right];
+    style.padding = swap(style.padding);
+    style.border = swap(style.border);
+    style.outline = swap(style.outline);
+    let [ct, cr, cb, cl] = style.border_color;
+    style.border_color = [ct, cl, cb, cr];
+    let [tl, tr, br, bl] = style.radius;
+    style.radius = [tr, tl, bl, br];
+    alloc::borrow::Cow::Owned(style)
+}
+
+/// Text alignment as drawn: right to left, left and right trade places
+/// (so the default, left, is the start).
+pub(crate) fn sided_align(align: TextAlign, rtl: bool) -> TextAlign {
+    match align {
+        TextAlign::Left if rtl => TextAlign::Right,
+        TextAlign::Right if rtl => TextAlign::Left,
+        other => other,
     }
 }
 
@@ -435,23 +933,31 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
     if !inherited.visible || !Graph::visible(data) {
         return segment;
     }
-    let Some(bounds) = layout_bounds(tree, el) else { return segment };
+    // Built where it is laid out, then moved where it shows (`mapped`).
+    let Some(bounds) = raw_bounds(tree, el) else { return segment };
+    let shown = tree.view(&el).map_or(Affine2::IDENTITY, transform_of);
     let resolved_text = if *data.sets_text { data.style.text.inherit(&inherited.text) } else { inherited.text };
     let opacity = inherited.opacity * data.style.opacity;
-    let style = &data.style;
-    segment.bounds = px_bounds(&bounds, 0.0, scale, 0);
+    let sided_style = sided(data);
+    let style = &*sided_style;
+    segment.bounds = px_bounds(&shown.rect(&bounds), 0.0, scale, 0);
     let mut body = SegmentBody::default();
     let ops = &mut body.ops;
     let glyphs = &mut body.glyphs;
     if style.visible {
         let has_border = style.border.iter().any(|&w| w > 0.0);
-        if style.bg.is_some() || has_border || style.shadow.is_some() {
-            let border_color = style.border_color.unwrap_or_else(|| crate::theme::colors().border.resolve(&crate::theme::current_theme()));
-            ops.push(PaintOp::Quad { bounds, background: style.bg.clone(), border: style.border, border_color, dashed: style.dashed, radius: style.radius, shadow: style.shadow, opacity });
+        if style.bg.is_some() || has_border || !style.shadows.is_empty() {
+            let theme_border = || crate::theme::colors().border.resolve(&crate::theme::current_theme());
+            let border_color = style.border_color.map(|side| side.unwrap_or_else(theme_border));
+            let radius = crate::paint::corner_radii(bounds.width, bounds.height, style.radius);
+            ops.push(PaintOp::Quad { bounds, background: style.bg.clone(), border: style.border, border_color, dashed: style.dashed, radius, shadows: style.shadows.clone(), opacity });
         }
-        if style.ring > 0.0 {
-            let color = style.ring_color.unwrap_or_else(|| crate::theme::colors().ring.resolve(&crate::theme::current_theme()));
-            ops.push(PaintOp::Ring { bounds, width: style.ring, color: color.with_alpha(opacity), radius: style.radius });
+        if style.gap_rules.iter().any(Option::is_some) {
+            gap_rules(tree, el, style, opacity, ops);
+        }
+        if style.outline.iter().any(|&w| w > 0.0) {
+            let color = style.outline_color.unwrap_or_else(|| crate::theme::colors().ring.resolve(&crate::theme::current_theme()));
+            ops.push(outline_quad(bounds, style, color, opacity));
         }
         let content = Bounds::new(
             bounds.x + style.padding[3] + style.border[3],
@@ -464,10 +970,10 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
             && let Some(font) = block.font
         {
             let resolved = &data.text_style();
-            let lines = if resolved.nowrap { block.lines(None) } else { block.lines_within(content.width, scale) };
+            let lines = if resolved.no_wrap { block.lines(None) } else { block.lines_within(content.width, scale) };
             let ellipsis = if resolved.ellipsis { text.ellipsis(font, resolved.size) } else { None };
             let lines = if ellipsis.is_some() { &lines[..lines.len().min(1)] } else { &lines[..] };
-            let align = match resolved.align {
+            let align = match sided_align(resolved.align, data.rtl) {
                 TextAlign::Left => 0.0,
                 TextAlign::Center => 0.5,
                 TextAlign::Right => 1.0,
@@ -500,10 +1006,10 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
                         bounds: Bounds::new(left, baseline + offset, width, thickness),
                         background: Some(Background::Solid(resolved.color)),
                         border: [0.0; 4],
-                        border_color: Rgba::TRANSPARENT,
+                        border_color: [Rgba::TRANSPARENT; 4],
                         dashed: false,
                         radius: [0.0; 4],
-                        shadow: None,
+                        shadows: Vec::new(),
                         opacity,
                     });
                 }
@@ -521,7 +1027,7 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
                         opacity,
                     }),
                     CanvasOp::Text { x, y, text: label, size, color, align } => {
-                        let format = TextFormat { size: *size, weight: 400, italic: false, tracking: 0.0, line_height: size * 1.2 };
+                        let format = TextFormat { size: *size, weight: 400, italic: false, tracking: 0.0, line_height: size * 1.2, rtl: false };
                         let block = text.layout(label, format);
                         let Some(font) = block.font else { continue };
                         let lines = block.lines(None);
@@ -542,7 +1048,17 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
             }
         }
         if let Some(icon) = data.icon() {
-            ops.push(PaintOp::Icon { bounds: content, data: icon.data, color: resolved_text.color, stroke_width: icon.stroke_width, fill: icon.fill, opacity });
+            let path = if data.rtl { icon.mirrored.unwrap_or(icon.data) } else { icon.data };
+            ops.push(PaintOp::Icon { bounds: content, data: path, color: resolved_text.color, stroke_width: icon.stroke_width, fill: icon.fill, opacity });
+        }
+    }
+    if !shown.is_identity() {
+        body.ops = body.ops.iter().map(|op| mapped(op, shown)).collect();
+        for x in &mut body.glyphs.x {
+            *x = shown.sx * *x + shown.tx;
+        }
+        for y in &mut body.glyphs.y {
+            *y = shown.sy * *y + shown.ty;
         }
     }
     body.footprints = body
@@ -560,7 +1076,7 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
     body.flat = body.ops.iter().zip(&body.opaque).map(|(op, &(opaque, _))| flat_of(op, opaque, scale)).collect();
     segment.drawn = body.footprints.iter().fold(IRect::default(), |drawn, footprint| damage::union(&drawn, footprint));
     if clips(data) {
-        body.clip = Some((bounds, style.radius));
+        body.clip = Some(shape_of(&bounds, style.radius, &shown));
     }
     if !body.ops.is_empty() || body.clip.is_some() {
         segment.body = Some(Box::new(body));
@@ -573,17 +1089,16 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
 fn translated(op: &PaintOp, dx: f32, dy: f32) -> PaintOp {
     let moved = |b: &Bounds| Bounds::new(b.x + dx, b.y + dy, b.width, b.height);
     match op {
-        PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadow, opacity } => PaintOp::Quad {
+        PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => PaintOp::Quad {
             bounds: moved(bounds),
             background: background.clone(),
             border: *border,
             border_color: *border_color,
             dashed: *dashed,
             radius: *radius,
-            shadow: *shadow,
+            shadows: shadows.clone(),
             opacity: *opacity,
         },
-        PaintOp::Ring { bounds, width, color, radius } => PaintOp::Ring { bounds: moved(bounds), width: *width, color: *color, radius: *radius },
         PaintOp::Path { bounds, view, commands, fill, stroke, opacity } => {
             PaintOp::Path { bounds: moved(bounds), view: *view, commands: commands.clone(), fill: *fill, stroke: *stroke, opacity: *opacity }
         }
@@ -811,7 +1326,8 @@ impl Graph {
         let segment = compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale);
         scratch.pieces.clear();
         if !scratch.full {
-            diff_damage(&data.segment, &segment, place, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
+            let own = own_place(place, data, layout_bounds(&self.tree, el), self.scale);
+            diff_damage(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
         }
         let clipping = clips(data);
         let extent = crate::extent::own_extent(&segment.drawn, &segment.bounds);
@@ -833,6 +1349,12 @@ impl Graph {
     fn close_recompute(&mut self, done: Recompute, scratch: &mut Scratch) -> IRect {
         let Recompute { el, segment, extent, children, .. } = done;
         scratch.lists.push(children);
+        // Rotated: its subtree's extent, through the rotation, in its
+        // parent's content space.
+        let extent = match self.data(el).zip(layout_bounds(&self.tree, el)).and_then(|(data, bounds)| rotation_of(data, &bounds, self.scale)) {
+            Some(r) => r.rect(extent),
+            None => extent,
+        };
         let frame = self.frame;
         let mut moved = false;
         if let Some(data) = self.data_mut(el) {
@@ -852,6 +1374,24 @@ impl Graph {
     /// shows now (its extent before a reorder, its clip region before a
     /// scroll) is added at once.
     pub(crate) fn invalidate_with(&mut self, el: El, flags: u8) {
+        // Inside a rotated element, a change reaches the canvas through its
+        // rotated extent: the outermost rotated ancestor recomputes its
+        // whole subtree (and so that extent) too.
+        if TRANSFORMED.with(core::cell::Cell::get) != 0 {
+            let mut outermost = None;
+            let mut at = self.parent(el);
+            while let Some(ancestor) = at {
+                if self.data(ancestor).is_some_and(rotates) {
+                    outermost = Some(ancestor);
+                }
+                at = self.parent(ancestor);
+            }
+            if let Some(rotated) = outermost
+                && self.data(rotated).is_some_and(|data| data.queued & dirty::SUBTREE == 0)
+            {
+                self.invalidate_with(rotated, dirty::OWN | dirty::SUBTREE | dirty::FORCE);
+            }
+        }
         self.paint_dirty = true;
         if flags & (dirty::REGION | dirty::FORCE) != 0 {
             self.damage_shown(el, flags);
@@ -880,7 +1420,7 @@ impl Graph {
         if flags & dirty::FORCE != 0 {
             shown = place.device(data.extent.get());
         } else if clips(data) {
-            shown = place.device(data.segment.bounds);
+            shown = own_place(&place, data, layout_bounds(&self.tree, el), self.scale).device(data.segment.bounds);
         }
         damage::add_damage::<crate::memory::Heap>(&mut self.damage, shown);
     }
@@ -982,6 +1522,8 @@ impl Graph {
                 open: Vec::new(),
                 places: vec![Place::root(canvas)],
                 clipped: Vec::new(),
+                layered: Vec::new(),
+                transformed: Vec::new(),
             };
             if let Ok(body) = self.tree.view(&self.body) {
                 crate::walk::walk::<crate::memory::Heap, _>(&mut visit, body);
@@ -1030,6 +1572,13 @@ impl Graph {
                 break;
             }
             let widened = crate::plan::widen::<crate::memory::Heap>(rects.clone(), &shapes, canvas);
+            // Widened rectangles can come to cover others; a pass over a
+            // covered one would draw its pixels twice.
+            let mut normal = Vec::with_capacity(widened.len());
+            for rect in widened {
+                damage::add_damage::<crate::memory::Heap>(&mut normal, rect);
+            }
+            let widened = normal;
             if widened == rects {
                 // Settled on the shapes these very rectangles meet.
                 self.damage = rects;
@@ -1085,6 +1634,12 @@ impl Graph {
             let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
             let region = self.data(el).is_some_and(clips);
             self.invalidate_with(el, if region { flags } else { flags & !dirty::REGION });
+            // Gap rules follow the children.
+            if let Some(parent) = self.parent(el)
+                && self.data(parent).is_some_and(|data| data.style.gap_rules.iter().any(Option::is_some))
+            {
+                self.invalidate_with(parent, flags & !dirty::REGION);
+            }
         }
     }
 
@@ -1105,6 +1660,10 @@ impl Graph {
             children: Vec<El>,
             next: usize,
             clip: bool,
+            /// Its subtree is a layer (group opacity), closed after the clip.
+            layer: bool,
+            /// It rotates: a transform opened first, closed last.
+            transform: bool,
             inherited: Inherited,
             place: Place,
         }
@@ -1116,21 +1675,33 @@ impl Graph {
             }
             let segment = compute_segment(&graph.tree, &mut graph.text, el, data, inherited, graph.scale);
             let offset = place.offset(graph.scale);
+            let mut children = Vec::new();
+            Graph::paint_order(&graph.tree, el, data, &mut children);
+            let own = own_place(place, data, layout_bounds(&graph.tree, el), graph.scale);
+            let transform = own.clips.len() > place.clips.len();
+            if transform && let Some(push) = own.clips.last() {
+                scene.ops.push(push.clone());
+            }
+            let layer = layers(data) && !children.is_empty();
+            if layer {
+                scene.ops.push(PaintOp::PushLayer { opacity: data.style.opacity });
+            }
             for index in 0..segment.ops.len() {
                 append_op(scene, &segment, index, offset);
             }
             let next_inherited = inherited.child(data);
             let next = child_place(&graph.tree, el, data, place, graph.scale);
-            let mut children = Vec::new();
-            Graph::paint_order(&graph.tree, el, data, &mut children);
             if children.is_empty() {
+                if transform {
+                    scene.ops.push(PaintOp::PopClip);
+                }
                 return None;
             }
-            let clip = next.clips.len() > place.clips.len();
+            let clip = next.clips.len() > own.clips.len();
             if clip && let Some(push) = next.clips.last() {
                 scene.ops.push(push.clone());
             }
-            Some(Open { children, next: 0, clip, inherited: next_inherited, place: next })
+            Some(Open { children, next: 0, clip, layer, transform, inherited: next_inherited, place: next })
         };
         if let Some(open) = visit(self, el, inherited, place, scene) {
             stack.push(open);
@@ -1144,10 +1715,16 @@ impl Graph {
                 }
                 continue;
             }
-            if let Some(done) = stack.pop()
-                && done.clip
-            {
-                scene.ops.push(PaintOp::PopClip);
+            if let Some(done) = stack.pop() {
+                if done.clip {
+                    scene.ops.push(PaintOp::PopClip);
+                }
+                if done.layer {
+                    scene.ops.push(PaintOp::PopClip);
+                }
+                if done.transform {
+                    scene.ops.push(PaintOp::PopClip);
+                }
             }
         }
     }
@@ -1167,7 +1744,9 @@ impl crate::extent::Grow for GrowTree<'_> {
 
     fn grows_into(&self, c: El, p: El) -> bool {
         let Some(parent) = self.graph.data(p) else { return false };
-        !self.graph.data(c).is_some_and(|data| !Graph::visible(data)) && !clips(parent)
+        // A rotated element's extent is its subtree's, rotated: it is
+        // recomputed whole (`recompute`), not grown into.
+        !self.graph.data(c).is_some_and(|data| !Graph::visible(data)) && !clips(parent) && !rotates(parent)
     }
 
     fn ext_of(&self, n: El) -> IRect {
@@ -1219,6 +1798,10 @@ struct EmitWalk<'a> {
     places: Vec<Place>,
     /// For each node entered, the passes its clip opened in.
     clipped: Vec<Option<u64>>,
+    /// For each node entered, the passes its layer opened in.
+    layered: Vec<Option<u64>>,
+    /// For each node entered, the passes its rotation opened in.
+    transformed: Vec<Option<u64>>,
 }
 
 impl<'a> crate::walk::Walk for EmitWalk<'a> {
@@ -1232,9 +1815,30 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
         let (Some(place), Some(data)) = (self.places.last().cloned(), el.context()) else {
             self.places.push(Place::root(IRect::default()));
             self.clipped.push(None);
+            self.layered.push(None);
+            self.transformed.push(None);
             return;
         };
         let mask = meeting(self.damage, all_of(self.damage), &place.device(data.extent.get()));
+        // A rotation opens first: its own units and its subtree draw through it.
+        let bounds = view_bounds(el);
+        let own = own_place(&place, data, bounds, self.scale);
+        let transform = own.clips.len() > place.clips.len();
+        if transform && let Some(push) = own.clips.last() {
+            for_each_rect(mask, |r| self.passes[r].ops.push(push.clone()));
+            self.open.push(push.clone());
+        }
+        self.transformed.push(transform.then_some(mask));
+        let place = own;
+        // A translucent element with children is one group: the layer opens
+        // before its own units and closes after its subtree.
+        let layer = layers(data) && Graph::visible(data) && el.first_child().is_some();
+        if layer {
+            let push = PaintOp::PushLayer { opacity: data.style.opacity };
+            for_each_rect(mask, |r| self.passes[r].ops.push(push.clone()));
+            self.open.push(push);
+        }
+        self.layered.push(layer.then_some(mask));
         let segment = &data.segment;
         let drawn = meeting(self.damage, mask, &place.device(segment.drawn));
         if drawn != 0 {
@@ -1252,7 +1856,7 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
                 });
             }
         }
-        let next = child_place_within(view_bounds(el), data, &place, self.scale);
+        let next = child_place_within(bounds, data, self.places.last().unwrap_or(&place), self.scale);
         let clip = next.clips.len() > place.clips.len() && el.first_child().is_some();
         if clip {
             let push = next.clips[next.clips.len() - 1].clone();
@@ -1270,6 +1874,14 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
     fn leave(&mut self, _: ElView<'a>) {
         self.places.pop();
         if let Some(Some(mask)) = self.clipped.pop() {
+            self.open.pop();
+            for_each_rect(mask, |r| self.passes[r].ops.push(PaintOp::PopClip));
+        }
+        if let Some(Some(mask)) = self.layered.pop() {
+            self.open.pop();
+            for_each_rect(mask, |r| self.passes[r].ops.push(PaintOp::PopClip));
+        }
+        if let Some(Some(mask)) = self.transformed.pop() {
             self.open.pop();
             for_each_rect(mask, |r| self.passes[r].ops.push(PaintOp::PopClip));
         }
@@ -1313,10 +1925,11 @@ impl<'a> crate::walk::Walk for OccludeWalk<'a> {
                 }
             }
         } else if !moved {
+            let own = own_place(&place, data, view_bounds(el), self.scale);
             for (i, &(opaque, _)) in data.segment.opaque.iter().enumerate() {
-                let cover = place.device_opaque(opaque);
+                let cover = own.device_opaque(opaque);
                 if !damage::is_empty(&cover) && self.rects.iter().any(|rect| damage::intersects(rect, &cover)) {
-                    self.covers.push(crate::plan::Cover { footprint: place.device(data.segment.footprints[i]), opaque: cover });
+                    self.covers.push(crate::plan::Cover { footprint: own.device(data.segment.footprints[i]), opaque: cover });
                 }
             }
         }
@@ -1372,6 +1985,11 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
         };
         let segment = &data.segment;
         let all = all_of(self.rects);
+        let parent = place;
+        let bounds = view_bounds(el);
+        let place = own_place(&parent, data, bounds, self.scale);
+        // Under a rotation nothing is pixel-aligned: no flat parts.
+        let rotated = place.matrix.is_some();
         if meeting(self.rects, all, &place.device(segment.drawn)) != 0 {
             for (i, op) in segment.ops.iter().enumerate() {
                 let shape = place.device(segment.footprints[i]);
@@ -1385,18 +2003,23 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
                             self.push(glyph, [IRect::default(); 2]);
                         }
                     }
-                    _ => self.push(shape, segment.flat[i].map(|flat| place.device(flat))),
+                    _ => self.push(shape, if rotated { [IRect::default(); 2] } else { segment.flat[i].map(|flat| place.device(flat)) }),
                 }
             }
         }
         if let Some((bounds, radius)) = segment.clip
             && el.first_child().is_some()
         {
-            let shape = damage::intersection(&shifted(segment.bounds, place.shift), &self.canvas);
-            let cross = rounded_cross(bounds.x, bounds.y, bounds.right(), bounds.bottom(), max4(&radius), self.scale);
-            self.push(shape, cross.map(|flat| shifted(flat, place.shift)));
+            if rotated {
+                let shape = damage::intersection(&place.device(segment.bounds), &self.canvas);
+                self.push(shape, [IRect::default(); 2]);
+            } else {
+                let shape = damage::intersection(&shifted(segment.bounds, place.shift), &self.canvas);
+                let cross = rounded_cross(bounds.x, bounds.y, bounds.right(), bounds.bottom(), max4(&radius), self.scale);
+                self.push(shape, cross.map(|flat| shifted(flat, place.shift)));
+            }
         }
-        self.places.push(child_place_within(view_bounds(el), data, &place, self.scale));
+        self.places.push(child_place_within(bounds, data, &parent, self.scale));
     }
 
     fn kids_of(&mut self, el: ElView<'a>) -> Vec<ElView<'a>> {
@@ -1525,4 +2148,9 @@ fn for_each_rect(mask: u64, mut f: impl FnMut(usize)) {
         f(r);
         rest &= rest - 1;
     }
+}
+
+/// Count a stored style with a transform in (`on`) or out.
+pub(crate) fn count_transformed(on: bool) {
+    TRANSFORMED.with(|count| count.set(if on { count.get() + 1 } else { count.get().saturating_sub(1) }));
 }

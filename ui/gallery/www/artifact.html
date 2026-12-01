@@ -14,6 +14,97 @@
 <p id="status" role="status">Loading the gallery…</p>
 <script type="module">
 /**
+ * @returns {number}
+ */
+export function craft_a11y() {
+    const ret = wasm.craft_a11y();
+    return ret >>> 0;
+}
+
+/**
+ * @param {number} id
+ * @param {number} action
+ */
+export function craft_a11y_action(id, action) {
+    wasm.craft_a11y_action(id, action);
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_a11y_ptr() {
+    const ret = wasm.craft_a11y_ptr();
+    return ret >>> 0;
+}
+
+export function craft_commit() {
+    wasm.craft_commit();
+}
+
+export function craft_compose() {
+    wasm.craft_compose();
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_copy() {
+    const ret = wasm.craft_copy();
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_cursor() {
+    const ret = wasm.craft_cursor();
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_cut() {
+    const ret = wasm.craft_cut();
+    return ret >>> 0;
+}
+
+/**
+ * @param {number} now
+ * @returns {number}
+ */
+export function craft_frame(now) {
+    const ret = wasm.craft_frame(now);
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_frame_ptr() {
+    const ret = wasm.craft_frame_ptr();
+    return ret >>> 0;
+}
+
+/**
+ * @param {number} font
+ * @param {number} glyph
+ * @returns {number}
+ */
+export function craft_glyph(font, glyph) {
+    const ret = wasm.craft_glyph(font, glyph);
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_glyph_ptr() {
+    const ret = wasm.craft_glyph_ptr();
+    return ret >>> 0;
+}
+
+/**
  * Draw with WebGPU into `canvas` from now on. Fails, and changes nothing,
  * when the browser has no WebGPU adapter.
  * @param {HTMLCanvasElement} canvas
@@ -26,7 +117,7 @@ export function craft_gpu_attach(canvas) {
 
 /**
  * Advance the app to `now` and, if anything changed (or `force`, as after
- * a resize), draw the whole frame into the `width` × `height` canvas at
+ * a resize), draw the frame's damage into the `width` × `height` canvas at
  * `scale` device pixels per logical pixel. Whether a frame was presented.
  * @param {number} now
  * @param {number} width
@@ -38,6 +129,177 @@ export function craft_gpu_attach(canvas) {
 export function craft_gpu_frame(now, width, height, scale, force) {
     const ret = wasm.craft_gpu_frame(now, width, height, scale, force);
     return ret !== 0;
+}
+
+/**
+ * @param {number} id
+ * @returns {number}
+ */
+export function craft_icon(id) {
+    const ret = wasm.craft_icon(id);
+    return ret >>> 0;
+}
+
+/**
+ * @param {number} id
+ * @returns {number}
+ */
+export function craft_icon_ptr(id) {
+    const ret = wasm.craft_icon_ptr(id);
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_ime() {
+    const ret = wasm.craft_ime();
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_ime_ptr() {
+    const ret = wasm.craft_ime_ptr();
+    return ret >>> 0;
+}
+
+/**
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function craft_input(text) {
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.craft_input(ptr0, len0);
+    return ret !== 0;
+}
+
+/**
+ * @param {number} x
+ * @param {number} y
+ * @returns {number}
+ */
+export function craft_inspect(x, y) {
+    const ret = wasm.craft_inspect(x, y);
+    return ret >>> 0;
+}
+
+/**
+ * @param {number} code
+ * @param {number} modifiers
+ */
+export function craft_key(code, modifiers) {
+    wasm.craft_key(code, modifiers);
+}
+
+/**
+ * @param {number} code
+ */
+export function craft_locale(code) {
+    wasm.craft_locale(code);
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_open_url() {
+    const ret = wasm.craft_open_url();
+    return ret >>> 0;
+}
+
+export function craft_paste() {
+    wasm.craft_paste();
+}
+
+/**
+ * @param {number} scale
+ */
+export function craft_pixel_scale(scale) {
+    wasm.craft_pixel_scale(scale);
+}
+
+/**
+ * @param {number} kind
+ * @param {number} x
+ * @param {number} y
+ * @param {number} button
+ * @param {number} modifiers
+ */
+export function craft_pointer(kind, x, y, button, modifiers) {
+    wasm.craft_pointer(kind, x, y, button, modifiers);
+}
+
+/**
+ * @param {number} code
+ * @param {number} on
+ */
+export function craft_pref(code, on) {
+    wasm.craft_pref(code, on);
+}
+
+export function craft_repaint_all() {
+    wasm.craft_repaint_all();
+}
+
+/**
+ * @param {number} width
+ * @param {number} height
+ */
+export function craft_resize(width, height) {
+    wasm.craft_resize(width, height);
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_script() {
+    const ret = wasm.craft_script();
+    return ret >>> 0;
+}
+
+/**
+ * @param {boolean} reduced
+ */
+export function craft_set_reduced_motion(reduced) {
+    wasm.craft_set_reduced_motion(reduced);
+}
+
+/**
+ * @param {number} width
+ * @param {number} height
+ */
+export function craft_start(width, height) {
+    wasm.craft_start(width, height);
+}
+
+/**
+ * @param {number} len
+ * @returns {number}
+ */
+export function craft_text_buffer(len) {
+    const ret = wasm.craft_text_buffer(len);
+    return ret >>> 0;
+}
+
+/**
+ * @returns {number}
+ */
+export function craft_text_ptr() {
+    const ret = wasm.craft_text_ptr();
+    return ret >>> 0;
+}
+
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} dx
+ * @param {number} dy
+ * @param {number} modifiers
+ */
+export function craft_wheel(x, y, dx, dy, modifiers) {
+    wasm.craft_wheel(x, y, dx, dy, modifiers);
 }
 function __wbg_get_imports() {
     const import0 = {
@@ -56,7 +318,7 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_debug_string_f249a2a76caa9a55: function(arg0, arg1) {
             const ret = debugString(arg1);
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
@@ -83,10 +345,6 @@ function __wbg_get_imports() {
         __wbg__wbg_cb_unref_09736879a3f67559: function(arg0) {
             arg0._wbg_cb_unref();
         },
-        __wbg_beginComputePass_b3bb1a69e6a70bde: function(arg0, arg1) {
-            const ret = arg0.beginComputePass(arg1);
-            return ret;
-        },
         __wbg_beginRenderPass_ac30593a03c9a74e: function() { return handleError(function (arg0, arg1) {
             const ret = arg0.beginRenderPass(arg1);
             return ret;
@@ -95,23 +353,8 @@ function __wbg_get_imports() {
             const ret = arg0.call(arg1, arg2);
             return ret;
         }, arguments); },
-        __wbg_clearBuffer_04c430657af58627: function(arg0, arg1, arg2, arg3) {
-            arg0.clearBuffer(arg1, arg2, arg3);
-        },
-        __wbg_clearBuffer_eb7c07a594b58490: function(arg0, arg1, arg2) {
-            arg0.clearBuffer(arg1, arg2);
-        },
         __wbg_configure_2f4cbe7746e5aa81: function() { return handleError(function (arg0, arg1) {
             arg0.configure(arg1);
-        }, arguments); },
-        __wbg_copyBufferToBuffer_2c8a5726f948b97e: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
-            arg0.copyBufferToBuffer(arg1, arg2, arg3, arg4, arg5);
-        }, arguments); },
-        __wbg_copyBufferToBuffer_d8141ff7d5df2685: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
-            arg0.copyBufferToBuffer(arg1, arg2, arg3, arg4);
-        }, arguments); },
-        __wbg_copyTextureToTexture_aa278b6e539310a3: function() { return handleError(function (arg0, arg1, arg2, arg3) {
-            arg0.copyTextureToTexture(arg1, arg2, arg3);
         }, arguments); },
         __wbg_createBindGroupLayout_03a20e72b41b406e: function() { return handleError(function (arg0, arg1) {
             const ret = arg0.createBindGroupLayout(arg1);
@@ -127,10 +370,6 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_createCommandEncoder_a5136f45baaba888: function(arg0, arg1) {
             const ret = arg0.createCommandEncoder(arg1);
-            return ret;
-        },
-        __wbg_createComputePipeline_6a05383609fddac6: function(arg0, arg1) {
-            const ret = arg0.createComputePipeline(arg1);
             return ret;
         },
         __wbg_createPipelineLayout_a955ff1e35a63634: function(arg0, arg1) {
@@ -157,24 +396,12 @@ function __wbg_get_imports() {
             const ret = arg0.createView(arg1);
             return ret;
         }, arguments); },
-        __wbg_destroy_ac003021c8b3c54b: function(arg0) {
-            arg0.destroy();
-        },
-        __wbg_dispatchWorkgroupsIndirect_30ab1138724a2c32: function(arg0, arg1, arg2) {
-            arg0.dispatchWorkgroupsIndirect(arg1, arg2);
-        },
-        __wbg_dispatchWorkgroups_74a6ec8812ef9f3b: function(arg0, arg1, arg2, arg3) {
-            arg0.dispatchWorkgroups(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0);
-        },
         __wbg_document_3b5c3071b43e97ee: function(arg0) {
             const ret = arg0.document;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
         },
         __wbg_draw_977efcdcd4b12838: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.draw(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
-        },
-        __wbg_end_23ba48463344fbc0: function(arg0) {
-            arg0.end();
         },
         __wbg_end_3bbedaa037606029: function(arg0) {
             arg0.end();
@@ -254,12 +481,12 @@ function __wbg_get_imports() {
         },
         __wbg_label_b4e9fa173fb30ad5: function(arg0, arg1) {
             const ret = arg1.label;
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
-        __wbg_limits_7f838192fdb36f0a: function(arg0) {
+        __wbg_limits_06ac8ea738a0d93e: function(arg0) {
             const ret = arg0.limits;
             return ret;
         },
@@ -389,14 +616,14 @@ function __wbg_get_imports() {
         },
         __wbg_message_0c79c7c15b1865af: function(arg0, arg1) {
             const ret = arg1.message;
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
         __wbg_message_bb4d389df9355dd2: function(arg0, arg1) {
             const ret = arg1.message;
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
@@ -436,7 +663,7 @@ function __wbg_get_imports() {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return __wasm_bindgen_func_elem_1986(a, state0.b, arg0, arg1);
+                        return wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___js_sys_5e24bbb74f053c93___Function_fn_wasm_bindgen_fd7c8ff07816cdc6___JsValue_____wasm_bindgen_fd7c8ff07816cdc6___sys__Undefined___js_sys_5e24bbb74f053c93___Function_fn_wasm_bindgen_fd7c8ff07816cdc6___JsValue_____wasm_bindgen_fd7c8ff07816cdc6___sys__Undefined_______true_(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -482,20 +709,17 @@ function __wbg_get_imports() {
             const ret = Promise.resolve(arg0);
             return ret;
         },
-        __wbg_setBindGroup_09aa10258bd4dc11: function(arg0, arg1, arg2) {
-            arg0.setBindGroup(arg1 >>> 0, arg2);
-        },
-        __wbg_setBindGroup_0e4a7b8b254673b9: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+        __wbg_setBindGroup_1a145239764ea257: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
             arg0.setBindGroup(arg1 >>> 0, arg2, getArrayU32FromWasm0(arg3, arg4), arg5, arg6 >>> 0);
         }, arguments); },
         __wbg_setBindGroup_c3a39fd8d0149600: function(arg0, arg1, arg2) {
             arg0.setBindGroup(arg1 >>> 0, arg2);
         },
-        __wbg_setPipeline_1368374122476dc8: function(arg0, arg1) {
-            arg0.setPipeline(arg1);
-        },
         __wbg_setPipeline_823fe7d48236b840: function(arg0, arg1) {
             arg0.setPipeline(arg1);
+        },
+        __wbg_setScissorRect_5b13089a95f2dadd: function(arg0, arg1, arg2, arg3, arg4) {
+            arg0.setScissorRect(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
         },
         __wbg_set_2793479888329cb6: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = Reflect.set(arg0, arg1, arg2);
@@ -531,9 +755,6 @@ function __wbg_get_imports() {
         __wbg_set_array_stride_f64_d4a555ef4287a90a: function(arg0, arg1) {
             arg0.arrayStride = arg1;
         },
-        __wbg_set_aspect_0820f36ab69e69c7: function(arg0, arg1) {
-            arg0.aspect = __wbindgen_enum_GpuTextureAspect[arg1];
-        },
         __wbg_set_aspect_4eaf6e4f871485aa: function(arg0, arg1) {
             arg0.aspect = __wbindgen_enum_GpuTextureAspect[arg1];
         },
@@ -548,9 +769,6 @@ function __wbg_get_imports() {
         },
         __wbg_set_base_mip_level_6c4e57453fe07edf: function(arg0, arg1) {
             arg0.baseMipLevel = arg1 >>> 0;
-        },
-        __wbg_set_beginning_of_pass_write_index_bda54c444871cf36: function(arg0, arg1) {
-            arg0.beginningOfPassWriteIndex = arg1 >>> 0;
         },
         __wbg_set_beginning_of_pass_write_index_ce26d46a975d94e3: function(arg0, arg1) {
             arg0.beginningOfPassWriteIndex = arg1 >>> 0;
@@ -576,9 +794,6 @@ function __wbg_get_imports() {
         __wbg_set_buffers_4bae4e561a9fa5bc: function(arg0, arg1, arg2) {
             arg0.buffers = getArrayJsValueViewFromWasm0(arg1, arg2);
         },
-        __wbg_set_bytes_per_row_2edc74cba6ac1b69: function(arg0, arg1) {
-            arg0.bytesPerRow = arg1 >>> 0;
-        },
         __wbg_set_clear_value_gpu_color_dict_b12131c44b7f5a0b: function(arg0, arg1) {
             arg0.clearValue = arg1;
         },
@@ -596,9 +811,6 @@ function __wbg_get_imports() {
         },
         __wbg_set_compare_9f209c2a21e5f8cc: function(arg0, arg1) {
             arg0.compare = __wbindgen_enum_GpuCompareFunction[arg1];
-        },
-        __wbg_set_compute_6328b3ac805fa957: function(arg0, arg1) {
-            arg0.compute = arg1;
         },
         __wbg_set_count_02820c919f8591db: function(arg0, arg1) {
             arg0.count = arg1 >>> 0;
@@ -657,9 +869,6 @@ function __wbg_get_imports() {
         __wbg_set_dst_factor_9789f02ad2a0c61e: function(arg0, arg1) {
             arg0.dstFactor = __wbindgen_enum_GpuBlendFactor[arg1];
         },
-        __wbg_set_end_of_pass_write_index_4b0931cfb0c1f44c: function(arg0, arg1) {
-            arg0.endOfPassWriteIndex = arg1 >>> 0;
-        },
         __wbg_set_end_of_pass_write_index_bd996c6cc50b794b: function(arg0, arg1) {
             arg0.endOfPassWriteIndex = arg1 >>> 0;
         },
@@ -668,9 +877,6 @@ function __wbg_get_imports() {
         },
         __wbg_set_entries_8036374af27741dc: function(arg0, arg1, arg2) {
             arg0.entries = getArrayJsValueViewFromWasm0(arg1, arg2);
-        },
-        __wbg_set_entry_point_79bb4d8fb01c97ec: function(arg0, arg1, arg2) {
-            arg0.entryPoint = getStringFromWasm0(arg1, arg2);
         },
         __wbg_set_entry_point_89ecd5ddd9c56d5c: function(arg0, arg1, arg2) {
             arg0.entryPoint = getStringFromWasm0(arg1, arg2);
@@ -750,16 +956,10 @@ function __wbg_get_imports() {
         __wbg_set_label_a71d5f5c41bed969: function(arg0, arg1, arg2) {
             arg0.label = getStringFromWasm0(arg1, arg2);
         },
-        __wbg_set_label_d133ac18919ae10f: function(arg0, arg1, arg2) {
-            arg0.label = getStringFromWasm0(arg1, arg2);
-        },
         __wbg_set_label_dcaa5d479cbb5311: function(arg0, arg1, arg2) {
             arg0.label = getStringFromWasm0(arg1, arg2);
         },
         __wbg_set_label_dcb16ec336a5420d: function(arg0, arg1, arg2) {
-            arg0.label = getStringFromWasm0(arg1, arg2);
-        },
-        __wbg_set_label_e9f1af9890ad68b6: function(arg0, arg1, arg2) {
             arg0.label = getStringFromWasm0(arg1, arg2);
         },
         __wbg_set_label_ea59541fa72ee985: function(arg0, arg1, arg2) {
@@ -771,9 +971,6 @@ function __wbg_get_imports() {
         __wbg_set_label_f9171cd5c971dbf2: function(arg0, arg1, arg2) {
             arg0.label = getStringFromWasm0(arg1, arg2);
         },
-        __wbg_set_layout_6b757fab7265d0f7: function(arg0, arg1) {
-            arg0.layout = arg1;
-        },
         __wbg_set_layout_905339a584186697: function(arg0, arg1) {
             arg0.layout = arg1;
         },
@@ -781,9 +978,6 @@ function __wbg_get_imports() {
             arg0.layout = arg1;
         },
         __wbg_set_layout_gpu_auto_layout_mode_0e86cf27fd7c9e0c: function(arg0, arg1) {
-            arg0.layout = __wbindgen_enum_GpuAutoLayoutMode[arg1];
-        },
-        __wbg_set_layout_gpu_auto_layout_mode_89827b74212f80b4: function(arg0, arg1) {
             arg0.layout = __wbindgen_enum_GpuAutoLayoutMode[arg1];
         },
         __wbg_set_load_op_9a24b40a8df7115b: function(arg0, arg1) {
@@ -819,9 +1013,6 @@ function __wbg_get_imports() {
         __wbg_set_mip_level_count_ef313d3a441aa51e: function(arg0, arg1) {
             arg0.mipLevelCount = arg1 >>> 0;
         },
-        __wbg_set_mip_level_dbdf4ee3ba07c689: function(arg0, arg1) {
-            arg0.mipLevel = arg1 >>> 0;
-        },
         __wbg_set_mipmap_filter_aacb60d49a794ef5: function(arg0, arg1) {
             arg0.mipmapFilter = __wbindgen_enum_GpuMipmapFilterMode[arg1];
         },
@@ -829,9 +1020,6 @@ function __wbg_get_imports() {
             arg0.mode = __wbindgen_enum_GpuCanvasToneMappingMode[arg1];
         },
         __wbg_set_module_85e1d5368a2b9422: function(arg0, arg1) {
-            arg0.module = arg1;
-        },
-        __wbg_set_module_bffb3e27ccc03d8d: function(arg0, arg1) {
             arg0.module = arg1;
         },
         __wbg_set_module_c746beebaa6ede01: function(arg0, arg1) {
@@ -846,9 +1034,6 @@ function __wbg_get_imports() {
         __wbg_set_offset_f64_106ac70d42ed0b22: function(arg0, arg1) {
             arg0.offset = arg1;
         },
-        __wbg_set_offset_f64_b1157147188cb175: function(arg0, arg1) {
-            arg0.offset = arg1;
-        },
         __wbg_set_offset_f64_f65aa794a52b87dc: function(arg0, arg1) {
             arg0.offset = arg1;
         },
@@ -858,9 +1043,6 @@ function __wbg_get_imports() {
         __wbg_set_operation_b82c9485304b393c: function(arg0, arg1) {
             arg0.operation = __wbindgen_enum_GpuBlendOperation[arg1];
         },
-        __wbg_set_origin_gpu_origin_3d_dict_c2b5dc3bd3763139: function(arg0, arg1) {
-            arg0.origin = arg1;
-        },
         __wbg_set_pass_op_3b1d192c54b1a827: function(arg0, arg1) {
             arg0.passOp = __wbindgen_enum_GpuStencilOperation[arg1];
         },
@@ -869,9 +1051,6 @@ function __wbg_get_imports() {
         },
         __wbg_set_primitive_14377cb8cbd23584: function(arg0, arg1) {
             arg0.primitive = arg1;
-        },
-        __wbg_set_query_set_a1af7e0b244eb437: function(arg0, arg1) {
-            arg0.querySet = arg1;
         },
         __wbg_set_query_set_da20f7d5b37c78e1: function(arg0, arg1) {
             arg0.querySet = arg1;
@@ -896,9 +1075,6 @@ function __wbg_get_imports() {
         },
         __wbg_set_resource_gpu_texture_view_e3bf3810e7168d2b: function(arg0, arg1) {
             arg0.resource = arg1;
-        },
-        __wbg_set_rows_per_image_e9f4da51b05f4ee1: function(arg0, arg1) {
-            arg0.rowsPerImage = arg1 >>> 0;
         },
         __wbg_set_sample_count_a4d54cf5bcf23914: function(arg0, arg1) {
             arg0.sampleCount = arg1 >>> 0;
@@ -966,12 +1142,6 @@ function __wbg_get_imports() {
         __wbg_set_texture_39ac35f54ef4c3ba: function(arg0, arg1) {
             arg0.texture = arg1;
         },
-        __wbg_set_texture_c89ca659682f2fd6: function(arg0, arg1) {
-            arg0.texture = arg1;
-        },
-        __wbg_set_timestamp_writes_90e77f617d9af260: function(arg0, arg1) {
-            arg0.timestampWrites = arg1;
-        },
         __wbg_set_timestamp_writes_9fd1c7b5cb0a6a5c: function(arg0, arg1) {
             arg0.timestampWrites = arg1;
         },
@@ -1038,15 +1208,6 @@ function __wbg_get_imports() {
         __wbg_set_write_mask_51378295d978a0f8: function(arg0, arg1) {
             arg0.writeMask = arg1 >>> 0;
         },
-        __wbg_set_x_aa58610e8a2b3347: function(arg0, arg1) {
-            arg0.x = arg1 >>> 0;
-        },
-        __wbg_set_y_6a3e943d5ad07e0d: function(arg0, arg1) {
-            arg0.y = arg1 >>> 0;
-        },
-        __wbg_set_z_dc1a88e5f0e1508d: function(arg0, arg1) {
-            arg0.z = arg1 >>> 0;
-        },
         __wbg_static_accessor_GLOBAL_THIS_003ee833af9699fc: function() {
             const ret = typeof globalThis === 'undefined' ? undefined : globalThis;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -1095,37 +1256,34 @@ function __wbg_get_imports() {
         __wbg_writeBuffer_dbc00ede89a23b5e: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
             arg0.writeBuffer(arg1, arg2, getArrayU8FromWasm0(arg3, arg4), arg5, arg6);
         }, arguments); },
-        __wbg_writeTexture_ddcddb10ef4a4155: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
-            arg0.writeTexture(arg1, getArrayU8FromWasm0(arg2, arg3), arg4, arg5);
-        }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 246, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_1984);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 524, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___JsValue__core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 941, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_12570);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 1372, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDeviceLostInfo")], shim_idx: 942, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_12571);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDeviceLostInfo")], shim_idx: 1373, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 942, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_12571_6);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 1373, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__39);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 941, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_12570_7);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 1372, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true__40);
             return ret;
         },
         __wbindgen_generic_0000000000000006: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 941, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_12570_8);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 1372, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true__41);
             return ret;
         },
         __wbindgen_generic_0000000000000007: function(arg0) {
@@ -1153,72 +1311,44 @@ function __wbg_get_imports() {
     };
 }
 
-function __wasm_bindgen_func_elem_12571(arg0, arg1, arg2) {
-    wasm.__wasm_bindgen_func_elem_12571(arg0, arg1, arg2);
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_(arg0, arg1, arg2);
 }
 
-function __wasm_bindgen_func_elem_12571_6(arg0, arg1, arg2) {
-    wasm.__wasm_bindgen_func_elem_12571_6(arg0, arg1, arg2);
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__39(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__39(arg0, arg1, arg2);
 }
 
-function __wasm_bindgen_func_elem_1986(arg0, arg1, arg2, arg3) {
-    wasm.__wasm_bindgen_func_elem_1986(arg0, arg1, arg2, arg3);
-}
-
-function __wasm_bindgen_func_elem_1984(arg0, arg1, arg2) {
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.__wasm_bindgen_func_elem_1984(retptr, arg0, arg1, arg2);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        if (r1) {
-            throw takeFromExternrefTable0(r0);
-        }
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___JsValue__core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true_(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___JsValue__core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true_(arg0, arg1, arg2);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function __wasm_bindgen_func_elem_12570(arg0, arg1, arg2) {
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.__wasm_bindgen_func_elem_12570(retptr, arg0, arg1, arg2);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        if (r1) {
-            throw takeFromExternrefTable0(r0);
-        }
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true_(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true_(arg0, arg1, arg2);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function __wasm_bindgen_func_elem_12570_7(arg0, arg1, arg2) {
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.__wasm_bindgen_func_elem_12570_7(retptr, arg0, arg1, arg2);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        if (r1) {
-            throw takeFromExternrefTable0(r0);
-        }
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true__40(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true__40(arg0, arg1, arg2);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function __wasm_bindgen_func_elem_12570_8(arg0, arg1, arg2) {
-    try {
-        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-        wasm.__wasm_bindgen_func_elem_12570_8(retptr, arg0, arg1, arg2);
-        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-        if (r1) {
-            throw takeFromExternrefTable0(r0);
-        }
-    } finally {
-        wasm.__wbindgen_add_to_stack_pointer(16);
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true__41(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___wasm_bindgen_fd7c8ff07816cdc6___sys__JsNullable_wgpu_7a0aa855c199ddbb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_1f8d1152451d18f7___result__Result_____wasm_bindgen_fd7c8ff07816cdc6___JsError___true__41(arg0, arg1, arg2);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
     }
+}
+
+function wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___js_sys_5e24bbb74f053c93___Function_fn_wasm_bindgen_fd7c8ff07816cdc6___JsValue_____wasm_bindgen_fd7c8ff07816cdc6___sys__Undefined___js_sys_5e24bbb74f053c93___Function_fn_wasm_bindgen_fd7c8ff07816cdc6___JsValue_____wasm_bindgen_fd7c8ff07816cdc6___sys__Undefined_______true_(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen_fd7c8ff07816cdc6___convert__closures_____invoke___js_sys_5e24bbb74f053c93___Function_fn_wasm_bindgen_fd7c8ff07816cdc6___JsValue_____wasm_bindgen_fd7c8ff07816cdc6___sys__Undefined___js_sys_5e24bbb74f053c93___Function_fn_wasm_bindgen_fd7c8ff07816cdc6___JsValue_____wasm_bindgen_fd7c8ff07816cdc6___sys__Undefined_______true_(arg0, arg1, arg2, arg3);
 }
 
 
@@ -1306,14 +1436,14 @@ const __wbindgen_enum_GpuVertexFormat = ["uint8", "uint8x2", "uint8x4", "sint8",
 const __wbindgen_enum_GpuVertexStepMode = ["vertex", "instance"];
 
 function addToExternrefTable0(obj) {
-    const idx = wasm.__wbindgen_export5();
+    const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
     return idx;
 }
 
 const CLOSURE_DTORS = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
-    : new FinalizationRegistry(state => wasm.__wbindgen_export6(state.a, state.b));
+    : new FinalizationRegistry(state => wasm.__wbindgen_destroy_closure(state.a, state.b));
 
 function debugString(val) {
     switch (typeof val) {
@@ -1427,7 +1557,7 @@ function handleError(f, args) {
         return f.apply(this, args);
     } catch (e) {
         const idx = addToExternrefTable0(e);
-        wasm.__wbindgen_export4(idx);
+        wasm.__wbindgen_exn_store(idx);
     }
 }
 
@@ -1454,7 +1584,7 @@ function makeMutClosure(arg0, arg1, f) {
     };
     real._wbg_cb_unref = () => {
         if (--state.cnt === 0) {
-            wasm.__wbindgen_export6(state.a, state.b);
+            wasm.__wbindgen_destroy_closure(state.a, state.b);
             state.a = 0;
             CLOSURE_DTORS.unregister(state);
         }
@@ -1502,7 +1632,7 @@ function passStringToWasm0(arg, malloc, realloc) {
 
 function takeFromExternrefTable0(idx) {
     const value = wasm.__wbindgen_externrefs.get(idx);
-    wasm.__wbindgen_export7(idx);
+    wasm.__externref_table_dealloc(idx);
     return value;
 }
 
@@ -1641,7 +1771,6 @@ async function __wbg_init_once(module_or_path) {
 }
 
 export { initSync, __wbg_init as default };
-
 // craft-canvas: runs a craft_ui wasm module and draws its frames into one
 // <canvas>. The page has no other UI elements: layout, text and widgets all
 // render here, from the command buffer craft_ui::web::encode writes.
@@ -1656,6 +1785,11 @@ export { initSync, __wbg_init as default };
 //   craft_glyph(font, glyph) -> floats, craft_glyph_ptr()
 //   craft_icon(id) -> bytes, craft_icon_ptr(id)
 //   craft_cursor() -> 1 over something clickable
+//   craft_open_url() -> bytes            (optional: URLs the app asked to
+//                                         open, one per line, in the text
+//                                         buffer; read after each input)
+//   craft_set_reduced_motion(on)          (optional: the user's reduced-motion
+//                                          setting, from matchMedia)
 //   craft_repaint_all()                   (optional: repaint everything next
 //                                         frame, for comparing with frames
 //                                         that repaint only what changed)
@@ -1665,6 +1799,9 @@ export { initSync, __wbg_init as default };
 //   craft_text_buffer(len) -> ptr, craft_text_ptr()   (optional: text editing)
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
 //   craft_ime() -> 1 when a field has focus, craft_ime_ptr() -> [x, y, w, h]
+//   craft_script() -> bytes (the line in craft_text_buffer), craft_locale(code)
+//                                         the page gets window.craftScript)
+//   craft_pref(code, on)                  (optional: platform preferences)
 //   craft_inspect(x, y) -> bytes          (optional: devtools; the page gets
 //                                         `craftInspect(x, y)`, and Alt+Shift
 //                                         click logs the element under it)
@@ -1682,37 +1819,87 @@ export { initSync, __wbg_init as default };
 // Each frame repaints device-pixel rectangles, each with the operations
 // meeting it; pixels outside them keep the previous frame (see `draw`).
 
-const DAMAGE = 1, QUAD = 2, RING = 3, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8;
+const DAMAGE = 1, QUAD = 2, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8, PUSH_LAYER = 9, PUSH_TRANSFORM = 10;
 
 const NAMED_KEYS = {
   Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ' ': 6, ArrowLeft: 7, ArrowRight: 8,
-  ArrowUp: 9, ArrowDown: 10, Home: 11, End: 12, PageUp: 13, PageDown: 14,
+  ArrowUp: 9, ArrowDown: 10, Home: 11, End: 12, PageUp: 13, PageDown: 14, ContextMenu: 15,
 };
+// F1 to F24.
+for (let n = 1; n <= 24; n++) NAMED_KEYS[`F${n}`] = 100 + n;
 const CHAR_KEY = 0x8000_0000;
 
-function rgba(u) {
-  return `rgba(${u >>> 24},${(u >>> 16) & 255},${(u >>> 8) & 255},${(u & 255) / 255})`;
+function rgba(u, scale = 1) {
+  return `rgba(${u >>> 24},${(u >>> 16) & 255},${(u >>> 8) & 255},${Math.min(1, ((u & 255) / 255) * scale)})`;
+}
+
+// Offscreen canvases for layers (group opacity), one per nesting depth,
+// kept between frames.
+const layerPool = [];
+function layerContext(depth, width, height) {
+  let layer = layerPool[depth];
+  if (!layer || layer.canvas.width !== width || layer.canvas.height !== height) {
+    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
+    layer = canvas.getContext('2d');
+    layerPool[depth] = layer;
+  }
+  return layer;
 }
 
 function modifiers(e) {
   return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
 }
 
+// A box's path with corner radii `r` (top-left, top-right, bottom-right,
+// bottom-left). Operations carry radii from `paint::corner_radii` (Rust),
+// the one definition of a box's shape, which hit testing also tests; this
+// applies the same rule to the radii derived here (a shadow's spread, an
+// inset shadow, a border's center line), so keep the two in lockstep
+// (`gpu/tests/parity.rs` draws them both ways).
 function roundedRect(ctx, x, y, w, h, r) {
   const max = Math.max(0, Math.min(w, h) / 2);
   ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), r.map((v) => Math.min(max, Math.max(0, v))));
 }
 
+// Start a compiled module built by `export_app!` (through wasm-bindgen) or
+// with no imports at all. wasm-bindgen's glue caches one instance; this makes
+// a fresh one each call (the benchmarks need that). The only import a
+// craft_ui module has is wasm-bindgen's reference-table setup, done here as
+// its glue does it.
+export function instantiateModule(module) {
+  let instance;
+  const imports = {};
+  for (const { module: from, name } of WebAssembly.Module.imports(module)) {
+    imports[from] ??= {};
+    imports[from][name] = name === '__wbindgen_init_externref_table'
+      ? () => {
+        const table = instance.exports.__wbindgen_externrefs;
+        const offset = table.grow(4);
+        table.set(0, undefined);
+        table.set(offset + 0, undefined);
+        table.set(offset + 1, null);
+        table.set(offset + 2, true);
+        table.set(offset + 3, false);
+      }
+      : () => { throw new Error(`craft-canvas: unexpected import ${from}.${name}`); };
+  }
+  instance = new WebAssembly.Instance(module, imports);
+  instance.exports.__wbindgen_start?.();
+  return instance.exports;
+}
+
 // Compile while downloading when the server labels the module
 // `application/wasm`; otherwise compile from the downloaded bytes.
 async function instantiate(wasmUrl) {
+  let module;
   try {
-    return await WebAssembly.instantiateStreaming(fetch(wasmUrl), {});
+    module = await WebAssembly.compileStreaming(fetch(wasmUrl));
   } catch (streaming) {
     const response = await fetch(wasmUrl);
     if (!response.ok) throw new Error(`could not load ${wasmUrl}: HTTP ${response.status}`);
-    return WebAssembly.instantiate(await response.arrayBuffer(), {});
+    module = await WebAssembly.compile(await response.arrayBuffer());
   }
+  return instantiateModule(module);
 }
 
 // Start the module on `canvas` and draw a frame whenever something changed.
@@ -1725,7 +1912,7 @@ async function instantiate(wasmUrl) {
 // from craft_ui_gpu), frames are drawn with WebGPU when the browser has it;
 // otherwise, and if attaching fails, with the 2D canvas.
 export async function run(canvas, source, options = {}) {
-  const k = typeof source === 'string' ? (await instantiate(source)).instance.exports : source;
+  const k = typeof source === 'string' ? await instantiate(source) : source;
   let dpr = window.devicePixelRatio || 1;
   // The renderer: WebGPU when offered and available, else the 2D canvas. A
   // canvas has one kind of context for good, so this is decided first.
@@ -1813,7 +2000,11 @@ export async function run(canvas, source, options = {}) {
     canvas.focus();
     k.craft_pointer(1, ...point(e), button(e), modifiers(e));
   });
-  canvas.addEventListener('pointerup', (e) => k.craft_pointer(2, ...point(e), button(e), modifiers(e)));
+  canvas.addEventListener('pointerup', (e) => {
+    k.craft_pointer(2, ...point(e), button(e), modifiers(e));
+    openRequested();
+    syncEditing();
+  });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -1824,6 +2015,7 @@ export async function run(canvas, source, options = {}) {
     const named = NAMED_KEYS[e.key];
     if (named) {
       k.craft_key(named, modifiers(e));
+      openRequested();
       e.preventDefault();
     } else if ([...e.key].length === 1) {
       // Copy, cut and paste shortcuts stay with the browser, which fires
@@ -1831,6 +2023,7 @@ export async function run(canvas, source, options = {}) {
       const clip = (e.ctrlKey || e.metaKey) && ['c', 'x', 'v'].includes(e.key.toLowerCase());
       if (composing || clip) return;
       k.craft_key(CHAR_KEY | e.key.codePointAt(0), modifiers(e));
+      openRequested();
       e.preventDefault();
     }
   });
@@ -1855,8 +2048,20 @@ export async function run(canvas, source, options = {}) {
       if (forwarded.defaultPrevented) e.preventDefault();
     });
   }
-  const syncA11y = () => {
+  // The mirror follows the app at most every A11Y_INTERVAL ms while frames
+  // keep coming (an animation moves bounds every frame, and serializing and
+  // rewriting the whole mirror each frame costs more than drawing on a
+  // phone), and once more when they stop.
+  const A11Y_INTERVAL = 200;
+  let a11yAt = -Infinity;
+  let a11yLater = 0;
+  const syncA11y = (now = performance.now()) => {
     if (!a11y) return;
+    if (now - a11yAt < A11Y_INTERVAL) {
+      if (!a11yLater) a11yLater = setTimeout(() => { a11yLater = 0; syncA11y(); }, A11Y_INTERVAL);
+      return;
+    }
+    a11yAt = now;
     const len = k.craft_a11y();
     const json = new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len));
     if (json === a11yJson) return;
@@ -1865,8 +2070,18 @@ export async function run(canvas, source, options = {}) {
     const host = a11y.parentElement.getBoundingClientRect();
     a11y.style.left = `${r.left - host.left}px`;
     a11y.style.top = `${r.top - host.top}px`;
-    syncAccessibility(a11y, JSON.parse(json), (id, action) => k.craft_a11y_action(id, action), canvas);
+    syncAccessibility(a11y, JSON.parse(json), (id, action) => { k.craft_a11y_action(id, action); openRequested(); }, canvas);
   };
+
+  // Links: the app asks the platform to open URLs; the page opens them
+  // here, inside the input event, where browsers allow new windows.
+  function openRequested() {
+    if (!k.craft_open_url || !k.craft_text_ptr) return;
+    const len = k.craft_open_url();
+    if (len === 0) return;
+    const urls = new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_text_ptr(), len));
+    for (const url of urls.split('\n')) window.open(url, '_blank', 'noopener');
+  }
 
   // Text editing: clipboard and input methods.
   let composing = false;
@@ -1897,6 +2112,15 @@ export async function run(canvas, source, options = {}) {
       e.preventDefault();
     });
   }
+  // Scripts (craft_ui_script over CDP): one protocol line in, one out.
+  if (k.craft_script) {
+    window.craftScript = (line) => {
+      let len = 0;
+      sendText(line, () => { len = k.craft_script(); });
+      return readText(len);
+    };
+  }
+
   // Devtools: describe the element under a point.
   if (k.craft_inspect) {
     const inspect = (x, y) => readText(k.craft_inspect(x, y));
@@ -1914,9 +2138,28 @@ export async function run(canvas, source, options = {}) {
     return new DOMRect(r.left + x, r.top + y, Math.max(w, 1), h);
   };
   let ime = null;
+  let editContext = null;
+  let editing = false;
+  // Follow whether the app edits text now. Called inside input events too,
+  // so a tap that puts the caret in a field opens the keyboard within the
+  // user's gesture, as browsers require.
+  const syncEditing = () => {
+    const now = !!(k.craft_ime && k.craft_ime());
+    if (now === editing) return;
+    editing = now;
+    if (!editContext) return;
+    canvas.editContext = now ? editContext : null;
+    if (now) {
+      canvas.blur();
+      canvas.focus({ preventScroll: true });
+    }
+  };
   if (k.craft_compose && 'EditContext' in window) {
     const context = new EditContext();
-    canvas.editContext = context;
+    // Attached only while the app has a caret (`syncEditing`): an element
+    // with an edit context is editable, and on a phone focusing it opens the
+    // virtual keyboard, which every tap on a button would do.
+    editContext = context;
     context.addEventListener('textupdate', (e) => {
       const text = context.text.slice(0, e.selectionEnd);
       composing = true;
@@ -1959,8 +2202,26 @@ export async function run(canvas, source, options = {}) {
   // devicePixelRatio, including after the window moves between screens.
   const snap = () => k.craft_pixel_scale && k.craft_pixel_scale(dpr);
   const [width, height] = fit();
+  // The platform's preferences, followed as they change (`Pref`).
+  if (k.craft_pref) {
+    const queries = ['(prefers-color-scheme: dark)', '(prefers-reduced-motion: reduce)', '(prefers-contrast: more)', '(pointer: coarse)', 'print'];
+    queries.forEach((query, code) => {
+      const list = window.matchMedia(query);
+      k.craft_pref(code, list.matches ? 1 : 0);
+      list.addEventListener('change', (e) => k.craft_pref(code, e.matches ? 1 : 0));
+    });
+  }
+  // A tool locale for scripts and layout checks: `?locale=identity|pseudo`.
+  const locale = { identity: 1, pseudo: 2 }[new URLSearchParams(location.search).get('locale')];
+  if (locale && k.craft_locale) k.craft_locale(locale);
   k.craft_start(width, height);
   snap();
+  // The user's reduced-motion setting, now and when it changes.
+  if (k.craft_set_reduced_motion && typeof matchMedia === 'function') {
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    k.craft_set_reduced_motion(query.matches);
+    query.addEventListener?.('change', (e) => k.craft_set_reduced_motion(e.matches));
+  }
 
   // Draw the frame for `now` if anything changed, or a whole one with
   // `force`. Returns whether a frame was drawn.
@@ -1978,12 +2239,28 @@ export async function run(canvas, source, options = {}) {
     if (drew) frames += 1;
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
     if (drew) {
-      syncA11y();
+      syncEditing();
+      syncA11y(now);
       if (ime) ime.place();
     }
     return drew;
   };
-  const tick = (now) => (render(now, false) ? 1 : 0);
+  // Pixel capture, for checking the renderers against each other: the next
+  // frame redraws everything and reads the canvas in the same callback,
+  // after the GPU frame is submitted and before it is presented (a WebGPU
+  // canvas's texture is readable until then; a screenshot of the page or a
+  // later `drawImage` sees a blank one). Resolves to a PNG data URL.
+  const captures = [];
+  const capture = () => new Promise((resolve) => captures.push(resolve));
+  const tick = (now) => {
+    if (captures.length) {
+      render(now, true);
+      const url = canvas.toDataURL('image/png');
+      captures.splice(0).forEach((resolve) => resolve(url));
+      return 1;
+    }
+    return render(now, false) ? 1 : 0;
+  };
 
   // A resize lays out and draws the new frame in the same task, before the
   // browser shows the resized canvas: it never shows one cleared or
@@ -2002,7 +2279,7 @@ export async function run(canvas, source, options = {}) {
     };
     requestAnimationFrame(loop);
   }
-  return { exports: k, frames: () => frames, tick, renderer: gpu ? 'webgpu' : '2d' };
+  return { exports: k, frames: () => frames, tick, capture, renderer: gpu ? 'webgpu' : '2d' };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };
@@ -2033,20 +2310,43 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
     if (tag === 'div' || tag === 'span') el.setAttribute('role', node.role === 'text' ? 'text' : node.role);
     if (tag === 'input') el.type = node.role === 'checkbox' ? 'checkbox' : 'text';
     if (node.checked !== undefined) el.setAttribute('aria-checked', String(node.checked));
+    if (node.selected !== undefined) el.setAttribute('aria-selected', String(node.selected));
+    if (node.expanded !== undefined) el.setAttribute('aria-expanded', String(node.expanded));
+    if (node.disabled) el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled');
+    if (node.valueText !== undefined) el.setAttribute('aria-valuetext', node.valueText); else el.removeAttribute('aria-valuetext');
+    if (node.value) ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => el.setAttribute(name, String(node.value[i])));
+    else ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name) => el.removeAttribute(name));
     if (tag === 'a' && node.href) el.href = node.href;
     if (node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button') el.textContent = node.name;
     else if (node.name) el.setAttribute('aria-label', node.name);
     if (node.description) el.setAttribute('aria-description', node.description);
-    el.tabIndex = node.focusable ? 0 : -1;
-    Object.assign(el.style, {
-      position: 'absolute', left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px`, height: `${node.h}px`,
-      opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px',
-    });
+    // A roving tab stop (`skipTab`) is focusable but out of the Tab order.
+    el.tabIndex = node.focusable && !node.skipTab ? 0 : -1;
+    if (!el._craftStyled) {
+      el._craftStyled = true;
+      Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
+    }
+    // Only a box that moved is written: an animation moves a few.
+    const box = `${node.x},${node.y},${node.w},${node.h}`;
+    if (el._craftBox !== box) {
+      el._craftBox = box;
+      Object.assign(el.style, { left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px`, height: `${node.h}px` });
+    }
     const parent = node.parent != null && byId.get(node.parent) && !['button', 'a', 'span', 'input'].includes(byId.get(node.parent).tagName.toLowerCase())
       ? byId.get(node.parent) : layer;
     if (el.parentElement !== parent) parent.appendChild(el);
     else parent.appendChild(el); // keep tree order
-    if (node.focused && appHasFocus && document.activeElement !== el) {
+    // A focused text box keeps DOM focus on the canvas, where typing and
+    // input methods arrive (a hidden <input> would take the phone's
+    // keyboard and lose the text); the canvas points screen readers at it.
+    if (node.focused && node.role === 'textbox' && canvas) {
+      if (!el.id) el.id = `craft-a11y-${node.id}`;
+      canvas.setAttribute('aria-activedescendant', el.id);
+      if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });
+    } else if (node.focused && canvas) {
+      canvas.removeAttribute('aria-activedescendant');
+    }
+    if (node.focused && node.role !== 'textbox' && appHasFocus && document.activeElement !== el) {
       el._craftFocusing = true;
       el.focus({ preventScroll: true });
       el._craftFocusing = false;
@@ -2125,12 +2425,26 @@ export function drawFrame(u, c, env) {
 
   // Replay the operations in words `i` to `end`.
   function replay(i, end) {
-    const base = () => c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // The open transforms (PUSH_TRANSFORM), composed, in logical pixels:
+    // every transform the replay sets goes through it (`put`).
+    let m = [1, 0, 0, 1, 0, 0];
+    const compose = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
+    // A device-pixel transform `t`, under the open transforms.
+    const put = (...t) => c.setTransform(...compose([m[0], m[1], m[2], m[3], m[4] * dpr, m[5] * dpr], t));
+    const base = () => put(dpr, 0, 0, dpr, 0, 0);
     const box = () => { const b = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return b; };
     const radii = () => { const r = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return r; };
     // A flag word: 0 or 1.
     const bit = () => { const v = u[i++]; if (v > 1) bad('a flag not 0 or 1', i - 1); return v === 1; };
     let depth = 0;
+    // Open groups: a clip saves `c`'s state; a layer draws into an
+    // offscreen context until its POP_CLIP composites it at its alpha. An
+    // operation's opacity includes the open layers' (`layerAlpha`), which
+    // compositing applies, so it is drawn at its own (`own`).
+    const groups = [];
+    let layerAlpha = 1;
+    let layers = 0;
+    const own = (a) => (layerAlpha > 0 ? Math.min(1, a / layerAlpha) : 0);
     base();
     while (i < end) {
       const code = u[i++];
@@ -2142,40 +2456,60 @@ export function drawFrame(u, c, env) {
           const opacity = f[i++];
           const kind = u[i++];
           let fill = null;
+          const stopsInto = (gradient) => {
+            const stops = u[i++];
+            if (i + 2 * stops > end) bad('gradient stops past the pass', i);
+            for (let s = 0; s < stops; s++) { gradient.addColorStop(Math.min(1, Math.max(0, f[i])), rgba(u[i + 1])); i += 2; }
+            return gradient;
+          };
           if (kind === 1) {
             fill = rgba(u[i++]);
           } else if (kind === 2) {
-            if (i + 2 + 2 * u[i + 1] > end) bad('gradient stops past the pass', i);
             const angle = (f[i++] * Math.PI) / 180;
-            const stops = u[i++];
             const dx = Math.sin(angle), dy = -Math.cos(angle);
             const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
             const cx = x + w / 2, cy = y + h / 2;
-            fill = c.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-            for (let s = 0; s < stops; s++) { fill.addColorStop(Math.min(1, Math.max(0, f[i])), rgba(u[i + 1])); i += 2; }
+            fill = stopsInto(c.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half));
+          } else if (kind === 3) {
+            // A circle from the center to the farthest corner.
+            const cx = x + w * f[i], cy = y + h * f[i + 1]; i += 2;
+            const reach = Math.max(...[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => Math.hypot(px - cx, py - cy)));
+            fill = stopsInto(c.createRadialGradient(cx, cy, 0, cx, cy, reach));
+          } else if (kind === 4) {
+            // CSS sweeps from the top; the canvas from three o'clock.
+            const from = ((f[i] - 90) * Math.PI) / 180;
+            const cx = x + w * f[i + 1], cy = y + h * f[i + 2]; i += 3;
+            fill = stopsInto(c.createConicGradient(from, cx, cy));
           } else if (kind !== 0) {
             bad('an unknown background', i - 1);
           }
           const border = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4;
-          const borderColor = rgba(u[i++]);
+          const borderColors = [rgba(u[i]), rgba(u[i + 1]), rgba(u[i + 2]), rgba(u[i + 3])]; i += 4;
           const dashed = bit();
-          let shadow = null;
-          if (bit()) { shadow = [f[i], f[i + 1], f[i + 2]]; i += 3; }
-          c.globalAlpha = opacity;
-          if (shadow && w > 0 && h > 0) {
-            // Draw only the shadow: the shape far off-canvas, its shadow
-            // offset back into place.
-            const away = 100000;
-            c.save();
-            c.shadowColor = `rgba(0,0,0,${shadow[2]})`;
-            c.shadowBlur = shadow[1] * dpr;
-            c.shadowOffsetX = away * dpr;
-            c.shadowOffsetY = shadow[0] * dpr;
-            c.fillStyle = '#000';
-            c.beginPath();
-            roundedRect(c, x - away, y, w, h, r);
-            c.fill();
-            c.restore();
+          const shadowCount = u[i++];
+          if (i + 6 * shadowCount > end) bad('shadows past the pass', i);
+          const shadows = [];
+          for (let s = 0; s < shadowCount; s++) {
+            shadows.push({ x: f[i], y: f[i + 1], blur: f[i + 2], spread: f[i + 3], color: rgba(u[i + 4]), inset: u[i + 5] !== 0 });
+            i += 6;
+          }
+          c.globalAlpha = own(opacity);
+          // Draw only a shadow: its shape far off-canvas, its shadow offset
+          // back into place. CSS lists the top shadow first.
+          const away = 100000;
+          if (w > 0 && h > 0) {
+            for (const shadow of shadows.slice().reverse().filter((s) => !s.inset)) {
+              c.save();
+              c.shadowColor = shadow.color;
+              c.shadowBlur = shadow.blur * dpr;
+              c.shadowOffsetX = (away + shadow.x) * dpr;
+              c.shadowOffsetY = shadow.y * dpr;
+              c.fillStyle = '#000';
+              c.beginPath();
+              roundedRect(c, x - away - shadow.spread, y - shadow.spread, w + 2 * shadow.spread, h + 2 * shadow.spread, r.map((v) => (v > 0 ? Math.max(0, v + shadow.spread) : 0)));
+              c.fill();
+              c.restore();
+            }
           }
           if (fill) {
             c.fillStyle = fill;
@@ -2183,10 +2517,32 @@ export function drawFrame(u, c, env) {
             roundedRect(c, x, y, w, h, r);
             c.fill();
           }
+          if (w > 0 && h > 0) {
+            for (const shadow of shadows.slice().reverse().filter((s) => s.inset)) {
+              // Inside the shape: a frame around it, far off, whose shadow
+              // falls inward through the hole.
+              c.save();
+              c.beginPath();
+              roundedRect(c, x, y, w, h, r);
+              c.clip();
+              c.shadowColor = shadow.color;
+              c.shadowBlur = shadow.blur * dpr;
+              c.shadowOffsetX = (away + shadow.x) * dpr;
+              c.shadowOffsetY = shadow.y * dpr;
+              c.fillStyle = '#000';
+              c.beginPath();
+              const reach = shadow.blur * 2 + Math.abs(shadow.x) + Math.abs(shadow.y) + 10;
+              c.rect(x - away - reach, y - reach, w + 2 * reach, h + 2 * reach);
+              const s = shadow.spread;
+              roundedRect(c, x - away + s, y + s, Math.max(0, w - 2 * s), Math.max(0, h - 2 * s), r.map((v) => Math.max(0, v - s)));
+              c.fill('evenodd');
+              c.restore();
+            }
+          }
           if (border.some((b) => b > 0)) {
-            if (border.every((b) => b === border[0])) {
+            if (border.every((b) => b === border[0]) && borderColors.every((color) => color === borderColors[0])) {
               const half = border[0] / 2;
-              c.strokeStyle = borderColor;
+              c.strokeStyle = borderColors[0];
               c.lineWidth = border[0];
               c.lineJoin = 'miter';
               c.lineCap = 'butt';
@@ -2197,29 +2553,13 @@ export function drawFrame(u, c, env) {
               c.setLineDash([]);
             } else {
               const [t, rt, b, l] = border;
-              c.fillStyle = borderColor;
-              if (t > 0) c.fillRect(x, y, w, t);
-              if (b > 0) c.fillRect(x, y + h - b, w, b);
-              if (l > 0) c.fillRect(x, y, l, h);
-              if (rt > 0) c.fillRect(x + w - rt, y, rt, h);
+              const side = (color, ...rect) => { c.fillStyle = color; c.fillRect(...rect); };
+              if (t > 0) side(borderColors[0], x, y, w, t);
+              if (b > 0) side(borderColors[2], x, y + h - b, w, b);
+              if (l > 0) side(borderColors[3], x, y, l, h);
+              if (rt > 0) side(borderColors[1], x + w - rt, y, rt, h);
             }
           }
-          break;
-        }
-        case RING: {
-          const [x, y, w, h] = box();
-          const width = f[i++];
-          const color = rgba(u[i++]);
-          const r = radii();
-          c.globalAlpha = 1;
-          c.strokeStyle = color;
-          c.lineWidth = width;
-          c.lineJoin = 'miter';
-          c.lineCap = 'butt';
-          c.setLineDash([]);
-          c.beginPath();
-          roundedRect(c, x - width / 2, y - width / 2, w + width, h + width, r.map((v) => v + width / 2));
-          c.stroke();
           break;
         }
         case GLYPHS: {
@@ -2227,14 +2567,14 @@ export function drawFrame(u, c, env) {
           const size = f[i++];
           c.fillStyle = rgba(u[i++]);
           const skew = f[i++];
-          c.globalAlpha = f[i++];
+          c.globalAlpha = own(f[i++]);
           const n = u[i++];
           if (i + 3 * n > end) bad('glyphs past the pass', i);
           const s = size * dpr;
           // Planes: ids, then baseline x, then baseline y.
           for (let g = 0; g < n; g++) {
             // Ems with y up to device pixels with y down.
-            c.setTransform(s, 0, skew * s, -s, f[i + n + g] * dpr, f[i + 2 * n + g] * dpr);
+            put(s, 0, skew * s, -s, f[i + n + g] * dpr, f[i + 2 * n + g] * dpr);
             c.fill(glyphPath(font, u[i + g]));
           }
           i += 3 * n;
@@ -2243,7 +2583,7 @@ export function drawFrame(u, c, env) {
         }
         case PATH: {
           const x = f[i++], y = f[i++], sx = f[i++], sy = f[i++];
-          c.globalAlpha = f[i++];
+          c.globalAlpha = own(f[i++]);
           const fill = bit() ? rgba(u[i++]) : null;
           let stroke = null;
           if (bit()) { stroke = [rgba(u[i]), f[i + 1]]; i += 2; }
@@ -2265,7 +2605,7 @@ export function drawFrame(u, c, env) {
             if (i > end) bad('a path command past the pass', i);
           }
           const path = path2d(d);
-          c.setTransform(dpr * sx, 0, 0, dpr * sy, dpr * x, dpr * y);
+          put(dpr * sx, 0, 0, dpr * sy, dpr * x, dpr * y);
           if (fill) { c.fillStyle = fill; c.fill(path); }
           if (stroke) {
             c.strokeStyle = stroke[0];
@@ -2283,10 +2623,10 @@ export function drawFrame(u, c, env) {
           const color = rgba(u[i++]);
           const strokeWidth = f[i++];
           const filled = bit();
-          c.globalAlpha = f[i++];
+          c.globalAlpha = own(f[i++]);
           const path = iconPath(u[i++]);
           const scale = Math.min(w, h) / 24;
-          c.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * x, dpr * y);
+          put(dpr * scale, 0, 0, dpr * scale, dpr * x, dpr * y);
           if (filled) {
             c.fillStyle = color;
             c.fill(path);
@@ -2308,15 +2648,57 @@ export function drawFrame(u, c, env) {
           c.beginPath();
           roundedRect(c, x, y, w, h, r);
           c.clip();
+          groups.push(null);
           depth += 1;
           break;
         }
-        case POP_CLIP:
-          if (depth === 0) bad('a clip closed but never opened', i - 1);
-          depth -= 1;
-          c.restore();
+        case PUSH_TRANSFORM: {
+          if (i + 6 > end) bad('a transform past its pass', i);
+          groups.push({ transform: m });
+          m = compose(m, [f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5]]);
+          i += 6;
+          depth += 1;
           base();
           break;
+        }
+        case PUSH_LAYER: {
+          if (i + 1 > end) bad('a layer past its pass', i);
+          const alpha = Math.min(1, Math.max(0, f[i++]));
+          const target = env.layer ? env.layer(layers) : layerContext(layers, width, height);
+          target.setTransform(1, 0, 0, 1, 0, 0);
+          target.globalAlpha = 1;
+          target.clearRect(0, 0, width, height);
+          groups.push({ parent: c, alpha, outer: layerAlpha });
+          c = target;
+          layerAlpha *= alpha;
+          layers += 1;
+          depth += 1;
+          base();
+          break;
+        }
+        case POP_CLIP: {
+          if (depth === 0) bad('a clip closed but never opened', i - 1);
+          depth -= 1;
+          const group = groups.pop();
+          if (group && group.transform) {
+            m = group.transform;
+          } else if (group) {
+            // Composite the layer through the clips open outside it.
+            const drawn = c.canvas;
+            c = group.parent;
+            layerAlpha = group.outer;
+            layers -= 1;
+            c.save();
+            c.setTransform(1, 0, 0, 1, 0, 0);
+            c.globalAlpha = group.alpha;
+            c.drawImage(drawn, 0, 0);
+            c.restore();
+          } else {
+            c.restore();
+          }
+          base();
+          break;
+        }
         default:
           bad('an unknown command', i - 1);
       }
@@ -2325,7 +2707,6 @@ export function drawFrame(u, c, env) {
     if (depth !== 0) bad('a clip left open', end);
   }
 }
-
 // --- start ---
 const status = document.getElementById('status');
 try {

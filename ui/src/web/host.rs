@@ -55,26 +55,7 @@ fn button(code: u32) -> MouseButton {
 }
 
 fn key(code: u32) -> Option<Key> {
-    Some(match code {
-        1 => Key::Enter,
-        2 => Key::Escape,
-        3 => Key::Tab,
-        4 => Key::Backspace,
-        5 => Key::Delete,
-        6 => Key::Space,
-        7 => Key::Left,
-        8 => Key::Right,
-        9 => Key::Up,
-        10 => Key::Down,
-        11 => Key::Home,
-        12 => Key::End,
-        13 => Key::PageUp,
-        14 => Key::PageDown,
-        15 => Key::ContextMenu,
-        code @ 101..=124 => Key::F((code - 100) as u8),
-        code if code & 0x8000_0000 != 0 => Key::Char(char::from_u32(code & 0x7fff_ffff)?),
-        _ => return None,
-    })
+    Key::from_wire(code)
 }
 
 /// Mount `app` in a window of `width` × `height`, replacing any app.
@@ -274,6 +255,51 @@ pub fn click(target: &str) {
     });
 }
 
+/// Do an input in its text form (`craft_ui::input`: `click:#Page::Tasks`,
+/// `key:shift-Tab`, `type:Hello`), for scripts driving the page. Whether it
+/// parsed.
+/// Answer the script protocol request (`crate::remote`) the page wrote with
+/// [`text_buffer`], at [`text_ptr`]; its length.
+pub fn script() -> usize {
+    let line = text_in();
+    let response = with_app(|app| Some(crate::remote::respond(app.harness(), &line)));
+    text_out(response)
+}
+
+/// The platform's preferences (`crate::condition::Pref`), from media
+/// queries: 0 dark, 1 reduced motion, 2 high contrast, 3 coarse pointer,
+/// 4 print.
+pub fn pref(code: u32, on: bool) {
+    use crate::condition::Pref;
+    match code {
+        0 => crate::condition::set_pref(Pref::Dark, on),
+        1 => crate::motion::set_reduced_motion(on),
+        2 => crate::condition::set_pref(Pref::HighContrast, on),
+        3 => crate::condition::set_pref(Pref::CoarsePointer, on),
+        4 => crate::condition::set_pref(Pref::Print, on),
+        _ => {}
+    }
+}
+
+/// Switch the tool locale before the app starts: 0 translated, 1 identity,
+/// 2 pseudo.
+pub fn locale(code: u32) {
+    use crate::strings::Locale;
+    crate::strings::set_locale(match code {
+        1 => Locale::Identity,
+        2 => Locale::Pseudo,
+        _ => Locale::Translated,
+    });
+}
+
+pub fn input(text: &str) -> bool {
+    let Ok(input) = crate::input::Input::parse(text) else { return false };
+    with_app(|app| {
+        app.harness().apply(&input);
+    });
+    true
+}
+
 /// Export an app to `web/craft-canvas.js` from a `cdylib` crate:
 /// `craft_ui::export_app!(app);` with `fn app<'a>(cx: Cx<'a>) -> View<'a>`.
 ///
@@ -341,6 +367,22 @@ macro_rules! export_app {
                 h::icon_ptr(id)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_input(text: &str) -> bool {
+                h::input(text)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_script() -> usize {
+                h::script()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_locale(code: u32) {
+                h::locale(code)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_pref(code: u32, on: u32) {
+                h::pref(code, on != 0)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_open_url() -> usize {
                 h::open_url()
             }
@@ -403,6 +445,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_repaint_all() {
                 h::repaint_all()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_set_reduced_motion(reduced: bool) {
+                $crate::motion::set_reduced_motion(reduced)
             }
         }
     };

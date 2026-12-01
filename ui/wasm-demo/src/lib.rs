@@ -22,6 +22,6 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 #[craft_ui::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
 pub fn craft_test_clicks(times: u32) {
     for _ in 0..times {
-        craft_ui::web::host::click("#inc");
+        craft_ui::web::host::click("#Ids::Inc");
     }
 }

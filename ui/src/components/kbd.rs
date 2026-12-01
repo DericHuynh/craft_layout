@@ -4,10 +4,11 @@
 use crate::alloc_prelude::*;
 use super::common::styled_component;
 use crate::style::{StyleRefinement, Styled};
-use crate::theme::colors;
-use crate::view::{Text, IntoView, ParentElement, View, h_flex, text};
+use crate::keymap::Shortcut;
+use crate::view::{Text, IntoView, ParentElement, View, text};
 
-/// A keystroke such as `"cmd-shift-p"`, drawn as key caps.
+/// Key caps: a [`Shortcut`] drawn as symbols (`⌘⇧P`), or a free label
+/// for hints that are not one keystroke (`←→`).
 pub struct Kbd<'a> {
     keys: Text<'a>,
     style: StyleRefinement,
@@ -16,54 +17,20 @@ pub struct Kbd<'a> {
 styled_component!(Kbd<'_>);
 
 impl<'a> Kbd<'a> {
-    pub fn new(keys: impl Into<Text<'a>>) -> Self {
-        Self { keys: keys.into(), style: StyleRefinement::default() }
+    /// `shortcut` as key caps.
+    pub fn new(shortcut: Shortcut) -> Self {
+        Self { keys: Text::Owned(shortcut.symbols()), style: StyleRefinement::default() }
     }
 
-    /// The keystroke as symbols: `cmd-shift-p` is `⌘⇧P`.
-    pub fn symbols(keys: &str) -> String {
-        const SYMBOLS: &[(&[&str], &str)] = &[
-            (&["cmd", "super", "platform"], "⌘"),
-            (&["ctrl", "control"], "⌃"),
-            (&["alt", "option"], "⌥"),
-            (&["shift"], "⇧"),
-            (&["enter"], "↵"),
-            (&["escape", "esc"], "Esc"),
-            (&["backspace"], "⌫"),
-            (&["tab"], "⇥"),
-            (&["space"], "Space"),
-            (&["up"], "↑"),
-            (&["down"], "↓"),
-            (&["left"], "←"),
-            (&["right"], "→"),
-        ];
-        // One allocation: names match in place, symbols are borrowed.
-        let mut out = String::with_capacity(keys.len());
-        for key in keys.split('-') {
-            match SYMBOLS.iter().find(|(names, _)| names.iter().any(|name| key.eq_ignore_ascii_case(name))) {
-                Some((_, symbol)) => out.push_str(symbol),
-                None => out.extend(key.chars().flat_map(char::to_uppercase)),
-            }
-        }
-        out
+    /// Caps showing `label` as it is.
+    pub fn label(label: impl Into<Text<'a>>) -> Self {
+        Self { keys: label.into(), style: StyleRefinement::default() }
     }
 }
 
 impl<'a> IntoView<'a> for Kbd<'a> {
     fn into_view(self) -> View<'a> {
-        h_flex()
-            .px_1()
-            .h_5()
-            .min_w_5()
-            .justify_center()
-            .rounded_sm()
-            .border_1()
-            .border_color(colors().border)
-            .bg(colors().muted)
-            .text_color(colors().muted_foreground)
-            .text_xs()
-            .child(text(Kbd::symbols(&self.keys)).whitespace_nowrap())
-            .refine_style(&self.style)
-            .into_view()
+        let (keys, style) = (self.keys, self.style);
+        crate::view::scoped(move |cx| row().items_center().look(&cx.look::<crate::looks::Kbd>(&())).child(text(keys).whitespace_no_wrap()).refine_style(&style).into_view())
     }
 }

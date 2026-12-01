@@ -6,34 +6,41 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use super::common::identified_component;
+use crate::name::{IdSpec, Part};
 use super::common::styled_component;
 use super::icon::{Icon, IconName};
 use super::kbd::Kbd;
 use super::popover::OverlayState;
 use crate::a11y::Role;
-use crate::events::{Key, MouseButton};
+use crate::events::MouseButton;
 use crate::graph::Placement;
 use crate::reactive::{Signal, untrack};
-use crate::style::{StyleRefinement, Styled, StyledExt, px};
-use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoView, NodeRef, ParentElement, Prop, Text, View, div, h_flex, portal, scoped, show, v_flex};
+use crate::style::{StyleRefinement, Styled, px};
+use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoView, NodeRef, ParentElement, Prop, Text, View, portal, scoped, presence};
+use crate::motion::Motion;
 use alloc::boxed::Box;
+use crate::keymap::Shortcut;
 use alloc::vec::Vec;
+
+identified_component!(DropdownMenu<'_> => id, ContextMenu<'_> => id);
 
 /// One choice in a menu.
 pub struct MenuItem<'a> {
     label: Text<'a>,
     accessibility_label: Option<Text<'a>>,
     icon: Option<IconName>,
-    shortcut: Option<Text<'a>>,
+    shortcut: Option<Shortcut>,
+    /// The action it runs, by name.
+    action: Option<crate::name::NameId>,
     checked: Option<Prop<'a, bool>>,
     disabled: bool,
-    on_click: Option<Box<dyn Fn() + 'a>>,
+    on_click: Option<Box<dyn Fn(&crate::events::ClickEvent) + 'a>>,
 }
 
 impl<'a> MenuItem<'a> {
     pub fn new(label: impl Into<Text<'a>>) -> Self {
-        Self { label: label.into(), accessibility_label: None, icon: None, shortcut: None, checked: None, disabled: false, on_click: None }
+        Self { label: label.into(), accessibility_label: None, icon: None, shortcut: None, action: None, checked: None, disabled: false, on_click: None }
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -41,9 +48,21 @@ impl<'a> MenuItem<'a> {
         self
     }
 
-    /// The keys that do the same, shown on the right.
-    pub fn shortcut(mut self, keys: impl Into<Text<'a>>) -> Self {
-        self.shortcut = Some(keys.into());
+    /// Keys shown on the right. Prefer [`MenuItem::action`], which shows
+    /// what the keymap binds, so the menu can't disagree with the keys.
+    pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// Run `action` when chosen, as its keys do: from the element focused
+    /// after the menu closes (its trigger), up. Shows the shortcut the
+    /// keymap binds to it.
+    pub fn action(mut self, action: impl crate::keymap::Action) -> Self {
+        if self.shortcut.is_none() {
+            self.shortcut = crate::keymap::shortcut_for(action.clone());
+        }
+        self.action = Some(crate::name::intern(&action));
         self
     }
 
@@ -64,7 +83,7 @@ impl<'a> MenuItem<'a> {
         self
     }
 
-    pub fn on_click(mut self, on_click: impl Fn() + 'a) -> Self {
+    pub fn on_click(mut self, on_click: impl Fn(&crate::events::ClickEvent) + 'a) -> Self {
         self.on_click = Some(Box::new(on_click));
         self
     }
@@ -93,12 +112,12 @@ impl<'a> PopupMenu<'a> {
     }
 
     /// An item that calls `on_click`.
-    pub fn menu(self, label: impl Into<Text<'a>>, on_click: impl Fn() + 'a) -> Self {
+    pub fn menu(self, label: impl Into<Text<'a>>, on_click: impl Fn(&crate::events::ClickEvent) + 'a) -> Self {
         self.item(MenuItem::new(label).on_click(on_click))
     }
 
     /// An item with a check mark while `checked`.
-    pub fn menu_with_check(self, label: impl Into<Text<'a>>, checked: impl IntoProp<'a, bool>, on_click: impl Fn() + 'a) -> Self {
+    pub fn menu_with_check(self, label: impl Into<Text<'a>>, checked: impl IntoProp<'a, bool>, on_click: impl Fn(&crate::events::ClickEvent) + 'a) -> Self {
         self.item(MenuItem::new(label).checked(checked).on_click(on_click))
     }
 
@@ -164,74 +183,78 @@ impl MenuState<'_> {
 }
 
 /// The open menu: its items in a column, in the overlay layer.
-fn menu_panel<'b>(state: &'b MenuState<'b>, anchor: Anchor<'b>, id: &'b str) -> View<'b> {
+fn menu_panel<'b>(state: &'b MenuState<'b>, anchor: Anchor<'b>, shown: &'b crate::view::Presence<'b>) -> View<'b> {
     let mut index = 0;
+    let look = |part| crate::recipe::ambient_look::<crate::looks::List>(&part);
+    let row_look = look(crate::looks::ListPart::MenuItem);
+    let icon_look = look(crate::looks::ListPart::ItemIcon);
     let rows = state.menu.entries.iter().map(|entry| match entry {
-        Entry::Separator => div().h_px().my_1().mx_neg_1().bg(colors().border).into_view(),
-        Entry::Label(label) => div().px_2().py_1p5().text_xs().font_medium().text_color(colors().muted_foreground).child(&**label).into_view(),
+        Entry::Separator => (true, column().look(&look(crate::looks::ListPart::Separator)).into_view()),
+        Entry::Label(label) => (false, column().look(&look(crate::looks::ListPart::Label)).child(&**label).into_view()),
         Entry::Item(item) => {
             let at = index;
             index += 1;
             let disabled = item.disabled;
-            h_flex()
+            let row = row().items_center()
                 .role(Role::MenuItem)
                 .node_ref(state.refs[at])
                 // Named by its label; the shortcut is a description, not
                 // part of the name.
                 .when(item.shortcut.is_some() || item.accessibility_label.is_some(), |row| row.aria_label(item.accessibility_label.as_deref().unwrap_or(&item.label)))
-                .when_some(item.shortcut.as_deref(), |row, keys| row.aria_description(keys))
+                .when_some(item.shortcut, |row, keys| row.aria_description(keys.symbols()))
                 .when_some(item.checked.as_ref(), |row, checked| row.checked(move || checked.get()))
-                .when(disabled, |row| row.aria_disabled(true).opacity(0.5))
+                .when(disabled, |row| row.aria_disabled(true).refine_style(&row_look.disabled))
                 .when(!disabled, |row| {
                     row.focusable()
                         .tab_stop(false)
                         .cursor_pointer()
-                        .hover(|s| s.bg(colors().accent).text_color(colors().accent_foreground))
-                        .focus(|s| s.bg(colors().accent).text_color(colors().accent_foreground))
+                        .look(&row_look.interactions())
                         .on_hover(move |over| {
                             if over {
                                 state.focus(at);
                             }
                         })
-                        .on_click(move |_| {
+                        .on_click(move |event| {
                             (state.close)();
                             if let Some(on_click) = &item.on_click {
-                                on_click();
+                                on_click(event);
+                            }
+                            if let Some(action) = item.action {
+                                crate::events::run_action(action);
                             }
                         })
                 })
-                .items_center()
-                .gap_2()
-                .h_8()
-                .px_2()
-                .rounded_md()
-                .text_sm()
+                .refine_style(&row_look.base)
                 .map(|row| match &item.checked {
-                    Some(checked) => row.child(div().size_4().flex_shrink_0().child(crate::view::dynamic(move || checked.get().then(|| Icon::new(IconName::Check))))),
+                    Some(checked) => row.item(column().size_4().child(crate::view::dynamic(move || checked.get().then(|| Icon::new(IconName::Check)))), |it| it.flex_shrink_0()),
                     None => row,
                 })
-                .when_some(item.icon, |row, icon| row.child(div().text_color(colors().muted_foreground).child(Icon::new(icon))))
-                .child(div().flex_1().whitespace_nowrap().child(&*item.label))
-                .when_some(item.shortcut.as_deref(), |row, keys| row.child(Kbd::new(keys).ml_4()))
-                .into_view()
+                .when_some(item.icon, |row, icon| row.child(column().look(&icon_look).child(Icon::new(icon))))
+                .item(column().whitespace_no_wrap().child(&*item.label), |it| it.flex_1())
+                .when_some(item.shortcut, |row, keys| row.item(Kbd::new(keys), |it| it.ml_4()))
+                .into_view();
+            (false, row)
         }
     });
-    let panel = v_flex()
-        .id(id)
+    let panel = column()
+        .part(Part::Content)
+        // In and out with a fade; inert while leaving.
+        .inert(move || shown.leaving())
+        .reactive(move |s| s.opacity(shown.progress()))
         .role(Role::Menu)
         .focus_scope()
-        .popover_style()
+        .look(&crate::recipe::ambient_look::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu))
         .p_1()
         .min_w(px(state.menu.min_width))
         .on_dismiss(move || (state.close)())
         .on_key_down(move |event| {
             let current = state.focused();
-            let target = match event.key {
-                Key::Down => state.next(current, 1),
-                Key::Up => state.next(current, -1),
-                Key::Home => state.next(None, 1),
-                Key::End => state.next(None, -1),
-                Key::Tab => {
+            let target = match event.kit_action() {
+                Some(crate::keymap::KitAction::Down) => state.next(current, 1),
+                Some(crate::keymap::KitAction::Up) => state.next(current, -1),
+                Some(crate::keymap::KitAction::First) => state.next(None, 1),
+                Some(crate::keymap::KitAction::Last) => state.next(None, -1),
+                Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => {
                     (state.close)();
                     event.stop_propagation();
                     return;
@@ -243,7 +266,8 @@ fn menu_panel<'b>(state: &'b MenuState<'b>, anchor: Anchor<'b>, id: &'b str) -> 
             }
             event.stop_propagation();
         })
-        .children(rows);
+        // A separator spans the panel's padding, with room above and below.
+        .map(|panel| rows.fold(panel, |panel, (separator, row)| panel.item(row, |it| it.when(separator, |it| it.my_1().mx_neg_1()))));
     match anchor {
         Anchor::Element(to) => panel.anchored(to, Placement::BottomStart, 4.0),
         Anchor::Point(point) => panel.anchored_at(move || point.get(), Placement::BottomStart),
@@ -259,7 +283,7 @@ enum Anchor<'a> {
 
 /// A trigger that opens a menu under it, as GPUI-Kit's `DropdownMenu`.
 pub struct DropdownMenu<'a> {
-    id: Text<'a>,
+    id: Option<IdSpec>,
     trigger: Option<View<'a>>,
     menu: PopupMenu<'a>,
     style: StyleRefinement,
@@ -268,8 +292,8 @@ pub struct DropdownMenu<'a> {
 styled_component!(DropdownMenu<'_>);
 
 impl<'a> DropdownMenu<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), trigger: None, menu: PopupMenu::new(), style: StyleRefinement::default() }
+    pub fn new() -> Self {
+        Self { id: None, trigger: None, menu: PopupMenu::new(), style: StyleRefinement::default() }
     }
 
     pub fn trigger(mut self, trigger: impl IntoView<'a>) -> Self {
@@ -293,21 +317,20 @@ impl<'a> IntoView<'a> for DropdownMenu<'a> {
             let enabled = menu.enabled();
             let refs = enabled.iter().map(|_| cx.node_ref()).collect();
             let state = cx.alloc(MenuState { menu, enabled, refs, close });
-            let panel_id: &str = cx.alloc(alloc::format!("{id}-menu"));
-            div()
-                .id(id)
+            column()
+                .id_spec(id)
                 .node_ref(anchor)
                 .expanded(move || overlay.is_open())
                 .on_click(move |_| overlay.toggle())
                 // Down on the trigger opens the menu too.
                 .on_key_down(move |event| {
-                    if event.key == Key::Down && !untrack(|| overlay.is_open()) {
+                    if event.kit_action() == Some(crate::keymap::KitAction::Down) && !untrack(|| overlay.is_open()) {
                         overlay.open.set(true);
                         event.stop_propagation();
                     }
                 })
                 .when_some(trigger, |root, trigger| root.child(trigger))
-                .child(show(move || overlay.is_open(), move |_| portal(menu_panel(state, Anchor::Element(anchor), panel_id)).into_view()))
+                .child(presence(move || overlay.is_open(), Motion::Fast, move |_, shown| portal(menu_panel(state, Anchor::Element(anchor), shown)).into_view()))
                 .refine_style(&style)
                 .into_view()
         })
@@ -317,8 +340,8 @@ impl<'a> IntoView<'a> for DropdownMenu<'a> {
 /// An area whose right-click (or the Menu key's Shift+F10) opens a menu at
 /// the pointer, as GPUI-Kit's `ContextMenu`.
 pub struct ContextMenu<'a> {
-    id: Text<'a>,
-    children: Vec<View<'a>>,
+    id: Option<IdSpec>,
+    children: Vec<crate::view::Child<'a>>,
     menu: PopupMenu<'a>,
     style: StyleRefinement,
 }
@@ -326,8 +349,8 @@ pub struct ContextMenu<'a> {
 styled_component!(ContextMenu<'_>);
 
 impl<'a> ContextMenu<'a> {
-    pub fn new(id: impl Into<Text<'a>>) -> Self {
-        Self { id: id.into(), children: Vec::new(), menu: PopupMenu::new(), style: StyleRefinement::default() }
+    pub fn new() -> Self {
+        Self { id: None, children: Vec::new(), menu: PopupMenu::new(), style: StyleRefinement::default() }
     }
 
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'a>) -> PopupMenu<'a>) -> Self {
@@ -337,7 +360,9 @@ impl<'a> ContextMenu<'a> {
 }
 
 impl<'a> ParentElement<'a> for ContextMenu<'a> {
-    fn children_mut(&mut self) -> &mut Vec<View<'a>> {
+    type Layout = crate::view::Sequence;
+
+    fn children_mut(&mut self) -> &mut Vec<crate::view::Child<'a>> {
         &mut self.children
     }
 }
@@ -352,10 +377,9 @@ impl<'a> IntoView<'a> for ContextMenu<'a> {
             let enabled = menu.enabled();
             let refs = enabled.iter().map(|_| cx.node_ref()).collect();
             let state = cx.alloc(MenuState { menu, enabled, refs, close });
-            let panel_id: &str = cx.alloc(alloc::format!("{id}-menu"));
             let area = cx.node_ref();
-            div()
-                .id(id)
+            column()
+                .id_spec(id)
                 .node_ref(area)
                 .on_mouse_down(MouseButton::Right, move |event| {
                     point.set(event.position);
@@ -363,15 +387,15 @@ impl<'a> IntoView<'a> for ContextMenu<'a> {
                     event.stop_propagation();
                 })
                 .on_key_down(move |event| {
-                    if event.key == Key::ContextMenu || (event.key == Key::F(10) && event.modifiers.shift) {
+                    if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) {
                         let bounds = untrack(|| area.get()).map(|el| el.bounds()).unwrap_or_default();
                         point.set((bounds.x + 8.0, bounds.y + 8.0));
                         open.set(true);
                         event.stop_propagation();
                     }
                 })
-                .children(children)
-                .child(show(move || open.get(), move |_| portal(menu_panel(state, Anchor::Point(point), panel_id)).into_view()))
+                .child_items(children)
+                .child(presence(move || open.get(), Motion::Fast, move |_, shown| portal(menu_panel(state, Anchor::Point(point), shown)).into_view()))
                 .refine_style(&style)
                 .into_view()
         })

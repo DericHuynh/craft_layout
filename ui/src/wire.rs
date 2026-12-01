@@ -7,7 +7,8 @@
 //! each followed by exactly `words` words of commands, ending the buffer.
 //! A full frame has one pass. Every command has the operands its code and
 //! counts say (see `web::op`), its flags are 0 or 1, and in each pass
-//! every `POP_CLIP` closes an open `PUSH_CLIP` and none is left open: the
+//! every `POP_CLIP` closes an open `PUSH_CLIP` or `PUSH_LAYER` and none is
+//! left open: the
 //! replay saves the canvas state at a pass and restores it after, so an
 //! unbalanced clip would leak into the next pass or undo the pass's own
 //! damage clip. `web/craft-canvas.js` replays exactly this grammar, and
@@ -22,8 +23,8 @@ use vstd::prelude::*;
 pub const DAMAGE: u32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const QUAD: u32 = 2;
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const RING: u32 = 3;
+// Code 3 was a focus ring; outlines are quads now. It stays unused, so
+// the other codes keep their numbers.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const GLYPHS: u32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -34,6 +35,15 @@ pub const ICON: u32 = 6;
 pub const PUSH_CLIP: u32 = 7;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const POP_CLIP: u32 = 8;
+/// `PUSH_LAYER alpha`: what follows, up to the `POP_CLIP` closing it, is
+/// drawn as one group and composited at `alpha` (group opacity). One
+/// `POP_CLIP` closes the innermost open clip or layer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PUSH_LAYER: u32 = 9;
+/// `PUSH_TRANSFORM a b c d e f`: what follows, up to the `POP_CLIP` closing
+/// it, is drawn through that matrix, composed with the open ones.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PUSH_TRANSFORM: u32 = 10;
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -82,14 +92,18 @@ pub open spec fn quad_end(u: Seq<u32>, i: int) -> Option<int> {
         Some(k + 2)
     } else if u[k] == 2 && within(u, k + 1, 2) && within(u, k + 3, 2 * u[k + 2]) {
         Some(k + 3 + 2 * u[k + 2])
+    } else if u[k] == 3 && within(u, k + 1, 3) && within(u, k + 4, 2 * u[k + 3]) {
+        Some(k + 4 + 2 * u[k + 3])
+    } else if u[k] == 4 && within(u, k + 1, 4) && within(u, k + 5, 2 * u[k + 4]) {
+        Some(k + 5 + 2 * u[k + 4])
     } else {
         None
     };
+    // Four widths, four colors, the dashed flag, then the shadows' count
+    // and six words each.
     match background {
-        Some(j) => if within(u, j, 7) && flag(u[j + 5]) && u[j + 6] == 0 {
-            Some(j + 7)
-        } else if within(u, j, 10) && flag(u[j + 5]) && u[j + 6] == 1 {
-            Some(j + 10)
+        Some(j) => if within(u, j, 10) && flag(u[j + 8]) && within(u, j + 10, 6 * u[j + 9]) {
+            Some(j + 10 + 6 * u[j + 9])
         } else {
             None
         },
@@ -144,8 +158,6 @@ pub open spec fn step(u: Seq<u32>, i: int, depth: nat) -> Option<(int, nat)> {
         let a = i + 1;
         if code == QUAD {
             match quad_end(u, a) { Some(j) => Some((j, depth)), None => None }
-        } else if code == RING {
-            if within(u, a, 10) { Some((a + 10, depth)) } else { None }
         } else if code == GLYPHS {
             match glyphs_end(u, a) { Some(j) => Some((j, depth)), None => None }
         } else if code == PATH {
@@ -154,6 +166,10 @@ pub open spec fn step(u: Seq<u32>, i: int, depth: nat) -> Option<(int, nat)> {
             if within(u, a, 9) && flag(u[a + 6]) { Some((a + 9, depth)) } else { None }
         } else if code == PUSH_CLIP {
             if within(u, a, 8) { Some((a + 8, depth + 1)) } else { None }
+        } else if code == PUSH_LAYER {
+            if within(u, a, 1) { Some((a + 1, depth + 1)) } else { None }
+        } else if code == PUSH_TRANSFORM {
+            if within(u, a, 6) { Some((a + 6, depth + 1)) } else { None }
         } else if code == POP_CLIP {
             if depth > 0 { Some((a, (depth - 1) as nat)) } else { None }
         } else {
@@ -209,7 +225,7 @@ fn fits(u: &[u32], i: usize, n: usize) -> bool {
 /// Whether `k` blocks of `m` words exist from `i` (no overflow).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires 1 <= m <= 3,
+    requires 1 <= m <= 6,
     ensures r == within(u@, i as int, m * k as int), u@.len() <= usize::MAX,
     no_unwind
 ))]
@@ -222,7 +238,7 @@ fn fits_times(u: &[u32], i: usize, m: usize, k: u32) -> bool {
     #[cfg(verus_keep_ghost)]
     proof! {
         let (kk, rr, mm) = (k as int, rest as int, m as int);
-        assert((kk <= rr / mm) == (mm * kk <= rr)) by (nonlinear_arith) requires 1 <= mm <= 3, 0 <= rr, 0 <= kk;
+        assert((kk <= rr / mm) == (mm * kk <= rr)) by (nonlinear_arith) requires 1 <= mm <= 6, 0 <= rr, 0 <= kk;
     }
     r
 }
@@ -283,13 +299,15 @@ fn quad_end_of(u: &[u32], i: usize) -> Option<usize> {
         k + 2
     } else if u[k] == 2 && fits(u, k + 1, 2) && fits_times(u, k + 3, 2, u[k + 2]) {
         k + 3 + 2 * u[k + 2] as usize
+    } else if u[k] == 3 && fits(u, k + 1, 3) && fits_times(u, k + 4, 2, u[k + 3]) {
+        k + 4 + 2 * u[k + 3] as usize
+    } else if u[k] == 4 && fits(u, k + 1, 4) && fits_times(u, k + 5, 2, u[k + 4]) {
+        k + 5 + 2 * u[k + 4] as usize
     } else {
         return None;
     };
-    if fits(u, j, 7) && (u[j + 5] == 0 || u[j + 5] == 1) && u[j + 6] == 0 {
-        Some(j + 7)
-    } else if fits(u, j, 10) && (u[j + 5] == 0 || u[j + 5] == 1) && u[j + 6] == 1 {
-        Some(j + 10)
+    if fits(u, j, 10) && (u[j + 8] == 0 || u[j + 8] == 1) && fits_times(u, j + 10, 6, u[j + 9]) {
+        Some(j + 10 + 6 * u[j + 9] as usize)
     } else {
         None
     }
@@ -358,8 +376,6 @@ fn step_of(u: &[u32], i: usize, depth: usize) -> Option<(usize, usize)> {
             Some(j) => Some((j, depth)),
             None => None,
         }
-    } else if code == RING {
-        if fits(u, a, 10) { Some((a + 10, depth)) } else { None }
     } else if code == GLYPHS {
         match glyphs_end_of(u, a) {
             Some(j) => Some((j, depth)),
@@ -374,6 +390,10 @@ fn step_of(u: &[u32], i: usize, depth: usize) -> Option<(usize, usize)> {
         if fits(u, a, 9) && (u[a + 6] == 0 || u[a + 6] == 1) { Some((a + 9, depth)) } else { None }
     } else if code == PUSH_CLIP {
         if fits(u, a, 8) && depth < usize::MAX { Some((a + 8, depth + 1)) } else { None }
+    } else if code == PUSH_LAYER {
+        if fits(u, a, 1) && depth < usize::MAX { Some((a + 1, depth + 1)) } else { None }
+    } else if code == PUSH_TRANSFORM {
+        if fits(u, a, 6) && depth < usize::MAX { Some((a + 6, depth + 1)) } else { None }
     } else if code == POP_CLIP {
         if depth > 0 { Some((a, depth - 1)) } else { None }
     } else {
@@ -406,10 +426,10 @@ fn ops_ok_of(u: &[u32], i: usize, end: usize) -> bool {
                 }
                 #[cfg(verus_keep_ghost)]
                 proof! {
-                    // A push takes 9 words, so open clips stay below the
-                    // index.
+                    // A push takes at least 2 words (a layer's; a clip's
+                    // 9), so open groups stay below the index.
                     assert(d <= depth + 1);
-                    assert(d > depth ==> j == at + 9);
+                    assert(d > depth ==> j >= at + 2);
                 }
                 at = j;
                 depth = d;
@@ -503,8 +523,11 @@ proof fn step_agree(u: Seq<u32>, v: Seq<u32>, i: int, depth: nat)
         let k = a + 9;
         assert(u[k] == v[k]);
         if u[k] == 2 { assert(u[k + 2] == v[k + 2]); }
-        let j = if u[k] == 0 { k + 1 } else if u[k] == 1 { k + 2 } else { k + 3 + 2 * u[k + 2] };
-        assert(u[j + 5] == v[j + 5] && u[j + 6] == v[j + 6]);
+        if u[k] == 3 { assert(u[k + 3] == v[k + 3]); }
+        if u[k] == 4 { assert(u[k + 4] == v[k + 4]); }
+        let j = if u[k] == 0 { k + 1 } else if u[k] == 1 { k + 2 } else if u[k] == 2 { k + 3 + 2 * u[k + 2] }
+            else if u[k] == 3 { k + 4 + 2 * u[k + 3] } else { k + 5 + 2 * u[k + 4] };
+        assert(u[j + 8] == v[j + 8] && u[j + 9] == v[j + 9]);
     } else if u[i] == GLYPHS {
         assert(u[a + 5] == v[a + 5]);
     } else if u[i] == PATH {

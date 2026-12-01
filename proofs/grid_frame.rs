@@ -31,7 +31,17 @@ pub(crate) open spec fn width_items<T: RecordModel + ?Sized>(tree: &T, children:
     let order = tree.order();
     Map::new(children, |id: T::Id| {
         let p = tree.layout_params(id);
-        ((order.sibling)(id), state::assignment_item(p.disabled, p.free_placement, p.grid_span.x, p.grid_span.y, axis is Y))
+        ((order.sibling)(id), state::assignment_item(p.disabled, p.free_placement, p.grid_span.x, p.grid_span.y, p.grid_start.x, p.grid_start.y, axis is Y))
+    })
+}
+
+/// Each child's explicit cell, as the grid reader's `explicit` reports it.
+pub(crate) open spec fn width_explicit<T: RecordModel + ?Sized>(tree: &T, children: Set<T::Id>, axis: Axis)
+    -> crate::grid::grid_sparse::Explicit<T::Id>
+{
+    Map::new(children, |id: T::Id| {
+        let p = tree.layout_params(id);
+        state::explicit_item(p.disabled, p.free_placement, p.grid_span.x, p.grid_span.y, p.grid_start.x, p.grid_start.y, axis is Y)
     })
 }
 
@@ -47,7 +57,7 @@ pub(crate) open spec fn fresh_width_assignment<T: RecordModel + ?Sized>(tree: &T
 ) -> (grid_search::GridRows, grid_sparse::CellWrites<T::Id>) {
     let (axis, backfill) = width_mode(tree.layout_params(parent).children_layout).unwrap();
     let (count, spans) = width_search_summary(tree, parent);
-    grid_search::assignment_result(width_items(tree, children, axis), (tree.order().first)(parent),
+    grid_search::assignment_result(width_items(tree, children, axis), width_explicit(tree, children, axis), (tree.order().first)(parent),
         remaining, columns, count, spans, backfill)
 }
 
@@ -78,13 +88,14 @@ pub(crate) proof fn numeric_frame_keeps_width_grid_items<T: RecordModel + ?Sized
     let old_rows = width_items(previous, children, axis);
     let new_rows = width_items(current, children, axis);
     assert(old_rows =~= new_rows);
+    assert(width_explicit(previous, children, axis) =~= width_explicit(current, children, axis));
 }
 
 pub(crate) open spec fn declarations_on_axis<I: Copy>(
     topology: requests::Topology<I>, node: I, params: LayoutParams, vertical: bool,
 ) -> bool {
     forall |kind: SlotKind| (topology.form)(#[trigger] requests::target(node, vertical, kind))
-        == match requests::resolved_size(params, vertical, kind, false, false) {
+        == match requests::resolved_size(params, vertical, kind) {
             Some(size) => Some(size.dependency_form()),
             None => None,
         }

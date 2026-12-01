@@ -71,9 +71,6 @@ impl Frame {
     pub(super) fn compile_warm_execution(&mut self) {
         let mut warm = self.warm_execution.take().unwrap_or_default();
         warm.clear();
-        if self.has_block {
-            return;
-        }
         let count = self.execution.iter().filter(|slot| !slot.prepared).count();
         if warm.try_reserve_exact(count).is_err() {
             return;
@@ -106,9 +103,11 @@ impl Frame {
             return (slot.direct, slot.parent);
         }
         if kind == Kind::Final
+            && !style.custom_size_rule()
             && !matches!(style.children_layout, ChildrenLayout::Grid {
-                main_axis, columns: MainAxisCellSize::Width(_), ..
+                main_axis, columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), ..
             } if main_axis == axis)
+            && !crate::grid_content::templated(*style, axis == Axis::Y)
         {
             // Bound presence and declaration kind are stable for the
             // lifetime of the captured graph. Their values still vary.
@@ -117,7 +116,7 @@ impl Frame {
                 | u32::from(matches!(style.size[axis], Size::FitContent)) * CHECK_INTRINSIC;
             return (DirectSize::BoundedFinal, bounds);
         }
-        if kind == Kind::EvenShare && matches!(style.children_layout, ChildrenLayout::Stack { .. })
+        if kind == Kind::EvenShare && matches!(style.children_layout, ChildrenLayout::Sequence { lines: None, .. })
         {
             return (DirectSize::StackShare, 0);
         }
@@ -145,12 +144,15 @@ impl Frame {
                 } else {
                     match self.params[parent].children_layout {
                         ChildrenLayout::Free => (DirectSize::ParentFill, DirectSize::ParentFrac),
-                        ChildrenLayout::Stack { axis: main, .. } if main == axis => {
+                        ChildrenLayout::Sequence { axis: main, lines: None, .. } if main == axis => {
                             (DirectSize::StackFill, DirectSize::StackFrac)
                         }
-                        ChildrenLayout::Stack { .. } => {
+                        ChildrenLayout::Sequence { lines: None, .. } => {
                             (DirectSize::ParentFillMargins, DirectSize::ParentFrac)
                         }
+                        // Template tracks differ per column: the general path.
+                        ChildrenLayout::Grid { columns: crate::MainAxisCellSize::Tracks(_) | crate::MainAxisCellSize::Subgrid, .. } => (DirectSize::Generic, DirectSize::Generic),
+                        ChildrenLayout::Grid { .. } if self.params[parent].grid_rows.is_some() => (DirectSize::Generic, DirectSize::Generic),
                         ChildrenLayout::Grid { .. } => (DirectSize::GridFill, DirectSize::Generic),
                         _ => (DirectSize::Generic, DirectSize::Generic),
                     }
@@ -291,7 +293,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                             DirectSize::ParentFrac => host.parent_inner(parent, axis),
                             _ => {
                                 let spacing = match host.params[parent].children_layout {
-                                    ChildrenLayout::Stack { spacing, .. } => spacing,
+                                    ChildrenLayout::Sequence { spacing, lines: None, .. } => spacing,
                                     _ => 0.0,
                                 };
                                 let count = host.records[parent].n_placed_children;
@@ -316,7 +318,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
             if slot.kind == Kind::EvenShare
                 && matches!(
                     host.params[node].children_layout,
-                    ChildrenLayout::Wrap { .. }
+                    ChildrenLayout::Sequence { lines: Some(_), .. }
                 )
             {
                 host.reset_wrap_output(node);

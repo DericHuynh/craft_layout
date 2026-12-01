@@ -4,9 +4,9 @@
 use crate::alloc_prelude::*;
 use super::common::styled_component;
 use super::icon::{Icon, IconName};
-use crate::style::{Color, StyleRefinement, Styled, StyledExt};
+use crate::style::{Color, StyleRefinement, Styled};
 use crate::theme::colors;
-use crate::view::{IntoProp, IntoView, ParentElement, Prop, View, constant, div, dynamic, text};
+use crate::view::{IntoProp, IntoView, ParentElement, Prop, View, constant, dynamic, text};
 
 /// A count, dot or icon on the top-right corner of a child.
 pub struct Badge<'a> {
@@ -71,51 +71,30 @@ impl<'a> IntoView<'a> for Badge<'a> {
         let color = self.color.unwrap_or(colors().danger);
         let count = self.count;
         let (max, dot, icon) = (self.max, self.dot, self.icon);
-        let mark = dynamic(move || {
-            let count = count.get();
-            if dot {
-                return Some(div().absolute().top_neg_0p5().right_neg_0p5().size_2().rounded_full().bg(color).into_view());
-            }
-            if let Some(icon) = icon {
-                return Some(
-                    div()
-                        .absolute()
-                        .top_neg_1p5()
-                        .right_neg_1p5()
-                        .size_4()
-                        .rounded_full()
-                        .bg(color)
-                        .text_color(colors().danger_foreground)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(icon).size_3())
-                        .into_view(),
-                );
-            }
-            (count > 0).then(|| {
-                let label = if count > max { format!("{max}+") } else { count.to_string() };
-                div()
-                    .absolute()
-                    .top_neg_2()
-                    .right_neg_2()
-                    .h_4()
-                    .min_w_4()
-                    .px_1()
-                    .rounded_full()
-                    .bg(color)
-                    .text_color(colors().danger_foreground)
-                    .text_xs()
-                    .line_height(crate::style::px(16.0))
-                    .font_medium()
-                    .child(text(label).text_center())
-                    .into_view()
+        let mark = crate::view::scoped(move |cx| {
+            let look = move |mark| cx.look::<crate::looks::Badge>(&crate::looks::BadgeOptions { mark, color });
+            dynamic(move || {
+                let count = count.get();
+                if dot {
+                    return Some(column().look(&look(crate::looks::BadgeMark::Dot)).into_view());
+                }
+                if let Some(icon) = icon {
+                    return Some(column().look(&look(crate::looks::BadgeMark::Icon)).child(Icon::new(icon).size_3()).into_view());
+                }
+                (count > 0).then(|| {
+                    let label = if count > max { format!("{max}+") } else { count.to_string() };
+                    column().look(&look(crate::looks::BadgeMark::Count)).child(text(label).text_center()).into_view()
+                })
             })
+            .into_view()
         });
-        let mut root = div().relative().self_start();
+        // As big as what it marks; the mark sits over its top-right corner,
+        // further out the bigger it is.
+        let mut root = column().w_fit().h_fit();
         if let Some(child) = self.child {
             root = root.child(child);
         }
-        root.child(mark).refine_style(&self.style).into_view()
+        let offset = if dot { -2.0 } else if icon.is_some() { -6.0 } else { -8.0 };
+        root.overlay(mark, |at| at.top(crate::style::px(offset)).right(crate::style::px(offset))).refine_style(&self.style).into_view()
     }
 }

@@ -1079,7 +1079,28 @@ pub(crate) open spec fn spanned_result<I>(items: grid_sparse::GridItems<I>, firs
 
 /// The rows and last cell writes of the native dispatch. Scratch capacity
 /// can change earlier provisional writes but cannot change this result.
-pub(crate) open spec fn assignment_result<I>(items: grid_sparse::GridItems<I>, first: Option<I>,
+pub(crate) open spec fn assignment_result<I>(items: grid_sparse::GridItems<I>, placed: grid_sparse::Explicit<I>, first: Option<I>,
+    remaining: nat, columns: usize, count: u32, spans: bool, backfill: bool,
+) -> (GridRows, grid_sparse::CellWrites<I>) {
+    let run = explicit_seeds(items, placed, first, remaining, columns, spans);
+    if run.len() > 0 {
+        let result = frame::canonical_run(items, first, remaining, grid_sparse::seeded_grid(grid_sparse::seed_rects(run)), columns, backfill);
+        (encoded_grid_rows(result.0.rows), grid_sparse::seed_writes(run) + result.1)
+    } else {
+        unplaced_result(items, first, remaining, columns, count, spans, backfill)
+    }
+}
+
+/// The explicit items a grid places first: only searched for when the
+/// parent's span flag is set, which every explicit child sets.
+pub(crate) open spec fn explicit_seeds<I>(items: grid_sparse::GridItems<I>, placed: grid_sparse::Explicit<I>, first: Option<I>,
+    remaining: nat, columns: usize, spans: bool,
+) -> Seq<(I, grid_sparse::Occupied)> {
+    if spans { grid_sparse::explicit_run(items, placed, first, remaining, columns) } else { Seq::empty() }
+}
+
+/// The assignment of a grid with no explicit item.
+pub(crate) open spec fn unplaced_result<I>(items: grid_sparse::GridItems<I>, first: Option<I>,
     remaining: nat, columns: usize, count: u32, spans: bool, backfill: bool,
 ) -> (GridRows, grid_sparse::CellWrites<I>) {
     match grid_state::assignment_path(columns, count as usize, spans) {
@@ -1102,11 +1123,13 @@ pub(crate) open spec fn assignment_published<I: grid_sparse::InputModel>(before:
     columns: usize, count: u32, spans: bool, backfill: bool, rows: GridRows,
 ) -> bool {
     let first = before.first_item();
-    let result = assignment_result(before.ordered_items(), first, before.remaining(first), columns, count, spans, backfill);
+    let result = assignment_result(before.ordered_items(), before.explicit_items(), first, before.remaining(first), columns, count, spans, backfill);
+    let seeds = explicit_seeds(before.ordered_items(), before.explicit_items(), first, before.remaining(first), columns, spans);
     &&& rows == result.0
     &&& result.1.len() <= after.cell_writes().len()
     &&& after.cell_writes().skip(after.cell_writes().len() - result.1.len()) == result.1
-    &&& match grid_state::assignment_path(columns, count as usize, spans) {
+    &&& seeds.len() > 0 ==> after.cell_writes() == before.cell_writes() + result.1
+    &&& seeds.len() == 0 ==> match grid_state::assignment_path(columns, count as usize, spans) {
         grid_state::AssignmentPath::Sequential => after.cell_writes() == before.cell_writes() + result.1,
         grid_state::AssignmentPath::OneRow
             if one_row_run(before.ordered_items(), first, before.remaining(first), 0, 0, columns).0.is_some()
@@ -1170,7 +1193,8 @@ pub(crate) fn assign_grid<I: GridBuffers>(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(rows =>
     requires columns > 0, old(source).first_item().is_some() ==> old(source).live(old(source).first_item().unwrap()),
-        old(source).remaining_placements(old(source).first_item()) <= capacity_limit::<grid_sparse::Occupied>(),
+        old(source).remaining_explicit(old(source).first_item()) + old(source).remaining_placements(old(source).first_item())
+            <= capacity_limit::<grid_sparse::Occupied>(),
     ensures grid_sparse::same_items(old(source), final(source)),
         assignment_published(old(source), final(source), columns, count, spans, backfill, rows),
     no_unwind
@@ -1179,6 +1203,35 @@ fn assign_grid_with<I: GridBuffers, C: ZeroCounts, B: BitmapStorage, M: Capacity
     source: &mut I, columns: usize, count: u32, spans: bool, backfill: bool,
 ) -> GridRows {
     use grid_state::AssignmentPath;
+    if spans {
+        // Explicit items first (CSS's grid item placement, step 1), then the
+        // auto-placed ones around them on the sparse board.
+        let first = source.first_child();
+        let mut seeds = M::empty();
+        let seed_rows = grid_sparse::seed::<I, M>(source, &mut seeds, first, columns);
+        if seeds.len() > 0 {
+            #[cfg(verus_keep_ghost)]
+            let after_seeds = save_grid_writes(source);
+            let rows = grid_sparse::assign_seeded::<I, M>(source, &mut seeds, seed_rows, first, columns, backfill);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let run = grid_sparse::explicit_run(old(source).ordered_items(), old(source).explicit_items(), first, old(source).remaining(first), columns);
+                let result = frame::canonical_run(old(source).ordered_items(), first, old(source).remaining(first),
+                    grid_sparse::seeded_grid(grid_sparse::seed_rects(run)), columns, backfill);
+                let total = grid_sparse::seed_writes(run) + result.1;
+                assert(source.cell_writes() =~= old(source).cell_writes() + total);
+                assert(source.cell_writes().skip(source.cell_writes().len() - total.len()) =~= total);
+            }
+            return GridRows::from_wide(rows);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let run = grid_sparse::explicit_run(old(source).ordered_items(), old(source).explicit_items(), first, old(source).remaining(first), columns);
+            assert(run.len() == 0);
+            assert(grid_sparse::seed_writes(run) =~= Seq::<(I::Id, (u128, usize))>::empty());
+            assert(source.cell_writes() =~= old(source).cell_writes());
+        }
+    }
     match grid_state::assignment_path(columns, count as usize, spans) {
         AssignmentPath::Sequential => {
             let first = source.first_child();
@@ -1331,6 +1384,8 @@ mod tests {
         fn publish(&mut self, child: usize, cell: (u128, usize)) {
             self.writes.push((child, cell));
         }
+
+        fn explicit(&self, _child: usize) -> Option<(u16, u16, u16, u16)> { None }
     }
 
     impl GridBuffers for GridProbe {

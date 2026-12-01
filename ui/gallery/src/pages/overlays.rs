@@ -1,39 +1,95 @@
 //! Overlays: a popover menu that closes on a choice, an outside press or
 //! Escape; tooltips; and a hover card.
 
-use crate::ui::{caption, card, card_title, heading};
-use alloc::format;
+use crate::ui::{caption, card, card_title, heading, t};
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 
-const ACTIONS: [(&str, IconName, &str); 4] = [("Rename", IconName::Pencil, "f2"), ("Duplicate", IconName::Copy, "cmd-d"), ("Share", IconName::Send, "cmd-shift-s"), ("Delete", IconName::Trash, "backspace")];
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Menu,
+    MenuTrigger,
+    Bold,
+    Italic,
+    Underline,
+    Code,
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+craft_ui::messages! {
+/// What the Overlays page says.
+pub enum OverlaysMsg in overlays_msg_views {
+    Title => "Overlays",
+    Subtitle => "Content in the overlay layer, anchored to what opened it, flipping to stay in the window.",
+    Rename => "Rename",
+    Duplicate => "Duplicate",
+    Share => "Share",
+    Delete => "Delete",
+    NothingYet => "nothing yet",
+    PopoverMenu => "Popover menu",
+    Actions => "Actions",
+    Chose(OverlaysChoice) => "Chose: {0}",
+    Tooltips => "Tooltips",
+    HoverThenWait => "hover, then wait",
+    Bold => "Bold",
+    Italic => "Italic",
+    Underline => "Underline",
+    InlineCode => "Inline code",
+    HoverCard => "Hover card",
+    HoverTheAvatar => "hover the avatar",
+    Grace => "Grace Hopper",
+    Handle => "@grace",
+    GraceTitle => "Rear admiral, compiler pioneer",
+    GraceBio => "Wrote the first compiler and popularized machine-independent languages.",
+    Cobol => "COBOL",
+    A0 => "A-0",
+}
+}
+
+craft_ui::messages! {
+/// What the popover menu chose.
+#[derive(Copy)]
+pub enum OverlaysChoice in overlays_choice_views {
+    NothingYet => "nothing yet",
+    Rename => "Rename",
+    Duplicate => "Duplicate",
+    Share => "Share",
+    Delete => "Delete",
+}
+}
+
+use OverlaysMsg as M;
+
+
+const ACTIONS: [(OverlaysChoice, IconName, Shortcut); 4] = [(OverlaysChoice::Rename, IconName::Pencil, craft_ui::shortcut!("f2")), (OverlaysChoice::Duplicate, IconName::Copy, craft_ui::shortcut!("cmd-d")), (OverlaysChoice::Share, IconName::Send, craft_ui::shortcut!("cmd-shift-s")), (OverlaysChoice::Delete, IconName::Trash, craft_ui::shortcut!("backspace"))];
 
 pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
-    let chosen = cx.signal("nothing yet");
-    v_flex()
+    let chosen = cx.signal(OverlaysChoice::NothingYet);
+    column()
         .gap_6()
-        .child(heading("Overlays", "Content in the overlay layer, anchored to what opened it, flipping to stay in the window."))
+        .child(heading(msg(M::Title), msg(M::Subtitle)))
         .child(
-            h_flex()
+            row().items_center()
                 .gap_4()
                 .items_start()
-                .child(
+                .item(
                     card()
-                        .flex_1()
-                        .child(card_title("Popover menu", Kbd::new("esc")))
-                        .child(h_flex().child(
-                            Popover::new("menu")
-                                .trigger(Button::new("menu-trigger").label("Actions").dropdown_caret(true).outline())
+                        .child(card_title(msg(M::PopoverMenu), Kbd::new(craft_ui::shortcut!("esc"))))
+                        .child(row().items_center().child(
+                            Popover::new().id(Ids::Menu)
+                                .trigger(Button::new().id(Ids::MenuTrigger).label(msg(M::Actions)).dropdown_caret(true).outline())
                                 .content(move |_, state| {
-                                    v_flex()
+                                    column()
                                         .w_56()
                                         .gap_0p5()
                                         .children(ACTIONS.into_iter().map(move |(label, icon, keys)| {
                                             button()
-                                                .id(label)
                                                 // Read as its action; the shortcut is shown, not spoken.
-                                                .aria_label(label)
-                                                .h_flex()
+                                                .aria_label(msg(label))
+                                                .flex_row().items_center()
                                                 .gap_2()
                                                 .px_2()
                                                 .h_8()
@@ -45,42 +101,37 @@ pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
                                                     state.dismiss();
                                                 })
                                                 .child(Icon::new(icon).size(px(14.0)))
-                                                .child(div().flex_1().child(label))
+                                                .item(column().child(text(msg(label))), |it| it.flex_1())
                                                 .child(Kbd::new(keys))
                                         }))
                                         .into_view()
                                 }),
                         ))
-                        .child(caption(move || format!("Chose: {}", chosen.get()))),
-                )
-                .child(
+                        .child(caption(move || t(M::Chose(chosen.get())))), |it| it.flex_1())
+                .item(
                     card()
-                        .flex_1()
-                        .child(card_title("Tooltips", caption("hover, then wait")))
+                        .child(card_title(msg(M::Tooltips), caption(msg(M::HoverThenWait))))
                         .child(
-                            h_flex()
+                            row().items_center()
                                 .gap_2()
-                                .child(Button::new("bold").icon(IconName::Bold).ghost().tooltip("Bold"))
-                                .child(Button::new("italic").icon(IconName::Italic).ghost().tooltip("Italic"))
-                                .child(Button::new("underline").icon(IconName::Underline).ghost().tooltip("Underline"))
-                                .child(Button::new("code").icon(IconName::Code).ghost().tooltip("Inline code")),
-                        ),
-                )
-                .child(
+                                .child(Button::new().id(Ids::Bold).icon(IconName::Bold).ghost().tooltip(msg(M::Bold)))
+                                .child(Button::new().id(Ids::Italic).icon(IconName::Italic).ghost().tooltip(msg(M::Italic)))
+                                .child(Button::new().id(Ids::Underline).icon(IconName::Underline).ghost().tooltip(msg(M::Underline)))
+                                .child(Button::new().id(Ids::Code).icon(IconName::Code).ghost().tooltip(msg(M::InlineCode))),
+                        ), |it| it.flex_1())
+                .item(
                     card()
-                        .flex_1()
-                        .child(card_title("Hover card", caption("hover the avatar")))
-                        .child(HoverCard::new(h_flex().gap_2().child(Avatar::new().name("Grace Hopper")).child(div().text_sm().font_medium().child("@grace")), |_| profile())),
-                ),
+                        .child(card_title(msg(M::HoverCard), caption(msg(M::HoverTheAvatar))))
+                        .child(HoverCard::new(row().items_center().gap_2().child(Avatar::new().name(t(M::Grace))).child(column().text_sm().font_medium().child(text(msg(M::Handle)))), |_| profile())), |it| it.flex_1()),
         )
         .into_view()
 }
 
 fn profile<'a>() -> View<'a> {
-    v_flex()
+    column()
         .gap_2()
-        .child(h_flex().gap_3().child(Avatar::new().name("Grace Hopper").large()).child(v_flex().child(div().font_semibold().child("Grace Hopper")).child(caption("Rear admiral, compiler pioneer"))))
-        .child(div().text_sm().child("Wrote the first compiler and popularized machine-independent languages."))
-        .child(h_flex().gap_2().child(Tag::primary().child("COBOL")).child(Tag::info().child("A-0")))
+        .child(row().items_center().gap_3().child(Avatar::new().name(t(M::Grace)).large()).child(column().child(column().font_semibold().child(text(msg(M::Grace)))).child(caption(msg(M::GraceTitle)))))
+        .child(column().text_sm().child(text(msg(M::GraceBio))))
+        .child(row().items_center().gap_2().child(Tag::primary().child(text(msg(M::Cobol)))).child(Tag::info().child(text(msg(M::A0)))))
         .into_view()
 }

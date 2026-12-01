@@ -223,7 +223,7 @@ mod tests {
                 params.free_placement = free;
 
                 let mut expected = NodeLayoutData::new();
-                assert!(!seed_pixels::<RustFloat>(&mut expected, &params, false, None));
+                assert!(!seed_pixels::<RustFloat>(&mut expected, &params, None));
                 assert!(expected.seed_stack_leaf::<RustFloat>(&params, cross, 3.0));
 
                 let mut actual = NodeLayoutData::new();

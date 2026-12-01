@@ -7,8 +7,8 @@
 use crate::ahem::AhemText;
 use crate::css::{Style, Value};
 use craft_layout::{
-    Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Margin, NodeId, Pos, Size,
-    TextContent, Xy,
+    Anchor, Arrange, Axis, ChildrenLayout, GridTemplate, GridTracks, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId, Pos,
+    Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy, FillUnit,
 };
 
 pub type Tree = LayoutTree<AhemText>;
@@ -18,8 +18,94 @@ pub type Tree = LayoutTree<AhemText>;
 pub enum Parent {
     /// The fixture root, placed in the window's top-left corner.
     Viewport { definite: Xy<bool> },
-    Flex { main: Axis, align_items: Align },
-    Block,
+    /// `rtl`: the parent lays out right to left (its X origin flipped).
+    /// `wraps`: its lines break (`flex-wrap`).
+    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool },
+    Block { rtl: bool },
+    /// A grid: its items stretch on both axes unless they align. `content`:
+    /// whether its tracks on each axis read their items.
+    /// `self_justify`: the items' `justify-items` is `self-start` (true) or
+    /// `self-end` (false), which follow each item's own direction.
+    Grid { justify_items: Align, align_items: Align, rtl: bool, content: Xy<bool>, explicit: Xy<u16>, self_justify: Option<bool> },
+}
+
+/// A track's lower bound: px, `auto`, `min-content`, `max-content`.
+fn track_min(text: &str) -> Option<TrackMin> {
+    let text = text.trim();
+    Some(match text {
+        "auto" => TrackMin::Auto,
+        "min-content" => TrackMin::MinContent,
+        "max-content" => TrackMin::MaxContent,
+        _ => match text.strip_suffix('%') {
+            Some(percent) => TrackMin::Percent(percent.parse::<f32>().ok()? / 100.0),
+            None => TrackMin::Px(text.strip_suffix("px")?.parse().ok()?),
+        },
+    })
+}
+
+/// A track's upper bound: px, `fr`, `auto`, `min-content`, `max-content`.
+fn track_max(text: &str) -> Option<TrackMax> {
+    let text = text.trim();
+    Some(match text {
+        "auto" => TrackMax::Auto,
+        "min-content" => TrackMax::MinContent,
+        "max-content" => TrackMax::MaxContent,
+        _ => match (text.strip_suffix("fr"), text.strip_suffix('%')) {
+            (Some(fr), _) => TrackMax::Fr(fr.parse().ok()?),
+            (_, Some(percent)) => TrackMax::Percent(percent.parse::<f32>().ok()? / 100.0),
+            _ => TrackMax::Px(text.strip_suffix("px")?.parse().ok()?),
+        },
+    })
+}
+
+/// A track list (`grid-template-columns`) in craft's tracks: px, `fr`
+/// (CSS's `minmax(auto, fr)`), `auto`, `min-content`, `max-content`,
+/// `fit-content(px)`, `minmax(min, max)` of those, and `repeat(n, …)`.
+/// Percentages and `repeat(auto-fill | auto-fit, …)` have no counterpart.
+fn tracks(raw: &str) -> Result<Vec<Track>> {
+    Ok(crate::grid_lines::template(raw, &track)?.tracks)
+}
+
+/// One track of a list (`tracks`), as craft's tracks.
+fn track(part: &str) -> Result<Vec<Track>> {
+    let number = |text: &str, unit: &str| text.trim().strip_suffix(unit).and_then(|v| v.parse::<f32>().ok());
+    let mut out = Vec::new();
+    if let Some(px) = number(part, "px") {
+        out.push(Track::px(px));
+    } else if let Some(fr) = number(part, "fr") {
+        out.push(Track::between(TrackMin::Auto, TrackMax::Fr(fr)));
+    } else if let (Some(min), Some(max)) = (track_min(part), track_max(part)) {
+        out.push(Track::between(min, max));
+    } else if let Some(limit) = part.strip_prefix("fit-content(").and_then(|p| p.strip_suffix(')')).and_then(|p| number(p, "px")) {
+        out.push(Track::fit_content(limit));
+    } else if let Some(percent) = part.strip_prefix("fit-content(").and_then(|p| p.strip_suffix(')')).and_then(|p| number(p, "%")) {
+        out.push(Track::between(TrackMin::Auto, TrackMax::FitContentPercent(percent / 100.0)));
+    } else if let Some(inner) = part.strip_prefix("minmax(").and_then(|p| p.strip_suffix(')')) {
+        let (min, max) = inner.split_once(',').ok_or("minmax")?;
+        match (track_min(min), track_max(max)) {
+            (Some(min), Some(max)) => out.push(Track::between(min, max)),
+            _ => return unsupported(format!("track minmax({inner})")),
+        }
+    } else {
+        return unsupported(format!("track {part}"));
+    }
+    Ok(out)
+}
+
+/// A grid line (`grid-column-start`, from 1) or span (`span n`), or auto.
+fn line(raw: &str, explicit: u16) -> Result<Option<(u16, bool)>> {
+    Ok(match raw.trim() {
+        "auto" => None,
+        other => match other.strip_prefix("span ") {
+            Some(n) => Some((n.trim().parse().map_err(|_| format!("span {n}"))?, true)),
+            None => match other.parse::<i32>() {
+                Ok(n) if n >= 1 => Some((n as u16, false)),
+                // From the end of the explicit grid: -1 is its last line.
+                Ok(n) if n < 0 && explicit as i32 + 2 + n >= 1 => Some(((explicit as i32 + 2 + n) as u16, false)),
+                _ => return unsupported(format!("grid line {other}")),
+            },
+        },
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,17 +178,22 @@ fn size(value: Option<Value>, name: &str, extra: f32) -> Result<Option<Size>> {
     })
 }
 
-pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Parent) -> Result<Built> {
+pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, xml: roxmltree::Node, context: Parent) -> Result<Built> {
     let style = Style::new(xml);
     let mut params = LayoutParams::DEFAULT;
 
     // Properties craft has no counterpart for yet.
+    // Right to left, a container's X origin is flipped (craft's mirrored
+    // frame): rows, a column's start, block children and grid columns start
+    // at the right, while padding, margins and insets stay physical, as in CSS.
+    let rtl = match style.keyword("direction", "ltr") {
+        "ltr" => false,
+        "rtl" => true,
+        other => return unsupported(format!("direction={other}")),
+    };
     for (name, initial) in [
-        ("direction", "ltr"),
         ("float", "none"),
         ("clear", "none"),
-        ("overflow-x", "visible"),
-        ("overflow-y", "visible"),
         ("contain", "none"),
         ("writing-mode", "horizontal-tb"),
         ("text-align", "auto"),
@@ -112,17 +203,45 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
             return unsupported(format!("{name}={value}"));
         }
     }
-    if style.number("scrollbar-width", 0.0)? != 0.0 {
-        return unsupported("scrollbar-width");
+    // Overflow other than visible makes a scroll container; `scroll`
+    // reserves its scrollbar inside the box, across the scrolling axis.
+    let scrollbar = style.number("scrollbar-width", 0.0)?;
+    let mut gutter = Xy::new(0.0f32, 0.0f32);
+    for (axis, name) in [(Axis::X, "overflow-x"), (Axis::Y, "overflow-y")] {
+        match style.keyword(name, "visible") {
+            "visible" => {}
+            "hidden" | "clip" => params.scrolls[axis] = true,
+            "scroll" => {
+                params.scrolls[axis] = true;
+                gutter[axis.other()] += scrollbar;
+            }
+            other => return unsupported(format!("{name}={other}")),
+        }
     }
 
     // Box edges. Borders lay out exactly like padding.
     let edges = |side: &str| -> Result<f32> { Ok(px(&style, &format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
-    params.padding = Xy::new([edges("left")?, edges("right")?], [edges("top")?, edges("bottom")?]);
-    params.margin = Xy::new(
-        [margin(&style, "margin-left")?, margin(&style, "margin-right")?],
-        [margin(&style, "margin-top")?, margin(&style, "margin-bottom")?],
-    );
+    params.padding = Xy::new([edges("left")?, edges("right")? + gutter.x], [edges("top")?, edges("bottom")? + gutter.y]);
+    // A block item's `auto` inline margins share the spare space across its
+    // container (`craft_css::BlockFlow::auto_margins`).
+    let block_item = matches!(context, Parent::Block { .. });
+    // A grid item's `auto` margins align it in its area.
+    let grid_item = matches!(context, Parent::Grid { .. }) && !matches!(style.keyword("position", "relative"), "absolute");
+    let inline = |name: &str| -> Result<(Margin, bool)> {
+        match style.value(name) {
+            Some(Value::Auto) if block_item || grid_item => Ok((Margin::ZERO, true)),
+            _ => Ok((margin(&style, name)?, false)),
+        }
+    };
+    let ((left, left_auto), (right, right_auto)) = (inline("margin-left")?, inline("margin-right")?);
+    let block_margin = |name: &str| -> Result<(Margin, bool)> {
+        match style.value(name) {
+            Some(Value::Auto) if grid_item => Ok((Margin::ZERO, true)),
+            _ => Ok((margin(&style, name)?, false)),
+        }
+    };
+    let ((top, top_auto), (bottom, bottom_auto)) = (block_margin("margin-top")?, block_margin("margin-bottom")?);
+    params.margin = Xy::new([left, right], [top, bottom]);
     let content_box = match style.keyword("box-sizing", "border-box") {
         "border-box" => false,
         "content-box" => true,
@@ -141,6 +260,8 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
     let display = style.keyword("display", "flex");
     let mut own_flex_main = None;
     let mut own_align = Align::Stretch;
+    let mut own_justify = Align::Stretch;
+    let mut own_self_justify = None;
     match display {
         "none" => params.disabled = true,
         "flex" => {
@@ -153,6 +274,11 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
                 other => return unsupported(format!("flex-direction={other}")),
             };
             params.children_origin_flipped[main] = reverse;
+            if rtl {
+                // A row's start is the right (`row-reverse` then runs left to
+                // right); a column's cross start is the right.
+                params.children_origin_flipped.x = !params.children_origin_flipped.x || main == Axis::Y;
+            }
             let gap = |name| px(&style, name);
             let (main_gap, cross_gap) = match main {
                 Axis::X => (gap("column-gap")?, gap("row-gap")?),
@@ -161,18 +287,73 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
             let arrange = arrange(style.keyword("justify-content", "normal"))?;
             own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
             params.children_layout = match style.keyword("flex-wrap", "nowrap") {
-                "nowrap" => ChildrenLayout::Stack { axis: main, arrange, spacing: main_gap },
+                "nowrap" => ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: None },
                 "wrap" => {
                     if !matches!(style.keyword("align-content", "normal"), "flex-start" | "start") {
                         return unsupported("multi-line align-content");
                     }
-                    ChildrenLayout::Wrap { axis: main, arrange, spacing: main_gap, line_spacing: cross_gap }
+                    ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: Some(craft_layout::Lines::new(cross_gap)) }
                 }
                 other => return unsupported(format!("flex-wrap={other}")),
             };
             own_flex_main = Some(main);
         }
-        "block" => params.children_layout = ChildrenLayout::Block,
+        "block" => {
+            // A column, its margins collapsed by `craft_css::BlockFlow`.
+            params.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
+            params.children_origin_flipped.x = rtl;
+        }
+        "grid" => {
+            // Tracks past the templates (CSS `grid-auto-rows` and
+            // `grid-auto-columns`, `auto` by default): one track each.
+            let implicit = |name: &str| -> Result<Track> {
+                match tracks(style.keyword(name, "auto"))?.as_slice() {
+                    [track] => Ok(*track),
+                    _ => unsupported(name.to_string()),
+                }
+            };
+            params.implicit_tracks = Xy::new(Some(implicit("grid-auto-columns")?), Some(implicit("grid-auto-rows")?));
+            params.grid_rows = match style.keyword("grid-template-rows", "none") {
+                "none" => None,
+                raw => Some(craft_layout::GridTracks::new(&tracks(raw)?).ok_or("more than 8 tracks")?),
+            };
+            let backfill = match style.keyword("grid-auto-flow", "row") {
+                "row" => false,
+                "row dense" | "dense" => true,
+                other => return unsupported(format!("grid-auto-flow={other}")),
+            };
+            let template = match style.keyword("grid-template-columns", "none") {
+                // No template: every column is implicit (one `auto` to start).
+                "none" => GridTemplate::list(&[params.implicit_tracks.x.unwrap_or(Track::auto())]).unwrap(),
+                raw => GridTemplate::list(&tracks(raw)?).ok_or("more than 8 tracks")?,
+            };
+            // Content distribution of the tracks (`normal` and `stretch`
+            // stretch `auto` tracks).
+            for (axis, name) in [(Axis::X, "justify-content"), (Axis::Y, "align-content")] {
+                params.track_align[axis] = match style.keyword(name, "normal") {
+                    "normal" | "stretch" => None,
+                    "start" | "flex-start" => Some(Arrange::Start),
+                    "end" | "flex-end" => Some(Arrange::End),
+                    "center" => Some(Arrange::Center),
+                    "space-between" => Some(Arrange::SpaceBetween),
+                    "space-around" => Some(Arrange::SpaceAround),
+                    "space-evenly" => Some(Arrange::SpaceEvenly),
+                    other => return unsupported(format!("{name}={other}")),
+                };
+            }
+            params.children_layout = ChildrenLayout::Grid {
+                columns: template.columns(),
+                spacing_x: px(&style, "column-gap")?,
+                spacing_y: px(&style, "row-gap")?,
+                main_axis: Axis::X,
+                backfill,
+                lanes: false,
+            };
+            params.children_origin_flipped.x = rtl;
+            own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
+            own_justify = align(style.keyword("justify-items", "normal"))?.unwrap_or(Align::Stretch);
+            own_self_justify = match style.keyword("justify-items", "normal") { "self-start" => Some(true), "self-end" => Some(false), _ => None };
+        }
         other => return unsupported(format!("display={other}")),
     }
     if let Some(text) = text {
@@ -193,9 +374,12 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
         "absolute" => true,
         other => return unsupported(format!("position={other}")),
     };
+    if absolute && (left_auto || right_auto) {
+        return unsupported("auto margins out of flow");
+    }
 
     let grow = style.number("flex-grow", 0.0)?;
-    let _shrink = style.number("flex-shrink", 1.0)?;
+    let shrink = style.number("flex-shrink", 1.0)?;
     let basis = style.value("flex-basis");
     let align_self = align(style.keyword("align-self", "auto"))?;
     let aspect = style.value("aspect-ratio");
@@ -213,11 +397,18 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
         }
         _ if absolute => {
             params.free_placement = true;
+            // In a right-to-left parent the flipped frame measures from the
+            // right; CSS's `left` and `right` stay physical.
+            let flipped = matches!(context, Parent::Flex { rtl: true, .. } | Parent::Block { rtl: true } | Parent::Grid { rtl: true, .. });
             for (axis, start, end) in [(Axis::X, "left", "right"), (Axis::Y, "top", "bottom")] {
+                let mirrored = flipped && axis == Axis::X;
                 let (pos, anchor) = match (style.value(start), style.value(end)) {
                     (None | Some(Value::Auto), None | Some(Value::Auto)) => (Pos::Start, Anchor::Start),
+                    (Some(Value::Px(v)), None | Some(Value::Auto)) if mirrored => (Pos::PixelsFromEnd(v), Anchor::End),
                     (Some(Value::Px(v)), None | Some(Value::Auto)) => (Pos::Pixels(v), Anchor::Start),
+                    (Some(Value::Percent(p)), None | Some(Value::Auto)) if mirrored => (Pos::Frac(1.0 - p), Anchor::End),
                     (Some(Value::Percent(p)), None | Some(Value::Auto)) => (Pos::Frac(p), Anchor::Start),
+                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == 0.0 && mirrored => (Pos::Start, Anchor::Start),
                     (None | Some(Value::Auto), Some(Value::Px(v))) if v == 0.0 => (Pos::End, Anchor::End),
                     _ => return unsupported("absolute insets"),
                 };
@@ -228,7 +419,7 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
                 }
             }
         }
-        Parent::Flex { main, align_items } => {
+        Parent::Flex { main, align_items, wraps, .. } => {
             let cross = main.other();
             if grow > 0.0 {
                 if !matches!(basis, Some(Value::Px(v)) if v == 0.0) && !matches!(basis, Some(Value::Percent(p)) if p == 0.0) {
@@ -242,6 +433,19 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
             if declared[main].is_none() {
                 declared[main] = Some(Size::FitContent);
             }
+            // CSS's flex-shrink: an item that does not grow shrinks with an
+            // overflowing line in proportion to its size (a `Fill` maximum
+            // counted in its content), down to its automatic minimum.
+            if grow == 0.0 && shrink > 0.0 && !wraps && params.max_size[main].is_none()
+                && matches!(declared[main], Some(Size::Pixels(_) | Size::FitContent))
+            {
+                params.max_size[main] = Some(Size::Fill);
+                params.size_rule[main].fill_unit = FillUnit::Content;
+                params.fill_weight = shrink;
+                if params.min_size[main].is_none() && matches!(declared[main], Some(Size::FitContent)) {
+                    params.min_size[main] = Some(Size::Automatic);
+                }
+            }
             let alignment = align_self.unwrap_or(align_items);
             if declared[cross].is_none() {
                 declared[cross] = Some(if alignment == Align::Stretch && aspect.is_none() { Size::Fill } else { Size::FitContent });
@@ -254,9 +458,69 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
             params.position[cross] = pos;
             params.anchor[cross] = anchor;
         }
-        Parent::Block => {
+        Parent::Grid { justify_items, align_items, content, explicit, rtl: parent_rtl, self_justify } => {
+            let placed = |start: &str, end: &str, explicit: u16| -> Result<(u16, u16)> {
+                let (start, end) = (line(style.keyword(start, "auto"), explicit)?, line(style.keyword(end, "auto"), explicit)?);
+                Ok(match (start, end) {
+                    (None, None) => (0, 1),
+                    (Some((n, false)), None) => (n, 1),
+                    (Some((n, false)), Some((m, false))) if m > n => (n, m - n),
+                    (Some((n, false)), Some((k, true))) => (n, k),
+                    (None, Some((k, true))) | (Some((k, true)), None) => (0, k),
+                    _ => return unsupported("grid placement"),
+                })
+            };
+            let (column, span_x) = placed("grid-column-start", "grid-column-end", explicit.x)?;
+            let (row, span_y) = placed("grid-row-start", "grid-row-end", explicit.y)?;
+            params.grid_start = Xy::new(column, row);
+            params.grid_span = Xy::new(span_x, span_y);
+            let auto_align = |start: bool, end: bool| match (start, end) {
+                (true, true) => Some(Align::Center),
+                (true, false) => Some(Align::End),
+                (false, true) => Some(Align::Start),
+                (false, false) => None,
+            };
+            // `self-start` and `self-end` follow the item's own direction.
+            let own = match style.keyword("justify-self", "auto") { "self-start" => Some(true), "self-end" => Some(false), "auto" => self_justify, _ => None };
+            let justify = match own {
+                Some(start) => if start == (rtl == parent_rtl) { Align::Start } else { Align::End },
+                None => align(style.keyword("justify-self", "auto"))?.unwrap_or(justify_items),
+            };
+            let justify = auto_align(left_auto, right_auto).unwrap_or(justify);
+            let alignment = auto_align(top_auto, bottom_auto).unwrap_or(align_self.unwrap_or(align_items));
+            for (axis, how) in [(Axis::X, justify), (Axis::Y, alignment)] {
+                // Normal alignment stretches an item without a size, else starts it.
+                let stretch = how == Align::Stretch && declared[axis].is_none() && aspect.is_none();
+                if declared[axis].is_none() {
+                    // The item counts its content toward its tracks (and,
+                    // where they read it, with CSS's automatic minimum, at
+                    // least its min-content) and still stretches across its cell.
+                    if content[axis] && params.min_size[axis].is_none() { params.min_size[axis] = Some(Size::Automatic); }
+                    if stretch {
+                        declared[axis] = Some(Size::FitContent);
+                        params.max_size[axis] = Some(Size::Fill);
+                        params.size_rule[axis].base = SizeBase::Maximum;
+                    } else if axis == Axis::X && params.max_size[axis].is_none() {
+                        // Unstretched, its width fits its content to its area.
+                        params.max_size[axis] = Some(Size::Fill);
+                    }
+                }
+                if declared[axis].is_none() {
+                    declared[axis] = Some(if stretch { Size::Fill } else { Size::FitContent });
+                }
+                let (pos, anchor) = match how {
+                    Align::Stretch | Align::Start => (Pos::Start, Anchor::Start),
+                    Align::Center => (Pos::Center, Anchor::Center),
+                    Align::End => (Pos::End, Anchor::End),
+                };
+                params.position[axis] = pos;
+                params.anchor[axis] = anchor;
+            }
+        }
+        Parent::Block { .. } => {
+            // An auto width fills the containing block (less its margins).
             if declared[Axis::X].is_none() {
-                declared[Axis::X] = Some(Size::Auto);
+                declared[Axis::X] = Some(if absolute { Size::FitContent } else { Size::Fill });
             }
             if declared[Axis::Y].is_none() {
                 declared[Axis::Y] = Some(Size::FitContent);
@@ -278,18 +542,37 @@ pub fn build(tree: &mut Tree, parent: &NodeId, xml: roxmltree::Node, context: Pa
         return unsupported(unread.join(" "));
     }
 
+    let params_of_node = params;
     let node: NodeId = match text {
         Some(text) => (*tree.add_node_with_context(parent, params, AhemText::new(text)).map_err(|e| e.to_string())?).clone(),
         None => (*tree.add_node(parent, params).map_err(|e| e.to_string())?).clone(),
     };
+    if own_flex_main.is_none() && display == "block" {
+        flow.container(&node);
+    }
+    flow.auto_margins(&node, [left_auto, right_auto]);
     let child_context = match (own_flex_main, display) {
-        (Some(main), _) => Parent::Flex { main, align_items: own_align },
-        (None, "block") => Parent::Block,
-        _ => Parent::Block,
+        (Some(main), _) => Parent::Flex { main, align_items: own_align, rtl, wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }) },
+        (None, "block") => Parent::Block { rtl },
+        (None, "grid") => {
+            // Where tracks read their items, an item measures its min-content
+            // (CSS's automatic minimum, applied as the tracks' sizing says).
+            let reads = |track: &Track| !matches!((track.min, track.max),
+                (TrackMin::Px(_), TrackMax::Fr(_)) | (TrackMin::Px(_), TrackMax::Px(_)));
+            let template_reads = |tracks: Option<GridTracks>| tracks.is_some_and(|t| t.tracks().iter().any(reads));
+            let columns = match params_of_node.children_layout {
+                ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(t), .. } => Some(t),
+                _ => None,
+            };
+            let rows = template_reads(params_of_node.grid_rows) || params_of_node.implicit_tracks.y.is_some_and(|t| reads(&t));
+            let explicit = Xy::new(columns.map_or(0, |t| t.len() as u16), params_of_node.grid_rows.map_or(0, |t| t.len() as u16));
+            Parent::Grid { justify_items: own_justify, align_items: own_align, rtl, content: Xy::new(template_reads(columns), rows), explicit, self_justify: own_self_justify }
+        }
+        _ => Parent::Block { rtl },
     };
     let mut children = Vec::new();
     for child in xml.children().filter(|child| child.is_element()) {
-        children.push(build(tree, &node, child, child_context)?);
+        children.push(build(tree, flow, &node, child, child_context)?);
     }
     Ok(Built { node, children })
 }

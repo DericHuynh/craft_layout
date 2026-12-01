@@ -6,9 +6,8 @@ use crate::alloc_prelude::*;
 use super::common::styled_component;
 use super::icon::{Icon, IconName};
 use crate::a11y::Role;
-use crate::style::{StyleRefinement, Styled, StyledExt, px};
-use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoText, IntoView, ParentElement, Text, TextSource, View, div, h_flex, text};
+use crate::style::{StyleRefinement, Styled, px};
+use crate::view::{FluentBuilder, InteractiveElement, IntoText, IntoView, ParentElement, Text, TextSource, View, text};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
@@ -16,7 +15,7 @@ use alloc::vec::Vec;
 pub struct BreadcrumbItem<'a> {
     label: TextSource<'a>,
     icon: Option<IconName>,
-    on_click: Option<Box<dyn Fn() + 'a>>,
+    on_click: Option<Box<dyn Fn(&crate::events::ClickEvent) + 'a>>,
 }
 
 impl<'a> BreadcrumbItem<'a> {
@@ -29,7 +28,7 @@ impl<'a> BreadcrumbItem<'a> {
         self
     }
 
-    pub fn on_click(mut self, on_click: impl Fn() + 'a) -> Self {
+    pub fn on_click(mut self, on_click: impl Fn(&crate::events::ClickEvent) + 'a) -> Self {
         self.on_click = Some(Box::new(on_click));
         self
     }
@@ -38,7 +37,8 @@ impl<'a> BreadcrumbItem<'a> {
 /// A breadcrumb trail.
 pub struct Breadcrumb<'a> {
     items: Vec<BreadcrumbItem<'a>>,
-    accessibility_label: Text<'a>,
+    /// `None`: "Breadcrumb" in the active strings.
+    accessibility_label: Option<Text<'a>>,
     style: StyleRefinement,
 }
 
@@ -46,7 +46,7 @@ styled_component!(Breadcrumb<'_>);
 
 impl<'a> Breadcrumb<'a> {
     pub fn new() -> Self {
-        Self { items: Vec::new(), accessibility_label: Text::from("Breadcrumb"), style: StyleRefinement::default() }
+        Self { items: Vec::new(), accessibility_label: None, style: StyleRefinement::default() }
     }
 
     pub fn child(mut self, item: BreadcrumbItem<'a>) -> Self {
@@ -55,7 +55,7 @@ impl<'a> Breadcrumb<'a> {
     }
 
     pub fn accessibility_label(mut self, label: impl Into<Text<'a>>) -> Self {
-        self.accessibility_label = label.into();
+        self.accessibility_label = Some(label.into());
         self
     }
 }
@@ -68,30 +68,29 @@ impl Default for Breadcrumb<'_> {
 
 impl<'a> IntoView<'a> for Breadcrumb<'a> {
     fn into_view(self) -> View<'a> {
+        use crate::looks::BreadcrumbPart;
+        let look = |part| crate::recipe::ambient_look::<crate::looks::Breadcrumb>(&part);
+        let (step_look, current_look, separator_look) = (look(BreadcrumbPart::Step), look(BreadcrumbPart::Current), look(BreadcrumbPart::Separator));
         let count = self.items.len();
         let steps = self.items.into_iter().enumerate().flat_map(move |(index, item)| {
             let last = index + 1 == count;
-            let step = h_flex()
-                .items_center()
-                .gap_1()
-                .px_1()
-                .rounded_sm()
-                .when(last, |step| step.text_color(colors().foreground).font_medium())
-                .when(!last, |step| step.text_color(colors().muted_foreground))
+            let linked = item.on_click.is_some() && !last;
+            let step = row().items_center()
+                .when(last, |step| step.refine_style(&current_look.base))
+                .when(!last, |step| step.refine_style(&step_look.base))
+                .when(linked, |step| step.look(&step_look.interactions()))
                 .when_some(item.icon, |step, icon| step.child(Icon::new(icon)))
                 .child(text(item.label))
                 .when_some(item.on_click.filter(|_| !last), |step, on_click| {
-                    step.role(Role::Link).focusable().cursor_pointer().hover(|s| s.text_color(colors().foreground)).on_click(move |_| on_click())
+                    step.role(Role::Link).focusable().cursor_pointer().on_click(move |event| on_click(event))
                 });
-            let separator = (!last).then(|| div().text_color(colors().muted_foreground).child(Icon::new(IconName::ChevronRight).size(px(14.0))));
+            let separator = (!last).then(|| column().look(&separator_look).child(Icon::new(IconName::ChevronRight).size(px(14.0))));
             core::iter::once(step.into_view()).chain(separator.map(IntoView::into_view))
         });
-        h_flex()
+        row().items_center()
             .role(Role::Navigation)
-            .aria_label(self.accessibility_label)
-            .items_center()
-            .gap_1p5()
-            .text_sm()
+            .aria_label(self.accessibility_label.map_or_else(|| crate::view::msg(crate::strings::KitMessage::Breadcrumb), crate::view::TextSource::fixed))
+            .look(&look(BreadcrumbPart::Root))
             .children(steps)
             .refine_style(&self.style)
             .into_view()

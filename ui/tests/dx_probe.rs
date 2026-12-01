@@ -5,6 +5,18 @@
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Draft,
+    Add,
+    T(u32),
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
+
 #[derive(Clone, PartialEq, Debug)]
 struct Todo {
     id: u32,
@@ -20,9 +32,9 @@ struct Api {
 /// list. Nothing is cloned.
 fn todo_row<'a>(todo: &'a ReadSignal<Todo>, toggle: &'a dyn Fn(u32)) -> View<'a> {
     let id = todo.with_untracked(|todo| todo.id);
-    h_flex()
+    row().items_center()
         .gap_2()
-        .child(button().id(format!("t{id}")).on_click(move |_| toggle(id)).child(text(move || if todo.with(|todo| todo.done) { "[x]" } else { "[ ]" })))
+        .child(button().id(Ids::T(id)).on_click(move |_| toggle(id)).child(text(move || if todo.with(|todo| todo.done) { "[x]" } else { "[ ]" })))
         .child(text(move || todo.with(|todo| todo.title.clone())))
         .into_view()
 }
@@ -42,11 +54,11 @@ fn app<'a>(cx: Cx<'a>) -> View<'a> {
             }
         })
     });
-    v_flex()
-        .child(TextInput::new("draft", draft).placeholder("New todo"))
+    column()
+        .child(TextInput::new(draft).id(Ids::Draft).placeholder("New todo"))
         .child(
             button()
-                .id("add")
+                .id(Ids::Add)
                 .on_click(move |_| {
                     let title = draft.get();
                     todos.update(move |todos| {
@@ -69,14 +81,14 @@ fn the_app_composes() {
         cx.provide(Api { base: "https://x".into() });
         app(cx)
     });
-    h.click("#draft");
+    h.click(Ids::Draft);
     h.type_text("b");
-    h.click("#add");
-    h.click("#t1");
+    h.click(Ids::Add);
+    h.click(Ids::T(1));
     h.advance(20.0);
     assert!(h.exists("b"), "the new todo shows");
     assert!(h.exists("[x]"), "the first todo toggled");
     assert!(h.exists("server 9"), "the async value landed");
     assert!(h.exists("error: boom"), "the boundary caught the failure");
-    assert_eq!(h.text("draft"), "New todo", "the draft was cleared: the placeholder shows");
+    assert_eq!(h.text(Ids::Draft), "New todo", "the draft was cleared: the placeholder shows");
 }

@@ -52,7 +52,7 @@
 //!     let slot: &std::cell::Cell<Option<&Signal<i32>>> = cx.alloc(std::cell::Cell::new(None));
 //!     show(|| true, move |cx| {
 //!         slot.set(Some(cx.signal(1)));
-//!         div().into_view()
+//!         column().into_view()
 //!     })
 //!     .into_view()
 //! }
@@ -1238,7 +1238,7 @@ impl<'a, 'p> Scope<'a, 'p> {
     ///     cx.provide_scoped::<Toasts>(cx.notifications());
     ///     let view = scoped(|cx| {
     ///         cx.with_scoped::<Toasts, _>(|list| {
-    ///             Button::new("save").label("Save").on_click(move |_| list.push(Notification::success("Saved"))).into_view()
+    ///             Button::new().label("Save").on_click(move |_| list.push(Notification::success("Saved"))).into_view()
     ///         })
     ///         .unwrap_or_else(View::empty)
     ///     });
@@ -1403,6 +1403,21 @@ pub(crate) fn with_owner<R>(scope: RawScope, f: impl FnOnce() -> R) -> R {
 /// The nearest context of type `T` above the computation that is running,
 /// for crate code with no scope at hand (the theme, read by bindings).
 /// The value lives while that computation does.
+/// Call `f` with the nearest provided `T` above the running computation.
+pub(crate) fn ambient_context_value<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
+    let found = rt(|rt| {
+        let chain = ContextChain { rt, ty: TypeId::of::<T>() };
+        let holder = crate::scope::nearest(&chain, rt.owner.get())?;
+        rt.with_data(holder, |data| data.contexts.iter().find(|(id, _)| *id == TypeId::of::<T>()).map(|(_, value)| *value)).flatten()
+    })?;
+    // Freeing waits while this is held, even if `f` disposes the provider.
+    let _hold = Hold::new();
+    // SAFETY: a `T` held by a scope enclosing the running computation, so
+    // alive, and `_hold` keeps its memory for the call; `f` borrows it only
+    // for the call.
+    Some(f(unsafe { found.cast::<T>().as_ref() }))
+}
+
 pub(crate) fn ambient_scoped<K: ScopedKey, R>(f: impl for<'x> FnOnce(&K::Value<'x>) -> R) -> Option<R> {
     let found = rt(|rt| {
         let chain = ContextChain { rt, ty: TypeId::of::<K>() };

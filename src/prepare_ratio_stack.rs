@@ -33,7 +33,7 @@ fn no_bounds(params: &LayoutParams) -> bool {
 ))]
 pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
-    let ChildrenLayout::Stack { axis, spacing, .. } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.children_layout else { return None; };
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     if !no_bounds(params) || !T::Float::finite(width) || !T::Float::finite(height) { return None; }
     let first = tree.first(parent)?;
@@ -88,12 +88,12 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         let (Size::Frac(fraction), Size::AspectRatio(ratio)) = (*params.size.component(cross), *params.size.component(main))
             else { return None; };
         let unsupported = params.disabled | params.free_placement | !no_bounds(params)
-            | !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Stack { .. });
+            | !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. });
         if unsupported || tree.first(child).is_some() { return None; }
         let cross_size = T::Float::multiply(available, fraction);
         let main_size = aspect_size::<T::Float>(main, cross_size, ratio);
         if !T::Float::finite(cross_size) | !T::Float::finite(main_size) { return None; }
-        if (params.grid_span.x | params.grid_span.y) > 1 { flags |= NodeFlags::GRID_SPANS; }
+        if crate::declarations::grid_searched(params) { flags |= NodeFlags::GRID_SPANS; }
         record.values[cross_regular] = cross_size;
         record.values[cross_final] = cross_size;
         record.values[main_regular] = main_size;

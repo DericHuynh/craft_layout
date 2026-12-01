@@ -4,7 +4,22 @@
 //! is the FNV-1a hash of every reachable node's disabled flag and exact
 //! rectangle bits in a fixed order, marked `CYCLE:` when the solve reported a
 //! sizing cycle. Verification solves the same frames with the current solver
-//! and requires identical hashes, cyclic layouts included.
+//! and requires identical hashes, cyclic layouts included. It also requires
+//! every enabled node to have a nonnegative width and height: the corpora
+//! declare no negative size, so a negative extent is a solver bug. The
+//! frames with negative Fill shares were re-recorded on 2026-11-29 after the
+//! share resolver stopped going below zero.
+//!
+//! The rounding corpus's block group became a column lowered by
+//! `craft_css::BlockFlow` when CSS block flow left the engine (`LAYOUT.md`
+//! step 5). Its 202 frames under a pixel scale were re-recorded on
+//! 2026-11-29. They were checked before re-recording, side by side with the
+//! engine's former `Block`:
+//! - every other group's rectangles were bit-identical in all 303 frames;
+//! - the 101 unscaled frames still matched the reference.
+//! What differs is a random `Fill` height in the block group, which `Block`
+//! read as the container's inner height less the item's margins; a column
+//! reads it as a share of the free space, and CSS has no such height.
 //!
 //! ```sh
 //! cargo test --test golden              # verify
@@ -40,6 +55,15 @@ impl Frame {
             None => Self::Layout(u64::from_str_radix(token, 16).expect("golden hash")),
         }
     }
+}
+
+/// Whether some enabled node has a negative width or height.
+fn has_negative_extent(tree: &Tree) -> bool {
+    reachable(tree).iter().any(|node| {
+        if tree.params(node).unwrap().disabled { return false; }
+        let rect = tree.layout(node).unwrap();
+        rect.x[1] - rect.x[0] < 0.0 || rect.y[1] - rect.y[0] < 0.0
+    })
 }
 
 fn hash(tree: &Tree) -> u64 {
@@ -118,6 +142,8 @@ impl Tape {
                 let actual = S::solve(tree, window);
                 if actual != Frame::parse(token) && mismatches.len() < 100_000 {
                     mismatches.push(format!("{label}: expected {token}, got {}", actual.token()));
+                } else if has_negative_extent(tree) && mismatches.len() < 100_000 {
+                    mismatches.push(format!("{label}: a node has a negative extent"));
                 }
             }
         }
@@ -205,12 +231,13 @@ fn rounding<S: Solver>(tape: &mut Tape) {
         root_params.children_layout = ChildrenLayout::Free;
         tree.update_node_params(&root, root_params).unwrap();
         let mut groups = [
-            ChildrenLayout::Stack { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.25 },
-            ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 0.25, line_spacing: 0.5 },
-            ChildrenLayout::Block,
+            ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.25, lines: None },
+            ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.25, lines: Some(craft_layout::Lines::new(0.5)) },
+            // CSS block flow: a column whose margins `craft_css` collapses.
+            ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
             ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Width(20.0), spacing_x: 0.25, spacing_y: 0.5,
-                main_axis: Axis::X, backfill: true,
+                main_axis: Axis::X, backfill: true, lanes: false
             },
         ]
         .map(|children_layout| {
@@ -222,23 +249,40 @@ fn rounding<S: Solver>(tape: &mut Tape) {
             });
             (group, children)
         });
+        // The block group's parameters as written, which its lowering reads.
+        let mut flow = craft_css::BlockFlow::new();
+        flow.container(&groups[2].0);
+        let mut raw: Vec<(NodeId, LayoutParams)> = groups[2].1.iter().map(|child| ((**child).clone(), *tree.params(child).unwrap())).collect();
+        let lower = |tree: &mut Tree, raw: &[(NodeId, LayoutParams)]| flow.lower_from(tree, |node| raw.iter().find(|(id, _)| id == node).map(|(_, params)| *params)).unwrap();
+        lower(&mut tree, &raw);
         tape.frame::<S>(|| format!("scale{index}.start"), &mut tree, window);
         for frame in 0..100 {
-            for (group, children) in &mut groups {
+            for (group_index, (group, children)) in groups.iter_mut().enumerate() {
                 let slot = frame % children.len();
                 let old = &children[slot];
-                let mut params = *tree.params(old).unwrap();
+                let written = raw.iter().find(|(id, _)| id == &**old).map(|(_, params)| *params);
+                let mut params = if group_index == 2 { written.unwrap() } else { *tree.params(old).unwrap() };
                 params.margin.x = [Margin::px(-0.5).unwrap(), Margin::px(0.5).unwrap()];
                 params.margin.y = [Margin::px(1.5).unwrap(), Margin::px(-0.25).unwrap()];
                 if frame % 3 == 0 {
                     params.size.x = Size::Pixels(-0.0);
                     tree.update_node_params(old, params).unwrap();
                     tree.move_node(old, Destination::Before(&children[(slot + 1) % children.len()])).unwrap();
+                    if group_index == 2 {
+                        raw.retain(|(id, _)| id != &**old);
+                        raw.push(((**old).clone(), params));
+                    }
                 } else {
+                    let gone = (**old).clone();
                     tree.remove(old).unwrap();
                     children[slot] = tree.add_node_with_context(group, params, rng.random_range(0..80)).unwrap();
+                    if group_index == 2 {
+                        raw.retain(|(id, _)| id != &gone);
+                        raw.push(((*children[slot]).clone(), params));
+                    }
                 }
             }
+            lower(&mut tree, &raw);
             tape.frame::<S>(|| format!("scale{index}.{frame}"), &mut tree, window);
         }
     }

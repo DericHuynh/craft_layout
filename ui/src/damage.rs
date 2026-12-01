@@ -227,8 +227,9 @@ pub fn within_damage(damage: &[IRect], r: &IRect) -> bool {
 }
 
 /// Grow `damage` to cover `r`. The set keeps at most `MAX_RECTS`
-/// rectangles: once full, `r` merges into the rectangle whose bounding box
-/// grows least.
+/// rectangles: rectangles `r` includes go (it covers their pixels, and a
+/// pass over each would draw them again), and once full, `r` merges into
+/// the rectangle whose bounding box grows least.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires old(damage)@.len() <= MAX_RECTS,
@@ -259,15 +260,80 @@ pub fn add_damage<M: VecMemory>(damage: &mut Vec<IRect>, r: IRect) {
         }
         i += 1;
     }
+    // Keep, in order, the rectangles `r` does not include.
+    let mut kept = 0;
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            kept <= k <= damage@.len(),
+            damage@.len() == old(damage)@.len(),
+            old(damage)@.len() <= MAX_RECTS,
+            forall|j: int| k <= j < damage@.len() ==> damage@[j] == old(damage)@[j],
+            forall|x: int, y: int, j: int| 0 <= j < k && #[trigger] contains(old(damage)@[j], x, y) && !contains(r, x, y)
+                ==> exists|m: int| 0 <= m < kept && #[trigger] contains(damage@[m], x, y),
+        decreases damage@.len() - k
+    ))]
+    while k < damage.len() {
+        let d = damage[k];
+        if !includes_rect(&r, &d) {
+            #[cfg(verus_keep_ghost)]
+            proof_decl! { let ghost before = damage@; }
+            M::replace(damage, kept, d);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert forall|x: int, y: int, j: int| 0 <= j < k + 1 && #[trigger] contains(old(damage)@[j], x, y) && !contains(r, x, y)
+                    implies exists|m: int| 0 <= m < kept + 1 && #[trigger] contains(damage@[m], x, y) by {
+                    if j == k as int {
+                        assert(contains(damage@[kept as int], x, y));
+                    } else {
+                        let m = choose|m: int| 0 <= m < kept && #[trigger] contains(before[m], x, y);
+                        assert(damage@[m] == before[m]);
+                        assert(contains(damage@[m], x, y));
+                    }
+                }
+            }
+            kept += 1;
+        } else {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert forall|x: int, y: int, j: int| 0 <= j < k + 1 && #[trigger] contains(old(damage)@[j], x, y) && !contains(r, x, y)
+                    implies exists|m: int| 0 <= m < kept && #[trigger] contains(damage@[m], x, y) by {
+                    if j == k as int {
+                        assert(includes(r, d));
+                        assert(contains(r, x, y));
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost compacted = damage@; }
+    M::cut(damage, kept);
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost mid = damage@; }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(mid == compacted.take(kept as int));
+        assert forall|x: int, y: int| (covered(old(damage)@, x, y) || contains(r, x, y)) implies (covered(mid, x, y) || contains(r, x, y)) by {
+            if covered(old(damage)@, x, y) && !contains(r, x, y) {
+                let j = choose|j: int| 0 <= j < old(damage)@.len() && #[trigger] contains(old(damage)@[j], x, y);
+                assert(0 <= j < k && contains(old(damage)@[j], x, y) && !contains(r, x, y));
+                let m = choose|m: int| 0 <= m < kept && #[trigger] contains(compacted[m], x, y);
+                assert(mid[m] == compacted[m]);
+                assert(contains(mid[m], x, y));
+            }
+        }
+    }
     if damage.len() < MAX_RECTS {
         M::append(damage, r);
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert forall|x: int, y: int| (covered(old(damage)@, x, y) || contains(r, x, y)) implies #[trigger] covered(damage@, x, y) by {
+            assert forall|x: int, y: int| (covered(mid, x, y) || contains(r, x, y)) implies #[trigger] covered(damage@, x, y) by {
                 if contains(r, x, y) {
                     assert(contains(damage@[damage@.len() - 1], x, y));
                 } else {
-                    let j = choose|j: int| 0 <= j < old(damage)@.len() && #[trigger] contains(old(damage)@[j], x, y);
+                    let j = choose|j: int| 0 <= j < mid.len() && #[trigger] contains(mid[j], x, y);
                     assert(contains(damage@[j], x, y));
                 }
             }
@@ -279,7 +345,7 @@ pub fn add_damage<M: VecMemory>(damage: &mut Vec<IRect>, r: IRect) {
     let mut best_growth = i64::MAX;
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant j <= damage@.len(), damage@ == old(damage)@, damage@.len() == MAX_RECTS, best < MAX_RECTS,
+        invariant j <= damage@.len(), damage@ == mid, damage@.len() == MAX_RECTS, best < MAX_RECTS,
         decreases damage@.len() - j
     ))]
     while j < damage.len() {
@@ -295,15 +361,15 @@ pub fn add_damage<M: VecMemory>(damage: &mut Vec<IRect>, r: IRect) {
     M::replace(damage, best, merged);
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert forall|x: int, y: int| (covered(old(damage)@, x, y) || contains(r, x, y)) implies #[trigger] covered(damage@, x, y) by {
+        assert forall|x: int, y: int| (covered(mid, x, y) || contains(r, x, y)) implies #[trigger] covered(damage@, x, y) by {
             if contains(r, x, y) {
                 assert(contains(damage@[best as int], x, y));
             } else {
-                let k = choose|k: int| 0 <= k < old(damage)@.len() && #[trigger] contains(old(damage)@[k], x, y);
+                let k = choose|k: int| 0 <= k < mid.len() && #[trigger] contains(mid[k], x, y);
                 if k == best as int {
                     assert(contains(damage@[k], x, y));
                 } else {
-                    assert(damage@[k] == old(damage)@[k]);
+                    assert(damage@[k] == mid[k]);
                 }
             }
         }

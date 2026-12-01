@@ -292,6 +292,10 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
         if let Some(entry) = node_cache(self.nodes, i) { entry.text_width = Some(width.to_bits()); }
         width
     }
+    fn measure_text_min_width(&mut self, i: NodeKey) -> f32 {
+        let Some(id) = self.id(i) else { return 0.0 };
+        self.tree.measure_text_min_width(id)
+    }
     fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<f32>) -> f32 {
         let Some(id) = self.id(i) else { return 0.0 };
         let Some(width) = wrap_width else { return self.tree.measure_text_height(id, None) };
@@ -389,6 +393,7 @@ impl<A: TreeAdapter> TreeAdapter for Recorder<'_, A> {
         self.events.push((i, Event::TextWidth(width.to_bits())));
         width
     }
+    fn measure_text_min_width(&mut self, i: A::NodeId) -> f32 { self.tree.measure_text_min_width(i) }
     fn measure_text_height(&mut self, i: A::NodeId, wrap_width: Option<f32>) -> f32 {
         let height = self.tree.measure_text_height(i, wrap_width);
         if let Some(width) = wrap_width {

@@ -16,9 +16,10 @@
 use crate::alloc_prelude::*;
 use crate::paint::Bounds;
 
+crate::open_enum! {
 /// What an element is, for assistive technology.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
+pub enum Role in role_views {
     Button,
     Link,
     Heading(u8),
@@ -57,6 +58,7 @@ pub enum Role {
     /// Present only for its children: not exposed itself.
     Presentation,
 }
+}
 
 impl Role {
     /// Whether it takes its name from its text (ARIA's "name from
@@ -66,6 +68,19 @@ impl Role {
             self,
             Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem | Role::Cell
         )
+    }
+
+    /// The role with this ARIA name (`heading` is `Heading(level)`; both
+    /// regions are `Region`).
+    pub fn from_aria(name: &str, level: u8) -> Option<Role> {
+        const ROLES: [Role; 37] = [
+            Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
+            Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
+            Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
+            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region,
+        ];
+        let role = ROLES.into_iter().find(|role| role.aria() == name)?;
+        Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
     }
 
     /// The ARIA role name the web host uses.
@@ -116,6 +131,8 @@ impl Role {
 pub struct Semantics {
     pub role: Option<Role>,
     pub(crate) label: Option<crate::graph::ElementText>,
+    /// The message the label came from (`aria_label_message`).
+    pub(crate) label_message: Option<crate::name::NameId>,
     pub(crate) href: Option<crate::graph::ElementText>,
     pub checked: Option<bool>,
     /// The chosen tab, option or row (`aria-selected`).
@@ -157,16 +174,74 @@ pub struct A11yNode {
     pub value: Option<[f32; 3]>,
     pub value_text: Option<String>,
     pub href: Option<String>,
+    /// The element, its id, and the message its name came from.
+    pub(crate) element: crate::graph::El,
+    pub(crate) element_id: Option<crate::name::Id>,
+    pub(crate) label_message: Option<crate::name::NameId>,
 }
 
-/// A state assistive technology reads from an element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
+crate::open_enum! {
+/// A state an element is in: what styles ask about (`when_state`), and,
+/// for checked, selected, expanded and disabled, what assistive technology
+/// reads. The pointer and focus states are the graph's; the others are set
+/// on the element (`.checked(…)`, `.state(State::Invalid, …)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum State in state_views {
     Checked,
     Selected,
     Expanded,
     Disabled,
+    /// The pointer is over it.
+    Hover,
+    /// A pointer press is on it.
+    Pressed,
+    Focus,
+    /// Focus that came from the keyboard: it shows a ring.
+    FocusVisible,
+    /// Focus is on it or inside it.
+    FocusWithin,
+    /// Neither on nor off (some of a group).
+    Indeterminate,
+    /// A popup it controls is open.
+    Open,
+    /// Its value is not accepted.
+    Invalid,
+    /// An empty field showing its placeholder.
+    PlaceholderShown,
+    /// Being dragged.
+    Dragging,
 }
+}
+
+impl State {
+    /// Its bit in the element's state (`crate::graph`).
+    pub(crate) fn bit(self) -> u32 {
+        use crate::graph as g;
+        match self.into_exhaustive() {
+            state_views::Owned::Checked => g::CHECKED,
+            state_views::Owned::Selected => g::SELECTED,
+            state_views::Owned::Expanded => g::EXPANDED,
+            state_views::Owned::Disabled => g::DISABLED,
+            state_views::Owned::Hover => g::HOVER,
+            state_views::Owned::Pressed => g::ACTIVE,
+            state_views::Owned::Focus => g::FOCUS,
+            state_views::Owned::FocusVisible => g::FOCUS_VISIBLE,
+            state_views::Owned::FocusWithin => g::FOCUS_WITHIN,
+            state_views::Owned::Indeterminate => g::INDETERMINATE,
+            state_views::Owned::Open => g::OPEN,
+            state_views::Owned::Invalid => g::INVALID,
+            state_views::Owned::PlaceholderShown => g::PLACEHOLDER_SHOWN,
+            state_views::Owned::Dragging => g::DRAGGING,
+        }
+    }
+
+    /// Whether assistive technology reads it.
+    pub(crate) fn is_semantic(self) -> bool {
+        matches!(self, State::Checked | State::Selected | State::Expanded | State::Disabled)
+    }
+}
+
+impl crate::name::StateKey for State {}
 
 impl Semantics {
     pub(crate) fn set(&mut self, state: State, on: bool) {
@@ -175,6 +250,7 @@ impl Semantics {
             State::Selected => self.selected = Some(on),
             State::Expanded => self.expanded = Some(on),
             State::Disabled => self.disabled = on,
+            _ => {}
         }
     }
 }
@@ -245,8 +321,151 @@ pub fn to_json(nodes: &[A11yNode]) -> String {
             out.push_str(",\"href\":");
             escape(&mut out, href);
         }
+        if let Some(id) = node.element_id {
+            out.push_str(",\"key\":");
+            escape(&mut out, &alloc::format!("{id}"));
+        }
         out.push('}');
     }
     out.push(']');
     out
+}
+
+/// An element's headless identity: its id, role, label and states, the same
+/// in every locale and with nothing rendered (`STYLING.md` §4.10). `M` is
+/// the app's message type; labels from its messages come back typed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Semantic<M> {
+    pub id: Option<crate::name::Id>,
+    pub role: Role,
+    pub label: Label<M>,
+    pub states: States,
+    pub children: Vec<Semantic<M>>,
+}
+
+/// The states assistive technology reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct States {
+    pub focusable: bool,
+    pub focused: bool,
+    pub checked: Option<bool>,
+    pub selected: Option<bool>,
+    pub expanded: Option<bool>,
+    pub disabled: bool,
+    /// Value, minimum, maximum.
+    pub value: Option<[f32; 3]>,
+    pub value_text: Option<String>,
+    pub description: Option<String>,
+    pub href: Option<String>,
+}
+
+/// What an element is called. Typed as far as it can be: a message of the
+/// app's type, else text that never went through a message, or a message
+/// key this build doesn't know. Non-exhaustive across versions, so a script
+/// built against an older app sees `Unknown` rather than a wrong match.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Label<M> {
+    Message(M),
+    /// Free text: user data, or a literal that never went through a message.
+    Text(String),
+    /// A message of another type, by its key.
+    Unknown(MessageKey),
+    None,
+}
+
+/// A message by its text form (`IssueMsg::NewIssue`), when it has no typed
+/// form here.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MessageKey(pub String);
+
+/// What a [`Label`] is when it is not typed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Untyped {
+    Text(String),
+    Unknown(MessageKey),
+}
+
+/// A label matched exhaustively: a message, or none. Exempt from semver.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExhaustiveLabel<M> {
+    Message(M),
+    None,
+}
+
+impl<M> Label<M> {
+    /// The typed label, or what it is instead: lists the literals that
+    /// never went through a message.
+    pub fn try_into_exhaustive(self) -> Result<ExhaustiveLabel<M>, Untyped> {
+        match self {
+            Label::Message(message) => Ok(ExhaustiveLabel::Message(message)),
+            Label::None => Ok(ExhaustiveLabel::None),
+            Label::Text(text) => Err(Untyped::Text(text)),
+            Label::Unknown(key) => Err(Untyped::Unknown(key)),
+        }
+    }
+
+    pub fn message(&self) -> Option<&M> {
+        match self {
+            Label::Message(message) => Some(message),
+            _ => None,
+        }
+    }
+}
+
+impl<M> Semantic<M> {
+    /// This node and its descendants, in reading order.
+    pub fn walk(&self) -> impl Iterator<Item = &Semantic<M>> {
+        let mut stack = alloc::vec![self];
+        core::iter::from_fn(move || {
+            let node = stack.pop()?;
+            stack.extend(node.children.iter().rev());
+            Some(node)
+        })
+    }
+
+    /// The first node in reading order that `matches`.
+    pub fn find(&self, mut matches: impl FnMut(&Semantic<M>) -> bool) -> Option<&Semantic<M>> {
+        self.walk().find(|node| matches(node))
+    }
+}
+
+/// The tree of `nodes` (the accessibility list, parents first), under a
+/// root standing for the window.
+pub(crate) fn semantic_tree<M: crate::name::Message>(nodes: &[A11yNode]) -> Semantic<M> {
+    fn build<M: crate::name::Message>(nodes: &[A11yNode], parent: Option<u64>) -> Vec<Semantic<M>> {
+        nodes
+            .iter()
+            .filter(|node| node.parent == parent)
+            .map(|node| Semantic {
+                id: node.element_id,
+                role: node.role,
+                label: label(node),
+                states: States {
+                    focusable: node.focusable,
+                    focused: node.focused,
+                    checked: node.checked,
+                    selected: node.selected,
+                    expanded: node.expanded,
+                    disabled: node.disabled,
+                    value: node.value,
+                    value_text: node.value_text.clone(),
+                    description: (!node.description.is_empty()).then(|| node.description.clone()),
+                    href: node.href.clone(),
+                },
+                children: build(nodes, Some(node.id)),
+            })
+            .collect()
+    }
+    fn label<M: crate::name::Message>(node: &A11yNode) -> Label<M> {
+        match node.label_message {
+            Some(name) => match crate::name::message_as::<M>(name) {
+                Ok(message) => Label::Message(message),
+                Err(key) => Label::Unknown(MessageKey(key)),
+            },
+            None if node.name.is_empty() => Label::None,
+            None => Label::Text(node.name.clone()),
+        }
+    }
+    Semantic { id: None, role: Role::Group, label: Label::None, states: States::default(), children: build(nodes, None) }
 }

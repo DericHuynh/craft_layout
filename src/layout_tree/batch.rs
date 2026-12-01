@@ -14,7 +14,7 @@ use crate::place::Place;
 use crate::placement_geometry::RustFloat;
 use crate::solve::sizing_requests::{self, Request, RequestAccess, RequestModel};
 use crate::solve::{Kind, N_SLOTS, NodeFlags, SOLVED, Slot, Solve, UNSOLVED, slot_index};
-use crate::solve::{block_schedule, sizing_finish};
+use crate::solve::sizing_finish;
 use crate::{
     Axis, ChildrenLayout, ContentMeasureInput, LayoutData, LayoutParams, LayoutWarning,
     MainAxisCellSize, NodeLayoutData, SameInput, Size, Kernel, Xy, XyRect,
@@ -22,7 +22,6 @@ use crate::{
 use alloc::collections::TryReserveError;
 use core::num::NonZeroU32;
 
-mod block;
 mod key_index;
 use key_index::KeyIndex;
 mod grid_memo;
@@ -212,13 +211,21 @@ impl State {
         Some(frame.records.get(index)?.size())
     }
 
-    /// The scheduler's sizing record for `key`, for white-box tests.
-    #[cfg(test)]
+    /// The scheduler's sizing record for `key` after the last solve: grid
+    /// lines and cells for `NodeView::grid_geometry`, and white-box tests.
     pub(crate) fn record(&self, key: NodeKey) -> Option<&NodeLayoutData> {
         let frame = self.frame.as_ref()?;
         let index = frame.indices.get(&key)?;
         frame.nodes.get(index)?.as_ref().filter(|node| node.key == key)?;
         frame.records.get(index)
+    }
+
+    /// A grid's track sizes across `vertical` as its last solve sized them
+    /// from its items (`grid_content::sized_axis`).
+    pub(crate) fn resolved_tracks(&self, key: NodeKey, vertical: bool) -> Option<&crate::grid_sizing::SizedTracks> {
+        let frame = self.frame.as_ref()?;
+        let index = frame.indices.get(&key)?;
+        frame.data.content_tracks.iter().find(|(row, axis, _)| *row == index && *axis == vertical).map(|entry| &entry.2)
     }
 
     /// The scheduler's frame data, for white-box tests.
@@ -301,6 +308,17 @@ impl State {
         if self.note_placement(key, old, new) {
             return;
         }
+        // A row template changes what a grid's items read across its main
+        // axis (their rows' extents and offsets): the graph is captured again.
+        let same_rows = match (old.grid_rows, new.grid_rows) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same_tracks(&b),
+            _ => false,
+        };
+        if !same_rows {
+            self.graph_changed();
+            return;
+        }
         let Some(change) = NodeChange::between(old, new, true) else {
             self.graph_changed();
             return;
@@ -338,10 +356,6 @@ impl State {
             || !self.reordered.is_empty()
             || !self.declarations.is_empty();
         let sizing_changed = sizing_inputs_changed || self.visibility_dirty;
-        // Block declarations can change adjoining edges independently of the
-        // size words. Content and viewport edits use the retained slot graph.
-        let refresh_block = !self.declarations.is_empty()
-            && self.frame.as_ref().is_some_and(|frame| frame.has_block);
         let rebuilt = self.frame.is_none() || self.graph_dirty;
         let repaired_intervals = if rebuilt {
             self.rebuild(source, population)?
@@ -362,9 +376,6 @@ impl State {
         let may_park_visibility = !rebuilt && !sizing_inputs_changed && !self.output_dirty;
         if !may_park_visibility {
             frame.parked_visibility = None;
-        }
-        if refresh_block {
-            frame.block_plan.invalidate();
         }
         let mut stats = BatchLayoutStats {
             slots: frame.ordered.as_ref().map_or(frame.execution.len(), |ordered| ordered.slots),
@@ -398,12 +409,11 @@ impl State {
             || window_changed
             || scale_changed
             || self.values_dirty
-            || refresh_block
             || self.output_dirty;
         let previous_window = frame.data.window_size;
         frame.data.window_size = window;
         frame.data.pixel_scale = scale;
-        let all_dirty = rebuilt || self.values_dirty || refresh_block;
+        let all_dirty = rebuilt || self.values_dirty;
         if frame.search_frames {
             // The search reads the frame's own records and parameters: bring
             // them up to date as the scheduled path does.
@@ -471,15 +481,6 @@ impl State {
                 frame.evaluate_ordered_all(source, rebuilt)
             } else if frame.ordered.is_some() {
                 frame.evaluate_ordered(source, !full_placement)
-            } else if !all_dirty && !previous_window.x.same_input(&window.x) {
-                frame.measure_block_resize(source).unwrap_or_else(|| {
-                    frame.evaluate(
-                        source,
-                        rebuilt || refresh_visibility,
-                        all_dirty,
-                        !full_placement,
-                    )
-                })
             } else {
                 frame.evaluate(
                     source,
@@ -535,7 +536,6 @@ impl State {
             self.order = order::Order::default();
         }
         frame.collect(source, population, previous_nodes, &mut self.capture)?;
-        frame.prepare_block_margins()?;
         frame.back_edges.clear();
         frame.cycle_warnings.clear();
         if !self.schedule_all && frame.try_order(source, &self.capture.keys) {
@@ -560,7 +560,6 @@ impl State {
                 // Hidden branches may add a cycle. The published layout
                 // only requires the visible requests.
                 frame.collect(source, population, previous_nodes, &mut self.capture)?;
-                frame.prepare_block_margins()?;
                 all_visible = false;
             } else if cyclic && frame.cut_back_edges(&mut self.capture)? {
                 // Without the full solver's back edges the graph is acyclic.
@@ -596,7 +595,6 @@ struct CaptureScratch {
     indices: KeyIndex,
     keys: Vec<WalkNode>,
     occupied: Vec<bool>,
-    block_children: Vec<Option<bool>>,
     tasks: Vec<Option<CaptureTask>>,
     pending: Vec<usize>,
     edges: Vec<(usize, usize)>,
@@ -630,8 +628,7 @@ impl<T: Solve<NodeId = usize> + ?Sized> crate::solve::capture_graph::CaptureSour
     #[inline]
     fn root_extra(&self, node: usize) -> Option<Request<usize>> {
         match self.node_layout_params(node).children_layout {
-            ChildrenLayout::Block => Some(sizing_requests::target(node, true, Kind::Flow)),
-            ChildrenLayout::Wrap { axis, .. } => Some(sizing_requests::target(node, axis == Axis::Y, Kind::EvenShare)),
+            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => Some(sizing_requests::target(node, axis == Axis::Y, Kind::EvenShare)),
             _ => None,
         }
     }
@@ -810,13 +807,13 @@ struct Frame {
     base_execution: usize,
     initial_tail_from: Option<usize>,
     data: LayoutData<usize>,
-    has_block: bool,
+
     has_width_grid: bool,
     stack_placement: stack_placement::StackPlacement,
     stack_fit: stack_fit::StackFit,
     ready_wrap_placement: bool,
     stack_shares: stack_shares::StackShares,
-    block_plan: block::BlockPlan,
+
     grid_memo: grid_memo::GridMemo,
     covers_visibility: bool,
     // The back edges of the full solver's depth-first search, as
@@ -915,13 +912,10 @@ impl Frame {
                 self.params.push(&ABSENT);
             }
         }
-        let block_children = &mut scratch.block_children;
-        refill(block_children, count, None)?;
         let visible = &mut self.visible;
         visible.clear();
         visible.try_reserve_exact(keys.len())?;
         self.count_grids.clear();
-        let mut has_block = false;
         let mut has_flow = false;
         let mut has_width_grid = false;
         let root = keys[0].dense;
@@ -946,13 +940,7 @@ impl Frame {
                 continue;
             }
             visible.push(node);
-            if matches!(
-                params.children_layout,
-                ChildrenLayout::Grid {
-                    columns: MainAxisCellSize::Count(_),
-                    ..
-                }
-            ) {
+            if params.grid_fixed_count().is_some() {
                 push(&mut self.count_grids, node)?;
             }
             if let Some(parent) = parent {
@@ -962,40 +950,15 @@ impl Frame {
                     &mut data.n_placed_children,
                     &mut data.flags.0,
                 );
-                if data.flags.is_block_container() {
-                    data.n_placed_children = u32::from(data.n_placed_children != 0);
-                }
             }
-            let block_parent = block_schedule::in_flow_parent(
-                parent.and_then(|i| block_children[i]),
-                params.free_placement,
-            );
-            let block = matches!(params.children_layout, ChildrenLayout::Block);
-            has_block |= block;
-            has_flow |= block || matches!(params.children_layout, ChildrenLayout::Wrap { .. });
-            block_children[node] = block.then(|| {
-                block_schedule::auto_content_height(
-                    matches!(params.size.y, Size::Auto | Size::FitContent),
-                    params.size.y.is_flex(),
-                    block_parent == Some(true),
-                )
-            });
+            has_flow |= params.children_layout.wraps();
             let data = &mut records[node];
-            if let Some(auto_height) = block_parent {
-                data.flags.0 |= NodeFlags::BLOCK_ITEM;
-                if auto_height {
-                    data.flags.0 |= NodeFlags::BLOCK_PARENT_AUTO_HEIGHT;
-                }
-            }
-            if block {
-                data.flags.0 |= NodeFlags::BLOCK_CONTAINER;
-            }
-            if matches!(params.children_layout, ChildrenLayout::Wrap { .. }) {
+            if params.children_layout.wraps() {
                 data.flags.0 |= NodeFlags::WRAP_CONTAINER;
             }
             let width_grid = match params.children_layout {
                 ChildrenLayout::Grid {
-                    columns: MainAxisCellSize::Width(_),
+                    columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
                     main_axis,
                     ..
                 } => Some(main_axis),
@@ -1005,17 +968,16 @@ impl Frame {
             crate::prepare_nodes::seed_pixels::<RustFloat>(
                 data,
                 params,
-                block_parent.is_some(),
                 width_grid,
             );
         }
         self.root = root;
         self.data.has_flow = has_flow;
-        self.data.block_margins.clear();
+        // Rows are numbered anew: every content grid resolves its tracks again.
+        self.data.content_tracks.clear();
         self.data.sizing_warned = false;
-        self.has_block = has_block;
         self.has_width_grid = has_width_grid;
-        self.covers_visibility = !has_block && self.visible.len() == keys.len();
+        self.covers_visibility = self.visible.len() == keys.len();
         self.active_nodes = self.visible.len();
         refill(&mut self.ready, vertices, false)?;
         Ok(())
@@ -1126,7 +1088,7 @@ impl Frame {
             || self.params.iter().any(|params| {
                 !matches!(
                     params.children_layout,
-                    ChildrenLayout::Free | ChildrenLayout::Stack { .. }
+                    ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }
                 )
             })
         {
@@ -1144,7 +1106,6 @@ impl Frame {
             crate::prepare_nodes::seed_pixels::<RustFloat>(
                 &mut self.records[row],
                 params,
-                false,
                 None,
             );
         }
@@ -1205,7 +1166,7 @@ impl Frame {
                             self.mark_node(row);
                             let width_grid = match params.children_layout {
                                 ChildrenLayout::Grid {
-                                    columns: MainAxisCellSize::Width(_),
+                                    columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
                                     main_axis,
                                     ..
                                 } => Some(main_axis),
@@ -1214,7 +1175,6 @@ impl Frame {
                             crate::prepare_nodes::seed_pixels::<RustFloat>(
                                 &mut self.records[row],
                                 params,
-                                false,
                                 width_grid,
                             );
                         }
@@ -1257,7 +1217,7 @@ impl Frame {
             }
             let params = &self.params[row];
             let stack_axis = match params.children_layout {
-                ChildrenLayout::Stack { axis, .. } => Some(axis),
+                ChildrenLayout::Sequence { axis, lines: None, .. } => Some(axis),
                 _ => None,
             };
             if !matches!(params.children_layout, ChildrenLayout::Free)
@@ -1408,12 +1368,11 @@ impl Frame {
         // warm-only sweep when the retained graph first needs one.
         // The compiled sweep has no provisional reads, so a frame with back
         // edges keeps the ordinary sweep.
-        self.warm_needs_compile = !self.has_block && self.back_edges.is_empty();
-        if self.has_block || !self.back_edges.is_empty() {
+        self.warm_needs_compile = self.back_edges.is_empty();
+        if !self.back_edges.is_empty() {
             self.warm_execution = None;
         }
         self.wrap_leaves = None;
-        self.prepare_block_plan();
     }
 
     /// Rank the scheduled vertices of `order` from position `start` after
@@ -1423,7 +1382,6 @@ impl Frame {
         let plan = SlotPlan {
             nodes: &self.nodes,
             params: &self.params,
-            records: &self.records,
             ready: &self.ready,
             tasks,
             base: start,
@@ -1497,10 +1455,7 @@ impl Frame {
             if change.declared != 0 {
                 let width_grid = host.width_grid_main_axis(node);
                 let data = host.node_layout_data_mut(node);
-                let block_item = data.flags.is_block_item();
-                crate::prepare_nodes::seed_pixels::<RustFloat>(
-                    data, &params, block_item, width_grid,
-                );
+                crate::prepare_nodes::seed_pixels::<RustFloat>(data, &params, width_grid);
                 // A prepared Final has no incoming edge from its Regular.
                 // Seed both constants so each can reach its own readers.
                 for vertex in self.vertices.of_row(node) {
@@ -1532,8 +1487,7 @@ impl Frame {
             && !rebuilt
             && !mark_placement
             && !skip_hidden
-            && self.tail.is_none()
-            && !self.has_block;
+            && self.tail.is_none();
         if warm_sweep {
             self.prepare_warm();
         }
@@ -1557,14 +1511,9 @@ impl Frame {
                 if host.node_layout_params(node).disabled {
                     continue;
                 }
-                if let ChildrenLayout::Grid {
-                    columns: MainAxisCellSize::Count(columns),
-                    main_axis,
-                    backfill,
-                    ..
-                } = host.node_layout_params(node).children_layout
+                if let ChildrenLayout::Grid { main_axis, backfill, .. } = host.node_layout_params(node).children_layout
+                    && let Some(count) = host.node_layout_params(node).grid_fixed_count()
                 {
-                    let count = columns.max(1);
                     host.assign_grid_cells(node, count as usize, count as f32, main_axis, backfill);
                 }
             }
@@ -1609,12 +1558,10 @@ impl Frame {
                 host.records[node].publish_slot(slot.index(), value);
                 return (1, previous.is_none_or(|bits| bits != value.to_bits()));
             }
-            let block_flow =
-                kind == Kind::Flow && host.node_layout_data(node).flags.is_block_container();
             let wrap_share = kind == Kind::EvenShare
                 && matches!(
                     host.node_layout_params(node).children_layout,
-                    ChildrenLayout::Wrap { .. }
+                    ChildrenLayout::Sequence { lines: Some(_), .. }
                 );
             if matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
                 && host.records[node].try_finish_unbounded_final::<RustFloat>(
@@ -1628,11 +1575,8 @@ impl Frame {
                     && !all_dirty
                     && matches!(
                         host.node_layout_params(node).children_layout,
-                        ChildrenLayout::Grid {
-                            columns: MainAxisCellSize::Count(_),
-                            ..
-                        },
-                    );
+                        ChildrenLayout::Grid { .. },
+                    ) && host.node_layout_params(node).grid_fixed_count().is_some();
                 if mark_placement {
                     if changed {
                         host.mark_final_output(node, axis);
@@ -1642,10 +1586,8 @@ impl Frame {
                 }
                 return (1, changed || refresh_count_grid);
             }
-            let mut margins_changed = false;
-            if block_flow {
-                margins_changed = host.finish_block_flow(node, rebuilt, !all_dirty);
-            } else {
+            let margins_changed = false;
+            {
                 host.node_layout_data_mut(node)
                     .flags
                     .set_state(axis, kind, UNSOLVED);
@@ -1666,18 +1608,17 @@ impl Frame {
             let final_changed = kind == Kind::Final && changed_word;
             let wrote_placement = wrap_share
                 || margins_changed
-                || (kind == Kind::Flow && !block_flow)
+                || kind == Kind::Flow
                 || (kind == Kind::Final
                     && (host.width_grid_main_axis(node) == Some(axis)
+                        // A template grid's Final also writes its resolved tracks.
+                        || crate::grid_content::templated(*host.node_layout_params(node), axis == Axis::Y)
                         || (rebuilt
                             && !all_dirty
                             && matches!(
                                 host.node_layout_params(node).children_layout,
-                                ChildrenLayout::Grid {
-                                    columns: MainAxisCellSize::Count(_),
-                                    ..
-                                }
-                            ))));
+                                ChildrenLayout::Grid { .. }
+                            ) && host.node_layout_params(node).grid_fixed_count().is_some())));
             if mark_placement && node < ordinary_placement {
                 if final_changed {
                     host.mark_final_output(node, axis);
@@ -1774,7 +1715,6 @@ impl Frame {
 fn direct_size(
     nodes: &[Option<Node>],
     params: &ParamsColumn,
-    records: &[NodeLayoutData],
     node: usize,
     axis: Axis,
     kind: Kind,
@@ -1792,7 +1732,6 @@ fn direct_size(
     }
     if kind != Kind::Regular
         || !matches!(style.size[axis], Size::Fill)
-        || records[node].flags.0 & NodeFlags::BLOCK_PARENT_AUTO_HEIGHT != 0
     {
         return (DirectSize::Generic, 0);
     }
@@ -1800,10 +1739,10 @@ fn direct_size(
         return (DirectSize::ViewportFill, 0);
     };
     let direct = match params[parent].children_layout {
-        ChildrenLayout::Stack { axis: main, .. } if main == axis && !style.free_placement => {
+        ChildrenLayout::Sequence { axis: main, lines: None, .. } if main == axis && !style.free_placement => {
             DirectSize::StackFill
         }
-        ChildrenLayout::Wrap { axis: main, .. } if !style.free_placement => {
+        ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } if !style.free_placement => {
             if main == axis {
                 DirectSize::WrapMainFill
             } else {
@@ -1812,8 +1751,11 @@ fn direct_size(
         }
         ChildrenLayout::Free => DirectSize::ParentFill,
         ChildrenLayout::Grid { .. } if style.free_placement => DirectSize::ParentFill,
+        // Template tracks differ per column or row: the general path.
+        ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid, .. } => DirectSize::Generic,
+        ChildrenLayout::Grid { .. } if params[parent].grid_rows.is_some() => DirectSize::Generic,
         ChildrenLayout::Grid { .. } => DirectSize::GridFill,
-        ChildrenLayout::Stack { .. } => {
+        ChildrenLayout::Sequence { lines: None, .. } => {
             if style.free_placement {
                 DirectSize::ParentFill
             } else {
@@ -1969,7 +1911,6 @@ impl crate::dirty_sweep::Scheduled for ScheduledSlot {
 struct SlotPlan<'a> {
     nodes: &'a [Option<Node>],
     params: &'a ParamsColumn,
-    records: &'a [NodeLayoutData],
     ready: &'a [bool],
     tasks: &'a [Option<CaptureTask>],
     /// The vertex of `tasks[0]`.
@@ -1992,7 +1933,7 @@ impl crate::dirty_sweep::Plan for SlotPlan<'_> {
             (DirectSize::Generic, 0)
         } else {
             let axis = if vertical { Axis::Y } else { Axis::X };
-            direct_size(self.nodes, self.params, self.records, node, axis, kind)
+            direct_size(self.nodes, self.params, node, axis, kind)
         };
         Some(ScheduledSlot {
             vertex,
@@ -2375,6 +2316,9 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
             return f32::from_bits(widths[id]);
         }
         self.source.measure_text_width(node.key)
+    }
+    fn measure_text_min_width(&mut self, id: usize) -> f32 {
+        self.node(id).map_or(0.0, |node| self.source.measure_text_min_width(node.key))
     }
     fn measure_text_height(&mut self, id: usize, width: Option<f32>) -> f32 {
         self.node(id)

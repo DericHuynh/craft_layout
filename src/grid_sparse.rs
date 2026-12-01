@@ -24,6 +24,8 @@ pub struct Occupied {
 verus! {
     pub(crate) type GridItems<I> = Map<I, (Option<I>, Option<(u16, u16)>)>;
     pub(crate) type CellWrites<I> = Seq<(I, (u128, usize))>;
+    /// Each child's explicit cell, in search order (line, position, height, width).
+    pub(crate) type Explicit<I> = Map<I, Option<(u16, u16, u16, u16)>>;
 
     pub(crate) open spec fn clamped_height(height: u16) -> int {
         vstd::math::max(height as int, 1)
@@ -49,6 +51,8 @@ verus! {
         spec fn live(&self, child: Self::Id) -> bool;
         spec fn remaining(&self, next: Option<Self::Id>) -> nat;
         spec fn remaining_placements(&self, next: Option<Self::Id>) -> nat;
+        spec fn explicit_items(&self) -> Explicit<Self::Id>;
+        spec fn remaining_explicit(&self, next: Option<Self::Id>) -> nat;
     }
 }
 
@@ -114,6 +118,91 @@ pub(crate) open spec fn same_items<I: InputModel + ?Sized>(before: &I, after: &I
     &&& forall |next: Option<I::Id>| #[trigger] after.remaining(next) == before.remaining(next)
     &&& forall |next: Option<I::Id>| #[trigger] after.remaining_placements(next) == before.remaining_placements(next)
     &&& forall |id: I::Id| #[trigger] after.live(id) == before.live(id)
+    &&& before.explicit_items() == after.explicit_items()
+    &&& forall |next: Option<I::Id>| #[trigger] after.remaining_explicit(next) == before.remaining_explicit(next)
+}
+
+/// An explicit item's rectangle: its width clamped to the columns as for auto
+/// items (`clamped_width`, which sizing's track extent also uses), and its
+/// position moved back so the whole width fits.
+pub(crate) open spec fn explicit_rectangle(p: (u16, u16, u16, u16), columns: usize) -> Occupied {
+    let w = clamped_width(p.3 as usize, columns);
+    let col = vstd::math::min(p.1 as int, columns as int - w);
+    Occupied {
+        rows: (p.0 as u128, (p.0 as int + clamped_height(p.2)) as u128),
+        cols: (col as usize, (col + w) as usize),
+    }
+}
+
+/// The explicit items of a sibling run, in sibling order, with their rectangles.
+pub(crate) open spec fn explicit_run<I>(items: GridItems<I>, placed: Explicit<I>, next: Option<I>, steps: nat, columns: usize)
+    -> Seq<(I, Occupied)>
+    decreases steps,
+{
+    match next {
+        Some(child) if steps > 0 => {
+            let tail = explicit_run(items, placed, items[child].0, (steps - 1) as nat, columns);
+            match placed[child] {
+                Some(p) => seq![(child, explicit_rectangle(p, columns))] + tail,
+                None => tail,
+            }
+        }
+        _ => Seq::empty(),
+    }
+}
+
+pub(crate) open spec fn seed_rects<I>(run: Seq<(I, Occupied)>) -> Seq<Occupied> {
+    Seq::new(run.len(), |i: int| run[i].1)
+}
+
+pub(crate) open spec fn seed_writes<I>(run: Seq<(I, Occupied)>) -> CellWrites<I> {
+    Seq::new(run.len(), |i: int| (run[i].0, (run[i].1.rows.0, run[i].1.cols.0)))
+}
+
+pub(crate) open spec fn max_bottom(rects: Seq<Occupied>) -> u128
+    decreases rects.len(),
+{
+    if rects.len() == 0 { 0 } else {
+        let rest = max_bottom(rects.drop_last());
+        if rects.last().rows.1 > rest { rects.last().rows.1 } else { rest }
+    }
+}
+
+/// The board auto-placement starts from: the explicit rectangles, its rows
+/// their lowest bottom, its forward cursor at the origin (CSS places explicit
+/// items first, then runs the auto-placement cursor from the start).
+pub(crate) open spec fn seeded_grid(rects: Seq<Occupied>) -> frame::CanonicalGrid {
+    frame::CanonicalGrid { board: sparse_board(rects), rows: max_bottom(rects) as int, forward: (0, 0) }
+}
+
+fn save_rects(rects: &Vec<Occupied>) -> (saved: Ghost<Seq<Occupied>>)
+    ensures saved@ == rects@,
+    no_unwind
+{
+    Ghost(rects@)
+}
+
+pub(crate) proof fn seeded_empty()
+    ensures seeded_grid(Seq::<Occupied>::empty()) == frame::empty_grid(),
+{
+    assert(sparse_board(Seq::<Occupied>::empty()) =~= ISet::<Cell>::empty());
+}
+
+/// Every rectangle ends at most `bound` rows down, so the rows do too.
+pub(crate) proof fn max_bottom_bounded(rects: Seq<Occupied>, bound: u128)
+    requires forall |i: int| 0 <= i < rects.len() ==> #[trigger] rects[i].rows.1 <= bound,
+    ensures max_bottom(rects) <= bound,
+        forall |i: int| 0 <= i < rects.len() ==> #[trigger] rects[i].rows.1 <= max_bottom(rects),
+    decreases rects.len(),
+{
+    if rects.len() > 0 {
+        let rest = rects.drop_last();
+        assert forall |i: int| 0 <= i < rest.len() implies #[trigger] rest[i].rows.1 <= bound by { assert(rest[i] == rects[i]); }
+        max_bottom_bounded(rest, bound);
+        assert forall |i: int| 0 <= i < rects.len() implies #[trigger] rects[i].rows.1 <= max_bottom(rects) by {
+            if i < rest.len() { assert(rest[i] == rects[i]); }
+        }
+    }
 }
 }
 
@@ -139,6 +228,16 @@ pub(crate) trait Inputs: InputModel {
         no_unwind
     ))]
     fn publish(&mut self, child: Self::Id, cell: (u128, usize));
+
+    /// The child's explicit cell, if it has one (then `inspect` gives it no spans).
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        requires self.live(child),
+        ensures out == self.explicit_items()[child],
+            self.remaining_explicit(self.ordered_items()[child].0) + (if out.is_some() { 1nat } else { 0nat })
+                == self.remaining_explicit(Some(child)),
+        no_unwind
+    ))]
+    fn explicit(&self, child: Self::Id) -> Option<(u16, u16, u16, u16)>;
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -158,7 +257,7 @@ spec fn sparse_view(cursor: Cursor, occupied: Seq<Occupied>) -> frame::Canonical
 
 impl Cursor {
     pub closed spec fn valid(self, occupied: Seq<Occupied>, columns: usize) -> bool {
-        &&& self.rows <= occupied.len() * (u16::MAX as int)
+        &&& self.rows <= 2 * occupied.len() * (u16::MAX as int)
         &&& self.start.0 <= self.rows && self.start.1 <= columns
         &&& self.start.0 == self.rows ==> self.start.1 == 0
         &&& self.first_live <= occupied.len()
@@ -187,35 +286,175 @@ impl Cursor {
 pub(crate) fn assign<I: Inputs, S: CapacityMemory + VecMemory>(
     source: &mut I, next: Option<I::Id>, columns: usize, backfill: bool,
 ) -> u128 {
-    assign_with::<I, S>(source, &mut S::empty(), next, columns, backfill)
+    let mut occupied = S::empty();
+    #[cfg(verus_keep_ghost)]
+    proof! { seeded_empty(); assert(occupied@ =~= Seq::<Occupied>::empty()); }
+    assign_with::<I, S>(source, &mut occupied, 0, next, columns, backfill)
+}
+
+/// Publish the explicit items' cells in sibling order and collect their
+/// rectangles: the board `assign_seeded` places the other items around.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(rows =>
+    requires columns > 0, old(occupied).len() == 0,
+        old(source).remaining_explicit(first) <= capacity_limit::<Occupied>(),
+        first.is_some() ==> old(source).live(first.unwrap()),
+    ensures same_items(old(source), final(source)),
+        ({
+            let run = explicit_run(old(source).ordered_items(), old(source).explicit_items(), first, old(source).remaining(first), columns);
+            &&& final(occupied)@ == seed_rects(run)
+            &&& final(source).cell_writes() == old(source).cell_writes() + seed_writes(run)
+        }),
+        rows == max_bottom(final(occupied)@),
+        final(occupied).len() <= old(source).remaining_explicit(first),
+        forall |i: int| 0 <= i < final(occupied).len() ==> #[trigger] final(occupied)@[i].rows.1 <= 2 * (u16::MAX as int),
+        forall |i: int| 0 <= i < final(occupied).len() ==> #[trigger] valid_rectangle(final(occupied)@[i], rows),
+    no_unwind
+))]
+pub(crate) fn seed<I: Inputs, S: CapacityMemory>(source: &mut I, occupied: &mut Vec<Occupied>, first: Option<I::Id>, columns: usize) -> u128 {
+    let mut next = first;
+    let mut rows: u128 = 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let log = source.cell_writes();
+        assert(log + Seq::<(I::Id, (u128, usize))>::empty() =~= log);
+        assert(occupied@ =~= Seq::<Occupied>::empty());
+        assert(seed_rects(Seq::<(I::Id, Occupied)>::empty()) =~= Seq::<Occupied>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant columns > 0, same_items(old(source), source),
+            next.is_some() ==> source.live(next.unwrap()),
+            occupied.len() + source.remaining_explicit(next) == old(source).remaining_explicit(first),
+            old(source).remaining_explicit(first) <= capacity_limit::<Occupied>(),
+            rows == max_bottom(occupied@),
+            forall |i: int| 0 <= i < occupied.len() ==> #[trigger] occupied@[i].rows.1 <= 2 * (u16::MAX as int),
+            forall |i: int| 0 <= i < occupied.len() ==> #[trigger] valid_rectangle(occupied@[i], rows),
+            ({
+                let tail = explicit_run(source.ordered_items(), source.explicit_items(), next, source.remaining(next), columns);
+                let all = explicit_run(old(source).ordered_items(), old(source).explicit_items(), first, old(source).remaining(first), columns);
+                &&& occupied@ + seed_rects(tail) == seed_rects(all)
+                &&& source.cell_writes() + seed_writes(tail) == old(source).cell_writes() + seed_writes(all)
+            }),
+        decreases source.remaining(next),
+    ))]
+    loop {
+        let Some(child) = next else {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(seed_rects(Seq::<(I::Id, Occupied)>::empty()) =~= Seq::<Occupied>::empty());
+                assert(seed_writes(Seq::<(I::Id, Occupied)>::empty()) =~= Seq::<(I::Id, (u128, usize))>::empty());
+                assert(occupied@ + Seq::<Occupied>::empty() =~= occupied@);
+                assert(source.cell_writes() + Seq::<(I::Id, (u128, usize))>::empty() =~= source.cell_writes());
+            }
+            return rows;
+        };
+        let (following, _) = source.inspect(child);
+        let placed = source.explicit(child);
+        next = following;
+        if let Some((line, pos, h, w)) = placed {
+            let h = if h == 0 { 1u16 } else { h };
+            let w = if w == 0 { 1usize } else { w as usize };
+            let w = if w < columns { w } else { columns };
+            let last = columns - w;
+            let col = if (pos as usize) < last { pos as usize } else { last };
+            let rect = Occupied { rows: (line as u128, line as u128 + h as u128), cols: (col, col + w) };
+            #[cfg(verus_keep_ghost)]
+            let ghost_before = save_rects(occupied);
+            #[cfg(verus_keep_ghost)]
+            let rows_before = rows;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let ghost_tail = explicit_run(source.ordered_items(), source.explicit_items(), following, source.remaining(following), columns);
+                assert(rect == explicit_rectangle(placed.unwrap(), columns));
+                let item = (child, rect);
+                assert(seed_rects(seq![item] + ghost_tail) =~= seq![rect] + seed_rects(ghost_tail));
+                assert(seed_writes(seq![item] + ghost_tail) =~= seq![(child, (rect.rows.0, rect.cols.0))] + seed_writes(ghost_tail));
+            }
+            append_bounded::<Occupied, S>(occupied, rect);
+            if rows < rect.rows.1 { rows = rect.rows.1; }
+            source.publish(child, (rect.rows.0, rect.cols.0));
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let ghost_tail = explicit_run(source.ordered_items(), source.explicit_items(), following, source.remaining(following), columns);
+                let ghost_before = ghost_before@;
+                assert(occupied@ == ghost_before.push(rect));
+                assert(occupied@.drop_last() =~= ghost_before);
+                assert(occupied@ + seed_rects(ghost_tail) =~= ghost_before + (seq![rect] + seed_rects(ghost_tail)));
+                let w0 = old(source).cell_writes();
+                assert forall |i: int| 0 <= i < occupied.len() implies #[trigger] valid_rectangle(occupied@[i], rows) by {
+                    if i < ghost_before.len() {
+                        assert(occupied@[i] == ghost_before[i]);
+                        assert(valid_rectangle(ghost_before[i], rows_before));
+                    }
+                }
+                assert forall |i: int| 0 <= i < occupied.len() implies #[trigger] occupied@[i].rows.1 <= 2 * (u16::MAX as int) by {
+                    if i < ghost_before.len() { assert(occupied@[i] == ghost_before[i]); }
+                }
+            }
+        } else {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(explicit_run(source.ordered_items(), source.explicit_items(), following, source.remaining(following), columns) == explicit_run(source.ordered_items(), source.explicit_items(), Some(child), source.remaining(Some(child)), columns)); }
+        }
+    }
+}
+
+/// `assign` around the explicit rectangles `seed` collected (`rows`, their
+/// lowest bottom): the auto-placed items take the first free cells.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires columns > 0, rows == max_bottom(old(occupied)@),
+        old(occupied).len() + old(source).remaining_placements(first) <= capacity_limit::<Occupied>(),
+        first.is_some() ==> old(source).live(first.unwrap()),
+        forall |i: int| 0 <= i < old(occupied).len() ==> #[trigger] old(occupied)@[i].rows.1 <= 2 * (u16::MAX as int),
+        forall |i: int| 0 <= i < old(occupied).len() ==> #[trigger] valid_rectangle(old(occupied)@[i], rows),
+    ensures same_items(old(source), final(source)),
+        ({
+            let result = frame::canonical_run(old(source).ordered_items(), first, old(source).remaining(first),
+                seeded_grid(old(occupied)@), columns, backfill);
+            out as int == result.0.rows && final(source).cell_writes() == old(source).cell_writes() + result.1
+        }),
+    no_unwind
+))]
+pub(crate) fn assign_seeded<I: Inputs, S: CapacityMemory>(source: &mut I, occupied: &mut Vec<Occupied>, rows: u128,
+    first: Option<I::Id>, columns: usize, backfill: bool,
+) -> u128 {
+    assign_with::<I, S>(source, occupied, rows, first, columns, backfill)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(rows =>
-    requires columns > 0, old(occupied).len() == 0,
-        old(source).remaining_placements(first) <= capacity_limit::<Occupied>(),
+    requires columns > 0, seed_rows == max_bottom(old(occupied)@),
+        old(occupied).len() + old(source).remaining_placements(first) <= capacity_limit::<Occupied>(),
         first.is_some() ==> old(source).live(first.unwrap()),
-    ensures rows <= final(occupied).len() * (u16::MAX as int),
+        forall |i: int| 0 <= i < old(occupied).len() ==> #[trigger] old(occupied)@[i].rows.1 <= 2 * (u16::MAX as int),
+        forall |i: int| 0 <= i < old(occupied).len() ==> #[trigger] valid_rectangle(old(occupied)@[i], seed_rows),
+    ensures rows <= 2 * final(occupied).len() * (u16::MAX as int),
         same_items(old(source), final(source)), writes_run(old(source), final(source), first),
         complete_writes(final(source).cell_writes(),
             placement_ids(old(source).ordered_items(), first, old(source).remaining(first))),
         ({
             let result = frame::canonical_run(old(source).ordered_items(), first, old(source).remaining(first),
-                frame::empty_grid(), columns, backfill);
+                seeded_grid(old(occupied)@), columns, backfill);
             rows as int == result.0.rows && final(source).cell_writes() == old(source).cell_writes() + result.1
         }),
     no_unwind
 ))]
-fn assign_with<I: Inputs, S: CapacityMemory>(source: &mut I, occupied: &mut Vec<Occupied>, first: Option<I::Id>,
+fn assign_with<I: Inputs, S: CapacityMemory>(source: &mut I, occupied: &mut Vec<Occupied>, seed_rows: u128, first: Option<I::Id>,
     columns: usize, backfill: bool,
 ) -> u128 {
-    let mut cursor = new_cursor();
+    let mut cursor = Cursor { rows: seed_rows, start: (0, 0), first_live: 0 };
     let mut next = first;
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert(occupied@ =~= Seq::<Occupied>::empty());
-        assert(sparse_board(occupied@) =~= ISet::<Cell>::empty());
-        assert(sparse_view(cursor, occupied@) == frame::empty_grid());
+        if occupied.len() > 0 {
+            max_bottom_bounded(occupied@, (2 * (u16::MAX as int)) as u128);
+            assert(2 * (u16::MAX as int) <= 2 * occupied.len() * (u16::MAX as int)) by(nonlinear_arith)
+                requires occupied.len() >= 1;
+        } else {
+            assert(occupied@ =~= Seq::<Occupied>::empty());
+        }
+        assert(cursor.valid(occupied@, columns));
+        assert(sparse_view(cursor, occupied@) == seeded_grid(occupied@));
         let log = source.cell_writes();
         assert(log.take(log.len() as int) =~= log);
         assert(written_ids(log.skip(log.len() as int)) =~= Seq::<I::Id>::empty());
@@ -233,7 +472,7 @@ fn assign_with<I: Inputs, S: CapacityMemory>(source: &mut I, occupied: &mut Vec<
                 let tail = frame::canonical_run(source.ordered_items(), next, source.remaining(next),
                     sparse_view(cursor, occupied@), columns, backfill);
                 let expected = frame::canonical_run(old(source).ordered_items(), first, old(source).remaining(first),
-                    frame::empty_grid(), columns, backfill);
+                    seeded_grid(old(occupied)@), columns, backfill);
                 tail.0 == expected.0 &&
                     source.cell_writes() + tail.1 == old(source).cell_writes() + expected.1
             }),
@@ -272,6 +511,7 @@ fn assign_with<I: Inputs, S: CapacityMemory>(source: &mut I, occupied: &mut Vec<
     ensures cursor.rows == 0, cursor.start == (0u128, 0usize), forall |columns: usize| cursor.valid(Seq::empty(), columns),
     no_unwind
 ))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub const fn new_cursor() -> Cursor {
     Cursor { rows: 0, start: (0, 0), first_live: 0 }
 }
@@ -349,7 +589,9 @@ impl Cursor {
         proof! {
             assert(occupied@.len() == occupied.len());
             assert(occupied.len() <= u64::MAX);
-            assert(self.rows <= occupied.len() * (u16::MAX as int));
+            assert(self.rows <= 2 * occupied.len() * (u16::MAX as int));
+            assert(2 * occupied.len() * (u16::MAX as int) + (u16::MAX as int) <= u128::MAX) by(nonlinear_arith)
+                requires occupied.len() <= u64::MAX;
             assert(self.rows + h <= u128::MAX);
         }
         let board = occupied.as_slice();

@@ -64,7 +64,7 @@ fn top_left(params: LayoutParams) -> LayoutParams {
 fn stack(axis: Axis, arrange: Arrange, spacing: f32, size: Xy<Size>) -> LayoutParams {
     LayoutParams {
         size,
-        children_layout: ChildrenLayout::Stack { axis, arrange, spacing },
+        children_layout: ChildrenLayout::Sequence { axis, arrange, spacing, lines: None },
         ..LayoutParams::DEFAULT
     }
 }
@@ -279,7 +279,7 @@ fn wrap_breaks_lines_on_overflow() {
     let root = tree.root();
     let wrap = child(&mut tree, &root, top_left(LayoutParams {
         size: Xy::new(Size::Pixels(300.0), Size::FitContent),
-        children_layout: ChildrenLayout::Wrap { axis: Axis::X, arrange: Arrange::Start, spacing: 10.0, line_spacing: 5.0 },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 10.0, lines: Some(craft_layout::Lines::new(5.0)) },
         ..LayoutParams::DEFAULT
     }));
     let wrap_id: NodeId = (*wrap).clone();
@@ -304,7 +304,7 @@ fn grid_count_divides_width_into_equal_cells() {
             spacing_x: 10.0,
             spacing_y: 10.0,
             main_axis: Axis::X,
-            backfill: false,
+            backfill: false, lanes: false
         },
         ..LayoutParams::DEFAULT
     }));
@@ -316,34 +316,6 @@ fn grid_count_divides_width_into_equal_cells() {
         assert_rect(&tree, cell, [col * 110.0, row * 50.0, col * 110.0 + 100.0, row * 50.0 + 40.0]);
     }
     assert_rect(&tree, &grid, [0.0, 0.0, 320.0, 90.0]);
-}
-
-#[test]
-fn block_collapses_vertical_margins_and_centers_with_auto() {
-    let m = |v: f32| Margin::px(v).unwrap();
-    let mut tree = Tree::new();
-    let root = tree.root();
-    let page = child(&mut tree, &root, top_left(LayoutParams {
-        size: Xy::new(Size::Pixels(400.0), Size::FitContent),
-        children_layout: ChildrenLayout::Block,
-        ..LayoutParams::DEFAULT
-    }));
-    let page_id: NodeId = (*page).clone();
-    let first = child(&mut tree, &page_id, LayoutParams {
-        size: Xy::new(Size::Auto, Size::Pixels(50.0)),
-        margin: Xy::new([Margin::ZERO; 2], [Margin::ZERO, m(20.0)]),
-        ..LayoutParams::DEFAULT
-    });
-    let second = child(&mut tree, &page_id, LayoutParams {
-        size: Xy::new(Size::Pixels(200.0), Size::Pixels(50.0)),
-        margin: Xy::new([Margin::AUTO; 2], [m(30.0), Margin::ZERO]),
-        ..LayoutParams::DEFAULT
-    });
-    solve(&mut tree, WINDOW);
-    // Auto width fills the containing block; 20 and 30 collapse to 30.
-    assert_rect(&tree, &first, [0.0, 0.0, 400.0, 50.0]);
-    assert_rect(&tree, &second, [100.0, 80.0, 300.0, 130.0]);
-    assert_rect(&tree, &page, [0.0, 0.0, 400.0, 130.0]);
 }
 
 #[test]

@@ -1,23 +1,11 @@
 use crate::*;
 
-#[path = "block_flow.rs"]
-mod block_flow;
-pub(crate) use block_flow::{BlockFlow, BlockItem, BlockMargins, Scalar as BlockScalar, edge_adjoins, implicit_edges, item_adjoins};
-
 #[inline]
 pub(crate) fn margins(params: &LayoutParams, axis: Axis) -> [f32; 2] {
     params.margin[axis].map(Margin::pixels)
 }
 
 pub(crate) use crate::place::stack_line::with_margin;
-
-pub(crate) fn block_can_collapse(params: &LayoutParams) -> bool {
-    params.text == TextContent::None && params.image.is_none() && params.content_measure == ContentMeasure::None
-}
-
-pub(crate) fn zero_minimum(params: &LayoutParams) -> bool {
-    matches!(params.min_size.y, None | Some(Size::Pixels(0.0) | Size::Frac(0.0)))
-}
 
 #[path = "wrap_lines.rs"]
 pub(crate) mod wrap_lines;

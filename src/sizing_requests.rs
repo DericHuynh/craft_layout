@@ -3,16 +3,15 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(not(verus_keep_ghost))]
-use super::{block_schedule, cycle_rules, dependency_rules, wrap_schedule};
+use super::{cycle_rules, dependency_rules, wrap_schedule};
 #[cfg(verus_keep_ghost)]
 use crate::cycles::kernel as cycle_rules;
 #[cfg(verus_keep_ghost)]
-use crate::{block_schedule::kernel as block_schedule, wrap_schedule::kernel as wrap_schedule};
+use crate::wrap_schedule::kernel as wrap_schedule;
 #[cfg(verus_keep_ghost)]
-use crate::{block_schedule as block_spec, wrap_schedule as wrap_spec};
+use crate::wrap_schedule as wrap_spec;
 #[cfg(verus_keep_ghost)]
 use super::rules as dependency_rules;
-use block_schedule::{BlockSchedule, Request as BlockRequest, ScheduleModel as BlockModel};
 use crate::declarations::{Axis, LayoutParams, Size, X, Y};
 use cycle_rules::Kind;
 use wrap_schedule::{FlowRequestSchedule, Model as WrapModel, Producer, Request as WrapRequest};
@@ -56,7 +55,7 @@ impl Size {
             Size::AspectRatio(_) => Form::Ratio,
             Size::Frac(_) => Form::Fraction,
             Size::Fill => Form::Fill,
-            Size::FitContent | Size::Auto => Form::Intrinsic,
+            Size::FitContent | Size::MinContent | Size::Automatic => Form::Intrinsic,
         }
     }
 
@@ -78,8 +77,6 @@ verus! {
 pub(crate) trait DeclarationModel {
     type Id: Copy;
     spec fn layout(&self, node: Self::Id) -> LayoutParams;
-    spec fn block_item(&self, node: Self::Id) -> bool;
-    spec fn auto_block_parent(&self, node: Self::Id) -> bool;
 }
 }
 
@@ -91,17 +88,6 @@ pub(crate) trait Declarations: DeclarationModel {
     ))]
     fn params(&self, node: Self::Id) -> &LayoutParams;
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(block =>
-        ensures block == self.block_item(node),
-        no_unwind
-    ))]
-    fn is_block_item(&self, node: Self::Id) -> bool;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(auto =>
-        ensures auto == self.auto_block_parent(node),
-        no_unwind
-    ))]
-    fn block_parent_auto_height(&self, node: Self::Id) -> bool;
 }
 
 #[cfg(verus_keep_ghost)]
@@ -116,23 +102,13 @@ pub(crate) open spec fn raw_size(params: LayoutParams, vertical: bool, kind: Kin
     }
 }
 
-pub(crate) open spec fn resolved_size(
-    params: LayoutParams, vertical: bool, kind: Kind, block_item: bool, auto_block_parent: bool,
-) -> Option<Size> {
-    match raw_size(params, vertical, kind) {
-        Some(Size::Auto) => Some(if block_schedule::inline_auto(!vertical, kind is Regular, block_item) {
-            Size::Fill
-        } else { Size::FitContent }),
-        Some(size) if block_schedule::flex_uses_content_height(vertical, size.is_flex(), auto_block_parent) =>
-            if kind is Regular { Some(Size::FitContent) } else { None },
-        size => size,
-    }
+pub(crate) open spec fn resolved_size(params: LayoutParams, vertical: bool, kind: Kind) -> Option<Size> {
+    raw_size(params, vertical, kind)
 }
 
 pub(crate) proof fn regular_is_present(
-    params: LayoutParams, vertical: bool, block_item: bool, auto_block_parent: bool,
-)
-    ensures resolved_size(params, vertical, Kind::Regular, block_item, auto_block_parent).is_some(),
+    params: LayoutParams, vertical: bool)
+    ensures resolved_size(params, vertical, Kind::Regular).is_some(),
 {
 }
 
@@ -142,9 +118,7 @@ pub(crate) proof fn regular_is_present(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(size =>
     ensures size == resolved_size(
-        host.layout(slot.node), slot.vertical, slot.kind,
-        host.block_item(slot.node), host.auto_block_parent(slot.node),
-    ),
+        host.layout(slot.node), slot.vertical, slot.kind),
     no_unwind
 ))]
 pub(crate) fn read_declaration<A: Declarations + ?Sized>(host: &A, slot: Request<A::Id>) -> Option<Size> {
@@ -156,33 +130,17 @@ pub(crate) fn read_declaration<A: Declarations + ?Sized>(host: &A, slot: Request
         Kind::Regular => Some(*params.size.component(axis)),
         Kind::Final | Kind::EvenShare | Kind::Flow => return None,
     };
-    match size {
-        Some(Size::Auto) => {
-            let regular = matches!(slot.kind, Kind::Regular);
-            let inline = !slot.vertical && regular;
-            let block_item = inline && host.is_block_item(slot.node);
-            Some(if block_schedule::inline_auto(!slot.vertical, regular, block_item) {
-                Size::Fill
-            } else {
-                Size::FitContent
-            })
-        }
-        Some(size) if slot.vertical && size.is_flex()
-            && block_schedule::flex_uses_content_height(
-                true, true, host.block_parent_auto_height(slot.node),
-            ) => if matches!(slot.kind, Kind::Regular) { Some(Size::FitContent) } else { None },
-        size => size,
-    }
+    size
 }
 
-// Resolve the presence of both bounds from one parameter and Block-context read.
+// Resolve the presence of both bounds from one parameter read.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(present =>
     ensures present == (
-        resolved_size(host.layout(slot.node), slot.vertical, Kind::Regular, host.block_item(slot.node), host.auto_block_parent(slot.node)).is_some(),
-        resolved_size(host.layout(slot.node), slot.vertical, Kind::Min, host.block_item(slot.node), host.auto_block_parent(slot.node)).is_some(),
-        resolved_size(host.layout(slot.node), slot.vertical, Kind::Max, host.block_item(slot.node), host.auto_block_parent(slot.node)).is_some(),
+        resolved_size(host.layout(slot.node), slot.vertical, Kind::Regular).is_some(),
+        resolved_size(host.layout(slot.node), slot.vertical, Kind::Min).is_some(),
+        resolved_size(host.layout(slot.node), slot.vertical, Kind::Max).is_some(),
     ),
     no_unwind
 ))]
@@ -191,20 +149,7 @@ pub(crate) fn final_presence<A: Declarations + ?Sized>(host: &A, slot: Request<A
     let axis = slot.axis();
     let minimum = *params.min_size.component(axis);
     let maximum = *params.max_size.component(axis);
-    let min_flex = bound_flexible(minimum);
-    let max_flex = bound_flexible(maximum);
-    let collapse = slot.vertical && (min_flex || max_flex) && host.block_parent_auto_height(slot.node);
-    (true, minimum.is_some() && !(min_flex && collapse), maximum.is_some() && !(max_flex && collapse))
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns bound_flexible(size), no_unwind))]
-pub(crate) fn bound_flexible(size: Option<Size>) -> bool {
-    match size {
-        Some(size) => size.is_flex(),
-        None => false,
-    }
+    (true, minimum.is_some(), maximum.is_some())
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -237,7 +182,9 @@ pub(crate) struct Topology<I> {
     pub intrinsic_other: spec_fn(Request<I>) -> bool,
     pub children: spec_fn(I) -> Seq<Child<I>>,
     pub flow_mode: spec_fn(I) -> FlowMode,
-    pub block_children: spec_fn(I) -> Seq<block_spec::Child<I>>,
+    /// A grid's Final along an axis whose tracks read their items
+    /// (`grid_content::content_template`).
+    pub content_tracks: spec_fn(Request<I>) -> bool,
 }
 
 pub(crate) trait RequestView {
@@ -322,6 +269,14 @@ pub(crate) open spec fn child_prefix<I: Copy>(topology: Topology<I>, slot: Reque
     }
 }
 
+/// A content grid's Final also reads what its in-flow children declare on
+/// the axis, as an intrinsic size does.
+pub(crate) open spec fn content_inputs<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
+    if (topology.content_tracks)(slot) {
+        child_prefix(topology, slot, (topology.children)(slot.node).len())
+    } else { Seq::empty() }
+}
+
 pub(crate) open spec fn intrinsic_inputs<I: Copy>(topology: Topology<I>, slot: Request<I>)
     -> Seq<Request<I>>
 {
@@ -397,16 +352,10 @@ pub(crate) open spec fn wrap_inputs<I: Copy>(
         )
 }
 
-pub(crate) open spec fn block_inputs<I: Copy>(topology: Topology<I>, node: I) -> Seq<Request<I>> {
-    let rows = (topology.block_children)(node);
-    block_spec::block_inputs(rows, rows.len()).map_values(|request: BlockRequest<I>| block_slot(request))
-}
-
 pub(crate) open spec fn ordered_children<I: Copy>(topology: Topology<I>, slot: Request<I>) -> bool {
     match slot.kind {
         Kind::EvenShare => wrap_spec::distinct(wrap_rows(topology, slot.node, slot.vertical)),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
-            FlowMode::Block => block_spec::unique((topology.block_children)(slot.node)),
             FlowMode::Wrap(main) => wrap_spec::distinct(wrap_rows(topology, slot.node, main)),
             FlowMode::Other => true,
         },
@@ -416,10 +365,9 @@ pub(crate) open spec fn ordered_children<I: Copy>(topology: Topology<I>, slot: R
 
 pub(crate) open spec fn inputs<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
     match slot.kind {
-        Kind::Final => declaration_prefix(topology, slot, false, 3),
+        Kind::Final => declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot),
         Kind::EvenShare => wrap_inputs(topology, slot.node, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
-            FlowMode::Block => block_inputs(topology, slot.node),
             FlowMode::Wrap(main) => wrap_inputs(topology, slot.node, main, Producer::Cross),
             FlowMode::Other => Seq::empty(),
         },
@@ -456,11 +404,12 @@ pub(crate) trait RequestSource: RequestView {
     fn parent_uses_other_axis(&self, slot: Request<Self::Id>, parent: Self::Id) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().intrinsic_flow)(slot), no_unwind))]
     fn intrinsic_uses_flow(&self, slot: Request<Self::Id>) -> bool;
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().content_tracks)(slot), no_unwind))]
+    fn content_tracks(&self, slot: Request<Self::Id>) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().intrinsic_other)(slot), no_unwind))]
     fn intrinsic_uses_other_axis(&self, slot: Request<Self::Id>) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(first =>
         ensures first == child_at((self.topology().children)(parent), 0),
-            first == block_spec::child_at((self.topology().block_children)(parent), 0),
         no_unwind
     ))]
     fn first_child(&self, parent: Self::Id) -> Option<Self::Id>;
@@ -480,20 +429,6 @@ pub(crate) trait RequestSource: RequestView {
     fn next_child(&self, parent: Self::Id, child: Self::Id) -> Option<Self::Id>;
     #[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures mode == (self.topology().flow_mode)(parent), no_unwind))]
     fn flow_mode(&self, parent: Self::Id) -> FlowMode;
-    #[cfg_attr(verus_keep_ghost, verus_spec(row =>
-        requires block_spec::unique((self.topology().block_children)(parent)),
-            block_spec::id_index((self.topology().block_children)(parent), child)
-                < (self.topology().block_children)(parent).len(),
-            block_spec::child_at((self.topology().block_children)(parent),
-                block_spec::id_index((self.topology().block_children)(parent), child)) == Some(child),
-        ensures ({
-            let rows = (self.topology().block_children)(parent);
-            let at = block_spec::id_index(rows, child);
-            row == (block_spec::child_at(rows, at + 1), rows[at as int].in_flow, rows[at as int].block)
-        }),
-        no_unwind
-    ))]
-    fn block_child(&self, parent: Self::Id, child: Self::Id) -> (Option<Self::Id>, bool, bool);
     #[cfg_attr(verus_keep_ghost, verus_spec(row =>
         requires wrap_spec::member(wrap_rows(self.topology(), parent, main), child),
         ensures ({
@@ -595,6 +530,49 @@ fn declarations<A: RequestAccess>(access: &mut A, slot: Request<A::Id>, intrinsi
         final(access).projection() == old(access).projection(),
         final(access).context() == old(access).context(),
         final(access).requests() == old(access).requests()
+            + child_prefix(old(access).topology(), slot, (old(access).topology().children)(slot.node).len()).map_values(old(access).projection()),
+    no_unwind
+))]
+fn child_declarations<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
+    let mut next = access.source().first_child(slot.node);
+    #[cfg(verus_keep_ghost)]
+    let mut seen = begin_scan();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant access.topology() == old(access).topology(),
+            access.projection() == old(access).projection(),
+            access.context() == old(access).context(),
+            seen@ <= (access.topology().children)(slot.node).len(),
+            next == child_at((access.topology().children)(slot.node), seen@),
+            access.requests() == old(access).requests()
+                + child_prefix(access.topology(), slot, seen@).map_values(access.projection()),
+        ensures seen@ == (access.topology().children)(slot.node).len(),
+        decreases (access.topology().children)(slot.node).len() - seen@,
+    ))]
+    while let Some(child) = next {
+        let (following, in_flow) = access.source().child(slot.node, child);
+        next = following;
+        if in_flow {
+            declarations(access, target(child, slot.vertical, slot.kind), true);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(access.requests() =~= old(access).requests()
+                + child_prefix(access.topology(), slot, seen@ + 1).map_values(access.projection()));
+        }
+        #[cfg(verus_keep_ghost)]
+        {
+            seen = step_scan(seen);
+        }
+    }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures final(access).topology() == old(access).topology(),
+        final(access).projection() == old(access).projection(),
+        final(access).context() == old(access).context(),
+        final(access).requests() == old(access).requests()
             + intrinsic_inputs(old(access).topology(), slot).map_values(old(access).projection()),
     no_unwind
 ))]
@@ -607,36 +585,7 @@ fn intrinsic<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
                 + seq![target(slot.node, slot.vertical, Kind::Flow)].map_values(access.projection()));
         }
     } else {
-        let mut next = access.source().first_child(slot.node);
-        #[cfg(verus_keep_ghost)]
-        let mut seen = begin_scan();
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant access.topology() == old(access).topology(),
-                access.projection() == old(access).projection(),
-                access.context() == old(access).context(),
-                seen@ <= (access.topology().children)(slot.node).len(),
-                next == child_at((access.topology().children)(slot.node), seen@),
-                access.requests() == old(access).requests()
-                    + child_prefix(access.topology(), slot, seen@).map_values(access.projection()),
-            ensures seen@ == (access.topology().children)(slot.node).len(),
-            decreases (access.topology().children)(slot.node).len() - seen@,
-        ))]
-        while let Some(child) = next {
-            let (following, in_flow) = access.source().child(slot.node, child);
-            next = following;
-            if in_flow {
-                declarations(access, target(child, slot.vertical, slot.kind), true);
-            }
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(access.requests() =~= old(access).requests()
-                    + child_prefix(access.topology(), slot, seen@ + 1).map_values(access.projection()));
-            }
-            #[cfg(verus_keep_ghost)]
-            {
-                seen = step_scan(seen);
-            }
-        }
+        child_declarations(access, slot);
     }
     if access.source().intrinsic_uses_other_axis(slot) {
         access.emit(target(slot.node, !slot.vertical, Kind::Final));
@@ -678,19 +627,8 @@ fn parent<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum FlowMode {
-    Block,
     Wrap(bool),
     Other,
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns block_slot(request), no_unwind))]
-pub(crate) fn block_slot<I: Copy>(request: BlockRequest<I>) -> Request<I> {
-    match request {
-        BlockRequest::Height(child) => target(child, true, Kind::Final),
-        BlockRequest::Margins(child) => target(child, true, Kind::Flow),
-    }
 }
 
 #[inline(always)]
@@ -712,51 +650,9 @@ pub(crate) fn wrap_slot<I: Copy>(parent: I, main: bool, request: WrapRequest<I>)
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-struct BlockBinding<A: RequestAccess> {
-    access: A,
-    parent: A::Id,
-}
 
-#[cfg(not(verus_keep_ghost))]
-impl<A: RequestAccess> BlockModel for BlockBinding<A> {
-    type Id = A::Id;
-}
 
-#[cfg(verus_keep_ghost)]
-verus! {
-impl<A: RequestAccess> BlockModel for BlockBinding<A> {
-    type Id = A::Id;
 
-    type Event = A::Event;
-    type Scope = (Topology<A::Id>, A::Context, A::Id, spec_fn(Request<A::Id>) -> A::Event);
-
-    closed spec fn children(&self) -> Seq<block_spec::Child<A::Id>> { (self.access.topology().block_children)(self.parent) }
-    #[verifier::prophetic]
-    closed spec fn scope(&self) -> Self::Scope { (self.access.topology(), self.access.context(), self.parent, self.access.projection()) }
-    closed spec fn project(&self) -> spec_fn(BlockRequest<A::Id>) -> Self::Event {
-        let project = self.access.projection();
-        |request: BlockRequest<A::Id>| project(block_slot(request))
-    }
-    closed spec fn requests(&self) -> Seq<Self::Event> { self.access.requests() }
-}
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-impl<A: RequestAccess> BlockSchedule for BlockBinding<A> {
-    #[inline(always)]
-    fn first_child(&self) -> Option<Self::Id> { self.access.source().first_child(self.parent) }
-
-    #[inline(always)]
-    fn read_child(&self, id: Self::Id) -> (Option<Self::Id>, bool, bool) {
-        self.access.source().block_child(self.parent, id)
-    }
-
-    #[inline(always)]
-    fn request(&mut self, request: BlockRequest<Self::Id>) {
-        self.access.emit(block_slot(request));
-    }
-}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 struct WrapBinding<A: RequestAccess> {
@@ -865,26 +761,6 @@ fn wrap<A: RequestAccess>(access: A, node: A::Id, main: bool, producer: Producer
     binding.access
 }
 
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires block_spec::unique((access.topology().block_children)(node)),
-    ensures result.topology() == access.topology(), result.projection() == access.projection(),
-        result.context() == access.context(),
-        result.requests() == access.requests()
-            + block_inputs(access.topology(), node).map_values(access.projection()),
-    no_unwind
-))]
-fn block<A: RequestAccess>(access: A, node: A::Id) -> A {
-    let mut binding = BlockBinding { access, parent: node };
-    block_schedule::request_block_inputs(&mut binding);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(binding.access.requests() =~= access.requests()
-            + block_inputs(access.topology(), node).map_values(access.projection()));
-    }
-    binding.access
-}
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -899,10 +775,18 @@ pub(crate) fn request_inputs<A: RequestAccess>(mut access: A, slot: Request<A::I
     #[cfg(verus_keep_ghost)]
     let initial = snapshot(&access);
     match slot.kind {
-        Kind::Final => final_declarations(&mut access, slot),
+        Kind::Final => {
+            final_declarations(&mut access, slot);
+            #[cfg(verus_keep_ghost)]
+            let declared = snapshot(&access);
+            if access.source().content_tracks(slot) { child_declarations(&mut access, slot); }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if !(access.topology().content_tracks)(slot) { assert(access.requests() =~= declared@ + Seq::empty()); }
+            }
+        }
         Kind::EvenShare => access = wrap(access, slot.node, slot.vertical, Producer::Share),
         Kind::Flow => match access.source().flow_mode(slot.node) {
-            FlowMode::Block => access = block(access, slot.node),
             FlowMode::Wrap(main) => access = wrap(access, slot.node, main, Producer::Cross),
             FlowMode::Other => {}
         },

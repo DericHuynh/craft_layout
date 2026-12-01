@@ -54,6 +54,9 @@ pub enum TreeError {
     LayoutUnavailable,
     /// The requested capacity or another insertion cannot be reserved.
     Capacity,
+    /// An item of a kind its parent's layout does not place (a grid item in
+    /// a sequence), or a layout its children's items do not fit.
+    ItemMismatch,
 }
 
 /// A requested reservation must leave room for the arena sentinel and root.

@@ -5,8 +5,7 @@ use crate::alloc_prelude::*;
 use super::common::styled_component;
 use crate::a11y::Role;
 use crate::style::{StyleRefinement, Styled, relative};
-use crate::theme::colors;
-use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoView, ParentElement, Prop, View, constant, div, scoped};
+use crate::view::{FluentBuilder, InteractiveElement, IntoProp, IntoView, ParentElement, Prop, View, constant, scoped};
 
 /// How far along something is, 0 to 100.
 pub struct Progress<'a> {
@@ -61,16 +60,12 @@ impl<'a> IntoView<'a> for Progress<'a> {
         let Progress { value, accessibility_label, style } = self;
         scoped(move |cx| {
             let value = cx.alloc(value);
-            div()
+            column()
                 .role(Role::ProgressBar)
                 .aria_value(move || value.get().map(|value| [share(value) * 100.0, 0.0, 100.0]))
                 .when_some(accessibility_label, |bar, name| bar.aria_label(name))
-                .w_full()
-                .h_2()
-                .rounded_full()
-                .overflow_hidden()
-                .bg(colors().progress_bar.opacity(0.2))
-                .child(div().h_full().rounded_full().bg(colors().progress_bar).reactive(move |s| match value.get() {
+                .look(&cx.look::<crate::looks::Progress>(&false))
+                .child(column().look(&cx.look::<crate::looks::Progress>(&true)).reactive(move |s| match value.get() {
                     Some(value) => s.w(relative(share(value))),
                     // Indeterminate: a third of the track.
                     None => s.w(relative(1.0 / 3.0)),

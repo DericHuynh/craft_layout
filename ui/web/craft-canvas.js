@@ -15,6 +15,8 @@
 //   craft_open_url() -> bytes            (optional: URLs the app asked to
 //                                         open, one per line, in the text
 //                                         buffer; read after each input)
+//   craft_set_reduced_motion(on)          (optional: the user's reduced-motion
+//                                          setting, from matchMedia)
 //   craft_repaint_all()                   (optional: repaint everything next
 //                                         frame, for comparing with frames
 //                                         that repaint only what changed)
@@ -24,6 +26,9 @@
 //   craft_text_buffer(len) -> ptr, craft_text_ptr()   (optional: text editing)
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
 //   craft_ime() -> 1 when a field has focus, craft_ime_ptr() -> [x, y, w, h]
+//   craft_script() -> bytes (the line in craft_text_buffer), craft_locale(code)
+//                                         the page gets window.craftScript)
+//   craft_pref(code, on)                  (optional: platform preferences)
 //   craft_inspect(x, y) -> bytes          (optional: devtools; the page gets
 //                                         `craftInspect(x, y)`, and Alt+Shift
 //                                         click logs the element under it)
@@ -41,7 +46,7 @@
 // Each frame repaints device-pixel rectangles, each with the operations
 // meeting it; pixels outside them keep the previous frame (see `draw`).
 
-const DAMAGE = 1, QUAD = 2, RING = 3, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8;
+const DAMAGE = 1, QUAD = 2, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8, PUSH_LAYER = 9, PUSH_TRANSFORM = 10;
 
 const NAMED_KEYS = {
   Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ' ': 6, ArrowLeft: 7, ArrowRight: 8,
@@ -51,14 +56,33 @@ const NAMED_KEYS = {
 for (let n = 1; n <= 24; n++) NAMED_KEYS[`F${n}`] = 100 + n;
 const CHAR_KEY = 0x8000_0000;
 
-function rgba(u) {
-  return `rgba(${u >>> 24},${(u >>> 16) & 255},${(u >>> 8) & 255},${(u & 255) / 255})`;
+function rgba(u, scale = 1) {
+  return `rgba(${u >>> 24},${(u >>> 16) & 255},${(u >>> 8) & 255},${Math.min(1, ((u & 255) / 255) * scale)})`;
+}
+
+// Offscreen canvases for layers (group opacity), one per nesting depth,
+// kept between frames.
+const layerPool = [];
+function layerContext(depth, width, height) {
+  let layer = layerPool[depth];
+  if (!layer || layer.canvas.width !== width || layer.canvas.height !== height) {
+    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
+    layer = canvas.getContext('2d');
+    layerPool[depth] = layer;
+  }
+  return layer;
 }
 
 function modifiers(e) {
   return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
 }
 
+// A box's path with corner radii `r` (top-left, top-right, bottom-right,
+// bottom-left). Operations carry radii from `paint::corner_radii` (Rust),
+// the one definition of a box's shape, which hit testing also tests; this
+// applies the same rule to the radii derived here (a shadow's spread, an
+// inset shadow, a border's center line), so keep the two in lockstep
+// (`gpu/tests/parity.rs` draws them both ways).
 function roundedRect(ctx, x, y, w, h, r) {
   const max = Math.max(0, Math.min(w, h) / 2);
   ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), r.map((v) => Math.min(max, Math.max(0, v))));
@@ -206,6 +230,7 @@ export async function run(canvas, source, options = {}) {
   canvas.addEventListener('pointerup', (e) => {
     k.craft_pointer(2, ...point(e), button(e), modifiers(e));
     openRequested();
+    syncEditing();
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
@@ -250,8 +275,20 @@ export async function run(canvas, source, options = {}) {
       if (forwarded.defaultPrevented) e.preventDefault();
     });
   }
-  const syncA11y = () => {
+  // The mirror follows the app at most every A11Y_INTERVAL ms while frames
+  // keep coming (an animation moves bounds every frame, and serializing and
+  // rewriting the whole mirror each frame costs more than drawing on a
+  // phone), and once more when they stop.
+  const A11Y_INTERVAL = 200;
+  let a11yAt = -Infinity;
+  let a11yLater = 0;
+  const syncA11y = (now = performance.now()) => {
     if (!a11y) return;
+    if (now - a11yAt < A11Y_INTERVAL) {
+      if (!a11yLater) a11yLater = setTimeout(() => { a11yLater = 0; syncA11y(); }, A11Y_INTERVAL);
+      return;
+    }
+    a11yAt = now;
     const len = k.craft_a11y();
     const json = new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len));
     if (json === a11yJson) return;
@@ -302,6 +339,15 @@ export async function run(canvas, source, options = {}) {
       e.preventDefault();
     });
   }
+  // Scripts (craft_ui_script over CDP): one protocol line in, one out.
+  if (k.craft_script) {
+    window.craftScript = (line) => {
+      let len = 0;
+      sendText(line, () => { len = k.craft_script(); });
+      return readText(len);
+    };
+  }
+
   // Devtools: describe the element under a point.
   if (k.craft_inspect) {
     const inspect = (x, y) => readText(k.craft_inspect(x, y));
@@ -319,9 +365,28 @@ export async function run(canvas, source, options = {}) {
     return new DOMRect(r.left + x, r.top + y, Math.max(w, 1), h);
   };
   let ime = null;
+  let editContext = null;
+  let editing = false;
+  // Follow whether the app edits text now. Called inside input events too,
+  // so a tap that puts the caret in a field opens the keyboard within the
+  // user's gesture, as browsers require.
+  const syncEditing = () => {
+    const now = !!(k.craft_ime && k.craft_ime());
+    if (now === editing) return;
+    editing = now;
+    if (!editContext) return;
+    canvas.editContext = now ? editContext : null;
+    if (now) {
+      canvas.blur();
+      canvas.focus({ preventScroll: true });
+    }
+  };
   if (k.craft_compose && 'EditContext' in window) {
     const context = new EditContext();
-    canvas.editContext = context;
+    // Attached only while the app has a caret (`syncEditing`): an element
+    // with an edit context is editable, and on a phone focusing it opens the
+    // virtual keyboard, which every tap on a button would do.
+    editContext = context;
     context.addEventListener('textupdate', (e) => {
       const text = context.text.slice(0, e.selectionEnd);
       composing = true;
@@ -364,8 +429,26 @@ export async function run(canvas, source, options = {}) {
   // devicePixelRatio, including after the window moves between screens.
   const snap = () => k.craft_pixel_scale && k.craft_pixel_scale(dpr);
   const [width, height] = fit();
+  // The platform's preferences, followed as they change (`Pref`).
+  if (k.craft_pref) {
+    const queries = ['(prefers-color-scheme: dark)', '(prefers-reduced-motion: reduce)', '(prefers-contrast: more)', '(pointer: coarse)', 'print'];
+    queries.forEach((query, code) => {
+      const list = window.matchMedia(query);
+      k.craft_pref(code, list.matches ? 1 : 0);
+      list.addEventListener('change', (e) => k.craft_pref(code, e.matches ? 1 : 0));
+    });
+  }
+  // A tool locale for scripts and layout checks: `?locale=identity|pseudo`.
+  const locale = { identity: 1, pseudo: 2 }[new URLSearchParams(location.search).get('locale')];
+  if (locale && k.craft_locale) k.craft_locale(locale);
   k.craft_start(width, height);
   snap();
+  // The user's reduced-motion setting, now and when it changes.
+  if (k.craft_set_reduced_motion && typeof matchMedia === 'function') {
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    k.craft_set_reduced_motion(query.matches);
+    query.addEventListener?.('change', (e) => k.craft_set_reduced_motion(e.matches));
+  }
 
   // Draw the frame for `now` if anything changed, or a whole one with
   // `force`. Returns whether a frame was drawn.
@@ -383,12 +466,28 @@ export async function run(canvas, source, options = {}) {
     if (drew) frames += 1;
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
     if (drew) {
-      syncA11y();
+      syncEditing();
+      syncA11y(now);
       if (ime) ime.place();
     }
     return drew;
   };
-  const tick = (now) => (render(now, false) ? 1 : 0);
+  // Pixel capture, for checking the renderers against each other: the next
+  // frame redraws everything and reads the canvas in the same callback,
+  // after the GPU frame is submitted and before it is presented (a WebGPU
+  // canvas's texture is readable until then; a screenshot of the page or a
+  // later `drawImage` sees a blank one). Resolves to a PNG data URL.
+  const captures = [];
+  const capture = () => new Promise((resolve) => captures.push(resolve));
+  const tick = (now) => {
+    if (captures.length) {
+      render(now, true);
+      const url = canvas.toDataURL('image/png');
+      captures.splice(0).forEach((resolve) => resolve(url));
+      return 1;
+    }
+    return render(now, false) ? 1 : 0;
+  };
 
   // A resize lays out and draws the new frame in the same task, before the
   // browser shows the resized canvas: it never shows one cleared or
@@ -407,7 +506,7 @@ export async function run(canvas, source, options = {}) {
     };
     requestAnimationFrame(loop);
   }
-  return { exports: k, frames: () => frames, tick, renderer: gpu ? 'webgpu' : '2d' };
+  return { exports: k, frames: () => frames, tick, capture, renderer: gpu ? 'webgpu' : '2d' };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };
@@ -450,15 +549,31 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
     if (node.description) el.setAttribute('aria-description', node.description);
     // A roving tab stop (`skipTab`) is focusable but out of the Tab order.
     el.tabIndex = node.focusable && !node.skipTab ? 0 : -1;
-    Object.assign(el.style, {
-      position: 'absolute', left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px`, height: `${node.h}px`,
-      opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px',
-    });
+    if (!el._craftStyled) {
+      el._craftStyled = true;
+      Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
+    }
+    // Only a box that moved is written: an animation moves a few.
+    const box = `${node.x},${node.y},${node.w},${node.h}`;
+    if (el._craftBox !== box) {
+      el._craftBox = box;
+      Object.assign(el.style, { left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px`, height: `${node.h}px` });
+    }
     const parent = node.parent != null && byId.get(node.parent) && !['button', 'a', 'span', 'input'].includes(byId.get(node.parent).tagName.toLowerCase())
       ? byId.get(node.parent) : layer;
     if (el.parentElement !== parent) parent.appendChild(el);
     else parent.appendChild(el); // keep tree order
-    if (node.focused && appHasFocus && document.activeElement !== el) {
+    // A focused text box keeps DOM focus on the canvas, where typing and
+    // input methods arrive (a hidden <input> would take the phone's
+    // keyboard and lose the text); the canvas points screen readers at it.
+    if (node.focused && node.role === 'textbox' && canvas) {
+      if (!el.id) el.id = `craft-a11y-${node.id}`;
+      canvas.setAttribute('aria-activedescendant', el.id);
+      if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });
+    } else if (node.focused && canvas) {
+      canvas.removeAttribute('aria-activedescendant');
+    }
+    if (node.focused && node.role !== 'textbox' && appHasFocus && document.activeElement !== el) {
       el._craftFocusing = true;
       el.focus({ preventScroll: true });
       el._craftFocusing = false;
@@ -537,12 +652,26 @@ export function drawFrame(u, c, env) {
 
   // Replay the operations in words `i` to `end`.
   function replay(i, end) {
-    const base = () => c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // The open transforms (PUSH_TRANSFORM), composed, in logical pixels:
+    // every transform the replay sets goes through it (`put`).
+    let m = [1, 0, 0, 1, 0, 0];
+    const compose = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
+    // A device-pixel transform `t`, under the open transforms.
+    const put = (...t) => c.setTransform(...compose([m[0], m[1], m[2], m[3], m[4] * dpr, m[5] * dpr], t));
+    const base = () => put(dpr, 0, 0, dpr, 0, 0);
     const box = () => { const b = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return b; };
     const radii = () => { const r = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return r; };
     // A flag word: 0 or 1.
     const bit = () => { const v = u[i++]; if (v > 1) bad('a flag not 0 or 1', i - 1); return v === 1; };
     let depth = 0;
+    // Open groups: a clip saves `c`'s state; a layer draws into an
+    // offscreen context until its POP_CLIP composites it at its alpha. An
+    // operation's opacity includes the open layers' (`layerAlpha`), which
+    // compositing applies, so it is drawn at its own (`own`).
+    const groups = [];
+    let layerAlpha = 1;
+    let layers = 0;
+    const own = (a) => (layerAlpha > 0 ? Math.min(1, a / layerAlpha) : 0);
     base();
     while (i < end) {
       const code = u[i++];
@@ -554,40 +683,60 @@ export function drawFrame(u, c, env) {
           const opacity = f[i++];
           const kind = u[i++];
           let fill = null;
+          const stopsInto = (gradient) => {
+            const stops = u[i++];
+            if (i + 2 * stops > end) bad('gradient stops past the pass', i);
+            for (let s = 0; s < stops; s++) { gradient.addColorStop(Math.min(1, Math.max(0, f[i])), rgba(u[i + 1])); i += 2; }
+            return gradient;
+          };
           if (kind === 1) {
             fill = rgba(u[i++]);
           } else if (kind === 2) {
-            if (i + 2 + 2 * u[i + 1] > end) bad('gradient stops past the pass', i);
             const angle = (f[i++] * Math.PI) / 180;
-            const stops = u[i++];
             const dx = Math.sin(angle), dy = -Math.cos(angle);
             const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
             const cx = x + w / 2, cy = y + h / 2;
-            fill = c.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-            for (let s = 0; s < stops; s++) { fill.addColorStop(Math.min(1, Math.max(0, f[i])), rgba(u[i + 1])); i += 2; }
+            fill = stopsInto(c.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half));
+          } else if (kind === 3) {
+            // A circle from the center to the farthest corner.
+            const cx = x + w * f[i], cy = y + h * f[i + 1]; i += 2;
+            const reach = Math.max(...[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => Math.hypot(px - cx, py - cy)));
+            fill = stopsInto(c.createRadialGradient(cx, cy, 0, cx, cy, reach));
+          } else if (kind === 4) {
+            // CSS sweeps from the top; the canvas from three o'clock.
+            const from = ((f[i] - 90) * Math.PI) / 180;
+            const cx = x + w * f[i + 1], cy = y + h * f[i + 2]; i += 3;
+            fill = stopsInto(c.createConicGradient(from, cx, cy));
           } else if (kind !== 0) {
             bad('an unknown background', i - 1);
           }
           const border = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4;
-          const borderColor = rgba(u[i++]);
+          const borderColors = [rgba(u[i]), rgba(u[i + 1]), rgba(u[i + 2]), rgba(u[i + 3])]; i += 4;
           const dashed = bit();
-          let shadow = null;
-          if (bit()) { shadow = [f[i], f[i + 1], f[i + 2]]; i += 3; }
-          c.globalAlpha = opacity;
-          if (shadow && w > 0 && h > 0) {
-            // Draw only the shadow: the shape far off-canvas, its shadow
-            // offset back into place.
-            const away = 100000;
-            c.save();
-            c.shadowColor = `rgba(0,0,0,${shadow[2]})`;
-            c.shadowBlur = shadow[1] * dpr;
-            c.shadowOffsetX = away * dpr;
-            c.shadowOffsetY = shadow[0] * dpr;
-            c.fillStyle = '#000';
-            c.beginPath();
-            roundedRect(c, x - away, y, w, h, r);
-            c.fill();
-            c.restore();
+          const shadowCount = u[i++];
+          if (i + 6 * shadowCount > end) bad('shadows past the pass', i);
+          const shadows = [];
+          for (let s = 0; s < shadowCount; s++) {
+            shadows.push({ x: f[i], y: f[i + 1], blur: f[i + 2], spread: f[i + 3], color: rgba(u[i + 4]), inset: u[i + 5] !== 0 });
+            i += 6;
+          }
+          c.globalAlpha = own(opacity);
+          // Draw only a shadow: its shape far off-canvas, its shadow offset
+          // back into place. CSS lists the top shadow first.
+          const away = 100000;
+          if (w > 0 && h > 0) {
+            for (const shadow of shadows.slice().reverse().filter((s) => !s.inset)) {
+              c.save();
+              c.shadowColor = shadow.color;
+              c.shadowBlur = shadow.blur * dpr;
+              c.shadowOffsetX = (away + shadow.x) * dpr;
+              c.shadowOffsetY = shadow.y * dpr;
+              c.fillStyle = '#000';
+              c.beginPath();
+              roundedRect(c, x - away - shadow.spread, y - shadow.spread, w + 2 * shadow.spread, h + 2 * shadow.spread, r.map((v) => (v > 0 ? Math.max(0, v + shadow.spread) : 0)));
+              c.fill();
+              c.restore();
+            }
           }
           if (fill) {
             c.fillStyle = fill;
@@ -595,10 +744,32 @@ export function drawFrame(u, c, env) {
             roundedRect(c, x, y, w, h, r);
             c.fill();
           }
+          if (w > 0 && h > 0) {
+            for (const shadow of shadows.slice().reverse().filter((s) => s.inset)) {
+              // Inside the shape: a frame around it, far off, whose shadow
+              // falls inward through the hole.
+              c.save();
+              c.beginPath();
+              roundedRect(c, x, y, w, h, r);
+              c.clip();
+              c.shadowColor = shadow.color;
+              c.shadowBlur = shadow.blur * dpr;
+              c.shadowOffsetX = (away + shadow.x) * dpr;
+              c.shadowOffsetY = shadow.y * dpr;
+              c.fillStyle = '#000';
+              c.beginPath();
+              const reach = shadow.blur * 2 + Math.abs(shadow.x) + Math.abs(shadow.y) + 10;
+              c.rect(x - away - reach, y - reach, w + 2 * reach, h + 2 * reach);
+              const s = shadow.spread;
+              roundedRect(c, x - away + s, y + s, Math.max(0, w - 2 * s), Math.max(0, h - 2 * s), r.map((v) => Math.max(0, v - s)));
+              c.fill('evenodd');
+              c.restore();
+            }
+          }
           if (border.some((b) => b > 0)) {
-            if (border.every((b) => b === border[0])) {
+            if (border.every((b) => b === border[0]) && borderColors.every((color) => color === borderColors[0])) {
               const half = border[0] / 2;
-              c.strokeStyle = borderColor;
+              c.strokeStyle = borderColors[0];
               c.lineWidth = border[0];
               c.lineJoin = 'miter';
               c.lineCap = 'butt';
@@ -609,29 +780,13 @@ export function drawFrame(u, c, env) {
               c.setLineDash([]);
             } else {
               const [t, rt, b, l] = border;
-              c.fillStyle = borderColor;
-              if (t > 0) c.fillRect(x, y, w, t);
-              if (b > 0) c.fillRect(x, y + h - b, w, b);
-              if (l > 0) c.fillRect(x, y, l, h);
-              if (rt > 0) c.fillRect(x + w - rt, y, rt, h);
+              const side = (color, ...rect) => { c.fillStyle = color; c.fillRect(...rect); };
+              if (t > 0) side(borderColors[0], x, y, w, t);
+              if (b > 0) side(borderColors[2], x, y + h - b, w, b);
+              if (l > 0) side(borderColors[3], x, y, l, h);
+              if (rt > 0) side(borderColors[1], x + w - rt, y, rt, h);
             }
           }
-          break;
-        }
-        case RING: {
-          const [x, y, w, h] = box();
-          const width = f[i++];
-          const color = rgba(u[i++]);
-          const r = radii();
-          c.globalAlpha = 1;
-          c.strokeStyle = color;
-          c.lineWidth = width;
-          c.lineJoin = 'miter';
-          c.lineCap = 'butt';
-          c.setLineDash([]);
-          c.beginPath();
-          roundedRect(c, x - width / 2, y - width / 2, w + width, h + width, r.map((v) => v + width / 2));
-          c.stroke();
           break;
         }
         case GLYPHS: {
@@ -639,14 +794,14 @@ export function drawFrame(u, c, env) {
           const size = f[i++];
           c.fillStyle = rgba(u[i++]);
           const skew = f[i++];
-          c.globalAlpha = f[i++];
+          c.globalAlpha = own(f[i++]);
           const n = u[i++];
           if (i + 3 * n > end) bad('glyphs past the pass', i);
           const s = size * dpr;
           // Planes: ids, then baseline x, then baseline y.
           for (let g = 0; g < n; g++) {
             // Ems with y up to device pixels with y down.
-            c.setTransform(s, 0, skew * s, -s, f[i + n + g] * dpr, f[i + 2 * n + g] * dpr);
+            put(s, 0, skew * s, -s, f[i + n + g] * dpr, f[i + 2 * n + g] * dpr);
             c.fill(glyphPath(font, u[i + g]));
           }
           i += 3 * n;
@@ -655,7 +810,7 @@ export function drawFrame(u, c, env) {
         }
         case PATH: {
           const x = f[i++], y = f[i++], sx = f[i++], sy = f[i++];
-          c.globalAlpha = f[i++];
+          c.globalAlpha = own(f[i++]);
           const fill = bit() ? rgba(u[i++]) : null;
           let stroke = null;
           if (bit()) { stroke = [rgba(u[i]), f[i + 1]]; i += 2; }
@@ -677,7 +832,7 @@ export function drawFrame(u, c, env) {
             if (i > end) bad('a path command past the pass', i);
           }
           const path = path2d(d);
-          c.setTransform(dpr * sx, 0, 0, dpr * sy, dpr * x, dpr * y);
+          put(dpr * sx, 0, 0, dpr * sy, dpr * x, dpr * y);
           if (fill) { c.fillStyle = fill; c.fill(path); }
           if (stroke) {
             c.strokeStyle = stroke[0];
@@ -695,10 +850,10 @@ export function drawFrame(u, c, env) {
           const color = rgba(u[i++]);
           const strokeWidth = f[i++];
           const filled = bit();
-          c.globalAlpha = f[i++];
+          c.globalAlpha = own(f[i++]);
           const path = iconPath(u[i++]);
           const scale = Math.min(w, h) / 24;
-          c.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * x, dpr * y);
+          put(dpr * scale, 0, 0, dpr * scale, dpr * x, dpr * y);
           if (filled) {
             c.fillStyle = color;
             c.fill(path);
@@ -720,15 +875,57 @@ export function drawFrame(u, c, env) {
           c.beginPath();
           roundedRect(c, x, y, w, h, r);
           c.clip();
+          groups.push(null);
           depth += 1;
           break;
         }
-        case POP_CLIP:
-          if (depth === 0) bad('a clip closed but never opened', i - 1);
-          depth -= 1;
-          c.restore();
+        case PUSH_TRANSFORM: {
+          if (i + 6 > end) bad('a transform past its pass', i);
+          groups.push({ transform: m });
+          m = compose(m, [f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5]]);
+          i += 6;
+          depth += 1;
           base();
           break;
+        }
+        case PUSH_LAYER: {
+          if (i + 1 > end) bad('a layer past its pass', i);
+          const alpha = Math.min(1, Math.max(0, f[i++]));
+          const target = env.layer ? env.layer(layers) : layerContext(layers, width, height);
+          target.setTransform(1, 0, 0, 1, 0, 0);
+          target.globalAlpha = 1;
+          target.clearRect(0, 0, width, height);
+          groups.push({ parent: c, alpha, outer: layerAlpha });
+          c = target;
+          layerAlpha *= alpha;
+          layers += 1;
+          depth += 1;
+          base();
+          break;
+        }
+        case POP_CLIP: {
+          if (depth === 0) bad('a clip closed but never opened', i - 1);
+          depth -= 1;
+          const group = groups.pop();
+          if (group && group.transform) {
+            m = group.transform;
+          } else if (group) {
+            // Composite the layer through the clips open outside it.
+            const drawn = c.canvas;
+            c = group.parent;
+            layerAlpha = group.outer;
+            layers -= 1;
+            c.save();
+            c.setTransform(1, 0, 0, 1, 0, 0);
+            c.globalAlpha = group.alpha;
+            c.drawImage(drawn, 0, 0);
+            c.restore();
+          } else {
+            c.restore();
+          }
+          base();
+          break;
+        }
         default:
           bad('an unknown command', i - 1);
       }

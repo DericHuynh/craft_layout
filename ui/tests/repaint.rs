@@ -54,18 +54,18 @@ const LAYER_COLORS: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
 fn ui<'a>(state: State<'a>) -> View<'a> {
     let State { count, rows, accent, wide, hidden, layers, raised, clipped, faded, tinted, wave, cover, ticker, bar } = state;
-    v_flex()
+    column()
         .p_4()
         .gap_3()
         .child(
-            h_flex()
+            row().items_center()
                 .gap_2()
-                .child(Button::new("dec").icon(IconName::Minus).outline().on_click(move |_| count.update(|c| *c -= 1)))
-                .child(div().id("count").w_16().text_center().text_xl().font_bold().child(text(move || format!("{}", count.get()))))
-                .child(Button::new("inc").label("Add").primary().on_click(move |_| count.update(|c| *c += 1))),
+                .child(Button::new().id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |_| count.update(|c| *c -= 1)))
+                .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move || format!("{}", count.get()))))
+                .child(Button::new().id(Ids::Inc).label("Add").primary().on_click(move |_| count.update(|c| *c += 1))),
         )
         .child(
-            div()
+            column()
                 .p_2()
                 .rounded_md()
                 .border_1()
@@ -73,28 +73,26 @@ fn ui<'a>(state: State<'a>) -> View<'a> {
                 .reactive(move |s| if wide.get() { s.w_full() } else { s.w_64() })
                 .child(text(move || format!("Accent {} wide {}", accent.get(), wide.get())).text_sm()),
         )
-        .child(show(move || !hidden.get(), |_| div().id("panel").p_2().bg(rgb(0xfef3c7)).child("A panel that comes and goes").into_view()))
+        .child(show(move || !hidden.get(), |_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child("A panel that comes and goes").into_view()))
         .child(
-            div()
-                .id("layers")
-                .relative()
+            column()
+                .id(Ids::Layers)
                 .h_24()
                 .w_64()
                 .border_1()
                 .reactive(move |s| if clipped.get() { s.overflow_hidden() } else { s })
                 // Under the layers until raised above them.
-                .child(div().absolute().top(px(30.0)).left(px(40.0)).w_24().h_8().bg(rgb(0x111827)).reactive(move |s| if raised.get() { s.z_index(5) } else { s }))
+                .overlay(column().w_24().h_8().bg(rgb(0x111827)).reactive(move |s| if raised.get() { s.z_index(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
                 .child(for_each(
                     move || layers.get(),
                     |layer| *layer,
                     |_, layer, _| {
                         let layer = layer.get();
-                        div().absolute().top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32)).size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])).into_view()
+                        out_of_flow(column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])), |at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32)))
                     },
-                )),
-        )
+                )))
         .child(
-            h_flex()
+            row().items_center()
                 .gap_2()
                 .reactive(move |s| {
                     let s = s.opacity(if faded.get() { 0.5 } else { 1.0 });
@@ -104,31 +102,29 @@ fn ui<'a>(state: State<'a>) -> View<'a> {
                 .child("Inherits color and opacity"),
         )
         .child(
-            div()
-                .id("covered")
-                .relative()
+            column()
+                .id(Ids::Covered)
                 .h_16()
                 .w_64()
                 .child(text(move || format!("Under the cover {}", ticker.get())).text_sm())
-                .child(div().size_6().reactive(move |s| s.bg(rgb(LAYER_COLORS[ticker.get().rem_euclid(4) as usize]))))
-                .child(show(move || cover.get(), |_| div().absolute().top(px(0.0)).left(px(24.0)).w_32().h_16().rounded_md().bg(rgb(0x334155)).into_view())),
-        )
+                .child(column().size_6().reactive(move |s| s.bg(rgb(LAYER_COLORS[ticker.get().rem_euclid(4) as usize]))))
+                .overlay(show(move || cover.get(), |_| column().w_32().h_16().rounded_md().bg(rgb(0x334155)).into_view()), |at| at.top(px(0.0)).left(px(24.0))))
         .child(
-            v_flex()
+            column()
                 .gap_1()
-                .child(div().id("bar").h_3().rounded_md().bg(rgb(0x16a34a)).reactive(move |s| s.w(px(40.0 + 13.0 * bar.get() as f32))))
-                .child(div().h_4().border_2().border_color(rgb(0x1e293b)).bg(rgb(0x9333ea)).reactive(move |s| s.w(px(30.0 + 9.0 * bar.get() as f32))))
-                .child(div().h_3().w_12().bg(rgb(0x9333ea)).reactive(move |s| s.ml(px(7.0 * bar.get() as f32))))
+                .child(column().id(Ids::Bar).h_3().rounded_md().bg(rgb(0x16a34a)).reactive(move |s| s.w(px(40.0 + 13.0 * bar.get() as f32))))
+                .child(column().h_4().border_2().border_color(rgb(0x1e293b)).bg(rgb(0x9333ea)).reactive(move |s| s.w(px(30.0 + 9.0 * bar.get() as f32))))
+                .item(column().h_3().w_12().bg(rgb(0x9333ea)), |it| it.reactive(move |it| it.ml(px(7.0 * bar.get() as f32))))
                 // Text overflowing a narrow box: its ancestors' extents grow.
-                .child(div().w_8().whitespace_nowrap().text_xs().child(text(move || "=".repeat(1 + 3 * bar.get() as usize)))),
+                .child(column().w_8().whitespace_no_wrap().text_xs().child(text(move || "=".repeat(1 + 3 * bar.get() as usize)))),
         )
         .child(canvas(move |c, b| {
             let v = wave.get() as f32;
             c.move_to(0.0, 10.0).line_to(b.width * 0.5, 10.0 + v * 3.0).line_to(b.width, 10.0).stroke(rgb(0x2563eb), 2.0);
         }).h_8().w_48())
         .child(
-            v_flex()
-                .id("list")
+            column()
+                .id(Ids::List)
                 .h_48()
                 .overflow_y_scroll()
                 .border_1()
@@ -136,13 +132,13 @@ fn ui<'a>(state: State<'a>) -> View<'a> {
                     move || rows.get(),
                     |row| row.0,
                     |_, row, _| {
-                        h_flex()
-                            .id(format!("row{}", row.with_untracked(|row| row.0)))
+                        craft_ui::view::row().items_center()
+                            .id(Ids::Row(row.with_untracked(|row| row.0) as u32))
                             .h_8()
                             .px_2()
                             .gap_2()
                             .hover(|s| s.bg(rgb(0xf4f4f5)))
-                            .child(div().flex_1().child(move || row.with(|row| row.1.clone())))
+                            .item(column().child(move || row.with(|row| row.1.clone())), |it| it.flex_1())
                             .child(Tag::info().child("tag"))
                             .into_view()
                     },
@@ -201,11 +197,11 @@ fn scripted_edits_repaint_exactly() {
     frame(&mut app);
     state.rows.update(|rows| rows.insert(2, (99, "Inserted".into())));
     frame(&mut app);
-    app.harness().hover("#row99");
+    app.harness().hover(Ids::Row(99));
     frame(&mut app);
-    app.harness().scroll("#list", 40.0);
+    app.harness().scroll(Ids::List, 40.0);
     frame(&mut app);
-    app.harness().click("#inc");
+    app.harness().click(Ids::Inc);
     frame(&mut app);
     craft_ui::theme::toggle_dark();
     frame(&mut app);
@@ -333,6 +329,26 @@ extern crate alloc;
 #[path = "../wasm-demo/src/showcase.rs"]
 mod showcase;
 use showcase::showcase as demo_showcase;
+
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+enum Ids {
+    Dec,
+    Inc,
+    B,
+    Count,
+    Panel,
+    Layers,
+    Covered,
+    Bar,
+    List,
+    Long,
+    Row(u32),
+}
+
+impl craft_ui::name::IdKey for Ids {}
+
 
 #[test]
 fn the_demo_interactions_repaint_exactly() {
@@ -505,22 +521,20 @@ fn frames_repaint_only_what_shows_a_change() {
     let width = cx.signal(60.0f32);
     let label = cx.signal(9);
     let mut app = WebApp::mount(cx, 400.0, 300.0, {
-        v_flex()
+        column()
             .p_4()
             .gap_4()
             .bg(rgb(0xffffff))
             .child(
                 // Content under an opaque cover that hides all of it.
-                div()
-                    .relative()
+                column()
                     .w_32()
                     .h_16()
                     .child(text(move || format!("Ticker {}", ticker.get())))
-                    .child(div().size_6().reactive(move |s| s.bg(rgb(LAYER_COLORS[ticker.get().rem_euclid(4) as usize]))))
-                    .child(div().absolute().top(px(0.0)).left(px(0.0)).w_full().h_full().bg(rgb(0x334155))),
-            )
-            .child(div().h_8().bg(rgb(0x16a34a)).reactive(move |s| s.w(px(width.get()))))
-            .child(div().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new("b").label("Hover me").outline()))
+                    .child(column().size_6().reactive(move |s| s.bg(rgb(LAYER_COLORS[ticker.get().rem_euclid(4) as usize]))))
+                    .overlay(column().w_full().h_full().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(0.0))))
+            .child(column().h_8().bg(rgb(0x16a34a)).reactive(move |s| s.w(px(width.get()))))
+            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new().id(Ids::B).label("Hover me").outline()))
             .child(text(move || format!("Total: {}", label.get())))
             .into_view()
     });
@@ -547,7 +561,7 @@ fn frames_repaint_only_what_shows_a_change() {
     assert!(x1 - x0 < 30, "damage {x0}..{x1} for {digits:?}");
     // Hovering the button repaints it; the gray card under it paints the
     // whole rectangle opaquely, so the pass starts there, not at the page.
-    let hover = app.harness().bounds("#b");
+    let hover = app.harness().bounds(Ids::B);
     app.pointer_move(hover.x + 4.0, hover.y + 4.0, Default::default());
     let hovered = frame(&mut app).expect("the hover");
     assert!(hovered.iter().all(|(_, words)| *words < 200), "{hovered:?}");
@@ -563,20 +577,20 @@ fn long_lists_repaint_exactly() {
     // One taller row: the rows after it move, and nothing else changes.
     let tall = cx.signal(5u32);
     let mut app = WebApp::mount(cx, 420.0, 600.0, {
-        v_flex()
+        column()
             .p_2()
-            .child(v_flex().id("long").h(px(560.0)).overflow_y_scroll().border_1().child(for_each(
+            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(for_each(
                 move || rows.get(),
                 |row| row.0,
                 move |_, row, _| {
                     let id = row.with_untracked(|row| row.0);
-                    h_flex()
+                    craft_ui::view::row().items_center()
                         .reactive(move |s| if tall.get() == id { s.h_12() } else { s.h_6() })
                         .px_2()
                         .border_b_1()
                         .hover(|s| s.bg(rgb(0xf4f4f5)))
-                        .child(div().flex_1().child(move || row.with(|row| row.1.clone())))
-                        .child(div().w_8().h_3().bg(rgb(0x2563eb)))
+                        .item(column().child(move || row.with(|row| row.1.clone())), |it| it.flex_1())
+                        .child(column().w_8().h_3().bg(rgb(0x2563eb)))
                         .into_view()
                 },
             )))
@@ -625,11 +639,11 @@ fn long_lists_repaint_exactly() {
 /// dashed and uneven borders, rings, glyphs, every path command, icons and
 /// clips.
 fn every_command<'a>(step: &'a Signal<i32>) -> View<'a> {
-    v_flex()
+    column()
         .p_4()
         .gap_2()
         .child(
-            div()
+            column()
                 .w_32()
                 .h_12()
                 .rounded_md()
@@ -638,12 +652,12 @@ fn every_command<'a>(step: &'a Signal<i32>) -> View<'a> {
                 .border_dashed()
                 .reactive(move |s| s.bg(linear_gradient(30.0 + 15.0 * step.get() as f32, rgb(0x2563eb), rgb(0xdb2777)))),
         )
-        .child(div().w_24().h_6().border_t_2().border_l_4().bg(rgb(0xf1f5f9)))
+        .child(column().w_24().h_6().border_t_2().border_l_4().bg(rgb(0xf1f5f9)))
         .child(button().p_1().rounded_md().reactive(move |s| if step.get() >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child("Focus me"))
         .child(Icon::new(IconName::Star))
         .child(text(move || format!("Step {}", step.get())))
         .child(
-            div().rounded_lg().overflow_hidden().w_48().h_16().child(canvas(move |c, b| {
+            column().rounded_lg().overflow_hidden().w_48().h_16().child(canvas(move |c, b| {
                 let v = step.get() as f32;
                 c.move_to(0.0, 0.0)
                     .line_to(b.width, 4.0 + v)
@@ -706,10 +720,10 @@ fn wire_corpus() -> Vec<(Vec<u32>, bool)> {
     }
     // A pass whose last command runs into the next pass's header, which
     // then reads as an empty pass: only the pass's own end catches it.
-    let ring = [0.0f32, 0.0, 4.0, 4.0, 1.0].map(f32::to_bits);
-    let mut overrun = vec![op::DAMAGE, 0xffff_ffff, 0, 2, 0, 0, 8, 8, 6, op::RING];
-    overrun.extend(ring);
-    overrun.extend([0x0000_00ff, 0, 0, 0, 0]);
+    let icon = [0.0f32, 0.0, 4.0, 4.0].map(f32::to_bits);
+    let mut overrun = vec![op::DAMAGE, 0xffff_ffff, 0, 2, 0, 0, 8, 8, 6, op::ICON];
+    overrun.extend(icon);
+    overrun.extend([0x0000_00ff, 1.0f32.to_bits(), 0, 1.0f32.to_bits(), 0]);
     assert!(!craft_ui::web::frame_valid(&overrun));
     corpus.push((overrun, false));
     corpus
@@ -786,7 +800,7 @@ fn the_js_decoder_reads_frames_as_the_grammar_does() {
     let corpus = wire_corpus();
     let ops = |words: &[u32]| craft_ui::web::frame_commands(words);
     let has = |code: u32| corpus.iter().any(|(words, ok)| *ok && ops(words).unwrap().iter().flatten().any(|&(c, _)| c == code));
-    for code in 2..=8 {
+    for code in [2, 4, 5, 6, 7, 8, 9] {
         assert!(has(code), "no frame has command {code}");
     }
     let mut json = String::from("[");

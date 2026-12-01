@@ -9,6 +9,7 @@ use crate::solve::sizing_requests;
 use crate::{cycles::kernel as slots, fill::kernel as fill, stack_share::kernel as collection};
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::{cycle_rules as slots, fill_compaction as fill, fill_collection as collection};
+use crate::declarations::{FillUnit, Axis as RuleAxis};
 use crate::declarations::Size;
 use fill::{FillChild, FillNumber, FloatOps, Terms};
 use sizing_requests::{Declarations, target};
@@ -25,18 +26,14 @@ pub(crate) trait ValueModel: Declarations {
 pub(crate) struct ChildInputs {
     pub layout: crate::declarations::LayoutParams,
     pub values: [f32; N_SLOTS],
-    pub block_item: bool,
-    pub block_parent_auto_height: bool,
 }
 
 spec fn read_inputs<A: ValueModel + ?Sized>(tree: &A, node: A::Id) -> ChildInputs {
-    ChildInputs { layout: tree.layout(node), values: tree.child_words(node),
-        block_item: tree.block_item(node), block_parent_auto_height: tree.auto_block_parent(node) }
+    ChildInputs { layout: tree.layout(node), values: tree.child_words(node) }
 }
 
 spec fn declaration(inputs: ChildInputs, vertical: bool, kind: Kind) -> Option<Size> {
-    sizing_requests::resolved_size(inputs.layout, vertical, kind,
-        inputs.block_item, inputs.block_parent_auto_height)
+    sizing_requests::resolved_size(inputs.layout, vertical, kind)
 }
 
 pub(crate) open spec fn input_word(inputs: ChildInputs, vertical: bool, kind: Kind) -> f32 {
@@ -112,12 +109,26 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
         let max = bound_input(inputs, vertical, Kind::Max, false);
         if content.is_some() || min.is_some() || max.is_some() {
             let capped = content.is_some() && excluded(declaration(inputs, vertical, Kind::Max), false);
+            let rule = if vertical { inputs.layout.size_rule.y } else { inputs.layout.size_rule.x };
+            let weight = content_weight::<F>(rule.fill_unit is Content, content, weight);
             Terms::Constrained(FillNumber::new(weight), FillChild::bounds::<F>(content, min, max, capped, weight))
         } else {
             Terms::Unconstrained(FillNumber::new(weight))
         }
     } else {
         Terms::Fixed(FillNumber::new(input_word(inputs, vertical, Kind::Final)))
+    }
+}
+
+/// The weight a child shares with: `weight`, times its content when it
+/// counts its share in units of its content (`FillUnit::Content`)
+/// and that content is positive. An empty item keeps its weight: it is
+/// capped at nothing anyway, and a zero weight would leave a share of zero
+/// for the items frozen before it.
+pub(crate) open spec fn content_weight<F: fill::FloatModel>(by_content: bool, content: Option<f32>, weight: f32) -> f32 {
+    match content {
+        Some(size) if by_content && F::less(0.0f32, size) => F::product(weight, size),
+        _ => weight,
     }
 }
 
@@ -202,6 +213,11 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps>(tree: &A, node: A::Id,
         let max = read_bound(tree, node, vertical, Kind::Max, false);
         if collection::has_constraint(content, min, max) {
             let capped = content.is_some() && skips(sizing_requests::read_declaration(tree, target(node, vertical, Kind::Max)), false);
+            let weight = match content {
+                Some(size) if matches!(tree.params(node).size_rule.component(if vertical { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
+                    && F::below(0.0, size) => F::multiply(weight, size),
+                _ => weight,
+            };
             Terms::Constrained(FillNumber::new(weight), FillChild::new_with::<F>(content, min, max, capped, weight))
         } else {
             Terms::Unconstrained(FillNumber::new(weight))
@@ -217,8 +233,7 @@ verus! {
 /// declaration, each declared Regular, Min or Max that is not Fill; with
 /// none, its Final.
 pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Kind) -> bool {
-    let resolved = |k: Kind| sizing_requests::resolved_size(inputs.layout, vertical, k,
-        inputs.block_item, inputs.block_parent_auto_height);
+    let resolved = |k: Kind| sizing_requests::resolved_size(inputs.layout, vertical, k);
     let fills = |k: Kind| resolved(k) is Some && resolved(k).unwrap() is Fill;
     if fills(Kind::Regular) || fills(Kind::Min) || fills(Kind::Max) {
         (kind is Regular || kind is Min || kind is Max) && resolved(kind) is Some && !(resolved(kind).unwrap() is Fill)
@@ -231,11 +246,11 @@ pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Ki
 /// words.
 pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: f32)
     requires
-        a.layout == b.layout, a.block_item == b.block_item, a.block_parent_auto_height == b.block_parent_auto_height,
+        a.layout == b.layout,
         forall|kind: Kind| #[trigger] fill_reads(a, vertical, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),
     ensures inputs_fill_terms::<F>(a, vertical, weight) == inputs_fill_terms::<F>(b, vertical, weight),
 {
-    sizing_requests::regular_is_present(a.layout, vertical, a.block_item, a.block_parent_auto_height);
+    sizing_requests::regular_is_present(a.layout, vertical);
     assert(declaration(a, vertical, Kind::Regular) == declaration(b, vertical, Kind::Regular));
     assert(declaration(a, vertical, Kind::Min) == declaration(b, vertical, Kind::Min));
     assert(declaration(a, vertical, Kind::Max) == declaration(b, vertical, Kind::Max));
@@ -254,7 +269,7 @@ pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: Chi
 /// declared Regular, Min and Max that is not Fill (nor Frac, with
 /// `fractions`).
 pub(crate) open spec fn growth_reads(inputs: ChildInputs, vertical: bool, fractions: bool, kind: Kind) -> bool {
-    let resolved = sizing_requests::resolved_size(inputs.layout, vertical, kind, inputs.block_item, inputs.block_parent_auto_height);
+    let resolved = sizing_requests::resolved_size(inputs.layout, vertical, kind);
     &&& kind is Regular || kind is Min || kind is Max
     &&& resolved is Some
     &&& !(resolved.unwrap() is Fill || (fractions && resolved.unwrap() is Frac))
@@ -262,11 +277,11 @@ pub(crate) open spec fn growth_reads(inputs: ChildInputs, vertical: bool, fracti
 
 pub(crate) proof fn before_growth_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, fractions: bool)
     requires
-        a.layout == b.layout, a.block_item == b.block_item, a.block_parent_auto_height == b.block_parent_auto_height,
+        a.layout == b.layout,
         forall|kind: Kind| #[trigger] growth_reads(a, vertical, fractions, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),
     ensures inputs_before_growth::<F>(a, vertical, fractions) == inputs_before_growth::<F>(b, vertical, fractions),
 {
-    sizing_requests::regular_is_present(a.layout, vertical, a.block_item, a.block_parent_auto_height);
+    sizing_requests::regular_is_present(a.layout, vertical);
     assert(growth_reads(a, vertical, fractions, Kind::Regular) ==> input_word(a, vertical, Kind::Regular) == input_word(b, vertical, Kind::Regular));
     assert(growth_reads(a, vertical, fractions, Kind::Min) ==> input_word(a, vertical, Kind::Min) == input_word(b, vertical, Kind::Min));
     assert(growth_reads(a, vertical, fractions, Kind::Max) ==> input_word(a, vertical, Kind::Max) == input_word(b, vertical, Kind::Max));

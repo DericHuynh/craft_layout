@@ -1,0 +1,352 @@
+//! Conditions a style can depend on (`STYLING.md` §4.2): one general
+//! method, `when_state(condition, f)`, over keys rather than strings.
+//!
+//! - the element's own state: `State::Hover`, `State::Checked`, an app's
+//!   own `StateKey`;
+//! - a group's or a peer's state: `State::group(Row::Card, State::Hover)`,
+//!   `State::peer(Field::Email, State::Invalid)`;
+//! - its subtree's: `State::has(State::Invalid)` (in that state, or any
+//!   descendant is), kept incrementally by the graph;
+//! - a preference: `when_pref(Pref::ReducedMotion, …)`, or an app's own
+//!   (`when_pref(Density::Compact, …)`);
+//! - a container's size: `when_container(Pane::Sidebar.width_below(240.0), …)`.
+//!
+//! **Resolution order**, last wins:
+//! 1. the defaults;
+//! 2. the base style (with a recipe's look, applied where the element is
+//!    built);
+//! 3. reactive closures (`.reactive(…)`) and container queries
+//!    (`.container_query(…)`), which compute the element's own dynamic
+//!    base: selected, disabled, a value;
+//! 4. the keyboard focus ring (`Recipe<FocusIndicator>`), unless the
+//!    element draws its own outline;
+//! 5. conditions, in the order they were declared;
+//! 6. transitions, interpolating towards the result.
+//!
+//! The named builders (`hover`, `active`, `focus`, `focus_within`,
+//! `group_hover`, …) declare conditions. The inspector lists each layer
+//! and what it sets (`Harness::inspect`).
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use crate::a11y::State;
+use crate::name::{ContainerKey, GroupKey, NameId, PeerKey, PrefKey, StateKey};
+use crate::reactive::RawSignal;
+use core::any::TypeId;
+use core::cell::RefCell;
+
+/// When a style applies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Condition(pub(crate) Kind);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
+    /// The element is in a state (its bit).
+    Own(u32),
+    /// The nearest ancestor in group `NameId` is.
+    Group(NameId, u32),
+    /// The nearest earlier sibling (of it or an ancestor) named as peer
+    /// `NameId` is.
+    Peer(NameId, u32),
+    /// It or a descendant is.
+    Has(u32),
+    /// A preference is on.
+    Pref(NameId),
+    /// A layout fact holds (`Fact`).
+    Fact(Fact),
+    /// The nearest container (named, or any) is narrower, or at least as
+    /// wide (`below`), on an axis (`horizontal`).
+    Container { name: Option<NameId>, horizontal: bool, below: bool, px: f32 },
+}
+
+impl<K: StateKey> From<K> for Condition {
+    fn from(key: K) -> Self {
+        Condition(Kind::Own(state_bit(&key)))
+    }
+}
+
+impl From<Fact> for Condition {
+    fn from(fact: Fact) -> Self {
+        Condition(Kind::Fact(fact))
+    }
+}
+
+crate::open_enum! {
+/// What the solved layout says about an element (`craft_layout::LayoutFacts`),
+/// as conditions: kept after each layout with its bounds, under the same
+/// depth rule, so a style that changes them settles or is reported.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fact in fact_views {
+    /// Its content reaches outside its padded box across (`true`) or down.
+    Overflowing(bool),
+    /// In a wrap container, on a line after the first.
+    Wrapped,
+    FirstInLine,
+    LastInLine,
+    /// On wrap line `n` (from 0).
+    Line(u32),
+}
+}
+
+impl From<ContainerQuery> for Condition {
+    fn from(query: ContainerQuery) -> Self {
+        Condition(Kind::Container { name: query.name, horizontal: query.horizontal, below: query.below, px: query.px })
+    }
+}
+
+impl State {
+    /// `state` on the nearest ancestor in group `group` (Tailwind's
+    /// `group-hover:` and friends).
+    pub fn group(group: impl GroupKey, state: impl StateKey) -> Condition {
+        Condition(Kind::Group(crate::name::intern(&group), state_bit(&state)))
+    }
+
+    /// `state` on the nearest earlier sibling named as peer `peer`
+    /// (`.peer(Field::Email)`), or an ancestor's earlier sibling.
+    pub fn peer(peer: impl PeerKey, state: impl StateKey) -> Condition {
+        Condition(Kind::Peer(crate::name::intern(&peer), state_bit(&state)))
+    }
+
+    /// The element is in `state`, or any descendant is: `:has()`, for
+    /// states. The graph keeps it as states change.
+    pub fn has(state: impl StateKey) -> Condition {
+        Condition(Kind::Has(state_bit(&state)))
+    }
+}
+
+impl Condition {
+    /// A preference is on (see [`set_pref`] and [`choose_pref`]).
+    pub fn pref(key: impl PrefKey) -> Condition {
+        Condition(Kind::Pref(pref_signal(&key).0))
+    }
+
+    /// Whether it holds for `el`, whose own state signal reads `own`.
+    /// Tracked: the style follows what it read.
+    pub(crate) fn holds(&self, el: crate::graph::El, own: u64) -> bool {
+        use crate::graph;
+        let state_of = |el: Option<crate::graph::El>| {
+            el.and_then(|el| graph::with(|graph| graph.state_signal(el)).flatten()).and_then(|signal| signal.get()).unwrap_or(0)
+        };
+        match self.0 {
+            Kind::Own(bit) => own as u32 & bit != 0,
+            Kind::Has(bit) => (own >> 32) as u32 & bit != 0,
+            Kind::Group(name, bit) => state_of(graph::with(|graph| graph.group_of(el, name)).flatten()) as u32 & bit != 0,
+            Kind::Peer(name, bit) => state_of(graph::with(|graph| graph.peer_of(el, name)).flatten()) as u32 & bit != 0,
+            Kind::Fact(fact) => {
+                let word = graph::with(|graph| graph.facts_signal(el)).flatten().and_then(|signal| signal.get()).unwrap_or(0);
+                let bit = |at: u32| word >> at & 1 == 1;
+                let line = (word >> 32) as u32;
+                match fact {
+                    Fact::Overflowing(across) => bit(if across { 0 } else { 1 }),
+                    Fact::Wrapped => bit(4) && line > 0,
+                    Fact::FirstInLine => bit(2),
+                    Fact::LastInLine => bit(3),
+                    Fact::Line(n) => bit(4) && line == n,
+                }
+            }
+            Kind::Pref(name) => PREFS.with(|prefs| prefs.borrow().iter().find(|pref| pref.name == name).map(|pref| pref.on)).is_some_and(|on| on.get().unwrap_or(false)),
+            Kind::Container { name, horizontal, below, px } => {
+                let container = graph::with(|graph| graph.container_of(el, name)).flatten();
+                let bounds = container.and_then(|c| graph::with(|graph| graph.bounds_signal(c)).flatten()).and_then(|signal| signal.get());
+                bounds.is_some_and(|bounds| {
+                    let size = if horizontal { bounds.width } else { bounds.height };
+                    if below { size < px } else { size >= px }
+                })
+            }
+        }
+    }
+
+    /// Whether it reads the element's own state signal.
+    pub(crate) fn reads_own_state(&self) -> bool {
+        matches!(self.0, Kind::Own(_) | Kind::Has(_))
+    }
+
+    /// How the inspector names it.
+    pub(crate) fn describe(&self) -> String {
+        match self.0 {
+            Kind::Own(bit) => state_name(bit),
+            Kind::Has(bit) => alloc::format!("has {}", state_name(bit)),
+            Kind::Group(name, bit) => alloc::format!("group {} {}", crate::name::name_text(name), state_name(bit)),
+            Kind::Peer(name, bit) => alloc::format!("peer {} {}", crate::name::name_text(name), state_name(bit)),
+            Kind::Pref(name) => alloc::format!("pref {}", crate::name::name_text(name)),
+            Kind::Fact(fact) => alloc::format!("fact {fact:?}"),
+            Kind::Container { name, horizontal, below, px } => alloc::format!(
+                "container {} {} {} {px}",
+                name.map_or_else(|| String::from("(any)"), crate::name::name_text),
+                if horizontal { "width" } else { "height" },
+                if below { "<" } else { ">=" },
+            ),
+        }
+    }
+}
+
+/// The bit of a state: the kit's are fixed; an app's get one of the bits
+/// above them the first time they are used.
+pub(crate) fn state_bit<K: StateKey>(key: &K) -> u32 {
+    if let Some(state) = (key as &dyn core::any::Any).downcast_ref::<State>() {
+        return state.bit();
+    }
+    let name = crate::name::intern(key);
+    APP_STATES.with(|states| {
+        let mut states = states.borrow_mut();
+        let index = match states.iter().position(|&known| known == name) {
+            Some(index) => index,
+            None => {
+                states.push(name);
+                states.len() - 1
+            }
+        };
+        let bit = crate::graph::FIRST_APP_STATE as usize + index;
+        if bit >= 32 {
+            crate::log::warn(alloc::format!("more than {} app states: {key:?} never matches", 32 - crate::graph::FIRST_APP_STATE));
+            0
+        } else {
+            1 << bit
+        }
+    })
+}
+
+/// A state's name, for the inspector.
+fn state_name(bit: u32) -> String {
+    let kit = [
+        State::Checked, State::Selected, State::Expanded, State::Disabled, State::Hover, State::Pressed, State::Focus, State::FocusVisible, State::FocusWithin,
+        State::Indeterminate, State::Open, State::Invalid, State::PlaceholderShown, State::Dragging,
+    ];
+    if let Some(state) = kit.into_iter().find(|state| state.bit() == bit) {
+        return alloc::format!("{state:?}");
+    }
+    let index = bit.trailing_zeros().saturating_sub(crate::graph::FIRST_APP_STATE) as usize;
+    APP_STATES.with(|states| states.borrow().get(index).map_or_else(|| alloc::format!("state bit {bit}"), |&name| crate::name::name_text(name)))
+}
+
+crate::local::ui_local! {
+    static RECORD_LAYERS: core::cell::Cell<bool> = core::cell::Cell::new(cfg!(debug_assertions));
+    static APP_STATES: RefCell<Vec<NameId>> = RefCell::new(Vec::new());
+    static PREFS: RefCell<Vec<PrefSlot>> = RefCell::new(Vec::new());
+}
+
+struct PrefSlot {
+    name: NameId,
+    family: TypeId,
+    on: RawSignal<bool>,
+}
+
+crate::open_enum! {
+/// The kit's preferences, set by the host (on the web, from media
+/// queries): conditions for `when_pref`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pref in pref_views {
+    Dark,
+    ReducedMotion,
+    HighContrast,
+    /// The pointer is a finger, not a mouse.
+    CoarsePointer,
+    Print,
+}
+}
+
+impl PrefKey for Pref {}
+
+/// The signal of preference `key`, made the first time it is used.
+fn pref_signal<K: PrefKey>(key: &K) -> (NameId, RawSignal<bool>) {
+    let name = crate::name::intern(key);
+    PREFS.with(|prefs| {
+        let mut prefs = prefs.borrow_mut();
+        if let Some(slot) = prefs.iter().find(|slot| slot.name == name) {
+            return (name, slot.on);
+        }
+        let on = RawSignal::new(false);
+        prefs.push(PrefSlot { name, family: TypeId::of::<K>(), on });
+        (name, on)
+    })
+}
+
+/// Turn preference `key` on or off.
+pub fn set_pref(key: impl PrefKey, on: bool) {
+    let (_, signal) = pref_signal(&key);
+    if crate::reactive::untrack(|| signal.get()) != Some(on) {
+        signal.set(on);
+    }
+}
+
+/// Choose `key` among its enum's values: it turns on and the others off
+/// (`choose_pref(Density::Compact)`).
+pub fn choose_pref<K: PrefKey>(key: K) {
+    let (name, _) = pref_signal(&key);
+    let family = TypeId::of::<K>();
+    let others: Vec<(NameId, RawSignal<bool>)> = PREFS.with(|prefs| prefs.borrow().iter().filter(|slot| slot.family == family).map(|slot| (slot.name, slot.on)).collect());
+    for (other, signal) in others {
+        let on = other == name;
+        if crate::reactive::untrack(|| signal.get()) != Some(on) {
+            signal.set(on);
+        }
+    }
+}
+
+/// Whether preference `key` is on. Tracked.
+pub fn pref(key: impl PrefKey) -> bool {
+    pref_signal(&key).1.get().unwrap_or(false)
+}
+
+/// A size condition on a container: built from a [`ContainerKey`]
+/// (`Pane::Sidebar.width_below(240.0)`) or [`AnyContainer`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContainerQuery {
+    name: Option<NameId>,
+    horizontal: bool,
+    below: bool,
+    px: f32,
+}
+
+/// Size conditions on the nearest container named by this key.
+pub trait ContainerQueries: ContainerKey {
+    fn width_below(&self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: Some(crate::name::intern(self)), horizontal: true, below: true, px }
+    }
+
+    fn width_at_least(&self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: Some(crate::name::intern(self)), horizontal: true, below: false, px }
+    }
+
+    fn height_below(&self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: Some(crate::name::intern(self)), horizontal: false, below: true, px }
+    }
+
+    fn height_at_least(&self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: Some(crate::name::intern(self)), horizontal: false, below: false, px }
+    }
+}
+
+impl<K: ContainerKey> ContainerQueries for K {}
+
+/// The nearest container of any name.
+#[derive(Clone, Copy, Debug)]
+pub struct AnyContainer;
+
+impl AnyContainer {
+    pub fn width_below(self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: None, horizontal: true, below: true, px }
+    }
+
+    pub fn width_at_least(self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: None, horizontal: true, below: false, px }
+    }
+
+    pub fn height_below(self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: None, horizontal: false, below: true, px }
+    }
+
+    pub fn height_at_least(self, px: f32) -> ContainerQuery {
+        ContainerQuery { name: None, horizontal: false, below: false, px }
+    }
+}
+
+/// Record each element's style layers for the inspector (on by default in
+/// debug builds): what each layer sets, in resolution order.
+pub fn set_record_layers(on: bool) {
+    RECORD_LAYERS.with(|cell| cell.set(on));
+}
+
+pub(crate) fn recording_layers() -> bool {
+    RECORD_LAYERS.with(core::cell::Cell::get)
+}

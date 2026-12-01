@@ -20,6 +20,11 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// The toolbar button's id.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Bump;
+impl craft_ui::name::IdKey for Bump {}
+
 static APP: Global<Option<WebApp>> = Global::new(|| None);
 // The two values the driver changes without input: host state the UI reads.
 static TARGET: Global<Option<HostSignal<i32>>> = Global::new(|| None);
@@ -55,11 +60,11 @@ fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
     let (target_reader, visible_reader) = (target_value.reader(), visible_value.reader());
     TARGET.with(|slot| *slot = Some(target_value));
     VISIBLE.with(|slot| *slot = Some(visible_value));
-    v_flex()
+    column()
         .child(
-            div().h_10().px_2().flex().items_center().child(
+            row().h_10().px_2().items_center().child(
                 button()
-                    .id("bump")
+                    .id(Bump)
                     .w_24()
                     .h_8()
                     .rounded_md()
@@ -69,7 +74,7 @@ fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
                     .on_click(move |_| bump(&TARGET)),
             ),
         )
-        .child(v_flex().children((0..n).map(move |i| {
+        .child(column().children((0..n).map(move |i| {
             // Each row's value is its own signal; two are the host's.
             let own = cx.signal(0);
             let value = move || match i {
@@ -77,17 +82,17 @@ fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
                 _ if i == visible => visible_reader.get().unwrap_or(0),
                 _ => own.get(),
             };
-            let row = h_flex()
+            let row = row().items_center()
                 .gap_2()
                 .px_3()
                 .py_1()
                 .border_b_1()
                 .border_color(rgb(0xe5e5e5))
-                .child(div().flex_1().child(format!("Item {i}")))
+                .item(column().child(format!("Item {i}")), |it| it.flex_1())
                 .child(text(move || format!("{}", value())))
-                .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child("tag"));
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child("tag"));
             if paragraphs {
-                v_flex().child(row).child(div().px_3().pb_2().text_sm().child(LOREM))
+                column().child(row).child(column().px_3().pb_2().text_sm().child(LOREM))
             } else {
                 row.h_8()
             }
@@ -116,7 +121,7 @@ pub fn bench_mount(n: u32, paragraphs: u32, pixel_scale: f32) {
 pub fn bench_mount_scroll(n: u32, pixel_scale: f32) {
     APP.with(|app| *app = None);
     craft_ui::text::clear_caches();
-    let mut app = WebApp::new(1024.0, 768.0, move |cx| v_flex().child(v_flex().h(px(700.0)).overflow_y_scroll().child(list(cx, n as usize, false))).into_view());
+    let mut app = WebApp::new(1024.0, 768.0, move |cx| column().child(column().h(px(700.0)).overflow_y_scroll().child(list(cx, n as usize, false))).into_view());
     if pixel_scale > 0.0 {
         app.set_pixel_scale(pixel_scale);
     }

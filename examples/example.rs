@@ -3,7 +3,7 @@ use craft_layout::*;
 fn stack(axis: Axis, spacing: f32, padding: f32) -> LayoutParams {
     LayoutParams {
         padding: Xy::new([padding, padding], [padding, padding]),
-        children_layout: ChildrenLayout::Stack { arrange: Arrange::Start, axis, spacing },
+        children_layout: ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing, lines: None },
         ..LayoutParams::DEFAULT
     }
 }

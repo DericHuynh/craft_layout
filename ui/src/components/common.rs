@@ -5,14 +5,16 @@
 use crate::alloc_prelude::*;
 use crate::view::IntoProp;
 
+crate::open_enum! {
 /// A component size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Size {
+pub enum Size in size_views {
     XSmall,
     Small,
     #[default]
     Medium,
     Large,
+}
 }
 
 impl Size {
@@ -100,3 +102,42 @@ macro_rules! styled_component {
 }
 
 pub(crate) use styled_component;
+
+/// `.id(key)`, `.id_path(id)` and the crate's `.id_spec(spec)` for components
+/// whose id is the field at `$($field).+` (an `Option<IdSpec>`). The id goes
+/// on the component's root; its parts are named under it.
+macro_rules! identified_component {
+    ($($ty:ty => $($field:ident).+),* $(,)?) => {
+        $(impl $ty {
+            /// An id: say that something refers to this component (see
+            /// `InteractiveElement::id`). Its parts are named under it.
+            pub fn id(mut self, key: impl crate::name::IdKey) -> Self {
+                self.$($field).+ = Some(crate::name::IdSpec::Key(crate::name::intern(&key)));
+                self
+            }
+
+            /// A whole id path, as it is.
+            pub fn id_path(mut self, id: crate::name::Id) -> Self {
+                self.$($field).+ = Some(crate::name::IdSpec::Path(id));
+                self
+            }
+
+            /// A kit part's id: `key` under the nearest element with an id.
+            #[allow(dead_code)]
+            pub(crate) fn part(mut self, key: impl crate::name::IdKey) -> Self {
+                self.$($field).+ = Some(crate::name::IdSpec::Part(crate::name::intern(&key)));
+                self
+            }
+
+            #[allow(dead_code)]
+            pub(crate) fn id_spec(mut self, spec: Option<crate::name::IdSpec>) -> Self {
+                if spec.is_some() {
+                    self.$($field).+ = spec;
+                }
+                self
+            }
+        })*
+    };
+}
+
+pub(crate) use identified_component;

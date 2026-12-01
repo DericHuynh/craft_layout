@@ -112,9 +112,10 @@ fn compile_share(
     axis: Axis,
 ) -> Option<Share> {
     let p = &params[row];
-    let ChildrenLayout::Stack {
+    let ChildrenLayout::Sequence {
         axis: main,
         spacing,
+        lines: None,
         ..
     } = p.children_layout
     else {
@@ -132,6 +133,10 @@ fn compile_share(
         next = nodes[child].and_then(Node::next);
         if style.disabled || style.free_placement {
             continue;
+        }
+        // Shares in units of content run on the general path.
+        if style.custom_size_rule() {
+            return None;
         }
         let [start, end] = style.margin[axis];
         if start.as_px().unwrap_or(0.0) != 0.0 || end.as_px().unwrap_or(0.0) != 0.0 {

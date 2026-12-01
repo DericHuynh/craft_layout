@@ -3,12 +3,24 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-/// Read the in-flow item's spans in search height/width order.
+/// Read the auto-placed item's spans in search height/width order: none for
+/// a disabled, free or explicitly placed item (`explicit_item` places it).
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns assignment_item(disabled, free, x, y, vertical), no_unwind))]
-pub(crate) fn assignment_item(disabled: bool, free: bool, x: u16, y: u16, vertical: bool) -> Option<(u16, u16)> {
-    if disabled || free { None } else if vertical { Some((x, y)) } else { Some((y, x)) }
+#[cfg_attr(verus_keep_ghost, verus_spec(returns assignment_item(disabled, free, x, y, start_x, start_y, vertical), no_unwind))]
+pub(crate) fn assignment_item(disabled: bool, free: bool, x: u16, y: u16, start_x: u16, start_y: u16, vertical: bool) -> Option<(u16, u16)> {
+    if disabled || free || (start_x != 0 && start_y != 0) { None } else if vertical { Some((x, y)) } else { Some((y, x)) }
+}
+
+/// An explicitly placed item's zero-based start line and position and its
+/// spans, in search order (line, position, height, width): its start lines
+/// on both axes are set (from 1).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns explicit_item(disabled, free, x, y, start_x, start_y, vertical), no_unwind))]
+pub(crate) fn explicit_item(disabled: bool, free: bool, x: u16, y: u16, start_x: u16, start_y: u16, vertical: bool) -> Option<(u16, u16, u16, u16)> {
+    if disabled || free || start_x == 0 || start_y == 0 { None }
+    else if vertical { Some((start_x - 1, start_y - 1, x, y)) } else { Some((start_y - 1, start_x - 1, y, x)) }
 }
 
 /// Decode the cell coordinates and track counts in their physical axis order.

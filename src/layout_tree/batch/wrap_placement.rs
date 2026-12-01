@@ -12,15 +12,17 @@ impl Frame {
         }
         for &parent in &self.visible {
             let params = &self.params[parent];
-            let ChildrenLayout::Wrap {
+            let ChildrenLayout::Sequence {
                 axis,
                 arrange: Arrange::Start,
+                lines: Some(_),
                 ..
             } = params.children_layout
             else {
                 continue;
             };
-            if !matches!(params.size[axis.other()], Size::Auto | Size::FitContent)
+            if !matches!(params.size[axis.other()], Size::FitContent)
+                || params.children_layout.last_line() != crate::LastLine::Same
                 || params.children_origin_flipped.x
                 || params.children_origin_flipped.y
             {
@@ -69,7 +71,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
             && kind == Kind::Flow
             && self.records[node].prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0
             && matches!(self.params[node].children_layout,
-                ChildrenLayout::Wrap { axis: main, .. } if main != axis)
+                ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } if main != axis)
         {
             self.records[node].prepared_placement |= NodeLayoutData::PREPARED_WRAP;
         }

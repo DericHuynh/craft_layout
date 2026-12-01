@@ -21,36 +21,36 @@ fn step(app: &mut WebApp, ms: f64) {
 fn the_dashboard_reflows_and_shuffles() {
     let mut app = app();
     assert!(app.harness().exists("Revenue") && app.harness().exists("Deploys"));
-    let tiles = app.harness().bounds("#tiles");
-    app.harness().click("#shuffle");
+    let tiles = app.harness().bounds("#Ids::Tiles");
+    app.harness().click("#Ids::Shuffle");
     step(&mut app, 600.0);
     app.resize(620.0, 820.0);
     step(&mut app, 32.0);
     step(&mut app, 32.0);
-    assert!(app.harness().bounds("#tiles").width < tiles.width);
+    assert!(app.harness().bounds("#Ids::Tiles").width < tiles.width);
 }
 
 #[test]
 fn tasks_are_added_toggled_filtered_and_cleared() {
     let mut app = app();
-    app.harness().click("#nav-tasks");
+    app.harness().click("#Page::Tasks");
     assert!(app.harness().exists("Write release notes"));
-    app.harness().click("#new-task");
+    app.harness().click("#Ids::NewTask");
     app.harness().type_text("Ship the gallery");
     app.harness().press(craft_ui::events::Key::Enter);
     assert!(app.harness().exists("Ship the gallery"), "Enter adds the task");
     assert!(app.harness().exists("1 of 5 done"));
-    app.harness().click("#toggle-5");
+    app.harness().click("#Ids::Toggle(5)");
     assert!(app.harness().exists("2 of 5 done"));
-    app.harness().click("#Open");
+    app.harness().click("Open");
     assert!(!app.harness().exists("Ship the gallery"), "the Open filter hides done tasks");
-    app.harness().click("#All");
-    app.harness().click("#clear");
+    app.harness().click("All");
+    app.harness().click("#Ids::Clear");
     assert!(app.harness().exists("0 of 3 done"));
     // The tasks outlive the page: back on the dashboard and here again,
     // they are as they were.
-    app.harness().click("#nav-dashboard");
-    app.harness().click("#nav-tasks");
+    app.harness().click("#Page::Dashboard");
+    app.harness().click("#Page::Tasks");
     assert!(app.harness().exists("0 of 3 done"));
     step(&mut app, 16.0);
 }
@@ -58,23 +58,23 @@ fn tasks_are_added_toggled_filtered_and_cleared() {
 #[test]
 fn async_data_loads_refetches_fails_and_retries() {
     let mut app = app();
-    app.harness().click("#nav-data");
+    app.harness().click("#Page::Data");
     assert!(app.harness().exists("Requesting…"));
     assert!(!app.harness().exists("Ada Lovelace"), "behind the loading boundary");
     step(&mut app, 800.0);
     assert!(app.harness().exists("Ada Lovelace") && app.harness().exists("Attempt 1 succeeded"));
-    app.harness().click("#next");
+    app.harness().click("#Ids::Next");
     step(&mut app, 100.0);
     assert!(app.harness().exists("Ada Lovelace"), "a refetch keeps the old page on screen");
     step(&mut app, 800.0);
     assert!(app.harness().exists("Barbara Liskov"));
-    app.harness().click("#fail");
+    app.harness().click("#Ids::Fail");
     step(&mut app, 800.0);
     assert!(app.harness().exists("the server answered 503"), "the boundary shows the failure");
-    app.harness().click("#retry");
+    app.harness().click("#Ids::Retry");
     step(&mut app, 800.0);
     assert!(app.harness().exists("Attempt 3 succeeded"));
-    app.harness().click("#like");
+    app.harness().click("#Ids::Like");
     assert!(app.harness().exists("42") && app.harness().exists("Saving…"), "optimistic");
     step(&mut app, 800.0);
     assert!(app.harness().exists("42") && app.harness().exists("Saved"));
@@ -83,12 +83,12 @@ fn async_data_loads_refetches_fails_and_retries() {
 #[test]
 fn the_menu_opens_chooses_and_closes() {
     let mut app = app();
-    app.harness().click("#nav-overlays");
-    app.harness().click("#menu-trigger");
+    app.harness().click("#Page::Overlays");
+    app.harness().click("#Ids::MenuTrigger");
     assert!(app.harness().exists("Duplicate"));
-    app.harness().click("#Duplicate");
+    app.harness().click("Duplicate");
     assert!(app.harness().exists("Chose: Duplicate") && !app.harness().exists("Rename"), "a choice closes the menu");
-    app.harness().hover("#bold");
+    app.harness().hover("#Ids::Bold");
     step(&mut app, 600.0);
     assert!(app.harness().exists("Bold"));
 }
@@ -96,14 +96,81 @@ fn the_menu_opens_chooses_and_closes() {
 #[test]
 fn ten_thousand_rows_mount_a_window_and_filter() {
     let mut app = app();
-    app.harness().click("#nav-lists");
+    app.harness().click("#Page::Lists");
     assert!(app.harness().element_count() < 1500, "{} elements", app.harness().element_count());
     assert!(app.harness().exists("10000 of 10000"));
-    app.harness().scroll("#tickets", 20_000.0);
+    app.harness().scroll("#Ids::Tickets", 20_000.0);
     step(&mut app, 32.0);
-    app.harness().click("#filter");
+    app.harness().click("#Ids::Filter");
     app.harness().type_text("infra");
     assert!(app.harness().exists("1667 of 10000"));
-    app.harness().click("#density");
+    app.harness().click("#Ids::Density");
     step(&mut app, 32.0);
+}
+
+/// No text is drawn over other text, on any page, from a narrow window to a
+/// wide one: where glyphs are drawn (not just the boxes, which a line that
+/// does not wrap can overrun), every pair of runs is apart.
+#[test]
+fn no_text_overlaps_other_text_on_any_page() {
+    let problems = overlaps_on_every_page(&[760.0, 980.0, 1280.0], false);
+    assert!(problems.is_empty(), "{} overlaps:\n{}", problems.len(), problems.join("\n"));
+}
+
+/// Where text is drawn over other text, on every page at each width; right
+/// to left (`Locale::PseudoRtl` and its direction), with each frame checked
+/// against a full repaint.
+fn overlaps_on_every_page(widths: &[f32], rtl: bool) -> Vec<String> {
+    let mut problems = Vec::new();
+    for &width in widths {
+        if rtl {
+            craft_ui::strings::set_locale(craft_ui::strings::Locale::PseudoRtl);
+        }
+        let mut app = WebApp::new(width, 1100.0, gallery);
+        if rtl {
+            set_layout_defaults(LayoutDefaults { dir: craft_ui::strings::Locale::PseudoRtl.dir(), ..LayoutDefaults::CRAFT });
+            app.check_frames();
+        }
+        app.frame(0.0);
+        let mut now = 0.0;
+        for page in craft_ui_gallery::Page::ALL {
+            app.harness().click(page);
+            app.harness().advance(600.0);
+            now += 600.0;
+            app.frame(now);
+            let inks = app.harness().text_inks();
+            for (i, (a, ra)) in inks.iter().enumerate() {
+                for (b, rb) in &inks[i + 1..] {
+                    let w = (ra.x + ra.width).min(rb.x + rb.width) - ra.x.max(rb.x);
+                    let h = (ra.y + ra.height).min(rb.y + rb.height) - ra.y.max(rb.y);
+                    if w > 0.5 && h > 0.5 {
+                        problems.push(format!("{width} px, {page:?}: {a:?} at {ra:?} overlaps {b:?} at {rb:?}"));
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// The gallery right to left, in the right-to-left pseudo-locale (accented
+/// text about 40% longer, shown right to left): it mirrors (the sidebar on
+/// the right, its navigation working there) and no text overlaps.
+#[test]
+fn the_gallery_mirrors_right_to_left_with_no_overlap() {
+    {
+        craft_ui::strings::set_locale(craft_ui::strings::Locale::PseudoRtl);
+        let mut app = WebApp::new(1280.0, 820.0, gallery);
+        set_layout_defaults(LayoutDefaults { dir: Dir::Rtl, ..LayoutDefaults::CRAFT });
+        app.check_frames();
+        app.frame(0.0);
+        let nav = app.harness().bounds(craft_ui_gallery::Page::Tasks);
+        assert!(nav.x > 1280.0 / 2.0, "the sidebar is on the right: {nav:?}");
+        app.harness().click(craft_ui_gallery::Page::Tasks);
+        app.frame(16.0);
+        assert!(app.harness().exists("#Ids::NewTask"), "its navigation works there");
+    }
+    let problems = overlaps_on_every_page(&[980.0, 1280.0], true);
+    craft_ui::strings::set_locale(craft_ui::strings::Locale::Translated);
+    assert!(problems.is_empty(), "{} overlaps right to left:\n{}", problems.len(), problems.join("\n"));
 }

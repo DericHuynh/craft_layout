@@ -9,6 +9,20 @@
 //! scroll containers around it, `space::scrolled`), so the element a pixel
 //! hits is the element whose bounds cover that pixel on the canvas.
 //!
+//! An element's bounds are where it shows: its layout rectangle through
+//! the paint-time transforms (translate, scale) of it and its ancestors
+//! (`frame::transform_of`). Under a rotation, the pixel's center is mapped
+//! back through the rotations of the element and its ancestors before the
+//! test (`HitSearch::holds_at`), so a rotated element is hit on its rotated
+//! shape. So a transform is part of `inside`, and so are rounded corners:
+//! the pixel's center must also lie within them, on the shape painting
+//! draws (`paint::corner_radii`, `paint::within_corners`). That shape lies
+//! in the element's rectangle, so its extent still bounds it. Each element's extent is in
+//! its parent's content space; a rotated element's holds its subtree's
+//! extent through the rotation, so `bounded` still holds in each node's
+//! own space: `graph::check_frame` checks it on the same rotated
+//! rectangles.
+//!
 //! `hit_at(n, false)` is the full search; `hit_at(n, true)` also skips
 //! every subtree whose extent misses the pixel. `pruning_is_exact` proves
 //! the two agree whenever extents bound hits (`bounded`): an element's
@@ -41,7 +55,9 @@ pub trait HitForest {
     spec fn shows(&self, n: Self::Id) -> bool;
     /// The node clips its children to its bounds.
     spec fn clips(&self, n: Self::Id) -> bool;
-    /// The pixel lies in the node's bounds.
+    /// The pixel lies in the node's bounds, as it shows: its layout
+    /// rectangle through its own and its ancestors' paint-time transforms
+    /// (translate, scale and rotate).
     spec fn inside(&self, n: Self::Id) -> bool;
     /// The pixel lies in the node's extent.
     spec fn in_extent(&self, n: Self::Id) -> bool;

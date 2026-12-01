@@ -32,12 +32,27 @@ use crate::damage::IRect;
 /// An element: a node of the layout graph. Copying one costs nothing.
 pub type El = NodeId;
 
-/// Interaction state bits.
-pub(crate) const HOVER: u8 = 1;
-pub(crate) const ACTIVE: u8 = 2;
-pub(crate) const FOCUS: u8 = 4;
+/// State bits (`crate::a11y::State`): what an element is in, for styles
+/// (`when_state`) and, for the semantic ones, assistive technology.
+pub(crate) const HOVER: u32 = 1;
+pub(crate) const ACTIVE: u32 = 2;
+pub(crate) const FOCUS: u32 = 4;
 /// Focus that came from the keyboard: it shows a focus ring.
-pub(crate) const FOCUS_VISIBLE: u8 = 8;
+pub(crate) const FOCUS_VISIBLE: u32 = 8;
+/// Focus is on the element or a descendant (`:focus-within`).
+pub(crate) const FOCUS_WITHIN: u32 = 16;
+/// The rest of the kit's states, set with `Command::State`.
+pub(crate) const CHECKED: u32 = 1 << 5;
+pub(crate) const SELECTED: u32 = 1 << 6;
+pub(crate) const EXPANDED: u32 = 1 << 7;
+pub(crate) const DISABLED: u32 = 1 << 8;
+pub(crate) const INDETERMINATE: u32 = 1 << 9;
+pub(crate) const OPEN: u32 = 1 << 10;
+pub(crate) const INVALID: u32 = 1 << 11;
+pub(crate) const PLACEHOLDER_SHOWN: u32 = 1 << 12;
+pub(crate) const DRAGGING: u32 = 1 << 13;
+/// The first bit apps' `StateKey`s get (`crate::condition`).
+pub(crate) const FIRST_APP_STATE: u32 = 14;
 
 pub(crate) use crate::reactive::attach::{Attached, ElementText};
 
@@ -61,13 +76,16 @@ pub(crate) fn transform_text(text: &str, transform: Transform) -> String {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct IconPaint {
     pub data: &'static str,
+    /// The path drawn right to left, for an icon that points along the line.
+    pub mirrored: Option<&'static str>,
     pub stroke_width: f32,
     pub fill: bool,
 }
 
+crate::open_enum! {
 /// Where an anchored overlay sits relative to its trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Placement {
+pub enum Placement in placement_views {
     Top,
     TopStart,
     TopEnd,
@@ -80,6 +98,7 @@ pub enum Placement {
     RightStart,
     /// The center of the window, as a dialog.
     Center,
+}
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,7 +167,7 @@ const LOOP_FRAMES: u32 = 3;
 /// An element's visual data: the context of its layout node.
 pub(crate) struct Node {
     pub kind: NodeKind,
-    pub state: u8,
+    pub state: u32,
     pub focusable: bool,
     /// Focusable, but Tab passes over it (a roving tab stop: arrows move
     /// focus within a group, which has one stop).
@@ -159,6 +178,12 @@ pub(crate) struct Node {
     /// What the next frame needs for it (`frame::dirty` flags); on the
     /// dirty list when nonzero.
     queued: u8,
+    /// How its min-content treats words, for its text's min-content width
+    /// and its children's floor (from its layout parameters).
+    floor: crate::style::ContentFloor,
+    /// Whether it lays out right to left (its layout rules' `Dir`): it is
+    /// drawn and hit with its sides traded (`frame::sided`).
+    pub(crate) rtl: bool,
     // Paint inputs (`inputs::Watched`): every write is noted.
     pub hidden: Watched<bool, { class::VISIBILITY }>,
     /// Whether the style sets any text property; painting passes the
@@ -167,6 +192,8 @@ pub(crate) struct Node {
     /// How many children have a nonzero z-index; painting sorts only then.
     /// Saturates and then stays at `u16::MAX`: painting then always sorts.
     z_children: u16,
+    /// Its id: 4 bytes, so an element with only an id needs no `Extra`.
+    id: Option<crate::name::Id>,
     /// The frame that last recomputed its segment (frame numbers modulo
     /// 2^32: only compared for equality with the current frame).
     painted: u32,
@@ -208,9 +235,21 @@ pub(crate) struct Extra {
     /// In the arena of the scope that mounted the element, which removes
     /// the element before freeing it.
     pub handlers: Option<Attached<crate::events::Handlers<'static>>>,
-    pub id: Option<ElementText>,
-    pub group: Option<ElementText>,
-    state_signal: Option<RawSignal<u8>>,
+    pub group: Option<crate::name::NameId>,
+    /// Its peer name: later siblings style themselves by its states.
+    pub peer: Option<crate::name::NameId>,
+    /// Its container name, for container conditions.
+    pub container: Option<crate::name::NameId>,
+    /// The state bits in the low half and, for an element that asks
+    /// (`State::has`), its subtree's in the high half.
+    state_signal: Option<RawSignal<u64>>,
+    /// Whether `has` bits are kept for it, and their value.
+    watches_has: bool,
+    has: u32,
+    /// Its layout facts, packed (`condition::Fact`), for elements that ask.
+    facts_signal: Option<RawSignal<u64>>,
+    /// Its style's layers and what each sets (`Command::Layers`).
+    layers: Option<Box<[(String, Vec<&'static str>)]>>,
     pub scroll: Watched<Option<Scroll>, { class::SCROLL_SETUP }>,
     pub canvas: Watched<Option<Rc<Vec<CanvasOp>>>, { class::CREATED }>,
     pub icon: Watched<Option<IconPaint>, { class::CREATED }>,
@@ -287,13 +326,13 @@ impl Node {
     }
 
     #[inline]
-    pub(crate) fn id(&self) -> Option<&str> {
-        self.extra().and_then(|extra| extra.id.as_ref().map(ElementText::as_str))
+    pub(crate) fn id(&self) -> Option<crate::name::Id> {
+        self.id
     }
 
     #[inline]
-    pub(crate) fn group(&self) -> Option<&str> {
-        self.extra().and_then(|extra| extra.group.as_ref().map(ElementText::as_str))
+    pub(crate) fn group(&self) -> Option<crate::name::NameId> {
+        self.extra().and_then(|extra| extra.group)
     }
 
     #[inline]
@@ -317,7 +356,17 @@ impl Node {
     }
 
     #[inline]
-    fn state_signal(&self) -> Option<RawSignal<u8>> {
+    pub(crate) fn peer(&self) -> Option<crate::name::NameId> {
+        self.extra().and_then(|extra| extra.peer)
+    }
+
+    #[inline]
+    pub(crate) fn container(&self) -> Option<crate::name::NameId> {
+        self.extra().and_then(|extra| extra.container)
+    }
+
+    #[inline]
+    fn state_signal(&self) -> Option<RawSignal<u64>> {
         self.extra().and_then(|extra| extra.state_signal)
     }
 
@@ -337,8 +386,11 @@ impl Node {
             inert: false,
             queued: 0,
             hidden: Watched::new(false),
+            floor: crate::style::ContentFloor::None,
+            rtl: false,
             sets_text: Watched::new(false),
             z_children: 0,
+            id: None,
             painted: 0,
             moved: 0,
             style: Watched::new(style),
@@ -353,6 +405,12 @@ impl Node {
 
 pub(crate) struct Graph {
     tree: LayoutTree<Node>,
+    /// The elements holding sticky (`Style::sticky`): where they show
+    /// follows their scroller's offset and the layout.
+    sticky: Vec<El>,
+    /// How many elements keep `has` bits: state changes walk their
+    /// ancestors only while there are some.
+    has_watchers: usize,
     pub(crate) text: TextSystem,
     pub body: El,
     pub overlay: El,
@@ -393,6 +451,14 @@ pub(crate) struct Graph {
     dismissable: Vec<El>,
     /// Elements whose size reads the window (`w_screen`, `h_screen`).
     screen_sized: Vec<El>,
+    /// The source order of the children of parents whose children use
+    /// `order`: the layout tree holds them in layout order.
+    reading: hashbrown::HashMap<El, Vec<El>>,
+    /// The layout rules in effect (`style::LayoutDefaults`).
+    pub(crate) layout_defaults: crate::style::LayoutDefaults,
+    /// Elements by id (indexed by the id's dense index), for lookups and
+    /// the duplicate check.
+    ids: Vec<Option<El>>,
     /// Recently stored styles: elements styled alike share one.
     styles: Styles,
     /// Counts layouts and scrolls; the paint that recorded the extents saw
@@ -430,14 +496,47 @@ struct HitSearch<'a> {
     graph: &'a Graph,
     x: i32,
     y: i32,
-    places: Vec<(i32, i32)>,
+    /// The shift and the rotations around the element being searched. Under
+    /// a rotation the shift is where it began, and later scroll offsets are
+    /// in the map (as `frame::Place` keeps them).
+    places: Vec<((i32, i32), Option<frame::Mat>)>,
     lists: Vec<Vec<El>>,
 }
 
 impl HitSearch<'_> {
-    fn holds(&self, r: &IRect) -> bool {
-        let (dx, dy) = self.places.last().copied().unwrap_or_default();
-        crate::space::holds(r, dx, dy, self.x, self.y)
+    /// Whether `r`, in content space at `place`, holds the pixel: under a
+    /// rotation, the pixel's center mapped back into content space.
+    fn holds_at(&self, r: &IRect, ((dx, dy), matrix): ((i32, i32), Option<frame::Mat>)) -> bool {
+        match matrix {
+            None => crate::space::holds(r, dx, dy, self.x, self.y),
+            Some(m) => {
+                let (x, y) = m.inverse().apply((self.x - dx) as f32 + 0.5, (self.y - dy) as f32 + 0.5);
+                (r.x0 as f32) <= x && x < r.x1 as f32 && (r.y0 as f32) <= y && y < r.y1 as f32
+            }
+        }
+    }
+
+    /// The pixel's center in content space at `place` (mapped back through
+    /// the rotations, as `holds_at` maps it).
+    fn center_at(&self, ((dx, dy), matrix): ((i32, i32), Option<frame::Mat>)) -> (f32, f32) {
+        let (x, y) = ((self.x - dx) as f32 + 0.5, (self.y - dy) as f32 + 0.5);
+        match matrix {
+            None => (x, y),
+            Some(m) => m.inverse().apply(x, y),
+        }
+    }
+
+    fn place(&self) -> ((i32, i32), Option<frame::Mat>) {
+        self.places.last().copied().unwrap_or(((0, 0), None))
+    }
+
+    /// The place of `el` itself: its own rotation added.
+    fn own(&self, el: El) -> ((i32, i32), Option<frame::Mat>) {
+        let (shift, matrix) = self.place();
+        match frame::rotation_at(&self.graph.tree, el, self.graph.scale) {
+            Some(r) => (shift, Some(matrix.map_or(r, |m| m.then(r)))),
+            None => (shift, matrix),
+        }
     }
 }
 
@@ -452,12 +551,30 @@ impl crate::hit::Hit for HitSearch<'_> {
         self.graph.data(el).is_some_and(frame::clips)
     }
 
+    /// Through its own rotation: a rotated element is hit where it shows.
+    /// Its rounded corners count: the pixel's center must be within them,
+    /// on the shape its quad and its clip are painted with
+    /// (`frame::shown_shape`, through `paint::corner_radii`). A clipping
+    /// element's children are searched only where it holds the pixel, so a
+    /// rounded clip cuts what is hit as it cuts what is seen.
     fn inside_at(&self, el: El) -> bool {
-        frame::device_bounds(&self.graph.tree, el, self.graph.scale).is_some_and(|bounds| self.holds(&bounds))
+        let place = self.own(el);
+        if !frame::device_bounds(&self.graph.tree, el, self.graph.scale).is_some_and(|bounds| self.holds_at(&bounds, place)) {
+            return false;
+        }
+        let Some((shape, radii)) = frame::shown_shape(&self.graph.tree, el) else { return true };
+        if radii.iter().all(|r| *r <= 0.0) {
+            return true;
+        }
+        let s = self.graph.scale;
+        let (x, y) = self.center_at(place);
+        crate::paint::within_corners([shape.x * s, shape.y * s, shape.width * s, shape.height * s], radii.map(|r| r * s), x, y)
     }
 
+    /// Its extent is in its parent's content space (a rotated element's
+    /// holds its subtree rotated).
     fn in_extent_at(&self, el: El) -> bool {
-        self.graph.data(el).is_some_and(|data| self.holds(&data.extent.get()))
+        self.graph.data(el).is_some_and(|data| self.holds_at(&data.extent.get(), self.place()))
     }
 
     fn takes_at(&self, el: El) -> bool {
@@ -466,14 +583,17 @@ impl crate::hit::Hit for HitSearch<'_> {
 
     fn enter(&mut self, el: El) -> Vec<El> {
         let mut kids = self.lists.pop().unwrap_or_default();
-        let shift = self.places.last().copied().unwrap_or_default();
+        let (shift, matrix) = self.own(el);
         let Some(data) = self.graph.data(el) else {
             kids.clear();
-            self.places.push(shift);
+            self.places.push((shift, matrix));
             return kids;
         };
         let (sx, sy) = frame::scroll_shift(data, self.graph.scale);
-        self.places.push(crate::space::scrolled(shift.0, shift.1, sx, sy));
+        match matrix {
+            Some(m) => self.places.push((shift, Some(m.then(frame::Mat::translation(-(sx as f32), -(sy as f32)))))),
+            None => self.places.push((crate::space::scrolled(shift.0, shift.1, sx, sy), None)),
+        }
         Graph::paint_order(&self.graph.tree, el, data, &mut kids);
         kids
     }
@@ -503,10 +623,29 @@ fn style_classes(old: &Style, new: &Style) -> u32 {
     if old.clip != new.clip {
         classes |= class::CLIP;
     }
-    if old.z != new.z {
+    // A transform moves the subtree's drawing (its segments, what its
+    // children are passed), its clip and where it may paint; so does
+    // holding sticky.
+    if old.transform != new.transform || old.sticky != new.sticky {
+        classes |= class::INHERITED | class::LAYOUT | class::CLIP;
+    }
+    if paint_z(old) != paint_z(new) {
         classes |= class::Z;
     }
     classes
+}
+
+/// The z-index an element paints and is hit at: its own, or for a sticky
+/// element without one 1, so it shows over the siblings scrolled under it
+/// (as CSS paints a positioned box over its in-flow siblings).
+pub(crate) fn paint_z(style: &Style) -> i32 {
+    if style.z == 0 && style.sticky.is_some() { 1 } else { style.z }
+}
+
+/// Whether a style moves where its element shows at paint time (a
+/// transform, or holding sticky): its ancestors are walked for it.
+fn moves(style: &Style) -> bool {
+    style.transform.is_some() || style.sticky.is_some()
 }
 
 /// Whether a style's lengths read the window size.
@@ -583,6 +722,11 @@ pub(crate) enum Command {
     ScrollTo(El, (f32, f32)),
     /// A state assistive technology reads.
     State(El, crate::a11y::State, bool),
+    /// An app's state (`StateKey`), as its bit.
+    StateBit(El, u32, bool),
+    /// The style layers that resolve an element's style and what each
+    /// sets, in resolution order, for the inspector.
+    Layers(El, Vec<(String, Vec<&'static str>)>),
     /// A range's value, minimum and maximum, for assistive technology.
     Value(El, Option<[f32; 3]>),
     /// The value as text, for assistive technology.
@@ -652,8 +796,17 @@ impl Graph {
                     }
                 }
                 Command::State(el, state, on) => {
-                    if let Some(data) = self.data_mut(el) {
+                    if state.is_semantic()
+                        && let Some(data) = self.data_mut(el)
+                    {
                         data.extra_mut().semantics.get_or_insert_with(Default::default).set(state, on);
+                    }
+                    self.set_state_bit(el, state.bit(), on);
+                }
+                Command::StateBit(el, bit, on) => self.set_state_bit(el, bit, on),
+                Command::Layers(el, layers) => {
+                    if let Some(data) = self.data_mut(el) {
+                        data.extra_mut().layers = Some(layers.into_boxed_slice());
                     }
                 }
             }
@@ -685,12 +838,13 @@ pub(crate) fn install(width: f32, height: f32) {
     let mut tree: LayoutTree<Node> = LayoutTree::new();
     let body = tree.root();
     let body_style = Rc::new(Style::default());
-    let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, nowrap: false, parent_fit: [false; 2] });
+    let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, no_wrap: false, parent_fit: [false; 2], parent_floor: crate::style::ContentFloor::None, defaults: crate::style::LayoutDefaults::CRAFT, scroll: [false; 2] });
     // A fresh tree's root always takes these; the results carry nothing.
     let _ = tree.update_node_params(&body, body_params);
     let _ = tree.update_node_context(&body, Some(Node::new(NodeKind::Body, body_style)));
     let mut graph = Graph {
         tree,
+        has_watchers: 0,
         text,
         body,
         overlay: body,
@@ -711,11 +865,15 @@ pub(crate) fn install(width: f32, height: f32) {
         watched: Vec::new(),
         scrolled: Vec::new(),
         anchored: Vec::new(),
+        sticky: Vec::new(),
         dismissable: Vec::new(),
         focus_return: None,
         modals: Vec::new(),
         modal_focus: None,
         screen_sized: Vec::new(),
+        reading: hashbrown::HashMap::new(),
+        layout_defaults: crate::style::LayoutDefaults::CRAFT,
+        ids: Vec::new(),
         styles: Styles::default(),
         geometry_epoch: 1,
         extents_epoch: 0,
@@ -731,7 +889,9 @@ pub(crate) fn install(width: f32, height: f32) {
     // The overlay layer: a window-sized absolute layer above everything,
     // which lets pointer events through except where its content is.
     if let Some(overlay) = graph.create(NodeKind::Box, body, None) {
-        let mut style = Style { position: crate::style::Position::Absolute, pointer_events: false, ..Style::default() };
+        // Its children are each out of the flow, placed by their insets or
+        // their anchors (`overlay`).
+        let mut style = Style { position: crate::style::Position::Absolute, display: crate::style::Display::Overlay, pointer_events: false, ..Style::default() };
         style.inset = [Some(crate::style::Inset::Px(0.0)); 4];
         style.z = i32::MAX;
         graph.set_style(overlay, style);
@@ -759,23 +919,24 @@ pub(crate) fn uninstall() {
 /// The runtime signals a graph made: its viewport's and its elements'.
 struct GraphSignals {
     viewport: RawSignal<Xy<f32>>,
-    elements: Vec<(Option<RawSignal<u8>>, Option<RawSignal<Bounds>>)>,
+    elements: Vec<(Option<RawSignal<u64>>, Option<RawSignal<Bounds>>, Option<RawSignal<u64>>)>,
 }
 
 impl GraphSignals {
     /// Dispose them: the graph that made them is gone.
     fn release(self) {
         self.viewport.dispose();
-        for (state, bounds) in self.elements {
+        for (state, bounds, facts) in self.elements {
             state.iter().for_each(RawSignal::dispose);
             bounds.iter().for_each(RawSignal::dispose);
+            facts.iter().for_each(RawSignal::dispose);
         }
     }
 }
 
 impl Graph {
     fn signals(&self) -> GraphSignals {
-        let elements = self.all().into_iter().filter_map(|el| self.data(el)).map(|data| (data.state_signal(), data.bounds_signal())).collect();
+        let elements = self.all().into_iter().filter_map(|el| self.data(el)).map(|data| (data.state_signal(), data.bounds_signal(), data.extra().and_then(|extra| extra.facts_signal))).collect();
         GraphSignals { viewport: self.viewport_signal, elements }
     }
 }
@@ -868,19 +1029,199 @@ impl Graph {
         let style = self.styles.intern(Style::default());
         let parent_style = self.data(parent).map(|data| data.style.clone());
         let parent_fit = self.fit_of(parent);
-        let params = layout_params(&style, parent_style.as_deref(), &ParamsContext { kind, viewport: self.viewport, hidden: false, nowrap: false, parent_fit });
-        let child = self.tree.add_node_with_context(&parent, params, Node::new(kind, style)).ok()?;
+        let parent_floor = self.floor_of(parent);
+        let context = ParamsContext { kind, viewport: self.viewport, hidden: false, no_wrap: false, parent_fit, parent_floor, defaults: self.layout_defaults, scroll: [false; 2] };
+        let params = layout_params(&style, parent_style.as_deref(), &context);
+        let mut node = Node::new(kind, style.clone());
+        node.floor = crate::style::content_floor(&style, &params, &context);
+        node.rtl = context.defaults.dir == crate::style::Dir::Rtl;
+        let child = self.tree.add_node_with_context(&parent, params, node).ok()?;
         if let Some(before) = before.and_then(|before| before.as_child()) {
             let _ = self.tree.move_node(&child, Destination::Before(&before));
         }
         let el = NodeId::from(child);
+        // Made under the window's rules: under a scope or edit with other
+        // rules (a direction, a shrink rule), its parameters follow those.
+        if self.layout_rules(el) != self.layout_defaults {
+            self.refresh_params(el);
+        }
+        if let Some(list) = self.reading.get_mut(&parent) {
+            let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
+            list.insert(at, el);
+        }
         self.drop_index(parent);
         if kind == NodeKind::Text {
             self.refresh_text(el, true);
         }
         self.note_new(el, class::CREATED);
         self.layout_dirty = true;
+        self.apply_order(parent);
+        self.repaint_rules(parent);
         Some(el)
+    }
+
+    /// Lay every element out again under `defaults`.
+    pub(crate) fn set_layout_defaults(&mut self, defaults: crate::style::LayoutDefaults) {
+        if self.layout_defaults == defaults {
+            return;
+        }
+        self.layout_defaults = defaults;
+        let mut stack = alloc::vec![self.body];
+        while let Some(el) = stack.pop() {
+            self.refresh_params(el);
+            stack.extend(self.children(el));
+        }
+        self.layout_dirty = true;
+    }
+
+    /// The layout rules `el` lays out under (`style::LayoutDefaults`),
+    /// resolved down its ancestors: each node's mode (its own edit, else its
+    /// parent's child edit, else its parent's mode, else `Inherit::DEFAULT`),
+    /// its base from that mode (a terminal, or a lookup with its fallback),
+    /// then its parent's child edit and its own edit over the base. Every
+    /// step reads only ancestors, so it always ends.
+    pub(crate) fn layout_rules(&self, el: El) -> crate::style::LayoutDefaults {
+        use crate::style::{Inherit, LayoutDefaults, LayoutEdit, Lookup, ScopeRules, Terminal};
+        struct Resolved {
+            rules: LayoutDefaults,
+            offers: bool,
+            mode: Inherit<LayoutDefaults>,
+            scope: Option<ScopeRules>,
+        }
+        let mut chain = Vec::new();
+        let mut at = Some(el);
+        while let Some(node) = at {
+            chain.push(node);
+            at = self.parent(node);
+        }
+        chain.reverse();
+        let window = self.layout_defaults;
+        let terminal = |t: Terminal<LayoutDefaults>| match t {
+            Terminal::Root => window,
+            Terminal::Value(rules) => rules,
+        };
+        let same = |a: Option<ScopeRules>, b: Option<ScopeRules>| a.map(|s| s.id) == b.map(|s| s.id);
+        let mut done: Vec<Resolved> = Vec::with_capacity(chain.len());
+        for (i, &node) in chain.iter().enumerate() {
+            let previous = i.checked_sub(1).map(|p| &done[p]);
+            let Some(data) = self.data(node) else {
+                done.push(Resolved { rules: window, offers: true, mode: Inherit::DEFAULT, scope: None });
+                continue;
+            };
+            let style = &data.style;
+            let parent_edit = i.checked_sub(1).and_then(|p| self.data(chain[p])).map_or(LayoutEdit::new(), |p| p.style.layout_for_children);
+            // Its scope: the one it was built in; a text run is in its element's.
+            let scope = style.layout.or_else(|| if data.kind == NodeKind::Text { previous.and_then(|p| p.scope) } else { None });
+            let mode = style.layout_edit.inherit.or(parent_edit.inherit).or(previous.map(|p| p.mode)).unwrap_or(Inherit::DEFAULT);
+            let offers = style.layout_edit.offers.or(parent_edit.offers).unwrap_or(true);
+            let base = match mode {
+                Inherit::From(t) => terminal(t),
+                Inherit::Nearest(Lookup::Parent, or) => match previous {
+                    Some(parent) if parent.offers => parent.rules,
+                    _ => terminal(or),
+                },
+                Inherit::Nearest(Lookup::Scope, or) => scope.map_or(terminal(or), |scope| scope.rules),
+                Inherit::Nearest(Lookup::Offering, or) => {
+                    // Up the nodes: a scope entered between a node and its
+                    // parent is nearer than the parent.
+                    let mut j = i;
+                    let mut found = None;
+                    loop {
+                        let here = if j == i { scope } else { done[j].scope };
+                        let above = j.checked_sub(1).and_then(|p| done[p].scope);
+                        if !same(here, above) && let Some(entered) = here {
+                            found = Some(entered.rules);
+                            break;
+                        }
+                        if j == 0 {
+                            break;
+                        }
+                        if done[j - 1].offers {
+                            found = Some(done[j - 1].rules);
+                            break;
+                        }
+                        j -= 1;
+                    }
+                    found.unwrap_or(terminal(or))
+                }
+            };
+            let rules = style.layout_edit.apply(parent_edit.apply(base));
+            done.push(Resolved { rules, offers, mode, scope });
+        }
+        done.last().map_or(window, |last| last.rules)
+    }
+
+    /// A container with gap rules repaints when its children change.
+    fn repaint_rules(&mut self, parent: El) {
+        if self.data(parent).is_some_and(|data| data.style.gap_rules.iter().any(Option::is_some)) {
+            let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
+            self.invalidate_with(parent, flags & !frame::dirty::REGION);
+        }
+    }
+
+    /// Lay `parent`'s children out by `order`, ties in source order.
+    fn apply_order(&mut self, parent: El) {
+        let Some(list) = self.reading.get(&parent) else { return };
+        let mut desired = list.clone();
+        desired.retain(|&el| self.data(el).is_some());
+        desired.sort_by_key(|&el| self.data(el).map_or(0, |data| data.style.order));
+        if desired.iter().all(|&el| self.data(el).is_none_or(|data| data.style.order == 0)) {
+            // Back to source order: no separate reading order needed.
+            self.reading.remove(&parent);
+        }
+        if desired == self.children(parent) {
+            return;
+        }
+        for &el in &desired {
+            if let Some(child) = el.as_child() {
+                let _ = self.tree.move_node(&child, Destination::LastChildOf(&parent));
+                self.note_new(el, class::ORDER);
+            }
+        }
+        self.drop_index(parent);
+        self.layout_dirty = true;
+    }
+
+    /// Give `el` its id. Two live elements with one id are a mistake (a
+    /// list keyed wrongly, a copy-pasted id): warned about, and lookups find
+    /// the newer.
+    pub(crate) fn set_id(&mut self, el: El, id: crate::name::Id) {
+        if let Some(data) = self.data_mut(el) {
+            data.id = Some(id);
+        }
+        if self.ids.len() <= id.index() {
+            self.ids.resize(id.index() + 1, None);
+        }
+        if let Some(other) = self.ids[id.index()]
+            && other != el
+            && self.data(other).is_some()
+        {
+            crate::log::warn(alloc::format!("duplicate id {id} (2 live elements)"));
+        }
+        self.ids[id.index()] = Some(el);
+    }
+
+    /// The live element with `id`.
+    pub(crate) fn find_id(&self, id: crate::name::Id) -> Option<El> {
+        self.ids.get(id.index()).copied().flatten().filter(|&el| self.data(el).is_some())
+    }
+
+    /// The live element whose id's text form is `text`
+    /// (`Page::Issues / Issues::Row(42)`): for scripts outside Rust.
+    pub(crate) fn find_id_text(&self, text: &str) -> Option<El> {
+        self.ids.iter().flatten().copied().find(|&el| self.data(el).and_then(Node::id).is_some_and(|id| alloc::format!("{id}") == text))
+    }
+
+    /// The id of `el` or of its nearest ancestor that has one.
+    pub(crate) fn nearest_id(&self, el: El) -> Option<crate::name::Id> {
+        let mut at = Some(el);
+        while let Some(el) = at {
+            if let Some(id) = self.data(el).and_then(Node::id) {
+                return Some(id);
+            }
+            at = self.parent(el);
+        }
+        None
     }
 
     /// Remove `el` and its subtree.
@@ -888,7 +1229,7 @@ impl Graph {
         let Some(child) = el.as_child() else { return };
         let parent = self.parent(el);
         if let Some(parent) = parent
-            && self.data(el).is_some_and(|data| data.style.z != 0)
+            && self.data(el).is_some_and(|data| paint_z(&data.style) != 0)
             && let Some(parent) = self.data_mut(parent)
         {
             parent.z_children = z_less(parent.z_children);
@@ -900,26 +1241,70 @@ impl Graph {
         }
         self.release_focus(el);
         // The signals the graph made for the subtree go with it.
-        let mut signals: Vec<(Option<RawSignal<u8>>, Option<RawSignal<Bounds>>)> = Vec::new();
+        let mut signals: Vec<(Option<RawSignal<u64>>, Option<RawSignal<Bounds>>, Option<RawSignal<u64>>)> = Vec::new();
+        let mut watchers = 0;
         let mut stack = alloc::vec![el];
+        let mut ids = Vec::new();
+        let mut unstuck = Vec::new();
         while let Some(at) = stack.pop() {
             if let Some(data) = self.data(at) {
-                signals.push((data.state_signal(), data.bounds_signal()));
+                signals.push((data.state_signal(), data.bounds_signal(), data.extra().and_then(|extra| extra.facts_signal)));
+                watchers += usize::from(data.extra().is_some_and(|extra| extra.watches_has));
+                if moves(&data.style) {
+                    frame::count_transformed(false);
+                }
+                if data.style.sticky.is_some() {
+                    unstuck.push(at);
+                }
+                ids.extend(data.id().map(|id| (id, at)));
             }
             stack.extend(self.children(at));
+        }
+        if !unstuck.is_empty() {
+            self.sticky.retain(|s| !unstuck.contains(s));
+        }
+        for (id, at) in ids {
+            if let Some(slot) = self.ids.get_mut(id.index())
+                && *slot == Some(at)
+            {
+                *slot = None;
+            }
         }
         if self.tree.remove(&child).is_err() {
             return;
         }
-        for (state, bounds) in signals {
+        if !self.reading.is_empty() {
+            if let Some(parent) = parent
+                && let Some(list) = self.reading.get_mut(&parent)
+            {
+                list.retain(|&x| x != el);
+            }
+            // The removed subtree's own reading orders go with it.
+            let tree = &self.tree;
+            self.reading.retain(|&key, _| tree.context(&key).ok().flatten().is_some());
+        }
+        if let Some(parent) = parent {
+            self.repaint_rules(parent);
+        }
+        self.has_watchers -= watchers;
+        // Its states no longer count toward its ancestors' `has` bits.
+        if let Some(parent) = parent {
+            self.refresh_has_above(parent);
+        }
+        for (state, bounds, facts) in signals {
             state.iter().for_each(RawSignal::dispose);
             bounds.iter().for_each(RawSignal::dispose);
+            facts.iter().for_each(RawSignal::dispose);
         }
         let live = |tree: &LayoutTree<Node>, el: &El| tree.params(el).is_ok();
         self.hovered.retain(|el| live(&self.tree, el));
         self.pressed.retain(|el| live(&self.tree, el));
         if self.focused.is_some_and(|el| !live(&self.tree, &el)) {
             self.focused = None;
+            // The removed subtree held the focus: its ancestors no longer do.
+            if let Some(parent) = parent {
+                self.set_focus_within(parent, false);
+            }
         }
         for registry in [&mut self.watched, &mut self.scrolled, &mut self.anchored, &mut self.dismissable, &mut self.screen_sized] {
             registry.retain(|el| live(&self.tree, el));
@@ -930,6 +1315,16 @@ impl Graph {
     /// Move `el` before `before` under its parent, or last.
     pub(crate) fn move_before(&mut self, el: El, before: Option<El>) {
         let Some(child) = el.as_child() else { return };
+        // Under a parent that uses `order`, this moves the source order.
+        if let Some(parent) = self.parent(el)
+            && let Some(list) = self.reading.get_mut(&parent)
+        {
+            list.retain(|&x| x != el);
+            let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
+            list.insert(at, el);
+            self.apply_order(parent);
+            return;
+        }
         let result = match before.and_then(|before| before.as_child()) {
             Some(before) => self.tree.move_node(&child, Destination::Before(&before)),
             None => match self.parent(el) {
@@ -954,12 +1349,26 @@ impl Graph {
         }
         let shared = self.styles.intern(style);
         let style = &*shared;
+        let was_sticky = self.data(el).is_some_and(|data| data.style.sticky.is_some());
+        if was_sticky != style.sticky.is_some() {
+            if style.sticky.is_some() {
+                self.sticky.push(el);
+            } else {
+                self.sticky.retain(|&s| s != el);
+            }
+        }
         let Some(data) = self.data_mut(el) else { return };
+        if moves(&data.style) != moves(style) {
+            frame::count_transformed(moves(style));
+        }
         let text_changed = data.style.text != style.text;
         let classes = style_classes(&data.style, &style);
-        let z_change = (data.style.z != 0) != (style.z != 0);
-        let (old_z, new_z) = (data.style.z, style.z);
-        let raised = style.z != 0;
+        let z_change = (paint_z(&data.style) != 0) != (paint_z(style) != 0);
+        let (old_z, new_z) = (paint_z(&data.style), paint_z(style));
+        let order_change = data.style.order != style.order;
+        let rules_change = data.style.layout != style.layout || data.style.layout_edit != style.layout_edit
+            || data.style.layout_for_children != style.layout_for_children;
+        let raised = paint_z(style) != 0;
         let screen_sized = reads_viewport(&style);
         let sets_text = style.text != crate::style::TextStyle::default();
         let mut change = data.style.set_as(shared.clone(), classes);
@@ -985,9 +1394,25 @@ impl Graph {
             }
         }
         self.note(el, change);
+        if order_change && let Some(parent) = self.parent(el) {
+            if !self.reading.contains_key(&parent) {
+                // Until now the layout order was the source order.
+                let children = self.children(parent);
+                self.reading.insert(parent, children);
+            }
+            self.apply_order(parent);
+        }
         self.refresh_params(el);
         for child in self.children(el) {
             self.refresh_params(child);
+        }
+        // Its layout rules pass down: the whole subtree lowers again.
+        if rules_change {
+            let mut stack = self.children(el);
+            while let Some(at) = stack.pop() {
+                self.refresh_params(at);
+                stack.extend(self.children(at));
+            }
         }
         if text_changed {
             self.refresh_text_subtree(el);
@@ -1048,9 +1473,15 @@ impl Graph {
 
     pub(crate) fn set_scroll(&mut self, el: El, scroll: Scroll) {
         if let Some(data) = self.data_mut(el) {
+            let became = data.scroll().map(|old| (old.x, old.y)) != Some((scroll.x, scroll.y));
             let change = data.extra_mut().scroll.set(Some(scroll));
             self.scrolled.push(el);
             self.note(el, change);
+            // Its layout parameters read the axes it scrolls on
+            // (`scroll_containers_shrink`).
+            if became {
+                self.refresh_params(el);
+            }
         }
     }
 
@@ -1077,7 +1508,29 @@ impl Graph {
                 }
             });
             self.note(el, change);
+            // What holds sticky in it moves against the scroll.
+            let held: Vec<El> = self.sticky.iter().copied().filter(|&s| self.scroller_of(s) == Some(el)).collect();
+            for s in held {
+                self.unstick(s);
+            }
         }
+    }
+
+    /// The nearest scroll container around `el`.
+    fn scroller_of(&self, el: El) -> Option<El> {
+        let mut at = self.parent(el);
+        while let Some(p) = at {
+            if self.data(p).is_some_and(|data| data.scroll().is_some()) {
+                return Some(p);
+            }
+            at = self.parent(p);
+        }
+        None
+    }
+
+    /// A sticky element's place changed: repaint it as a transform change.
+    fn unstick(&mut self, el: El) {
+        self.invalidate_with(el, crate::invalidation::flags_for(class::INHERITED | class::LAYOUT | class::CLIP));
     }
 
     /// How far `el`'s content can scroll on each axis it scrolls: its
@@ -1153,6 +1606,10 @@ impl Graph {
         [content_sized(params, Axis::X), content_sized(params, Axis::Y)]
     }
 
+    fn floor_of(&self, el: El) -> crate::style::ContentFloor {
+        self.data(el).map_or(crate::style::ContentFloor::None, |data| data.floor)
+    }
+
     /// Recompute `el`'s layout parameters, and its children's while the
     /// change reaches them (an explicit worklist: no recursion).
     fn refresh_params(&mut self, el: El) {
@@ -1167,19 +1624,13 @@ impl Graph {
         let parent = self.parent(el);
         let parent_style = parent.and_then(|parent| self.data(parent)).map(|parent| parent.style.clone());
         let parent_fit = parent.map_or([false; 2], |parent| self.fit_of(parent));
-        let nowrap = if data.kind == NodeKind::Text { data.text_style().nowrap } else { false };
-        let mut params = layout_params(&data.style, parent_style.as_deref(), &ParamsContext { kind: data.kind, viewport: self.viewport, hidden: *data.hidden, nowrap, parent_fit });
-        // A scroll container sized by its content on an axis it scrolls
-        // shrinks to the space it is given there, so its content scrolls
-        // instead of growing it (no `min-h-0` needed, as CSS needs for a
-        // scrolling flex item).
-        if let Some(scroll) = data.scroll() {
-            for (axis, scrolls) in [(Axis::X, scroll.x), (Axis::Y, scroll.y)] {
-                if scrolls && params.size[axis] == Size::FitContent && params.max_size[axis].is_none() && !params.free_placement {
-                    params.max_size[axis] = Some(Size::Fill);
-                }
-            }
-        }
+        let parent_floor = parent.map_or(crate::style::ContentFloor::None, |parent| self.floor_of(parent));
+        let no_wrap = if data.kind == NodeKind::Text { data.text_style().no_wrap } else { false };
+        let defaults = self.layout_rules(el);
+        let scroll = data.scroll().map_or([false; 2], |scroll| [scroll.x, scroll.y]);
+        let context = ParamsContext { kind: data.kind, viewport: self.viewport, hidden: *data.hidden, no_wrap, parent_fit, parent_floor, defaults, scroll };
+        let mut params = layout_params(&data.style, parent_style.as_deref(), &context);
+        let floor = crate::style::content_floor(&data.style, &params, &context);
         if let Some((x, y)) = data.anchor_position() {
             params.free_placement = true;
             params.position = Xy::new(Pos::Pixels(x), Pos::Pixels(y));
@@ -1195,13 +1646,38 @@ impl Graph {
         // merged in) and ignores an update that changes nothing.
         let Ok(&before) = self.tree.params(&el) else { return };
         let fit_before = self.fit_of(el);
+        let floor_before = self.floor_of(el);
         if self.tree.update_node_params(&el, params).is_err() {
             return;
         }
-        if self.tree.params(&el).is_ok_and(|after| *after != before) {
+        let rtl = defaults.dir == crate::style::Dir::Rtl;
+        if self.data(el).is_some_and(|data| data.rtl != rtl) {
+            if let Some(data) = self.data_mut(el) {
+                data.rtl = rtl;
+            }
+            // Drawn mirrored now, and its text runs the other way.
+            self.invalidate_with(el, crate::invalidation::flags_for(class::INHERITED | class::LAYOUT | class::CLIP | class::RADIUS));
+            if self.data(el).is_some_and(|data| data.kind == NodeKind::Text) {
+                self.refresh_text(el, true);
+            }
             self.layout_dirty = true;
-            // Children that stretch read whether this element fits its content.
-            if self.fit_of(el) != fit_before {
+        }
+        let floor_changed = floor != floor_before;
+        if floor_changed {
+            if let Some(data) = self.data_mut(el) {
+                data.floor = floor;
+            }
+            // Its text's min-content width changes with the same params.
+            if self.data(el).is_some_and(|data| data.kind == NodeKind::Text) {
+                let _ = self.tree.mark_content_changed(&el);
+                self.layout_dirty = true;
+            }
+        }
+        if self.tree.params(&el).is_ok_and(|after| *after != before) || floor_changed {
+            self.layout_dirty = true;
+            // Children that stretch read whether this element fits its
+            // content, and all read its floor.
+            if self.fit_of(el) != fit_before || floor_changed {
                 pending.extend(self.children(el));
             }
         }
@@ -1219,12 +1695,13 @@ impl Graph {
             italic: resolved.italic,
             tracking: resolved.tracking,
             line_height: resolved.line_height,
+            rtl: data.rtl,
         };
         let unchanged = data.text_style() == resolved && data.block().is_some_and(|block| block.format == format);
         if unchanged && !changed {
             return;
         }
-        let nowrap_changed = data.text_style().nowrap != resolved.nowrap;
+        let no_wrap_changed = data.text_style().no_wrap != resolved.no_wrap;
         // The text is read in place: the tree and the text system are
         // separate fields.
         let Some(data) = self.tree.context(&el).ok().flatten() else { return };
@@ -1238,7 +1715,7 @@ impl Graph {
             self.note(el, change);
         }
         let _ = self.tree.mark_content_changed(&el);
-        if nowrap_changed {
+        if no_wrap_changed {
             self.refresh_params(el);
         }
         self.layout_dirty = true;
@@ -1258,16 +1735,104 @@ impl Graph {
     }
 
     /// The interaction state of `el`. Reactive through its state signal.
-    pub(crate) fn state_signal(&mut self, el: El) -> Option<RawSignal<u8>> {
+    /// The signal of `el`'s state bits (low half) and, once it asks for
+    /// them (`watch_has`), its subtree's (high half).
+    pub(crate) fn state_signal(&mut self, el: El) -> Option<RawSignal<u64>> {
         let data = self.data_mut(el)?;
         if data.state_signal().is_none() {
-            let state = data.state;
-            data.extra_mut().state_signal = Some(RawSignal::new(state));
+            let value = u64::from(data.state) | (u64::from(data.extra().map_or(0, |extra| extra.has)) << 32);
+            data.extra_mut().state_signal = Some(RawSignal::new(value));
         }
         data.state_signal()
     }
 
-    pub(crate) fn set_state_bit(&mut self, el: El, bit: u8, on: bool) {
+    /// Keep `el`'s `has` bits from now on: the states it or any descendant
+    /// is in (`State::has`, a `:has()` restricted to states).
+    pub(crate) fn watch_has(&mut self, el: El) {
+        let Some(data) = self.data_mut(el) else { return };
+        if data.extra().is_some_and(|extra| extra.watches_has) {
+            return;
+        }
+        data.extra_mut().watches_has = true;
+        self.has_watchers += 1;
+        self.refresh_has(el);
+    }
+
+    /// Recompute a watcher's `has` bits from its subtree.
+    fn refresh_has(&mut self, el: El) {
+        let mut has = 0;
+        let mut stack = alloc::vec![el];
+        while let Some(at) = stack.pop() {
+            if let Some(data) = self.data(at) {
+                has |= data.state;
+            }
+            stack.extend(self.children(at));
+        }
+        let Some(data) = self.data_mut(el) else { return };
+        let extra = data.extra_mut();
+        if extra.has == has {
+            return;
+        }
+        extra.has = has;
+        if let Some(signal) = extra.state_signal {
+            signal.set(u64::from(data.state) | (u64::from(has) << 32));
+        }
+    }
+
+    /// Refresh the `has` bits of the watchers among `el` and its ancestors.
+    fn refresh_has_above(&mut self, el: El) {
+        if self.has_watchers == 0 {
+            return;
+        }
+        let mut at = Some(el);
+        while let Some(current) = at {
+            if self.data(current).and_then(Node::extra).is_some_and(|extra| extra.watches_has) {
+                self.refresh_has(current);
+            }
+            at = self.parent(current);
+        }
+    }
+
+    /// The nearest earlier sibling of `el`, or of an ancestor, named `name`
+    /// as a peer.
+    pub(crate) fn peer_of(&self, el: El, name: crate::name::NameId) -> Option<El> {
+        let mut at = el;
+        loop {
+            let parent = self.parent(at)?;
+            let siblings = self.children(parent);
+            let index = siblings.iter().position(|&s| s == at)?;
+            if let Some(&peer) = siblings[..index].iter().rev().find(|&&s| self.data(s).and_then(Node::peer) == Some(name)) {
+                return Some(peer);
+            }
+            at = parent;
+        }
+    }
+
+    /// The nearest ancestor of `el` that is a container named `name`, or
+    /// of any name.
+    pub(crate) fn container_of(&self, el: El, name: Option<crate::name::NameId>) -> Option<El> {
+        let mut at = self.parent(el);
+        while let Some(current) = at {
+            if let Some(found) = self.data(current).and_then(Node::container)
+                && name.is_none_or(|name| name == found)
+            {
+                return Some(current);
+            }
+            at = self.parent(current);
+        }
+        None
+    }
+
+    /// Set or clear `FOCUS_WITHIN` on `el` and every ancestor.
+    pub(crate) fn set_focus_within(&mut self, el: El, on: bool) {
+        let mut at = Some(el);
+        while let Some(current) = at {
+            self.set_state_bit(current, FOCUS_WITHIN, on);
+            at = self.parent(current);
+        }
+    }
+
+    pub(crate) fn set_state_bit(&mut self, el: El, bit: u32, on: bool) {
         let Some(data) = self.data_mut(el) else { return };
         let state = if on { data.state | bit } else { data.state & !bit };
         if state == data.state {
@@ -1275,12 +1840,14 @@ impl Graph {
         }
         data.state = state;
         if let Some(signal) = data.state_signal() {
-            signal.set(state);
+            let has = data.extra().map_or(0, |extra| extra.has);
+            signal.set(u64::from(state) | (u64::from(has) << 32));
         }
+        self.refresh_has_above(el);
     }
 
     /// The nearest ancestor of `el` (or `el`) in group `name`.
-    pub(crate) fn group_of(&self, el: El, name: &str) -> Option<El> {
+    pub(crate) fn group_of(&self, el: El, name: crate::name::NameId) -> Option<El> {
         let mut current = Some(el);
         while let Some(id) = current {
             let data = self.data(id)?;
@@ -1315,6 +1882,15 @@ impl Graph {
     /// Where `el` is drawn, in window coordinates.
     pub(crate) fn bounds(&self, el: El) -> Option<Bounds> {
         let rect = self.layout_rect(el)?;
+        // Where it shows: through paint-time transforms.
+        let rect = self.tree.view(&el).map_or(rect, |view| frame::transform_of(view).rect(&rect));
+        // Under a rotation: the bounds of its corners through the scrolls
+        // and rotations around it, in order.
+        if let Some(corners) = frame::shown_corners(&self.tree, el, &rect, self.scale) {
+            let (x0, x1) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+            let (y0, y1) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+            return Some(Bounds::new(x0, y0, x1 - x0, y1 - y0));
+        }
         let (dx, dy) = self.scroll_offset(el);
         Some(Bounds::new(rect.x - dx, rect.y - dy, rect.width, rect.height))
     }
@@ -1325,7 +1901,7 @@ impl Graph {
         let data = self.data(el)?;
         let block = data.block()?;
         let bounds = self.bounds(el)?;
-        let wrap = if data.text_style().nowrap { None } else { Some((bounds.width, self.scale)) };
+        let wrap = if data.text_style().no_wrap { None } else { Some((bounds.width, self.scale)) };
         let (x, y) = block.caret(byte, wrap);
         Some(Bounds::new(bounds.x + x, bounds.y + y, 1.0, block.format.line_height))
     }
@@ -1335,7 +1911,7 @@ impl Graph {
         let data = self.data(el)?;
         let block = data.block()?;
         let bounds = self.bounds(el)?;
-        let wrap = if data.text_style().nowrap { None } else { Some((bounds.width, self.scale)) };
+        let wrap = if data.text_style().no_wrap { None } else { Some((bounds.width, self.scale)) };
         Some(block.byte_at(x - bounds.x, y - bounds.y, wrap).min(data.text().len()))
     }
 
@@ -1355,6 +1931,26 @@ impl Graph {
     }
 
     /// A reactive accessor for `el`'s bounds, updated after every layout.
+    /// `el`'s layout facts, packed: bit 0 overflowing across, bit 1 down,
+    /// bit 2 first in its wrap line, bit 3 last, bit 4 in a wrap line; its
+    /// line in the high half.
+    fn facts_word(&self, el: El) -> u64 {
+        let Some(facts) = self.tree.view(&el).ok().and_then(|view| view.facts().ok()) else { return 0 };
+        let bit = |on: bool, at: u32| u64::from(on) << at;
+        bit(facts.overflowing[0], 0) | bit(facts.overflowing[1], 1) | bit(facts.first_in_line, 2) | bit(facts.last_in_line, 3) | bit(facts.line.is_some(), 4)
+            | (u64::from(facts.line.unwrap_or(0)) << 32)
+    }
+
+    /// The signal of `el`'s layout facts (`facts_word`), kept after each
+    /// layout with its bounds.
+    pub(crate) fn facts_signal(&mut self, el: El) -> Option<RawSignal<u64>> {
+        self.bounds_signal(el)?;
+        let word = self.facts_word(el);
+        let data = self.data_mut(el)?;
+        let extra = data.extra_mut();
+        Some(*extra.facts_signal.get_or_insert_with(|| RawSignal::new(word)))
+    }
+
     pub(crate) fn bounds_signal(&mut self, el: El) -> Option<RawSignal<Bounds>> {
         let current = self.bounds(el).unwrap_or_default();
         let data = self.data_mut(el)?;
@@ -1404,14 +2000,35 @@ impl Graph {
             self.layout_dirty = false;
             self.paint_dirty = true;
             self.geometry_epoch += 1;
-            let result = self.tree.solve_layout_with_measure(self.viewport, |_, node, wrap| {
-                let (width, height) = node.and_then(|node| node.block()).map_or((0.0, 0.0), |block| block.measure(wrap));
-                Xy::new(width, height)
-            });
+            let result = self.tree.solve_layout_with_text_measures(
+                self.viewport,
+                |_, node, wrap| {
+                    let (width, height) = node.and_then(|node| node.block()).map_or((0.0, 0.0), |block| block.measure(wrap));
+                    Xy::new(width, height)
+                },
+                // At min-content a line that does not wrap stays whole,
+                // words stay whole under `min_w_content`, and otherwise
+                // text breaks inside words, down to its widest glyph.
+                |_, node| {
+                    let Some(node) = node else { return 0.0 };
+                    let Some(block) = node.block() else { return 0.0 };
+                    if node.text_style().no_wrap {
+                        block.measure(None).0
+                    } else if node.floor == crate::style::ContentFloor::Words {
+                        block.min_content_width()
+                    } else {
+                        block.widest_glyph()
+                    }
+                },
+            );
             if let Err(error) = result {
                 crate::log::warn(alloc::format!("layout failed: {error:?}"));
             }
             self.place_anchored();
+        }
+        // A sticky element's offset reads the geometry around it.
+        for s in self.sticky.clone() {
+            self.unstick(s);
         }
         self.publish_bounds();
         // Content may have shrunk: keep every offset within its new limit.
@@ -1433,15 +2050,18 @@ impl Graph {
     /// before notified, so a frame's rounds are bounded by the tree depth.
     /// Changes left over wait for the next frame.
     pub(crate) fn publish_bounds(&mut self) {
-        let mut entries: Vec<(RawSignal<Bounds>, Bounds)> = Vec::new();
+        let mut entries: Vec<(RawSignal<Bounds>, Bounds, Option<(RawSignal<u64>, u64)>)> = Vec::new();
         let mut depths: Vec<u32> = Vec::new();
         let mut changed: Vec<bool> = Vec::new();
         for &el in &self.watched {
             let (Some(signal), Some(bounds)) = (self.data(el).and_then(|data| data.bounds_signal()), self.bounds(el)) else { continue };
             let depth = self.path(el).len() as u32;
-            changed.push(crate::reactive::untrack(|| signal.get()) != Some(bounds));
+            // Layout facts travel with the bounds, under the same depth rule.
+            let facts = self.data(el).and_then(|data| data.extra()).and_then(|extra| extra.facts_signal).map(|facts| (facts, self.facts_word(el)));
+            let facts_changed = facts.is_some_and(|(signal, word)| crate::reactive::untrack(|| signal.get()) != Some(word));
+            changed.push(crate::reactive::untrack(|| signal.get()) != Some(bounds) || facts_changed);
             depths.push(depth);
-            entries.push((signal, bounds));
+            entries.push((signal, bounds, facts));
         }
         let (deliver, next) = crate::notify_rounds::deliver::<crate::memory::Heap>(&depths, &changed, self.notify_floor);
         let left = changed.iter().filter(|&&c| c).count() > deliver.len();
@@ -1453,8 +2073,11 @@ impl Graph {
             self.notify_floor = next;
         }
         for index in deliver {
-            let (signal, bounds) = entries[index];
+            let (signal, bounds, facts) = entries[index];
             signal.set(bounds);
+            if let Some((signal, word)) = facts {
+                signal.set(word);
+            }
         }
     }
 
@@ -1552,11 +2175,11 @@ impl Graph {
             if let Some(role) = role
                 && role != Role::Presentation
             {
-                let name = match semantics.and_then(|s| s.label.as_ref()) {
-                    Some(label) => label.as_str().to_string(),
-                    None if data.kind == NodeKind::Text => data.text().to_string(),
-                    None if role.named_by_content() || role == Role::ListItem => self.text_content(el),
-                    None => String::new(),
+                let (name, label_message) = match semantics.and_then(|s| s.label.as_ref()) {
+                    Some(label) => (label.as_str().to_string(), semantics.and_then(|s| s.label_message)),
+                    None if data.kind == NodeKind::Text => (data.text().to_string(), semantics.and_then(|s| s.label_message)),
+                    None if role.named_by_content() || role == Role::ListItem => (self.text_content(el), self.content_message(el)),
+                    None => (String::new(), None),
                 };
                 if role.named_by_content() || role == Role::Text {
                     names_children = true;
@@ -1581,6 +2204,9 @@ impl Graph {
                     value: semantics.and_then(|s| s.value),
                     value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
+                    element: el,
+                    element_id: data.id(),
+                    label_message,
                 });
                 next_parent = Some(id);
             }
@@ -1595,8 +2221,8 @@ impl Graph {
     /// kind, resolved style, the layout parameters the engine got, bounds
     /// and extent, interaction state, queued frame flags, and what
     /// assistive technology sees. For `WebApp::inspect` and the harness.
-    pub(crate) fn inspect(&self, el: El) -> String {
-        let mut out = String::new();
+    pub(crate) fn inspect(&mut self, el: El) -> String {
+        let mut out = self.identity_header(el);
         for (depth, id) in self.path(el).into_iter().enumerate() {
             let Some(data) = self.data(id) else { continue };
             let label = data.id().map(|id| alloc::format!("#{id}")).unwrap_or_default();
@@ -1616,8 +2242,16 @@ impl Graph {
             ));
             let state = data.state;
             if state != 0 || data.queued != 0 {
-                out.push_str(&alloc::format!("   state hover {} active {} focus {} focus-visible {}; queued flags {:#06b}\n",
+                out.push_str(&alloc::format!("   state hover {} active {} focus {} focus-visible {} bits {state:#x}; queued flags {:#06b}\n",
                     state & HOVER != 0, state & ACTIVE != 0, state & FOCUS != 0, state & FOCUS_VISIBLE != 0, data.queued));
+            }
+            // Where each property came from: the layers in resolution order.
+            if let Some(layers) = data.extra().and_then(|extra| extra.layers.as_deref()) {
+                out.push_str("   layers (later win):");
+                for (layer, fields) in layers {
+                    out.push_str(&alloc::format!(" {layer} {{{}}};", fields.join(", ")));
+                }
+                out.push('\n');
             }
             if let Some(role) = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.role) {
                 out.push_str(&alloc::format!("   role {}\n", role.aria()));
@@ -1626,6 +2260,53 @@ impl Graph {
                 out.push_str(&alloc::format!("   text {:?}\n", data.text().to_string()));
             }
         }
+        out
+    }
+
+    /// The inspector's header: `el`'s headless identity (the nearest exposed
+    /// element at or above it: its id path, role, label, states) and a
+    /// harness target a test can paste.
+    fn identity_header(&mut self, el: El) -> String {
+        let nodes = self.accessibility();
+        let path = self.path(el);
+        let Some(node) = path.iter().find_map(|&at| nodes.iter().find(|node| node.element == at)) else { return String::new() };
+        let named = path.iter().find_map(|&at| self.data(at).and_then(Node::id));
+        let mut out = String::new();
+        out.push_str(&match named {
+            Some(id) => alloc::format!("identity {id}\n"),
+            None => String::from("identity (no id above)\n"),
+        });
+        let label = match node.label_message {
+            Some(message) => alloc::format!("{} (message)", crate::name::name_text(message)),
+            None if node.name.is_empty() => String::from("(unnamed)"),
+            None => alloc::format!("{:?} (text)", node.name),
+        };
+        let mut states = Vec::new();
+        for (on, name) in [(node.checked, "checked"), (node.selected, "selected"), (node.expanded, "expanded")] {
+            if let Some(on) = on {
+                states.push(alloc::format!("{name}: {on}"));
+            }
+        }
+        if node.disabled {
+            states.push(String::from("disabled"));
+        }
+        if node.focused {
+            states.push(String::from("focused"));
+        }
+        let states = if states.is_empty() { String::new() } else { alloc::format!("  [{}]", states.join(", ")) };
+        out.push_str(&alloc::format!("  {} {label}{states}\n", node.role.aria()));
+        let by_role = match node.label_message {
+            Some(message) => Some(alloc::format!("Role::{:?}.named({})", node.role, crate::name::name_text(message))),
+            None if !node.name.is_empty() => Some(alloc::format!("Role::{:?}.labeled({:?})", node.role, node.name)),
+            None => None,
+        };
+        let target = match (node.element_id, by_role, named) {
+            (Some(id), _, _) => alloc::format!("Id {id}"),
+            (None, Some(by_role), Some(scope)) => alloc::format!("within({scope}).click({by_role})"),
+            (None, Some(by_role), None) => by_role,
+            (None, None, _) => String::from("(none: give it an id or a name)"),
+        };
+        out.push_str(&alloc::format!("  target: {target}\n"));
         out
     }
 
@@ -1662,7 +2343,7 @@ impl Graph {
         }
         if data.z_children > 0 {
             // By z, ties in tree order (`zorder::z_order`, verified).
-            let z: Vec<i32> = out.iter().map(|child| tree.context(child).ok().flatten().map_or(0, |data| data.style.z)).collect();
+            let z: Vec<i32> = out.iter().map(|child| tree.context(child).ok().flatten().map_or(0, |data| paint_z(&data.style))).collect();
             let children = core::mem::take(out);
             for index in crate::zorder::z_order::<crate::memory::Heap>(&z) {
                 out.push(children[index]);
@@ -1681,7 +2362,7 @@ impl Graph {
 
     fn hit_with(&self, x: f32, y: f32, prune: bool) -> Option<El> {
         let pixel = |v: f32| crate::space::clamp(crate::math::floor(v * self.scale) as i64);
-        let mut search = HitSearch { graph: self, x: pixel(x), y: pixel(y), places: vec![(0, 0)], lists: Vec::new() };
+        let mut search = HitSearch { graph: self, x: pixel(x), y: pixel(y), places: vec![((0, 0), None)], lists: Vec::new() };
         crate::hit::hit::<crate::memory::Heap, _>(&mut search, self.body, prune)
     }
 
@@ -1722,7 +2403,11 @@ impl Graph {
         if el == self.overlay {
             return self.children(el).into_iter().filter(|root| !anchored.iter().any(|(_, anchored)| anchored == root)).collect();
         }
-        let mut children = self.children(el);
+        let visual = self.data(el).is_some_and(|data| data.style.reading_order == crate::style::ReadingOrder::Visual);
+        let mut children = match self.reading.get(&el) {
+            Some(list) if !visual => list.iter().copied().filter(|&child| self.data(child).is_some()).collect(),
+            _ => self.children(el),
+        };
         children.extend(anchored.iter().filter(|(to, _)| *to == el).map(|&(_, root)| root));
         children
     }
@@ -1806,7 +2491,7 @@ impl Graph {
                 }
                 focusable.push(at);
             }
-            stack.extend(self.children(at).into_iter().rev());
+            stack.extend(self.reading_children(at, &[]).into_iter().rev());
         }
         let selected = |&at: &El| self.data(at).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.selected == Some(true));
         focusable.iter().copied().find(selected).or_else(|| focusable.first().copied())
@@ -1823,7 +2508,7 @@ impl Graph {
             if data.focusable {
                 return Some(at);
             }
-            stack.extend(self.children(at).into_iter().rev());
+            stack.extend(self.reading_children(at, &[]).into_iter().rev());
         }
         None
     }
@@ -1843,6 +2528,26 @@ impl Graph {
     }
 
     /// The text shown by `el` and its descendants, for tests and lookups.
+    /// The message `el`'s content came from: its one visible text, if that
+    /// was made from a message.
+    pub(crate) fn content_message(&self, el: El) -> Option<crate::name::NameId> {
+        let mut found = None;
+        let mut texts = 0;
+        let mut stack = vec![el];
+        while let Some(id) = stack.pop() {
+            let Some(data) = self.data(id) else { continue };
+            if !Self::visible(data) {
+                continue;
+            }
+            if data.kind == NodeKind::Text && !data.text().is_empty() {
+                texts += 1;
+                found = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.label_message);
+            }
+            stack.extend(self.children(id));
+        }
+        if texts == 1 { found } else { None }
+    }
+
     pub(crate) fn text_content(&self, el: El) -> String {
         let mut out = String::new();
         let mut stack = vec![el];
@@ -1865,6 +2570,56 @@ impl Graph {
     }
 
     /// Every visible element, in tree order.
+    /// Every visible text run, in reading order.
+    pub(crate) fn texts(&self) -> Vec<String> {
+        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && !data.text().is_empty()).map(|data| String::from(data.text()))).collect()
+    }
+
+    /// Every visible text element with where its glyphs are drawn: each
+    /// line's box, as painting places them (wrapped at the element's
+    /// width unless it does not wrap; one line when it ends in an ellipsis).
+    pub(crate) fn text_inks(&self) -> Vec<(String, Bounds)> {
+        let mut out = Vec::new();
+        for el in self.all() {
+            let Some(data) = self.data(el) else { continue };
+            if data.kind != NodeKind::Text || data.text().trim().is_empty() {
+                continue;
+            }
+            let (Some(block), Some(bounds)) = (data.block(), self.bounds(el)) else { continue };
+            let sided = frame::sided(data);
+            let style = &*sided;
+            let content_x = bounds.x + style.padding[3] + style.border[3];
+            let content_y = bounds.y + style.padding[0] + style.border[0];
+            let width = bounds.width - style.padding[1] - style.padding[3] - style.border[1] - style.border[3];
+            let resolved = data.text_style();
+            let lines = if resolved.no_wrap { block.lines(None) } else { block.lines_within(width, self.scale) };
+            let lines = if resolved.ellipsis { &lines[..lines.len().min(1)] } else { &lines[..] };
+            let align = match frame::sided_align(resolved.align, data.rtl) {
+                crate::style::TextAlign::Left => 0.0,
+                crate::style::TextAlign::Center => 0.5,
+                crate::style::TextAlign::Right => 1.0,
+            };
+            let mut ink: Option<Bounds> = None;
+            for (row, line) in lines.iter().enumerate() {
+                // An ellipsis keeps a line within the element.
+                let line_width = if resolved.ellipsis { line.width.min(width) } else { line.width };
+                let x = content_x + (width - line_width) * align;
+                let rect = Bounds::new(x, content_y + row as f32 * block.format.line_height, line_width, block.format.line_height);
+                ink = Some(match ink {
+                    None => rect,
+                    Some(b) => {
+                        let (x0, y0) = (b.x.min(rect.x), b.y.min(rect.y));
+                        Bounds::new(x0, y0, (b.x + b.width).max(rect.x + rect.width) - x0, (b.y + b.height).max(rect.y + rect.height) - y0)
+                    }
+                });
+            }
+            if let Some(ink) = ink {
+                out.push((String::from(data.text()), ink));
+            }
+        }
+        out
+    }
+
     pub(crate) fn all(&self) -> Vec<El> {
         let mut order = Vec::new();
         let mut stack = vec![self.body];
@@ -1889,6 +2644,19 @@ impl Graph {
 
 #[cfg(test)]
 mod tests {
+
+    /// The ids this file names.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    #[allow(dead_code)]
+    enum Ids {
+        Title,
+        List,
+        Row(u32),
+        D(u32),
+    }
+
+    impl crate::name::IdKey for Ids {}
+
     use crate::prelude::*;
 
     /// After a paint, hit testing prunes subtrees by their recorded extents;
@@ -1896,16 +2664,16 @@ mod tests {
     #[test]
     fn pruned_hits_match_the_full_walk() {
         let mut h = Harness::new(300.0, 400.0, |_| {
-            v_flex()
+            column()
                 .p_2()
                 .gap_2()
-                .child(div().id("title").h_8().child("Rows"))
+                .child(column().id(Ids::Title).h_8().child("Rows"))
                 .child(
-                    v_flex()
-                        .id("list")
+                    column()
+                        .id(Ids::List)
                         .h_64()
                         .overflow_y_scroll()
-                        .children((0..40).map(|i| div().id(format!("row{i}")).h_6().px_2().child(format!("Row {i}")).on_click(|_| {}))),
+                        .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(format!("Row {i}")).on_click(|_| {}))),
                 )
                 .into_view()
         });
@@ -1921,7 +2689,7 @@ mod tests {
             });
         };
         check(&mut h);
-        h.scroll("#list", 90.0);
+        h.scroll(Ids::List, 90.0);
         check(&mut h);
     }
 
@@ -1951,7 +2719,7 @@ mod tests {
                     // with the row.
                     let held = cx.signal_with(Noisy(drops), Equals::Never);
                     let _ = held;
-                    div()
+                    column()
                         .h_4()
                         .child(text(move || format!("Row {}", row.get())))
                         .on_click(move |_| {
@@ -1989,9 +2757,9 @@ mod tests {
                     let view = show(
                         move || shown.get(),
                         move |_| {
-                            let mut node = div().w_4().h_4().bg(rgb(0x2563eb)).on_click(|_| {});
+                            let mut node = column().w_4().h_4().bg(rgb(0x2563eb)).on_click(|_| {});
                             for _ in 0..depth {
-                                node = div().child(node);
+                                node = column().child(node);
                             }
                             node.into_view()
                         },
@@ -2021,9 +2789,9 @@ mod tests {
         let before = crate::reactive::debug_counts();
         let h = Harness::new(300.0, 300.0, |cx| {
             let n = cx.signal(3i32);
-            v_flex()
-                .children((0..50).map(|i| div().id(format!("d{i}")).on_click(move |_| n.set(i)).child(text(move || alloc::format!("{}", n.get())))))
-                .child(show(move || n.get() > 1, |_| div().child("shown").into_view()))
+            column()
+                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |_| n.set(i)).child(text(move || alloc::format!("{}", n.get())))))
+                .child(show(move || n.get() > 1, |_| column().child("shown").into_view()))
                 .into_view()
         });
         drop(h);
@@ -2063,26 +2831,26 @@ mod tests {
     fn scroll_offsets_stay_within_the_content() {
         let (_root, ()) = root(|cx| {
         let rows = cx.signal(40usize);
-        let view = v_flex()
-            .id("list")
+        let view = column()
+            .id(Ids::List)
             .h_64()
             .overflow_y_scroll()
-            .child(for_each(move || (0..rows.get()).collect::<alloc::vec::Vec<_>>(), |i| *i, |_, i, _| div().h_6().child(format!("Row {}", i.get())).into_view()))
+            .child(for_each(move || (0..rows.get()).collect::<alloc::vec::Vec<_>>(), |i| *i, |_, i, _| column().h_6().child(format!("Row {}", i.get())).into_view()))
             .into_view();
         let mut h = Harness::mount(cx, 300.0, 400.0, view);
         let state = |h: &mut Harness| {
             h.frame();
             crate::graph::with(|graph| {
-                let el = graph.all().into_iter().find(|&el| graph.data(el).and_then(|data| data.id()) == Some("list")).unwrap();
+                let el = graph.all().into_iter().find(|&el| graph.data(el).and_then(|data| data.id()) == Some(Id::new(Ids::List))).unwrap();
                 let scroll = graph.data(el).and_then(|data| data.scroll()).unwrap();
                 (scroll.offset.1, scroll.max.1, crate::graph::frame::scroll_shift(graph.data(el).unwrap(), graph.scale).1)
             })
             .unwrap()
         };
-        h.scroll("#list", 10_000.0);
+        h.scroll(Ids::List, 10_000.0);
         let (offset, max, shift) = state(&mut h);
         assert!(max > 0.0 && offset == max && shift as f32 == max.floor(), "{offset} {max} {shift}");
-        h.scroll("#list", f32::NAN);
+        h.scroll(Ids::List, f32::NAN);
         assert_eq!(state(&mut h).0, offset);
         rows.set(12);
         let (offset, max, shift) = state(&mut h);
@@ -2100,23 +2868,23 @@ mod tests {
     #[test]
     fn pruned_hits_match_at_fractional_scroll_and_scale() {
         let mut h = Harness::new(300.0, 400.0, |_| {
-            v_flex()
+            column()
                 .p_2()
                 .gap_2()
-                .child(div().id("title").h_8().child("Rows"))
+                .child(column().id(Ids::Title).h_8().child("Rows"))
                 .child(
-                    v_flex()
-                        .id("list")
+                    column()
+                        .id(Ids::List)
                         .h_64()
                         .overflow_y_scroll()
-                        .children((0..40).map(|i| div().id(format!("row{i}")).h_6().px_2().child(format!("Row {i}")).on_click(|_| {}))),
+                        .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(format!("Row {i}")).on_click(|_| {}))),
                 )
                 .into_view()
         });
         crate::graph::with(|graph| graph.scale = 1.5);
         let mut bad = 0;
         for scroll in [0.4f32, 0.4, 0.3, 7.7, 0.2] {
-            h.scroll("#list", scroll);
+            h.scroll(Ids::List, scroll);
             h.frame();
             crate::graph::with(|graph| {
                 for y in 0..4000 {

@@ -193,6 +193,8 @@ pub(crate) open spec fn free_style_from(params: LayoutParams) -> FreeStyle {
         pos: [params.position.x, params.position.y],
         anchor: [params.anchor.x, params.anchor.y],
         overflow: [params.window_overflow.x, params.window_overflow.y],
+        margin: [params.margin.x, params.margin.y],
+        margins_move: params.free_margins,
     }
 }
 }
@@ -204,6 +206,8 @@ pub(crate) fn free_style(params: &LayoutParams) -> FreeStyle {
     FreeStyle {
         pos: [params.position.x, params.position.y], anchor: [params.anchor.x, params.anchor.y],
         overflow: [params.window_overflow.x, params.window_overflow.y],
+        margin: [params.margin.x, params.margin.y],
+        margins_move: params.free_margins,
     }
 }
 

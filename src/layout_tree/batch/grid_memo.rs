@@ -47,10 +47,10 @@ impl Frame {
     pub(super) fn prepare_grid_memo(&mut self) {
         let mut memo = core::mem::take(&mut self.grid_memo);
         memo.clear();
-        if self.has_width_grid && self.covers_visibility && !self.has_block {
+        if self.has_width_grid && self.covers_visibility {
             for &row in &self.visible {
                 if let ChildrenLayout::Grid {
-                    columns: MainAxisCellSize::Width(_),
+                    columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
                     main_axis,
                     ..
                 } = self.params[row].children_layout
@@ -102,7 +102,7 @@ impl GridMemo {
             {
                 if matches!(
                     frame.params[row].children_layout,
-                    ChildrenLayout::Block | ChildrenLayout::Wrap { .. }
+                    ChildrenLayout::Sequence { lines: Some(_), .. }
                 ) {
                     return false;
                 }

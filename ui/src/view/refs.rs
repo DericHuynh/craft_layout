@@ -24,12 +24,12 @@ impl ElementRef {
 
     /// Whether the element has focus. Reactive.
     pub fn is_focused(&self) -> bool {
-        graph::with(|graph| graph.state_signal(self.0)).flatten().and_then(|state| state.get()).is_some_and(|state| state & graph::FOCUS != 0)
+        graph::with(|graph| graph.state_signal(self.0)).flatten().and_then(|state| state.get()).is_some_and(|state| state & u64::from(graph::FOCUS) != 0)
     }
 
     /// Whether the pointer is over the element. Reactive.
     pub fn is_hovered(&self) -> bool {
-        graph::with(|graph| graph.state_signal(self.0)).flatten().and_then(|state| state.get()).is_some_and(|state| state & graph::HOVER != 0)
+        graph::with(|graph| graph.state_signal(self.0)).flatten().and_then(|state| state.get()).is_some_and(|state| state & u64::from(graph::HOVER) != 0)
     }
 }
 

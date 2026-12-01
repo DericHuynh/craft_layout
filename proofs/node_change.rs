@@ -8,7 +8,6 @@ enum ChildRules {
     Free,
     Stack(Axis),
     Wrap(Axis),
-    Block,
     CountGrid(Axis, bool, u32),
     WidthGrid(Axis, bool),
 }
@@ -16,9 +15,8 @@ enum ChildRules {
 fn child_rules(layout: ChildrenLayout) -> ChildRules {
     match layout {
         ChildrenLayout::Free => ChildRules::Free,
-        ChildrenLayout::Block => ChildRules::Block,
-        ChildrenLayout::Stack { axis, .. } => ChildRules::Stack(axis),
-        ChildrenLayout::Wrap { axis, .. } => ChildRules::Wrap(axis),
+        ChildrenLayout::Sequence { axis, lines: None, .. } => ChildRules::Stack(axis),
+        ChildrenLayout::Sequence { axis, lines: Some(_), .. } => ChildRules::Wrap(axis),
         ChildrenLayout::Grid {
             main_axis,
             backfill,
@@ -40,6 +38,7 @@ fn same_rules(a: &LayoutParams, b: &LayoutParams) -> bool {
     a.disabled == b.disabled
         && a.free_placement == b.free_placement
         && a.grid_span == b.grid_span
+        && a.grid_start == b.grid_start
         && a.text == b.text
         && a.content_measure == b.content_measure
         && a.image.is_some() == b.image.is_some()
@@ -52,16 +51,17 @@ fn same_rules(a: &LayoutParams, b: &LayoutParams) -> bool {
 // size. A width or spacing edit to a grid can change the opposite track count.
 fn track_inputs(layout: ChildrenLayout, axis: Axis) -> [u32; 3] {
     match layout {
-        ChildrenLayout::Free | ChildrenLayout::Block => [0; 3],
-        ChildrenLayout::Stack {
+        ChildrenLayout::Free => [0; 3],
+        ChildrenLayout::Sequence {
             axis: main,
             spacing,
+            lines: None,
             ..
         } => [if axis == main { spacing.to_bits() } else { 0 }, 0, 0],
-        ChildrenLayout::Wrap {
+        ChildrenLayout::Sequence {
             axis: main,
             spacing,
-            line_spacing,
+            lines: Some(crate::declarations::Lines { gap: line_spacing, .. }),
             ..
         } => [
             if axis == main { spacing } else { line_spacing }.to_bits(),

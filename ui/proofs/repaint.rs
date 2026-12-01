@@ -108,7 +108,16 @@
 //! - The canvas renderer paints each unit within its footprint, as `render`
 //!   does, paints exactly the claimed color in its opaque interior
 //!   (`honest`), and draws the same inside a clip to one pixel-aligned
-//!   damage rectangle as without it. `wasm-demo/www/pixels.html` compares
+//!   damage rectangle as without it.
+//! - Layers (`PUSH_LAYER`, group opacity) are part of that premise, not of
+//!   the model: a layer's members carry opacities that already include its
+//!   alpha, so the units, their diff and their damage are what they would
+//!   be without it (none is opaque under alpha < 1). The renderer draws the
+//!   members at their opacity over the layer's and composites the group at
+//!   its alpha, which changes a pixel only as a function of what lies
+//!   below it and inside the members' footprints. The grammar (`wire`) is
+//!   verified with layers; their placement is tested
+//!   (`tests/motion.rs`, `a_fading_dialog_is_one_layer`). `wasm-demo/www/pixels.html` compares
 //!   incremental frames with a forced full repaint in Chromium, pixel for
 //!   pixel.
 //!
