@@ -42,6 +42,49 @@ struct NodeOutput<'tree, T: ?Sized + Kernel, S, const UNSNAPPED: bool = false> {
 impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
     fn snapper(&self) -> Option<&Snapper> { if UNSNAPPED { None } else { self.snapper.as_ref().map(Borrow::borrow) } }
+
+    /// The slot a reframed node takes in its parent: its size swapped when
+    /// turned (`LayoutParams::turned`), its footprint under a layout
+    /// transform (`geometry::footprint`); `None` for any other node, whose
+    /// slot is its box.
+    #[inline(always)]
+    fn slot_of(&self, id: T::NodeId) -> Option<[f32; 2]> {
+        let params = self.tree.node_layout_params(id);
+        if !params.reframed() { return None; }
+        let [w, h] = crate::placement_adapter::size(self.tree, id);
+        Some(match params.transform {
+            Some(transform) => [false, true].map(|vertical| crate::geometry::footprint(params.outline, transform.linear, [w, h], vertical)),
+            None => [h, w],
+        })
+    }
+
+    /// A reframed node is laid out as its own box centred in its slot: the
+    /// insets from the slot to that box, `(slot − own) / 2` on each axis
+    /// (negative where its box reaches past the slot).
+    #[inline(always)]
+    fn turn_insets(&self, id: T::NodeId) -> Option<[f32; 2]> {
+        let [sw, sh] = self.slot_of(id)?;
+        let [w, h] = crate::placement_adapter::size(self.tree, id);
+        Some([(sw - w) * 0.5, (sh - h) * 0.5])
+    }
+}
+
+/// What the stack placement reads of a child: the size its parent arranges
+/// (swapped for a turned child) and whether it still needs writing.
+#[derive(Clone, Copy)]
+pub(crate) struct StackView {
+    size: [f32; 2],
+    dirty: bool,
+}
+
+impl placement_modes::StackDataModel for StackView {}
+
+impl placement_modes::StackData for StackView {
+    #[inline(always)]
+    fn stack_size(&self) -> [f32; 2] { self.size }
+
+    #[inline(always)]
+    fn dirty(&self) -> bool { self.dirty }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_node::NodeModel<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -75,6 +118,14 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
 
     #[inline(always)]
     fn write(&mut self, node: T::NodeId, absolute: placement_node::Edges, local: placement_node::Edges) {
+        // A turned node shows its own box, centred in its slot.
+        let (absolute, local) = match self.turn_insets(node) {
+            Some([dx, dy]) => {
+                let inset = |[[l, r], [t, b]]: placement_node::Edges| [[l + dx, r - dx], [t + dy, b - dy]];
+                (self.snap(inset(absolute)), inset(local))
+            }
+            None => (absolute, local),
+        };
         crate::placement_adapter::publish(self.tree, node, absolute, local);
     }
 
@@ -96,7 +147,8 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn size(&self, id: T::NodeId) -> [f32; 2] {
-        crate::placement_adapter::size(self.tree, id)
+        // A reframed node's slot (`slot_of`).
+        match self.slot_of(id) { Some(slot) => slot, None => crate::placement_adapter::size(self.tree, id) }
     }
 
     #[inline(always)]
@@ -116,7 +168,13 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn declaration(&self, id: T::NodeId, x: bool, kind: Kind) -> Option<Size> {
-        self.tree.read_size(id, if x { X } else { Y }, kind)
+        // As its parent sees it (`sizing_child::declaration`): a transformed
+        // child declares only its content; a turned one on its own axis.
+        if self.tree.node_layout_params(id).transform.is_some() {
+            return matches!(kind, Kind::Regular).then_some(Size::FitContent);
+        }
+        let axis = if x { X } else { Y };
+        self.tree.read_size(id, self.tree.child_axis(id, axis), kind)
     }
 
     #[inline(always)]
@@ -155,13 +213,38 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_ba
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::StackTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
-    type Data = NodeLayoutData;
+    type Data = StackView;
 
     #[inline(always)]
-    fn stack_data(&self, id: T::NodeId) -> &Self::Data { self.tree.node_layout_data(id) }
+    fn stack_data(&self, id: T::NodeId) -> StackView {
+        use placement_modes::SiblingTarget;
+        StackView { size: self.size(id), dirty: self.tree.node_layout_data(id).placement != PlacementWork::Clean }
+    }
 
     #[inline(always)]
     fn stack_params(&self, id: T::NodeId) -> &LayoutParams { self.tree.node_layout_params(id) }
+
+    #[inline(always)]
+    fn edge_item(&self, id: T::NodeId) -> bool {
+        let in_flow = |id: T::NodeId| { let p = self.tree.node_layout_params(id); !p.disabled && !p.free_placement };
+        let Some(parent) = self.tree.parent(id) else { return true };
+        let mut first = self.tree.first_child(parent);
+        while let Some(at) = first { if in_flow(at) { break; } first = self.tree.next_sibling(at); }
+        if first == Some(id) { return true; }
+        let mut next = self.tree.next_sibling(id);
+        while let Some(at) = next { if in_flow(at) { return false; } next = self.tree.next_sibling(at); }
+        true
+    }
+
+    #[inline(always)]
+    fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<f32>) -> f32 {
+        crate::geometry::contour_start_after(previous, previous_rect, outline, rect, x, earlier)
+    }
+
+    #[inline(always)]
+    fn furthest_end(earlier: Option<f32>, rect: placement_node::Edges, x: bool) -> Option<f32> {
+        crate::geometry::furthest_end(earlier, rect, x)
+    }
 
     #[inline(always)]
     fn stack_align(params: &LayoutParams) -> placement_modes::StackStyle {
@@ -213,7 +296,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn wrap_slot(&self, id: T::NodeId, x: bool, kind: Kind) -> f32 {
-        self.tree.get_solved_value(id, if x { X } else { Y }, kind)
+        // On the child's own axis (`Solve::child_axis`), or its footprint.
+        let axis = if x { X } else { Y };
+        if self.tree.node_layout_params(id).transform.is_some() && matches!(kind, Kind::Regular | Kind::Final) {
+            return self.tree.seen_final(id, axis);
+        }
+        self.tree.get_solved_value(id, self.tree.child_axis(id, axis), kind)
     }
 
 }
@@ -247,17 +335,39 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         Some(tracks.edges(start, span as usize))
     }
 
-    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, f32) {
+    fn subgrid_rows(&self, grid: T::NodeId) -> Option<(crate::declarations::GridTracks, f32)> {
+        let params = self.tree.node_layout_params(grid);
+        if !params.subgrid_rows { return None; }
+        // The parent's rows as it sized them from its items, where it does.
+        if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, true, &self.tracks) { return Some(window); }
         let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
         let cell = crate::placement_adapter::grid_cell(self.tree, grid);
-        let params = self.tree.node_layout_params(grid);
-        // The assigned column along the parent's main axis.
-        let column = match parent.map(|outer| outer.children_layout) {
-            Some(crate::ChildrenLayout::Grid { main_axis, .. }) => cell[main_axis.index()],
+        // The assigned row across the parent's main axis.
+        let row = match parent.map(|outer| outer.children_layout) {
+            Some(crate::ChildrenLayout::Grid { main_axis, .. }) => cell[1 - main_axis.index()],
             _ => 0.0,
         };
-        let column = if column.is_finite() && column >= 0.0 { column as u32 } else { 0 };
+        let row = if row.is_finite() && row >= 0.0 { row as u32 } else { 0 };
+        Some(crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row))
+    }
+
+    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, f32) {
+        if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, false, &self.tracks) { return window; }
+        let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
+        let params = self.tree.node_layout_params(grid);
+        // Its column along the parent's main axis: its lane in a parent
+        // that chains its items, as sizing read it.
+        let column = crate::solve::Solve::item_column(self.tree, grid);
         crate::sizing_finish::subgrid_of(params, parent.as_ref(), column)
+    }
+
+    #[inline(always)]
+    fn per_cell(&self, parent: T::NodeId) -> bool { self.tree.node_layout_params(parent).per_cell_grid() }
+
+    fn extend_cell(&self, parent: T::NodeId, cell: [f32; 2], span: [u16; 2], lines: [f32; 2], edges: placement_node::Edges) -> placement_node::Edges {
+        let size = crate::placement_adapter::size(self.tree, parent);
+        let reach = crate::geometry::grid_cell_extensions(self.tree.node_layout_params(parent), size, cell, span, lines);
+        [0, 1].map(|a| [edges[a][0] - reach[a][0], edges[a][1] + reach[a][1]])
     }
 
     #[inline(always)]
@@ -326,7 +436,38 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn parent_style(&self, id: T::NodeId) -> placement_modes::ParentStyle {
-        crate::placement_adapter::parent_style(self.tree.node_layout_params(id))
+        let mut style = crate::placement_adapter::parent_style(self.tree.node_layout_params(id));
+        // Its children sit in its content region: inset by its outline when
+        // it keeps them off its corners (`geometry::insets`).
+        let params = self.tree.node_layout_params(id);
+        if params.containment.avoids_corners() {
+            // Its outline's insets, each axis with its declared bound across,
+            // as sizing reads them (`geometry::box_insets`); one by one, its
+            // middle items' cross insets (`geometry::middle_insets`).
+            let size = crate::placement_adapter::size(self.tree, id);
+            style.padding = crate::geometry::box_insets(params, size);
+            // Not when a sibling can be pulled out of the band (`sizing_finish::pulled`).
+            let pulled = match params.children_layout {
+                ChildrenLayout::Sequence { axis, .. } => {
+                    let mut next = self.tree.first_child(id);
+                    let mut pulls = false;
+                    while let Some(child) = next {
+                        let p = self.tree.node_layout_params(child);
+                        pulls |= !p.disabled && !p.free_placement && p.margin[axis].iter().any(|m| m.pulls());
+                        next = self.tree.next_sibling(child);
+                    }
+                    pulls
+                }
+                _ => false,
+            };
+            style.items = if pulled { None } else { crate::geometry::middle_insets(params, size) };
+        }
+        // A turned node's children are placed in its own box, centred in its
+        // slot: the slot inset by `turn_insets`.
+        if let Some([dx, dy]) = self.turn_insets(id) {
+            style.padding = [[style.padding[0][0] + dx, style.padding[0][1] + dx], [style.padding[1][0] + dy, style.padding[1][1] + dy]];
+        }
+        style
     }
 
     #[inline(always)]

@@ -535,3 +535,51 @@ fn a_wraps_last_line_takes_its_own_arrangement() {
     let one = wrap_items(100.0, Arrange::Center, Lines { last_line: LastLine::Start, ..Lines::new(0.0) }, &five[..2]);
     assert_eq!(x0(&one, 0), 20.0);
 }
+
+/// A wrap's line policy edited on a solved tree: balancing moves the line
+/// breaks, so sizing runs again; the last line's arrangement only places.
+#[test]
+fn a_line_policy_edit_reflows_a_solved_wrap() {
+    fn build(lines: Lines, arrange: Arrange) -> (LayoutTree, Vec<NodeId>) {
+        let mut tree: LayoutTree = LayoutTree::new();
+        let root = tree.root();
+        tree.update_node_params(&root, wrap_params(lines, arrange)).unwrap();
+        let mut ids = vec![root.clone()];
+        for _ in 0..4 {
+            ids.push(tree.add_node(&root, LayoutParams { size: px(30.0, 10.0), ..LayoutParams::DEFAULT }).unwrap().into());
+        }
+        (tree, ids)
+    }
+    fn wrap_params(lines: Lines, arrange: Arrange) -> LayoutParams {
+        LayoutParams {
+            size: Xy::new(Size::Pixels(100.0), Size::FitContent),
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange, spacing: 0.0, lines: Some(lines) },
+            ..LayoutParams::DEFAULT
+        }
+    }
+    fn bits(tree: &LayoutTree, ids: &[NodeId]) -> Vec<[[u32; 2]; 2]> {
+        ids.iter().map(|id| { let r = tree.layout(id).unwrap(); [r.x.map(f32::to_bits), r.y.map(f32::to_bits)] }).collect()
+    }
+    let window = Xy::new(200.0, 200.0);
+    let balanced = Lines { balance: true, ..Lines::new(0.0) };
+    for (from, to, arrange) in [
+        (Lines::new(0.0), balanced, Arrange::Start),
+        (balanced, Lines::new(0.0), Arrange::Start),
+        (Lines::new(0.0), Lines { last_line: LastLine::Center, ..Lines::new(0.0) }, Arrange::End),
+    ] {
+        let (mut edited, ids) = build(from, arrange);
+        edited.solve_layout(window).unwrap();
+        edited.update_node_params(&ids[0], wrap_params(to, arrange)).unwrap();
+        edited.solve_layout(window).unwrap();
+        let (mut fresh, fresh_ids) = build(to, arrange);
+        fresh.solve_layout(window).unwrap();
+        assert_eq!(bits(&edited, &ids), bits(&fresh, &fresh_ids), "edited to {to:?}");
+    }
+    // Four items of 30 in 100: three and one greedily, two and two balanced.
+    let (mut tree, ids) = build(Lines::new(0.0), Arrange::Start);
+    tree.solve_layout(window).unwrap();
+    assert_eq!(tree.layout(&ids[3]).unwrap().y, [0.0, 10.0]);
+    tree.update_node_params(&ids[0], wrap_params(balanced, Arrange::Start)).unwrap();
+    tree.solve_layout(window).unwrap();
+    assert_eq!(tree.layout(&ids[3]).unwrap().y, [10.0, 20.0]);
+}

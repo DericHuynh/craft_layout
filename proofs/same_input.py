@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESSES = (
     'agrees_on_every_field',
     'reports_all_numeric_inputs',
+    'every_sizing_read_is_noticed',
 )
 PRELUDE = """
 use crate::*;
@@ -29,7 +30,7 @@ macro_rules! scalar {
         fn matches_bits(&self, other: &Self) -> bool { self == other }
     })* };
 }
-scalar!(bool, u16, u32);
+scalar!(bool, u8, u16, u32);
 impl<T: Bits> Bits for Option<T> {
     fn matches_bits(&self, other: &Self) -> bool {
         match (self,other) { (None,None) => true, (Some(a),Some(b)) => a.matches_bits(b), _ => false }
@@ -174,6 +175,9 @@ def main():
         for filename in ('Cargo.toml', 'Cargo.lock', 'README.md', 'build.rs'):
             shutil.copyfile(ROOT/filename, crate/filename)
         shutil.copytree(ROOT/'src', crate/'src')
+        # The dev-dependency Cargo resolves with the package: copied, so its
+        # path back to this crate lands on the copy.
+        shutil.copytree(ROOT/'css', crate/'css', ignore=shutil.ignore_patterns('target'))
         for folder in ('examples', 'tests', 'benches'):
             (crate/folder).symlink_to(ROOT/folder, target_is_directory=True)
         env = {**os.environ, 'CARGO_TARGET_DIR': str(crate/'target')}

@@ -6,7 +6,7 @@ use crate::placement_geometry::RustFloat;
 use crate::solve::fill_compaction::{self as fill, FillChild};
 use crate::solve::sizing_finish::{inner, padding, stack_gap_total};
 use crate::solve::{Kind, NodeLayoutData, slot_index};
-use crate::{Axis, ChildrenLayout, Size};
+use crate::{Axis, Size};
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct StackShares {
@@ -112,15 +112,7 @@ fn compile_share(
     axis: Axis,
 ) -> Option<Share> {
     let p = &params[row];
-    let ChildrenLayout::Sequence {
-        axis: main,
-        spacing,
-        lines: None,
-        ..
-    } = p.children_layout
-    else {
-        return None;
-    };
+    let crate::arrangement::Stack { axis: main, spacing, arrange: _ } = crate::arrangement::stack(&p.children_layout)?;
     if main != axis || p.disabled {
         return None;
     }

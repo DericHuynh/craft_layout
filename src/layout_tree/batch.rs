@@ -9,7 +9,7 @@ use crate::batch_order::{Adjacency, RepairError, RepairScratch};
 use crate::dependency_rows::{BaseRows, RowsError};
 #[cfg(test)]
 use crate::dependency_rows::SPARSE_EDGE_LIMIT;
-use crate::incremental::{NodeChange, readers};
+use crate::incremental::{NodeChange, Parts, readers};
 use crate::place::Place;
 use crate::placement_geometry::RustFloat;
 use crate::solve::sizing_requests::{self, Request, RequestAccess, RequestModel};
@@ -126,6 +126,9 @@ pub struct BatchLayoutStats {
 #[derive(Debug, Default)]
 pub(super) struct State {
     frame: Option<Frame>,
+    /// Some node is turned (`LayoutParams::turned`): the fast paths that
+    /// read children on their parent's axis step aside (`Frame::any_turned`).
+    pub(super) any_turned: bool,
     order: order::Order,
     repair: RepairScratch,
     capture: CaptureScratch,
@@ -254,13 +257,43 @@ impl State {
         }
     }
 
+    /// An edit of `key`'s parameters from `old` to `new`; `parts` are the
+    /// parts in which they differ (`Parts::differing`). Each rule below
+    /// compares only fields of the parts it can read.
+    /// Whether one of `key`'s children takes its tracks from it: a subgrid
+    /// on its columns or on its rows.
+    fn has_subgrid_item(&self, key: NodeKey) -> bool {
+        let Some(frame) = &self.frame else { return false };
+        let Some(row) = frame.indices.get(&key) else { return false };
+        let mut next = frame.nodes[row].and_then(Node::first);
+        while let Some(child) = next {
+            let params = &frame.params[child];
+            if params.subgrid_rows
+                || matches!(params.children_layout, ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ })
+            {
+                return true;
+            }
+            next = frame.nodes[child].and_then(Node::next);
+        }
+        false
+    }
+
     pub(super) fn parameters_changed(
         &mut self,
         key: NodeKey,
         old: &LayoutParams,
         new: &LayoutParams,
+        parts: Parts,
     ) {
+        debug_assert!(parts == Parts::differing(old, new, Parts::ALL), "the edit's parts are the differing ones");
         if self.frame.is_none() || self.graph_dirty {
+            return;
+        }
+        // Edits whose reads no slot lists, or that change edges, capture
+        // the graph again (`NodeChange::recaptures`).
+        if NodeChange::recaptures(old, new, parts)
+        {
+            self.graph_changed();
             return;
         }
         if let Some(frame) = &self.frame
@@ -284,16 +317,12 @@ impl State {
             frame.warm_runs.invalidate();
             frame.ready_wrap_placement = false;
             frame.stack_shares.invalidate();
-            if !(LayoutParams {
-                disabled: new.disabled,
-                ..*old
-            })
-            .same_input(new)
-            {
+            // Anything but its visibility (a frame or shape change returned above).
+            if parts != Parts::NODE {
                 frame.invalidate_grid_memo(key);
             }
         }
-        if self.note_visibility(key, old, new) {
+        if parts.has(Parts::NODE) && self.note_visibility(key, old, new) {
             return;
         }
         // Visibility edits can update inherited flags across a subtree.
@@ -305,32 +334,32 @@ impl State {
             let disabled = frame.params[node].disabled;
             frame.params.set(node, &LayoutParams { disabled, ..*new });
         }
-        if self.note_placement(key, old, new) {
+        // A placement edit: its rules and its content size it, so only an
+        // item, a layout or a visibility change can be one.
+        if !parts.has(Parts::RULES) && !parts.has(Parts::MEASURE) && self.note_placement(key, old, new) {
             return;
         }
-        // A row template changes what a grid's items read across its main
-        // axis (their rows' extents and offsets): the graph is captured again.
-        let same_rows = match (old.grid_rows, new.grid_rows) {
-            (None, None) => true,
-            (Some(a), Some(b)) => a.same_tracks(&b),
-            _ => false,
-        };
-        if !same_rows {
+        // A subgrid's children read its parent's gaps, for their window of
+        // its tracks (`sizing_finish::subgrid_from`, `subgrid_rows_from`):
+        // none of their slots lists them, and the subgrid's own size can
+        // stay. A grid with a subgrid among its items is captured again
+        // when its gaps change.
+        if parts.has(Parts::LAYOUT)
+            && let (
+                ChildrenLayout::Grid { spacing_x: ax, spacing_y: ay, columns: _, main_axis: _, backfill: _, lanes: _ },
+                ChildrenLayout::Grid { spacing_x: bx, spacing_y: by, columns: _, main_axis: _, backfill: _, lanes: _ },
+            ) = (&old.children_layout, &new.children_layout)
+            && (!ax.same_input(bx) || !ay.same_input(by))
+            && self.has_subgrid_item(key)
+        {
             self.graph_changed();
             return;
         }
-        let Some(change) = NodeChange::between(old, new, true) else {
+        let Some(change) = NodeChange::between(old, new, parts, true) else {
             self.graph_changed();
             return;
         };
-        // Finite pixel declarations can be prepared constants. A change in
-        // their readiness requires recapturing their incoming requests.
-        if [Axis::X, Axis::Y].into_iter().any(|axis| {
-            matches!(old.size[axis], Size::Pixels(value) if value.is_finite())
-                != matches!(new.size[axis], Size::Pixels(value) if value.is_finite())
-        }) {
-            self.graph_changed();
-        } else if change == NodeChange::default() {
+        if change == NodeChange::default() {
             self.output_changed();
         } else if push(&mut self.declarations, (key, change)).is_err() {
             self.graph_changed();
@@ -345,6 +374,10 @@ impl State {
         scale: Option<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let local_repair = self.apply_tail_edit(source, population);
+        let any_turned = self.any_turned;
+        if let Some(frame) = &mut self.frame {
+            frame.any_turned = any_turned;
+        }
         let window_changed = self
             .frame
             .as_ref()
@@ -618,6 +651,10 @@ impl<T: Solve<NodeId = usize> + ?Sized> crate::solve::capture_graph::CaptureSour
     #[inline]
     fn is_solved(&self, slot: Request<usize>) -> bool {
         self.node_layout_data(slot.node).flags.check_state(slot.axis(), slot.kind) == SOLVED
+            // A link of a chain (`Reads::chain`) is never a prepared
+            // constant: it follows the link before it, so it is captured
+            // with its inputs and runs whenever that one does.
+            && !(matches!(slot.kind, Kind::Final) && self.chained_final(slot.node, slot.axis()))
     }
 
     #[inline]
@@ -627,10 +664,8 @@ impl<T: Solve<NodeId = usize> + ?Sized> crate::solve::capture_graph::CaptureSour
 
     #[inline]
     fn root_extra(&self, node: usize) -> Option<Request<usize>> {
-        match self.node_layout_params(node).children_layout {
-            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => Some(sizing_requests::target(node, axis == Axis::Y, Kind::EvenShare)),
-            _ => None,
-        }
+        let wrap = crate::arrangement::wrap(&self.node_layout_params(node).children_layout)?;
+        Some(sizing_requests::target(node, wrap.axis == Axis::Y, Kind::EvenShare))
     }
 }
 
@@ -792,6 +827,10 @@ struct Frame {
     execution: Vec<ScheduledSlot>,
     warm_execution: Option<Vec<warm::WarmSlot>>,
     warm_needs_compile: bool,
+    /// Copied from `State::any_turned` each solve: the warm sweep, the
+    /// retained stack placements and the prepared wrap placement read
+    /// children on their parent's axis, so they step aside.
+    any_turned: bool,
     wrap_leaves: Option<wrap_leaves::Program>,
     warm_runs: warm::Runs,
     execution_ranks: Vec<usize>,
@@ -959,9 +998,7 @@ impl Frame {
             let width_grid = match params.children_layout {
                 ChildrenLayout::Grid {
                     columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
-                    main_axis,
-                    ..
-                } => Some(main_axis),
+                    main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } => Some(main_axis),
                 _ => None,
             };
             has_width_grid |= width_grid.is_some();
@@ -975,6 +1012,8 @@ impl Frame {
         self.data.has_flow = has_flow;
         // Rows are numbered anew: every content grid resolves its tracks again.
         self.data.content_tracks.clear();
+        self.data.lane_memos.clear();
+        self.link_chains();
         self.data.sizing_warned = false;
         self.has_width_grid = has_width_grid;
         self.covers_visibility = self.visible.len() == keys.len();
@@ -1027,7 +1066,7 @@ impl Frame {
     /// publish cells and tracks that the schedule cannot show in their
     /// provisional state to a back edge's reader.
     fn needs_search_frames(&self) -> bool {
-        let grid = |row: usize| matches!(self.params[row].children_layout, ChildrenLayout::Grid { .. });
+        let grid = |row: usize| crate::arrangement::any_grid(&self.params[row].children_layout);
         let in_grid = |row: usize| {
             grid(row) || self.nodes[row].and_then(Node::parent).is_some_and(grid)
         };
@@ -1086,10 +1125,7 @@ impl Frame {
     fn begin_all_visible_capture(&mut self, population: usize) -> bool {
         if self.visible.len() == population
             || self.params.iter().any(|params| {
-                !matches!(
-                    params.children_layout,
-                    ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }
-                )
+                !crate::arrangement::lineless(&params.children_layout)
             })
         {
             return false;
@@ -1167,9 +1203,7 @@ impl Frame {
                             let width_grid = match params.children_layout {
                                 ChildrenLayout::Grid {
                                     columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
-                                    main_axis,
-                                    ..
-                                } => Some(main_axis),
+                                    main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } => Some(main_axis),
                                 _ => None,
                             };
                             crate::prepare_nodes::seed_pixels::<RustFloat>(
@@ -1216,10 +1250,7 @@ impl Frame {
                 continue;
             }
             let params = &self.params[row];
-            let stack_axis = match params.children_layout {
-                ChildrenLayout::Sequence { axis, lines: None, .. } => Some(axis),
-                _ => None,
-            };
+            let stack_axis = crate::arrangement::stack(&params.children_layout).map(|stack| stack.axis);
             if !matches!(params.children_layout, ChildrenLayout::Free)
                 || placement::has_intrinsic_declaration(params)
             {
@@ -1475,6 +1506,32 @@ impl Frame {
         }
     }
 
+    /// The previous-sibling links of the children of chaining nodes
+    /// (`LayoutData::chain_previous`), so that capture finds each chained
+    /// item's predecessor directly. Nothing is stored for a tree without one.
+    fn link_chains(&mut self) {
+        let table = &mut self.data.chain_previous;
+        table.clear();
+        for row in 0..self.nodes.len() {
+            let Some(node) = self.nodes[row] else { continue };
+            let layout = &self.params[row].children_layout;
+            if ![Axis::X, Axis::Y].into_iter().any(|axis| crate::arrangement::layout_reads_of(layout, crate::arrangement::Phase::Allocate, axis == Axis::Y).chain) {
+                continue;
+            }
+            if table.is_empty() {
+                table.resize(self.nodes.len(), 0);
+            }
+            let mut previous = 1;
+            let mut next = node.first();
+            while let Some(child) = next {
+                if child >= table.len() { break; }
+                table[child] = previous;
+                previous = child as u32 + 2;
+                next = self.nodes[child].and_then(|node| node.next());
+            }
+        }
+    }
+
     fn evaluate<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
@@ -1482,12 +1539,15 @@ impl Frame {
         all_dirty: bool,
         mark_placement: bool,
     ) -> usize {
+        // A pass: each chain's fold starts over.
+        self.data.lane_memos.clear();
         let skip_hidden = self.covers_visibility && self.active_nodes != self.indices.len();
         let warm_sweep = all_dirty
             && !rebuilt
             && !mark_placement
             && !skip_hidden
-            && self.tail.is_none();
+            && self.tail.is_none()
+            && !self.any_turned;
         if warm_sweep {
             self.prepare_warm();
         }
@@ -1511,7 +1571,7 @@ impl Frame {
                 if host.node_layout_params(node).disabled {
                     continue;
                 }
-                if let ChildrenLayout::Grid { main_axis, backfill, .. } = host.node_layout_params(node).children_layout
+                if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
                     && let Some(count) = host.node_layout_params(node).grid_fixed_count()
                 {
                     host.assign_grid_cells(node, count as usize, count as f32, main_axis, backfill);
@@ -1559,10 +1619,7 @@ impl Frame {
                 return (1, previous.is_none_or(|bits| bits != value.to_bits()));
             }
             let wrap_share = kind == Kind::EvenShare
-                && matches!(
-                    host.node_layout_params(node).children_layout,
-                    ChildrenLayout::Sequence { lines: Some(_), .. }
-                );
+                && crate::arrangement::wrap(&host.node_layout_params(node).children_layout).is_some();
             if matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
                 && host.records[node].try_finish_unbounded_final::<RustFloat>(
                     axis,
@@ -1573,10 +1630,7 @@ impl Frame {
                 let changed = previous.is_none_or(|bits| bits != value.to_bits());
                 let refresh_count_grid = rebuilt
                     && !all_dirty
-                    && matches!(
-                        host.node_layout_params(node).children_layout,
-                        ChildrenLayout::Grid { .. },
-                    ) && host.node_layout_params(node).grid_fixed_count().is_some();
+                    && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some();
                 if mark_placement {
                     if changed {
                         host.mark_final_output(node, axis);
@@ -1609,16 +1663,15 @@ impl Frame {
             let wrote_placement = wrap_share
                 || margins_changed
                 || kind == Kind::Flow
+                // A link of its parent's chain: the next item's lane follows it.
+                || (kind == Kind::Final && host.chained_final(node, axis))
                 || (kind == Kind::Final
                     && (host.width_grid_main_axis(node) == Some(axis)
                         // A template grid's Final also writes its resolved tracks.
                         || crate::grid_content::templated(*host.node_layout_params(node), axis == Axis::Y)
                         || (rebuilt
                             && !all_dirty
-                            && matches!(
-                                host.node_layout_params(node).children_layout,
-                                ChildrenLayout::Grid { .. }
-                            ) && host.node_layout_params(node).grid_fixed_count().is_some())));
+                            && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some())));
             if mark_placement && node < ordinary_placement {
                 if final_changed {
                     host.mark_final_output(node, axis);
@@ -1677,7 +1730,7 @@ impl Frame {
     }
 
     fn place<A: Kernel<NodeId = NodeKey>>(&mut self, source: &mut A, prepared_wrap: bool) {
-        if self.place_full_plan(source) || self.place_start_stacks(source, false) {
+        if !self.any_turned && (self.place_full_plan(source) || self.place_start_stacks(source, false)) {
             return;
         }
         self.place_general::<_, false>(source, prepared_wrap);
@@ -1721,6 +1774,16 @@ fn direct_size(
 ) -> (DirectSize, u32) {
     let style = &params[node];
     if kind == Kind::Final {
+        // A chained item's Final across its chain (`Reads::chain`): the
+        // items after it follow where it ends, which can move while its own
+        // size stays. The general path notifies them every time.
+        let chained = !style.free_placement && nodes[node].and_then(Node::parent).is_some_and(|parent| {
+            let along = if style.turned { axis } else { axis.other() };
+            crate::arrangement::layout_reads_of(&params[parent].children_layout, crate::arrangement::Phase::Allocate, along == Axis::Y).chain
+        });
+        if chained {
+            return (DirectSize::Generic, 0);
+        }
         return (
             match sizing_finish::unbounded_final_input(style, axis) {
                 Some(false) => DirectSize::Final,
@@ -1730,39 +1793,48 @@ fn direct_size(
             0,
         );
     }
+    // A turned node's Fill reads its parent on its other axis: the
+    // finisher's path (`sizing_finish::parent_slot`), not these shortcuts.
     if kind != Kind::Regular
         || !matches!(style.size[axis], Size::Fill)
+        || style.reframed()
     {
         return (DirectSize::Generic, 0);
     }
     let Some(parent) = nodes[node].and_then(Node::parent) else {
         return (DirectSize::ViewportFill, 0);
     };
-    let direct = match params[parent].children_layout {
-        ChildrenLayout::Sequence { axis: main, lines: None, .. } if main == axis && !style.free_placement => {
+    // A parent that keeps its children off its corners insets them by its
+    // outline: the general path.
+    if params[parent].containment.avoids_corners() {
+        return (DirectSize::Generic, 0);
+    }
+    // The parent's specialization (`arrangement`): which fast path sizes a
+    // child's Fill directly. A layout none of them claims is general.
+    let layout = &params[parent].children_layout;
+    let direct = if let Some(stack) = crate::arrangement::stack(layout) {
+        if style.free_placement {
+            DirectSize::ParentFill
+        } else if stack.axis == axis {
             DirectSize::StackFill
+        } else {
+            DirectSize::ParentFillMargins
         }
-        ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } if !style.free_placement => {
-            if main == axis {
-                DirectSize::WrapMainFill
-            } else {
-                DirectSize::WrapCrossFill
-            }
+    } else if let Some(wrap) = crate::arrangement::wrap(layout) {
+        if style.free_placement {
+            DirectSize::Generic
+        } else if wrap.axis == axis {
+            DirectSize::WrapMainFill
+        } else {
+            DirectSize::WrapCrossFill
         }
-        ChildrenLayout::Free => DirectSize::ParentFill,
-        ChildrenLayout::Grid { .. } if style.free_placement => DirectSize::ParentFill,
-        // Template tracks differ per column or row: the general path.
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid, .. } => DirectSize::Generic,
-        ChildrenLayout::Grid { .. } if params[parent].grid_rows.is_some() => DirectSize::Generic,
-        ChildrenLayout::Grid { .. } => DirectSize::GridFill,
-        ChildrenLayout::Sequence { lines: None, .. } => {
-            if style.free_placement {
-                DirectSize::ParentFill
-            } else {
-                DirectSize::ParentFillMargins
-            }
-        }
-        _ => DirectSize::Generic,
+    } else if matches!(layout, ChildrenLayout::Free) || style.free_placement {
+        DirectSize::ParentFill
+    } else if crate::arrangement::equal_cells(&params[parent]) {
+        DirectSize::GridFill
+    } else {
+        // Template tracks differ per column or row.
+        DirectSize::Generic
     };
     match u32::try_from(parent) {
         Ok(parent) => (direct, parent),
@@ -2196,8 +2268,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
     #[inline(always)]
     fn parent_inner(&self, parent: usize, axis: Axis) -> f32 {
         let size = self.records[parent].values[slot_index(axis, Kind::Final)];
-        let padding = sizing_finish::padding(&self.params[parent], axis);
-        sizing_finish::inner::<RustFloat>(size, padding)
+        sizing_finish::content_of::<RustFloat>(&self.params[parent], axis, size)
     }
 
     #[inline]
@@ -2212,9 +2283,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
             let params = &self.params[parent];
             let ChildrenLayout::Grid {
                 spacing_x,
-                spacing_y,
-                ..
-            } = params.children_layout
+                spacing_y, columns: _, main_axis: _, backfill: _, lanes: _ } = params.children_layout
             else {
                 return None;
             };
@@ -2287,6 +2356,23 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     #[inline(always)]
     fn next_sibling(&self, id: usize) -> Option<usize> {
         self.node(id)?.next()
+    }
+    fn previous_sibling(&self, id: usize) -> Option<usize> {
+        // The children of chaining nodes are linked backward (`link_chains`).
+        match self.data.chain_previous.get(id).copied() {
+            Some(1) => None,
+            Some(link) if link >= 2 => Some(link as usize - 2),
+            _ => {
+                let mut previous = None;
+                let mut next = self.first_child(self.parent(id)?);
+                while let Some(child) = next {
+                    if child == id { return previous; }
+                    previous = Some(child);
+                    next = self.next_sibling(child);
+                }
+                None
+            }
+        }
     }
     #[inline(always)]
     fn node_layout_params(&self, id: usize) -> &LayoutParams {

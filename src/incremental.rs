@@ -6,15 +6,21 @@ use crate::*;
 #[path = "registration_rules.rs"]
 mod registration_rules;
 mod inputs;
+mod parts;
 pub(crate) mod readers;
 pub(crate) use readers::NodeChange;
-pub(crate) use inputs::SameInput;
+pub(crate) use inputs::{SameInput, same_implicit, same_rows};
+pub(crate) use parts::Parts;
 
 use crate::Axis::{X, Y};
 
 impl NodeChange {
-    /// A structural change requires rebuilding the affected dependencies.
-    pub(crate) fn between(old: &LayoutParams, new: &LayoutParams, track_sizes: bool) -> Option<Self> {
+    /// The sizing inputs an edit changed, given the parts it changed
+    /// (`parts` holds every part in which `old` and `new` differ): each
+    /// part's fields are compared only when the edit names it. `None`: a
+    /// structural change, which requires rebuilding the affected dependencies.
+    pub(crate) fn between(old: &LayoutParams, new: &LayoutParams, parts: Parts, track_sizes: bool) -> Option<Self> {
+        debug_assert!(Parts::differing(old, new, Parts::ALL) == Parts::differing(old, new, parts), "an unnamed part changed");
         if registration_rules::sizing_structure_changed(old, new) {
             return None;
         }
@@ -23,19 +29,106 @@ impl NodeChange {
         if !track_sizes {
             return Some(change);
         }
-        change.declared = registration_rules::size_declaration_mask::<crate::placement_geometry::RustFloat>(old, new);
-        for axis in [X, Y] {
-            change.inner[axis] = !old.padding[axis].same_input(&new.padding[axis]);
-            change.margin[axis] = !new.free_placement && old.margin[axis] != new.margin[axis];
+        // The node's own rules: its declarations and padding.
+        if parts.has(Parts::RULES) {
+            change.declared = registration_rules::size_declaration_mask::<crate::placement_geometry::RustFloat>(old, new);
+            for axis in [X, Y] {
+                change.inner[axis] = !old.padding[axis].same_input(&new.padding[axis]);
+            }
         }
-        change.fill_weight = !new.free_placement && !old.fill_weight.same_input(&new.fill_weight);
+        // Its item: how its parent places it.
+        if parts.has(Parts::ITEM) {
+            for axis in [X, Y] {
+                change.margin[axis] = !new.free_placement && old.margin[axis] != new.margin[axis];
+            }
+            change.fill_weight = !new.free_placement && !old.fill_weight.same_input(&new.fill_weight);
+        }
+        // Its content: its image, and what a custom measure is told (its
+        // padding and pixel maxima).
         let max_changed = [X, Y].into_iter().any(|axis|
             registration_rules::declaration_changed(change.declared, slot_index(axis, Kind::Max))
         );
         change.content = registration_rules::content_input_changed(
-            !old.image.same_input(&new.image), new.content_measure != ContentMeasure::None,
+            parts.has(Parts::MEASURE) && !old.image.same_input(&new.image), new.content_measure != ContentMeasure::None,
             change.inner.x || change.inner.y, max_changed,
         );
+        // Its layout: the gaps its children are sized between.
+        if parts.has(Parts::LAYOUT) {
+            Self::gaps(&mut change, old, new);
+        }
+        // A grid's tracks from a template are sized within its pixel bounds
+        // on the axis (`solve::sized_tracks`: they stretch to its minimum
+        // and stop at its maximum), read from its declarations and not from
+        // its slots: a change of either sizes its tracks, and with them its
+        // content and its children, as a change of its inner extent does.
+        if parts.has(Parts::RULES) {
+            for axis in [X, Y] {
+                let bounds = registration_rules::declaration_changed(change.declared, slot_index(axis, Kind::Min))
+                    || registration_rules::declaration_changed(change.declared, slot_index(axis, Kind::Max));
+                if bounds && crate::grid_content::templated(*new, matches!(axis, Y)) {
+                    change.inner[axis] = true;
+                }
+            }
+        }
+        // A corner-avoiding node's content region along an axis reads more
+        // than a box's (`geometry`'s `node_region`, `node_item_region`,
+        // `cell_extensions`): its padding on both axes (a corner's clearance
+        // is taken at the padding across), its declared bound across (its
+        // corners are at most half of it), and, per item or per cell, its
+        // gaps on both. None of those reads is a slot's, so a change of any
+        // of them moves the region on both axes, as its padding along an
+        // axis moves a box's: its children's budgets and its own content
+        // size there read it.
+        // Its children's own clearance counts toward its corners as its
+        // padding does (`LayoutParams::children_clearance`).
+        if new.containment.avoids_corners() {
+            let bound = parts.has(Parts::RULES) && [X, Y].into_iter().any(|axis|
+                !crate::geometry::declared_bound(old, axis).same_input(&crate::geometry::declared_bound(new, axis))
+            );
+            let clearance = parts.has(Parts::LAYOUT) && !old.children_clearance.same_input(&new.children_clearance);
+            if bound || clearance || change.inner.x || change.inner.y {
+                change.inner = Xy::new_symm(true);
+            }
+        }
+        Some(change)
+    }
+
+    /// Whether an edit makes the batch capture its dependency graph again
+    /// (`batch.rs::parameters_changed`) rather than seed its slots:
+    ///
+    /// - turning or transforming a node, or changing its outline: its edges
+    ///   change, and its footprint, content region and contour-spaced
+    ///   siblings read its outline;
+    /// - its containment or contour spacing, and an origin flip where
+    ///   contour spacing or per-cell insets read it (both are taken from the
+    ///   start, `geometry::contour_saving`, `LayoutParams::per_cell_grid`);
+    /// - whether it scrolls: it decides whether an automatic minimum is a
+    ///   floor (`sizing_finish::automatic_floor_at`), which its Final and its
+    ///   stack parent's share read from its parameters;
+    /// - a grid's row template, implicit tracks, subgrid rows or track
+    ///   alignment: what its items read of its tracks;
+    /// - a finite pixel size appearing or going: such declarations are
+    ///   prepared constants, so their incoming requests change.
+    pub(crate) fn recaptures(old: &LayoutParams, new: &LayoutParams, parts: Parts) -> bool {
+        parts.has(Parts::NODE) && (old.turned != new.turned || !old.transform.same_input(&new.transform) || !old.outline.same_input(&new.outline))
+            || parts.has(Parts::LAYOUT) && (old.containment != new.containment || old.contour_spacing != new.contour_spacing)
+            || parts.has(Parts::LAYOUT) && old.children_origin_flipped != new.children_origin_flipped
+                && (new.contour_spacing || new.containment.avoids_corners())
+            || parts.has(Parts::RULES) && old.scrolls != new.scrolls
+            || parts.has(Parts::LAYOUT)
+                && !(same_rows(&old.grid_rows, &new.grid_rows)
+                    && old.subgrid_rows == new.subgrid_rows
+                    && same_implicit(&old.implicit_tracks, &new.implicit_tracks)
+                    && old.track_align == new.track_align)
+            || parts.has(Parts::RULES) && [X, Y].into_iter().any(|axis| {
+                matches!(old.size[axis], Size::Pixels(value) if value.is_finite())
+                    != matches!(new.size[axis], Size::Pixels(value) if value.is_finite())
+            })
+    }
+
+    /// The gaps of `new`'s layout that differ from `old`'s, by the axis
+    /// they lie along.
+    fn gaps(change: &mut Self, old: &LayoutParams, new: &LayoutParams) {
         match (old.children_layout, new.children_layout) {
             (ChildrenLayout::Sequence { spacing: a, lines: None, .. }, ChildrenLayout::Sequence { axis, spacing: b, lines: None, .. }) if !a.same_input(&b) => {
                 change.inner[axis] = true;
@@ -49,6 +142,23 @@ impl NodeChange {
             }
             _ => {}
         }
-        Some(change)
     }
 }
+
+/// Whether an edit changes only how a node is placed, never how anything is
+/// sized: its position, anchor, children's origin, window overflow, free
+/// margins, and its margins while it is free-placed.
+pub(crate) fn placement_only(old: LayoutParams, new: LayoutParams) -> bool {
+    // A free node's margins only move it: they never size it.
+    let free = old.free_placement && new.free_placement;
+    old.same_input(&LayoutParams {
+        position: old.position,
+        anchor: old.anchor,
+        children_origin_flipped: old.children_origin_flipped,
+        window_overflow: old.window_overflow,
+        free_margins: old.free_margins,
+        margin: if free { old.margin } else { new.margin },
+        ..new
+    })
+}
+

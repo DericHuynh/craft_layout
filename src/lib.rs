@@ -57,6 +57,10 @@ mod child_walk;
 #[macro_use]
 mod solve;
 mod declarations;
+mod geometry;
+/// Greedy line breaking with a width per line (`GEOMETRY.md` §6).
+pub mod shaped_lines;
+pub use geometry::{Containment, Fit, LayoutTransform, Linear, Outline, aspect_area, band_span, contain, contour_start, contour_start_after, declared_bound, footprint, insets, item_insets, item_region, max_area, reflow_width, region, sin_cos_degrees};
 #[allow(dead_code)] // The standalone experiment also uses the slice-based kernel API.
 mod batch_order;
 mod dirty_sweep;
@@ -82,6 +86,7 @@ mod grid_place;
 mod lanes;
 mod wrap_balance;
 mod attribute_grammar;
+mod arrangement;
 mod model;
 pub use model::{Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place, Sequence, SequenceItem};
 pub use layout_facts::{GridGeometry, LayoutFacts};
@@ -143,6 +148,21 @@ pub trait TreeAdapter {
     fn first_child(&self, i: Self::NodeId) -> Option<Self::NodeId>;
     /// Get the `NodeId` for a node's next sibling, or `None` if it's the last child of its parent.
     fn next_sibling(&self, i: Self::NodeId) -> Option<Self::NodeId>;
+    /// Get the `NodeId` for a node's previous sibling, or `None` if it's the first child of its parent.
+    ///
+    /// The default walks the parent's children up to `i`. A tree whose links run backward too can answer directly: the solver asks for each item of a grid whose lanes are a template (its lane follows the item before it).
+    fn previous_sibling(&self, i: Self::NodeId) -> Option<Self::NodeId> {
+        let mut previous = None;
+        let mut next = self.first_child(self.parent(i)?);
+        while let Some(child) = next {
+            if child == i {
+                return previous;
+            }
+            previous = Some(child);
+            next = self.next_sibling(child);
+        }
+        None
+    }
     /// Read a the [`LayoutParams`] of the node corresponding to `i`.
     fn node_layout_params(&self, i: Self::NodeId) -> &LayoutParams;
     /// Access the [`NodeLayoutData`] of the node corresponding to `i`.
@@ -478,6 +498,13 @@ pub struct LayoutData<I> {
     /// Each content grid's tracks across an axis as its Final resolved them
     /// from its items (`grid_content`), read by the items' sizes and placement.
     pub(crate) content_tracks: Vec<(I, bool, crate::grid_sizing::SizedTracks)>,
+    /// Where each chain's fold stands in the pass under way
+    /// (`Solve::chained_lane_along`): cleared when a pass starts.
+    pub(crate) lane_memos: Vec<crate::solve::LaneMemo<I>>,
+    /// The batch scheduler's previous-sibling links for the children of
+    /// chaining nodes, by row: 0 unknown, 1 a first child, else the
+    /// previous row plus 2. Empty without such nodes.
+    pub(crate) chain_previous: Vec<u32>,
     pub(crate) occupied_scratch: Vec<u64>,
     /// The `window_size` of the last solve.
     pub(crate) window_size: Xy<f32>,
@@ -510,6 +537,8 @@ impl<I> LayoutData<I> {
             adapter: layout_tree::external::AdapterSlot::new(),
             fills_scratch: Vec::new(),
             content_tracks: Vec::new(),
+            lane_memos: Vec::new(),
+            chain_previous: Vec::new(),
             occupied_scratch: Vec::new(),
             window_size: Xy::new(0.0, 0.0),
             pixel_scale: None,

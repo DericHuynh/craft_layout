@@ -114,6 +114,13 @@ fn shape_of<A: Solve<NodeId = usize>>(host: &A, node: usize) -> Option<u32> {
     let mut shape = 0;
     for vertical in [false, true] {
         let mut shared = false;
+        // A slot that follows a sibling has no place in the static sequence
+        // (`ordered_plan::hides` assumes none does).
+        if [Kind::Regular, Kind::Min, Kind::Max, Kind::Final].into_iter()
+            .any(|kind| RequestSource::chain(host, sizing_requests::target(node, vertical, kind)).is_some())
+        {
+            return None;
+        }
         for kind in [Kind::Regular, Kind::Min, Kind::Max] {
             let slot = sizing_requests::target(node, vertical, kind);
             let code = match RequestSource::form(host, slot) {
@@ -180,7 +187,7 @@ impl Frame {
             // Hidden rows too: the frame is certified for any visibility, and
             // `collect` summarizes only the visible rows above.
             || keys.iter().any(|row| {
-                !matches!(self.params[row.dense].children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+                !crate::arrangement::lineless(&self.params[row.dense].children_layout)
             })
         {
             return false;

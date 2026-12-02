@@ -105,8 +105,7 @@ impl Frame {
         if kind == Kind::Final
             && !style.custom_size_rule()
             && !matches!(style.children_layout, ChildrenLayout::Grid {
-                main_axis, columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), ..
-            } if main_axis == axis)
+                main_axis, columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), spacing_x: _, spacing_y: _, backfill: _, lanes: _ } if main_axis == axis)
             && !crate::grid_content::templated(*style, axis == Axis::Y)
         {
             // Bound presence and declaration kind are stable for the
@@ -116,7 +115,7 @@ impl Frame {
                 | u32::from(matches!(style.size[axis], Size::FitContent)) * CHECK_INTRINSIC;
             return (DirectSize::BoundedFinal, bounds);
         }
-        if kind == Kind::EvenShare && matches!(style.children_layout, ChildrenLayout::Sequence { lines: None, .. })
+        if kind == Kind::EvenShare && crate::arrangement::stack(&style.children_layout).is_some()
         {
             return (DirectSize::StackShare, 0);
         }
@@ -142,19 +141,21 @@ impl Frame {
                 let (fill_op, frac_op) = if style.free_placement {
                     (DirectSize::ParentFill, DirectSize::ParentFrac)
                 } else {
-                    match self.params[parent].children_layout {
-                        ChildrenLayout::Free => (DirectSize::ParentFill, DirectSize::ParentFrac),
-                        ChildrenLayout::Sequence { axis: main, lines: None, .. } if main == axis => {
+                    // The parent's specialization (`arrangement`).
+                    let layout = &self.params[parent].children_layout;
+                    if matches!(layout, ChildrenLayout::Free) {
+                        (DirectSize::ParentFill, DirectSize::ParentFrac)
+                    } else if let Some(stack) = crate::arrangement::stack(layout) {
+                        if stack.axis == axis {
                             (DirectSize::StackFill, DirectSize::StackFrac)
-                        }
-                        ChildrenLayout::Sequence { lines: None, .. } => {
+                        } else {
                             (DirectSize::ParentFillMargins, DirectSize::ParentFrac)
                         }
-                        // Template tracks differ per column: the general path.
-                        ChildrenLayout::Grid { columns: crate::MainAxisCellSize::Tracks(_) | crate::MainAxisCellSize::Subgrid, .. } => (DirectSize::Generic, DirectSize::Generic),
-                        ChildrenLayout::Grid { .. } if self.params[parent].grid_rows.is_some() => (DirectSize::Generic, DirectSize::Generic),
-                        ChildrenLayout::Grid { .. } => (DirectSize::GridFill, DirectSize::Generic),
-                        _ => (DirectSize::Generic, DirectSize::Generic),
+                    } else if crate::arrangement::equal_cells(&self.params[parent]) {
+                        (DirectSize::GridFill, DirectSize::Generic)
+                    } else {
+                        // A wrap, or tracks that differ per column or row.
+                        (DirectSize::Generic, DirectSize::Generic)
                     }
                 };
                 (if fill { fill_op } else { frac_op }, packed_parent)
@@ -292,10 +293,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                             DirectSize::ViewportFrac => host.data.window_size[axis],
                             DirectSize::ParentFrac => host.parent_inner(parent, axis),
                             _ => {
-                                let spacing = match host.params[parent].children_layout {
-                                    ChildrenLayout::Sequence { spacing, lines: None, .. } => spacing,
-                                    _ => 0.0,
-                                };
+                                let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(0.0, |stack| stack.spacing);
                                 let count = host.records[parent].n_placed_children;
                                 let gaps =
                                     sizing_finish::stack_gap_total::<RustFloat>(spacing, count);
@@ -316,10 +314,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                 .flags
                 .set_state(axis, slot.kind, UNSOLVED);
             if slot.kind == Kind::EvenShare
-                && matches!(
-                    host.params[node].children_layout,
-                    ChildrenLayout::Sequence { lines: Some(_), .. }
-                )
+                && crate::arrangement::wrap(&host.params[node].children_layout).is_some()
             {
                 host.reset_wrap_output(node);
             }

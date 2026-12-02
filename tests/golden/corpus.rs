@@ -328,7 +328,7 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation:
             return;
         }
         Mutation::Toggle => {
-            // The parent of a reachable node is enabled, so the whole subtree can be enabled or disabled. The tree applies the change to the descendants.
+            // The parent of a reachable node is enabled, so the whole subtree can be enabled or disabled. The tree applies the change to the descendants, leaving those disabled by their own params disabled.
             let i = &non_root[rng.random_range(0..non_root.len())];
             let mut params = *tree.params(i).unwrap();
             params.disabled = ! params.disabled;

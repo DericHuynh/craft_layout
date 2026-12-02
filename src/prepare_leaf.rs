@@ -36,10 +36,13 @@ pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: f32, ratio: f32
 }
 
 pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross: Axis, inner: f32) -> Option<f32> {
+    // A turned leaf reads its stack on its other axis: no shortcut.
+    if params.reframed() { None } else {
     match on_axis(params.size, cross) {
         Size::Fill => Some(if params.free_placement { inner } else { subtract_margins::<F>(inner, margin_pair::<F>(params, cross)) }),
         Size::Frac(fraction) => Some(F::product(inner, fraction)),
         _ => None,
+    }
     }
 }
 
@@ -94,6 +97,7 @@ pub(crate) open spec fn solved_axis_bits(axis: Axis) -> u32 {
     no_unwind
 ))]
 fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: f32) -> Option<f32> {
+    if params.reframed() { return None; }
     let size = match *params.size.component(cross) {
         Size::Fill if params.free_placement => inner,
         Size::Fill => {

@@ -99,7 +99,7 @@ pub(crate) open spec fn committed_uniform<T: Records + ?Sized>(tree: &T, parent:
     &&& workspace.uniform_ids@.len() >= 128
     &&& !params.children_origin_flipped.x && !params.children_origin_flipped.y
     &&& match (params.children_layout, (tree.order().first)(parent)) {
-        (ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: None, .. }, Some(first)) =>
+        (ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: None, spacing: _ }, Some(first)) =>
             uniform_cache(tree, parent, first, axis.other()),
         _ => false,
     }
@@ -161,9 +161,9 @@ fn next_child<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opt
 fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) -> Option<&LayoutParams> {
     let p = tree.params(child);
     if UNIT && T::Float::bits(p.fill_weight) != T::Float::bits(1.0) { return None; }
-    if p.disabled || p.free_placement || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
+    if p.disabled || p.free_placement || p.reframed() || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
         || !no_bounds(p) || !zero_margins(p)
-        || !matches!(p.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+        || !crate::arrangement::lineless(&p.children_layout)
         || crate::declarations::grid_searched(p)
         || (!UNIT && (p.fill_weight <= 0.0 || !T::Float::finite(p.fill_weight)))
         || tree.first(child).is_some()
@@ -428,8 +428,8 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
 ))]
 fn fixed_size(params: &LayoutParams, cross: Axis) -> Option<[f32; 2]> {
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
-    if params.disabled || params.free_placement || !no_bounds(params) || !zero_margins(params)
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+    if params.disabled || params.free_placement || params.reframed() || !no_bounds(params) || !zero_margins(params)
+        || !crate::arrangement::lineless(&params.children_layout)
         || crate::declarations::grid_searched(params)
         || !matches!(*params.position.component(cross), Pos::Start)
     {

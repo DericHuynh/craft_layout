@@ -32,7 +32,7 @@ verus! {
         spec fn accounted(self, state: S, data: D) -> S;
     }
 
-    pub trait FloatModel: Copy {
+    pub trait FloatModel: Copy + crate::geometry::ShapeModel {
         spec fn sum(a: f32, b: f32) -> f32;
         spec fn difference(a: f32, b: f32) -> f32;
         spec fn product(a: f32, b: f32) -> f32;

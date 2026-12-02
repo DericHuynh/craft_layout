@@ -111,11 +111,15 @@ fn explicit_items_may_overlap_and_dense_packing_backfills_around_them() {
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (1, 0), (0, 1), (2, 0)]);
 }
 
+/// A start line on one axis alone locks the item to it, and it is
+/// auto-placed along the other (`LayoutParams::grid_start`; CSS Grid §8.5
+/// step 4, an item with a definite column position): column line 3 is
+/// column 2, in the cursor's row.
 #[test]
-fn one_start_line_alone_stays_auto() {
+fn one_start_line_alone_locks_its_axis() {
     let (mut tree, _, nodes) = build(false, &[(AUTO, (1, 1)), ((3, 0), (1, 1))]);
     solve(&mut tree);
-    assert_eq!(lattice(&tree, &nodes), [(0, 0), (1, 0)]);
+    assert_eq!(lattice(&tree, &nodes), [(0, 0), (2, 0)]);
 }
 
 #[test]

@@ -118,9 +118,9 @@ pub(crate) open spec fn cache_rows<A: FinishModel + ?Sized>(access: &A, slot: Re
 }
 
 pub(crate) open spec fn flow_mode(layout: ChildrenLayout) -> sizing_requests::FlowMode {
-    match layout {
-        ChildrenLayout::Sequence { axis, lines: Some(_), .. } => sizing_requests::FlowMode::Wrap(axis is Y),
-        _ => sizing_requests::FlowMode::Other,
+    match crate::arrangement::line_axis(layout) {
+        Some(main) => sizing_requests::FlowMode::Wrap(main is Y),
+        None => sizing_requests::FlowMode::Other,
     }
 }
 
@@ -289,7 +289,7 @@ pub(crate) closed spec fn suffix_scan_rows<A: FlowShareModel + ?Sized>(access: &
             marked: marked && (access.finish_flags(child).0 & NodeFlags::WRAP_LINE_START != 0),
             fill: sizing_child::inputs_use_fill(inputs, vertical),
             base: margin_extent::<A>(sizing_child::inputs_before_growth::<A::ShareFloat>(inputs, vertical, false), inputs.layout, vertical),
-            main: margin_extent::<A>(sizing_child::input_word(inputs, vertical, Kind::Final), inputs.layout, vertical),
+            main: margin_extent::<A>(sizing_child::seen_word::<A::ShareFloat>(inputs, vertical, Kind::Final), inputs.layout, vertical),
             cross: margin_extent::<A>(sizing_child::inputs_before_growth::<A::ShareFloat>(inputs, !vertical, true), inputs.layout, !vertical),
         }
     })
@@ -634,6 +634,7 @@ pub(crate) open spec fn child_cross_data<A: FinishModel + ?Sized>(a: &A, b: &A, 
     let (x, y) = (child_inputs(a, child), child_inputs(b, child));
     &&& x.layout == y.layout
     &&& (a.finish_flags(child).0 & NodeFlags::WRAP_LINE_START != 0) == (b.finish_flags(child).0 & NodeFlags::WRAP_LINE_START != 0)
+    &&& sizing_child::transformed(x) ==> sizing_child::finals_agree(x, y)
     &&& forall|kind: Kind| #[trigger] sizing_child::growth_reads(x, cross, true, kind)
         ==> sizing_child::input_word(x, cross, kind) == sizing_child::input_word(y, cross, kind)
 }
@@ -754,7 +755,8 @@ pub(crate) closed spec fn segment_fill_rows<A: FlowShareModel + ?Sized>(access: 
 /// layout, its flag bits, and the `fill_reads` words.
 pub(crate) open spec fn child_fill_data<A: FinishModel + ?Sized>(a: &A, b: &A, child: A::Id, vertical: bool) -> bool {
     let (x, y) = (child_inputs(a, child), child_inputs(b, child));
-    &&& x.layout == y.layout
+    &&& super::same_fields(x.layout, y.layout)
+    &&& sizing_child::transformed(x) ==> sizing_child::finals_agree(x, y)
     &&& forall|kind: Kind| #[trigger] sizing_child::fill_reads(x, vertical, kind)
         ==> sizing_child::input_word(x, vertical, kind) == sizing_child::input_word(y, vertical, kind)
 }
@@ -1280,7 +1282,7 @@ verus! {
 
 pub(crate) open spec fn share_inner<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
     let size = access.finish_values(slot.node)[key(target(slot.node, slot.vertical, Kind::Final)).1 as int];
-    inner_extent::<A::Float>(size, pad_extent::<A::Float>(access.finish_layout(slot.node), slot.axis()))
+    content_extent::<A::Float>(access.finish_layout(slot.node), slot.axis(), size)
 }
 
 pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
@@ -1305,7 +1307,9 @@ pub(crate) open spec fn same_stack_share_inputs<A: FlowShareModel + ?Sized>(
     &&& numeric.finish_layout(node).children_layout == full.finish_layout(node).children_layout
     &&& !numeric.finish_layout(node).children_layout.wraps()
     &&& numeric.finish_values(node)[size] == full.finish_values(node)[size]
-    &&& numeric.finish_layout(node).padding == full.finish_layout(node).padding
+    // Its content region reads its padding, outline, containment and
+    // declared sizes (`content_extent`, `geometry::declared_bound`).
+    &&& numeric.finish_layout(node) == full.finish_layout(node)
     &&& numeric.finish_child_count(node) == full.finish_child_count(node)
     &&& segment_fill_rows(numeric, slot, slot.axis(), first_numeric, None)
         == segment_fill_rows(full, slot, slot.axis(), first_full, None)
@@ -1540,11 +1544,19 @@ pub(crate) proof fn share_reads_local<A: FlowShareModel + ?Sized>(a: &A, b: &A, 
                 sizing_child::fill_reads_growth(x, v);
                 sizing_child::fill_reads_growth(y, v);
                 assert(sizing_child::fill_reads(x, v, Kind::Final) == sizing_child::fill_reads(y, v, Kind::Final));
-                if sizing_child::inputs_use_fill(x, v) {
+                if sizing_child::transformed(x) {
+                    // Its footprint, from its two Finals.
+                    assert(sizing_child::finals_agree(x, y));
+                    assert(sizing_child::seen_word::<A::ShareFloat>(x, v, Kind::Final) == sizing_child::seen_word::<A::ShareFloat>(y, v, Kind::Final));
+                } else if sizing_child::inputs_use_fill(x, v) {
                     sizing_child::before_growth_local::<A::ShareFloat>(x, y, v, false);
                 } else {
                     assert(sizing_child::fill_reads(x, v, Kind::Final));
+                    assert(sizing_child::input_word(x, v, Kind::Final) == sizing_child::input_word(y, v, Kind::Final));
+                    assert(!sizing_child::transformed(y));
+                    assert(sizing_child::seen_word::<A::ShareFloat>(x, v, Kind::Final) == sizing_child::seen_word::<A::ShareFloat>(y, v, Kind::Final));
                 }
+                assert(sizing_child::inputs_use_fill(x, v) == sizing_child::inputs_use_fill(y, v));
             }
         }
     }
@@ -1663,7 +1675,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
         assert(deps.len() > 0 && deps[0] == final_slot);
         read_dependency(access, slot, final_slot);
     }
-    let own = inner::<A::Float>(read(access, final_slot), padding_for::<A::Float>(access.params(slot.node), axis));
+    let own = content_of::<A::Float>(access.params(slot.node), axis, read(access, final_slot));
     let first = access.first_fill(slot.node, axis);
     #[cfg(verus_keep_ghost)]
     proof! { empty_extension(access.wrap_effects(), |event| is_share_write(event)); }
@@ -1713,7 +1725,13 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
                     let count = line.count as nat;
                     assert(line.count.saturating_sub(1) == if count > 0 { (count - 1) as u32 } else { 0u32 });
                 }
+                #[cfg(verus_keep_ghost)]
+                let before_stamp = snapshot_line_words(access);
                 stamp_line(access, slot, first, line.next, wrap_metrics::Metric::Share, share);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    same_channel_transitive(old(access).wrap_words(), before_stamp@, access.wrap_words(), wrap_metrics::Metric::Cross);
+                }
             }
             #[cfg(verus_keep_ghost)]
             proof! {

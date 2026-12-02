@@ -51,9 +51,7 @@ impl Frame {
             for &row in &self.visible {
                 if let ChildrenLayout::Grid {
                     columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
-                    main_axis,
-                    ..
-                } = self.params[row].children_layout
+                    main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } = self.params[row].children_layout
                     && let Some(boundary) = self.vertices.of(row, slot_index(main_axis, Kind::Final))
                     && memo.compile(self, row, boundary)
                 {
@@ -100,10 +98,7 @@ impl GridMemo {
             if let Some(ancestor) = frame.nodes[row].and_then(Node::parent)
                 && (ancestor == parent || self.members[ancestor])
             {
-                if matches!(
-                    frame.params[row].children_layout,
-                    ChildrenLayout::Sequence { lines: Some(_), .. }
-                ) {
+                if crate::arrangement::wrap(&frame.params[row].children_layout).is_some() {
                     return false;
                 }
                 self.members[row] = true;

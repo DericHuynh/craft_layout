@@ -3,6 +3,7 @@
 
 use super::{ChildId, LayoutTree, NodeId, TreeError};
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Xy};
+use crate::incremental::Parts;
 use crate::model::{
     Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place,
     Sequence, SequenceItem, kind_of,
@@ -45,20 +46,33 @@ impl<T> LayoutTree<T> {
         raise(&params, parent_params.as_ref()).ok_or(TreeError::ItemMismatch)
     }
 
-    fn set_spec_unchecked(&mut self, node: &NodeId, spec: NodeSpec) -> Result<(), TreeError> {
-        self.update_node_params(node, spec.lower())
-    }
-
-    /// Changes `node`'s size rules and padding.
+    /// Changes `node`'s size rules and padding. Only this part is written
+    /// and compared (`LAYOUT.md` §2.5): the node's other parameters stay.
     pub fn set_rules(&mut self, node: &NodeId, rules: BoxRules) -> Result<(), TreeError> {
-        let spec = self.spec(node)?;
-        self.set_spec_unchecked(node, NodeSpec { rules, ..spec })
+        let mut params = *self.params(node)?;
+        rules.lower_into(&mut params);
+        self.update_parts(node, params, Parts::RULES)
     }
 
     /// Changes `node`'s own content.
     pub fn set_measure(&mut self, node: &NodeId, measure: Measure) -> Result<(), TreeError> {
-        let spec = self.spec(node)?;
-        self.set_spec_unchecked(node, NodeSpec { measure, ..spec })
+        let mut params = *self.params(node)?;
+        measure.lower_into(&mut params);
+        self.update_parts(node, params, Parts::MEASURE)
+    }
+
+    /// Writes `item` as `node`'s, unchecked.
+    fn write_item(&mut self, node: &NodeId, item: Item) -> Result<(), TreeError> {
+        let mut params = *self.params(node)?;
+        item.lower_into(&mut params);
+        self.update_parts(node, params, Parts::ITEM)
+    }
+
+    /// Writes `layout` as `node`'s, unchecked.
+    fn write_layout(&mut self, node: &NodeId, layout: Layout) -> Result<(), TreeError> {
+        let mut params = *self.params(node)?;
+        layout.lower_into(&mut params);
+        self.update_parts(node, params, Parts::LAYOUT)
     }
 
     /// Changes how `node`'s parent places it; the item must fit the parent.
@@ -68,39 +82,36 @@ impl<T> LayoutTree<T> {
             None if item != Item::Root => return Err(TreeError::ItemMismatch),
             None => {}
         }
-        let spec = self.spec(node)?;
-        self.set_spec_unchecked(node, NodeSpec { item, ..spec })
+        self.write_item(node, item)
     }
 
     /// Changes how `node` arranges its children, keeping their items: every
     /// child's item must fit the new layout (a sequence's direction, gaps or
     /// lines change freely; a sequence to a grid needs `set_layout_with`).
     pub fn set_layout(&mut self, node: &NodeId, layout: Layout) -> Result<(), TreeError> {
-        let spec = self.spec(node)?;
         for child in self.children(node)?.collect::<Vec<_>>() {
             if !self.spec(&child)?.item.fits(layout.kind()) {
                 return Err(TreeError::ItemMismatch);
             }
         }
-        self.set_spec_unchecked(node, NodeSpec { layout, ..spec })
+        self.write_layout(node, layout)
     }
 
     /// Changes how `node` arranges its children, with each child's new item:
     /// one edit, checked whole before any change (every item must fit).
     pub fn set_layout_with(&mut self, node: &NodeId, layout: Layout, mut items: impl FnMut(&ChildId) -> Item) -> Result<(), TreeError> {
-        let spec = self.spec(node)?;
         let children: Vec<ChildId> = self.children(node)?.collect();
-        let mut specs = Vec::with_capacity(children.len());
+        let mut written = Vec::with_capacity(children.len());
         for child in &children {
             let item = items(child);
             if !item.fits(layout.kind()) {
                 return Err(TreeError::ItemMismatch);
             }
-            specs.push(NodeSpec { item, ..self.spec(child)? });
+            written.push(item);
         }
-        self.set_spec_unchecked(node, NodeSpec { layout, ..spec })?;
-        for (child, spec) in children.iter().zip(specs) {
-            self.set_spec_unchecked(child, spec)?;
+        self.write_layout(node, layout)?;
+        for (child, item) in children.iter().zip(written) {
+            self.write_item(child, item)?;
         }
         Ok(())
     }
@@ -109,7 +120,7 @@ impl<T> LayoutTree<T> {
     /// take `L::Item`.
     pub fn set_root<L: Arrangement>(&mut self, rules: BoxRules, measure: Measure, layout: L) -> Result<Handle<L>, TreeError> {
         let root = self.root();
-        self.set_spec_unchecked(&root, NodeSpec { rules, measure, layout: layout.layout(), item: Item::Root, disabled: false })?;
+        self.update_node_params(&root, NodeSpec { rules, measure, layout: layout.layout(), item: Item::Root, disabled: false }.lower())?;
         Ok(Handle::new(root))
     }
 
@@ -173,6 +184,7 @@ fn raise(params: &LayoutParams, parent: Option<&LayoutParams>) -> Option<NodeSpe
         ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis: Axis::X, backfill, lanes } => Layout::Grid(Grid {
             columns: crate::declarations::GridTemplate::from_columns(columns),
             rows: params.grid_rows,
+            subgrid_rows: params.subgrid_rows,
             implicit: params.implicit_tracks,
             track_align: params.track_align,
             gap: Xy::new(spacing_x, spacing_y),

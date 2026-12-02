@@ -1,7 +1,10 @@
 //! Emit the native numeric queue's reverse sizing requests.
 #![allow(unexpected_cfgs)]
 
-use crate::declarations::{Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Size, X, Xy, Y};
+use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size, X, Xy, Y};
+use crate::arrangement::{Phase, counted_axis_of, layout_reads_of, line_axis_of, share_axis_of};
+#[cfg(verus_keep_ghost)]
+use crate::arrangement::{counted_axis, layout_reads, line_axis, share_axis};
 #[cfg(verus_keep_ghost)]
 use crate::{cycles::kernel as cycle_rules, dependencies::rules as dependency_rules};
 #[cfg(verus_keep_ghost)]
@@ -108,7 +111,7 @@ pub(crate) open spec fn filtered_kinds<I>(
 
 pub(crate) open spec fn stack_parent_of<I>(inputs: ReaderInputs<I>, node: I, axis: Axis) -> Option<I> {
     match inputs.links.parents[node] {
-        Some(parent) if same_axis(stack_axis((inputs.parameters)(parent).children_layout), axis)
+        Some(parent) if same_axis(share_axis((inputs.parameters)(parent).children_layout), axis)
             && !(inputs.parameters)(node).free_placement => Some(parent),
         _ => None,
     }
@@ -123,13 +126,6 @@ pub(crate) open spec fn has_fill<I>(inputs: ReaderInputs<I>, node: I, axis: Axis
         || (inputs.declaration)(node, axis, Kind::Max) == Some(Size::Fill)
 }
 
-pub(crate) open spec fn width_grid_axis<I>(inputs: ReaderInputs<I>, node: I, axis: Axis) -> bool {
-    match (inputs.parameters)(node).children_layout {
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } =>
-            main_axis.index() == axis.index(),
-        _ => false,
-    }
-}
 
 
 pub(crate) open spec fn content_requests<I>(inputs: ReaderInputs<I>, node: I) -> Seq<(I, Axis, Kind)> {
@@ -141,12 +137,7 @@ pub(crate) open spec fn content_requests<I>(inputs: ReaderInputs<I>, node: I) ->
     }
 }
 
-pub(crate) open spec fn width_grid_main(layout: ChildrenLayout) -> Option<Axis> {
-    match layout {
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
-        _ => None,
-    }
-}
+
 
 pub(crate) open spec fn masked_declarations<I>(node: I, axis: Axis, mask: u8) -> Seq<(I, Axis, Kind)> {
     let regular = if declaration_changed(mask, cycle_rules::slot_index(axis.index(), Kind::Regular)) {
@@ -170,27 +161,42 @@ pub(crate) open spec fn axis_edit_seeds<I>(
     inputs: ReaderInputs<I>, node: I, axis: Axis, change: NodeChange, fraction: bool,
     parent: Option<SeedParent<I>>, stack: Option<Axis>, grid: Option<Axis>,
 ) -> Seeds {
+    // A turned node lies on its parent's other axis, and a transformed one
+    // on both (`LayoutParams::reframed`): what its parent reads of it on
+    // either axis (its margins, its weight) reaches both of its own.
+    let reframed = (inputs.parameters)(node).reframed();
     let axis_inputs = AxisEdits {
         inner: if axis is X { change.inner.x } else { change.inner.y },
         other_inner: if axis is X { change.inner.y } else { change.inner.x },
         content: change.content,
-        margin: if axis is X { change.margin.x } else { change.margin.y },
+        margin: if reframed { change.margin.x || change.margin.y } else if axis is X { change.margin.x } else { change.margin.y },
         weight: change.fill_weight,
         regular_fraction: fraction,
     };
     let (placed_parent, parent_stack) = match parent {
-        Some(parent) => (!(parent.layout is Free), stack_axis(parent.layout)),
+        Some(parent) => (
+            layout_reads(parent.layout, Phase::Allocate, axis is Y).margins
+                || reframed && layout_reads(parent.layout, Phase::Allocate, !(axis is Y)).margins,
+            share_axis(parent.layout),
+        ),
         None => (false, None),
     };
     axis_inputs.seeds(Context {
         in_flow: !(inputs.parameters)(node).free_placement,
-        placed_parent, parent_stack_axis: same_axis(parent_stack, axis),
+        placed_parent, parent_stack_axis: same_axis(parent_stack, axis) || reframed && parent_stack.is_some(),
         stack_axis: same_axis(stack, axis), width_grid: grid.is_some(), grid_main: same_axis(grid, axis),
         wraps_text: (inputs.parameters)(node).text_wraps_on(axis),
         parent_templated: match parent {
-            Some(parent) => crate::grid_content::templated((inputs.parameters)(parent.id), axis is Y),
+            Some(parent) => crate::grid_content::templated((inputs.parameters)(parent.id), axis is Y)
+                || reframed && crate::grid_content::templated((inputs.parameters)(parent.id), !(axis is Y)),
             None => false,
         },
+        chain_link: match parent {
+            Some(parent) => layout_reads(parent.layout, Phase::Allocate, !(axis is Y)).chain
+                || reframed && layout_reads(parent.layout, Phase::Allocate, axis is Y).chain,
+            None => false,
+        },
+        templated: crate::grid_content::templated((inputs.parameters)(node), axis is Y),
     })
 }
 
@@ -216,11 +222,15 @@ pub(crate) open spec fn available_child_requests<I>(
     inputs: ReaderInputs<I>, child: I, stack: Option<Axis>, horizontal: bool, vertical: bool,
 ) -> Seq<(I, Axis, Kind)> {
     let in_flow = !(inputs.parameters)(child).free_placement;
-    let x = if horizontal {
-        filtered_kinds(inputs, child, X, Filter::ParentFinal { in_stack: same_axis(stack, X) && in_flow }, 3)
+    // A turned child reads its parent on the other axis, and a transformed
+    // one on both (`LayoutParams::reframed`): either of the parent's axes
+    // reaches both of its own, and its Fill reads its budget, not a share.
+    let reframed = (inputs.parameters)(child).reframed();
+    let x = if horizontal || reframed && vertical {
+        filtered_kinds(inputs, child, X, Filter::ParentFinal { in_stack: !reframed && same_axis(stack, X) && in_flow }, 3)
     } else { Seq::empty() };
-    let y = if vertical {
-        filtered_kinds(inputs, child, Y, Filter::ParentFinal { in_stack: same_axis(stack, Y) && in_flow }, 3)
+    let y = if vertical || reframed && horizontal {
+        filtered_kinds(inputs, child, Y, Filter::ParentFinal { in_stack: !reframed && same_axis(stack, Y) && in_flow }, 3)
     } else { Seq::empty() };
     if (inputs.parameters)(child).disabled { Seq::empty() } else { x + y }
 }
@@ -250,8 +260,8 @@ pub(crate) open spec fn extra_edit_requests<I>(
 ) -> Seq<(I, Axis, Kind)> {
     let parent = edited_parent(inputs, node);
     let layout = (inputs.parameters)(node).children_layout;
-    let stack = stack_axis(layout);
-    let grid = width_grid_main(layout);
+    let stack = share_axis(layout);
+    let grid = counted_axis(layout);
     let x = axis_edit_seeds(inputs, node, X, change, horizontal, parent, stack, grid);
     let y = axis_edit_seeds(inputs, node, Y, change, vertical, parent, stack, grid);
     let local = edit_axis_requests(inputs, node, X, x, parent) + edit_axis_requests(inputs, node, Y, y, parent);
@@ -407,16 +417,6 @@ pub(crate) fn same_axis(found: Option<Axis>, axis: Axis) -> bool {
 }
 
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns stack_axis(layout), no_unwind))]
-pub(crate) fn stack_axis(layout: ChildrenLayout) -> Option<Axis> {
-    match layout {
-        ChildrenLayout::Sequence { axis, .. } => Some(axis),
-        _ => None,
-    }
-}
-
-#[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires old(source).inputs().links.valid(), old(source).inputs().links.live.contains(parent),
@@ -452,12 +452,13 @@ fn request_children<S: Access + ?Sized>(
         );
         if !source.parameters(child).disabled {
             let in_flow = !source.parameters(child).free_placement;
-            if horizontal {
-                let in_stack = same_axis(stack, X) && in_flow;
+            let reframed = source.parameters(child).reframed();
+            if horizontal || reframed && vertical {
+                let in_stack = !reframed && same_axis(stack, X) && in_flow;
                 declarations(source, child, X, Filter::ParentFinal { in_stack });
             }
-            if vertical {
-                let in_stack = same_axis(stack, Y) && in_flow;
+            if vertical || reframed && horizontal {
+                let in_stack = !reframed && same_axis(stack, Y) && in_flow;
                 declarations(source, child, Y, Filter::ParentFinal { in_stack });
             }
         }
@@ -520,24 +521,39 @@ fn seed_axis<S: Access + ?Sized>(
     source: &mut S, node: S::Id, axis: Axis, change: NodeChange, fraction: bool,
     parent: Option<SeedParent<S::Id>>, stack: Option<Axis>, grid: Option<Axis>,
 ) -> Seeds {
+    let vertical = matches!(axis, Axis::Y);
+    let reframed = source.parameters(node).reframed();
     let (placed_parent, parent_stack) = match parent {
-        Some(parent) => (!matches!(parent.layout, ChildrenLayout::Free), stack_axis(parent.layout)),
+        Some(parent) => (
+            layout_reads_of(&parent.layout, Phase::Allocate, vertical).margins
+                || reframed && layout_reads_of(&parent.layout, Phase::Allocate, !vertical).margins,
+            share_axis_of(&parent.layout),
+        ),
         None => (false, None),
     };
     let params = source.parameters(node);
     let inputs = AxisEdits {
         inner: *change.inner.component(axis), other_inner: *change.inner.component(axis.other()),
-        content: change.content, margin: *change.margin.component(axis), weight: change.fill_weight,
+        content: change.content,
+        margin: if reframed { change.margin.x || change.margin.y } else { *change.margin.component(axis) },
+        weight: change.fill_weight,
         regular_fraction: fraction,
     };
     let work = inputs.seeds(Context {
-        in_flow: !params.free_placement, placed_parent, parent_stack_axis: same_axis(parent_stack, axis),
+        in_flow: !params.free_placement, placed_parent, parent_stack_axis: same_axis(parent_stack, axis) || reframed && parent_stack.is_some(),
         stack_axis: same_axis(stack, axis), width_grid: grid.is_some(), grid_main: same_axis(grid, axis),
         wraps_text: params.text_wraps_on(axis),
         parent_templated: match parent {
-            Some(parent) => crate::grid_content::templated(*source.parameters(parent.id), matches!(axis, Axis::Y)),
+            Some(parent) => crate::grid_content::templated(*source.parameters(parent.id), vertical)
+                || reframed && crate::grid_content::templated(*source.parameters(parent.id), !vertical),
             None => false,
         },
+        chain_link: match parent {
+            Some(parent) => layout_reads_of(&parent.layout, Phase::Allocate, !vertical).chain
+                || reframed && layout_reads_of(&parent.layout, Phase::Allocate, vertical).chain,
+            None => false,
+        },
+        templated: crate::grid_content::templated(*params, vertical),
     });
     if work.own_intrinsic || work.own_fill {
         declarations(source, node, axis, Filter::Own { intrinsic: work.own_intrinsic, fill: work.own_fill });
@@ -578,11 +594,8 @@ fn seed_additional_edits<S: Access + ?Sized>(
         None => None,
     };
     let layout = source.parameters(node).children_layout;
-    let stack = stack_axis(layout);
-    let grid = match layout {
-        ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
-        _ => None,
-    };
+    let stack = share_axis_of(&layout);
+    let grid = counted_axis_of(&layout);
     let x = seed_axis(source, node, X, change, horizontal, parent, stack, grid);
     let y = seed_axis(source, node, Y, change, vertical, parent, stack, grid);
     if x.child_available || y.child_available {
@@ -592,7 +605,7 @@ fn seed_additional_edits<S: Access + ?Sized>(
     proof! {
         let input = old(source).inputs();
         assert(parent == edited_parent(input, node));
-        assert(grid == width_grid_main((input.parameters)(node).children_layout));
+        assert(grid == counted_axis((input.parameters)(node).children_layout));
         let local = edit_axis_requests(input, node, X, x, parent) + edit_axis_requests(input, node, Y, y, parent);
         let additional = if x.child_available || y.child_available {
             local + available_requests(input, node, stack, x.child_available, y.child_available,
@@ -667,28 +680,28 @@ pub(crate) open spec fn wrap_readers<I>(inputs: ReaderInputs<I>, node: I, axis: 
     -> Seq<(I, Axis, Kind)>
 {
     let style = (inputs.parameters)(node);
-    let own = match style.children_layout {
-        ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } => {
+    let own = match line_axis(style.children_layout) {
+        Some(main) => {
             if kind is EvenShare && main.index() == axis.index() {
                 seq![(node, wrap_cross_axis(axis), Kind::Flow)]
             } else if kind is Flow && main.index() != axis.index() {
-                filtered_kinds(inputs, node, axis, Filter::Intrinsic, 3)
+                filtered_kinds(inputs, node, axis, Filter::FitContent, 3)
             } else { Seq::empty() }
         }
-        _ => Seq::empty(),
+        None => Seq::empty(),
     };
     let parent_requests =
         if !(kind is Regular || kind is Min || kind is Max) || style.free_placement || style.disabled {
             Seq::empty()
         } else {
             match (inputs.links.parents[node], (inputs.declaration)(node, axis, kind)) {
-                (Some(parent), Some(size)) => match (inputs.parameters)(parent).children_layout {
-                    ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } => {
+                (Some(parent), Some(size)) => match line_axis((inputs.parameters)(parent).children_layout) {
+                    Some(main) => {
                         if main.index() != axis.index() && size.dependency_form().contributes_to_intrinsic() {
                             seq![(parent, axis, Kind::Flow)]
                         } else { Seq::empty() }
                     }
-                    _ => Seq::empty(),
+                    None => Seq::empty(),
                 },
                 _ => Seq::empty(),
             }
@@ -704,10 +717,7 @@ pub(crate) proof fn native_wrap_share_requests_flow<I: Copy>(
     node: I, main: Axis,
 )
     requires
-        match (inputs.parameters)(node).children_layout {
-            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => axis == main,
-            _ => false,
-        },
+        line_axis((inputs.parameters)(node).children_layout) == Some(main),
         (topology.flow_mode)(node) == crate::dependencies::sizing_requests::FlowMode::Wrap(main is Y),
     ensures ({
         let cross = wrap_cross_axis(main);
@@ -721,9 +731,9 @@ pub(crate) proof fn native_wrap_share_requests_flow<I: Copy>(
     use crate::dependencies::sizing_requests as requests;
     let rows = requests::wrap_rows(topology, node, main is Y);
     let own = crate::wrap_schedule::own::<I>(crate::wrap_schedule::kernel::Producer::Cross);
-    let prefix = seq![requests::wrap_slot(node, main is Y, own)];
+    let prefix = seq![requests::wrap_slot(node, main is Y, own, requests::request_turned(topology, own), requests::request_transformed(topology, own))];
     let trailing = crate::wrap_schedule::child_requests(rows, crate::wrap_schedule::kernel::Producer::Cross, rows.len());
-    let prefix_and_rows = prefix + trailing.map_values(|req| requests::wrap_slot(node, main is Y, req));
+    let prefix_and_rows = prefix + trailing.map_values(|req| requests::wrap_slot(node, main is Y, req, requests::request_turned(topology, req), requests::request_transformed(topology, req)));
     assert(prefix_and_rows[0] == prefix[0]);
 }
 
@@ -739,25 +749,25 @@ pub(crate) open spec fn wrap_edit_requests<I>(inputs: ReaderInputs<I>, node: I, 
     if style.disabled {
         Seq::empty()
     } else {
-        let own = match style.children_layout {
-            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => {
+        let own = match line_axis(style.children_layout) {
+            Some(axis) => {
                 let cross = wrap_cross_axis(axis);
                 if changed_on_axis(change.inner, cross) { seq![(node, cross, Kind::Flow)] }
                 else { Seq::empty() }
             }
-            _ => Seq::empty(),
+            None => Seq::empty(),
         };
         let parent = if style.free_placement {
             Seq::empty()
         } else {
             match inputs.links.parents[node] {
-                Some(parent) => match (inputs.parameters)(parent).children_layout {
-                    ChildrenLayout::Sequence { axis, lines: Some(_), .. } => {
+                Some(parent) => match line_axis((inputs.parameters)(parent).children_layout) {
+                    Some(axis) => {
                         let cross = wrap_cross_axis(axis);
                         if changed_on_axis(change.margin, cross) { seq![(parent, cross, Kind::Flow)] }
                         else { Seq::empty() }
                     }
-                    _ => Seq::empty(),
+                    None => Seq::empty(),
                 }
                 None => Seq::empty(),
             }
@@ -782,13 +792,13 @@ pub(crate) fn wrap_edit<S: Access + ?Sized>(source: &mut S, node: S::Id, change:
     let p = source.parameters(node);
     if p.disabled { return; }
     let placed = !p.free_placement;
-    if let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = p.children_layout {
+    if let Some(axis) = line_axis_of(&p.children_layout) {
         let cross = axis.other();
         if *change.inner.component(cross) { source.enqueue(node, cross, Kind::Flow); }
     }
     if placed {
         if let Some(parent) = source.parent_id(node) {
-            if let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = source.parameters(parent).children_layout {
+            if let Some(axis) = line_axis_of(&source.parameters(parent).children_layout) {
                 let cross = axis.other();
                 if *change.margin.component(cross) { source.enqueue(parent, cross, Kind::Flow); }
             }

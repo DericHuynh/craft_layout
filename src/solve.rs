@@ -40,6 +40,7 @@ use crate::vec_memory::{RustVec, VecMemory};
 mod wrap_schedule;
 use crate::Axis::Y;
 use crate::placement_geometry::RustFloat;
+use crate::arrangement::{self, Phase};
 use sizing_finish::phase::{self, OpenSlot};
 
 pub(crate) type SizingTask<I> = sizing_stack::Task<sizing_requests::Request<I>, OpenSlot<I>>;
@@ -176,6 +177,21 @@ fn inner(size: f32, padding: f32) -> f32 {
     sizing_finish::inner::<RustFloat>(size, padding)
 }
 
+/// Where a chain's fold stands (`Solve::chained_lane_along`): the lanes of
+/// `grid` once its in-flow children before `before` are placed.
+#[derive(Clone)]
+pub(crate) struct LaneMemo<I> {
+    grid: I,
+    before: I,
+    lanes: crate::lanes::Lanes,
+}
+
+impl<I> core::fmt::Debug for LaneMemo<I> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LaneMemo").finish_non_exhaustive()
+    }
+}
+
 pub(crate) trait Solve: Kernel {
 
     #[inline(always)]
@@ -195,9 +211,26 @@ pub(crate) trait Solve: Kernel {
 
     #[inline(always)]
     fn stack_axis(&self, i: Self::NodeId) -> Option<Axis> {
-        match self.node_layout_params(i).children_layout {
-            ChildrenLayout::Sequence { axis, .. } => Some(axis),
-            _ => None,
+        arrangement::share_axis_of(&self.node_layout_params(i).children_layout)
+    }
+
+    /// The axis `child` is read on when its parent reads `axis`: the other
+    /// one for a turned child (`sizing_requests::across`). Item properties
+    /// (margins, spans, grid lines) stay on the parent's axis.
+    #[inline(always)]
+    fn child_axis(&self, child: Self::NodeId, axis: Axis) -> Axis {
+        if self.node_layout_params(child).turned { axis.other() } else { axis }
+    }
+
+    /// `child`'s Final as its parent sees it along `axis`: on its own axis,
+    /// or the footprint of its local Final box under a layout transform.
+    #[inline]
+    fn seen_final(&self, child: Self::NodeId, axis: Axis) -> f32 {
+        let params = self.node_layout_params(child);
+        match params.transform {
+            Some(transform) => crate::geometry::footprint(params.outline, transform.linear,
+                [self.get_solved_value(child, X, Kind::Final), self.get_solved_value(child, Y, Kind::Final)], axis == Y),
+            None => self.get_solved_value(child, self.child_axis(child, axis), Kind::Final),
         }
     }
 
@@ -205,6 +238,10 @@ pub(crate) trait Solve: Kernel {
     #[inline(always)]
     fn stack_parent(&self, i: Self::NodeId, axis: Axis) -> Option<Self::NodeId> {
         let parent = self.parent(i)?;
+        // A transformed node fills its budget, not a share.
+        if self.node_layout_params(i).transform.is_some() { return None; }
+        // A turned node fills its parent along its other axis.
+        let axis = if self.node_layout_params(i).turned { axis.other() } else { axis };
         (self.stack_axis(parent) == Some(axis) && ! self.node_layout_params(i).free_placement).then_some(parent)
     }
 
@@ -215,10 +252,330 @@ pub(crate) trait Solve: Kernel {
 
     #[inline(always)]
     fn width_grid_main_axis(&self, i: Self::NodeId) -> Option<Axis> {
-        match self.node_layout_params(i).children_layout {
-            ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
-            _ => None,
+        arrangement::counted_axis_of(&self.node_layout_params(i).children_layout)
+    }
+
+    /// The axis `i`'s arrangement chains its children along (`Reads::chain`):
+    /// a grid whose lanes are a template, along its lanes.
+    #[inline]
+    fn chain_axis(&self, i: Self::NodeId) -> Option<Axis> {
+        let layout = &self.node_layout_params(i).children_layout;
+        [X, Y].into_iter().find(|&axis| arrangement::layout_reads_of(layout, Phase::Allocate, axis == Y).chain)
+    }
+
+    /// The parent that chains `i` among its items, with the chain's axis:
+    /// `i` is in its flow.
+    #[inline]
+    fn chain_parent(&self, i: Self::NodeId) -> Option<(Self::NodeId, Axis)> {
+        let parent = self.parent(i)?;
+        let axis = self.chain_axis(parent)?;
+        let params = self.node_layout_params(i);
+        (!params.free_placement && !params.disabled).then_some((parent, axis))
+    }
+
+    /// Whether `child` is in `parent`'s flow.
+    #[inline(always)]
+    fn in_flow(&self, child: Self::NodeId) -> bool {
+        let params = self.node_layout_params(child);
+        !params.free_placement && !params.disabled
+    }
+
+    /// The in-flow sibling before `i`.
+    fn previous_in_flow(&self, i: Self::NodeId) -> Option<Self::NodeId> {
+        let mut previous = self.previous_sibling(i);
+        while let Some(sibling) = previous {
+            if self.in_flow(sibling) { return previous; }
+            previous = self.previous_sibling(sibling);
         }
+        None
+    }
+
+    /// `parent`'s first in-flow child.
+    fn first_in_flow(&self, parent: Self::NodeId) -> Option<Self::NodeId> {
+        let mut next = self.first_child(parent);
+        while let Some(child) = next {
+            if self.in_flow(child) { return next; }
+            next = self.next_sibling(child);
+        }
+        None
+    }
+
+    /// The in-flow sibling after `i`.
+    fn next_in_flow(&self, i: Self::NodeId) -> Option<Self::NodeId> {
+        let mut next = self.next_sibling(i);
+        while let Some(sibling) = next {
+            if self.in_flow(sibling) { return next; }
+            next = self.next_sibling(sibling);
+        }
+        None
+    }
+
+    /// `parent`'s last in-flow child.
+    fn last_in_flow(&self, parent: Self::NodeId) -> Option<Self::NodeId> {
+        let mut last = None;
+        let mut next = self.first_child(parent);
+        while let Some(child) = next {
+            if self.in_flow(child) { last = Some(child); }
+            next = self.next_sibling(child);
+        }
+        last
+    }
+
+    /// The sibling's slot `slot` follows (`sizing_requests::Topology::chain`),
+    /// where an arrangement chains its children (`Reads::chain`):
+    /// - a chained item's slots that read its parent along the chain, and
+    ///   its Final across it, follow the Final across of the item before it;
+    /// - an intrinsic slot of the parent across the chain reads where the
+    ///   chain ends, its last item's Final there.
+    fn chain_input(&self, slot: sizing_requests::Request<Self::NodeId>) -> Option<sizing_requests::Request<Self::NodeId>> {
+        let axis = slot.axis();
+        let form = if matches!(slot.kind, Kind::Final) { None } else { self.read_size(slot.node, axis, slot.kind).map(Size::dependency_form) };
+        if matches!(form, Some(Form::Intrinsic)) {
+            let layout = &self.node_layout_params(slot.node).children_layout;
+            if !arrangement::layout_reads_of(layout, Phase::Intrinsic, slot.vertical).chain { return None; }
+            let last = self.last_in_flow(slot.node)?;
+            return Some(sizing_requests::target(last, self.child_axis(last, axis) == Y, Kind::Final));
+        }
+        // The parent's axis the slot lies on.
+        let own = if self.node_layout_params(slot.node).turned { axis.other() } else { axis };
+        if let Some((_, along)) = self.chain_parent(slot.node) {
+            let follows = match slot.kind {
+                Kind::Final => own != along,
+                // A subgrid along the chain reads its lane for its window
+                // of the tracks, whatever its size's form.
+                _ => own == along && (matches!(form, Some(Form::Fill | Form::Fraction)) || self.subgrid_along(slot.node, along)),
+            };
+            if follows && let Some(previous) = self.previous_in_flow(slot.node) {
+                return Some(sizing_requests::target(previous, self.child_axis(previous, along.other()) == Y, Kind::Final));
+            }
+            // The head of the chain, where the lanes are sized by the items
+            // (`axis_sizing`): the links start from the grid's Final along
+            // its lanes, which writes their widths. Whatever reads a lane's
+            // width through the chain (a subgrid's children, by its window
+            // of them) is then after it, and hears of it.
+            if follows && matches!(slot.kind, Kind::Final)
+                && let Some(parent) = self.parent(slot.node)
+                && crate::grid_content::sized_axis_of::<RustFloat>(self.node_layout_params(parent), along == Y)
+            {
+                return Some(sizing_requests::target(parent, along == Y, Kind::Final));
+            }
+        }
+        // A subgrid's child along its tracks reads the subgrid's assigned
+        // column, for its window of the tracks it shares. A chained
+        // subgrid's column is its lane, which moves with the items before
+        // it while its own size stays: its children follow its Final across
+        // its chain, a link that is published whenever one of them is.
+        // The slot's node reads a window of a subgrid's tracks: its `Fill`
+        // or fraction along them, or, where the subgrid chains its own
+        // items (lanes), the first item's Final across them, the head of
+        // that chain, which every later item follows.
+        let subgrid = self.parent(slot.node)?;
+        let inner = self.node_layout_params(subgrid);
+        let ChildrenLayout::Grid { columns, main_axis, .. } = &inner.children_layout else { return None; };
+        let window_axis = if matches!(slot.kind, Kind::Final) {
+            match self.chain_parent(slot.node) {
+                Some((_, lanes)) if own != lanes => lanes,
+                _ => return None,
+            }
+        } else if matches!(form, Some(Form::Fill | Form::Fraction)) {
+            own
+        } else {
+            return None;
+        };
+        let columns_window = window_axis == *main_axis && matches!(columns, MainAxisCellSize::Subgrid);
+        let rows_window = window_axis != *main_axis && inner.subgrid_rows;
+        if !columns_window && !rows_window { return None; }
+        // A chained subgrid's column is its lane, which moves with the
+        // items before it while its own size stays: its children follow its
+        // Final across its parent's chain, a link that is published
+        // whenever one of them is.
+        if columns_window && let Some((_, along)) = self.chain_parent(subgrid) {
+            return Some(sizing_requests::target(subgrid, self.child_axis(subgrid, along.other()) == Y, Kind::Final));
+        }
+        if inner.turned { return None; }
+        let outer = self.parent(subgrid)?;
+        let outer_params = self.node_layout_params(outer);
+        let ChildrenLayout::Grid { columns: outer_columns, main_axis: outer_main, .. } = &outer_params.children_layout else { return None; };
+        if outer_main != main_axis { return None; }
+        // The tracks the subgrid's parent sized from its items
+        // (`resolved_subgrid_window`): its Final there writes them.
+        if crate::grid_content::sized_axis_of::<RustFloat>(outer_params, window_axis == Y) {
+            return Some(sizing_requests::target(outer, window_axis == Y, Kind::Final));
+        }
+        // Its rows are the parent's from the subgrid's row, which a grid
+        // that counts its columns from its extent assigns at its Final
+        // there (`assign_width_grid`).
+        if rows_window && arrangement::counted(outer_columns) {
+            return Some(sizing_requests::target(outer, *main_axis == Y, Kind::Final));
+        }
+        None
+    }
+
+    /// Whether `i` is a subgrid whose tracks run along `axis`.
+    #[inline]
+    fn subgrid_along(&self, i: Self::NodeId, axis: Axis) -> bool {
+        matches!(self.node_layout_params(i).children_layout, ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, main_axis, .. } if main_axis == axis)
+    }
+
+    /// Whether `i`'s Final on `axis` is a link of its parent's chain: it is
+    /// a chained item, and `axis` lies across the chain. Its readers follow
+    /// where it ends, which can move while its own size stays.
+    #[inline]
+    fn chained_final(&self, i: Self::NodeId, axis: Axis) -> bool {
+        match self.chain_parent(i) {
+            Some((_, along)) => (if self.node_layout_params(i).turned { axis.other() } else { axis }) != along,
+            None => false,
+        }
+    }
+
+    /// A lanes grid's lanes over its template, empty, and the gap between
+    /// items down a lane: `None` unless `grid` chains its items.
+    fn chain_lanes(&self, grid: Self::NodeId) -> Option<(Axis, crate::lanes::Lanes, f32)> {
+        let along = self.chain_axis(grid)?;
+        let params = self.node_layout_params(grid);
+        let ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. } = &params.children_layout else { return None; };
+        // As many lanes as tracks: its template's, or (a subgrid) the ones
+        // of its parent's it spans from its assigned column
+        // (`sizing_finish::subgrid_of`, which placement reads too).
+        let count = match columns {
+            MainAxisCellSize::Tracks(template) => template.len as u32,
+            MainAxisCellSize::Subgrid => {
+                let parent = self.parent(grid).map(|parent| self.node_layout_params(parent));
+                sizing_finish::subgrid_of(params, parent, self.item_column(grid)).0.len as u32
+            }
+            _ => return None,
+        };
+        let gap = if along == X { *spacing_y } else { *spacing_x };
+        Some((along, crate::lanes::lanes_for::<RustFloat>(<RustFloat as crate::prepare_frame::FrameFloat>::from_count(count)), gap))
+    }
+
+    /// The column a grid's item is in, along its grid's main axis: a chained
+    /// item's lane (folded from the items before it, never stored), or its
+    /// assigned cell. What a subgrid takes its window of its parent's
+    /// tracks from, in sizing and in placement alike.
+    fn item_column(&self, i: Self::NodeId) -> u32 {
+        if let Some(lane) = self.chained_lane(i) { return lane; }
+        let Some(parent) = self.parent(i) else { return 0 };
+        let ChildrenLayout::Grid { main_axis, .. } = self.node_layout_params(parent).children_layout else { return 0 };
+        let column = self.node_layout_data(i).grid_cell::<RustFloat>()[main_axis];
+        if column.is_finite() && column >= 0.0 { column as u32 } else { 0 }
+    }
+
+    /// What a chained item takes down its lanes: its Final across the chain
+    /// and its margins there, as placement stacks it.
+    #[inline]
+    fn lane_extent(&self, child: Self::NodeId, along: Axis) -> f32 {
+        let across = along.other();
+        let [start, end] = margins(self.node_layout_params(child), across);
+        self.seen_final(child, across) + start + end
+    }
+
+    /// A chained item's lane: the one that ends highest once the items
+    /// before it are placed at their Finals. The dispatcher lists the item
+    /// before it for every slot that reads this, and through it every
+    /// earlier one, so their Finals are ready (`chain_input`). Read where
+    /// the item's cell is (`FinishAccess::grid_column`), so every path that
+    /// sizes it sees the same lane.
+    fn chained_lane(&self, i: Self::NodeId) -> Option<u32> {
+        let (parent, along) = self.chain_parent(i)?;
+        let (_, mut lanes, gap) = self.chain_lanes(parent)?;
+        let mut next = self.first_child(parent);
+        while let Some(child) = next {
+            next = self.next_sibling(child);
+            if !self.in_flow(child) { continue; }
+            let span = *self.node_layout_params(child).grid_span.component(along);
+            if child == i {
+                // Where it would land: its extent does not choose its lane.
+                return Some(lanes.place::<RustFloat>(0.0, span, gap).0 as u32);
+            }
+            lanes.place::<RustFloat>(self.lane_extent(child, along), span, gap);
+        }
+        None
+    }
+
+    /// `chained_lane` for the slot about to run, along a pass: a declaration
+    /// of a chained item along its chain, which reads its lane. The fold
+    /// resumes where the last one for this grid stopped
+    /// (`LayoutData::lane_memos`), so a pass over a grid's items is linear.
+    /// A pass runs the chain in order, each item's slots after the Finals
+    /// of the items before it, so the stored lanes hold exactly those
+    /// items; the memos are cleared when a pass starts, and a chained Final
+    /// published out of that order drops its grid's (`note_chained_final`).
+    fn chained_lane_along(&mut self, slot: sizing_requests::Request<Self::NodeId>) -> Option<(Self::NodeId, u32)> {
+        if !matches!(slot.kind, Kind::Regular | Kind::Min | Kind::Max) { return None; }
+        let (parent, along) = self.chain_parent(slot.node)?;
+        let axis = slot.axis();
+        if (if self.node_layout_params(slot.node).turned { axis.other() } else { axis }) != along { return None; }
+        let (_, empty, gap) = self.chain_lanes(parent)?;
+        let mut memos = core::mem::take(&mut self.layout_data().lane_memos);
+        let lane = self.resume_lanes(&mut memos, parent, along, empty, gap, slot.node);
+        self.layout_data().lane_memos = memos;
+        debug_assert_eq!(Some(lane), self.chained_lane(slot.node), "the lanes memo is stale");
+        Some((slot.node, lane))
+    }
+
+    /// The lane of `child` in `parent`'s chain, resuming `memos`' fold for
+    /// `parent` when `child` is at or after where it stands, and leaving it
+    /// standing before `child`.
+    fn resume_lanes(
+        &self, memos: &mut Vec<LaneMemo<Self::NodeId>>, parent: Self::NodeId, along: Axis, empty: crate::lanes::Lanes, gap: f32,
+        child: Self::NodeId,
+    ) -> u32 {
+        let span = |node: Self::NodeId| *self.node_layout_params(node).grid_span.component(along);
+        let index = memos.iter().position(|memo| memo.grid == parent);
+        if let Some(index) = index {
+            let mut lanes = memos[index].lanes;
+            let mut at = Some(memos[index].before);
+            while let Some(node) = at {
+                if node == child {
+                    memos[index] = LaneMemo { grid: parent, before: child, lanes };
+                    return lanes.place::<RustFloat>(0.0, span(child), gap).0 as u32;
+                }
+                lanes.place::<RustFloat>(self.lane_extent(node, along), span(node), gap);
+                at = self.next_in_flow(node);
+            }
+        }
+        // From the first item: `child` is before where the fold stood, or
+        // this is the grid's first read of the pass.
+        let mut lanes = empty;
+        let mut at = self.first_in_flow(parent);
+        while let Some(node) = at {
+            if node == child { break; }
+            lanes.place::<RustFloat>(self.lane_extent(node, along), span(node), gap);
+            at = self.next_in_flow(node);
+        }
+        let memo = LaneMemo { grid: parent, before: child, lanes };
+        match index {
+            Some(index) => memos[index] = memo,
+            None => memos.push(memo),
+        }
+        lanes.place::<RustFloat>(0.0, span(child), gap).0 as u32
+    }
+
+    /// Before a slot is finished: a chained item's Final across its chain
+    /// is about to be published. The fold for its grid holds it unless it
+    /// stands right before it, so any other memo of that grid is dropped.
+    fn note_chained_final(&mut self, slot: sizing_requests::Request<Self::NodeId>) {
+        if !matches!(slot.kind, Kind::Final) || self.layout_data().lane_memos.is_empty() { return; }
+        let Some((parent, along)) = self.chain_parent(slot.node) else { return };
+        let axis = slot.axis();
+        if (if self.node_layout_params(slot.node).turned { axis.other() } else { axis }) == along { return; }
+        self.layout_data().lane_memos.retain(|memo| memo.grid != parent || memo.before == slot.node);
+    }
+
+    /// A chaining grid's content extent across its chain: its tallest lane
+    /// once every item is placed at its Final.
+    fn chain_extent(&self, grid: Self::NodeId, axis: Axis) -> Option<f32> {
+        let (along, mut lanes, gap) = self.chain_lanes(grid)?;
+        if axis == along { return None; }
+        let mut next = self.first_child(grid);
+        while let Some(child) = next {
+            next = self.next_sibling(child);
+            if !self.in_flow(child) { continue; }
+            let span = *self.node_layout_params(child).grid_span.component(along);
+            lanes.place::<RustFloat>(self.lane_extent(child, along), span, gap);
+        }
+        Some(lanes.height::<RustFloat>(gap))
     }
 
 
@@ -238,6 +595,8 @@ pub(crate) trait Solve: Kernel {
     }
 
     fn solve_slot(&mut self, node: Self::NodeId, axis: Axis, kind: Kind) {
+        // A search from a root slot is a pass of its own.
+        self.layout_data().lane_memos.clear();
         let slot = sizing_requests::target(node, axis == Y, kind);
         let _ = sizing_stack::drive(NativeSizing { tree: self }, slot);
     }
@@ -253,8 +612,10 @@ pub(crate) trait Solve: Kernel {
 
     /// Computes the value of a slot whose dependencies are solved, and marks it as solved.
     fn finish_slot(&mut self, slot: Slot<Self::NodeId>) -> sizing_finish::StoredSize<Self::NodeId> {
+        self.note_chained_final(sizing_request(slot));
+        let lane = self.chained_lane_along(sizing_request(slot));
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
-        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: false, tracks };
+        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: false, tracks, lane };
         let stored = sizing_finish::finish_size(&mut finisher, sizing_request(slot));
         let tracks = finisher.tracks;
         self.layout_data().content_tracks = tracks;
@@ -264,8 +625,10 @@ pub(crate) trait Solve: Kernel {
     /// Numeric work reuses the stable in-flow order of the settled grid.
     #[inline(always)]
     fn finish_numeric_slot(&mut self, slot: sizing_requests::Request<Self::NodeId>) -> sizing_finish::StoredSize<Self::NodeId> {
+        self.note_chained_final(slot);
+        let lane = self.chained_lane_along(slot);
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
-        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: true, tracks };
+        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: true, tracks, lane };
         let stored = sizing_finish::finish_size(&mut finisher, slot);
         let tracks = finisher.tracks;
         self.layout_data().content_tracks = tracks;
@@ -488,6 +851,9 @@ struct SizingFinisher<'a, T: Solve + ?Sized> {
     retain_grid_cells: bool,
     /// `LayoutData::content_tracks`, held for the slot.
     tracks: Vec<(T::NodeId, bool, crate::grid_sizing::SizedTracks)>,
+    /// The slot's node's lane when it is a chained item's slot that reads
+    /// it (`Solve::chained_lane_along`).
+    lane: Option<(T::NodeId, u32)>,
 }
 
 /// The tracks of `grid` along `axis` (its template there, then its
@@ -495,9 +861,14 @@ struct SizingFinisher<'a, T: Solve + ?Sized> {
 /// and what its in-flow items contribute to them (`grid_sizing`).
 fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec<Track>, f32, Vec<crate::grid_sizing::SizingItem>) {
     let params = tree.node_layout_params(grid);
-    let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, .. } = params.children_layout else {
+    let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, lanes, .. } = params.children_layout else {
         return (Vec::new(), 0.0, Vec::new());
     };
+    // Lanes: an item's lane is found from the items before it, which are
+    // sized by their lanes' widths. Its lanes' widths cannot wait for that,
+    // so each item counts in every lane it could land in, as CSS's masonry
+    // sizes its tracks: they depend on the items, not on where they land.
+    let laned = lanes && main_axis == axis;
     let gap = if axis == X { spacing_x } else { spacing_y };
     let explicit: &[Track] = if main_axis == axis {
         match &columns { MainAxisCellSize::Tracks(tracks) => tracks.tracks(), _ => &[] }
@@ -509,59 +880,112 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
     let lines = if lines.is_finite() && lines >= 0.0 { lines as usize } else { 0 };
     let implicit = params.implicit_tracks[axis].unwrap_or(Track::auto());
     let mut items = Vec::new();
+    let lanes_len = tracks.len();
+    let push = |items: &mut Vec<crate::grid_sizing::SizingItem>, item: crate::grid_sizing::SizingItem| {
+        if laned {
+            for start in 0..=lanes_len.saturating_sub(item.span) {
+                items.push(crate::grid_sizing::SizingItem { start, ..item });
+            }
+        } else {
+            items.push(item);
+        }
+    };
     let mut next = tree.first_child(grid);
     while let Some(child) = next {
         next = tree.next_sibling(child);
         let child_params = tree.node_layout_params(child);
         if child_params.disabled || child_params.free_placement { continue; }
         let position = tree.node_layout_data(child).grid_cell::<RustFloat>()[axis];
-        if !(position.is_finite() && position >= 0.0) { continue; }
+        if !(position.is_finite() && position >= 0.0) && !laned { continue; }
         let start = position as usize;
         let span = (child_params.grid_span[axis] as usize).max(1);
-        let word = |kind: Kind| tree.get_solved_value(child, axis, kind);
+        // A transformed child is a fixed item of its footprint; of nothing
+        // when its own sizes read the grid (`GEOMETRY.md` §2.3).
+        if child_params.transform.is_some() {
+            let [before, after] = margins(child_params, axis);
+            let size = if child_params.reads_parent_size() { 0.0 } else { tree.seen_final(child, axis) } + before + after;
+            push(&mut items, crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: size, min_content: size, max_content: size, scroll: false, padding: 0.0 });
+            continue;
+        }
+        // Its sizes on its own axis; its span and margins on the grid's.
+        let own = tree.child_axis(child, axis);
+        let word = |kind: Kind| tree.get_solved_value(child, own, kind);
         let bound = |declared: Option<Size>, kind: Kind| match declared {
             Some(size) if !size.is_flex() => Some(word(kind)),
             _ => None,
         };
-        let minimum = bound(child_params.min_size[axis], Kind::Min);
-        let maximum = bound(child_params.max_size[axis], Kind::Max);
+        let minimum = bound(child_params.min_size[own], Kind::Min);
+        let maximum = bound(child_params.max_size[own], Kind::Max);
         let [before, after] = margins(child_params, axis);
         let margin = before + after;
         let clamped = |size: f32| sizing_finish::clamp::<RustFloat>(size, minimum, maximum) + margin;
-        let auto_min = matches!(child_params.min_size[axis], Some(Size::Automatic));
-        let padding = child_params.padding[axis][0] + child_params.padding[axis][1];
-        let item = match child_params.size[axis] {
+        // Its declarations on its own axis too: a turned child's lie across.
+        let auto_min = matches!(child_params.min_size[own], Some(Size::Automatic));
+        let padding = child_params.padding[own][0] + child_params.padding[own][1];
+        let scroll = child_params.scrolls[own];
+        let item = match child_params.size[own] {
             Size::FitContent => {
                 let regular = word(Kind::Regular);
                 let min_content = if auto_min { minimum.unwrap_or(regular) } else { regular };
                 crate::grid_sizing::SizingItem {
                     start, span, auto_minimum: auto_min,
                     minimum: minimum.unwrap_or(0.0) + margin,
-                    min_content: clamped(min_content), max_content: clamped(regular), scroll: child_params.scrolls[axis], padding,
+                    min_content: clamped(min_content), max_content: clamped(regular), scroll, padding,
                 }
             }
             Size::Fill | Size::Frac(_) => {
                 let floor = minimum.unwrap_or(0.0) + margin;
-                crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: floor, min_content: floor, max_content: floor, scroll: child_params.scrolls[axis], padding }
+                crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: floor, min_content: floor, max_content: floor, scroll, padding }
             }
             _ => {
                 let size = clamped(word(Kind::Regular));
-                crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: size, min_content: size, max_content: size, scroll: child_params.scrolls[axis], padding }
+                crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: size, min_content: size, max_content: size, scroll, padding }
             }
         };
-        items.push(item);
+        push(&mut items, item);
     }
-    let count = items.iter().map(|item| item.start + item.span).max().unwrap_or(0).max(lines);
+    let count = if laned { lanes_len } else { items.iter().map(|item| item.start + item.span).max().unwrap_or(0).max(lines) };
     while tracks.len() < count { tracks.push(implicit); }
     (tracks, gap, items)
+}
+
+/// A subgrid's window of its parent's tracks as the parent's Final sized
+/// them from its items (`FinishModel::finish_subgrid_window`): its columns
+/// along its main axis, or (`rows`) its rows across it, as fixed tracks
+/// with the parent's gap. `tracks` are the frame's resolved content tracks.
+/// For sizing, placement and the inspection view alike.
+pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
+    tree: &T, grid: T::NodeId, rows: bool, tracks: &[(T::NodeId, bool, crate::grid_sizing::SizedTracks)],
+) -> Option<(crate::declarations::GridTracks, f32)> {
+    let params = tree.node_layout_params(grid);
+    let ChildrenLayout::Grid { columns, main_axis, .. } = &params.children_layout else { return None; };
+    if if rows { !params.subgrid_rows } else { !matches!(columns, MainAxisCellSize::Subgrid) } { return None; }
+    if params.turned { return None; }
+    let parent = tree.parent(grid)?;
+    let outer = tree.node_layout_params(parent);
+    // The same main axis: its columns are the parent's columns, its rows
+    // the parent's rows.
+    if !matches!(outer.children_layout, ChildrenLayout::Grid { main_axis: axis, .. } if axis == *main_axis) { return None; }
+    let axis = if rows { main_axis.other() } else { *main_axis };
+    if !crate::grid_content::sized_axis_of::<RustFloat>(outer, axis == Y) { return None; }
+    let (_, _, sized) = tracks.iter().find(|(node, vertical, _)| *node == parent && *vertical == (axis == Y))?;
+    let start = if rows {
+        let row = tree.node_layout_data(grid).grid_cell::<RustFloat>()[axis];
+        if row.is_finite() && row >= 0.0 { row as usize } else { 0 }
+    } else {
+        tree.item_column(grid) as usize
+    };
+    let span = (*params.grid_span.component(axis)).max(1) as usize;
+    let window = sized.sizes.get(start..(start + span).min(sized.sizes.len()))?;
+    let fixed: Vec<Track> = window.iter().map(|&size| Track::px(size)).collect();
+    Some((crate::declarations::GridTracks::new(&fixed)?, sized.gap))
 }
 
 /// The sizes of `grid`'s tracks along `axis` in `space`.
 fn sized_tracks<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis, space: crate::grid_sizing::Space, inner: Option<f32>) -> (Vec<f32>, f32) {
     let (tracks, gap, items) = axis_sizing(tree, grid, axis);
     let params = tree.node_layout_params(grid);
-    let [start, end] = params.padding[axis];
-    let bound = |size: Option<Size>| match size { Some(Size::Pixels(px)) => Some((px - start - end).max(0.0)), _ => None };
+    let bound = |size: Option<Size>| match size { Some(Size::Pixels(px)) => Some(sizing_finish::content_of::<RustFloat>(params, axis, px)), _ => None };
     let sizes = crate::grid_sizing::size_tracks(crate::grid_sizing::Axis {
         tracks: &tracks, gap, available: space, inner,
         min_size: bound(params.min_size[axis]), max_size: bound(params.max_size[axis]),
@@ -602,6 +1026,55 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
     }
 
     #[inline(always)]
+    fn turned(&self, node: Self::Id) -> bool {
+        self.tree.node_layout_params(node).turned
+    }
+
+    #[inline(always)]
+    fn transformed(&self, node: Self::Id) -> bool {
+        self.tree.node_layout_params(node).transform.is_some()
+    }
+
+    fn contour_saving(&self, node: Self::Id, axis: Axis) -> f32 {
+        let params = self.tree.node_layout_params(node);
+        if !params.contour_spacing { return 0.0; }
+        // Its in-flow children, in order (`sizing_finish::flow_params`).
+        let tree = &self.tree;
+        let children = core::iter::successors(tree.first_child(node), |&child| tree.next_sibling(child))
+            .map(|child| tree.node_layout_params(child))
+            .filter(|child| !child.disabled && !child.free_placement);
+        crate::geometry::contour_saving(params, axis, children)
+    }
+
+    fn pulled(&self, node: Self::Id, axis: Axis) -> bool {
+        let tree = &self.tree;
+        core::iter::successors(tree.first_child(node), |&child| tree.next_sibling(child))
+            .map(|child| tree.node_layout_params(child))
+            .any(|child| !child.disabled && !child.free_placement && child.margin[axis].iter().any(|m| m.pulls()))
+    }
+
+    fn edge_item(&self, parent: Self::Id, child: Self::Id) -> bool {
+        let in_flow = |id: Self::Id| { let p = self.tree.node_layout_params(id); !p.disabled && !p.free_placement };
+        // The first in-flow child, and whether any in-flow child follows.
+        let mut first = self.tree.first_child(parent);
+        while let Some(id) = first { if in_flow(id) { break; } first = self.tree.next_sibling(id); }
+        if first == Some(child) { return true; }
+        let mut next = self.tree.next_sibling(child);
+        while let Some(id) = next { if in_flow(id) { return false; } next = self.tree.next_sibling(id); }
+        true
+    }
+
+    fn reflow_width(&mut self, node: Self::Id, linear: crate::geometry::Linear, budget: [f32; 2]) -> f32 {
+        // Its text's widths and heights, with its padding.
+        let params = *self.tree.node_layout_params(node);
+        let [px, py] = [X, Y].map(|axis| sizing_finish::padding_for::<RustFloat>(&params, axis));
+        let min = self.tree.measure_text_min_width(node) + px;
+        let max = self.tree.measure_text_width(node) + px;
+        let tree = &mut *self.tree;
+        crate::geometry::reflow_width(linear, budget, min, max, |w| tree.measure_text_height(node, Some((w - px).max(0.0))) + py)
+    }
+
+    #[inline(always)]
     fn line_words(&self, node: Self::Id) -> &[u32; 2] {
         &self.tree.node_layout_data(node).parent_flow
     }
@@ -632,12 +1105,10 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
 
     #[inline]
     fn grid_column(&self, node: Self::Id) -> u32 {
-        // The assigned cell, along the parent grid's main axis.
-        let Some(parent) = self.tree.parent(node) else { return 0 };
-        let ChildrenLayout::Grid { main_axis, .. } = self.tree.node_layout_params(parent).children_layout else { return 0 };
-        let cell = self.tree.node_layout_data(node).grid_cell::<RustFloat>();
-        let column = if main_axis == X { cell.x } else { cell.y };
-        if column.is_finite() && column >= 0.0 { column as u32 } else { 0 }
+        // A chained item's lane, from where the items before it ended: the
+        // slot's own, resumed along the pass, or folded here for another.
+        if let Some((item, lane)) = self.lane && item == node { return lane; }
+        self.tree.item_column(node)
     }
 
     #[inline]
@@ -648,7 +1119,14 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         }
     }
 
+    #[inline]
+    fn subgrid_window(&self, grid: Self::Id, rows: bool) -> Option<(crate::declarations::GridTracks, f32)> {
+        resolved_subgrid_window(&*self.tree, grid, rows, &self.tracks)
+    }
+
     fn content_extent(&self, node: Self::Id, vertical: bool, _cell: f32) -> f32 {
+        // Lanes over a template: where the chain of its items ends.
+        if let Some(extent) = self.tree.chain_extent(node, if vertical { Y } else { X }) { return extent; }
         let (sizes, gap) = sized_tracks(&*self.tree, node, if vertical { Y } else { X }, crate::grid_sizing::Space::MaxContent, None);
         if sizes.is_empty() { 0.0 } else { crate::grid_sizing::span_extent(&sizes, gap, 0, sizes.len()) }
     }
@@ -820,8 +1298,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishPublication for SizingFinisher<'_, 
     fn resolve_content_tracks(&mut self, slot: sizing_requests::Request<Self::Id>) {
         let axis = slot.axis();
         let params = *self.tree.node_layout_params(slot.node);
-        let inner = sizing_finish::inner::<RustFloat>(
-            self.tree.get_solved_value(slot.node, axis, Kind::Final), sizing_finish::padding_for::<RustFloat>(&params, axis));
+        let inner = sizing_finish::content_of::<RustFloat>(&params, axis, self.tree.get_solved_value(slot.node, axis, Kind::Final));
         let (sizes, gap) = sized_tracks(&*self.tree, slot.node, axis, crate::grid_sizing::Space::Definite(inner), Some(inner));
         let sizes = crate::grid_sizing::SizedTracks::aligned(sizes, gap, Some(inner), params.track_align[axis]);
         match self.tracks.iter_mut().find(|(grid, vertical, _)| *grid == slot.node && *vertical == slot.vertical) {
@@ -881,36 +1358,35 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
 
     #[inline(always)]
     fn parent_uses_flow(&self, slot: sizing_requests::Request<Self::Id>, parent: Self::Id) -> bool {
+        // In the parent's frame: a turned node's other axis.
+        let own = if self.node_layout_params(slot.node).turned { slot.axis().other() } else { slot.axis() };
         !self.node_layout_params(slot.node).free_placement
-            && matches!(self.node_layout_params(parent).children_layout,
-                ChildrenLayout::Sequence { axis, lines: Some(_), .. } if axis != slot.axis())
+            && arrangement::layout_reads_of(&self.node_layout_params(parent).children_layout, Phase::Allocate, own == Y).line
     }
 
     #[inline(always)]
     fn parent_uses_other_axis(&self, slot: sizing_requests::Request<Self::Id>, parent: Self::Id) -> bool {
+        let own = if self.node_layout_params(slot.node).turned { slot.axis().other() } else { slot.axis() };
         dependency_rules::reads_parent_axis(false, !self.node_layout_params(slot.node).free_placement,
-            self.width_grid_main_axis(parent) == Some(slot.axis().other()))
+            arrangement::layout_reads_of(&self.node_layout_params(parent).children_layout, Phase::Allocate, own == Y).across)
     }
 
     #[inline(always)]
     fn intrinsic_uses_flow(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
-        match self.node_layout_params(slot.node).children_layout {
-            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => axis != slot.axis(),
-            _ => false,
-        }
+        arrangement::layout_reads_of(&self.node_layout_params(slot.node).children_layout, Phase::Intrinsic, slot.vertical).line
     }
 
     #[inline(always)]
     fn content_tracks(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
         matches!(slot.kind, Kind::Final)
-            && crate::grid_content::sized_axis_of::<RustFloat>(self.node_layout_params(slot.node), slot.vertical)
+            && arrangement::reads_of::<RustFloat>(self.node_layout_params(slot.node), Phase::Finish, slot.vertical).items
     }
 
     #[inline(always)]
     fn intrinsic_uses_other_axis(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
         dependency_rules::reads_intrinsic_constraint(
             self.node_layout_params(slot.node).intrinsic_reads_other_axis(slot.axis()),
-            self.width_grid_main_axis(slot.node) == Some(slot.axis().other()),
+            arrangement::layout_reads_of(&self.node_layout_params(slot.node).children_layout, Phase::Intrinsic, slot.vertical).across,
         )
     }
 
@@ -933,10 +1409,25 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
 
     #[inline(always)]
     fn flow_mode(&self, parent: Self::Id) -> sizing_requests::FlowMode {
-        match self.node_layout_params(parent).children_layout {
-            ChildrenLayout::Sequence { axis, lines: Some(_), .. } => sizing_requests::FlowMode::Wrap(axis == Y),
-            _ => sizing_requests::FlowMode::Other,
+        match arrangement::line_axis_of(&self.node_layout_params(parent).children_layout) {
+            Some(main) => sizing_requests::FlowMode::Wrap(main == Y),
+            None => sizing_requests::FlowMode::Other,
         }
+    }
+
+    #[inline(always)]
+    fn chain(&self, slot: sizing_requests::Request<Self::Id>) -> Option<sizing_requests::Request<Self::Id>> {
+        Solve::chain_input(self, slot)
+    }
+
+    #[inline(always)]
+    fn turned(&self, node: Self::Id) -> bool {
+        self.node_layout_params(node).turned
+    }
+
+    #[inline(always)]
+    fn transformed(&self, node: Self::Id) -> bool {
+        self.node_layout_params(node).transform.is_some()
     }
 
     #[inline(always)]

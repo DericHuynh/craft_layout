@@ -115,6 +115,9 @@ pub struct Grid {
     /// The rows (tracks across the main axis), sized as columns are; `None`:
     /// equal rows, each as tall as the tallest item.
     pub rows: Option<crate::declarations::GridTracks>,
+    /// Its rows are its parent grid's rows that it spans (CSS
+    /// `grid-template-rows: subgrid`); `rows` is not read.
+    pub subgrid_rows: bool,
     /// The tracks past the templates on each axis (CSS `grid-auto-columns`,
     /// `grid-auto-rows`), sized by their items; `None`: rows without a
     /// template are equal, and tracks past a template are empty.
@@ -134,7 +137,7 @@ pub struct Grid {
 
 impl Grid {
     pub const fn columns(columns: GridTemplate) -> Grid {
-        Grid { columns, rows: None, implicit: Xy { x: None, y: None }, track_align: Xy { x: None, y: None }, gap: Xy { x: 0.0, y: 0.0 }, dense: false, lanes: false, mirrored: false }
+        Grid { columns, rows: None, subgrid_rows: false, implicit: Xy { x: None, y: None }, track_align: Xy { x: None, y: None }, gap: Xy { x: 0.0, y: 0.0 }, dense: false, lanes: false, mirrored: false }
     }
 }
 
@@ -282,17 +285,46 @@ impl NodeSpec {
     /// comes from one part here.
     pub fn lower(&self) -> LayoutParams {
         let mut params = LayoutParams::DEFAULT;
-        let BoxRules { size, min, max, rule, padding } = self.rules;
+        self.rules.lower_into(&mut params);
+        self.measure.lower_into(&mut params);
+        params.disabled = self.disabled;
+        self.layout.lower_into(&mut params);
+        self.item.lower_into(&mut params);
+        params
+    }
+}
+
+impl BoxRules {
+    /// Writes this part into `params`: its sizes, rule and padding.
+    pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
+        let BoxRules { size, min, max, rule, padding } = *self;
         params.size = size;
         params.min_size = min;
         params.max_size = max;
         params.size_rule = rule;
         params.padding = padding;
-        params.text = self.measure.text;
-        params.image = self.measure.image;
-        params.content_measure = self.measure.custom;
-        params.disabled = self.disabled;
-        match self.layout {
+    }
+}
+
+impl Measure {
+    /// Writes this part into `params`: its text, image and custom measure.
+    pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
+        params.text = self.text;
+        params.image = self.image;
+        params.content_measure = self.custom;
+    }
+}
+
+impl Layout {
+    /// Writes this part into `params`: the arrangement, its frame's
+    /// direction and a grid's rows, replacing the layout they held.
+    pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
+        params.children_origin_flipped = LayoutParams::DEFAULT.children_origin_flipped;
+        params.grid_rows = None;
+        params.subgrid_rows = false;
+        params.implicit_tracks = LayoutParams::DEFAULT.implicit_tracks;
+        params.track_align = LayoutParams::DEFAULT.track_align;
+        match *self {
             Layout::Overlay(Overlay { mirrored }) => {
                 params.children_layout = ChildrenLayout::Free;
                 params.children_origin_flipped.x = mirrored;
@@ -304,8 +336,9 @@ impl NodeSpec {
                     params.children_origin_flipped.x = !params.children_origin_flipped.x;
                 }
             }
-            Layout::Grid(Grid { columns, rows, implicit, track_align, gap, dense, lanes, mirrored }) => {
+            Layout::Grid(Grid { columns, rows, subgrid_rows, implicit, track_align, gap, dense, lanes, mirrored }) => {
                 params.grid_rows = rows;
+                params.subgrid_rows = subgrid_rows;
                 params.implicit_tracks = implicit;
                 params.track_align = track_align;
                 params.children_layout = ChildrenLayout::Grid {
@@ -319,11 +352,25 @@ impl NodeSpec {
                 params.children_origin_flipped.x = mirrored;
             }
         }
-        match self.item {
-            Item::Root => {
-                params.position = Xy::new_symm(Pos::Start);
-                params.anchor = Xy::new_symm(Anchor::Start);
-            }
+    }
+}
+
+impl Item {
+    /// Writes this part into `params`: how the parent places the node,
+    /// replacing the item they held.
+    pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
+        let default = LayoutParams::DEFAULT;
+        params.position = Xy::new_symm(Pos::Start);
+        params.anchor = Xy::new_symm(Anchor::Start);
+        params.margin = default.margin;
+        params.fill_weight = default.fill_weight;
+        params.grid_span = default.grid_span;
+        params.grid_start = default.grid_start;
+        params.free_placement = false;
+        params.free_margins = false;
+        params.window_overflow = default.window_overflow;
+        match *self {
+            Item::Root => {}
             Item::Sequence(SequenceItem { weight, cross, margin }) => {
                 // Along the sequence its position is ignored: both axes take
                 // the cross placement.
@@ -348,7 +395,6 @@ impl NodeSpec {
                 params.window_overflow = window_overflow;
             }
         }
-        params
     }
 }
 

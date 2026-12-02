@@ -2,7 +2,7 @@
 
 use super::{Frame, Host, Node, NodeKey};
 use crate::solve::Kind;
-use crate::{Arrange, Axis, ChildrenLayout, LayoutParams, NodeLayoutData, Pos, Size, Kernel};
+use crate::{Arrange, Axis, LayoutParams, NodeLayoutData, Pos, Size, Kernel};
 
 impl Frame {
     pub(super) fn prepare_wrap_placement(&mut self) {
@@ -12,12 +12,8 @@ impl Frame {
         }
         for &parent in &self.visible {
             let params = &self.params[parent];
-            let ChildrenLayout::Sequence {
-                axis,
-                arrange: Arrange::Start,
-                lines: Some(_),
-                ..
-            } = params.children_layout
+            // A wrap that starts its lines: the memo's specialization.
+            let Some(crate::arrangement::Wrap { axis, arrange: Arrange::Start, spacing: _, lines: _ }) = crate::arrangement::wrap(&params.children_layout)
             else {
                 continue;
             };
@@ -49,7 +45,7 @@ impl Frame {
             }
             if next.is_none() {
                 self.records[parent].prepared_placement |= NodeLayoutData::PREPARED_WRAP_START;
-                self.ready_wrap_placement = true;
+                self.ready_wrap_placement = !self.any_turned;
             }
         }
     }
@@ -70,8 +66,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
         if self.prepare_wrap_output
             && kind == Kind::Flow
             && self.records[node].prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0
-            && matches!(self.params[node].children_layout,
-                ChildrenLayout::Sequence { axis: main, lines: Some(_), .. } if main != axis)
+            && crate::arrangement::wrap(&self.params[node].children_layout).is_some_and(|wrap| wrap.axis != axis)
         {
             self.records[node].prepared_placement |= NodeLayoutData::PREPARED_WRAP;
         }

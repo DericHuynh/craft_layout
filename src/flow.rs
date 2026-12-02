@@ -45,6 +45,7 @@ impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T
 
     #[inline]
     fn fills(&self, child: Self::Id) -> bool {
+        // `sizing_child` maps the parent's axis to the child's own.
         self.tree.any_size_is_fill(child, self.axis)
     }
 
@@ -55,10 +56,12 @@ impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T
 
     #[inline]
     fn extent(&self, child: Self::Id, base: bool) -> f32 {
+        // Its size as the line sees it (its own axis, or its footprint);
+        // its margins on the line's.
         let size = if base {
             self.tree.wrap_fill_base(child, self.axis)
         } else {
-            self.tree.get_solved_value(child, self.axis, Kind::Final)
+            self.tree.seen_final(child, self.axis)
         };
         let [start, end] = margins(self.tree.node_layout_params(child), self.axis);
         with_margin(size, start + end)

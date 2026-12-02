@@ -496,6 +496,48 @@ fn edits_below_a_disabled_parent_take_effect_when_reenabled() {
     assert_eq!(tree.layout(&new).unwrap().x, [53.0, 76.0]);
 }
 
+/// A node disabled by its own params stays disabled when a hidden ancestor
+/// shows again, and one moved out from under a hidden ancestor shows.
+#[test]
+fn own_disabled_nodes_stay_disabled_when_an_ancestor_shows_again() {
+    let (mut tree, panel, _) = independent_panels();
+    let first = tree.add_node_with_context(&panel, label(), 10).unwrap();
+    let gone = tree.add_node_with_context(&panel, LayoutParams { disabled: true, ..label() }, 20).unwrap();
+    let inner = tree.add_node_with_context(&gone, label(), 5).unwrap();
+    let last = tree.add_node_with_context(&panel, label(), 30).unwrap();
+    compare_structural(&mut tree, WINDOW);
+    let before = tree.layout(&last).unwrap().x;
+    assert_eq!(before, [12.0, 42.0], "the disabled node takes no spacing");
+
+    let mut style = *tree.params(&panel).unwrap();
+    style.disabled = true;
+    tree.update_node_params(&panel, style).unwrap();
+    compare_structural(&mut tree, WINDOW);
+    style.disabled = false;
+    tree.update_node_params(&panel, style).unwrap();
+    compare_structural(&mut tree, WINDOW);
+    assert!(tree.params(&gone).unwrap().disabled && tree.params(&inner).unwrap().disabled);
+    assert!(!tree.params(&first).unwrap().disabled);
+    assert_eq!(tree.layout(&last).unwrap().x, before);
+
+    // Hidden by its own params while the ancestor is hidden: still so after.
+    style.disabled = true;
+    tree.update_node_params(&panel, style).unwrap();
+    tree.update_node_params(&first, LayoutParams { disabled: true, ..label() }).unwrap();
+    style.disabled = false;
+    tree.update_node_params(&panel, style).unwrap();
+    compare_structural(&mut tree, WINDOW);
+    assert!(tree.params(&first).unwrap().disabled);
+    assert_eq!(tree.layout(&last).unwrap().x, [0.0, 30.0]);
+
+    // Moved out from under a hidden ancestor, a node shows.
+    style.disabled = true;
+    tree.update_node_params(&panel, style).unwrap();
+    tree.move_node(&last, Destination::LastChildOf(&tree.root())).unwrap();
+    compare_structural(&mut tree, WINDOW);
+    assert!(!tree.params(&last).unwrap().disabled);
+}
+
 #[test]
 fn resizing_a_large_fill_group_reuses_unchanged_intrinsic_measurements() {
     let mut tree = LayoutTree::new();

@@ -36,6 +36,10 @@ pub mod lanes;
 pub mod wrap_balance;
 #[path = "../src/attribute_grammar.rs"]
 pub mod attribute_grammar;
+#[path = "../src/arrangement.rs"]
+pub mod arrangement;
+#[path = "../src/incremental/readers.rs"]
+pub mod readers;
 #[path = "../src/placement_adapter.rs"]
 mod placement_adapter;
 #[path = "../src/prepare_walk.rs"]
@@ -72,6 +76,8 @@ pub mod placement;
 use placement::geometry::{Anchor, Arrange, Pos, WindowOverflow};
 #[path = "../src/declarations.rs"]
 mod declarations;
+#[path = "../src/geometry.rs"]
+mod geometry;
 #[path = "../src/node_flags.rs"]
 mod node_flags;
 #[path = "../src/node_data.rs"]

@@ -92,3 +92,82 @@ fn rearranging_a_typed_node_gives_a_handle_of_its_new_layout() {
     assert!((xs[1] - 133.333).abs() < 0.01 && (xs[2] - 266.667).abs() < 0.01, "three columns: {xs:?}");
     let _more = tree.add_child(&grid, BoxRules::FIT, Measure::NONE, Overlay::default(), GridItem::DEFAULT).unwrap();
 }
+
+/// Change detection per part (`LAYOUT.md` §2.5): a setter writes its own
+/// part of a node, so what the other parts hold stays, and each edit of a
+/// solved tree lays out as a tree built that way.
+#[test]
+fn a_part_edit_keeps_the_other_parts_and_relays_out() {
+    fn build(rules: BoxRules, layout: Sequence, item: SequenceItem, measure: Measure) -> (LayoutTree, Vec<NodeId>) {
+        let mut tree = LayoutTree::<()>::new();
+        let root = tree.set_root(BoxRules::FILL, Measure::NONE, layout).unwrap();
+        let first = tree.add_child(&root, rules, measure, Overlay::default(), item).unwrap();
+        let second = tree.add_child(&root, BoxRules::sized(Size::Fill, Size::Pixels(30.0)), Measure::NONE, Overlay::default(), SequenceItem::DEFAULT).unwrap();
+        // What no part of the spec holds: its shape, set through its parameters.
+        let shaped = LayoutParams { outline: Outline::Capsule, ..*tree.params(first.id()).unwrap() };
+        tree.update_node_params(first.id(), shaped).unwrap();
+        let ids = vec![root.id().clone(), first.id().clone(), second.id().clone()];
+        (tree, ids)
+    }
+    let rules = BoxRules::sized(Size::Pixels(40.0), Size::Pixels(20.0));
+    let item = SequenceItem::DEFAULT;
+    let margin = Xy::new([Margin::px(6.0).unwrap(), Margin::ZERO], [Margin::ZERO; 2]);
+    let wider = BoxRules::sized(Size::Pixels(90.0), Size::Pixels(20.0)).padded(2.0);
+    let moved = SequenceItem { weight: 3.0, cross: Place::CENTER, margin };
+    let image = Measure { image: Some(Xy::new(12.0, 34.0)), ..Measure::NONE };
+    let column = Sequence::COLUMN.gap(5.0);
+
+    let (mut tree, ids) = build(rules, Sequence::ROW.gap(4.0), item, Measure::NONE);
+    tree.solve_layout(WINDOW).unwrap();
+    // Rules.
+    tree.set_rules(&ids[1], wider).unwrap();
+    tree.solve_layout(WINDOW).unwrap();
+    let (mut fresh, fresh_ids) = build(wider, Sequence::ROW.gap(4.0), item, Measure::NONE);
+    fresh.solve_layout(WINDOW).unwrap();
+    assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "rules");
+    assert_eq!(tree.params(&ids[1]).unwrap().outline, Outline::Capsule, "its shape stays");
+    // Item.
+    tree.set_item(&ids[1], Item::Sequence(moved)).unwrap();
+    tree.solve_layout(WINDOW).unwrap();
+    let (mut fresh, fresh_ids) = build(wider, Sequence::ROW.gap(4.0), moved, Measure::NONE);
+    fresh.solve_layout(WINDOW).unwrap();
+    assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "item");
+    assert_eq!(tree.params(&ids[1]).unwrap().padding, wider.padding, "its rules stay");
+    // Measure.
+    tree.set_measure(&ids[1], image).unwrap();
+    tree.solve_layout(WINDOW).unwrap();
+    let (mut fresh, fresh_ids) = build(wider, Sequence::ROW.gap(4.0), moved, image);
+    fresh.solve_layout(WINDOW).unwrap();
+    assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "measure");
+    // Layout, of the parent: its children's items fit the new one.
+    tree.set_layout(&ids[0], Layout::Sequence(column)).unwrap();
+    tree.solve_layout(WINDOW).unwrap();
+    let (mut fresh, fresh_ids) = build(wider, column, moved, image);
+    fresh.solve_layout(WINDOW).unwrap();
+    assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "layout");
+    let params = *tree.params(&ids[1]).unwrap();
+    assert_eq!((params.outline, params.fill_weight, params.image), (Outline::Capsule, 3.0, Some(Xy::new(12.0, 34.0))));
+    // The same part written again changes nothing.
+    tree.set_rules(&ids[1], wider).unwrap();
+    assert!(!tree.solve_layout(WINDOW).unwrap().rebuilt_graph);
+}
+
+/// A part edit under a disabled ancestor does not make the node's own
+/// visibility that of its ancestor.
+#[test]
+fn a_part_edit_keeps_its_own_visibility() {
+    let mut tree = LayoutTree::<()>::new();
+    let root = tree.set_root(BoxRules::FILL, Measure::NONE, Sequence::ROW).unwrap();
+    let group = tree.add_child(&root, BoxRules::FIT, Measure::NONE, Sequence::ROW, SequenceItem::DEFAULT).unwrap();
+    let leaf = tree.add_child(&group, BoxRules::sized(Size::Pixels(10.0), Size::Pixels(10.0)), Measure::NONE, Overlay::default(), SequenceItem::DEFAULT).unwrap();
+    let hidden = LayoutParams { disabled: true, ..*tree.params(group.id()).unwrap() };
+    tree.update_node_params(group.id(), hidden).unwrap();
+    tree.solve_layout(WINDOW).unwrap();
+    // Edited while hidden by its parent.
+    tree.set_rules(leaf.id(), BoxRules::sized(Size::Pixels(25.0), Size::Pixels(10.0))).unwrap();
+    let shown = LayoutParams { disabled: false, ..*tree.params(group.id()).unwrap() };
+    tree.update_node_params(group.id(), shown).unwrap();
+    tree.solve_layout(WINDOW).unwrap();
+    assert!(!tree.params(leaf.id()).unwrap().disabled, "shown again with its parent");
+    assert_eq!(tree.layout(leaf.id()).unwrap().x, [0.0, 25.0]);
+}

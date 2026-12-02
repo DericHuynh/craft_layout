@@ -626,9 +626,19 @@ pub(crate) fn node_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId, old: &La
     if old.disabled != new.disabled {
         forget_output(tree, &mut state, id);
     }
+    // A contour-spaced parent's content size reads its children's
+    // parameters (`geometry::contour_saving`), not their slots: rebuild.
+    // And a per-item one's middle items whether a sibling pulls.
+    let contour_parent = tree.parent(id).is_some_and(|parent| {
+        let params = tree.node_layout_params(parent);
+        params.contour_spacing || params.containment == crate::geometry::Containment::AvoidCornersPerItem
+    });
     match key_of(tree, &state, id) {
-        Some(key) => state.batch.parameters_changed(key, old, &new),
-        None => state.batch.graph_changed(),
+        Some(key) if !contour_parent => {
+            let parts = crate::incremental::Parts::differing(old, &new, crate::incremental::Parts::ALL);
+            if !parts.is_empty() { state.batch.parameters_changed(key, old, &new, parts); }
+        }
+        _ => state.batch.graph_changed(),
     }
     put_state(tree, state);
 }

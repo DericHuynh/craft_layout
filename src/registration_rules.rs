@@ -16,8 +16,11 @@ use vstd::prelude::*;
 pub(crate) fn same_sizing_layout(old: ChildrenLayout, current: ChildrenLayout) -> bool {
     match (old, current) {
         (ChildrenLayout::Free, ChildrenLayout::Free) => true,
-        (ChildrenLayout::Sequence { axis: left, lines: None, .. }, ChildrenLayout::Sequence { axis: right, lines: None, .. })
-        | (ChildrenLayout::Sequence { axis: left, lines: Some(_), .. }, ChildrenLayout::Sequence { axis: right, lines: Some(_), .. }) => left.index() == right.index(),
+        (ChildrenLayout::Sequence { axis: left, lines: None, .. }, ChildrenLayout::Sequence { axis: right, lines: None, .. }) => left.index() == right.index(),
+        // Balancing moves the line breaks, which every line's share and
+        // extent read: it re-registers, as a change of rule.
+        (ChildrenLayout::Sequence { axis: left, lines: Some(a), .. }, ChildrenLayout::Sequence { axis: right, lines: Some(b), .. }) =>
+            left.index() == right.index() && a.balance == b.balance,
         (ChildrenLayout::Grid { columns: left, main_axis: axis, backfill, lanes, .. },
             ChildrenLayout::Grid { columns: right, main_axis: next_axis, backfill: next_backfill, lanes: next_lanes, .. }) => {
             axis.index() == next_axis.index() && backfill == next_backfill && lanes == next_lanes && match (left, right) {
@@ -109,6 +112,14 @@ pub struct Context {
     /// The parent is a grid whose tracks on this axis come from a template:
     /// its Final there may resolve content tracks from its items' margins.
     pub parent_templated: bool,
+    /// Its parent chains its items along the other axis (`Reads::chain`):
+    /// its Final on this axis is a link of the chain, and its margin here
+    /// moves where it ends, which the items after it follow.
+    pub chain_link: bool,
+    /// It is a grid whose tracks on this axis come from a template or
+    /// implicit tracks (`grid_content::templated`): its Final here resolves
+    /// them from its inner extent and its gap, whatever its own size is.
+    pub templated: bool,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -135,7 +146,7 @@ impl AxisEdits {
         Seeds {
             own_intrinsic: self.content || child_available || (self.other_inner && c.wraps_text),
             own_fill: margin || weight,
-            own_final: c.grid_main && (self.inner || self.other_inner),
+            own_final: c.grid_main && (self.inner || self.other_inner) || c.templated && self.inner || margin && c.chain_link,
             own_share: c.stack_axis && self.inner,
             parent_intrinsic: margin || (c.in_flow && self.regular_fraction),
             parent_share: c.parent_stack_axis && (margin || weight),

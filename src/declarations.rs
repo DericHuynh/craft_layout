@@ -541,9 +541,12 @@ pub enum ChildrenLayout {
         /// lane, items in source order go to the window of lanes that ends highest (the
         /// earliest on a tie) and keep their own size across the lanes, stacked under what
         /// those lanes already hold; the grid's cross size is its tallest lane. At most
-        /// 64 lanes. Lanes are equal (`Count`, `Width`, `FitWidth` columns): in a template an
-        /// item's width would depend on the lane its height picks, so a template grid lays
-        /// out rows. Explicit start lines and `backfill` do not apply.
+        /// 64 lanes. With equal columns (`Count`, `Width`, `FitWidth`) every lane has the
+        /// same width. With a template (`Tracks`) each lane has its track's width: an item
+        /// is as wide as the lane it lands in, which is the one that ends highest once the
+        /// items before it are placed, so its height can follow from that width. A
+        /// `Subgrid`'s lanes are not supported: it lays out rows. Explicit start lines and
+        /// `backfill` do not apply.
         lanes: bool,
     },
 }
@@ -638,6 +641,14 @@ impl Margin {
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.is_zero(), no_unwind))]
     pub(crate) fn is_zero(self) -> bool { self.0 == 0 }
+
+    /// Whether it is negative (not −0): it pulls its node back past where
+    /// box spacing puts it.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.pulls(), no_unwind))]
+    pub(crate) fn pulls(self) -> bool { self.0 & 0x8000_0000 != 0 && self.0 != 0x8000_0000 }
 
     /// A finite margin in logical pixels. Negative values are allowed.
     ///
@@ -737,6 +748,13 @@ pub struct LayoutParams {
     /// (zero size, no gap of their own). `None`: the rows share the grid
     /// evenly, each as tall as the tallest item.
     pub grid_rows: Option<GridTracks>,
+    /// In a `Grid` that is an item of a grid with a row template on the
+    /// same main axis: its rows are the parent's rows it spans, with the
+    /// parent's gap between them (CSS `grid-template-rows: subgrid`), as
+    /// `MainAxisCellSize::Subgrid` gives it the parent's columns. At most
+    /// [`MAX_GRID_TRACKS`] rows; its own `grid_rows` is not read. Where the
+    /// parent has no row template, as many equal rows as it spans.
+    pub subgrid_rows: bool,
     /// In a `Grid`, the tracks past its template on each physical axis (CSS
     /// `grid-auto-columns`, `grid-auto-rows`), sized by their items with
     /// the template's tracks (`grid_sizing`). `None`: rows without a
@@ -773,6 +791,55 @@ pub struct LayoutParams {
     pub anchor: Xy<Anchor>,
     /// If true for one axis, children elements are placed starting from the right or bottom edge. If the node is a stack or a grid, the order in which children are arranged is reversed.
     pub children_origin_flipped: Xy<bool>,
+    /// The node's frame is its parent's turned a quarter (WPF's
+    /// `LayoutTransform` by 90° or 270°; `GEOMETRY.md` §2.2): its own sizes,
+    /// padding and arrangement are in its frame, and its parent sees it with
+    /// its axes swapped. Where the parent reads the node on an axis it reads
+    /// the node's other axis (`child_axis`), and the node's `Fill` and
+    /// fractions read the parent's other axis. It is placed as a box of its
+    /// swapped size, and laid out as its own box centred there; the host
+    /// draws it turned about that centre.
+    pub turned: bool,
+    /// A layout transform (WPF's `LayoutTransform`, `GEOMETRY.md` §2.3): the
+    /// node is laid out in its own frame, and its parent sees it as an
+    /// inflexible item of its footprint (`geometry::footprint` of its local
+    /// Final box through the map, its `outline` held). Its `Fill` and
+    /// fractions read the maximal-area local box that fits its parent's
+    /// content box (`geometry::fit_budget`). A content-sized parent counts it
+    /// only when its local size does not read the parent. It is placed as a
+    /// box of its footprint, and laid out as its own box centred there; the
+    /// host draws it through the map about that centre. Quarter turns use
+    /// `turned`, which is exact and reads the parent's axes one for one.
+    pub transform: Option<crate::geometry::LayoutTransform>,
+    /// The node's shape as layout reads it: what its footprint under a
+    /// layout transform holds (`geometry::Outline`).
+    pub outline: crate::geometry::Outline,
+    /// What its children are kept inside (`geometry::Containment`,
+    /// `GEOMETRY.md` §4): its padding box, or its outline, whose corners
+    /// widen the insets (`geometry::insets`). A content-sized node is then
+    /// the least whose content region holds its content (`geometry::contain`).
+    pub containment: crate::geometry::Containment,
+    /// A sequence's gaps are measured between its children's shapes
+    /// (their `outline`s), not their boxes (`GEOMETRY.md` §5): each child
+    /// moves back toward the one before it as far as their shapes keep the
+    /// gap (`geometry::contour_start`), and clear of the boxes before that
+    /// one. A content-sized sequence measures those advances where its
+    /// children's declarations fix their extents (`geometry::contour_saving`)
+    /// and the boxes' gaps elsewhere, which hold its children either way.
+    pub contour_spacing: bool,
+    /// How far in its in-flow children keep their own content on each side,
+    /// `[x, y]` each `[start, end]`: the least padding they have there,
+    /// infinite for an image or an empty child spanning it on an axis (a
+    /// photo's backdrop, a divider), which have no content to keep clear;
+    /// zero for one turned or transformed. A node
+    /// that avoids its corners counts it toward clearing them
+    /// (`geometry::insets`, `GEOMETRY.md` §4): its children's content, not
+    /// their boxes, must miss its curve, so a padded row or a picture sits
+    /// flush to its edge and only its background reaches into a corner, to
+    /// be clipped by the shape. Zero, the box's own rule, wherever the node
+    /// has text of its own. `LayoutTree` keeps it from the children;
+    /// whatever else is set here is overwritten there.
+    pub children_clearance: Xy<[f32; 2]>,
     /// The node's behavior if it extends past the edges of the window.
     pub window_overflow: Xy<WindowOverflow>,
     /// In a stack, the `Fill` children share the free space in proportion to their weight. It has no effect on the other axis.
@@ -801,6 +868,40 @@ impl LayoutParams {
         self.text_wraps_on(axis) || self.content_measure.reads_other_axis(axis)
     }
 
+    /// Whether its parent reads it on other terms than its own axes: turned
+    /// a quarter, or under a layout transform. The shortcuts that read a
+    /// child on its parent's axis step aside for it.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.reframed(), no_unwind))]
+    pub(crate) fn reframed(&self) -> bool {
+        self.turned || self.transform.is_some()
+    }
+
+    /// Whether it is a grid that keeps its items off its corners cell by
+    /// cell (`Containment::AvoidCornersPerItem`, `GEOMETRY.md` §4): forward
+    /// on both axes and not in lanes, so each item's cell and the tracks
+    /// before it are known from its placement.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.per_cell_grid(), no_unwind))]
+    pub(crate) fn per_cell_grid(&self) -> bool {
+        match self.children_layout {
+            ChildrenLayout::Grid { lanes, .. } =>
+                !lanes && matches!(self.containment, crate::geometry::Containment::AvoidCornersPerItem)
+                    && !self.children_origin_flipped.x && !self.children_origin_flipped.y,
+            _ => false,
+        }
+    }
+
+    /// Whether one of its sizes, minimums or maximums is a `Fill` or a
+    /// fraction: its size reads its parent's.
+    #[cfg(not(verus_keep_ghost))]
+    pub(crate) fn reads_parent_size(&self) -> bool {
+        let flex = |size: Option<Size>| matches!(size, Some(Size::Fill | Size::Frac(_)));
+        [Some(self.size.x), Some(self.size.y), self.min_size.x, self.min_size.y, self.max_size.x, self.max_size.y].into_iter().any(flex)
+    }
+
     /// Default values for the `LayoutParams`.
     pub const DEFAULT: LayoutParams = LayoutParams {
         size: Xy { x: Size::Fill, y: Size::Fill },
@@ -814,6 +915,7 @@ impl LayoutParams {
         free_placement: false,
         free_margins: false,
         grid_rows: None,
+        subgrid_rows: false,
         implicit_tracks: Xy { x: None, y: None },
         track_align: Xy { x: None, y: None },
         scrolls: Xy { x: false, y: false },
@@ -826,6 +928,12 @@ impl LayoutParams {
         position: Xy { x: Pos::Center, y: Pos::Center },
         anchor: Xy { x: Anchor::Center, y: Anchor::Center },
         children_origin_flipped: Xy { x: false, y: false },
+        turned: false,
+        transform: None,
+        outline: crate::geometry::Outline::Rect,
+        containment: crate::geometry::Containment::Box,
+        contour_spacing: false,
+        children_clearance: Xy { x: [0.0, 0.0], y: [0.0, 0.0] },
         window_overflow: Xy { x: WindowOverflow::Ignore, y: WindowOverflow::Ignore },
     };
 }

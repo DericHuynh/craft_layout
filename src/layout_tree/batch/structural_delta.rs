@@ -191,15 +191,9 @@ impl State {
         match result {
             Ok(regions) => {
                 let style = source.node_layout_params(tail.parent);
-                let prefix_stays = match style.children_layout {
-                    ChildrenLayout::Free => true,
-                    ChildrenLayout::Sequence {
-                        axis,
-                        arrange: crate::Arrange::Start,
-                        lines: None,
-                        ..
-                    } => !style.children_origin_flipped[axis],
-                    _ => false,
+                let prefix_stays = match crate::arrangement::stack(&style.children_layout) {
+                    Some(stack) => matches!(stack.arrange, crate::Arrange::Start) && !style.children_origin_flipped[stack.axis],
+                    None => matches!(style.children_layout, ChildrenLayout::Free),
                 };
                 let mark = if prefix_stays {
                     if appended {
@@ -244,11 +238,11 @@ impl Frame {
         {
             return Err(BatchLayoutError::InvalidGraph);
         }
-        let stack_axis = match style.children_layout {
-            ChildrenLayout::Free => None,
-            ChildrenLayout::Sequence { axis, lines: None, .. } => Some(axis),
-            _ => return Err(BatchLayoutError::InvalidGraph),
-        };
+        // A tail edit is repaired in place under an overlay or a stack only.
+        if !crate::arrangement::lineless(&style.children_layout) {
+            return Err(BatchLayoutError::InvalidGraph);
+        }
+        let stack_axis = crate::arrangement::stack(&style.children_layout).map(|stack| stack.axis);
         let mut child_count = 0;
         let mut child_flags = 0;
         let mut child = source.first_child(tail.parent);
@@ -588,10 +582,7 @@ impl TailCapture {
             let parent = item.key;
             let style = source.node_layout_params(parent);
             if style.disabled
-                || !matches!(
-                    style.children_layout,
-                    ChildrenLayout::Sequence { lines: None, .. } | ChildrenLayout::Free
-                )
+                || !crate::arrangement::lineless(&style.children_layout)
             {
                 return Err(BatchLayoutError::InvalidGraph);
             }

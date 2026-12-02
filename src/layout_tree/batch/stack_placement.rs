@@ -61,14 +61,8 @@ impl Frame {
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y
-                                && matches!(
-                                    params.children_layout,
-                                    ChildrenLayout::Sequence {
-                                        arrange: Arrange::Start,
-                                        lines: None,
-                                        ..
-                                    }
-                                )))
+                                && crate::arrangement::stack(&params.children_layout)
+                                    .is_some_and(|stack| matches!(stack.arrange, Arrange::Start))))
                 })
             })
         });
@@ -103,7 +97,7 @@ impl Frame {
         }) = pending.pop()
         {
             let params = &self.params[row];
-            let ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.children_layout else {
+            let Some(crate::arrangement::Stack { axis, spacing, arrange: _ }) = crate::arrangement::stack(&params.children_layout) else {
                 // Only parents enter the queue, and admission checked their mode.
                 continue;
             };
@@ -218,7 +212,7 @@ impl Frame {
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y
-                                && matches!(params.children_layout, ChildrenLayout::Sequence { lines: None, .. })))
+                                && crate::arrangement::stack(&params.children_layout).is_some()))
                 })
             })
         });

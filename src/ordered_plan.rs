@@ -2633,7 +2633,11 @@ pub(crate) open spec fn hides<A: CaptureSource, B: CaptureSource>(a: &A, b: &B) 
     &&& u.form == t.form && u.stack_parent == t.stack_parent && u.parent == t.parent
     &&& u.parent_flow == t.parent_flow && u.parent_other == t.parent_other
     &&& u.intrinsic_flow == t.intrinsic_flow && u.intrinsic_other == t.intrinsic_other
-    &&& u.flow_mode == t.flow_mode && u.content_tracks == t.content_tracks
+    &&& u.flow_mode == t.flow_mode && u.content_tracks == t.content_tracks && u.turned == t.turned
+    &&& u.transformed == t.transformed && u.chain == t.chain
+    // A static sequence has no place for a slot that follows a sibling:
+    // such trees are scheduled (`batch::ordered::shape_of`).
+    &&& forall|slot: Request<usize>| (#[trigger] (t.chain)(slot)) is None
     &&& forall|p: usize| #[trigger] (u.children)(p).len() == (t.children)(p).len()
     &&& forall|p: usize, j: int| 0 <= j < (t.children)(p).len() ==> {
         &&& (#[trigger] (u.children)(p)[j]).node == (t.children)(p)[j].node
@@ -2735,12 +2739,17 @@ proof fn child_prefix_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: &B, s
         let tc = (t.children)(slot.node)[j as int];
         let uc = (u.children)(slot.node)[j as int];
         assert(uc.node == tc.node);
-        let target = sizing_requests::target(uc.node, slot.vertical, slot.kind);
+        // On the child's own axis (`across`), the same under hiding.
+        let target = sizing_requests::target(uc.node, sizing_requests::across(slot.vertical, (t.turned)(uc.node)), slot.kind);
+        assert((u.turned)(uc.node) == (t.turned)(uc.node));
+        assert((u.transformed)(uc.node) == (t.transformed)(uc.node));
         declaration_prefix_same(t, u, target, true, 3);
+        // A transformed child's reads: its two Finals, under the same forms.
+        assert(sizing_requests::local_reads_parent(u, uc.node) == sizing_requests::local_reads_parent(t, uc.node));
         let up = sizing_requests::child_prefix(u, slot, j as nat);
         let tp = sizing_requests::child_prefix(t, slot, j as nat);
-        let ur = if uc.in_flow { sizing_requests::declaration_prefix(u, target, true, 3) } else { Seq::empty() };
-        let tr = if tc.in_flow { sizing_requests::declaration_prefix(t, target, true, 3) } else { Seq::empty() };
+        let ur = sizing_requests::child_reads(u, slot, uc);
+        let tr = sizing_requests::child_reads(t, slot, tc);
         assert(sizing_requests::child_prefix(u, slot, count) == up + ur);
         assert(sizing_requests::child_prefix(t, slot, count) == tp + tr);
         concat_contains(up, ur, input);
@@ -2750,7 +2759,15 @@ proof fn child_prefix_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: &B, s
         } else {
             assert(ur.contains(input));
             assert(uc.in_flow && tc.in_flow);
-            declaration_prefix_placed(u, target, true, 3, input);
+            if (u.transformed)(uc.node) {
+                let reads = sizing_requests::transformed_reads(u, uc.node);
+                assert(ur == reads && tr == reads);
+                let k = choose|k: int| 0 <= k < reads.len() && reads[k] == input;
+                assert(reads[k].node == uc.node);
+            } else {
+                assert(ur == sizing_requests::declaration_prefix(u, target, true, 3));
+                declaration_prefix_placed(u, target, true, 3, input);
+            }
             assert((u.children)(slot.node)[j as int].node == input.node);
         }
     }
@@ -2764,10 +2781,10 @@ proof fn share_rows_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: &B, nod
         hides(a, b), count <= (a.topology().children)(node).len(),
         ({
             let rows = sizing_requests::wrap_rows(b.topology(), node, main);
-            wrap_spec_requests(rows, count, node, main).contains(input)
+            wrap_spec_requests(b.topology(), rows, count, node, main).contains(input)
         }),
     ensures
-        wrap_spec_requests(sizing_requests::wrap_rows(a.topology(), node, main), count, node, main).contains(input),
+        wrap_spec_requests(a.topology(), sizing_requests::wrap_rows(a.topology(), node, main), count, node, main).contains(input),
         flow_child(b.topology(), node, input.node),
     decreases count,
 {
@@ -2781,12 +2798,12 @@ proof fn share_rows_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: &B, nod
         let tc = trows[j as int];
         assert(uc.id == tc.id);
         assert(uc.share == tc.share && uc.has_fill == tc.has_fill);
-        let up = wrap_spec_requests(urows, j as nat, node, main);
-        let tp = wrap_spec_requests(trows, j as nat, node, main);
-        let ur = wrap_row(uc, node, main);
-        let tr = wrap_row(tc, node, main);
-        assert(wrap_spec_requests(urows, count, node, main) =~= up + ur);
-        assert(wrap_spec_requests(trows, count, node, main) =~= tp + tr);
+        let up = wrap_spec_requests(u, urows, j as nat, node, main);
+        let tp = wrap_spec_requests(t, trows, j as nat, node, main);
+        let ur = wrap_row(u, uc, node, main);
+        let tr = wrap_row(t, tc, node, main);
+        assert(wrap_spec_requests(u, urows, count, node, main) =~= up + ur);
+        assert(wrap_spec_requests(t, trows, count, node, main) =~= tp + tr);
         concat_contains(up, ur, input);
         concat_contains(tp, tr, input);
         if up.contains(input) {
@@ -2808,17 +2825,19 @@ proof fn share_rows_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: &B, nod
 }
 
 /// A child's share requests, as slots of the share's node.
-pub(crate) open spec fn wrap_row(c: crate::wrap_schedule::Child<usize>, node: usize, main: bool) -> Seq<Request<usize>> {
+pub(crate) open spec fn wrap_row(t: Topology<usize>, c: crate::wrap_schedule::Child<usize>, node: usize, main: bool) -> Seq<Request<usize>> {
     crate::wrap_schedule::row_requests(c, crate::wrap_schedule::kernel::Producer::Share)
-        .map_values(|request: crate::wrap_schedule::kernel::Request<usize>| sizing_requests::wrap_slot(node, main, request))
+        .map_values(|request: crate::wrap_schedule::kernel::Request<usize>|
+            sizing_requests::wrap_slot(node, main, request, sizing_requests::request_turned(t, request), sizing_requests::request_transformed(t, request)))
 }
 
 /// The first `count` children's share requests, as slots of the share's node.
-pub(crate) open spec fn wrap_spec_requests(rows: Seq<crate::wrap_schedule::Child<usize>>, count: nat, node: usize, main: bool)
+pub(crate) open spec fn wrap_spec_requests(t: Topology<usize>, rows: Seq<crate::wrap_schedule::Child<usize>>, count: nat, node: usize, main: bool)
     -> Seq<Request<usize>>
 {
     crate::wrap_schedule::child_requests(rows, crate::wrap_schedule::kernel::Producer::Share, count)
-        .map_values(|request: crate::wrap_schedule::kernel::Request<usize>| sizing_requests::wrap_slot(node, main, request))
+        .map_values(|request: crate::wrap_schedule::kernel::Request<usize>|
+            sizing_requests::wrap_slot(node, main, request, sizing_requests::request_turned(t, request), sizing_requests::request_transformed(t, request)))
 }
 
 proof fn share_declarations_node(id: usize, flags: &[bool; 3], count: nat, k: int)
@@ -2857,6 +2876,7 @@ pub(crate) proof fn inputs_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: 
             declaration_prefix_same(t, u, slot, false, 3);
             let declared = sizing_requests::declaration_prefix(u, slot, false, 3);
             let content = sizing_requests::content_inputs(u, slot);
+            assert((t.chain)(slot) is None);
             assert(ins == declared + content);
             assert(sizing_requests::inputs(t, slot) == declared + sizing_requests::content_inputs(t, slot));
             concat_contains(declared, content, input);
@@ -2866,18 +2886,38 @@ pub(crate) proof fn inputs_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: 
             } else {
                 assert((u.content_tracks)(slot));
                 let count = (u.children)(slot.node).len();
-                child_prefix_hidden(a, b, slot, count, input);
+                let uc = sizing_requests::child_prefix(u, slot, count);
+                let tc = sizing_requests::child_prefix(t, slot, count);
+                let other = sizing_requests::target(slot.node, !slot.vertical, Kind::Final);
+                if (u.intrinsic_other)(slot) {
+                    // Its own other Final, or a child's declaration.
+                    assert(content == uc.push(other));
+                    if input != other {
+                        assert(uc.contains(input)) by {
+                            let k = choose|k: int| 0 <= k < uc.push(other).len() && uc.push(other)[k] == input;
+                            assert(uc[k] == input);
+                        }
+                        child_prefix_hidden(a, b, slot, count, input);
+                        let k = choose|k: int| 0 <= k < tc.len() && tc[k] == input;
+                        assert(tc.push(other)[k] == input);
+                    } else {
+                        assert(tc.push(other)[tc.len() as int] == input);
+                    }
+                } else {
+                    child_prefix_hidden(a, b, slot, count, input);
+                }
             }
         }
         Kind::EvenShare => {
             let main = slot.vertical;
             let node = slot.node;
-            let own = seq![sizing_requests::wrap_slot(node, main, crate::wrap_schedule::own(crate::wrap_schedule::kernel::Producer::Share))];
+            let own_request = crate::wrap_schedule::own(crate::wrap_schedule::kernel::Producer::Share);
+            let own = seq![sizing_requests::wrap_slot(node, main, own_request, sizing_requests::request_turned(u, own_request), sizing_requests::request_transformed(u, own_request))];
             let urows = sizing_requests::wrap_rows(u, node, main);
             let trows = sizing_requests::wrap_rows(t, node, main);
             assert(urows.len() == trows.len());
-            let uchildren = wrap_spec_requests(urows, urows.len(), node, main);
-            let tchildren = wrap_spec_requests(trows, trows.len(), node, main);
+            let uchildren = wrap_spec_requests(u, urows, urows.len(), node, main);
+            let tchildren = wrap_spec_requests(t, trows, trows.len(), node, main);
             assert(ins =~= own + uchildren);
             assert(sizing_requests::inputs(t, slot) =~= own + tchildren);
             concat_contains(own, uchildren, input);
@@ -2894,6 +2934,11 @@ pub(crate) proof fn inputs_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: 
             assert((t.form)(slot) == form);
             if let Some(form) = form {
                 let stack = if form is Fill { (u.stack_parent)(slot) } else { None };
+                if (u.transformed)(slot.node) && (form is Fill || form is Fraction) {
+                    // Its budget: both of its parent's Finals.
+                    assert((t.transformed)(slot.node));
+                    assert(sizing_requests::parent_inputs(u, slot) == sizing_requests::parent_inputs(t, slot));
+                } else {
                 match form.input_for(stack) {
                     super::rules::Input::None => {}
                     super::rules::Input::OppositeFinal => {}
@@ -2928,6 +2973,7 @@ pub(crate) proof fn inputs_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: 
                             }
                         }
                     }
+                }
                 }
             }
         }

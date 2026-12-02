@@ -2,7 +2,7 @@
 
 #[allow(unused_imports)]
 use alloc::vec::Vec;
-use super::{Axis, ChildrenLayout, DirectSize, Frame, Host, Kind, LayoutData, Node, NodeFlags, NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot};
+use super::{Axis, DirectSize, Frame, Host, Kind, LayoutData, Node, NodeFlags, NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot};
 use crate::flow::wrap_lines;
 use crate::packed_stack_leaf::{PackedStackLeaves, PreparedStackLeaf, StackLeafGroup};
 use crate::placement_geometry::RustFloat;
@@ -99,21 +99,14 @@ impl Program {
         // The roster breaks lines greedily and arranges the last like the
         // others: a balanced wrap, or one with its own last line, takes the
         // verified path.
-        if frame.records[parent].prepared_placement & NodeLayoutData::PREPARED_WRAP_START == 0
-            || frame.params[parent].children_layout.balanced()
-            || frame.params[parent].children_layout.last_line() != crate::LastLine::Same
-        {
+        if frame.records[parent].prepared_placement & NodeLayoutData::PREPARED_WRAP_START == 0 {
             return None;
         }
-        let ChildrenLayout::Sequence {
-            axis,
-            spacing,
-            lines: Some(crate::declarations::Lines { gap: line_spacing, .. }),
-            ..
-        } = frame.params[parent].children_layout
-        else {
+        let wrap = crate::arrangement::wrap(&frame.params[parent].children_layout)?;
+        if !crate::arrangement::greedy(&wrap.lines) {
             return None;
-        };
+        }
+        let (axis, spacing, line_spacing) = (wrap.axis, wrap.spacing, wrap.lines.gap);
         let cross = axis.other();
         let share = operation(frame, parent, axis, Kind::EvenShare)?;
         let flow = operation(frame, parent, cross, Kind::Flow)?;
@@ -129,10 +122,7 @@ impl Program {
             let node = frame.nodes[row]?;
             let params = &frame.params[row];
             if node.first().is_some()
-                || !matches!(
-                    params.children_layout,
-                    ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }
-                )
+                || !crate::arrangement::lineless(&params.children_layout)
                 || self.leaves.len() - start == population
             {
                 return None;

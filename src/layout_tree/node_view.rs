@@ -139,7 +139,8 @@ impl<'a, T> NodeView<'a, T> {
             MainAxisCellSize::Subgrid => {
                 let parent = self.parent().map(|parent| *parent.params());
                 let column = self.grid_cell().map_or(0, |cell| cell[0]);
-                let (tracks, gap) = crate::sizing_finish::subgrid_of(params, parent.as_ref(), column);
+                let (tracks, gap) = self.resolved_window(false)
+                    .unwrap_or_else(|| crate::sizing_finish::subgrid_of(params, parent.as_ref(), column));
                 spacing[main] = gap;
                 Some(tracks)
             }
@@ -158,7 +159,19 @@ impl<'a, T> NodeView<'a, T> {
                 let start = range[0] + pad[0] + offset;
                 [start, start + length]
             };
-            let template = if axis == main { template } else { params.grid_rows };
+            // Across its main axis: its own rows, or the parent's it spans.
+            let template = if axis == main {
+                template
+            } else if params.subgrid_rows {
+                let parent = self.parent().map(|parent| *parent.params());
+                let row = self.grid_cell().map_or(0, |cell| cell[1]);
+                let (tracks, gap) = self.resolved_window(true)
+                    .unwrap_or_else(|| crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row));
+                spacing[axis] = gap;
+                Some(tracks)
+            } else {
+                params.grid_rows
+            };
             // Tracks sized by their items: as the solve sized them.
             if crate::grid_content::sized_axis_of::<RustFloat>(params, axis == 1)
                 && let Some(tracks) = self.tree.solved_tracks(self.key, axis == 1)
@@ -190,6 +203,28 @@ impl<'a, T> NodeView<'a, T> {
         }
         let [columns, rows] = edges;
         Some(crate::GridGeometry { columns, rows, main_axis })
+    }
+
+    /// A subgrid's window of its parent's tracks as the parent sized them
+    /// from its items (`solve::resolved_subgrid_window`): its columns, or
+    /// (`rows`) its rows.
+    fn resolved_window(&self, rows: bool) -> Option<(crate::GridTracks, f32)> {
+        use crate::{Axis, ChildrenLayout};
+        let params = self.params();
+        let parent = self.parent()?;
+        let ChildrenLayout::Grid { main_axis, .. } = params.children_layout else { return None };
+        if params.turned || !matches!(parent.params().children_layout, ChildrenLayout::Grid { main_axis: axis, .. } if axis == main_axis) {
+            return None;
+        }
+        let axis = if rows { main_axis.other() } else { main_axis };
+        let vertical = matches!(axis, Axis::Y);
+        if !crate::grid_content::sized_axis_of::<crate::placement_geometry::RustFloat>(parent.params(), vertical) { return None; }
+        let sized = self.tree.solved_tracks(parent.key, vertical)?;
+        let start = self.grid_cell()?[usize::from(rows)] as usize;
+        let span = (*params.grid_span.component(axis)).max(1) as usize;
+        let window = sized.sizes.get(start..(start + span).min(sized.sizes.len()))?;
+        let fixed: alloc::vec::Vec<crate::Track> = window.iter().map(|&size| crate::Track::px(size)).collect();
+        Some((crate::GridTracks::new(&fixed)?, sized.gap))
     }
 
     /// The cell a grid's child was placed in, `[column, row]` along its

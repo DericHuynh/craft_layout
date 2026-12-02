@@ -62,8 +62,8 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
         (None, Some(Size::Fill)) => Kind::Max,
         _ => return None,
     };
-    if params.disabled || params.free_placement
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+    if params.disabled || params.free_placement || params.reframed()
+        || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
         || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.fill_weight) || params.custom_size_rule()
     {
@@ -124,7 +124,7 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: f32,
 ))]
 pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, f32)> {
     let params = tree.params(node);
-    let ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
     match axis {
         Axis::X => ready_on_axis::<T, true>(tree, node, spacing),
         Axis::Y => ready_on_axis::<T, false>(tree, node, spacing),
@@ -248,8 +248,8 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     let cross = axis.other();
     if !matches!(*params.size.component(axis), Size::Fill) { return None; }
     let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
-    if params.disabled || params.free_placement
-        || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+    if params.disabled || params.free_placement || params.reframed()
+        || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
         || !F::finite(cross_size) || !F::finite(params.fill_weight)
     {

@@ -124,25 +124,21 @@ impl StackFit {
         params: &LayoutParams,
         axis: Axis,
     ) -> Result<Option<Recipe>, BatchLayoutError> {
-        let (sum, gaps, free) = match params.children_layout {
-            ChildrenLayout::Free => (false, 0.0, true),
-            ChildrenLayout::Sequence {
-                axis: main,
-                spacing,
-                lines: None,
-                ..
-            } => {
-                let gaps = if main == axis {
-                    sizing_finish::stack_gap_total::<RustFloat>(
-                        spacing,
-                        frame.records[row].n_placed_children,
-                    )
-                } else {
-                    0.0
-                };
-                (main == axis, gaps, false)
-            }
-            _ => return Ok(None),
+        // An overlay or a stack: the recipe's specializations.
+        let (sum, gaps, free) = if matches!(params.children_layout, ChildrenLayout::Free) {
+            (false, 0.0, true)
+        } else if let Some(stack) = crate::arrangement::stack(&params.children_layout) {
+            let gaps = if stack.axis == axis {
+                sizing_finish::stack_gap_total::<RustFloat>(
+                    stack.spacing,
+                    frame.records[row].n_placed_children,
+                )
+            } else {
+                0.0
+            };
+            (stack.axis == axis, gaps, false)
+        } else {
+            return Ok(None);
         };
         let lo = index32(self.inputs.len())?;
         let mut next = node.first();

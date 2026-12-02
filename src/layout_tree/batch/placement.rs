@@ -24,7 +24,7 @@ impl State {
             disabled: new.disabled,
             ..*old
         };
-        if !same_sizing_inputs(old_with_new_visibility, *new) {
+        if !crate::incremental::placement_only(old_with_new_visibility, *new) {
             return false;
         }
         if self.visibility_roots.try_reserve(1).is_err() {
@@ -48,7 +48,7 @@ impl State {
         old: &LayoutParams,
         new: &LayoutParams,
     ) -> bool {
-        if !same_sizing_inputs(*old, *new) {
+        if !crate::incremental::placement_only(*old, *new) {
             return false;
         }
         self.queue_placement(key);
@@ -73,10 +73,7 @@ impl State {
         // can also publish child-specific sizing state.
         !self.graph_dirty
             && !params.disabled
-            && matches!(
-                params.children_layout,
-                ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }
-            )
+            && crate::arrangement::lineless(&params.children_layout)
             && self.frame.as_ref().is_some_and(|frame| frame.indices.get(&parent).is_some())
     }
 
@@ -107,7 +104,7 @@ impl State {
         }
         self.graph_dirty = false;
         let parent_style = table.get(records[parent].params);
-        if has_intrinsic_declaration(parent_style) || matches!(layout, ChildrenLayout::Sequence { lines: None, .. })
+        if has_intrinsic_declaration(parent_style) || crate::arrangement::stack(&layout).is_some()
         {
             // Recompute the parent producers because in-flow sizes are folded
             // in sibling order. Always refresh placement of the reordered stack.
@@ -241,7 +238,7 @@ impl Frame {
         if self.records[self.root].placement == PlacementWork::Clean {
             return;
         }
-        if self.place_start_stacks(source, true) {
+        if !self.any_turned && self.place_start_stacks(source, true) {
             return;
         }
         self.place_general::<_, true>(source, false);
@@ -265,13 +262,13 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
         let affected = if affects_siblings && !style.free_placement {
             self.parent(node)
                 .filter(
-                    |&parent| match self.node_layout_params(parent).children_layout {
-                        ChildrenLayout::Free => false,
-                        // A Stack cursor reads only its main-axis child sizes.
-                        ChildrenLayout::Sequence { axis, lines: None, .. } => {
-                            final_axis.is_none_or(|changed| changed == axis)
+                    |&parent| {
+                        let layout = &self.node_layout_params(parent).children_layout;
+                        match crate::arrangement::stack(layout) {
+                            // A Stack cursor reads only its main-axis child sizes.
+                            Some(stack) => final_axis.is_none_or(|changed| changed == stack.axis),
+                            None => !matches!(layout, ChildrenLayout::Free),
                         }
-                        _ => true,
                     },
                 )
                 .unwrap_or(node)
@@ -711,17 +708,3 @@ mod tests {
     }
 }
 
-/// Compare declarations with the four placement fields held constant.
-fn same_sizing_inputs(old: LayoutParams, new: LayoutParams) -> bool {
-    // A free node's margins only move it: they never size it.
-    let free = old.free_placement && new.free_placement;
-    old.same_input(&LayoutParams {
-        position: old.position,
-        anchor: old.anchor,
-        children_origin_flipped: old.children_origin_flipped,
-        window_overflow: old.window_overflow,
-        free_margins: old.free_margins,
-        margin: if free { old.margin } else { new.margin },
-        ..new
-    })
-}

@@ -427,6 +427,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 }
                 declared[main] = Some(Size::Fill);
                 params.fill_weight = grow;
+                // CSS's automatic minimum (`min-width: auto`): a growing
+                // item is never narrower than its content.
+                if params.min_size[main].is_none() && !params.scrolls[main] {
+                    params.min_size[main] = Some(Size::Automatic);
+                }
             } else if let Some(basis) = basis {
                 declared[main] = size(Some(basis), "flex-basis", extra(main))?;
             }

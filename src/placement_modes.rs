@@ -18,6 +18,7 @@ use vstd::prelude::*;
 use geometry::{Anchor, Arrange, FloatBounds, Pos, WindowOverflow};
 use node::{Edges, NodeTarget};
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Margin};
+use crate::arrangement::{Arranged, Grid, Sequence, arranged};
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::Kind;
 #[cfg(verus_keep_ghost)]
@@ -171,7 +172,7 @@ pub(crate) trait StackTarget<I>: SiblingTarget<I> + batch::BatchTarget<I, [f32; 
         ensures data.placement_mark() == self.mark(id), data.enabled() == !(self.hidden())(id),
             data.pixel_size() == self.solved_size(id), no_unwind
     ))]
-    fn stack_data(&self, id: I) -> &Self::Data;
+    fn stack_data(&self, id: I) -> Self::Data;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(params =>
         ensures params.disabled == (self.hidden())(id),
@@ -183,6 +184,21 @@ pub(crate) trait StackTarget<I>: SiblingTarget<I> + batch::BatchTarget<I, [f32; 
 
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn stack_align(params: &LayoutParams) -> StackStyle;
+
+    /// Where a child whose box at box spacing is `rect` may start under
+    /// contour spacing after `previous`, clear of the boxes before it, which
+    /// end at most at `earlier` (`geometry::contour_start_after`).
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    fn contour_start(previous: crate::geometry::Outline, previous_rect: Edges, outline: crate::geometry::Outline, rect: Edges, x: bool, earlier: Option<f32>) -> f32;
+
+    /// The furthest end along the axis of `earlier` and `rect`
+    /// (`geometry::furthest_end`).
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    fn furthest_end(earlier: Option<f32>, rect: Edges, x: bool) -> Option<f32>;
+
+    /// Whether `id` is its parent's first or last in-flow child.
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    fn edge_item(&self, id: I) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn snapping(&self) -> bool;
@@ -303,6 +319,11 @@ pub(crate) trait GridTarget<I>: SiblingTarget<I> {
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn grid_rows(&self, grid: I) -> Option<crate::declarations::GridTracks>;
 
+    /// A subgrid's rows and the gap between them, the parent's rows it
+    /// spans (`LayoutParams::subgrid_rows`); `None` for a grid of its own rows.
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    fn subgrid_rows(&self, grid: I) -> Option<(crate::declarations::GridTracks, f32)>;
+
     /// On an axis whose tracks are sized by its items, the offset (from its
     /// inner start) and extent of `span` tracks from track `start`.
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
@@ -311,6 +332,17 @@ pub(crate) trait GridTarget<I>: SiblingTarget<I> {
     /// Fixed-width hardware entry for the forward Start-aligned fast path.
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     fn grid_start(origin: [f32; 2], step: [f32; 2], cell: [f32; 2], size: [f32; 2]) -> Edges;
+
+    /// Whether `parent` keeps its items off its corners cell by cell
+    /// (`LayoutParams::per_cell_grid`): their frames reach past their cells.
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    fn per_cell(&self, parent: I) -> bool;
+
+    /// A per-cell grid's item's cell `edges`, widened toward the box sides
+    /// its cell is on (`geometry::grid_cell_extensions`), for cell `cell`
+    /// spanning `span` among `lines` tracks.
+    #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+    fn extend_cell(&self, parent: I, cell: [f32; 2], span: [u16; 2], lines: [f32; 2], edges: Edges) -> Edges;
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -318,6 +350,11 @@ pub(crate) struct ParentStyle {
     pub layout: ChildrenLayout,
     pub padding: Edges,
     pub flipped: [bool; 2],
+    /// Its sequence's gaps are between shapes (`LayoutParams::contour_spacing`).
+    pub contour: bool,
+    /// Its sequence's middle items' cross-axis padding, when it keeps its
+    /// items off its corners one by one (`geometry::item_insets`).
+    pub items: Option<[f32; 2]>,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -458,17 +495,21 @@ pub(crate) trait RootTarget<I>: SiblingTarget<I> {
     fn pixel_scale(&mut self) -> Option<f32>;
 }
 
+/// What passes from one child to the next while their parent places them
+/// (`LAYOUT.md` §2.2's `Chain`): nothing in an overlay; a sequence's cursor,
+/// or its line in progress when it wraps; a grid's lanes. It is carried with
+/// the siblings' cursor (`Siblings`), not in the placement functions:
+/// placing an item with children leaves its siblings and comes back to
+/// them, and the chain carries over.
 #[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
-enum Mode<I> {
-    Free,
-    Stack { x: bool, position: f32, gap: f32, batch: bool, paired_leaves: bool },
+enum Chain<I> {
+    Overlay,
+    Stack { x: bool, position: f32, gap: f32, batch: bool, paired_leaves: bool, contour: bool, items: Option<[f32; 2]> },
     Wrap(WrapCursor<I>),
     /// `template`: the main axis's track template and that axis's index.
-    /// `lane_state`: where each lane ends so far. It lives here, not in
-    /// `grid`, because placing an item with children leaves the grid's
-    /// siblings and comes back to them: the lanes carry over.
+    /// `lane_state`: where each lane ends so far.
     Grid { parent: I, spacing: [f32; 2], templates: [Option<crate::declarations::GridTracks>; 2], lanes: Option<usize>, lane_state: crate::lanes::Lanes },
 }
 
@@ -479,7 +520,7 @@ pub(crate) struct Siblings<I> {
     next: Option<I>,
     frame: Frame,
     partial: bool,
-    mode: Mode<I>,
+    mode: Chain<I>,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -938,7 +979,7 @@ pub(crate) proof fn complete_leaf_path_is_enabled<I>(links: node::PlacementLinks
 
 pub(crate) closed spec fn wrap_admitted<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool, cursor: Siblings<I>) -> bool {
     match cursor.mode {
-        Mode::Wrap(wrap) => wrap.ready_start && enabled_siblings(links, hidden, cursor.next),
+        Chain::Wrap(wrap) => wrap.ready_start && enabled_siblings(links, hidden, cursor.next),
         _ => false,
     }
 }
@@ -949,8 +990,8 @@ pub(crate) closed spec fn cursor_admitted<I>(links: node::PlacementLinks<I>, hid
 
 pub(crate) closed spec fn ordinary_siblings<I>(cursor: Siblings<I>, partial: bool) -> bool {
     match cursor.mode {
-        Mode::Stack { batch, .. } => partial ==> !batch,
-        Mode::Wrap(wrap) => !wrap.ready_start,
+        Chain::Stack { batch, .. } => partial ==> !batch,
+        Chain::Wrap(wrap) => !wrap.ready_start,
         _ => true,
     }
 }
@@ -2231,10 +2272,13 @@ fn batch_leaf<I: Copy, T: StackTarget<I>>(
     no_unwind
 ))]
 pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: bool, const BATCH: bool>(
-    tree: &mut T, next: &mut Option<I>, frame: &Frame, x: bool, position: &mut f32, gap: f32,
+    tree: &mut T, next: &mut Option<I>, frame: &Frame, x: bool, position: &mut f32, gap: f32, contour: bool,
+    items: Option<[f32; 2]>,
 ) -> Option<Branch<I>> {
-    let (_, cross) = axes(x);
-    let [cross_start, _] = geometry::inner_range::<M>(frame.edges[cross], frame.padding[cross]);
+    // Contour spacing: the previous in-flow child's shape and box, and the
+    // furthest end of the ones before it.
+    let mut previous: Option<(crate::geometry::Outline, Edges)> = None;
+    let mut earlier: Option<f32> = None;
     let [flip_x, flip_y] = frame.flipped;
     let forward = !flip_x && !flip_y;
     let Some(first) = *next else {
@@ -2272,6 +2316,19 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
                     Some(free_rect(tree, id, frame, size))
                 }
                 _ => {
+                    // A middle item of a sequence that keeps its items off
+                    // its corners one by one: its own cross padding.
+                    let item_frame = match items {
+                        Some(edges) if !tree.edge_item(id) => {
+                            let mut padding = frame.padding;
+                            if x { padding[1] = edges; } else { padding[0] = edges; }
+                            Frame { padding, ..*frame }
+                        }
+                        _ => *frame,
+                    };
+                    let frame = &item_frame;
+                    let across: usize = if x { 1 } else { 0 };
+                    let [cross_start, _] = geometry::inner_range::<M>(frame.edges[across], frame.padding[across]);
                     let rect = match style {
                         Some(style) if !forward
                             || !matches!(if x { style.position.y } else { style.position.x }, Pos::Start) =>
@@ -2280,6 +2337,26 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
                             stack_start_with_margin::<M>(cross_start, T::stack_align(style).margin, size, x, position, gap),
                         _ => M::place_start(position, cross_start, x, size, gap),
                     };
+                    let rect = if contour {
+                        let outline = match style { Some(params) => params.outline, None => crate::geometry::Outline::Rect };
+                        let rect = match previous {
+                            Some((before, before_rect)) => {
+                                // Back toward the previous child as far as
+                                // their shapes keep the gap.
+                                let start = T::contour_start(before, before_rect, outline, rect, x, earlier);
+                                let along: usize = if x { 0 } else { 1 };
+                                let back = M::negate(M::with_margin(rect[along][0], M::negate(start)));
+                                *position = M::with_margin(*position, back);
+                                let mut moved = rect;
+                                moved[along] = [M::with_margin(rect[along][0], back), M::with_margin(rect[along][1], back)];
+                                moved
+                            }
+                            None => rect,
+                        };
+                        if let Some((_, before_rect)) = previous { earlier = T::furthest_end(earlier, before_rect, x); }
+                        previous = Some((outline, rect));
+                        rect
+                    } else { rect };
                     if let Some(buffer) = &mut batch {
                         if tree.first_child(id).is_none() {
                             let dirty = child.dirty();
@@ -2508,11 +2585,13 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
     ];
     // Tracks sized by their items: their offsets and extents as sized.
     let sized = [tree.track_edges(parent, false, 0.0, 1).is_some(), tree.track_edges(parent, true, 0.0, 1).is_some()];
+    let per_cell = tree.per_cell(parent);
     let forward = !frame.flipped[0] && !frame.flipped[1] && tracks[0].is_none() && tracks[1].is_none() && lanes.is_none()
-        && !sized[0] && !sized[1];
+        && !sized[0] && !sized[1] && !per_cell;
     // Lanes: each in-flow item, clean or not, advances the lanes it lands in.
-    // Equal lanes only (a template's lanes differ in width): see `ChildrenLayout::Grid::lanes`.
-    let lane_axis = match lanes { Some(main) if main < 2 && templates[main].is_none() => Some(main), _ => None };
+    // Over a template the lanes differ in width, and sizing chose each
+    // item's lane by this same fold over the Finals (`Reads::chain`).
+    let lane_axis = match lanes { Some(main) if main < 2 => Some(main), _ => None };
     positioned_siblings!(tree, next, id, PARTIAL; {
         // The solved cell of the next sibling is independent of this rectangle.
         let landed = match lane_axis {
@@ -2563,6 +2642,8 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
                             [to - length, to]
                         };
                     } }
+                    // Cell by cell: toward the box sides it is on, past its cell.
+                    if per_cell { edges = tree.extend_cell(parent, child_cell, span, lines, edges); }
                     let bounds = Frame {
                         edges,
                         padding: [[0.0, 0.0], [0.0, 0.0]], ..*frame
@@ -2684,19 +2765,23 @@ fn stack_start<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
 ))]
 fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T, branch: Branch<I>) -> Siblings<I> {
     let Branch { parent, first, rect, origin, partial } = branch;
-    let ParentStyle { layout, padding, flipped } = tree.parent_style(parent);
+    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(parent);
     let frame = Frame { edges: rect, origin, padding, flipped };
-    let mode = match layout {
-        ChildrenLayout::Free => Mode::Free,
-        ChildrenLayout::Sequence { axis, arrange, spacing, lines: None } => {
+    // The parent's arrangement starts the chain its children are placed along.
+    let mode = match arranged(&layout) {
+        Arranged::Overlay(_) => Chain::Overlay,
+        Arranged::Sequence(Sequence { axis, arrange, spacing, lines: None }) => {
             let x = matches!(axis, Axis::X);
             let (position, gap) = stack_start::<_, _, M>(tree, first, &frame, x, arrange, spacing);
-            let batch = !partial && tree.prefers_batch() && tree.placed_children(parent) >= batch::CAPACITY as u32;
-            let paired_leaves = !partial && tree.full_unsnapped() && !flipped[0] && !flipped[1]
+            // Contour spacing reads each child's shape after the one before:
+            // neither the batch nor the paired leaves.
+            let plain = !contour && items.is_none();
+            let batch = plain && !partial && tree.prefers_batch() && tree.placed_children(parent) >= batch::CAPACITY as u32;
+            let paired_leaves = plain && !partial && tree.full_unsnapped() && !flipped[0] && !flipped[1]
                 && matches!(arrange, Arrange::Start) && tree.placed_children(parent) >= 8;
-            Mode::Stack { x, position, gap, batch, paired_leaves }
+            Chain::Stack { x, position, gap, batch, paired_leaves, contour: contour && !flipped[0] && !flipped[1], items }
         }
-        ChildrenLayout::Sequence { axis, arrange, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }) } => {
+        Arranged::Sequence(Sequence { axis, arrange, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }) }) => {
             let x = matches!(axis, Axis::X);
             let (_, cross) = axes(x);
             let [cross_position, _] = geometry::inner_range::<M>(frame.edges[cross], frame.padding[cross]);
@@ -2707,17 +2792,17 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 crate::declarations::LastLine::Center => Arrange::Center,
                 crate::declarations::LastLine::End => Arrange::End,
             };
-            Mode::Wrap(WrapCursor {
+            Chain::Wrap(WrapCursor {
                 x, arrange, last_arrange, lined: false, spacing, line_spacing, next_line: Some(first), cross_position,
                 ready_cross,
                 ready_start: ready_cross && !flipped[0] && !flipped[1] && tree.ready_wrap_start(parent),
                 cross_edges: [0.0, 0.0], main_position: 0.0, gap: 0.0,
             })
         }
-        ChildrenLayout::Grid { spacing_x, spacing_y, columns, main_axis, lanes, .. } => {
+        Arranged::Grid(Grid { spacing_x, spacing_y, columns, main_axis, lanes, .. }) => {
             let mut spacing = [spacing_x, spacing_y];
             let along = match columns {
-                crate::declarations::MainAxisCellSize::Tracks(tracks) => Some(tracks),
+                crate::declarations::MainAxisCellSize::Tracks(tracks) => Some(*tracks),
                 crate::declarations::MainAxisCellSize::Subgrid => {
                     // The parent's tracks and gap along the main axis.
                     let (tracks, gap) = tree.subgrid_template(parent);
@@ -2727,12 +2812,27 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 _ => None,
             };
             // The templates on each physical axis: the main axis's, and the
-            // rows across it.
-            let across = tree.grid_rows(parent);
+            // rows across it: its own, or the parent's it spans with their gap.
+            let across = match tree.subgrid_rows(parent) {
+                Some((tracks, gap)) => {
+                    if main_axis.index() == 0 { spacing[1] = gap; } else { spacing[0] = gap; }
+                    Some(tracks)
+                }
+                None => tree.grid_rows(parent),
+            };
             let templates = if main_axis.index() == 0 { [along, across] } else { [across, along] };
             let lines = tree.grid_lines(parent);
-            let lane_state = crate::lanes::lanes_for::<M>(if lanes && main_axis.index() < 2 { lines[main_axis.index()] } else { 1.0 });
-            Mode::Grid { parent, spacing, templates, lanes: if lanes { Some(main_axis.index()) } else { None }, lane_state }
+            // Lanes: equal ones, or a template's tracks, its own or (a
+            // subgrid) its parent's it spans, which sizing chains
+            // (`arrangement::template_lanes`).
+            let (laned, lane_count) = match (columns, along) {
+                (crate::declarations::MainAxisCellSize::Tracks(tracks), _) => (lanes, M::from_count(tracks.len as u32)),
+                (crate::declarations::MainAxisCellSize::Subgrid, Some(tracks)) => (lanes, M::from_count(tracks.len as u32)),
+                (crate::declarations::MainAxisCellSize::Subgrid, None) => (false, 1.0),
+                _ => (lanes, if main_axis.index() < 2 { lines[main_axis.index()] } else { 1.0 }),
+            };
+            let lane_state = crate::lanes::lanes_for::<M>(if laned { lane_count } else { 1.0 });
+            Chain::Grid { parent, spacing, templates, lanes: if laned { Some(main_axis.index()) } else { None }, lane_state }
         }
     };
     let out = Siblings { next: Some(first), frame, partial, mode };
@@ -2984,10 +3084,10 @@ fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTI
     proof! { reveal(ordinary_siblings); reveal(wrap_admitted); reveal(cursor_admitted); }
     let Siblings { next, frame, mode, .. } = siblings;
     match mode {
-        Mode::Free => free::<_, _, PARTIAL>(tree, next, frame),
-        Mode::Wrap(cursor) => wrap::<_, _, M, PARTIAL>(tree, next, frame, cursor),
-        Mode::Grid { parent, spacing, templates, lanes, lane_state } => grid::<_, _, M, PARTIAL>(tree, *parent, next, frame, *spacing, *templates, *lanes, lane_state),
-        Mode::Stack { x, position, gap, batch, paired_leaves } => {
+        Chain::Overlay => free::<_, _, PARTIAL>(tree, next, frame),
+        Chain::Wrap(cursor) => wrap::<_, _, M, PARTIAL>(tree, next, frame, cursor),
+        Chain::Grid { parent, spacing, templates, lanes, lane_state } => grid::<_, _, M, PARTIAL>(tree, *parent, next, frame, *spacing, *templates, *lanes, lane_state),
+        Chain::Stack { x, position, gap, batch, paired_leaves, contour, items } => {
             #[cfg(verus_keep_ghost)]
             let mut prefix = empty_staged_writes::<I>();
             #[cfg(verus_keep_ghost)]
@@ -3023,8 +3123,8 @@ fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTI
             let after_prefix = saved_sibling(tree);
             #[cfg(verus_keep_ghost)]
             let remaining = saved_next(next);
-            let result = if *batch { stack::<_, _, M, false, true>(tree, next, frame, *x, position, *gap) }
-                else { stack::<_, _, M, PARTIAL, false>(tree, next, frame, *x, position, *gap) };
+            let result = if *batch { stack::<_, _, M, false, true>(tree, next, frame, *x, position, *gap, false, None) }
+                else { stack::<_, _, M, PARTIAL, false>(tree, next, frame, *x, position, *gap, *contour, *items) };
             #[cfg(verus_keep_ghost)]
             proof! {
                 if !PARTIAL {
@@ -3095,9 +3195,10 @@ fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTI
 ))]
 fn place_pair<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &Branch<I>) -> bool {
     if branch.partial || !tree.ready_pair(branch.parent) { return false; }
-    let ParentStyle { layout, padding, flipped } = tree.parent_style(branch.parent);
+    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
+    let contour = contour || items.is_some();
     let ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing, lines: None } = layout else { return false; };
-    if flipped[0] || flipped[1] { return false; }
+    if flipped[0] || flipped[1] || contour { return false; }
     let Some(second) = tree.next_sibling(branch.first) else { return false; };
     let x = matches!(axis, Axis::X);
     let (main, cross) = axes(x);
@@ -3149,7 +3250,9 @@ fn place_pair<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &
 fn place_packed_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &Branch<I>) -> bool {
     if branch.partial { return false; }
     let Some([start, end]) = tree.packed_leaf_span(branch.parent) else { return false; };
-    let ParentStyle { layout, padding, flipped } = tree.parent_style(branch.parent);
+    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
+    let contour = contour || items.is_some();
+    if contour { return false; }
     let (axis, wrap) = match layout {
         ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: None, .. } => (axis, None),
         ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => (axis, Some(line_spacing)),
@@ -3385,10 +3488,11 @@ fn emit_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath, const X: bool>
 fn replay_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(
     tree: &mut T, branch: &Branch<I>, size: [f32; 2], rows: Vec<I>,
 ) -> bool {
-    let ParentStyle { layout, padding, flipped } = tree.parent_style(branch.parent);
+    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
+    let contour = contour || items.is_some();
     let mut placed = false;
     if let ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing, lines: None } = layout {
-        if !flipped[0] && !flipped[1] && !rows.is_empty() && tree.same_packed_id(rows[0], branch.first) {
+        if !flipped[0] && !flipped[1] && !contour && !rows.is_empty() && tree.same_packed_id(rows[0], branch.first) {
             if matches!(axis, Axis::X) {
                 emit_uniform_leaves::<_, _, M, true>(tree, rows.as_slice(), size, branch, padding, spacing);
             } else {

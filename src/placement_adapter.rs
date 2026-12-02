@@ -261,12 +261,15 @@ pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
 #[cfg_attr(verus_keep_ghost, verus_spec(style =>
     ensures style.layout == params.children_layout, style.padding == [params.padding.x, params.padding.y],
         style.flipped == [params.children_origin_flipped.x, params.children_origin_flipped.y],
+        style.contour == params.contour_spacing, style.items is None,
     no_unwind
 ))]
 pub(crate) fn parent_style(params: &LayoutParams) -> ParentStyle {
     ParentStyle {
         layout: params.children_layout, padding: [params.padding.x, params.padding.y],
         flipped: [params.children_origin_flipped.x, params.children_origin_flipped.y],
+        contour: params.contour_spacing,
+        items: None,
     }
 }
 

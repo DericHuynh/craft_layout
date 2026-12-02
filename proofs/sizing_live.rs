@@ -20,6 +20,17 @@ pub(crate) open spec fn closed<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
         #[trigger] optional(live, (topology.stack_parent)(slot))
     &&& forall |id: I, index: int| live.contains(id) && 0 <= index < (topology.children)(id).len() ==>
         live.contains((#[trigger] (topology.children)(id)[index]).node)
+    // The sibling a chained slot follows.
+    &&& forall |slot: Request<I>| live.contains(slot.node) ==>
+        #[trigger] chain_live(live, (topology.chain)(slot))
+}
+
+/// A chain input, when there is one, names a live node.
+pub(crate) open spec fn chain_live<I>(live: Set<I>, input: Option<Request<I>>) -> bool {
+    match input {
+        Some(input) => live.contains(input.node),
+        None => true,
+    }
 }
 
 pub(crate) open spec fn all<I>(live: Set<I>, slots: Seq<Request<I>>) -> bool {
@@ -66,9 +77,12 @@ proof fn intrinsic_children_live<I: Copy>(topology: Topology<I>, live: Set<I>, s
         intrinsic_children_live(topology, live, slot, index);
         let prefix = child_prefix(topology, slot, index);
         let child = (topology.children)(slot.node)[index as int];
-        if child.in_flow {
+        if child.in_flow && (topology.transformed)(child.node) {
             assert(live.contains(child.node));
-            let row = target(child.node, slot.vertical, slot.kind);
+            concatenate(live, prefix, transformed_reads(topology, child.node));
+        } else if child.in_flow {
+            assert(live.contains(child.node));
+            let row = target(child.node, across(slot.vertical, (topology.turned)(child.node)), slot.kind);
             declarations_live(topology, live, row, true, 3);
             concatenate(live, prefix, declaration_prefix(topology, row, true, 3));
         } else {
@@ -77,18 +91,18 @@ proof fn intrinsic_children_live<I: Copy>(topology: Topology<I>, live: Set<I>, s
     }
 }
 
-proof fn wrap_decl_targets<I: Copy>(live: Set<I>, node: I, parent: I, main: bool,
+proof fn wrap_decl_targets<I: Copy>(topology: Topology<I>, live: Set<I>, node: I, parent: I, main: bool,
     producer: Producer, flags: &[bool; 3], count: nat,
 )
     requires live.contains(node),
     ensures all(live, wrap_spec::declarations(node, producer, flags, count).map_values(
-        |request: WrapRequest<I>| wrap_slot(parent, main, request))),
+        |request: WrapRequest<I>| wrap_slot(parent, main, request, request_turned(topology, request), request_transformed(topology, request)))),
     decreases count,
 {
-    let project = |request: WrapRequest<I>| wrap_slot(parent, main, request);
+    let project = |request: WrapRequest<I>| wrap_slot(parent, main, request, request_turned(topology, request), request_transformed(topology, request));
     if count != 0 {
         let index = (count - 1) as nat;
-        wrap_decl_targets(live, node, parent, main, producer, flags, index);
+        wrap_decl_targets(topology, live, node, parent, main, producer, flags, index);
         let prefix = wrap_spec::declarations(node, producer, flags, index).map_values(project);
         let current = wrap_spec::declarations(node, producer, flags, count).map_values(project);
         assert forall |i: int| 0 <= i < current.len() implies live.contains((#[trigger] current[i]).node) by {
@@ -101,32 +115,33 @@ proof fn wrap_decl_targets<I: Copy>(live: Set<I>, node: I, parent: I, main: bool
     }
 }
 
-proof fn wrap_child_targets<I: Copy>(rows: Seq<wrap_spec::Child<I>>, live: Set<I>, parent: I, main: bool,
+proof fn wrap_child_targets<I: Copy>(topology: Topology<I>, rows: Seq<wrap_spec::Child<I>>, live: Set<I>, parent: I, main: bool,
     producer: Producer, count: nat,
 )
     requires count <= rows.len(),
         forall |i: int| 0 <= i < rows.len() ==> live.contains((#[trigger] rows[i]).id),
     ensures all(live, wrap_spec::child_requests(rows, producer, count).map_values(
-        |request: WrapRequest<I>| wrap_slot(parent, main, request))),
+        |request: WrapRequest<I>| wrap_slot(parent, main, request, request_turned(topology, request), request_transformed(topology, request)))),
     decreases count,
 {
     if count != 0 {
         let index = (count - 1) as nat;
-        wrap_child_targets(rows, live, parent, main, producer, index);
+        wrap_child_targets(topology, rows, live, parent, main, producer, index);
         let child = rows[index as int];
-        let project = |request: WrapRequest<I>| wrap_slot(parent, main, request);
+        let project = |request: WrapRequest<I>| wrap_slot(parent, main, request, request_turned(topology, request), request_transformed(topology, request));
         let prefix = wrap_spec::child_requests(rows, producer, index).map_values(project);
         let part = wrap_spec::row_requests(child, producer).map_values(project);
         if child.in_flow {
             assert(live.contains(child.id));
             if producer is Cross {
-                wrap_decl_targets(live, child.id, parent, main, producer, &child.cross, 3);
+                wrap_decl_targets(topology, live, child.id, parent, main, producer, &child.cross, 3);
                 let declarations = wrap_spec::declarations(child.id, producer, &child.cross, 3).map_values(project);
-                let first = seq![target(child.id, main, Kind::Final)];
+                let first = seq![project(WrapRequest::MainFinal(child.id))];
+                assert(first[0].node == child.id);
                 assert(part =~= first + declarations);
                 concatenate(live, first, declarations);
             } else if child.has_fill {
-                wrap_decl_targets(live, child.id, parent, main, producer, &child.share, 3);
+                wrap_decl_targets(topology, live, child.id, parent, main, producer, &child.share, 3);
             } else {
                 assert(part[0].node == child.id);
             }
@@ -147,11 +162,11 @@ proof fn wrap_targets<I: Copy>(topology: Topology<I>, live: Set<I>, slot: Reques
         let tree_child = (topology.children)(slot.node)[i];
         assert(rows[i].id == tree_child.node);
     }
-    wrap_child_targets(rows, live, slot.node, main, producer, rows.len());
-    let own = wrap_slot(slot.node, main, wrap_spec::own(producer));
+    wrap_child_targets(topology, rows, live, slot.node, main, producer, rows.len());
+    let own = wrap_slot(slot.node, main, wrap_spec::own(producer), request_turned(topology, wrap_spec::own(producer)), request_transformed(topology, wrap_spec::own(producer)));
     assert(own.node == slot.node);
     concatenate(live, seq![own], wrap_spec::child_requests(rows, producer, rows.len()).map_values(
-        |request: WrapRequest<I>| wrap_slot(slot.node, main, request)));
+        |request: WrapRequest<I>| wrap_slot(slot.node, main, request, request_turned(topology, request), request_transformed(topology, request))));
 }
 
 /// The parent modes occur only while evaluating a declared size.
@@ -159,6 +174,7 @@ pub(crate) open spec fn declaration_input<I: Copy>(topology: Topology<I>, slot: 
     match slot.kind {
         Kind::Final | Kind::Flow | Kind::EvenShare => Input::None,
         _ => match (topology.form)(slot) {
+            Some(form) if (topology.transformed)(slot.node) && (form is Fill || form is Fraction) => Input::ParentFinal,
             Some(form) => form.input_for(if form is Fill { (topology.stack_parent)(slot) } else { None }),
             None => Input::None,
         },
@@ -172,17 +188,30 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
         declaration_input(topology, slot) is ParentShare ==> optional(live, (topology.stack_parent)(slot)),
         forall |i: int| 0 <= i < (topology.children)(slot.node).len() ==>
             live.contains((#[trigger] (topology.children)(slot.node)[i]).node),
+        chain_live(live, (topology.chain)(slot)),
     ensures all(live, inputs(topology, slot)),
 {
     match slot.kind {
         Kind::Final => {
             declarations_live(topology, live, slot, false, 3);
             if (topology.content_tracks)(slot) {
+                let children = child_prefix(topology, slot, (topology.children)(slot.node).len());
                 intrinsic_children_live(topology, live, slot, (topology.children)(slot.node).len());
+                if (topology.intrinsic_other)(slot) {
+                    // Its own other Final.
+                    let other = target(slot.node, !slot.vertical, Kind::Final);
+                    concatenate(live, children, seq![other]);
+                    assert(children.push(other) =~= children + seq![other]);
+                }
             } else {
                 assert(all(live, Seq::<Request<I>>::empty()));
             }
+            let base = declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot);
             concatenate(live, declaration_prefix(topology, slot, false, 3), content_inputs(topology, slot));
+            if let Some(input) = (topology.chain)(slot) {
+                concatenate(live, base, seq![input]);
+                assert(base.push(input) =~= base + seq![input]);
+            }
         }
         Kind::EvenShare => wrap_targets(topology, live, slot, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
@@ -192,6 +221,12 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
         _ => {
             match (topology.form)(slot) {
                 None => {},
+                Some(form) if (topology.transformed)(slot.node) && (form is Fill || form is Fraction) => {
+                    assert(optional(live, (topology.parent)(slot.node)));
+                    if let Some(parent) = (topology.parent)(slot.node) {
+                        assert(live.contains(parent));
+                    }
+                }
                 Some(form) => {
                     let stack = if form is Fill { (topology.stack_parent)(slot) } else { None };
                     match form.input_for(stack) {
@@ -200,6 +235,9 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
                             assert(optional(live, (topology.parent)(slot.node)));
                             if let Some(parent) = (topology.parent)(slot.node) {
                                 assert(live.contains(parent));
+                                let current = inputs(topology, slot);
+                                assert forall |i: int| 0 <= i < current.len()
+                                    implies live.contains((#[trigger] current[i]).node) by {}
                             }
                         }
                         Input::ParentShare(parent) => {
@@ -211,14 +249,20 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
                                 intrinsic_children_live(topology, live, slot, (topology.children)(slot.node).len());
                             }
                             let current = inputs(topology, slot);
+                            // Its line words or its children's declarations,
+                            // then its chain's end, then its opposite Final.
+                            let base = if (topology.intrinsic_flow)(slot) { seq![target(slot.node, slot.vertical, Kind::Flow)] }
+                                else { child_prefix(topology, slot, (topology.children)(slot.node).len()) };
+                            let through_chain = chained(topology, slot, base);
                             assert forall |i: int| 0 <= i < current.len()
                                 implies live.contains((#[trigger] current[i]).node) by {
-                                if (topology.intrinsic_flow)(slot) {
-                                    assert(current[i].node == slot.node);
+                                if i < base.len() {
+                                    assert(current[i] == base[i]);
+                                    if (topology.intrinsic_flow)(slot) { assert(current[i].node == slot.node); }
+                                } else if i < through_chain.len() {
+                                    assert(current[i] == (topology.chain)(slot).unwrap());
                                 } else {
-                                    let prefix = child_prefix(topology, slot, (topology.children)(slot.node).len());
-                                    if i < prefix.len() { assert(current[i] == prefix[i]); }
-                                    else { assert(current[i].node == slot.node); }
+                                    assert(current[i].node == slot.node);
                                 }
                             }
                         }
@@ -236,6 +280,7 @@ pub(crate) proof fn inputs_stay_live<I: Copy>(topology: Topology<I>, live: Set<I
 {
     assert(optional(live, (topology.parent)(slot.node)));
     assert(optional(live, (topology.stack_parent)(slot)));
+    assert(chain_live(live, (topology.chain)(slot)));
     inputs_stay_in_neighborhood(topology, live, slot);
 }
 
@@ -276,6 +321,8 @@ pub(crate) proof fn live_links_close<I: Copy>(topology: Topology<I>, live: Set<I
         forall |slot: Request<I>| (#[trigger] (topology.stack_parent)(slot)).is_some()
             ==> (topology.stack_parent)(slot) == (topology.parent)(slot.node),
         forall |node: I| live.contains(node) ==> #[trigger] chain(child_ids(topology, node), first(node), sibling),
+        // A chained slot follows a sibling, a live node.
+        forall |slot: Request<I>| live.contains(slot.node) ==> #[trigger] chain_live(live, (topology.chain)(slot)),
     ensures closed(topology, live),
 {
     assert forall |slot: Request<I>| live.contains(slot.node)
@@ -307,6 +354,9 @@ pub(crate) open spec fn extend<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
         children: |node: I| if live.contains(node) { (topology.children)(node) } else { Seq::empty() },
         flow_mode: |node: I| if live.contains(node) { (topology.flow_mode)(node) } else { FlowMode::Other },
         content_tracks: |slot: Request<I>| live.contains(slot.node) && (topology.content_tracks)(slot),
+        turned: |node: I| live.contains(node) && (topology.turned)(node),
+        transformed: |node: I| live.contains(node) && (topology.transformed)(node),
+        chain: |slot: Request<I>| if live.contains(slot.node) { (topology.chain)(slot) } else { None },
     }
 }
 
@@ -334,8 +384,31 @@ proof fn child_extension<I: Copy>(topology: Topology<I>, live: Set<I>, slot: Req
         let row = (topology.children)(slot.node)[index as int];
         if row.in_flow {
             assert(live.contains(row.node));
-            declaration_extension(topology, live, target(row.node, slot.vertical, slot.kind), true, 3);
+            assert((extend(topology, live).turned)(row.node) == (topology.turned)(row.node));
+            assert((extend(topology, live).transformed)(row.node) == (topology.transformed)(row.node));
+            reads_parent_extension(topology, live, row.node);
+            declaration_extension(topology, live, target(row.node, across(slot.vertical, (topology.turned)(row.node)), slot.kind), true, 3);
         }
+    }
+}
+
+/// Whether a live node's sizes read its parent is the same in the
+/// extension: its forms are.
+proof fn reads_parent_extension<I: Copy>(topology: Topology<I>, live: Set<I>, node: I)
+    requires live.contains(node),
+    ensures local_reads_parent(extend(topology, live), node) == local_reads_parent(topology, node),
+{
+    let e = extend(topology, live);
+    assert forall |v: bool, k: Kind| (#[trigger] (e.form)(target(node, v, k))) == (topology.form)(target(node, v, k)) by {}
+    if local_reads_parent(topology, node) {
+        let (v, k) = choose |v: bool, k: Kind| (k is Regular || k is Min || k is Max)
+            && reads_parent_form(#[trigger] (topology.form)(target(node, v, k)));
+        assert(reads_parent_form((e.form)(target(node, v, k))));
+    }
+    if local_reads_parent(e, node) {
+        let (v, k) = choose |v: bool, k: Kind| (k is Regular || k is Min || k is Max)
+            && reads_parent_form(#[trigger] (e.form)(target(node, v, k)));
+        assert(reads_parent_form((topology.form)(target(node, v, k))));
     }
 }
 
@@ -353,11 +426,44 @@ proof fn wrap_extension<I: Copy>(topology: Topology<I>, live: Set<I>, node: I, m
     }
 }
 
+/// A wrap's requests are the same in the extension: its rows are
+/// (`wrap_extension`), and each child they name is live, so whether it is
+/// turned is the same too.
+proof fn wrap_inputs_extension<I: Copy>(topology: Topology<I>, live: Set<I>, slot: Request<I>, main: bool, producer: Producer)
+    requires live.contains(slot.node), closed(topology, live),
+    ensures wrap_inputs(extend(topology, live), slot.node, main, producer) == wrap_inputs(topology, slot.node, main, producer),
+{
+    wrap_extension(topology, live, slot.node, main);
+    wrap_targets(topology, live, slot, main, producer);
+    let rows = wrap_rows(topology, slot.node, main);
+    let e = extend(topology, live);
+    let requests = wrap_spec::child_requests(rows, producer, rows.len());
+    let all_t = wrap_inputs(topology, slot.node, main, producer);
+    let project_t = |request: WrapRequest<I>| wrap_slot(slot.node, main, request, request_turned(topology, request), request_transformed(topology, request));
+    let project_e = |request: WrapRequest<I>| wrap_slot(slot.node, main, request, request_turned(e, request), request_transformed(e, request));
+    assert(all_t == seq![wrap_slot(slot.node, main, wrap_spec::own(producer), request_turned(topology, wrap_spec::own(producer)), request_transformed(topology, wrap_spec::own(producer)))]
+        + requests.map_values(project_t));
+    assert forall |i: int| 0 <= i < requests.len() implies #[trigger] project_e(requests[i]) == project_t(requests[i]) by {
+        let r = requests[i];
+        assert(all_t[1 + i] == project_t(r));
+        assert(live.contains(all_t[1 + i].node));
+        match r {
+            WrapRequest::MainFinal(c) | WrapRequest::MainDeclaration(c, _) | WrapRequest::CrossDeclaration(c, _) => {
+                assert(project_t(r).node == c);
+                assert((e.turned)(c) == (topology.turned)(c));
+            }
+            _ => {}
+        }
+    }
+    assert(requests.map_values(project_e) =~= requests.map_values(project_t));
+}
+
 pub(crate) proof fn extension_preserves_live_requests<I: Copy>(topology: Topology<I>, live: Set<I>, slot: Request<I>)
     requires live.contains(slot.node), closed(topology, live),
     ensures inputs(extend(topology, live), slot) == inputs(topology, slot),
         ordered_children(extend(topology, live), slot) == ordered_children(topology, slot),
 {
+    assert((extend(topology, live).turned)(slot.node) == (topology.turned)(slot.node));
     match slot.kind {
         Kind::Final => {
             declaration_extension(topology, live, slot, false, 3);
@@ -368,10 +474,14 @@ pub(crate) proof fn extension_preserves_live_requests<I: Copy>(topology: Topolog
             }
             assert(content_inputs(extend(topology, live), slot) == content_inputs(topology, slot));
         }
-        Kind::EvenShare => wrap_extension(topology, live, slot.node, slot.vertical),
+        Kind::EvenShare => {
+            wrap_extension(topology, live, slot.node, slot.vertical);
+            wrap_inputs_extension(topology, live, slot, slot.vertical, Producer::Share);
+        }
         Kind::Flow => {
             if let FlowMode::Wrap(main) = (topology.flow_mode)(slot.node) {
                 wrap_extension(topology, live, slot.node, main);
+                wrap_inputs_extension(topology, live, slot, main, Producer::Cross);
             }
         }
         _ => {

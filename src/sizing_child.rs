@@ -32,16 +32,49 @@ spec fn read_inputs<A: ValueModel + ?Sized>(tree: &A, node: A::Id) -> ChildInput
     ChildInputs { layout: tree.layout(node), values: tree.child_words(node) }
 }
 
-spec fn declaration(inputs: ChildInputs, vertical: bool, kind: Kind) -> Option<Size> {
-    sizing_requests::resolved_size(inputs.layout, vertical, kind)
+/// The child's own axis for its parent's `vertical`: the other one when the
+/// child is turned (`sizing_requests::across`). Every read here is a
+/// parent's read of a child, so each is on this axis.
+pub(crate) open spec fn axis_of(inputs: ChildInputs, vertical: bool) -> bool {
+    sizing_requests::across(vertical, inputs.layout.turned)
+}
+
+/// A transformed child, as its parent sees it (`GEOMETRY.md` §2.3): an
+/// inflexible item that declares only its content, its footprint.
+pub(crate) open spec fn transformed(inputs: ChildInputs) -> bool {
+    inputs.layout.transform is Some
+}
+
+/// A transformed child's two local Finals, its footprint's inputs.
+pub(crate) open spec fn finals(inputs: ChildInputs) -> [f32; 2] {
+    [inputs.values[slots::slot_index(0, Kind::Final) as int], inputs.values[slots::slot_index(1, Kind::Final) as int]]
+}
+
+/// Two runs agree on a child's two local Finals.
+pub(crate) open spec fn finals_agree(a: ChildInputs, b: ChildInputs) -> bool {
+    finals(a) == finals(b)
+}
+
+/// A word of a child as its parent sees it: its footprint along the
+/// parent's `vertical` for a transformed child's content and Final, its
+/// own word (`input_word`) otherwise.
+pub(crate) open spec fn seen_word<F: fill::FloatModel>(inputs: ChildInputs, vertical: bool, kind: Kind) -> f32 {
+    if transformed(inputs) && (kind is Regular || kind is Final) {
+        F::footprint_value(inputs.layout.outline, inputs.layout.transform.unwrap().linear, finals(inputs), vertical)
+    } else { input_word(inputs, vertical, kind) }
+}
+
+pub(crate) open spec fn declaration(inputs: ChildInputs, vertical: bool, kind: Kind) -> Option<Size> {
+    if transformed(inputs) { if kind is Regular { Some(Size::FitContent) } else { None } }
+    else { sizing_requests::resolved_size(inputs.layout, axis_of(inputs, vertical), kind) }
 }
 
 pub(crate) open spec fn input_word(inputs: ChildInputs, vertical: bool, kind: Kind) -> f32 {
-    inputs.values[slots::slot_index(vertical as usize, kind) as int]
+    inputs.values[slots::slot_index(axis_of(inputs, vertical) as usize, kind) as int]
 }
 
-spec fn word<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> f32 {
-    input_word(read_inputs(tree, node), vertical, kind)
+spec fn word<A: ValueModel + ?Sized, F: fill::FloatModel>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> f32 {
+    seen_word::<F>(read_inputs(tree, node), vertical, kind)
 }
 
 spec fn excluded(size: Option<Size>, fractions: bool) -> bool {
@@ -78,7 +111,7 @@ pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
     let size = if excluded(declaration(inputs, vertical, Kind::Regular), fractions) {
         0.0
     } else {
-        input_word(inputs, vertical, Kind::Regular)
+        seen_word::<F>(inputs, vertical, Kind::Regular)
     };
     let capped = match bound_input(inputs, vertical, Kind::Max, fractions) {
         Some(max) => F::minimum(size, max),
@@ -103,20 +136,20 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
         let content = if excluded(declaration(inputs, vertical, Kind::Regular), false) {
             None
         } else {
-            Some(input_word(inputs, vertical, Kind::Regular))
+            Some(seen_word::<F>(inputs, vertical, Kind::Regular))
         };
         let min = bound_input(inputs, vertical, Kind::Min, false);
         let max = bound_input(inputs, vertical, Kind::Max, false);
         if content.is_some() || min.is_some() || max.is_some() {
             let capped = content.is_some() && excluded(declaration(inputs, vertical, Kind::Max), false);
-            let rule = if vertical { inputs.layout.size_rule.y } else { inputs.layout.size_rule.x };
+            let rule = if axis_of(inputs, vertical) { inputs.layout.size_rule.y } else { inputs.layout.size_rule.x };
             let weight = content_weight::<F>(rule.fill_unit is Content, content, weight);
             Terms::Constrained(FillNumber::new(weight), FillChild::bounds::<F>(content, min, max, capped, weight))
         } else {
             Terms::Unconstrained(FillNumber::new(weight))
         }
     } else {
-        Terms::Fixed(FillNumber::new(input_word(inputs, vertical, Kind::Final)))
+        Terms::Fixed(FillNumber::new(seen_word::<F>(inputs, vertical, Kind::Final)))
     }
 }
 
@@ -153,9 +186,39 @@ pub(crate) trait Values: ValueModel {
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns word(tree, node, vertical, kind), no_unwind))]
-fn read<A: Values + ?Sized>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> f32 {
-    slots::read_slot(tree.words(node), vertical as usize, kind)
+#[cfg_attr(verus_keep_ghost, verus_spec(returns word::<A, F>(tree, node, vertical, kind), no_unwind))]
+fn read<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> f32 {
+    let params = tree.params(node);
+    if let Some(transform) = params.transform {
+        if matches!(kind, Kind::Regular | Kind::Final) {
+            let words = tree.words(node);
+            let size = [slots::read_slot(words, 0, Kind::Final), slots::read_slot(words, 1, Kind::Final)];
+            return F::footprint(params.outline, transform.linear, size, vertical);
+        }
+    }
+    slots::read_slot(tree.words(node), child_axis(tree, node, vertical) as usize, kind)
+}
+
+/// The child's own axis for its parent's `vertical` (`axis_of`).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(axis => ensures axis == sizing_requests::across(vertical, tree.layout(node).turned), no_unwind))]
+fn child_axis<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> bool {
+    sizing_requests::across(vertical, tree.params(node).turned)
+}
+
+/// The child's declaration for its parent's `vertical`, on its own axis.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(size =>
+    ensures size == declaration(read_inputs(tree, node), vertical, kind),
+    no_unwind
+))]
+fn declared_size<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Option<Size> {
+    if tree.params(node).transform.is_some() {
+        return if matches!(kind, Kind::Regular) { Some(Size::FitContent) } else { None };
+    }
+    sizing_requests::read_declaration(tree, target(node, child_axis(tree, node, vertical), kind))
 }
 
 #[inline(always)]
@@ -171,11 +234,15 @@ fn skips(size: Option<Size>, fractions: bool) -> bool {
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns bound(tree, node, vertical, kind, fractions), no_unwind))]
-fn read_bound<A: Values + ?Sized>(tree: &A, node: A::Id, vertical: bool, kind: Kind, fractions: bool) -> Option<f32> {
-    let declared = sizing_requests::read_declaration(tree, target(node, vertical, kind));
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires kind is Min || kind is Max,
+    ensures result == bound(tree, node, vertical, kind, fractions),
+    no_unwind
+))]
+fn read_bound<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind, fractions: bool) -> Option<f32> {
+    let declared = declared_size(tree, node, vertical, kind);
     if declared.is_some() && !skips(declared, fractions) {
-        Some(read(tree, node, vertical, kind))
+        Some(read::<A, F>(tree, node, vertical, kind))
     } else {
         None
     }
@@ -185,19 +252,19 @@ fn read_bound<A: Values + ?Sized>(tree: &A, node: A::Id, vertical: bool, kind: K
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns has_fill(tree, node, vertical), no_unwind))]
 pub(crate) fn any_fill<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> bool {
-    skips(sizing_requests::read_declaration(tree, target(node, vertical, Kind::Regular)), false) ||
-    skips(sizing_requests::read_declaration(tree, target(node, vertical, Kind::Min)), false) ||
-    skips(sizing_requests::read_declaration(tree, target(node, vertical, Kind::Max)), false)
+    skips(declared_size(tree, node, vertical, Kind::Regular), false) ||
+    skips(declared_size(tree, node, vertical, Kind::Min), false) ||
+    skips(declared_size(tree, node, vertical, Kind::Max), false)
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns before_growth::<A, F>(tree, node, vertical, fractions), no_unwind))]
-pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps>(tree: &A, node: A::Id, vertical: bool, fractions: bool) -> f32 {
-    let declared = sizing_requests::read_declaration(tree, target(node, vertical, Kind::Regular));
-    let size = if skips(declared, fractions) { 0.0 } else { read(tree, node, vertical, Kind::Regular) };
-    let min = read_bound(tree, node, vertical, Kind::Min, fractions);
-    let max = read_bound(tree, node, vertical, Kind::Max, fractions);
+pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, fractions: bool) -> f32 {
+    let declared = declared_size(tree, node, vertical, Kind::Regular);
+    let size = if skips(declared, fractions) { 0.0 } else { read::<A, F>(tree, node, vertical, Kind::Regular) };
+    let min = read_bound::<A, F>(tree, node, vertical, Kind::Min, fractions);
+    let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, fractions);
     let size = match max { Some(max) => F::min(size, max), None => size };
     match min { Some(min) => F::max(size, min), None => size }
 }
@@ -205,16 +272,16 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps>(tree: &A, node: A::Id,
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns planned_terms::<A, F>(tree, node, vertical, weight), no_unwind))]
-pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps>(tree: &A, node: A::Id, vertical: bool, weight: f32) -> Terms<FillNumber<F>> {
+pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: f32) -> Terms<FillNumber<F>> {
     if any_fill(tree, node, vertical) {
-        let declared = sizing_requests::read_declaration(tree, target(node, vertical, Kind::Regular));
-        let content = if skips(declared, false) { None } else { Some(read(tree, node, vertical, Kind::Regular)) };
-        let min = read_bound(tree, node, vertical, Kind::Min, false);
-        let max = read_bound(tree, node, vertical, Kind::Max, false);
+        let declared = declared_size(tree, node, vertical, Kind::Regular);
+        let content = if skips(declared, false) { None } else { Some(read::<A, F>(tree, node, vertical, Kind::Regular)) };
+        let min = read_bound::<A, F>(tree, node, vertical, Kind::Min, false);
+        let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, false);
         if collection::has_constraint(content, min, max) {
-            let capped = content.is_some() && skips(sizing_requests::read_declaration(tree, target(node, vertical, Kind::Max)), false);
+            let capped = content.is_some() && skips(declared_size(tree, node, vertical, Kind::Max), false);
             let weight = match content {
-                Some(size) if matches!(tree.params(node).size_rule.component(if vertical { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
+                Some(size) if matches!(tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
                     && F::below(0.0, size) => F::multiply(weight, size),
                 _ => weight,
             };
@@ -223,7 +290,7 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps>(tree: &A, node: A::Id,
             Terms::Unconstrained(FillNumber::new(weight))
         }
     } else {
-        Terms::Fixed(FillNumber::new(read(tree, node, vertical, Kind::Final)))
+        Terms::Fixed(FillNumber::new(read::<A, F>(tree, node, vertical, Kind::Final)))
     }
 }
 
@@ -233,12 +300,15 @@ verus! {
 /// declaration, each declared Regular, Min or Max that is not Fill; with
 /// none, its Final.
 pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Kind) -> bool {
-    let resolved = |k: Kind| sizing_requests::resolved_size(inputs.layout, vertical, k);
+    // A transformed child's reads are its two Finals (`finals_agree`).
+    !transformed(inputs) && {
+    let resolved = |k: Kind| declaration(inputs, vertical, k);
     let fills = |k: Kind| resolved(k) is Some && resolved(k).unwrap() is Fill;
     if fills(Kind::Regular) || fills(Kind::Min) || fills(Kind::Max) {
         (kind is Regular || kind is Min || kind is Max) && resolved(kind) is Some && !(resolved(kind).unwrap() is Fill)
     } else {
         kind is Final
+    }
     }
 }
 
@@ -246,11 +316,11 @@ pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Ki
 /// words.
 pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: f32)
     requires
-        a.layout == b.layout,
+        super::sizing_finish::same_fields(a.layout, b.layout), transformed(a) ==> finals_agree(a, b),
         forall|kind: Kind| #[trigger] fill_reads(a, vertical, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),
     ensures inputs_fill_terms::<F>(a, vertical, weight) == inputs_fill_terms::<F>(b, vertical, weight),
 {
-    sizing_requests::regular_is_present(a.layout, vertical);
+    sizing_requests::regular_is_present(a.layout, axis_of(a, vertical));
     assert(declaration(a, vertical, Kind::Regular) == declaration(b, vertical, Kind::Regular));
     assert(declaration(a, vertical, Kind::Min) == declaration(b, vertical, Kind::Min));
     assert(declaration(a, vertical, Kind::Max) == declaration(b, vertical, Kind::Max));
@@ -260,7 +330,7 @@ pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: Chi
         assert(fill_reads(a, vertical, Kind::Max) ==> input_word(a, vertical, Kind::Max) == input_word(b, vertical, Kind::Max));
         assert(bound_input(a, vertical, Kind::Min, false) == bound_input(b, vertical, Kind::Min, false));
         assert(bound_input(a, vertical, Kind::Max, false) == bound_input(b, vertical, Kind::Max, false));
-    } else {
+    } else if !transformed(a) {
         assert(fill_reads(a, vertical, Kind::Final));
     }
 }
@@ -269,7 +339,8 @@ pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: Chi
 /// declared Regular, Min and Max that is not Fill (nor Frac, with
 /// `fractions`).
 pub(crate) open spec fn growth_reads(inputs: ChildInputs, vertical: bool, fractions: bool, kind: Kind) -> bool {
-    let resolved = sizing_requests::resolved_size(inputs.layout, vertical, kind);
+    let resolved = declaration(inputs, vertical, kind);
+    &&& !transformed(inputs)
     &&& kind is Regular || kind is Min || kind is Max
     &&& resolved is Some
     &&& !(resolved.unwrap() is Fill || (fractions && resolved.unwrap() is Frac))
@@ -277,11 +348,11 @@ pub(crate) open spec fn growth_reads(inputs: ChildInputs, vertical: bool, fracti
 
 pub(crate) proof fn before_growth_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, fractions: bool)
     requires
-        a.layout == b.layout,
+        super::sizing_finish::same_fields(a.layout, b.layout), transformed(a) ==> finals_agree(a, b),
         forall|kind: Kind| #[trigger] growth_reads(a, vertical, fractions, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),
     ensures inputs_before_growth::<F>(a, vertical, fractions) == inputs_before_growth::<F>(b, vertical, fractions),
 {
-    sizing_requests::regular_is_present(a.layout, vertical);
+    sizing_requests::regular_is_present(a.layout, axis_of(a, vertical));
     assert(growth_reads(a, vertical, fractions, Kind::Regular) ==> input_word(a, vertical, Kind::Regular) == input_word(b, vertical, Kind::Regular));
     assert(growth_reads(a, vertical, fractions, Kind::Min) ==> input_word(a, vertical, Kind::Min) == input_word(b, vertical, Kind::Min));
     assert(growth_reads(a, vertical, fractions, Kind::Max) ==> input_word(a, vertical, Kind::Max) == input_word(b, vertical, Kind::Max));
@@ -293,7 +364,8 @@ pub(crate) proof fn before_growth_local<F: fill::FloatModel>(a: ChildInputs, b: 
 /// fill reads are then its pre-growth reads.
 pub(crate) proof fn fill_reads_growth(inputs: ChildInputs, vertical: bool)
     ensures
-        inputs_use_fill(inputs, vertical) == !fill_reads(inputs, vertical, Kind::Final),
+        !transformed(inputs) ==> inputs_use_fill(inputs, vertical) == !fill_reads(inputs, vertical, Kind::Final),
+        transformed(inputs) ==> !inputs_use_fill(inputs, vertical),
         inputs_use_fill(inputs, vertical) ==> forall|kind: Kind| #[trigger] growth_reads(inputs, vertical, false, kind)
             == fill_reads(inputs, vertical, kind),
 {

@@ -38,15 +38,17 @@ pub(crate) open spec fn reads_items<F: FrameFloat>(t: GridTracks) -> bool {
 
 /// A grid whose tracks across `vertical` are sized by their items: its
 /// template there has a track that reads them, or it has implicit tracks
-/// there. Implicit columns count only beside a column template.
+/// there. Implicit columns count only beside a column template. Lanes have
+/// no rows (their items stack by their content), so none across the main
+/// axis of a grid in lanes.
 pub(crate) open spec fn sized_axis<F: FrameFloat>(params: LayoutParams, vertical: bool) -> bool {
     match params.children_layout {
-        ChildrenLayout::Grid { columns, main_axis, .. } => {
+        ChildrenLayout::Grid { columns, main_axis, lanes, .. } => {
             let implicit = (if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x }) is Some;
             if (main_axis is Y) == vertical {
                 match columns { MainAxisCellSize::Tracks(t) => implicit || reads_items::<F>(t), _ => false }
             } else {
-                implicit || match params.grid_rows { Some(t) => reads_items::<F>(t), None => false }
+                !lanes && (implicit || match params.grid_rows { Some(t) => reads_items::<F>(t), None => false })
             }
         },
         _ => false,
@@ -299,11 +301,11 @@ pub(crate) fn tracks_read_items<F: FrameFloat>(t: &GridTracks) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == sized_axis::<F>(*params, vertical), no_unwind))]
 pub(crate) fn sized_axis_of<F: FrameFloat>(params: &LayoutParams, vertical: bool) -> bool {
-    let ChildrenLayout::Grid { columns, main_axis, .. } = params.children_layout else { return false; };
+    let ChildrenLayout::Grid { columns, main_axis, lanes, .. } = params.children_layout else { return false; };
     let implicit = (if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x }).is_some();
     if matches!(main_axis, Axis::Y) == vertical {
         match columns { MainAxisCellSize::Tracks(t) => implicit || tracks_read_items::<F>(&t), _ => false }
     } else {
-        implicit || match params.grid_rows { Some(t) => tracks_read_items::<F>(&t), None => false }
+        !lanes && (implicit || match params.grid_rows { Some(t) => tracks_read_items::<F>(&t), None => false })
     }
 }

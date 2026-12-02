@@ -90,6 +90,13 @@ pub struct LayoutTree<T = ()> {
     /// Each node's last published rectangle, by node index; read only while
     /// its record says it is published.
     pub(crate) rects: Vec<XyRect>,
+    /// Which nodes are disabled by their own params, by node index, one bit
+    /// each. A node's interned params say whether it is disabled at all
+    /// (its own or a disabled ancestor's); this keeps its own, so showing an
+    /// ancestor again leaves it hidden (`restore_own_disabled`).
+    own_disabled: Vec<u64>,
+    /// Some node has been turned (`LayoutParams::turned`); it stays set.
+    any_turned: bool,
     contexts: Option<SlotMap<DefaultKey, T>>,
     text_heights: text_measure_cache::Cache,
     // Custom content measurements by node, kept across solves.
@@ -108,6 +115,9 @@ pub struct LayoutTree<T = ()> {
     pub(crate) layout_data: LayoutData<NodeKey>,
     // Nodes whose published rectangle changed, while tracking is on.
     moved: Option<Vec<NodeKey>>,
+    /// Set while `refresh_clearances` writes a node's children's clearance,
+    /// which any other edit keeps.
+    keeping_clearance: bool,
 }
 
 impl<T: Clone> Clone for LayoutTree<T> {
@@ -123,6 +133,8 @@ impl<T: Clone> Clone for LayoutTree<T> {
             nodes,
             params_table: self.params_table.clone(),
             rects: self.rects.clone(),
+            own_disabled: self.own_disabled.clone(),
+            any_turned: self.any_turned,
             contexts: self.contexts.clone(),
             text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
             content_sizes: Column::default(),
@@ -135,6 +147,7 @@ impl<T: Clone> Clone for LayoutTree<T> {
             published: self.published_snapshot(),
             layout_data: LayoutData::new(),
             moved: self.moved.as_ref().map(|_| Vec::new()),
+            keeping_clearance: false,
         }
     }
 }
@@ -165,7 +178,7 @@ impl<T> LayoutTree<T> {
         let root_params = params_table.intern(&LayoutParams::DEFAULT);
         let root = nodes.insert_reserved(LayoutNode::initialized(root_params, LayoutParams::DEFAULT.disabled, ROOT_INCARNATION));
         LayoutTree {
-            nodes, params_table, rects: Vec::new(), contexts: None, text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
+            nodes, params_table, rects: Vec::new(), own_disabled: Vec::new(), any_turned: false, contexts: None, text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
             content_sizes: Column::default(),
             root, owner: TreeIdentity::new(root),
             next_incarnation: structural_guard::INCARNATION_STEP, pixel_scale: None, warnings: Vec::new(),
@@ -173,6 +186,7 @@ impl<T> LayoutTree<T> {
             published: Published::Nothing,
             layout_data: LayoutData::new(),
             moved: None,
+            keeping_clearance: false,
         }
     }
 
@@ -298,26 +312,61 @@ impl<T> LayoutTree<T> {
         result
     }
 
-    /// Changes the params of a node. If the parent is disabled, the node stays disabled. A change of `disabled` also applies to all the descendants. Equal params cause no relayout.
-    pub fn update_node_params(&mut self, node: &NodeId, mut params: LayoutParams) -> Result<(), TreeError> {
+    /// Changes the params of a node. If the parent is disabled, the node stays disabled. A change of `disabled` also applies to the descendants, except that enabling leaves disabled those disabled by their own params (as `display: none` inside a shown element). Equal params cause no relayout.
+    pub fn update_node_params(&mut self, node: &NodeId, params: LayoutParams) -> Result<(), TreeError> {
+        self.update_parts(node, params, crate::incremental::Parts::ALL)
+    }
+
+    /// `update_node_params` for an edit that differs from the node's
+    /// parameters only in the parts `among`: only those are compared.
+    pub(crate) fn update_parts(&mut self, node: &NodeId, mut params: LayoutParams, among: crate::incremental::Parts) -> Result<(), TreeError> {
         let i = node.key();
         let parent = self.resolve_node(node)?.parent;
-        if let Some(parent) = parent {
-            params.disabled |= self.nodes.get(parent).ok_or(TreeError::StaleNode)?.disabled();
+        // Its own visibility is the edit's only when the edit names it: a
+        // part edit carries the stored flag, which its ancestors may have set.
+        if among.has(crate::incremental::Parts::NODE) {
+            self.set_own_disabled(i, params.disabled);
+            if let Some(parent) = parent {
+                params.disabled |= self.nodes.get(parent).ok_or(TreeError::StaleNode)?.disabled();
+            }
         }
+        if params.reframed() || params.containment.avoids_corners() || params.contour_spacing {
+            self.any_turned = true;
+        }
+        // A contour-spaced parent's content size reads its children's
+        // parameters (`geometry::contour_saving`), and a per-item one's
+        // middle items whether a sibling pulls (`sizing_finish::pulled`),
+        // not their slots: rebuild.
+        let contour_parent = match parent {
+            Some(parent) => self.nodes.get(parent).is_some_and(|p| {
+                let params = self.params_table.get(p.params);
+                params.contour_spacing || params.containment == crate::geometry::Containment::AvoidCornersPerItem
+            }),
+            None => false,
+        };
         let node = self.nodes.get_mut(i).ok_or(TreeError::StaleNode)?;
         let old = *self.params_table.get(node.params);
-        if old.same_input(&params) {
+        // Its children's clearance is the tree's to keep (`refresh_clearances`).
+        if !core::mem::take(&mut self.keeping_clearance) {
+            params.children_clearance = old.children_clearance;
+        }
+        // The parts the edit changes: all of them compared here, or only
+        // the ones a typed setter wrote.
+        let parts = crate::incremental::Parts::differing(&old, &params, among);
+        if parts.is_empty() {
             return Ok(());
         }
         if let Some(batch) = self.batch.first_mut() {
-            batch.parameters_changed(i, &old, &params);
+            if contour_parent { batch.graph_changed(); } else { batch.parameters_changed(i, &old, &params, parts); }
         }
         let disabled_changed = old.disabled != params.disabled;
         node.params = self.params_table.replace(node.params, &params);
         node.identity = structural_guard::with_disabled(node.identity, params.disabled);
         if disabled_changed {
             self.set_subtree_disabled(i, params.disabled);
+            if !params.disabled {
+                self.restore_own_disabled(i);
+            }
         }
         Ok(())
     }
@@ -611,6 +660,12 @@ impl<T> LayoutTree<T> {
             self.batch.try_reserve_exact(1)?;
             self.batch.push(batch::State::default());
         }
+        if self.any_turned {
+            self.refresh_clearances();
+        }
+        if let Some(state) = self.batch.first_mut() {
+            state.any_turned |= self.any_turned;
+        }
         let mut batch = core::mem::take(&mut self.batch);
         let previous_warnings = core::mem::take(&mut self.warnings);
         let population = self.nodes.len();
@@ -635,6 +690,75 @@ impl<T> LayoutTree<T> {
         result
     }
 
+    /// Keeps every corner-avoiding node's `children_clearance` its
+    /// in-flow children's: on each side the least padding they have there,
+    /// infinite for a picture (an image with no children) or an empty band
+    /// across it (`band`), zero for a turned
+    /// or transformed child, whose padding is in its own frame. Zero for a
+    /// node with no in-flow children or with content of its own, which has no
+    /// padding. A change is an edit of the node's layout, seeded as its
+    /// padding's is (`NodeChange::between`).
+    fn refresh_clearances(&mut self) {
+        let mut changed = Vec::new();
+        for (key, node) in self.nodes.iter() {
+            let params = self.params_table.get(node.params);
+            if !params.containment.avoids_corners() { continue; }
+            let clearance = self.clearance_of(key, params);
+            if !clearance.same_input(&params.children_clearance) {
+                changed.push((key, clearance));
+            }
+        }
+        for (key, clearance) in changed {
+            let Some(node) = self.nodes.get(key) else { continue };
+            let mut params = *self.params_table.get(node.params);
+            params.children_clearance = clearance;
+            let id = self.node_id(key);
+            self.keeping_clearance = true;
+            let _ = self.update_parts(&id, params, crate::incremental::Parts::LAYOUT);
+            self.keeping_clearance = false;
+        }
+    }
+
+    /// A child with nothing in it that spans its parent on an axis (a
+    /// photo's backdrop, a divider): no content to keep clear, so it runs
+    /// to the edges like a picture.
+    fn band(p: &LayoutParams) -> bool {
+        let spans = |size: crate::Size| matches!(size, crate::Size::Fill | crate::Size::Frac(_));
+        matches!(p.text, crate::TextContent::None) && matches!(p.content_measure, crate::ContentMeasure::None)
+            && (spans(p.size.x) || spans(p.size.y))
+    }
+
+    fn clearance_of(&self, key: NodeKey, params: &LayoutParams) -> Xy<[f32; 2]> {
+        let none = Xy { x: [0.0; 2], y: [0.0; 2] };
+        if !matches!(params.text, crate::TextContent::None) || !matches!(params.content_measure, crate::ContentMeasure::None) || params.image.is_some() {
+            return none;
+        }
+        let mut least = Xy { x: [f32::INFINITY; 2], y: [f32::INFINITY; 2] };
+        let mut any = false;
+        let mut child = self.nodes.get(key).and_then(|n| n.first_child);
+        while let Some(c) = child {
+            let Some(record) = self.nodes.get(c) else { break };
+            let p = self.params_table.get(record.params);
+            if !p.disabled && !p.free_placement {
+                any = true;
+                let own = if p.reframed() {
+                    none
+                } else if record.first_child.is_none() && (p.image.is_some() || Self::band(p)) {
+                    Xy { x: [f32::INFINITY; 2], y: [f32::INFINITY; 2] }
+                } else {
+                    let pad = |v: f32| if v > 0.0 { v } else { 0.0 };
+                    Xy { x: p.padding.x.map(pad), y: p.padding.y.map(pad) }
+                };
+                for s in 0..2 {
+                    least.x[s] = least.x[s].min(own.x[s]);
+                    least.y[s] = least.y[s].min(own.y[s]);
+                }
+            }
+            child = record.next_sibling;
+        }
+        if any { least } else { none }
+    }
+
     fn insert_context(&mut self, value: T) -> Result<DefaultKey, TreeError> {
         insert_optional_entry(&mut self.contexts, value)
     }
@@ -654,7 +778,15 @@ impl<T> LayoutTree<T> {
                 return Err(error);
             }
         };
+        self.set_own_disabled(i, params.disabled);
         self.next_incarnation = next;
+        // A turned node turns off fast paths: it is read on its other axis.
+        if params.reframed() || params.containment.avoids_corners() || params.contour_spacing {
+            self.any_turned = true;
+            if let Some(batch) = self.batch.first_mut() {
+                batch.graph_changed();
+            }
+        }
         let batch_was_clean = self.batch.first().is_some_and(batch::State::can_record_tail);
         self.link(i, parent, last, None);
         if let Some(batch) = self.batch.first_mut() {
@@ -679,6 +811,38 @@ impl<T> LayoutTree<T> {
 
     fn set_subtree_disabled(&mut self, root: NodeKey, disabled: bool) {
         links::set_subtree_visibility(self, root, disabled);
+    }
+
+    fn own_disabled(&self, key: NodeKey) -> bool {
+        let index = key.index();
+        self.own_disabled.get(index / 64).is_some_and(|word| word >> (index % 64) & 1 != 0)
+    }
+
+    fn set_own_disabled(&mut self, key: NodeKey, disabled: bool) {
+        let (word, bit) = (key.index() / 64, key.index() % 64);
+        if word >= self.own_disabled.len() {
+            if !disabled {
+                return;
+            }
+            self.own_disabled.resize(word + 1, 0);
+        }
+        if disabled { self.own_disabled[word] |= 1 << bit } else { self.own_disabled[word] &= !(1 << bit) }
+    }
+
+    /// After `root`'s subtree was enabled: disables again each descendant
+    /// that its own params disable, with its subtree.
+    fn restore_own_disabled(&mut self, root: NodeKey) {
+        if self.own_disabled.iter().all(|&word| word == 0) {
+            return;
+        }
+        let mut next = self.next_in_subtree(root, root, true);
+        while let Some(node) = next {
+            let own = self.own_disabled(node);
+            if own {
+                self.set_subtree_disabled(node, true);
+            }
+            next = self.next_in_subtree(root, node, !own);
+        }
     }
 
     // Visit siblings last-to-first, the same order used to paint the SVG.
@@ -786,8 +950,15 @@ impl<T> links::relocate::MoveEffects for LayoutTree<T> {
 
     #[inline]
     fn after_attach(&mut self, i: NodeKey, parent: NodeKey) {
-        if self.nodes.get(parent).is_some_and(|node| node.disabled()) {
-            self.set_subtree_disabled(i, true);
+        // Under a disabled parent the node is disabled; else it is as its
+        // own params say (a node moved out from under a hidden ancestor
+        // shows again).
+        let disabled = self.own_disabled(i) || self.nodes.get(parent).is_some_and(|node| node.disabled());
+        if self.nodes.get(i).is_some_and(|node| node.disabled() != disabled) {
+            self.set_subtree_disabled(i, disabled);
+            if !disabled {
+                self.restore_own_disabled(i);
+            }
         }
     }
 

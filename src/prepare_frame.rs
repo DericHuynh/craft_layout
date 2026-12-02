@@ -130,7 +130,7 @@ pub(crate) trait FrameWords {}
 impl<T> FrameWords for T {}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) trait FrameFloat: FloatBounds + FrameWords {
+pub(crate) trait FrameFloat: FloatBounds + FrameWords + crate::geometry::ShapeFloat {
     #[cfg_attr(verus_keep_ghost, verus_spec(pixels => ensures pixels == Self::margin_value(value), no_unwind))]
     fn margin(value: Margin) -> f32;
 
@@ -498,7 +498,7 @@ pub(crate) fn pixel_fit(params: &LayoutParams, stack_axis: Option<Axis>) -> Opti
 pub(crate) fn stack_cross_pixels<F: FrameFloat>(
     params: &LayoutParams, mode: ChildrenLayout,
 ) -> Option<(Axis, f32)> {
-    let ChildrenLayout::Sequence { axis, lines: None, .. } = mode else { return None; };
+    let ChildrenLayout::Sequence { axis, lines: None, arrange: _, spacing: _ } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
         Size::Pixels(size) if F::finite(size) && params.min_size.component(cross).is_none()
@@ -518,7 +518,7 @@ impl<I> PrepareFrame<I> {
             flags |= NodeFlags::WRAP_CONTAINER;
         }
         let width_grid_axis = match children_layout {
-            ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } => Some(main_axis),
+            ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } => Some(main_axis),
             _ => None,
         };
         (flags, count, width_grid_axis)

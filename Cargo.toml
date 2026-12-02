@@ -52,5 +52,10 @@ name = "real_workloads"
 path = "benches/real_workloads/main.rs"
 harness = false
 
+[[bench]]
+name = "chrome_compare"
+path = "benches/chrome_compare/main.rs"
+harness = false
+
 [[example]]
 name = "example"

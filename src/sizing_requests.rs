@@ -38,6 +38,18 @@ pub(crate) fn target<I: Copy>(node: I, vertical: bool, kind: Kind) -> Request<I>
     Request { node, vertical, kind }
 }
 
+/// The axis a node reads a neighbour on, given its own: across the edge
+/// between a turned node (`LayoutParams::turned`) and its parent the axes
+/// swap, so a parent reads a turned child on the child's other axis and a
+/// turned child reads its parent on the parent's other axis
+/// (`GEOMETRY.md` §2.2). Everywhere else the axis is the same.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns across(vertical, turned), no_unwind))]
+pub(crate) fn across(vertical: bool, turned: bool) -> bool {
+    vertical != turned
+}
+
 impl<I> Request<I> {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
@@ -185,6 +197,18 @@ pub(crate) struct Topology<I> {
     /// A grid's Final along an axis whose tracks read their items
     /// (`grid_content::content_template`).
     pub content_tracks: spec_fn(Request<I>) -> bool,
+    /// The node's frame is its parent's turned a quarter (`across`).
+    pub turned: spec_fn(I) -> bool,
+    /// The node has a layout transform (`LayoutParams::transform`): its
+    /// parent reads its two local Finals, and its Fill and fractions read
+    /// both of its parent's.
+    pub transformed: spec_fn(I) -> bool,
+    /// A sibling's slot this slot follows: where an arrangement chains its
+    /// children (`LAYOUT.md` §2.2), an item's allocation along the chain's
+    /// axis and its Final across it read where the item before it ended.
+    /// A grid whose lanes are a template chains its items: each one's lane
+    /// is chosen once the one before it is placed.
+    pub chain: spec_fn(Request<I>) -> Option<Request<I>>,
 }
 
 pub(crate) trait RequestView {
@@ -254,6 +278,35 @@ pub(crate) open spec fn declaration_prefix<I: Copy>(
     }
 }
 
+/// Whether a node's own sizes read its parent: one of its declarations is
+/// a Fill or a fraction.
+pub(crate) open spec fn local_reads_parent<I: Copy>(topology: Topology<I>, node: I) -> bool {
+    exists |vertical: bool, kind: Kind| (kind is Regular || kind is Min || kind is Max)
+        && reads_parent_form(#[trigger] (topology.form)(target(node, vertical, kind)))
+}
+
+/// A Fill or a fraction: a form that reads the parent.
+pub(crate) open spec fn reads_parent_form(form: Option<Form>) -> bool {
+    match form { Some(Form::Fill) | Some(Form::Fraction) => true, _ => false }
+}
+
+/// What a parent's content size reads of a transformed child: its two local
+/// Finals, the footprint's inputs; nothing when its own sizes read the
+/// parent (it then counts as no content).
+pub(crate) open spec fn transformed_reads<I: Copy>(topology: Topology<I>, child: I) -> Seq<Request<I>> {
+    if local_reads_parent(topology, child) { Seq::empty() }
+    else { seq![target(child, false, Kind::Final), target(child, true, Kind::Final)] }
+}
+
+/// What a parent's content `slot` reads of one child.
+pub(crate) open spec fn child_reads<I: Copy>(topology: Topology<I>, slot: Request<I>, child: Child<I>) -> Seq<Request<I>> {
+    if !child.in_flow { Seq::empty() }
+    else if (topology.transformed)(child.node) { transformed_reads(topology, child.node) }
+    else {
+        declaration_prefix(topology, target(child.node, across(slot.vertical, (topology.turned)(child.node)), slot.kind), true, 3)
+    }
+}
+
 pub(crate) open spec fn child_prefix<I: Copy>(topology: Topology<I>, slot: Request<I>, count: nat)
     -> Seq<Request<I>>
     decreases count,
@@ -263,45 +316,61 @@ pub(crate) open spec fn child_prefix<I: Copy>(topology: Topology<I>, slot: Reque
     } else {
         let child = (topology.children)(slot.node)[count - 1];
         let prefix = child_prefix(topology, slot, (count - 1) as nat);
-        prefix + if child.in_flow {
-            declaration_prefix(topology, target(child.node, slot.vertical, slot.kind), true, 3)
-        } else { Seq::empty() }
+        prefix + child_reads(topology, slot, child)
     }
 }
 
 /// A content grid's Final also reads what its in-flow children declare on
-/// the axis, as an intrinsic size does.
+/// the axis, as an intrinsic size does: and, as one does, its other Final
+/// where that one assigns its children's cells (a grid that counts its
+/// tracks from its extent: its rows hold the items its columns leave them).
 pub(crate) open spec fn content_inputs<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
     if (topology.content_tracks)(slot) {
-        child_prefix(topology, slot, (topology.children)(slot.node).len())
+        let children = child_prefix(topology, slot, (topology.children)(slot.node).len());
+        if (topology.intrinsic_other)(slot) {
+            children.push(target(slot.node, !slot.vertical, Kind::Final))
+        } else { children }
     } else { Seq::empty() }
 }
 
 pub(crate) open spec fn intrinsic_inputs<I: Copy>(topology: Topology<I>, slot: Request<I>)
     -> Seq<Request<I>>
 {
-    let inputs = if (topology.intrinsic_flow)(slot) {
+    // Its line words or its children's declarations, then its chain's end.
+    let inputs = chained(topology, slot, if (topology.intrinsic_flow)(slot) {
         seq![target(slot.node, slot.vertical, Kind::Flow)]
     } else {
         child_prefix(topology, slot, (topology.children)(slot.node).len())
-    };
+    });
     if (topology.intrinsic_other)(slot) {
         inputs.push(target(slot.node, !slot.vertical, Kind::Final))
     } else { inputs }
 }
 
+/// `base`, then the slot's chain input when it has one.
+pub(crate) open spec fn chained<I: Copy>(topology: Topology<I>, slot: Request<I>, base: Seq<Request<I>>) -> Seq<Request<I>> {
+    match (topology.chain)(slot) {
+        Some(input) => base.push(input),
+        None => base,
+    }
+}
+
 pub(crate) open spec fn parent_inputs<I: Copy>(topology: Topology<I>, slot: Request<I>)
     -> Seq<Request<I>>
 {
+    let vertical = across(slot.vertical, (topology.turned)(slot.node));
     match (topology.parent)(slot.node) {
         None => Seq::empty(),
+        // Its budget is its parent's content box, on both axes.
+        Some(parent) if (topology.transformed)(slot.node) =>
+            seq![target(parent, false, Kind::Final), target(parent, true, Kind::Final)],
         Some(parent) => if (topology.parent_flow)(slot, parent) {
-            seq![target(parent, slot.vertical, Kind::Flow)]
+            seq![target(parent, vertical, Kind::Flow)]
         } else {
-            let same = target(parent, slot.vertical, Kind::Final);
-            if (topology.parent_other)(slot, parent) {
-                seq![same, target(parent, !slot.vertical, Kind::Final)]
-            } else { seq![same] }
+            let same = target(parent, vertical, Kind::Final);
+            chained(topology, slot, if (topology.parent_other)(slot, parent) {
+                seq![same, target(parent, !vertical, Kind::Final)]
+            } else { seq![same] })
         },
     }
 }
@@ -332,23 +401,31 @@ pub(crate) open spec fn wrap_has_fill<I: Copy>(topology: Topology<I>, child: I, 
     ||| (topology.form)(target(child, main, Kind::Max)) is Some && (topology.form)(target(child, main, Kind::Max)).unwrap() is Fill
 }
 
+/// A wrap or stack row for a transformed child: its requests are its two
+/// local Finals (`wrap_slot`), whichever the producer. Its `has_fill` and
+/// flags only steer which requests the schedule makes: the Share lists its
+/// declarations 0 and 1, the Cross its main Final and declaration 1.
+pub(crate) open spec fn transformed_row<I>(child: Child<I>) -> wrap_spec::Child<I> {
+    wrap_spec::Child { id: child.node, in_flow: child.in_flow, has_fill: true, share: [true, true, false], cross: [false, true, false] }
+}
+
 pub(crate) open spec fn wrap_rows<I: Copy>(topology: Topology<I>, node: I, main: bool) -> Seq<wrap_spec::Child<I>> {
-    (topology.children)(node).map_values(|child: Child<I>| wrap_spec::Child {
+    (topology.children)(node).map_values(|child: Child<I>| if (topology.transformed)(child.node) { transformed_row(child) } else { wrap_spec::Child {
         id: child.node,
         in_flow: child.in_flow,
-        has_fill: wrap_has_fill(topology, child.node, main),
-        share: wrap_forms(topology, child.node, main, Producer::Share),
-        cross: wrap_forms(topology, child.node, main, Producer::Cross),
-    })
+        has_fill: wrap_has_fill(topology, child.node, across(main, (topology.turned)(child.node))),
+        share: wrap_forms(topology, child.node, across(main, (topology.turned)(child.node)), Producer::Share),
+        cross: wrap_forms(topology, child.node, across(main, (topology.turned)(child.node)), Producer::Cross),
+    } })
 }
 
 pub(crate) open spec fn wrap_inputs<I: Copy>(
     topology: Topology<I>, node: I, main: bool, producer: Producer,
 ) -> Seq<Request<I>> {
     let rows = wrap_rows(topology, node, main);
-    seq![wrap_slot(node, main, wrap_spec::own(producer))]
+    seq![wrap_slot(node, main, wrap_spec::own(producer), request_turned(topology, wrap_spec::own(producer)), request_transformed(topology, wrap_spec::own(producer)))]
         + wrap_spec::child_requests(rows, producer, rows.len()).map_values(
-            |request: WrapRequest<I>| wrap_slot(node, main, request),
+            |request: WrapRequest<I>| wrap_slot(node, main, request, request_turned(topology, request), request_transformed(topology, request)),
         )
 }
 
@@ -365,7 +442,7 @@ pub(crate) open spec fn ordered_children<I: Copy>(topology: Topology<I>, slot: R
 
 pub(crate) open spec fn inputs<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
     match slot.kind {
-        Kind::Final => declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot),
+        Kind::Final => chained(topology, slot, declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot)),
         Kind::EvenShare => wrap_inputs(topology, slot.node, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
             FlowMode::Wrap(main) => wrap_inputs(topology, slot.node, main, Producer::Cross),
@@ -373,11 +450,14 @@ pub(crate) open spec fn inputs<I: Copy>(topology: Topology<I>, slot: Request<I>)
         },
         _ => match (topology.form)(slot) {
             None => Seq::empty(),
+            // A transformed node's Fill and fractions read its budget: both
+            // of its parent's Finals.
+            Some(form) if (topology.transformed)(slot.node) && (form is Fill || form is Fraction) => parent_inputs(topology, slot),
             Some(form) => match form.input_for(if form is Fill { (topology.stack_parent)(slot) } else { None }) {
                 Input::None => Seq::empty(),
                 Input::OppositeFinal => seq![target(slot.node, !slot.vertical, Kind::Final)],
                 Input::ParentFinal => parent_inputs(topology, slot),
-                Input::ParentShare(parent) => seq![target(parent, slot.vertical, Kind::EvenShare)],
+                Input::ParentShare(parent) => seq![target(parent, across(slot.vertical, (topology.turned)(slot.node)), Kind::EvenShare)],
                 Input::IntrinsicChildren => intrinsic_inputs(topology, slot),
             },
         },
@@ -429,6 +509,13 @@ pub(crate) trait RequestSource: RequestView {
     fn next_child(&self, parent: Self::Id, child: Self::Id) -> Option<Self::Id>;
     #[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures mode == (self.topology().flow_mode)(parent), no_unwind))]
     fn flow_mode(&self, parent: Self::Id) -> FlowMode;
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().turned)(node), no_unwind))]
+    fn turned(&self, node: Self::Id) -> bool;
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().transformed)(node), no_unwind))]
+    fn transformed(&self, node: Self::Id) -> bool;
+    /// The sibling's slot `slot` follows (`Topology::chain`).
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().chain)(slot), no_unwind))]
+    fn chain(&self, slot: Request<Self::Id>) -> Option<Request<Self::Id>>;
     #[cfg_attr(verus_keep_ghost, verus_spec(row =>
         requires wrap_spec::member(wrap_rows(self.topology(), parent, main), child),
         ensures ({
@@ -523,6 +610,73 @@ fn declarations<A: RequestAccess>(access: &mut A, slot: Request<A::Id>, intrinsi
     }
 }
 
+/// Whether any of `node`'s declarations is a Fill or a fraction
+/// (`local_reads_parent`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(reads =>
+    ensures reads == local_reads_parent(source.topology(), node),
+    no_unwind
+))]
+fn reads_parent<S: RequestSource + ?Sized>(source: &S, node: S::Id) -> bool {
+    let found = reads_parent_at(source, target(node, false, Kind::Regular))
+        || reads_parent_at(source, target(node, false, Kind::Min))
+        || reads_parent_at(source, target(node, false, Kind::Max))
+        || reads_parent_at(source, target(node, true, Kind::Regular))
+        || reads_parent_at(source, target(node, true, Kind::Min))
+        || reads_parent_at(source, target(node, true, Kind::Max));
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let topology = source.topology();
+        if local_reads_parent(topology, node) {
+            let (v, k) = choose |v: bool, k: Kind| (k is Regular || k is Min || k is Max)
+                && reads_parent_form(#[trigger] (topology.form)(target(node, v, k)));
+            assert(reads_parent_form((topology.form)(target(node, v, k))));
+        }
+        if found {
+            assert(local_reads_parent(topology, node)) by {
+                if reads_parent_form((topology.form)(target(node, false, Kind::Regular))) {
+                    assert(reads_parent_form((topology.form)(target(node, false, Kind::Regular))));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(reads =>
+    ensures reads == reads_parent_form((source.topology().form)(slot)),
+    no_unwind
+))]
+fn reads_parent_at<S: RequestSource + ?Sized>(source: &S, slot: Request<S::Id>) -> bool {
+    matches!(source.form(slot), Some(Form::Fill | Form::Fraction))
+}
+
+/// A parent's content reads of a transformed child (`transformed_reads`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures final(access).topology() == old(access).topology(),
+        final(access).projection() == old(access).projection(),
+        final(access).context() == old(access).context(),
+        final(access).requests() == old(access).requests()
+            + transformed_reads(old(access).topology(), child).map_values(old(access).projection()),
+    no_unwind
+))]
+fn transformed_declarations<A: RequestAccess>(access: &mut A, child: A::Id) {
+    if !reads_parent(access.source(), child) {
+        access.emit(target(child, false, Kind::Final));
+        access.emit(target(child, true, Kind::Final));
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(access.requests() =~= old(access).requests()
+            + transformed_reads(access.topology(), child).map_values(access.projection()));
+    }
+}
+
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -552,7 +706,12 @@ fn child_declarations<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
         let (following, in_flow) = access.source().child(slot.node, child);
         next = following;
         if in_flow {
-            declarations(access, target(child, slot.vertical, slot.kind), true);
+            if access.source().transformed(child) {
+                transformed_declarations(access, child);
+            } else {
+                let vertical = across(slot.vertical, access.source().turned(child));
+                declarations(access, target(child, vertical, slot.kind), true);
+            }
         }
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -587,6 +746,9 @@ fn intrinsic<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
     } else {
         child_declarations(access, slot);
     }
+    if let Some(input) = access.source().chain(slot) {
+        access.emit(input);
+    }
     if access.source().intrinsic_uses_other_axis(slot) {
         access.emit(target(slot.node, !slot.vertical, Kind::Final));
     }
@@ -608,13 +770,20 @@ fn intrinsic<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
     no_unwind
 ))]
 fn parent<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
+    let vertical = across(slot.vertical, access.source().turned(slot.node));
     if let Some(parent) = access.source().parent(slot.node) {
-        if access.source().parent_uses_flow(slot, parent) {
-            access.emit(target(parent, slot.vertical, Kind::Flow));
+        if access.source().transformed(slot.node) {
+            access.emit(target(parent, false, Kind::Final));
+            access.emit(target(parent, true, Kind::Final));
+        } else if access.source().parent_uses_flow(slot, parent) {
+            access.emit(target(parent, vertical, Kind::Flow));
         } else {
-            access.emit(target(parent, slot.vertical, Kind::Final));
+            access.emit(target(parent, vertical, Kind::Final));
             if access.source().parent_uses_other_axis(slot, parent) {
-                access.emit(target(parent, !slot.vertical, Kind::Final));
+                access.emit(target(parent, !vertical, Kind::Final));
+            }
+            if let Some(input) = access.source().chain(slot) {
+                access.emit(input);
             }
         }
     }
@@ -633,21 +802,50 @@ pub(crate) enum FlowMode {
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns wrap_slot(parent, main, request), no_unwind))]
-pub(crate) fn wrap_slot<I: Copy>(parent: I, main: bool, request: WrapRequest<I>) -> Request<I> {
+#[cfg_attr(verus_keep_ghost, verus_spec(returns wrap_slot(parent, main, request, turned, transformed), no_unwind))]
+pub(crate) fn wrap_slot<I: Copy>(parent: I, main: bool, request: WrapRequest<I>, turned: bool, transformed: bool) -> Request<I> {
+    // A child's slots on the child's axis: the other one when it is turned
+    // (`turned` is the child's, for a child request). A transformed child's
+    // requests are its two local Finals (`transformed_row`): its main Final
+    // and declaration 0 its x, declaration 1 its y.
+    let child_main = across(main, turned);
     match request {
+        WrapRequest::MainFinal(child) if transformed => target(child, false, Kind::Final),
+        WrapRequest::MainDeclaration(child, index) if transformed => target(child, index == 1, Kind::Final),
+        WrapRequest::CrossDeclaration(child, index) if transformed => target(child, index == 1, Kind::Final),
         WrapRequest::ParentMainFinal => target(parent, main, Kind::Final),
         WrapRequest::ParentShare => target(parent, main, Kind::EvenShare),
-        WrapRequest::MainFinal(child) => target(child, main, Kind::Final),
+        WrapRequest::MainFinal(child) => target(child, child_main, Kind::Final),
         WrapRequest::MainDeclaration(child, index) => {
             let kind = match cycle_rules::declared_kind(index) { Some(kind) => kind, None => Kind::Regular };
-            target(child, main, kind)
+            target(child, child_main, kind)
         }
         WrapRequest::CrossDeclaration(child, index) => {
             let kind = match cycle_rules::declared_kind(index) { Some(kind) => kind, None => Kind::Regular };
-            target(child, !main, kind)
+            target(child, !child_main, kind)
         }
     }
+}
+
+// Whether the child a wrap request names is turned (false for the
+// parent's own requests).
+#[cfg(verus_keep_ghost)]
+verus! {
+pub(crate) open spec fn request_turned<I>(topology: Topology<I>, request: WrapRequest<I>) -> bool {
+    match request {
+        WrapRequest::MainFinal(child) | WrapRequest::MainDeclaration(child, _) | WrapRequest::CrossDeclaration(child, _) =>
+            (topology.turned)(child),
+        _ => false,
+    }
+}
+
+pub(crate) open spec fn request_transformed<I>(topology: Topology<I>, request: WrapRequest<I>) -> bool {
+    match request {
+        WrapRequest::MainFinal(child) | WrapRequest::MainDeclaration(child, _) | WrapRequest::CrossDeclaration(child, _) =>
+            (topology.transformed)(child),
+        _ => false,
+    }
+}
 }
 
 
@@ -683,7 +881,8 @@ impl<A: RequestAccess> WrapModel for WrapBinding<A> {
         let node = self.parent;
         let main = self.main;
         let project = self.access.projection();
-        |request: WrapRequest<A::Id>| project(wrap_slot(node, main, request))
+        let topology = self.access.topology();
+        |request: WrapRequest<A::Id>| project(wrap_slot(node, main, request, request_turned(topology, request), request_transformed(topology, request)))
     }
     closed spec fn requests(&self) -> Seq<Self::Event> { self.access.requests() }
 }
@@ -710,15 +909,23 @@ impl<A: RequestAccess> FlowRequestSchedule for WrapBinding<A> {
 
     #[inline(always)]
     fn fills(&self, child: Self::Id) -> bool {
-        matches!(self.access.source().form(target(child, self.main, Kind::Regular)), Some(Form::Fill))
-            || matches!(self.access.source().form(target(child, self.main, Kind::Min)), Some(Form::Fill))
-            || matches!(self.access.source().form(target(child, self.main, Kind::Max)), Some(Form::Fill))
+        // A transformed child's row steers its requests (`transformed_row`).
+        if self.access.source().transformed(child) { return true; }
+        // A turned child is read on its other axis (`across`).
+        let main = across(self.main, self.access.source().turned(child));
+        matches!(self.access.source().form(target(child, main, Kind::Regular)), Some(Form::Fill))
+            || matches!(self.access.source().form(target(child, main, Kind::Min)), Some(Form::Fill))
+            || matches!(self.access.source().form(target(child, main, Kind::Max)), Some(Form::Fill))
     }
 
     #[inline(always)]
     fn declaration(&self, child: Self::Id, producer: Producer, index: usize) -> bool {
         let kind = match cycle_rules::declared_kind(index) { Some(kind) => kind, None => return false };
-        let vertical = match producer { Producer::Share => self.main, Producer::Cross => !self.main };
+        if self.access.source().transformed(child) {
+            return match producer { Producer::Share => index < 2, Producer::Cross => index == 1 };
+        }
+        let main = across(self.main, self.access.source().turned(child));
+        let vertical = match producer { Producer::Share => main, Producer::Cross => !main };
         let needed = match self.access.source().form(target(child, vertical, kind)) {
             Some(form) => match producer {
                 Producer::Share => form.contributes_to_share(),
@@ -729,14 +936,19 @@ impl<A: RequestAccess> FlowRequestSchedule for WrapBinding<A> {
         #[cfg(verus_keep_ghost)]
         proof! {
             assert(kind == if index == 0 { Kind::Regular } else if index == 1 { Kind::Min } else { Kind::Max });
-            assert(needed == wrap_declaration(self.access.topology(), target(child, self.main, kind), producer));
+            assert(needed == wrap_declaration(self.access.topology(), target(child, main, kind), producer));
         }
         needed
     }
 
     #[inline(always)]
     fn request(&mut self, request: WrapRequest<Self::Id>) {
-        self.access.emit(wrap_slot(self.parent, self.main, request));
+        let (turned, transformed) = match request {
+            WrapRequest::MainFinal(child) | WrapRequest::MainDeclaration(child, _) | WrapRequest::CrossDeclaration(child, _) =>
+                (self.access.source().turned(child), self.access.source().transformed(child)),
+            _ => (false, false),
+        };
+        self.access.emit(wrap_slot(self.parent, self.main, request, turned, transformed));
     }
 }
 
@@ -779,10 +991,27 @@ pub(crate) fn request_inputs<A: RequestAccess>(mut access: A, slot: Request<A::I
             final_declarations(&mut access, slot);
             #[cfg(verus_keep_ghost)]
             let declared = snapshot(&access);
-            if access.source().content_tracks(slot) { child_declarations(&mut access, slot); }
+            if access.source().content_tracks(slot) {
+                child_declarations(&mut access, slot);
+                if access.source().intrinsic_uses_other_axis(slot) {
+                    access.emit(target(slot.node, !slot.vertical, Kind::Final));
+                }
+            }
             #[cfg(verus_keep_ghost)]
             proof! {
-                if !(access.topology().content_tracks)(slot) { assert(access.requests() =~= declared@ + Seq::empty()); }
+                let content = content_inputs(access.topology(), slot);
+                let children = child_prefix(access.topology(), slot, (access.topology().children)(slot.node).len());
+                if !(access.topology().content_tracks)(slot) {
+                    assert(access.requests() =~= declared@ + Seq::empty());
+                } else if (access.topology().intrinsic_other)(slot) {
+                    let other = target(slot.node, !slot.vertical, Kind::Final);
+                    assert(children.push(other).map_values(access.projection())
+                        =~= children.map_values(access.projection()).push((access.projection())(other)));
+                    assert(access.requests() =~= declared@ + content.map_values(access.projection()));
+                }
+            }
+            if let Some(input) = access.source().chain(slot) {
+                access.emit(input);
             }
         }
         Kind::EvenShare => access = wrap(access, slot.node, slot.vertical, Producer::Share),
@@ -793,12 +1022,16 @@ pub(crate) fn request_inputs<A: RequestAccess>(mut access: A, slot: Request<A::I
         _ => {
             if let Some(form) = access.source().form(slot) {
                 let stack = if matches!(form, Form::Fill) { access.source().stack_parent(slot) } else { None };
+                if matches!(form, Form::Fill | Form::Fraction) && access.source().transformed(slot.node) {
+                    parent(&mut access, slot);
+                } else {
                 match form.input_for(stack) {
                     Input::None => {}
                     Input::OppositeFinal => access.emit(target(slot.node, !slot.vertical, Kind::Final)),
                     Input::ParentFinal => parent(&mut access, slot),
-                    Input::ParentShare(parent) => access.emit(target(parent, slot.vertical, Kind::EvenShare)),
+                    Input::ParentShare(parent) => access.emit(target(parent, across(slot.vertical, access.source().turned(slot.node)), Kind::EvenShare)),
                     Input::IntrinsicChildren => intrinsic(&mut access, slot),
+                }
                 }
             }
         }
