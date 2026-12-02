@@ -166,6 +166,9 @@
 
 extern crate alloc;
 
+mod scope;
+pub use scope::{Child, HandlerId, Scope, Scoped};
+
 
 use alloc::boxed::Box;
 use core::future::Future;
@@ -434,6 +437,8 @@ struct Graph<'s, 'env> {
     /// Per [`Cx::filter_map`] projection, its driver and the entries marked
     /// since it last ran: the driver re-runs those, not every entry.
     maps: Vec<(u32, Vec<u32>)>,
+    /// Slots of `maps` whose projection a scope freed, to reuse.
+    free_maps: Vec<u32>,
     /// Transitions: per pending node whose value a pending run replaced,
     /// its last final value, which reads outside rules see until the node
     /// is final again. For a collection key, the key's `Option<V>`.
@@ -493,6 +498,15 @@ pub struct Cx<'s, 'env: 's> {
     free_outputs: Vec<usize>,
     /// Each resource's node and reload counter, for `reset`.
     resources: Vec<(u32, &'s Input<'s, u64>)>,
+    /// Child scopes ([`Cx::scope`]), the free ones' indices, the ones that
+    /// ended and wait to be freed, and the ones being built, innermost last.
+    scopes: Vec<scope::ScopeRec<'s, 'env>>,
+    free_scopes: Vec<u32>,
+    doomed: Vec<u32>,
+    building: Vec<u32>,
+    /// Handlers ([`Scoped::handler`]): slots by index, the free ones.
+    handlers: Vec<scope::HandlerSlot<'s, 'env>>,
+    free_handlers: Vec<u32>,
     _brand: Invariant<'s>,
     _env: PhantomData<&'env ()>,
 }
@@ -859,6 +873,42 @@ pub struct Keyed<'s, K, V> {
     /// when the key arrives, so such a reader re-runs only for its key.
     absent: RefCell<BTreeMap<K, u32>>,
     _brand: Invariant<'s>,
+}
+
+/// What a scope-owned collection made in the graph, so the scope frees it
+/// all when it ends (`scope::free_ended`).
+pub(crate) trait OwnedNodes {
+    fn owned_nodes(&self) -> Vec<u32>;
+    /// Its slot in `Graph::maps` (a projection's rule), freed with it.
+    fn map_slot(&self) -> Option<u32> { None }
+}
+
+impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {
+    fn owned_nodes(&self) -> Vec<u32> {
+        // Flags it adopted from readers of absent keys; its output reports
+        // the rest (driver, entries, absent flags).
+        self.adopted.borrow().values().copied().collect()
+    }
+    fn map_slot(&self) -> Option<u32> { Some(self.owner) }
+}
+
+impl<'s, K, V> Keyed<'s, K, V> {
+    fn empty(structure: u32, changes: u32) -> Self {
+        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
+        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), _brand: PhantomData }
+    }
+}
+
+impl<'s, K, V> OwnedNodes for Keyed<'s, K, V> {
+    fn owned_nodes(&self) -> Vec<u32> {
+        // SAFETY: read when the owning scope is freed: nothing else runs.
+        let inner = unsafe { &*self.inner.get() };
+        let mut nodes = alloc::vec![self.structure, self.changes];
+        nodes.extend(inner.slots.iter().map(|slot| slot.node));
+        nodes.extend(self.absent.borrow().values().copied());
+        nodes.extend(self.driver);
+        nodes
+    }
 }
 
 impl<'s, K, V> Drop for Keyed<'s, K, V> {
@@ -1297,6 +1347,13 @@ impl<'s, V> Member<'s, V> {
     }
 }
 
+impl<'s, K, V> OwnedNodes for Family<'s, K, V> {
+    fn owned_nodes(&self) -> Vec<u32> {
+        // SAFETY: a member's cell lives until the family drops it.
+        self.members.borrow().values().flatten().map(|member| unsafe { (*member.cell).id }).collect()
+    }
+}
+
 impl<'s, K, V> Drop for Family<'s, K, V> {
     fn drop(&mut self) {
         for (_, member) in core::mem::take(self.members.get_mut()) {
@@ -1418,7 +1475,7 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: RefCell::new(Graph { nodes: Vec::new(), computing: None, epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: RefCell::new(Graph { nodes: Vec::new(), computing: None, epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Vec::new(),
@@ -1430,9 +1487,38 @@ impl<'s, 'env> Cx<'s, 'env> {
             generations: Vec::new(),
             resources: Vec::new(),
             free_outputs: Vec::new(),
+            scopes: Vec::new(),
+            free_scopes: Vec::new(),
+            doomed: Vec::new(),
+            building: Vec::new(),
+            handlers: Vec::new(),
+            free_handlers: Vec::new(),
             _brand: PhantomData,
             _env: PhantomData,
         }
+    }
+
+    /// A root for a host that keeps it in its own storage (a UI runtime's
+    /// thread-local), with the brand it chooses: `'static` for a runtime
+    /// that never hands out handles of the root itself, only of scopes
+    /// ([`Cx::scope`]), whose handles cannot leave them. End it with
+    /// [`Cx::end`] before dropping it.
+    ///
+    /// # Safety
+    ///
+    /// Handles made on the root itself (`input`, `derive`, ... on this
+    /// `Cx`) carry `'s`: the caller must not let one outlive this context,
+    /// nor let two contexts of the same brand meet (a handle of one read
+    /// with the other). `root` and `App` rule both out by a fresh brand;
+    /// here the caller does.
+    pub unsafe fn new_unbranded() -> Self { Self::new() }
+
+    /// Ends a root made with [`Cx::new_unbranded`]: delivers what is
+    /// pending, ends its scopes and effects, and runs every cleanup. Its
+    /// memory is freed when it is dropped.
+    pub fn end(&mut self) {
+        self.flush();
+        self.teardown();
     }
 
     fn alloc<X: 's>(&mut self, value: X) -> *mut X {
@@ -1499,7 +1585,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     ///   nothing held, and the fresh answer reveals when it lands.
     /// - A newer question cancels the older fetch. A question that depends
     ///   on another still in flight waits for it, then joins its hold.
-    pub fn resource<S: PartialEq + Clone + 's, T: 's, Fut: Future<Output = T> + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> S + 's, mut fetch: impl FnMut(S) -> Fut + 's) -> &'s Resource<'s, T> {
+    pub fn resource<S: PartialEq + Clone + 's, T: 's, Fut: Future<Output = T> + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> S + 's, fetch: impl FnMut(S) -> Fut + 's) -> &'s Resource<'s, T> {
         self.graph.get_mut().log_writes = true;
         let key = self.derive(source);
         let question = self.derive(move |cx| cx[key].clone());
@@ -1515,9 +1601,19 @@ impl<'s, 'env> Cx<'s, 'env> {
         let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(ResourceState { resource: ptr, key });
         self.start(node, compute);
         self.resources.push((node, reloads));
+        // SAFETY: as in `input`.
+        let current: &'s core::cell::Cell<Option<Task<'s>>> = unsafe { &*self.alloc(core::cell::Cell::new(None)) };
+        self.wire_resource(res, key, question, current, fetch);
+        res
+    }
+
+    /// A resource's fetching: an effect over its question and reloads that
+    /// opens the hold, starts the fetch (cancelling the one in flight,
+    /// kept in `current`) and lands its answer.
+    pub(crate) fn wire_resource<S: PartialEq + Clone + 's, T: 's, Fut: Future<Output = T> + 's>(&mut self, res: &'s Resource<'s, T>, key: &'s Derived<'s, S>, question: &'s Derived<'s, S>, current: &'s core::cell::Cell<Option<Task<'s>>>, mut fetch: impl FnMut(S) -> Fut + 's) -> Effect<'s> {
+        let (signal, reloads) = (res.signal, res.reloads);
         let key_node = key.id;
         let mut asked: Option<(S, u64)> = None;
-        let mut current: Option<Task<'s>> = None;
         self.effect_with(true, move |cx| (cx[question].clone(), cx[reloads]), move |cx, (key, count)| {
             // A change of transition state re-runs the compute, not the question.
             if asked.as_ref().is_some_and(|(k, c)| *k == key && *c == count) { return; }
@@ -1539,7 +1635,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             }
             graph.write(signal.id, ALL);
             if let Some(task) = current.take() { cx.cancel(task); }
-            current = Some(cx.task(fetch(key), move |cx, answer| {
+            current.set(Some(cx.task(fetch(key), move |cx, answer| {
                 let graph = cx.graph.get_mut();
                 let group = if res.counted.get() { graph.find(res.group.get()) } else { 0 };
                 // SAFETY: `&mut Cx`: no reference into the slots is alive.
@@ -1559,9 +1655,24 @@ impl<'s, 'env> Cx<'s, 'env> {
                     if graph.groups[root as usize].in_flight == 0 { graph.ready.push(root); }
                 }
                 graph.write(signal.id, ALL);
-            }));
-        });
-        res
+            })));
+        })
+    }
+
+    /// Ends a resource whose scope ended: its fetch is cancelled, its count
+    /// in its hold released (so the hold can still commit), and it leaves
+    /// the holds' and the reloads' lists.
+    pub(crate) fn end_resource<T>(&mut self, res: &Resource<'s, T>, current: &core::cell::Cell<Option<Task<'s>>>) {
+        if let Some(task) = current.take() { self.cancel(task); }
+        let graph = self.graph.get_mut();
+        if res.counted.replace(false) {
+            let root = graph.find(res.group.get());
+            graph.groups[root as usize].in_flight -= 1;
+            if graph.groups[root as usize].in_flight == 0 { graph.ready.push(root); }
+        }
+        let signal = res.signal.id;
+        for group in graph.groups.iter_mut() { group.resources.retain(|&r| r != signal); }
+        self.resources.retain(|r| r.0 != res.node);
     }
 
     /// Whether a cell's value is the committed answer to an old question
@@ -1569,7 +1680,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// first answer (loading has no verdict) and during a quiet
     /// [`Cx::reload`]. Its reader re-runs when the verdict changes, and is
     /// not held by it, so a spinner shows while the content holds.
-    pub fn is_pending<H: Read<'s> + ?Sized>(&self, handle: &'s H) -> bool {
+    pub fn is_pending<H: Read<'s> + ?Sized>(&self, handle: &H) -> bool {
         let id = handle.node();
         self.refresh(id);
         // A probe: its reader re-runs when the verdict changes, but is not
@@ -1584,7 +1695,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// a rule that reads through `latest` re-runs on changes but is not
     /// held, so it renders ahead (a selection highlight before the
     /// selected item's data arrives).
-    pub fn latest<H: Read<'s> + ?Sized>(&self, handle: &'s H) -> &H::Value {
+    pub fn latest<H: Read<'s> + ?Sized>(&self, handle: &H) -> &H::Value {
         let id = handle.node();
         self.refresh(id);
         self.graph.borrow_mut().track_quiet(id, handle.aspects());
@@ -1744,7 +1855,7 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     /// Reloads every resource `handle` read, directly or through other
     /// cells, as an error boundary's reset.
-    pub fn reset<H: Read<'s> + ?Sized>(&mut self, handle: &'s H) {
+    pub fn reset<H: Read<'s> + ?Sized>(&mut self, handle: &H) {
         let graph = self.graph.get_mut();
         let mut seen = alloc::collections::BTreeSet::new();
         let mut stack = alloc::vec![handle.node()];
@@ -1796,7 +1907,10 @@ impl<'s, 'env> Cx<'s, 'env> {
                 cx.applying = outer;
             }
         };
-        let generation = self.outputs.get(index).map_or(0, |o| o.generation.wrapping_add(1));
+        // A reused slot's next generation; slots whose generation would reach
+        // `u32::MAX` are never freed for reuse (see `dispose`), so this
+        // does not wrap and a stale handle never matches.
+        let generation = self.outputs.get(index).map_or(0, |o| o.generation + 1);
         let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(Box::new(run)), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation };
         if index == self.outputs.len() { self.outputs.push(output); } else { self.outputs[index] = output; }
         // SAFETY: as above.
@@ -1840,6 +1954,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Ends the root: stops every effect and runs all cleanups. Not on
     /// unwind; then the closures are only dropped.
     fn teardown(&mut self) {
+        self.stop_scopes();
         for index in 0..self.outputs.len() {
             self.outputs[index].removed = true;
             self.outputs[index].run = None;
@@ -1896,15 +2011,15 @@ impl<'s, 'env> Cx<'s, 'env> {
             // `apply`, that closure no longer touches the compute.
             unsafe { (compute.drop)(compute.ptr) };
         }
-        self.free_outputs.push(effect.index);
+        // Retired at the last generation (`effect_with`).
+        if self.outputs[effect.index].generation < u32::MAX - 1 { self.free_outputs.push(effect.index); }
     }
 
     /// Creates an empty collection.
     pub fn keyed<K: Ord + Clone + 's, V: 's>(&mut self) -> &'s Keyed<'s, K, V> {
         let structure = self.add_node(Kind::Input);
         let changes = self.add_node(Kind::Input);
-        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
-        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), _brand: PhantomData });
+        let ptr = self.alloc(Keyed::empty(structure, changes));
         // SAFETY: as in `input`.
         unsafe { &*ptr }
     }
@@ -1962,14 +2077,21 @@ impl<'s, 'env> Cx<'s, 'env> {
     pub fn filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: Collection<'s, K, V> + ?Sized>(&mut self, source: &'s C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's) -> &'s Projection<'s, K, W> {
         let source = source.keyed();
         let (driver, out) = self.projection();
-        let graph = self.graph.get_mut();
-        let owner = graph.maps.len() as u32;
-        graph.maps.push((driver, Vec::new()));
+        let owner = self.map_slot(driver);
         let rule = MapRule { source, out, map, owner, entries: UnsafeCell::new(Vec::new()), any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0), adopted: RefCell::new(BTreeMap::new()) };
         let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(rule);
         self.start(driver, compute);
         // SAFETY: `Projection` is `repr(transparent)`.
         unsafe { &*(out as *const Keyed<'s, K, W> as *const Projection<'s, K, W>) }
+    }
+
+    /// A slot in `Graph::maps` for a projection driven by `driver`.
+    pub(crate) fn map_slot(&mut self, driver: u32) -> u32 {
+        let graph = self.graph.get_mut();
+        match graph.free_maps.pop() {
+            Some(slot) => { graph.maps[slot as usize] = (driver, Vec::new()); slot }
+            None => { graph.maps.push((driver, Vec::new())); graph.maps.len() as u32 - 1 }
+        }
     }
 
     /// An empty projection and its driver node, not yet given a rule.
@@ -1995,7 +2117,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// A new flag node of a projection, reading its driver.
-    fn flag<K, V>(&self, keyed: &'s Keyed<'s, K, V>, driver: u32) -> u32 {
+    fn flag<K, V>(&self, keyed: &Keyed<'s, K, V>, driver: u32) -> u32 {
         let (node, flag) = self.new_flag(driver);
         // SAFETY: the flag list changes only here, and nothing holds a
         // reference to it.
@@ -2015,7 +2137,7 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     /// Mutable access to a collection's storage, with the changed slot
     /// marked: its entry, `changes`, and its folds.
-    fn keyed_write<'a, K, V>(&'a mut self, keyed: &'s Keyed<'s, K, V>, slot: u32, structural: bool) -> &'a mut KeyedInner<'s, K, V> {
+    fn keyed_write<'a, K, V>(&'a mut self, keyed: &Keyed<'s, K, V>, slot: u32, structural: bool) -> &'a mut KeyedInner<'s, K, V> {
         self.collect_if_many();
         let graph = self.graph.get_mut();
         // SAFETY: `&mut self` means no shared reference into any value is
@@ -2030,7 +2152,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Inserts or replaces a key's value; returns the old value.
-    pub fn insert<K: Ord + Clone, V>(&mut self, keyed: &'s Keyed<'s, K, V>, key: K, value: V) -> Option<V> {
+    pub fn insert<K: Ord + Clone, V>(&mut self, keyed: &Keyed<'s, K, V>, key: K, value: V) -> Option<V> {
         // SAFETY: `&mut self`: no shared reference into the collection is alive.
         let inner = unsafe { &mut *keyed.inner.get() };
         let slot = match inner.index.get(&key) {
@@ -2050,7 +2172,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Removes a key; returns its value.
-    pub fn remove<K: Ord, V>(&mut self, keyed: &'s Keyed<'s, K, V>, key: &K) -> Option<V> {
+    pub fn remove<K: Ord, V>(&mut self, keyed: &Keyed<'s, K, V>, key: &K) -> Option<V> {
         // SAFETY: `&mut self`: no shared reference into the collection is alive.
         let inner = unsafe { &*keyed.inner.get() };
         let &slot = inner.index.get(key)?;
@@ -2059,7 +2181,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// A key's value, to change in place. The entry counts as changed.
-    pub fn get_mut<K: Ord, V>(&mut self, keyed: &'s Keyed<'s, K, V>, key: &K) -> Option<&mut V> {
+    pub fn get_mut<'a, K: Ord, V>(&'a mut self, keyed: &'a Keyed<'s, K, V>, key: &K) -> Option<&'a mut V> {
         // SAFETY: `&mut self`: no shared reference into the collection is alive.
         let inner = unsafe { &*keyed.inner.get() };
         let &slot = inner.index.get(key)?;
@@ -2070,7 +2192,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// The collection's storage, for reading, with a projection brought up
     /// to date first.
     #[inline]
-    fn keyed_read<K, V>(&self, keyed: &'s Keyed<'s, K, V>) -> &KeyedInner<'s, K, V> {
+    fn keyed_read<'a, K, V>(&'a self, keyed: &'a Keyed<'s, K, V>) -> &'a KeyedInner<'s, K, V> {
         if let Some(driver) = keyed.driver { self.refresh(driver); }
         // SAFETY: a collection's entries change only through `&mut Cx`, and
         // a projection's only while its driver is not clean, which it is now
@@ -2088,7 +2210,7 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     /// A key's value. Tracks that key only; for an absent key, insertions
     /// and removals.
-    pub fn get<K: Ord + Clone + 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C, key: &K) -> Option<&V> {
+    pub fn get<'a, K: Ord + Clone + 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&'a self, collection: &'a C, key: &K) -> Option<&'a V> {
         let keyed = collection.keyed();
         let inner = self.keyed_read(keyed);
         match inner.index.get(key) {
@@ -2112,7 +2234,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// The number of keys. Tracks insertions and removals.
-    pub fn len<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C) -> usize {
+    pub fn len<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &C) -> usize {
         let keyed = collection.keyed();
         let inner = self.keyed_read(keyed);
         self.read_node(keyed.structure);
@@ -2121,7 +2243,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// The keys in order. Tracks insertions and removals, not values.
-    pub fn keys<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C) -> impl Iterator<Item = &K> {
+    pub fn keys<'a, K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&'a self, collection: &'a C) -> impl Iterator<Item = &'a K> {
         let keyed = collection.keyed();
         let inner = self.keyed_read(keyed);
         self.read_node(keyed.structure);
@@ -2130,7 +2252,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Every entry in key order. Tracks every change.
-    pub fn iter<K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &'s C) -> impl Iterator<Item = (&K, &V)> {
+    pub fn iter<'a, K: 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&'a self, collection: &'a C) -> impl Iterator<Item = (&'a K, &'a V)> {
         let keyed = collection.keyed();
         let inner = self.keyed_read(keyed);
         self.read_node(keyed.changes);
@@ -2159,7 +2281,13 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// A family's value for `key`, creating its cell on first read.
-    pub fn at<K: Ord + Clone, V: PartialEq>(&self, family: &'s Family<'s, K, V>, key: &K) -> &V {
+    pub fn at<'a, K: Ord + Clone + 's, V: PartialEq + 's>(&'a self, family: &'a Family<'s, K, V>, key: &K) -> &'a V {
+        // SAFETY: a member keeps its family's address, and a member never
+        // outlives its family: the family's drop frees its members, and a
+        // scope-owned family's members leave the graph with the scope
+        // (`OwnedNodes`), before its memory goes. A root family lives for
+        // `'s` already.
+        let family: &'s Family<'s, K, V> = unsafe { &*(family as *const Family<'s, K, V>) };
         let existing = family.members.borrow().get(key).copied();
         let cell = match existing {
             Some(Some(member)) => member.cell,
@@ -2272,11 +2400,14 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     fn spawn(&mut self, slot: TaskSlot<'s, 'env>) -> Task<'s> {
         let tasks = self.tasks.get_mut();
-        let index = match tasks.iter().position(Option::is_none) {
+        // A free slot whose next generation stays below `u32::MAX`; one that
+        // would reach it is retired, so a stale handle never matches.
+        let generations = &self.generations;
+        let index = match tasks.iter().enumerate().position(|(i, t)| t.is_none() && generations[i] < u32::MAX - 1) {
             Some(i) => { tasks[i] = Some(slot); i }
             None => { tasks.push(Some(slot)); self.generations.push(0); tasks.len() - 1 }
         };
-        self.generations[index] = self.generations[index].wrapping_add(1);
+        self.generations[index] += 1;
         Task { index, generation: self.generations[index], _brand: PhantomData }
     }
 
@@ -2290,6 +2421,13 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Polls every task once with the host's waker, and delivers what is
     /// ready, each in its own transaction. Returns whether tasks remain.
     pub fn poll(&mut self, waker: &mut Context<'_>) -> bool {
+        self.poll_delivered(waker);
+        self.tasks.get_mut().iter().any(Option::is_some)
+    }
+
+    /// [`Cx::poll`], returning how many results it delivered: for a host
+    /// loop that repeats while work lands (a delivery may start more).
+    pub fn poll_delivered(&mut self, waker: &mut Context<'_>) -> usize {
         let mut ready = Vec::new();
         let count = self.tasks.get_mut().len();
         for i in 0..count {
@@ -2301,8 +2439,9 @@ impl<'s, 'env> Cx<'s, 'env> {
             if keep && self.tasks.get_mut()[i].is_none() { self.tasks.get_mut()[i] = Some(slot); }
             if let Poll::Ready(deliver) = result { ready.push(deliver); }
         }
+        let delivered = ready.len();
         for deliver in ready { self.transaction(deliver); }
-        self.tasks.get_mut().iter().any(Option::is_some)
+        delivered
     }
 
     /// Groups writes: outputs are delivered once, when the outermost transaction ends.
@@ -2310,12 +2449,12 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.depth += 1;
         let out = f(self);
         self.depth -= 1;
-        if self.depth == 0 { self.flush(); }
+        if self.depth == 0 { self.flush(); self.free_ended(); }
         out
     }
 
     /// Writes `value` unless it equals the current one.
-    pub fn set<H: Write<'s, Value = T> + ?Sized, T: PartialEq>(&mut self, place: &'s H, value: T) {
+    pub fn set<H: Write<'s, Value = T> + ?Sized, T: PartialEq>(&mut self, place: &H, value: T) {
         if self[place] != value { self[place] = value; }
     }
 
@@ -2330,7 +2469,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Reads without recording a dependency.
-    pub fn untracked<H: Read<'s> + ?Sized>(&self, handle: &'s H) -> &H::Value {
+    pub fn untracked<H: Read<'s> + ?Sized>(&self, handle: &H) -> &H::Value {
         self.read(handle, false)
     }
 
@@ -2343,6 +2482,13 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Graph nodes allocated, freed ones included: for tests of reuse.
     pub fn __node_count(&self) -> usize { self.graph.borrow().nodes.len() }
 
+    /// Whether anything reads `handle` now: a rule, a derived cell or an
+    /// effect subscribed to it. A host asks it of an animation clock: no
+    /// reader, no frame to schedule.
+    pub fn is_observed<H: Read<'s> + ?Sized>(&self, handle: &H) -> bool {
+        !self.graph.borrow().nodes[handle.node() as usize].subscribers.is_empty()
+    }
+
     #[doc(hidden)]
     /// Bytes per graph node and per edge (one subscriber entry plus one
     /// source entry), for benchmarks.
@@ -2351,7 +2497,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     #[inline]
-    fn read<H: Read<'s> + ?Sized>(&self, handle: &'s H, track: bool) -> &H::Value {
+    fn read<H: Read<'s> + ?Sized>(&self, handle: &H, track: bool) -> &H::Value {
         let id = handle.node();
         // Fast path, one borrow: nothing queued, and the cell needs no
         // refresh (an input, or a clean derived cell).
@@ -2887,13 +3033,13 @@ impl<'s, 'env> Graph<'s, 'env> {
     }
 }
 
-impl<'s, 'env, H: Read<'s> + ?Sized> Index<&'s H> for Cx<'s, 'env> {
+impl<'a, 's, 'env, H: Read<'s> + ?Sized> Index<&'a H> for Cx<'s, 'env> {
     type Output = H::Value;
-    fn index(&self, handle: &'s H) -> &H::Value { self.read(handle, true) }
+    fn index(&self, handle: &H) -> &H::Value { self.read(handle, true) }
 }
 
-impl<'s, 'env, H: Write<'s> + ?Sized> IndexMut<&'s H> for Cx<'s, 'env> {
-    fn index_mut(&mut self, handle: &'s H) -> &mut H::Value {
+impl<'a, 's, 'env, H: Write<'s> + ?Sized> IndexMut<&'a H> for Cx<'s, 'env> {
+    fn index_mut(&mut self, handle: &H) -> &mut H::Value {
         // A writable derive first takes in what changed before this write,
         // so that the write is what holds.
         if H::DERIVED { self.refresh(handle.node()); self.release(handle.node()); }
@@ -2924,6 +3070,7 @@ impl<'s, 'env> Drop for Cx<'s, 'env> {
             unsafe { (held.drop)(held.ptr) };
         }
         self.tasks.get_mut().clear();
+        self.drop_scopes();
         // Newest first: a derived cell's function is dropped before its cell.
         while let Some(owned) = self.owned.pop() {
             // SAFETY: each entry is dropped once, with the function made

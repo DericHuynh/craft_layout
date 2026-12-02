@@ -1,0 +1,598 @@
+//! Child scopes: what a component makes lives as long as the component.
+//!
+//! [`Cx::scope`] runs a build closure with a [`Scoped`] context that is
+//! higher-ranked over the scope's lifetime `'b`. Its creators hand out `&'b`
+//! handles, owned by the scope, and its closures may capture them. The
+//! scope ends with [`Cx::dispose_scope`]: its child scopes first, then its
+//! cleanups, effects and tasks stop at once, and its cells and memory are
+//! freed when the outermost transaction ends, so a handler may dispose its
+//! own scope and go on running.
+//!
+//! The brand stops a handle leaving its scope. A scope's handles are `&'b`,
+//! and `'b` is a fresh lifetime of the build closure: storing one anywhere
+//! that outlives the build, a parent's or a sibling's cell, does not
+//! compile.
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let slot = cx.input(None);
+//!     cx.scope(|cx| { let inner = cx.input(1); cx[slot] = Some(inner); });
+//! });
+//! ```
+//!
+//! nor can a handle leave through the build's result:
+//!
+//! ```compile_fail
+//! craft_reactive::root(|cx| {
+//!     let (_, inner) = cx.scope(|cx| cx.input(1));
+//! });
+//! ```
+//!
+//! A child scope may use its parents' handles, and a scope made later, from
+//! an effect of its parent ([`Cx::scope_in`]), too:
+//!
+//! ```
+//! craft_reactive::root(|cx| {
+//!     let shown = cx.input(true);
+//!     cx.scope(|cx| {
+//!         let count = cx.input(0);
+//!         let this = cx.this();
+//!         cx.effect(|cx| cx[shown], move |cx, shown| if shown {
+//!             cx.scope_in(this, |cx| { let label = cx.derive(|cx| cx[count] + 1); let _ = cx[label]; });
+//!         });
+//!     });
+//! });
+//! ```
+//!
+//! # Safety
+//!
+//! What a scope stores in the root (rules, sinks, cleanups, futures) has
+//! `'b` erased to the root's `'s`. That is sound because none of it runs or
+//! is reachable after the scope stops: effects and tasks are disposed and
+//! cleanups run at [`Cx::dispose_scope`], and no handle of the root or of
+//! another scope can name `'b`, so no rule outside the scope reads its
+//! cells. Its cells and allocations are freed only when the outermost
+//! transaction has ended and nothing is flushing, so no closure of the
+//! scope is on the stack: a scope's own handler that disposes it keeps its
+//! handles valid until it returns.
+
+use super::*;
+
+const NO_SCOPE: u32 = u32::MAX;
+
+/// A scope's record in the root.
+pub(crate) struct ScopeRec<'s, 'env> {
+    parent: u32,
+    generation: u32,
+    live: bool,
+    children: Vec<u32>,
+    /// The cells it made: freed with it.
+    nodes: Vec<u32>,
+    effects: Vec<Effect<'s>>,
+    tasks: Vec<Task<'s>>,
+    cleanups: Vec<Cleanup<'s, 'env>>,
+    /// Its values, rules and allocations, freed newest first.
+    owned: Vec<Owned>,
+    /// Its handlers' slots: freed when it ends.
+    handlers: Vec<u32>,
+    /// Its collections ([`Scoped::keyed`], [`Scoped::family`]): the nodes
+    /// each made, also after it was made (entries, members), are freed with
+    /// the scope's own.
+    collections: Vec<*const (dyn crate::OwnedNodes + 's)>,
+}
+
+/// A handler's closure, erased to the root's lifetime (module docs): it
+/// gets the root re-entered in its scope, and the event as `Any`.
+type HandlerFn<'s, 'env> = Box<dyn Fn(&mut Cx<'s, 'env>, &dyn core::any::Any) + 's>;
+
+/// A handler's slot: its generation (bumped when its scope ends), its
+/// scope, and its closure (taken out while it runs).
+pub(crate) struct HandlerSlot<'s, 'env> {
+    generation: u32,
+    scope: u32,
+    f: Option<HandlerFn<'s, 'env>>,
+}
+
+/// A handler a scope made ([`Scoped::handler`]), to run later with
+/// [`Cx::call`]. Plain data with no lifetime: a host (an element graph)
+/// keeps it anywhere; once its scope ends, calling it does nothing.
+pub struct HandlerId<E> {
+    slot: u32,
+    generation: u32,
+    _event: PhantomData<fn(&E)>,
+}
+
+impl<E> Clone for HandlerId<E> {
+    fn clone(&self) -> Self { *self }
+}
+
+impl<E> Copy for HandlerId<E> {}
+
+impl<E> PartialEq for HandlerId<E> {
+    fn eq(&self, other: &Self) -> bool { (self.slot, self.generation) == (other.slot, other.generation) }
+}
+
+impl<E> Eq for HandlerId<E> {}
+
+impl<E> core::fmt::Debug for HandlerId<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "HandlerId({}#{})", self.slot, self.generation) }
+}
+
+/// A scope, as its own code sees it: to make scopes under it later, from
+/// its effects or handlers ([`Cx::scope_in`]). `'b` is its lifetime.
+#[derive(Clone, Copy)]
+pub struct Scope<'b> {
+    index: u32,
+    generation: u32,
+    _brand: Invariant<'b>,
+}
+
+/// A scope, as its maker keeps it: to end it with [`Cx::dispose_scope`].
+/// A stale one (its scope already ended) does nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Child<'s> {
+    index: u32,
+    generation: u32,
+    _brand: Invariant<'s>,
+}
+
+/// The context of a scope's build: [`Cx`] whose creators make cells the
+/// scope owns, handed out as `&'b`. `'p` is the parent scope's lifetime
+/// (the root's for a scope of the root), which outlives `'b`, so the
+/// scope's closures may capture its parents' handles. Reads and writes are
+/// [`Cx`]'s (`cx[h]`, [`Cx::set`], and every `&self` method through
+/// `Deref`).
+#[repr(transparent)]
+pub struct Scoped<'b, 'p, 's, 'env> {
+    cx: Cx<'s, 'env>,
+    _scope: PhantomData<(Invariant<'b>, &'b &'p ())>,
+}
+
+/// `Box<dyn ..+'b>` as `Box<dyn ..+'s>`: a scope's closure stored in the
+/// root. The caller ties it to the scope (module docs).
+macro_rules! erase {
+    ($value:expr, $from:ty => $to:ty) => {{
+        let boxed: Box<$from> = Box::new($value);
+        // SAFETY: the same trait object with a longer lifetime bound; the
+        // scope stops it before `'b` can end (module docs).
+        unsafe { core::mem::transmute::<Box<$from>, Box<$to>>(boxed) }
+    }};
+}
+
+impl<'s, 'env> Cx<'s, 'env> {
+    /// Runs `build` in a new scope of the root, which lives until
+    /// [`Cx::dispose_scope`]. Returns the scope and what `build` returns,
+    /// which cannot hold the scope's handles.
+    pub fn scope<R>(&mut self, build: impl for<'b> FnOnce(&mut Scoped<'b, 's, 's, 'env>) -> R) -> (Child<'s>, R) {
+        self.open_scope(NO_SCOPE, |cx| build(cx.scoped()))
+    }
+
+    /// Runs `build` in a new scope under `parent`, which ends with it: a
+    /// parent makes its children here from its effects and handlers (a
+    /// branch shown, a row added). Under a parent that has ended, the scope
+    /// is ended at once.
+    pub fn scope_in<'p, R>(&mut self, parent: Scope<'p>, build: impl for<'b> FnOnce(&mut Scoped<'b, 'p, 's, 'env>) -> R) -> (Child<'s>, R) {
+        let live = self.scopes.get(parent.index as usize).is_some_and(|p| p.live && p.generation == parent.generation);
+        let (child, out) = self.open_scope(if live { parent.index } else { NO_SCOPE }, |cx| build(cx.scoped()));
+        if !live { self.dispose_scope(child); }
+        (child, out)
+    }
+
+    /// Runs `f` inside `scope` again, from one of its handlers or effects
+    /// (which get only `&mut Cx`), so that what `f` makes is owned by the
+    /// scope: a fetch a refresh button starts is cancelled when its screen
+    /// closes. `None`, without running `f`, if the scope has ended.
+    pub fn enter<'b, R>(&mut self, scope: Scope<'b>, f: impl FnOnce(&mut Scoped<'b, 'b, 's, 'env>) -> R) -> Option<R> {
+        let live = self.scopes.get(scope.index as usize).is_some_and(|rec| rec.live && rec.generation == scope.generation);
+        if !live { return None; }
+        self.building.push(scope.index);
+        let out = self.transaction(|cx| f(cx.scoped()));
+        self.building.pop();
+        Some(out)
+    }
+
+    /// Ends a scope: its child scopes first, then its cleanups (newest
+    /// first), effects and tasks stop now; its cells and memory are freed
+    /// when the outermost transaction ends.
+    pub fn dispose_scope(&mut self, child: Child<'s>) {
+        let Some(rec) = self.scopes.get(child.index as usize) else { return };
+        if !rec.live || rec.generation != child.generation { return; }
+        self.transaction(|cx| cx.stop_scope(child.index));
+    }
+
+    /// Runs the handler `id` with `event`, inside its scope and a
+    /// transaction. Whether it ran: a handler whose scope has ended (a stale
+    /// id) does nothing, and neither does one already running further up
+    /// the stack. Its scope may end while it runs: its memory is freed only
+    /// after the transaction, and the handler with it.
+    pub fn call<E: 'static>(&mut self, id: HandlerId<E>, event: &E) -> bool {
+        self.transaction(|cx| {
+            let Some(slot) = cx.handlers.get_mut(id.slot as usize) else { return false };
+            if slot.generation != id.generation { return false; }
+            let Some(f) = slot.f.take() else { return false };
+            let scope = slot.scope;
+            cx.building.push(scope);
+            f(cx, event);
+            cx.building.pop();
+            // Back in its slot, unless its scope ended meanwhile: then it
+            // goes now, before the scope's memory (freed at the end of the
+            // outermost transaction).
+            match cx.handlers.get_mut(id.slot as usize) {
+                Some(slot) if slot.generation == id.generation => slot.f = Some(f),
+                _ => drop(f),
+            }
+            true
+        })
+    }
+
+    /// Whether the handler `id` is still callable (its scope has not
+    /// ended).
+    pub fn has_handler<E: 'static>(&self, id: HandlerId<E>) -> bool {
+        self.handlers.get(id.slot as usize).is_some_and(|slot| slot.generation == id.generation)
+    }
+
+    /// Whether `child` has not ended.
+    pub fn is_live(&self, child: Child<'s>) -> bool {
+        self.scopes.get(child.index as usize).is_some_and(|rec| rec.live && rec.generation == child.generation)
+    }
+
+    fn open_scope<R>(&mut self, parent: u32, build: impl FnOnce(&mut Self) -> R) -> (Child<'s>, R) {
+        let rec = ScopeRec { parent, generation: 0, live: true, children: Vec::new(), nodes: Vec::new(), effects: Vec::new(), tasks: Vec::new(), cleanups: Vec::new(), owned: Vec::new(), handlers: Vec::new(), collections: Vec::new() };
+        let index = match self.free_scopes.pop() {
+            Some(i) => {
+                let generation = self.scopes[i as usize].generation;
+                self.scopes[i as usize] = ScopeRec { generation, ..rec };
+                i
+            }
+            None => {
+                self.scopes.push(rec);
+                self.scopes.len() as u32 - 1
+            }
+        };
+        if parent != NO_SCOPE { self.scopes[parent as usize].children.push(index); }
+        let generation = self.scopes[index as usize].generation;
+        self.building.push(index);
+        // Built in a transaction: its effects deliver once it is complete.
+        let out = self.transaction(|cx| build(cx));
+        self.building.pop();
+        (Child { index, generation, _brand: PhantomData }, out)
+    }
+
+    fn scoped<'b, 'p>(&mut self) -> &mut Scoped<'b, 'p, 's, 'env> {
+        // SAFETY: `Scoped` is a `repr(transparent)` wrapper of `Cx`.
+        unsafe { &mut *(self as *mut Self as *mut Scoped<'b, 'p, 's, 'env>) }
+    }
+
+    fn stop_scope(&mut self, index: u32) {
+        let i = index as usize;
+        if !self.scopes[i].live { return; }
+        for child in core::mem::take(&mut self.scopes[i].children).into_iter().rev() {
+            self.stop_scope(child);
+        }
+        self.scopes[i].live = false;
+        let parent = self.scopes[i].parent;
+        if parent != NO_SCOPE { self.scopes[parent as usize].children.retain(|&c| c != index); }
+        for cleanup in core::mem::take(&mut self.scopes[i].cleanups).into_iter().rev() { cleanup(self); }
+        for effect in core::mem::take(&mut self.scopes[i].effects).into_iter().rev() { self.dispose(effect); }
+        for task in core::mem::take(&mut self.scopes[i].tasks) { self.cancel(task); }
+        // Its handlers: stale from now; a running one is dropped when it
+        // returns (`call`).
+        for slot in core::mem::take(&mut self.scopes[i].handlers) {
+            let h = &mut self.handlers[slot as usize];
+            drop(h.f.take());
+            // A slot whose generation would wrap is retired, not reused: no
+            // id is issued with `u32::MAX`, so a stale one never matches
+            // again (`verus/slots.rs`).
+            h.generation += 1;
+            if h.generation != u32::MAX { self.free_handlers.push(slot); }
+        }
+        self.doomed.push(index);
+    }
+
+    /// Stops every live scope: at teardown, before the root's cleanups.
+    pub(crate) fn stop_scopes(&mut self) {
+        for i in 0..self.scopes.len() as u32 {
+            if self.scopes[i as usize].live && self.scopes[i as usize].parent == NO_SCOPE { self.stop_scope(i); }
+        }
+    }
+
+    /// Frees the cells and memory of the scopes that have ended, once no
+    /// transaction or flush is running.
+    pub(crate) fn free_ended(&mut self) {
+        if self.depth != 0 || self.flushing { return; }
+        while let Some(index) = self.doomed.pop() {
+            let i = index as usize;
+            let mut nodes = core::mem::take(&mut self.scopes[i].nodes);
+            // Its collections' nodes, read before their memory goes.
+            for collection in core::mem::take(&mut self.scopes[i].collections) {
+                // SAFETY: the collection is in this scope's arena, freed below.
+                nodes.extend(unsafe { (*collection).owned_nodes() });
+                if let Some(slot) = unsafe { (*collection).map_slot() } {
+                    let graph = self.graph.get_mut();
+                    graph.maps[slot as usize].1.clear();
+                    graph.free_maps.push(slot);
+                }
+            }
+            let graph = self.graph.get_mut();
+            for &id in &nodes {
+                for (source, _) in core::mem::take(&mut graph.nodes[id as usize].sources) {
+                    let subs = &mut graph.nodes[source as usize].subscribers;
+                    subs.retain(|&s| s != id);
+                    if subs.is_empty() { graph.orphans.push(source); }
+                }
+                for reader in core::mem::take(&mut graph.nodes[id as usize].subscribers) {
+                    graph.nodes[reader as usize].sources.retain(|&(s, _)| s != id);
+                }
+                let node = &mut graph.nodes[id as usize];
+                node.kind = Kind::Free;
+                node.mark = Mark::Clean;
+                node.hold = 0;
+                node.owner = NO_OWNER;
+                graph.node_group.remove(&id);
+                graph.free.push(id);
+            }
+            for &id in &nodes { self.release(id); }
+            // Newest first: a rule is freed before the cell it writes.
+            while let Some(owned) = self.scopes[i].owned.pop() {
+                // SAFETY: the scope has ended and nothing it made runs or is
+                // reachable (module docs); each entry is freed once.
+                unsafe { (owned.drop)(owned.ptr) };
+            }
+            // Retired at the last generation, as a handler slot is.
+            self.scopes[i].generation += 1;
+            if self.scopes[i].generation != u32::MAX { self.free_scopes.push(index); }
+        }
+    }
+
+    /// Frees every scope's memory: when the root ends.
+    pub(crate) fn drop_scopes(&mut self) {
+        // Handlers before the memory they borrow.
+        self.handlers.clear();
+        for rec in self.scopes.iter_mut().rev() {
+            rec.cleanups.clear();
+            while let Some(owned) = rec.owned.pop() {
+                // SAFETY: the root is ending; nothing runs any more.
+                unsafe { (owned.drop)(owned.ptr) };
+            }
+        }
+    }
+}
+
+impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
+    fn index(&self) -> u32 { *self.cx.building.last().expect("a scope is being built") }
+
+    fn rec(&mut self) -> &mut ScopeRec<'s, 'env> {
+        let i = self.index() as usize;
+        &mut self.cx.scopes[i]
+    }
+
+    fn keep<X: 'b>(&mut self, value: X) -> *mut X {
+        let ptr = Box::into_raw(Box::new(value));
+        self.rec().owned.push(Owned { ptr: ptr as *mut u8, drop: drop_box::<X> });
+        ptr
+    }
+
+    /// A handler this scope owns: `f` runs, inside this scope, each time
+    /// the host calls the returned id ([`Cx::call`]) with an event. The id
+    /// goes stale when the scope ends.
+    pub fn handler<E: 'static>(&mut self, f: impl Fn(&mut Scoped<'b, 'b, 's, 'env>, &E) + 'b) -> HandlerId<E> {
+        let wrapped = move |cx: &mut Cx<'s, 'env>, event: &dyn core::any::Any| {
+            if let Some(event) = event.downcast_ref::<E>() { f(cx.scoped(), event) }
+        };
+        let f = erase!(wrapped, dyn Fn(&mut Cx<'s, 'env>, &dyn core::any::Any) + 'b => dyn Fn(&mut Cx<'s, 'env>, &dyn core::any::Any) + 's);
+        let scope = self.index();
+        let slot = match self.cx.free_handlers.pop() {
+            Some(slot) => {
+                let h = &mut self.cx.handlers[slot as usize];
+                h.scope = scope;
+                h.f = Some(f);
+                slot
+            }
+            None => {
+                self.cx.handlers.push(HandlerSlot { generation: 0, scope, f: Some(f) });
+                self.cx.handlers.len() as u32 - 1
+            }
+        };
+        self.rec().handlers.push(slot);
+        HandlerId { slot, generation: self.cx.handlers[slot as usize].generation, _event: PhantomData }
+    }
+
+    /// This scope, to make scopes under it later ([`Cx::scope_in`]).
+    pub fn this(&self) -> Scope<'b> {
+        let index = self.index();
+        Scope { index, generation: self.cx.scopes[index as usize].generation, _brand: PhantomData }
+    }
+
+    /// The root context, to make cells that outlive this scope. Rarely
+    /// needed: what a component makes belongs in its scope.
+    pub fn root(&mut self) -> &mut Cx<'s, 'env> { &mut self.cx }
+
+    /// A state owned by this scope.
+    pub fn input<T: 'b>(&mut self, value: T) -> &'b Input<'s, T> {
+        let id = self.cx.add_node(Kind::Input);
+        self.rec().nodes.push(id);
+        let ptr = self.keep(Input { id, value: UnsafeCell::new(value), _brand: PhantomData });
+        // SAFETY: freed when the scope ends, after every `'b` closure.
+        unsafe { &*ptr }
+    }
+
+    /// A derived cell owned by this scope ([`Cx::derive`]).
+    pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Derived<'s, T> {
+        let id = self.cx.add_node(Kind::Input);
+        self.rec().nodes.push(id);
+        let value = self.cx.run_tracked(id, || f(&self.cx));
+        let cell = self.keep(Derived { id, value: UnsafeCell::new(value), _brand: PhantomData });
+        let compute: *const (dyn Recompute<'s, 'env> + 'b) = self.keep(Compute { cell, f });
+        // SAFETY: the rule lives in the scope and its node is freed with it
+        // (module docs).
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(compute) };
+        self.cx.graph.get_mut().nodes[id as usize].kind = Kind::Derived(compute);
+        // SAFETY: as in `input`.
+        unsafe { &*cell }
+    }
+
+    /// A derived cell you may also write, owned by this scope
+    /// ([`Cx::writable`]).
+    pub fn writable<T: PartialEq + 'b>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Writable<'s, T> {
+        let cell = self.derive(f);
+        // SAFETY: `Writable` is a `repr(transparent)` wrapper of `Derived`.
+        unsafe { &*(cell as *const Derived<'s, T> as *const Writable<'s, T>) }
+    }
+
+    /// An effect that stops when this scope ends ([`Cx::effect`]).
+    pub fn effect<T: 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 'b, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 'b) -> Effect<'s> {
+        let compute = erase!(compute, dyn Fn(&Cx<'s, 'env>) -> T + 'b => dyn Fn(&Cx<'s, 'env>) -> T + 's);
+        let apply = erase!(apply, dyn FnMut(&mut Cx<'s, 'env>, T) + 'b => dyn FnMut(&mut Cx<'s, 'env>, T) + 's);
+        let effect = self.cx.effect(compute, apply);
+        self.rec().effects.push(effect);
+        effect
+    }
+
+    /// Runs `cleanup` when this scope ends, newest first.
+    pub fn on_cleanup(&mut self, cleanup: impl FnOnce(&mut Cx<'s, 'env>) + 'b) {
+        let cleanup = erase!(cleanup, dyn FnOnce(&mut Cx<'s, 'env>) + 'b => dyn FnOnce(&mut Cx<'s, 'env>) + 's);
+        self.rec().cleanups.push(cleanup);
+    }
+
+    /// A value owned by this scope, handed out as `&'b`: a closure or
+    /// object its closures share.
+    pub fn alloc<X: 'b>(&mut self, value: X) -> &'b X {
+        let ptr = self.keep(value);
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// A future cancelled when this scope ends ([`Cx::task`]).
+    pub fn task<T: 's>(&mut self, future: impl Future<Output = T> + 'b, done: impl FnOnce(&mut Cx<'s, 'env>, T) + 'b) -> Task<'s> {
+        let future = core::pin::Pin::from(erase!(future, dyn Future<Output = T> + 'b => dyn Future<Output = T> + 's));
+        let done = erase!(done, dyn FnOnce(&mut Cx<'s, 'env>, T) + 'b => dyn FnOnce(&mut Cx<'s, 'env>, T) + 's);
+        let task = self.cx.task(future, done);
+        self.rec().tasks.push(task);
+        task
+    }
+
+    /// Runs `build` in a scope under this one, which ends with it.
+    pub fn scope<R>(&mut self, build: impl for<'c> FnOnce(&mut Scoped<'c, 'b, 's, 'env>) -> R) -> (Child<'s>, R) {
+        let parent = self.index();
+        self.cx.open_scope(parent, |cx| build(cx.scoped()))
+    }
+
+    /// An empty collection owned by this scope ([`Cx::keyed`]): it, its
+    /// entries' cells and every cell its reads made go when the scope ends.
+    pub fn keyed<K: Ord + Clone + 's, V: 's>(&mut self) -> &'b crate::Keyed<'s, K, V> {
+        let structure = self.cx.add_node(Kind::Input);
+        let changes = self.cx.add_node(Kind::Input);
+        let ptr = self.keep(crate::Keyed::empty(structure, changes));
+        let erased: *const (dyn crate::OwnedNodes + 's) = ptr;
+        self.rec().collections.push(erased);
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// A cell per key, made on first read, owned by this scope
+    /// ([`Cx::family`]): the members and the rule go when the scope ends.
+    pub fn family<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &K) -> V + 'b) -> &'b crate::Family<'s, K, V> {
+        let wrapped = move |cx: &Cx<'s, 'env>, _: &'s crate::Family<'s, K, V>, key: &K| rule(cx, key);
+        let boxed = Box::into_raw(Box::new(crate::RuleFor::<'env, _>(wrapped, PhantomData)));
+        fn owned<X>(ptr: *mut X) -> crate::Owned { crate::Owned { ptr: ptr as *mut u8, drop: crate::drop_box::<X> } }
+        let rule_owned = owned(boxed);
+        let rule: *const (dyn crate::MemberRule<'s, K, V> + 'b) = boxed;
+        // SAFETY: the rule lives in the family, which this scope frees after
+        // its members have left the graph (module docs).
+        let rule: *const (dyn crate::MemberRule<'s, K, V> + 's) = unsafe { core::mem::transmute(rule) };
+        let ptr = self.keep(crate::Family { members: core::cell::RefCell::new(BTreeMap::new()), rule, rule_owned, _brand: PhantomData });
+        let erased: *const (dyn crate::OwnedNodes + 's) = ptr;
+        self.rec().collections.push(erased);
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// A projection of `source`, entry by entry ([`Cx::filter_map`]), owned
+    /// by this scope: its entries, flags and output go when the scope ends.
+    /// `source` lives at least as long (its handle outlives `'b`).
+    pub fn filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, source: &'b C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b) -> &'b crate::Projection<'s, K, W> {
+        // SAFETY: the rule keeps the source's address; the source outlives
+        // this scope's `'b`, and the rule goes with the scope.
+        let source: &'s crate::Keyed<'s, K, V> = unsafe { &*(source.keyed() as *const crate::Keyed<'s, K, V>) };
+        let driver = self.cx.add_node(Kind::Input);
+        let (structure, structure_flag) = self.cx.new_flag(driver);
+        let (changes, changes_flag) = self.cx.new_flag(driver);
+        let mut out = crate::Keyed::<'s, K, W>::empty(structure, changes);
+        out.driver = Some(driver);
+        *out.flags.get_mut() = alloc::vec![structure_flag, changes_flag];
+        let out = self.keep(out);
+        let erased: *const (dyn crate::OwnedNodes + 's) = out;
+        self.rec().collections.push(erased);
+        // SAFETY: as in `input`; the rule goes with the scope.
+        let out_ref: &'s crate::Keyed<'s, K, W> = unsafe { &*out };
+        let owner = self.cx.map_slot(driver);
+        let map = erase!(map, dyn Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b => dyn Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's);
+        let rule = self.keep(crate::MapRule { source, out: out_ref, map, owner, entries: core::cell::UnsafeCell::new(Vec::new()), any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0), adopted: core::cell::RefCell::new(BTreeMap::new()) });
+        let erased: *const (dyn crate::OwnedNodes + 'b) = rule;
+        // SAFETY: the rule lives in this scope's arena (module docs).
+        let erased: *const (dyn crate::OwnedNodes + 's) = unsafe { core::mem::transmute(erased) };
+        self.rec().collections.push(erased);
+        let compute: *const (dyn Recompute<'s, 'env> + 'b) = rule;
+        // SAFETY: as above.
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(compute) };
+        self.cx.start(driver, compute);
+        // SAFETY: `Projection` is `repr(transparent)`.
+        unsafe { &*(out as *const crate::Keyed<'s, K, W> as *const crate::Projection<'s, K, W>) }
+    }
+
+    /// A resource owned by this scope ([`Cx::resource`]): when the scope
+    /// ends, its fetch is cancelled and its hold released.
+    pub fn resource<S: PartialEq + Clone + 's, T: 's, Fut: Future<Output = T> + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> S + 'b, fetch: impl FnMut(S) -> Fut + 'b) -> &'b crate::Resource<'s, T> {
+        self.cx.graph.get_mut().log_writes = true;
+        let key = self.derive(source);
+        let question = self.derive(move |cx| cx[key].clone());
+        let signal = self.input(0u64);
+        let reloads = self.input(0u64);
+        let node = self.cx.add_node(Kind::Input);
+        self.rec().nodes.push(node);
+        // SAFETY: the scope's cells, given the root's lifetime for the
+        // resource's own fields; the resource goes with the scope, and its
+        // fetch is cancelled first (the cleanup below).
+        let (key, question, signal, reloads): (&'s Derived<'s, S>, &'s Derived<'s, S>, &'s Input<'s, u64>, &'s Input<'s, u64>) = unsafe { (&*(key as *const _), &*(question as *const _), &*(signal as *const _), &*(reloads as *const _)) };
+        let res = self.keep(crate::Resource {
+            node, committed: UnsafeCell::new(None), staged: UnsafeCell::new(None), staged_group: core::cell::Cell::new(0), signal, reloads,
+            group: core::cell::Cell::new(0), in_flight: core::cell::Cell::new(false), counted: core::cell::Cell::new(false), landings: core::cell::Cell::new(0),
+        });
+        let state = self.keep(crate::ResourceState { resource: res, key });
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = state;
+        self.cx.start(node, compute);
+        self.cx.resources.push((node, reloads));
+        let current = self.keep(core::cell::Cell::new(None));
+        // SAFETY: as above.
+        let (res_s, current_s): (&'s crate::Resource<'s, T>, &'s core::cell::Cell<Option<Task<'s>>>) = unsafe { (&*res, &*current) };
+        let fetch = erase!(fetch, dyn FnMut(S) -> Fut + 'b => dyn FnMut(S) -> Fut + 's);
+        let effect = self.cx.wire_resource(res_s, key, question, current_s, fetch);
+        self.rec().effects.push(effect);
+        self.on_cleanup(move |cx| cx.end_resource(res_s, current_s));
+        // SAFETY: as in `input`.
+        unsafe { &*res }
+    }
+
+    /// Writes `value` unless it equals the current one ([`Cx::set`]).
+    pub fn set<H: Write<'s, Value = T> + ?Sized, T: PartialEq>(&mut self, place: &H, value: T) { self.cx.set(place, value) }
+    /// Inserts or replaces a key's value ([`Cx::insert`]).
+    pub fn insert<K: Ord + Clone, V>(&mut self, keyed: &crate::Keyed<'s, K, V>, key: K, value: V) -> Option<V> { self.cx.insert(keyed, key, value) }
+    /// Removes a key ([`Cx::remove`]).
+    pub fn remove<K: Ord, V>(&mut self, keyed: &crate::Keyed<'s, K, V>, key: &K) -> Option<V> { self.cx.remove(keyed, key) }
+    /// A key's value, to change in place ([`Cx::get_mut`]).
+    pub fn get_mut<'a, K: Ord, V>(&'a mut self, keyed: &'a crate::Keyed<'s, K, V>, key: &K) -> Option<&'a mut V> { self.cx.get_mut(keyed, key) }
+}
+
+impl<'s, 'env> core::ops::Deref for Scoped<'_, '_, 's, 'env> {
+    type Target = Cx<'s, 'env>;
+    fn deref(&self) -> &Cx<'s, 'env> { &self.cx }
+}
+
+impl<'a, 's, 'env, H: Read<'s> + ?Sized> Index<&'a H> for Scoped<'_, '_, 's, 'env> {
+    type Output = H::Value;
+    fn index(&self, handle: &'a H) -> &H::Value { &self.cx[handle] }
+}
+
+impl<'a, 's, 'env, H: Write<'s> + ?Sized> IndexMut<&'a H> for Scoped<'_, '_, 's, 'env> {
+    fn index_mut(&mut self, handle: &'a H) -> &mut H::Value { &mut self.cx[handle] }
+}
