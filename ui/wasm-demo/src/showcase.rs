@@ -5,8 +5,11 @@
 //! against a full repaint.
 
 use alloc::format;
-use craft_ui::components::*;
-use craft_ui::prelude::*;
+use craft_ui::components::IconName;
+use craft_ui::prelude::IdKey;
+use craft_ui::rx::components::{Avatar, Button, Kbd, Separator, Tag};
+use craft_ui::rx::prelude::*;
+use craft_ui::theme::colors;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -25,11 +28,11 @@ enum Ids {
     List,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl IdKey for Ids {}
 
 
-fn counter<'a>(cx: Cx<'a>) -> View<'a> {
-    let count = cx.signal(0i32);
+fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
+    let count = cx.input(0i32);
     column()
         .gap_4()
         .p_6()
@@ -42,15 +45,15 @@ fn counter<'a>(cx: Cx<'a>) -> View<'a> {
         .child(
             row().items_center()
                 .gap_3()
-                .child(Button::new().id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |_| count.update(|c| *c -= 1)))
-                .child(column().w_12().text_center().text_2xl().font_bold().child(text(move || format!("{}", count.get())).id(Ids::Count)))
-                .child(Button::new().id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |_| count.update(|c| *c += 1))),
+                .child(Button::new("").id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[count] -= 1))
+                .child(column().w_12().text_center().text_2xl().font_bold().child(text(move |cx| format!("{}", cx[count])).id(Ids::Count)))
+                .child(Button::new("").id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |cx| cx[count] += 1)),
         )
-        .child(column().text_sm().text_color(colors().muted_foreground).child(move || format!("Doubled, {} is {}.", count.get(), count.get() * 2)))
-        .into_view()
+        .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| format!("Doubled, {} is {}.", cx[count], cx[count] * 2))))
+        .into()
 }
 
-fn components<'a>() -> View<'a> {
+fn components<'b>() -> Element<'b> {
     column()
         .gap_4()
         .p_6()
@@ -62,22 +65,22 @@ fn components<'a>() -> View<'a> {
         .child(
             row().items_center()
                 .gap_2()
-                .child(Button::new().id(Ids::Primary).label("Primary").primary())
-                .child(Button::new().id(Ids::Secondary).label("Secondary"))
-                .child(Button::new().id(Ids::Outline).label("Outline").outline())
-                .child(Button::new().id(Ids::Ghost).label("Ghost").ghost())
-                .child(Button::new().id(Ids::Danger).label("Delete").icon(IconName::Close).danger()),
+                .child(Button::new("Primary").id(Ids::Primary).primary())
+                .child(Button::new("Secondary").id(Ids::Secondary))
+                .child(Button::new("Outline").id(Ids::Outline).outline())
+                .child(Button::new("Ghost").id(Ids::Ghost).ghost())
+                .child(Button::new("Delete").id(Ids::Danger).icon(IconName::Close).danger()),
         )
         .child(
             row().items_center()
                 .gap_2()
-                .child(Tag::primary().child("New"))
-                .child(Tag::success().child("Passing"))
-                .child(Tag::warning().child("Draft"))
-                .child(Tag::danger().child("Failed"))
-                .child(Tag::info().outline().child("v0.1"))
-                .child(Kbd::new(craft_ui::shortcut!("cmd-shift-p")))
-                .child(Kbd::new(craft_ui::shortcut!("ctrl-enter"))),
+                .child(Tag::new("New").primary())
+                .child(Tag::new("Passing").success())
+                .child(Tag::new("Draft").warning())
+                .child(Tag::new("Failed").danger())
+                .child(Tag::new("v0.1").info().outline())
+                .child(Kbd::new(&craft_ui::shortcut!("cmd-shift-p").symbols()))
+                .child(Kbd::new(&craft_ui::shortcut!("ctrl-enter").symbols())),
         )
         .child(Separator::horizontal())
         .child(
@@ -101,14 +104,13 @@ fn components<'a>() -> View<'a> {
                      so the canvas draws exactly the shapes the layout measured, at any zoom.",
                 ),
         )
-        .into_view()
 }
 
 const SWATCHES: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
-fn repaint<'a>(cx: Cx<'a>) -> View<'a> {
-    let tick = cx.signal(0i32);
-    let covered = cx.signal(true);
+fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
+    let tick = cx.input(0i32);
+    let covered = cx.input(true);
     column()
         .gap_3()
         .p_6()
@@ -121,32 +123,33 @@ fn repaint<'a>(cx: Cx<'a>) -> View<'a> {
             row().items_center()
                 .gap_2()
                 .item(column().text_lg().font_semibold().child("Repaint"), |it| it.flex_1())
-                .child(Button::new().id(Ids::Tick).label("Tick").outline().on_click(move |_| tick.update(|t| *t += 1)))
-                .child(Button::new().id(Ids::Cover).label("Cover").outline().on_click(move |_| covered.update(|c| *c = !*c))),
+                .child(Button::new("Tick").id(Ids::Tick).outline().on_click(move |cx| cx[tick] += 1))
+                .child(Button::new("Cover").id(Ids::Cover).outline().on_click(move |cx| cx[covered] = !cx[covered])),
         )
         .child(
             // Changes under an opaque cover repaint only where they show.
             column()
                 .h_12()
-                .child(text(move || format!("Ticks under the cover: {}", tick.get())).text_sm())
-                .item(column().h_4().w_24().reactive(move |s| s.bg(rgb(SWATCHES[tick.get().rem_euclid(4) as usize]))), |it| it.mt_1())
-                .overlay(show(
-                    move || covered.get(),
-                    |_| column().w_48().h_12().rounded_lg().border_2().border_color(rgb(0x0f172a)).bg(rgb(0x334155)).into_view(),
-                ), |at| at.top(px(0.0)).left(px(64.0))))
+                .child(text(move |cx| format!("Ticks under the cover: {}", cx[tick])).text_sm())
+                .item(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))), |it| it.mt_1())
+                .child(show(
+                    move |cx| cx[covered],
+                    |_| out_of_flow(column().w_48().h_12().rounded_lg().border_2().border_color(rgb(0x0f172a)).bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(64.0))).into(),
+                )))
         .child(
             // Solid fills resized and moved repaint only the strips that
             // change.
-            column().h_5().rounded_md().border_2().border_color(rgb(0x14532d)).bg(rgb(0x22c55e)).reactive(move |s| s.w(px(60.0 + (tick.get() * 37).rem_euclid(220) as f32))),
+            column().h_5().rounded_md().border_2().border_color(rgb(0x14532d)).bg(rgb(0x22c55e)).style_with(move |cx, s| s.w(px(60.0 + (cx[tick] * 37).rem_euclid(220) as f32))),
         )
-        .item(column().h_3().w_16().rounded_sm().bg(rgb(0x9333ea)), |it| it.reactive(move |it| it.ml(px((tick.get() * 23).rem_euclid(240) as f32))))
+        // Moved by a wrapper's padding.
+        .child(column().style_with(move |cx, s| s.pl(px((cx[tick] * 23).rem_euclid(240) as f32))).child(column().h_3().w_16().rounded_sm().bg(rgb(0x9333ea))))
         // Square corners and whole-pixel edges: only the strips that change
         // repaint.
-        .child(column().h_4().border_2().border_color(rgb(0x1e3a8a)).bg(rgb(0x60a5fa)).reactive(move |s| s.w(px(40.0 + (tick.get() * 29).rem_euclid(260) as f32))))
-        .into_view()
+        .child(column().h_4().border_2().border_color(rgb(0x1e3a8a)).bg(rgb(0x60a5fa)).style_with(move |cx, s| s.w(px(40.0 + (cx[tick] * 29).rem_euclid(260) as f32))))
+        .into()
 }
 
-fn list<'a>() -> View<'a> {
+fn list<'b>() -> View<'b> {
     column()
         .p_6()
         .gap_2()
@@ -165,14 +168,15 @@ fn list<'a>() -> View<'a> {
                     .items_center()
                     .border_b_1()
                     .hover(|s| s.bg(colors().muted))
-                    .item(column().text_sm().whitespace_no_wrap().child(format!("Row {i}: content moves")), |it| it.flex_1())
-                    .child(Tag::info().child(format!("{}", i * 7 % 50)))
+                    .item(column().text_sm().whitespace_no_wrap().child(label(&format!("Row {i}: content moves"))), |it| it.flex_1())
+                    .child(Tag::new(&format!("{}", i * 7 % 50)).info())
             })),
         )
-        .into_view()
+        .into()
 }
 
-pub fn showcase<'a>(cx: Cx<'a>) -> View<'a> {
+/// The demo (`export_app!` runs it; `tests/repaint.rs` drives it natively).
+pub fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     column()
         .p_8()
         .gap_6()
@@ -190,5 +194,6 @@ pub fn showcase<'a>(cx: Cx<'a>) -> View<'a> {
         )
         .child(row().gap_6().items_start().child(counter(cx)).item(components(), |it| it.flex_1()))
         .child(row().items_center().gap_6().items_start().child(repaint(cx)).child(list()))
-        .into_view()
+        .into()
 }
+

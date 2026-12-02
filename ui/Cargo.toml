@@ -29,6 +29,9 @@ bindgen = ["dep:wasm-bindgen"]
 
 [dependencies]
 craft_layout = { path = "..", default-features = false }
+# The reactive engine (`../reactive`, `REACTIVE.md`): cells, rules,
+# effects and child scopes.
+craft_reactive = { path = "../reactive" }
 slotmap = { version = "1.0", default-features = false }
 libm = "0.2"
 # Text: HarfBuzz shaping, font metrics and outlines, UAX #14 line breaks.
@@ -36,8 +39,24 @@ harfrust = { version = "0.12", default-features = false, features = ["libm"] }
 skrifa = { version = "0.44", default-features = false, features = ["libm"] }
 unicode-linebreak = "0.1.5"
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
+# Grapheme clusters (UAX #29) for caret steps and deletion: a family emoji
+# or a flag is one character to edit.
+unicode-segmentation = { version = "1.12", default-features = false }
 wasm-bindgen = { version = "0.2.130", default-features = false, optional = true }
 hashbrown = { version = "0.16", default-features = false, features = ["default-hasher", "inline-more"] }
+# Localization (`src/intl.rs`): CLDR's plural rules and its number, date and
+# list formats, through ICU4X with its compiled data. Only what an app calls
+# is linked.
+icu_locale_core = { version = "2.4", default-features = false }
+icu_plurals = "2.4"
+icu_decimal = "2.4"
+icu_datetime = "2.4"
+icu_list = "2.4"
+fixed_decimal = { version = "0.7", features = ["ryu"] }
+
+[dev-dependencies]
+# Compile-error snapshots: a mistake in a view names itself (`tests/errors`).
+trybuild = "1.0.115"
 
 [profile.release]
 opt-level = 3

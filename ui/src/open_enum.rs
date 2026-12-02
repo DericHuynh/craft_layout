@@ -127,37 +127,15 @@ macro_rules! open_enum {
     };
 }
 
-/// The `Cases` of an `open_enum!` declared `with cases`: a struct with a
-/// field per variant, which `switch` takes, so every variant has its case.
+/// What `with cases` adds to an `open_enum!`: nothing now (kept so the
+/// syntax still parses).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __open_enum_cases {
     ([] $($rest:tt)*) => {};
-    ([cases] $name:ident; $($variant:ident),*) => {
-        /// A case per variant, for `switch` (`crate::view::switch`): a field
-        /// each, so every variant has its case.
-        #[allow(non_snake_case)]
-        pub struct Cases<$($variant),*> {
-            $(pub $variant: $variant),*
-        }
-
-        #[allow(non_camel_case_types, dead_code)]
-        enum Slot {
-            $($variant),*
-        }
-
-        impl<'a, $($variant: $crate::view::switch::Case<'a>),*> $crate::view::switch::CaseList<'a, $name> for Cases<$($variant),*> {
-            type Kinds = $crate::__case_kinds!('a; $($variant),*);
-            fn into_cases(self) -> $crate::__alloc::vec::Vec<$crate::view::switch::CaseEntry<'a>> {
-                $crate::__alloc::vec![$($crate::view::switch::Case::into_entry(self.$variant)),*]
-            }
-            fn index(key: &$name) -> usize {
-                match key.as_exhaustive() {
-                    $(Ref::$variant { .. } => Slot::$variant as usize,)*
-                }
-            }
-        }
-    };
+    // `with cases` once made a struct of a case per variant for the old
+    // view's `switch`; the new one (`rx::switch`) takes cases by key.
+    ([cases] $name:ident; $($variant:ident),*) => {};
 }
 
 /// The `match` behind `open_enum!`'s conversions: one arm per variant,
@@ -201,19 +179,6 @@ mod tests {
             Two(char, f32),
             Named { width: f32, label: &'static str },
         }
-    }
-
-    /// `with cases`: a field per variant, picked by the variant whatever
-    /// its fields.
-    #[test]
-    fn cases_have_a_field_per_variant() {
-        use crate::view::switch::CaseList;
-        type Cases = sample_views::Cases<crate::view::Div<'static>, crate::view::Div<'static>, crate::view::Div<'static>, crate::view::Div<'static>>;
-        let keys = [Sample::Unit, Sample::One(1), Sample::Two('a', 1.0), Sample::Named { width: 1.0, label: "x" }];
-        let indices: alloc::vec::Vec<usize> = keys.iter().map(<Cases as CaseList<'static, Sample>>::index).collect();
-        assert_eq!(indices, [0, 1, 2, 3]);
-        let all: Cases = sample_views::Cases { Unit: crate::view::column(), One: crate::view::column(), Two: crate::view::row(), Named: crate::view::column() };
-        assert_eq!(CaseList::<'static, Sample>::into_cases(all).len(), 4);
     }
 
     #[test]

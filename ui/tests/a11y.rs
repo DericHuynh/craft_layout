@@ -1,8 +1,10 @@
 //! The accessibility tree assistive technology sees through the web host.
 
 use craft_ui::a11y::Role;
-use craft_ui::components::*;
-use craft_ui::prelude::*;
+use craft_ui::components::IconName;
+use craft_ui::rx::components::{Button, Link, Popover};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx;
 use craft_ui::web::WebApp;
 
 /// The ids this file names.
@@ -25,16 +27,16 @@ impl craft_ui::name::IdKey for Ids {}
 
 #[test]
 fn the_tree_names_roles_and_follows_focus() {
-    let mut web = WebApp::new(400.0, 300.0, |cx| {
-        let count = cx.signal(0);
+    let mut web = WebApp::rx(400.0, 300.0, |cx| {
+        let count = cx.input(0);
         column()
             .child(column().role(Role::Heading(1)).child("Settings"))
             .child(column().child("Plain words"))
-            .child(button().id(Ids::Save).w_16().h_8().on_click(move |_| count.set_with(|c| c + 1)).child("Save"))
-            .child(button().id(Ids::Close).size_8().aria_label("Close").child("×"))
-            .child(Link::new().id(Ids::Docs).href(craft_ui::url::Url::from_static("https://example.com")).child("Docs"))
-            .child(text(move || format!("saved {}", count.get())))
-            .into_view()
+            .child(rx::button().id(Ids::Save).w_16().h_8().on_click(move |cx| cx[count] += 1).child("Save"))
+            .child(rx::button().id(Ids::Close).size_8().aria_label("Close").child("×"))
+            .child(column().id(Ids::Docs).child(Link::new("Docs").href(craft_ui::url::Url::from_static("https://example.com"))))
+            .child(text(move |cx| format!("saved {}", cx[count])))
+            .into()
     });
     web.frame(0.0);
     let tree = web.harness().accessibility();
@@ -67,22 +69,22 @@ fn the_tree_names_roles_and_follows_focus() {
 
 #[test]
 fn hidden_elements_are_not_exposed() {
-    let (_root, ()) = root(|cx| {
-        let shown = cx.signal(true);
-        let app = Harness::mount(cx, 200.0, 100.0, column().child(show(move || shown.get(), |_| column().child("Secret").into_view())).into_view());
-        assert!(app.accessibility().iter().any(|n| n.name == "Secret"));
-        shown.set(false);
-        assert!(!app.accessibility().iter().any(|n| n.name == "Secret"));
-    });
+    let shown = HostCell::new(true);
+    let s = shown.clone();
+    let app = Harness::rx(200.0, 100.0, move |_| column().child(show(move |cx| s.get(cx), |_| column().child("Secret").into())).into());
+    assert!(app.accessibility().iter().any(|n| n.name == "Secret"));
+    shown.set(false);
+    settle();
+    assert!(!app.accessibility().iter().any(|n| n.name == "Secret"));
 }
 
 #[test]
 fn icon_only_buttons_have_names() {
-    let mut web = WebApp::new(300.0, 200.0, |_| {
+    let mut web = WebApp::rx(300.0, 200.0, |_| {
         column()
-            .child(Button::new().id(Ids::Prev).icon(IconName::ChevronLeft))
-            .child(Button::new().id(Ids::Del).icon(IconName::Close).tooltip("Remove item"))
-            .into_view()
+            .child(Button::new("").id(Ids::Prev).icon(IconName::ChevronLeft))
+            .child(Button::new("").id(Ids::Del).icon(IconName::Close).tooltip("Remove item"))
+            .into()
     });
     web.frame(0.0);
     let tree = web.harness().accessibility();
@@ -96,24 +98,26 @@ fn icon_only_buttons_have_names() {
 /// and focus returns to the trigger when it closes (as with Escape).
 #[test]
 fn a_popover_menu_works_from_the_keyboard() {
-    let (_root, ()) = root(|cx| {
-        let chosen = cx.signal("nothing");
-        let view = row().items_center()
+    let mut app = Harness::rx(400.0, 300.0, |cx| {
+        let chosen = cx.input("nothing");
+        let open = cx.input(false);
+        row().items_center()
             .child(
-                Popover::new().id(Ids::Menu).trigger(Button::new().id(Ids::Open).label("Actions")).content(move |_, state| {
+                Popover::new().id(Ids::Menu).open(open).trigger(Button::new("Actions").id(Ids::Open)).content(move |_| {
                     column()
                         .children(["Rename", "Delete"].into_iter().map(move |label| {
-                            button().child(label).on_click(move |_| {
-                                chosen.set(label);
-                                state.dismiss();
+                            rx::button().child(label).on_click(move |cx| {
+                                cx[chosen] = label;
+                                cx[open] = false;
                             })
                         }))
-                        .into_view()
+                        .into()
                 }),
             )
-            .child(Button::new().id(Ids::After).label("After"))
-            .into_view();
-        let mut app = Harness::mount(cx, 400.0, 300.0, view);
+            .child(Button::new("After").id(Ids::After))
+            .child(text(move |cx| String::from(cx[chosen])).id(Ids::Docs))
+            .into()
+    });
         let focused = |app: &Harness| app.accessibility().into_iter().find(|node| node.focused).map(|node| node.name);
         app.press(Key::Tab);
         assert_eq!(focused(&app).as_deref(), Some("Actions"));
@@ -128,7 +132,7 @@ fn a_popover_menu_works_from_the_keyboard() {
         app.press(Key::Tab);
         assert_eq!(focused(&app).as_deref(), Some("Delete"));
         app.press(Key::Enter);
-        assert_eq!(chosen.get(), "Delete", "Enter chooses the item");
+        assert_eq!(app.text(Ids::Docs), "Delete", "Enter chooses the item");
         assert!(!app.exists("Rename"), "choosing closes the menu");
         assert_eq!(focused(&app).as_deref(), Some("Actions"), "focus returns to the trigger");
         app.press(Key::Space);
@@ -139,7 +143,6 @@ fn a_popover_menu_works_from_the_keyboard() {
         assert_eq!(focused(&app).as_deref(), Some("Actions"), "and focus returns");
         app.press(Key::Tab);
         assert_eq!(focused(&app).as_deref(), Some("After"), "with the menu closed, Tab moves on");
-    });
 }
 
 /// With the pointer: a press outside closes the menu, a press on its
@@ -147,13 +150,13 @@ fn a_popover_menu_works_from_the_keyboard() {
 /// and the next click opens it again.
 #[test]
 fn a_popover_menu_closes_on_outside_and_trigger_presses() {
-    let mut app = Harness::new(400.0, 300.0, |_| {
+    let mut app = Harness::rx(400.0, 300.0, |_| {
         // The menu opens below its trigger; the other box is clear of it.
         row().items_center()
             .justify_between()
-            .child(Popover::new().id(Ids::Menu).trigger(Button::new().id(Ids::Open).label("Actions")).content(|_, _| column().child("Rename").into_view()))
+            .child(Popover::new().id(Ids::Menu).trigger(Button::new("Actions").id(Ids::Open)).content(|_| column().child("Rename").into()))
             .child(column().id(Ids::Elsewhere).size_16())
-            .into_view()
+            .into()
     });
     app.click(Ids::Open);
     assert!(app.exists("Rename"));

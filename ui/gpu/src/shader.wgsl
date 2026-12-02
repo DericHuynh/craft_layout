@@ -22,6 +22,8 @@ const BORDER: u32 = 4u;
 const FILL_PATH: u32 = 5u;
 const STROKE_PATH: u32 = 6u;
 const COMPOSITE: u32 = 7u;
+// An image (`craft_ui::image`) over `rect`: its texture is bound as `layer`.
+const IMAGE: u32 = 8u;
 
 /// The target a pass draws into: the device pixels from `origin`, `size`
 /// of them (the frame's texture, or a layer holding part of the frame).
@@ -48,7 +50,7 @@ struct VOut {
 
 @vertex
 fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VOut {
-    let bounds = inst[i * 9u];
+    let bounds = inst[i * 10u];
     var corners = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
     let corner = corners[v];
     let x = mix(bounds.x, bounds.z, corner.x);
@@ -97,6 +99,21 @@ fn span_cover(lo: f32, hi: f32, c: f32, half: f32) -> f32 {
 /// rectangle), the distance to its outline on corners and under rotation.
 /// Radii are clamped to half the shorter side, as `roundRect` clamps them.
 fn rrect_cover(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, m: Map) -> f32 {
+    return shape_cover(p, rect, radii, 2.0, m);
+}
+
+/// A corner exponent as instances carry it (`encode::gpu_corners`): from 1
+/// up convex; a negative `−m` the concave curve of exponent `m` (a notch
+/// from 10³); and anything else (an unused slot's zero) round.
+fn corner_n(v: f32) -> f32 {
+    return select(2.0, v, v >= 1.0 || v < 0.0);
+}
+
+/// `rrect_cover` with superellipse corners of exponent `n` (`Style::corners`):
+/// in a corner's square, the distance to `|x/r|ⁿ + |y/r|ⁿ = 1` estimated as
+/// the `n`-norm's excess over `r` divided by its gradient's length (exact
+/// for a circle, `n = 2`).
+fn shape_cover(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, n: f32, m: Map) -> f32 {
     let w = max(rect.z, 0.0);
     let h = max(rect.w, 0.0);
     if w <= 0.0 || h <= 0.0 {
@@ -114,7 +131,28 @@ fn rrect_cover(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, m: Map) -> f32 {
     let scale = scale_of(m);
     let k = abs(q) - (half - vec2(r));
     if r > 0.0 && k.x > 0.0 && k.y > 0.0 {
-        return clamp(0.5 - (length(k) - r) * scale, 0.0, 1.0);
+        if n == 2.0 {
+            return clamp(0.5 - (length(k) - r) * scale, 0.0, 1.0);
+        }
+        if n < 0.0 {
+            // Concave (`corner_n`): the pixel's distances from the box's
+            // corner, in radii, past the mirrored curve `aᵐ + bᵐ = 1`.
+            let a = max(vec2(r) - k, vec2(0.0)) / r;
+            let mm = -n;
+            if mm >= 1000.0 {
+                // A notch: its square is cut out.
+                return clamp(0.5 - r * (1.0 - max(a.x, a.y)) * scale, 0.0, 1.0);
+            }
+            let norm = pow(pow(a.x, mm) + pow(a.y, mm), 1.0 / mm);
+            let grad = length(pow(a / max(norm, 1e-6), vec2(mm - 1.0)));
+            let d = r * (1.0 - norm) / max(grad, 1e-6);
+            return clamp(0.5 - d * scale, 0.0, 1.0);
+        }
+        let u = k / r;
+        let norm = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
+        let grad = length(pow(u / max(norm, 1e-6), vec2(n - 1.0)));
+        let d = r * (norm - 1.0) / max(grad, 1e-6);
+        return clamp(0.5 - d * scale, 0.0, 1.0);
     }
     if axis_aligned(m) {
         let hp = half_pixel(m);
@@ -125,17 +163,54 @@ fn rrect_cover(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, m: Map) -> f32 {
     return clamp(0.5 - d * scale, 0.0, 1.0);
 }
 
+/// The distance from `p` to the outline of a box with concave corners
+/// (`corner_n` below 0), in local units: in the quadrant of `p`'s nearest
+/// corner, the nearest of the side past the cut on each axis and the cut
+/// itself (a scoop's arc about the box's corner, the mirrored curve by its
+/// gradient's estimate, or a notch's two edges).
+fn concave_path_distance(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>, n: f32) -> f32 {
+    let half = max(rect.zw, vec2(0.0)) * 0.5;
+    let q = p - (rect.xy + half);
+    let r4 = max(radii, vec4(0.0));
+    var r = r4.x;
+    if q.x >= 0.0 && q.y < 0.0 { r = r4.y; }
+    if q.x >= 0.0 && q.y >= 0.0 { r = r4.z; }
+    if q.x < 0.0 && q.y >= 0.0 { r = r4.w; }
+    // In from the corner's two sides.
+    let u = half - abs(q);
+    // The horizontal side from the cut on, and the vertical one.
+    var d = select(length(u - vec2(r, 0.0)), abs(u.y), u.x >= r);
+    d = min(d, select(length(u - vec2(0.0, r)), abs(u.x), u.y >= r));
+    if r > 0.0 && u.x >= 0.0 && u.y >= 0.0 && u.x <= r && u.y <= r {
+        let mm = -n;
+        if mm >= 1000.0 {
+            // A notch's two edges.
+            d = min(d, min(abs(u.x - r), abs(u.y - r)));
+        } else if mm == 2.0 {
+            d = min(d, abs(length(u) - r));
+        } else {
+            let a = u / r;
+            let norm = pow(pow(a.x, mm) + pow(a.y, mm), 1.0 / mm);
+            let grad = length(pow(a / max(norm, 1e-6), vec2(mm - 1.0)));
+            d = min(d, abs(r * (1.0 - norm) / max(grad, 1e-6)));
+        }
+    }
+    return d;
+}
+
 fn clip_cover(first: u32, pos: vec2<f32>) -> f32 {
     var cover = 1.0;
     var at = first;
     for (var depth = 0u; depth < 32u && at != NONE; depth++) {
-        let c = at * 4u;
+        let c = at * 5u;
         let c0 = clips[c];
         let c1 = clips[c + 1u];
         let c2 = clips[c + 2u];
         let c3 = clips[c + 3u];
+        // The clip's whole-pixel shift, taken off first: exact.
+        let shift = clips[c + 4u].xy;
         let m = Map(c0.x, c0.y, c0.z, c0.w, c1.x, c1.y);
-        cover *= rrect_cover(apply(m, pos), vec4(c1.zw, c2.xy), vec4(c2.zw, c3.xy), m);
+        cover *= shape_cover(apply(m, pos - shift), vec4(c1.zw, c2.xy), vec4(c2.zw, c3.xy), corner_n(c3.w), m);
         at = bitcast<u32>(c3.z);
     }
     return cover;
@@ -496,14 +571,18 @@ struct Ctx {
 }
 
 fn context(input: VOut) -> Ctx {
-    let b = input.id * 9u;
+    let b = input.id * 10u;
     // Device pixels, wherever the target holds them.
     let pos = input.pos.xy + u.origin;
     let v1 = inst[b + 1u];
     let v2 = inst[b + 2u];
     let m = Map(v1.x, v1.y, v1.z, v1.w, v2.x, v2.y);
+    // The instance's whole-pixel shift comes off before its map: a pixel's
+    // place relative to the instance, and so its value, is the same at any
+    // shift.
+    let shift = inst[b + 9u].xy;
     return Ctx(
-        b, pos, bitcast<u32>(v2.z), bitcast<u32>(v2.w), m, apply(m, pos),
+        b, pos, bitcast<u32>(v2.z), bitcast<u32>(v2.w), m, apply(m, pos - shift),
         inst[b + 3u], inst[b + 4u], inst[b + 5u], inst[b + 6u], inst[b + 7u], inst[b + 8u],
     );
 }
@@ -534,10 +613,10 @@ fn fs_box(input: VOut) -> @location(0) vec4<f32> {
     var cover = 1.0;
     switch c.kind {
         case FILL: {
-            cover = rrect_cover(p, rect, radii, m);
+            cover = shape_cover(p, rect, radii, corner_n(pa.x), m);
         }
         case GRADIENT: {
-            cover = rrect_cover(p, rect, radii, m);
+            cover = shape_cover(p, rect, radii, corner_n(pc.x), m);
             let gkind = bitcast<u32>(pa.x);
             var t = 0.0;
             if gkind == 0u {
@@ -558,7 +637,7 @@ fn fs_box(input: VOut) -> @location(0) vec4<f32> {
             cover = blurred(p, rect, radii, pa.x, m);
         }
         case INSET: {
-            cover = (1.0 - blurred(p, pa, pb, pc.x, m)) * rrect_cover(p, rect, radii, m);
+            cover = (1.0 - blurred(p, pa, pb, pc.x, m)) * shape_cover(p, rect, radii, corner_n(pc.y), m);
         }
         case BORDER: {
             let width = pa.x;
@@ -567,7 +646,15 @@ fn fs_box(input: VOut) -> @location(0) vec4<f32> {
             let outer_radii = select(vec4(0.0), radii + vec4(half), radii > vec4(0.0));
             let inner = vec4(rect.xy + vec2(half), max(rect.zw - vec2(width), vec2(0.0)));
             let inner_radii = max(radii - vec4(half), vec4(0.0));
-            cover = max(rrect_cover(p, outer, outer_radii, m) - rrect_cover(p, inner, inner_radii, m), 0.0);
+            let n = corner_n(pa.z);
+            if n < 0.0 {
+                // Concave corners: the stroke of the middle path, as the
+                // canvas strokes it (a concave corner's offset is no concave
+                // corner of the offset box).
+                cover = clamp(0.5 + (half - concave_path_distance(p, rect, radii, n)) * scale_of(m), 0.0, 1.0);
+            } else {
+                cover = max(shape_cover(p, outer, outer_radii, n, m) - shape_cover(p, inner, inner_radii, n, m), 0.0);
+            }
             if pa.y > 0.5 {
                 cover *= dash_cover(along(p, rect, radii), scale_of(m));
             }
@@ -575,6 +662,28 @@ fn fs_box(input: VOut) -> @location(0) vec4<f32> {
         case COMPOSITE: {
             // The layer holds the device pixels from its origin, `pa.xy`.
             out = textureLoad(layer, vec2<i32>(floor(c.pos) - c.pa.xy), 0) * c.color.a;
+        }
+        case IMAGE: {
+            // The local point's place in the image, filtered between the
+            // four nearest pixels (straight alpha in the texture).
+            cover = shape_cover(p, rect, vec4(0.0), 2.0, m);
+            let size = vec2<f32>(textureDimensions(layer));
+            let t = clamp((p - rect.xy) / max(rect.zw, vec2(1e-6)), vec2(0.0), vec2(1.0)) * size - 0.5;
+            let base = floor(t);
+            let fr = t - base;
+            let hi = vec2<i32>(size) - 1;
+            let i0 = clamp(vec2<i32>(base), vec2(0), hi);
+            let i1 = clamp(vec2<i32>(base) + 1, vec2(0), hi);
+            // Premultiplied before filtering, so transparent pixels lend no color.
+            let s00 = textureLoad(layer, i0, 0);
+            let s10 = textureLoad(layer, vec2(i1.x, i0.y), 0);
+            let s01 = textureLoad(layer, vec2(i0.x, i1.y), 0);
+            let s11 = textureLoad(layer, i1, 0);
+            let p00 = vec4(s00.rgb * s00.a, s00.a);
+            let p10 = vec4(s10.rgb * s10.a, s10.a);
+            let p01 = vec4(s01.rgb * s01.a, s01.a);
+            let p11 = vec4(s11.rgb * s11.a, s11.a);
+            out = mix(mix(p00, p10, fr.x), mix(p01, p11, fr.x), fr.y) * c.color.a;
         }
         default: {
             cover = 0.0;

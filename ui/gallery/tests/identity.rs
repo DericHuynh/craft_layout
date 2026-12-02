@@ -5,7 +5,7 @@
 use craft_ui::name::Message;
 use craft_ui::strings::{self, Locale};
 use craft_ui::web::WebApp;
-use craft_ui_gallery::{GalleryMessage, gallery};
+use craft_ui_gallery::GalleryMessage;
 
 /// Text in `run` outside `⟦…⟧` keys that has a letter: a literal.
 fn literal(run: &str) -> Option<String> {
@@ -26,7 +26,7 @@ fn literal(run: &str) -> Option<String> {
 #[test]
 fn every_page_shows_only_messages() {
     strings::set_locale(Locale::Identity);
-    let mut app = WebApp::new(1280.0, 820.0, gallery);
+    let mut app = WebApp::rx(1280.0, 820.0, craft_ui_gallery::app);
     app.frame(0.0);
     let mut literals = Vec::new();
     for page in ["Dashboard", "Tasks", "Controls", "Data", "Overlays", "Lists"] {

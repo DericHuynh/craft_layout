@@ -1,0 +1,178 @@
+//! Focus: what takes it, the order Tab follows, modals and scopes, where it returns, and arrow navigation.
+
+#[allow(unused_imports)]
+use super::*;
+
+impl Graph {
+    /// Whether it takes focus: focusable and not disabled (a disabled
+    /// control takes no focus, as in HTML).
+    pub(crate) fn takes_focus(data: &Node) -> bool {
+        data.focusable && !data.extra().and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.disabled)
+    }
+
+    /// Where focus goes when the scope `el` opens: its first Tab stop;
+    /// else its selected focusable element (the chosen option); else its
+    /// first focusable one.
+    pub(crate) fn entry_focus(&self, el: El) -> Option<El> {
+        let mut focusable = Vec::new();
+        let mut stack = alloc::vec![el];
+        while let Some(at) = stack.pop() {
+            let Some(data) = self.data(at) else { continue };
+            if !Self::exposed(data) {
+                continue;
+            }
+            if Self::takes_focus(data) {
+                if !data.skip_tab {
+                    return Some(at);
+                }
+                focusable.push(at);
+            }
+            stack.extend(self.reading_children(at, &[]).into_iter().rev());
+        }
+        let selected = |&at: &El| self.data(at).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.selected == Some(true));
+        focusable.iter().copied().find(selected).or_else(|| focusable.first().copied())
+    }
+
+    pub(crate) fn focus_order(&self) -> Vec<El> {
+        let anchored = self.anchored_overlays();
+        let mut order = Vec::new();
+        // Inside an open modal, Tab cycles through it alone, with the
+        // overlays anchored inside it.
+        let root = self.top_modal().unwrap_or(self.body);
+        let mut stack = alloc::vec![root];
+        while let Some(el) = stack.pop() {
+            let Some(data) = self.data(el) else { continue };
+            if !Self::exposed(data) {
+                continue;
+            }
+            if Self::takes_focus(data) && !data.skip_tab {
+                order.push(el);
+            }
+            stack.extend(self.reading_children(el, &anchored).into_iter().rev());
+        }
+        order
+    }
+
+    /// `el` is going (removed or turned inert): focus inside an overlay
+    /// goes back to what it is anchored to, and a focus scope gives focus
+    /// back to what had it when it opened, if focus was inside it (or
+    /// nowhere).
+    pub(super) fn release_focus(&mut self, el: El) {
+        if let Some(back) = self.focus_return_for(el) {
+            self.focus.focus_return = Some(back);
+        }
+        if let Some(at) = self.focus.modals.iter().position(|&(modal, ..)| modal == el) {
+            let (_, opener, visible, _) = self.focus.modals.remove(at);
+            let inside = self.focus.focused.is_none_or(|focused| self.path(focused).contains(&el));
+            if inside && let Some(opener) = opener.filter(|&opener| self.data(opener).is_some() && !self.path(opener).contains(&el)) {
+                self.focus.focus_return = Some((opener, visible));
+            }
+            if self.focus.modal_focus.is_some_and(|(modal, _)| modal == el) {
+                self.focus.modal_focus = None;
+            }
+        }
+    }
+
+    /// If the focused element is inside `el`, which is going, and `el` is
+    /// in an overlay anchored to an element: where focus goes back to.
+    pub(super) fn focus_return_for(&self, el: El) -> Option<(El, bool)> {
+        let focused = self.focus.focused?;
+        let path = self.path(focused);
+        if !path.contains(&el) {
+            return None;
+        }
+        let root = *path.iter().find(|&&at| self.parent(at) == Some(self.overlay))?;
+        let to = self.data(root)?.anchor()?.to?;
+        let visible = self.data(focused).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
+        Some((self.first_focusable(to).unwrap_or(to), visible))
+    }
+
+    /// Set or clear `FOCUS_WITHIN` on `el` and every ancestor.
+    pub(crate) fn set_focus_within(&mut self, el: El, on: bool) {
+        let mut at = Some(el);
+        while let Some(current) = at {
+            self.set_state_bit(current, FOCUS_WITHIN, on);
+            at = self.parent(current);
+        }
+    }
+
+    /// The newest open modal overlay.
+    pub(crate) fn top_modal(&self) -> Option<El> {
+        self.focus.modals.iter().rev().filter(|&&(.., trap)| trap).map(|&(el, ..)| el).find(|&el| self.data(el).is_some())
+    }
+
+    /// Whether `path` passes through an open focus scope.
+    pub(crate) fn in_focus_scope(&self, path: &[El]) -> bool {
+        self.focus.modals.iter().any(|&(el, ..)| path.contains(&el))
+    }
+
+    /// The runs of `el`'s text with styles of their own (`text_spans`).
+    /// The focusable element arrow navigation moves to from the focused one
+    /// in `direction` (`(dx, dy)`, one of the four), inside the nearest
+    /// ancestor that navigates by arrows: of the candidates wholly past the
+    /// focused element's edge that way, the one nearest along the arrow,
+    /// with misalignment across it weighted heavily, so Right from a button
+    /// lands on what is beside it, not on something far up the next column
+    /// that comes first in the tree.
+    pub(crate) fn spatial_next(&self, direction: (f32, f32)) -> Option<El> {
+        let from = self.focus.focused?;
+        let region = self.path(from).into_iter().find(|&el| el != from && self.data(el).and_then(|d| d.extra()).is_some_and(|x| x.arrows))?;
+        let here = self.bounds(from)?;
+        let mut best: Option<(f32, El)> = None;
+        let mut stack = alloc::vec![region];
+        while let Some(at) = stack.pop() {
+            let Some(data) = self.data(at) else { continue };
+            if !Self::exposed(data) { continue; }
+            if at != from && Self::takes_focus(data) && let Some(b) = self.bounds(at) {
+                let (dx, dy) = direction;
+                // Along the arrow: how far past our edge it starts (it must
+                // be past it); across it: how far apart the centers are.
+                let along = if dx > 0.0 { b.x - here.right() } else if dx < 0.0 { here.x - b.right() } else if dy > 0.0 { b.y - here.bottom() } else { here.y - b.bottom() };
+                let across = if dx != 0.0 { ((b.y + b.height / 2.0) - (here.y + here.height / 2.0)).abs() } else { ((b.x + b.width / 2.0) - (here.x + here.width / 2.0)).abs() };
+                if along >= -0.5 {
+                    let score = along.max(0.0) + 2.0 * across;
+                    if best.is_none_or(|(s, _)| score < s) { best = Some((score, at)); }
+                }
+            }
+            stack.extend(self.children(at));
+        }
+        best.map(|(_, el)| el)
+    }
+
+    /// Scrolls the scroll containers around the element waiting to be
+    /// revealed, innermost first, each by the least that shows it
+    /// (`block: "nearest"`): an element taller or wider than the container
+    /// shows its start.
+    pub(super) fn reveal(&mut self, el: El) {
+        let Some(mut target) = self.bounds(el) else { return };
+        let mut at = self.scroller_of(el);
+        while let Some(scroller) = at {
+            let (Some(view), Some(state)) = (self.bounds(scroller), self.data(scroller).and_then(|d| d.scroll())) else { break };
+            let nearest = |start: f32, end: f32, lo: f32, hi: f32| -> f32 {
+                if start < lo || end - start > hi - lo { start - lo } else if end > hi { end - hi } else { 0.0 }
+            };
+            let dx = if state.x { nearest(target.x, target.right(), view.x, view.right()) } else { 0.0 };
+            let dy = if state.y { nearest(target.y, target.bottom(), view.y, view.bottom()) } else { 0.0 };
+            if dx != 0.0 || dy != 0.0 {
+                let before = state.offset;
+                self.scroll_to(scroller, (before.0 + dx, before.1 + dy));
+                let after = self.data(scroller).and_then(|d| d.scroll()).map_or(before, |s| s.offset);
+                target.x -= after.0 - before.0;
+                target.y -= after.1 - before.1;
+            }
+            at = self.scroller_of(scroller);
+        }
+    }
+
+    /// The nearest scroll container around `el`.
+    pub(super) fn scroller_of(&self, el: El) -> Option<El> {
+        let mut at = self.parent(el);
+        while let Some(p) = at {
+            if self.data(p).is_some_and(|data| data.scroll().is_some()) {
+                return Some(p);
+            }
+            at = self.parent(p);
+        }
+        None
+    }
+}

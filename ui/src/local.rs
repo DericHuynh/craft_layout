@@ -31,14 +31,15 @@ impl<T: 'static> Local<T> {
 
 /// Declare UI-global statics: `thread_local!` with `std`, [`Local`] without.
 macro_rules! ui_local {
-    ($(static $name:ident: $ty:ty = $init:expr;)*) => {
+    ($($(#[$meta:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr;)*) => {
         #[cfg(feature = "std")]
         std::thread_local! {
-            $(static $name: $ty = $init;)*
+            $($(#[$meta])* $vis static $name: $ty = $init;)*
         }
         $(
             #[cfg(not(feature = "std"))]
-            static $name: $crate::local::Local<$ty> = $crate::local::Local::new(|| $init);
+            $(#[$meta])*
+            $vis static $name: $crate::local::Local<$ty> = $crate::local::Local::new(|| $init);
         )*
     };
 }

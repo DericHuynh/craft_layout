@@ -35,15 +35,50 @@
 use crate::alloc_prelude::*;
 use crate::components::IconName;
 use crate::name::Message;
-use crate::reactive::Scope;
+
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+/// A text a message has beside its value, translated with it (Fluent's
+/// attributes): what a control shows or says apart from its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MessagePart {
+    /// What a tooltip says.
+    Tooltip,
+    /// The accessible name, where it differs from the value shown.
+    Label,
+    /// The accessible description.
+    Description,
+    /// What an empty field shows.
+    Placeholder,
+    /// The key that activates it, in this language.
+    AccessKey,
+}
+
+impl MessagePart {
+    pub const ALL: [MessagePart; 5] = [MessagePart::Tooltip, MessagePart::Label, MessagePart::Description, MessagePart::Placeholder, MessagePart::AccessKey];
+
+    /// Its name in keys and resource files: `tooltip`, `access-key`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            MessagePart::Tooltip => "tooltip",
+            MessagePart::Label => "label",
+            MessagePart::Description => "description",
+            MessagePart::Placeholder => "placeholder",
+            MessagePart::AccessKey => "access-key",
+        }
+    }
+}
+
 /// Text for the messages of type `M`.
 pub trait Strings<M>: 'static {
     fn text(&self, message: &M) -> String;
+
+    /// One of `message`'s other texts ([`MessagePart`]); `None` where
+    /// these strings have none for it, and what they are over answers.
+    fn part(&self, _message: &M, _part: MessagePart) -> Option<String> { None }
 
     /// Whether this has text for `message` (by default, every message):
     /// strings that answer only some messages pass the rest to what they
@@ -65,6 +100,10 @@ impl<M: 'static> Strings<M> for Layered<M> {
     fn text(&self, message: &M) -> String {
         if self.own.has(message) { self.own.text(message) } else { self.base.text(message) }
     }
+    fn part(&self, message: &M, part: MessagePart) -> Option<String> {
+        let own = if self.own.has(message) { self.own.part(message, part) } else { None };
+        own.or_else(|| self.base.part(message, part))
+    }
     fn has(&self, message: &M) -> bool { self.own.has(message) || self.base.has(message) }
 }
 
@@ -74,7 +113,10 @@ pub struct English;
 
 impl<M: Message> Strings<M> for English {
     fn text(&self, message: &M) -> String {
-        message.english()
+        message.english_marked()
+    }
+    fn part(&self, message: &M, part: MessagePart) -> Option<String> {
+        message.english_part(part)
     }
 }
 
@@ -126,50 +168,136 @@ pub fn locale() -> Locale {
 /// The strings provider for `M` in a subtree (`crate::inherit::Node`).
 struct Installed<M>(crate::inherit::Node<SharedStrings<M>>);
 
-impl<'a, 'p> Scope<'a, 'p> {
-    /// Use `strings` for messages of type `M` everywhere under this scope,
-    /// over what they inherit (`Inherit::DEFAULT`: the nearest strings above,
-    /// else English).
-    pub fn provide_strings<M: Message>(self, strings: impl Strings<M>) {
-        self.install_strings::<M>(None, Rc::new(strings), false);
-    }
-
-    /// As `provide_strings`, with `inherit` saying what they are over.
-    pub fn provide_strings_as<M: Message>(self, inherit: crate::inherit::Inherit<SharedStrings<M>>, strings: impl Strings<M>) {
-        self.install_strings::<M>(Some(inherit), Rc::new(strings), false);
-    }
-
-    pub(crate) fn install_strings<M: Message>(self, inherit: Option<crate::inherit::Inherit<SharedStrings<M>>>, strings: SharedStrings<M>, scope: bool) {
-        let above = self.use_context::<Installed<M>>().map(|installed| installed.0.clone());
-        let node = crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(English) as SharedStrings<M>, None, scope, |base| {
-            Rc::new(Layered { base, own: strings }) as SharedStrings<M>
-        });
-        self.provide(Installed::<M>(node));
-    }
+/// Strings for `M` over what the new API's context has above
+/// (`rx::with_strings`): the value to provide.
+pub(crate) fn rx_strings_node<M: Message>(inherit: Option<crate::inherit::Inherit<SharedStrings<M>>>, strings: SharedStrings<M>, scope: bool) -> impl core::any::Any {
+    let above = crate::rx::context::<Installed<M>>().map(|installed| installed.0.clone());
+    Installed::<M>(crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(English) as SharedStrings<M>, None, scope, |base| {
+        Rc::new(Layered { base, own: strings }) as SharedStrings<M>
+    }))
 }
 
-/// `children` with `strings` for messages of type `M`, in a scope of their
-/// own (see [`with_recipe`](crate::recipe::with_recipe)).
-pub fn with_strings<'a, M: Message>(strings: impl Strings<M>, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> crate::view::View<'b> + 'a) -> crate::view::View<'a> {
-    crate::view::provide_with(move |cx| cx.provide_strings::<M>(strings), children)
-}
 
-/// As `with_strings`, with `inherit` saying what they are over.
-pub fn with_strings_as<'a, M: Message>(inherit: crate::inherit::Inherit<SharedStrings<M>>, strings: impl Strings<M>, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> crate::view::View<'b> + 'a) -> crate::view::View<'a> {
-    crate::view::provide_with(move |cx| cx.provide_strings_as::<M>(inherit, strings), children)
-}
+
 
 /// `message`'s text where it is shown: in a tool locale, its key or
 /// pseudo-text; else through the nearest [`Strings`] for its type (in the
 /// scope running now), else its English.
 pub fn text<M: Message>(message: &M) -> String {
+    strip_isolates(&marked_text(message)).0
+}
+
+/// One of `message`'s other texts where it is shown ([`MessagePart`]): as
+/// [`text`] finds its value, falling back to its English. `None` when the
+/// message has no such text.
+pub fn part<M: Message>(message: &M, part: MessagePart) -> Option<String> {
+    marked_part(message, part).map(|marked| strip_isolates(&marked).0)
+}
+
+/// A message's other text with its inserted values marked for isolation.
+pub(crate) fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<String> {
+    let english = message.english_part(part)?;
+    Some(match locale() {
+        Locale::Identity => alloc::format!("⟦{}.{}⟧", message.encode(), part.name()),
+        Locale::Pseudo => pseudo(&english),
+        Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&english)),
+        _ => crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone())
+            .and_then(|strings| strings.part(message, part))
+            .unwrap_or(english),
+    })
+}
+
+/// `template` with each `{0}`, `{1}`, … replaced by that argument's text
+/// (`{{` and `}}` are braces): how a message's other texts are filled.
+#[doc(hidden)]
+pub fn fill(template: &str, args: &[Arg]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                out.push('}');
+            }
+            '{' => {
+                let mut index = 0usize;
+                for digit in chars.by_ref() {
+                    match digit.to_digit(10) {
+                        Some(d) => index = index * 10 + d as usize,
+                        None => break,
+                    }
+                }
+                if let Some(arg) = args.get(index) {
+                    out.push_str(&arg.text);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `value` marked as an inserted value of a message: right-to-left text in
+/// it (a name, say) does not reorder the sentence around it. The marks are
+/// removed before the text is shown; the range they cover is isolated by
+/// bidi, as U+2068 and U+2069 would, but the shown, read and copied text
+/// has no such characters (Fluent's isolation marks leak into all three).
+/// The English arms of [`messages!`](crate::messages) mark every argument;
+/// translations call this for theirs.
+pub fn isolate(value: impl AsRef<str>) -> String {
+    alloc::format!("\u{2068}{}\u{2069}", value.as_ref())
+}
+
+/// Text without its isolation marks (U+2068 … U+2069), and the byte ranges
+/// they marked.
+#[doc(hidden)]
+pub fn strip_isolates(marked: &str) -> (String, Vec<(u32, u32)>) {
+    let mut out = String::with_capacity(marked.len());
+    let mut ranges = Vec::new();
+    let mut open: Vec<u32> = Vec::new();
+    for ch in marked.chars() {
+        match ch {
+            '\u{2068}' => open.push(out.len() as u32),
+            '\u{2069}' => if let Some(start) = open.pop() {
+                // Nested marks: the outer range covers the inner one.
+                if open.is_empty() && start < out.len() as u32 { ranges.push((start, out.len() as u32)); }
+            },
+            _ => out.push(ch),
+        }
+    }
+    (out, ranges)
+}
+
+/// `text` with U+2068 … U+2069 around each of `ranges` (the inverse of
+/// [`strip_isolates`]).
+pub(crate) fn mark_isolates(text: &str, ranges: &[(u32, u32)]) -> String {
+    let mut out = String::with_capacity(text.len() + ranges.len() * 6);
+    let mut at = 0;
+    for &(a, b) in ranges {
+        let (a, b) = (a as usize, b as usize);
+        out.push_str(&text[at..a]);
+        out.push('\u{2068}');
+        out.push_str(&text[a..b]);
+        out.push('\u{2069}');
+        at = b;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// A message's text with its inserted values marked for isolation.
+pub(crate) fn marked_text<M: Message>(message: &M) -> String {
     match locale() {
         Locale::Identity => alloc::format!("⟦{}⟧", message.encode()),
-        Locale::Pseudo => pseudo(&message.english()),
-        Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&message.english())),
-        _ => match crate::reactive::ambient_context_value::<Installed<M>, _>(|installed| installed.0.resolved.clone()) {
+        Locale::Pseudo => pseudo(&message.english_marked()),
+        Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&message.english_marked())),
+        _ => match crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone()) {
             Some(strings) => strings.text(message),
-            None => message.english(),
+            None => message.english_marked(),
         },
     }
 }
@@ -206,10 +334,81 @@ pub fn pseudo(english: &str) -> String {
 pub trait MessageArg: Sized {
     /// As the English of a message shows it.
     fn english(&self) -> String;
+    /// The number it is, when it is one: what a translation selects a
+    /// plural form by ([`crate::intl::plural`]).
+    fn quantity(&self) -> Option<crate::intl::Quantity> { None }
     /// Its part of a message's key: stable, not `Debug`.
     fn encode(&self) -> String;
     /// From its part of a key.
     fn decode(key: &str) -> Option<Self>;
+}
+
+/// One argument of a message as a translation reads it: its text where
+/// the message is shown (marked for isolation), and its number when it is
+/// one. What compiled resources (`craft_ui_strings`) are written against.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub text: String,
+    pub quantity: Option<crate::intl::Quantity>,
+}
+
+impl Arg {
+    pub fn of<A: MessageArg>(value: &A) -> Self {
+        Arg { text: isolate(value.english()), quantity: value.quantity() }
+    }
+}
+
+/// Whether `template` is well formed for `count` arguments: each `{N}` has
+/// `N < count`, and every other brace is doubled. `messages!` asserts it of
+/// a message's other texts while the app is built.
+#[doc(hidden)]
+pub const fn template_fits(template: &str, count: usize) -> bool {
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                i += 2;
+                continue;
+            }
+            let (mut j, mut index, mut digits) = (i + 1, 0usize, 0usize);
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                index = index * 10 + (bytes[j] - b'0') as usize;
+                j += 1;
+                digits += 1;
+            }
+            if digits == 0 || j >= bytes.len() || bytes[j] != b'}' || index >= count {
+                return false;
+            }
+            i = j + 1;
+        } else if bytes[i] == b'}' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+                i += 2;
+            } else {
+                return false;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+/// Whether two strings are equal, where `==` is not `const` yet.
+#[doc(hidden)]
+pub const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 macro_rules! number_args {
@@ -217,6 +416,10 @@ macro_rules! number_args {
         $(impl MessageArg for $ty {
             fn english(&self) -> String {
                 alloc::format!("{self}")
+            }
+
+            fn quantity(&self) -> Option<crate::intl::Quantity> {
+                Some(crate::intl::Quantity::from(*self))
             }
 
             fn encode(&self) -> String {
@@ -321,6 +524,11 @@ pub fn split_key<'k>(key: &'k str, namespace: &str) -> Option<(&'k str, Vec<&'k 
 /// not `Debug`) and its use as another message's argument are made. The
 /// key's namespace is the enum's name unless `as "…"` gives another.
 ///
+/// A message can have other texts beside its value ([`MessagePart`]), in
+/// braces after it: `Save(String) => "Save {0}" { Tooltip: "Save {0} to disk", AccessKey: "S" }`.
+/// The value uses every argument (`format!` checks it); the other texts
+/// may use any of them, as `{0}`, `{1}`.
+///
 /// ```
 /// craft_ui::messages! {
 ///     /// What the issue tracker says.
@@ -345,7 +553,7 @@ macro_rules! messages {
         $vis:vis enum $name:ident in $views:ident $(as $ns:literal)? {
             $(
                 $(#[$vmeta:meta])*
-                $variant:ident $( ( $($t:ty),* $(,)? ) )? => $fmt:literal
+                $variant:ident $( ( $($t:ty),* $(,)? ) )? => $fmt:literal $( { $( $part:ident : $pfmt:literal ),* $(,)? } )?
             ),* $(,)?
         }
     ) => {
@@ -360,11 +568,84 @@ macro_rules! messages {
         impl $name {
             /// The namespace of this enum's keys.
             pub const NAMESPACE: &'static str = $crate::__messages_ns!($name $(, $ns)?);
+
+            /// This message's arguments, as a translation reads them.
+            #[doc(hidden)]
+            pub fn __args(&self) -> $crate::__private::Vec<$crate::strings::Arg> {
+                $crate::__messages_arms!(@args self; $name; []; $( [$variant $( ( $($t),* ) )?] )*)
+            }
+
+            /// The name of this message's variant.
+            #[doc(hidden)]
+            pub fn __variant(&self) -> &'static str {
+                match self {
+                    $( $name::$variant { .. } => ::core::stringify!($variant), )*
+                }
+            }
+
+            /// The English of `part` of the message named `variant`, its
+            /// arguments as `{0}`, `{1}`: `None` when it has no such text.
+            #[doc(hidden)]
+            pub const fn __part_template(variant: &str, part: $crate::strings::MessagePart) -> ::core::option::Option<&'static str> {
+                $(
+                    if $crate::strings::str_eq(variant, ::core::stringify!($variant)) {
+                        $( $(
+                            if ::core::matches!(part, $crate::strings::MessagePart::$part) {
+                                return ::core::option::Option::Some($pfmt);
+                            }
+                        )* )?
+                        return ::core::option::Option::None;
+                    }
+                )*
+                let _ = part;
+                ::core::option::Option::None
+            }
+
+            /// How many arguments the message named `variant` has; `None`
+            /// when there is none of that name. Compiled resources check
+            /// their placeholders against it while they are built.
+            #[doc(hidden)]
+            pub const fn __arity(variant: &str) -> ::core::option::Option<usize> {
+                $(
+                    if $crate::strings::str_eq(variant, ::core::stringify!($variant)) {
+                        return ::core::option::Option::Some(0usize $( $( + $crate::__messages_one!($t) )* )?);
+                    }
+                )*
+                ::core::option::Option::None
+            }
         }
+
+        // A message's other texts name only arguments it has.
+        const _: () = {
+            $( $( $(
+                ::core::assert!(
+                    match $name::__arity(::core::stringify!($variant)) {
+                        ::core::option::Option::Some(count) => $crate::strings::template_fits($pfmt, count),
+                        ::core::option::Option::None => false,
+                    },
+                    ::core::concat!("the ", ::core::stringify!($part), " of ", ::core::stringify!($variant), " names an argument the message does not have, or has a brace that is not doubled")
+                );
+            )* )? )*
+        };
 
         impl $crate::name::Message for $name {
             fn english(&self) -> $crate::__private::String {
+                $crate::strings::strip_isolates(&self.english_marked()).0
+            }
+
+            fn english_marked(&self) -> $crate::__private::String {
                 $crate::__messages_arms!(@english self; $name; []; $( [$variant $( ( $($t),* ) )? => $fmt] )*)
+            }
+
+            fn arg_texts(&self) -> $crate::__private::Vec<$crate::__private::String> {
+                self.__args().into_iter().map(|arg| arg.text).collect()
+            }
+
+            fn english_part(&self, part: $crate::strings::MessagePart) -> ::core::option::Option<$crate::__private::String> {
+                match Self::__part_template(self.__variant(), part) {
+                    ::core::option::Option::Some(template) => ::core::option::Option::Some($crate::strings::fill(template, &self.__args())),
+                    ::core::option::Option::None => ::core::option::Option::None,
+                }
             }
 
             fn encode(&self) -> $crate::__private::String {
@@ -394,6 +675,15 @@ macro_rules! messages {
     };
 }
 
+/// One, for each argument type counted.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __messages_one {
+    ($t:ty) => {
+        1usize
+    };
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __messages_ns {
@@ -420,7 +710,7 @@ macro_rules! __messages_arms {
         $crate::__messages_arms!(@english_tuple $e; $name; [$($arms)*]; $v; $fmt; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
     };
     (@english_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; $fmt:literal; []; [$($b:ident)*]; [$($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@english $e; $name; [$($arms)* $name::$v($($b),*) => $crate::__private::format!($fmt, $($crate::strings::MessageArg::english($b)),*),]; $($rest)*)
+        $crate::__messages_arms!(@english $e; $name; [$($arms)* $name::$v($($b),*) => $crate::__private::format!($fmt, $($crate::strings::isolate($crate::strings::MessageArg::english($b))),*),]; $($rest)*)
     };
     (@english_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; $fmt:literal; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
         $crate::__messages_arms!(@english_tuple $e; $name; [$($arms)*]; $v; $fmt; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
@@ -443,6 +733,22 @@ macro_rules! __messages_arms {
     };
     (@encode_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
         $crate::__messages_arms!(@encode_tuple $e; $name; [$($arms)*]; $v; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
+    };
+
+    (@args $e:expr; $name:ident; [$($arms:tt)*];) => {
+        match $e { $($arms)* }
+    };
+    (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
+        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v => $crate::__private::Vec::new(),]; $($rest)*)
+    };
+    (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
+        $crate::__messages_arms!(@args_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
+    };
+    (@args_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; []; [$($b:ident)*]; [$($pool:ident)*]; $($rest:tt)*) => {
+        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v($($b),*) => $crate::__private::Vec::from([$($crate::strings::Arg::of($b)),*]),]; $($rest)*)
+    };
+    (@args_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
+        $crate::__messages_arms!(@args_tuple $e; $name; [$($arms)*]; $v; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
     };
 
     (@decode $variant:ident; $args:ident; $name:ident; $v:ident) => {
@@ -483,6 +789,14 @@ macro_rules! message_root {
         impl $crate::name::Message for $name {
             fn english(&self) -> $crate::__private::String {
                 match self { $( $name::$variant(child) => $crate::name::Message::english(child) ),* }
+            }
+
+            fn english_marked(&self) -> $crate::__private::String {
+                match self { $( $name::$variant(child) => $crate::name::Message::english_marked(child) ),* }
+            }
+
+            fn arg_texts(&self) -> $crate::__private::Vec<$crate::__private::String> {
+                match self { $( $name::$variant(child) => $crate::name::Message::arg_texts(child) ),* }
             }
 
             fn encode(&self) -> $crate::__private::String {

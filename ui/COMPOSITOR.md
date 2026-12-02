@@ -1,0 +1,376 @@
+# Compositing
+
+craft_ui paints into one canvas and repaints only the damage. On a phone a
+frame's cost is the pixels the GPU shades, so a scroll or an animation that
+damages most of the screen costs most of a full repaint. Measured on the
+gallery at the artifact's phone size (980 × 1894 at 2.25, 9.4 Mpx), with
+`gpu/examples/frame_timing.rs`:
+
+| frame                      | engine CPU | GPU     | canvas damage | shaded fragments |
+|----------------------------|-----------:|--------:|--------------:|-----------------:|
+| scroll, flat               | 0.13 ms    | 1.07 ms | 7.2 Mpx       | 24.8 Mpx         |
+| scroll, composited         | 0.01 ms    | 0.20 ms | 0             | 0 (+1.5 tiles)   |
+| dialog opening, flat       | 0.29 ms    | 1.12 ms | 9.4 Mpx       | 24.0 Mpx         |
+| dialog opening, composited | 0.08 ms    | 0.29 ms | 1.5 Mpx       | 2.1 Mpx          |
+
+(Desktop GPU, `gpu/examples/frame_timing.rs`; the phone's GPU time scales
+with the fragments.) The composited dialog's damage is its first frame
+(the layers' content) and its last (the settled frame, painted flat).
+
+The fix is Chromium's: composite. Parts of the page that move as a whole
+paint once into layers kept between frames, and a frame moves the layers
+instead of repainting what is in them.
+
+## 1. Model
+
+- **Layers.** The root layer is the canvas. A *scroll layer* holds a scroll
+  container's children, in the canvas's space with that container's scroll
+  offset (and those of composited containers around it) at zero and no clips
+  around it. Its segments are the same as in the flat frame (they are kept in
+  content space already); only their places differ (`compositor::Layer::place`).
+- **Damage per layer.** Each dirty element's damage goes to the layer it
+  paints in (`Graph::context_at` returns it). Occlusion, widening and the
+  passes run per layer through the same walks, scoped by `frame::WalkScope`:
+  a scroll layer's walk starts at its container but paints only its children;
+  every walk cuts composited containers' children out.
+- **Tiles.** A layer is kept as tiles of `TILE` (256) device pixels. The
+  engine decides which tiles exist: those meeting the scrollport plus half a
+  scrollport ahead on each scrolling axis; tiles another half further out are
+  kept, the rest evicted. A new tile is damaged whole.
+- **Composite.** After the canvas's passes, each layer's tiles are copied onto
+  the canvas within the scrollport, at the layer's offset (minus the scroll
+  shift). Where: the whole scrollport if the layer moved or new tiles came
+  into view; else the layer's own damage and the canvas damage under it.
+- **Scrolling** a composited container notes no damage: the next frame
+  composites the layer at its new offset, rastering only tiles coming into
+  view.
+- **Effect layers.** An element whose style changes only in opacity or
+  translation (`Graph::note_fading`) composites for as long as it keeps
+  changing (and three frames more): it and its subtree paint without its
+  opacity and translation (`Node::effect_root`), into a transparent layer
+  the compositor draws at that opacity, moved by that translation in whole
+  device pixels. A dialog's panel and backdrop are such layers while they
+  enter (the kit's dialog now slides by `translate_y`, not by its `top`,
+  which relaid it out every frame). An effect layer must be shown, not
+  rotated or sticky, under no translucent group or scroll container, and
+  nothing painted after it may meet it (`frame::OrderWalk`, which also puts
+  the layers in paint order). A layer that is one square box of one color
+  with whole-pixel edges (a backdrop) has no tiles: it composites as that
+  color (`LayerFrame::solid`).
+- **The root layer** is a texture of its own when compositing is on: each
+  frame the renderer draws the canvas's passes into it, then composites the
+  root and every layer in order within `Frame::composite` (where the canvas
+  changed or a layer moved, faded, came or went).
+- **Promotion and demotion** damage only where the layer shows (no full
+  repaint): `update_layers` runs before the dirty elements paint.
+
+## 2. Exactness
+
+A composited frame equals the flat frame pixel for pixel, except while an
+effect layer moves (its opacity applies to the layer as a whole and its
+translation is rounded to whole pixels, as Chromium composites); once it
+settles it paints flat and the frame is exact again. For scroll layers that
+holds because a container composites only when it can (`Graph::eligible`):
+
+- its content overflows, nothing around it rotates or is a translucent
+  group, and its corners are square;
+- the clips around it are rectangles where its scrollport is
+  (`interior ⊇ clip`);
+- the flat frame shows one solid opaque color behind its children in the
+  scrollport, and nothing painted after them reaches into it
+  (`frame::BackdropWalk`). That color is the layer's backdrop: tiles clear
+  to it, so the layer is opaque and compositing copies it;
+- it does not overlap a sibling layer.
+
+And because the renderer moves whole pixels exactly:
+
+- Scenes carry scroll offsets as `PaintOp::Shift { x, y }` (whole device
+  pixels) instead of translated coordinates. The GPU shader takes the shift
+  off the pixel's position before mapping it into the operation's space
+  (`pos - shift`, exact in f32), for instances and clips alike. So a pixel's
+  value depends only on its place relative to the operation, whatever the
+  shift, and a layer rastered at one shift and moved by another gives the
+  flat frame's pixels. (Translating in logical pixels, `(y - 24) * 2.25`
+  versus `y * 2.25 - 54`, rounded differently and left ±1 on 634 glyph edge
+  pixels.)
+- Under a transform the shift goes into the transform, as before.
+- `Scene::resolved` folds shifts back into coordinates, bit for bit as the
+  engine translated before; the 2D canvas wire, the frame checker and
+  `Harness::paint` use it, so their output is unchanged.
+
+`gpu/tests/composite.rs` checks composited scrolling against an independent
+full repaint at three sizes and scales, every frame; that a pure scroll
+repaints no canvas; and that a dialog's entrance composites, repaints none
+of the page under it, and settles to exactly the flat frame. Flat full
+paints (`Harness::paint`, the frame checker) clear the effect marks while
+they paint. `gpu/tests/tiling_probe.rs` checks that the renderer
+gives the same pixels whatever the pass and target split.
+
+## 3. Using it
+
+`craft_ui::set_compositing(true)` turns it on for a renderer that draws
+`Frame::layers` and keeps the canvas apart (`craft_ui_gpu::Gpu::draw_passes`
+and the browser's WebGPU host, which turns it on when it attaches:
+`gpu/src/composite.rs` holds the root texture and the tiles, one texture
+each, rasters them with `Renderer::render_at`, and composites them in one
+render pass). Off by default: frames are flat, and the 2D canvas host stays
+flat.
+
+## 4. Progress
+
+| phase | what | state |
+|---|---|---|
+| A | Scroll layers: per-layer damage, tiles, composite, exact shifts | **done** |
+| B | Effect layers: elements animating opacity or translation composited while they move, demoted (repainted flat) when they settle; root layer in its own texture; incremental promotion; solid-color layers; the dialog slides by transform | **done** |
+| B2 | Scale and rotation animations (composited with filtering); sheets slide by transform; batching tile rasters into one submission | **done** (2026-12-01): sheets slide by a translation of the panel (`a_sliding_sheet_composites_and_settles_exact`); tile rasters share one submission (§5); scale and rotation are composited through a layer transform (§8). A layout rotation (`layout_linear`, which turns a box in its parent's layout) still paints flat |
+| C | Overlap layers: content painted after a layer that overlaps it gets a layer of its own (Chromium's layerization), instead of the container staying flat | **done** (2026-12-01) for top-level scroll containers: see §7. Not yet: a nested container (one inside another scroll layer) covered by later content still stays flat, and so does one covered by a translucent group or a transformed element |
+| D | The 2D canvas host: layers as offscreen canvases | **done, opt-in** (2026-12-01; `run(..., { composite: true })`; off by default after the phone run, §9 and §F below). A scroll frame of the gallery's Controls page in headless Chromium's 2D canvas: 69 ms flat, 8.9 ms composited. Its reference is a composited full repaint, which every frame equals; flat 2D frames can differ in antialiasing (§9) |
+| E | Verus: layer damage routing and tile coverage (the composite shows only rastered tiles, every damaged one rastered) | **done** (2026-12-01): tile coverage (`src/tiles.rs`, `retile`, §6) and damage routing (`src/layer_routing.rs`, §10), both in `proofs/repaint.rs` (447 verified) |
+| F | Wire to the browser WebGPU host (`gpu/src/web.rs`): **done**; measure on the phone | |
+
+## 5. Culling and submission (2026-11-30)
+
+- **Culling** (`src/cull.rs`, verified in `proofs/repaint.rs`): per pass and
+  target, each GPU instance keeps only disjoint pieces of its pixels where
+  it can still change the result; a pixel goes when the instance leaves it
+  alone (a border's hole) or a later instance writes it opaquely.
+  `culled_paints_the_same` proves the culled painting equals the unculled
+  one for any drawing functions honoring the declarations. The encoder
+  (`gpu/src/encode.rs`, `cull_frame`) declares opaque rectangles for opaque
+  fills (a cross clear of the corners plus a diagonal inset rectangle, whole
+  pixels, within the clips' full region) and zero rectangles for borders;
+  those declarations are the shader premises `gpu/tests/cull.rs` tests by
+  drawing random scenes and the gallery culled and unculled and comparing
+  every pixel. Shaded pixels per damaged pixel on a scroll: 3.45× → 1.25×
+  at the phone size; 1.34× at 1280×820 and 700×900 at 1.5, where card
+  edges on whole pixels keep a safety pixel (an exact-interior shader
+  change would remove it; not done).
+- **Unblended interiors**: an opaque fill's pixels inside its opaque
+  rectangles draw with blending off (same value at alpha 1 and coverage 1),
+  so tiled GPUs can drop hidden fragments and skip reading the target.
+- **One submission per frame**: `Renderer::record` takes jobs (the canvas,
+  each tile), encodes them, uploads them once through a `StagingBelt` into
+  shared buffers bound with dynamic offsets, and records every pass into one
+  encoder; the compositor records its composite into the same encoder.
+
+## 6. Structure (2026-12-01)
+
+The compositor's code is split so each rule lives in one place:
+
+- **Kinds as data.** `Layer` holds what every layer has (element, id,
+  tiles, damage, offset, clip, opacity, place); `LayerKind::Scroll`
+  (backdrop, parent layer, scroll axes) and `LayerKind::Effect` (bounds,
+  solid color, provisional) hold the rest. Each rule that differs by kind is
+  one exhaustive `match`: `clear`, `bounds`, `parent`, `footprint`
+  (where it shows on the canvas), `ahead` (how far beyond its view it
+  rasters), `settled`, `can_sleep`. A new kind (overlap layers, phase C;
+  scaled or rotated ones, B2) is a new variant, and the compiler names every
+  rule it needs.
+- **State in one struct.** `Compositor` (a field of `Graph`) holds the
+  layers, the sleeping (dormant) scroll layers, retired ids, where each
+  layer showed last frame, the canvas's composite damage and the fading
+  elements; it answers `effect_roots`, `scroll_containers`, `scroll_of`,
+  `effect_of` and `needs_frames`.
+- **Choosing.** `choose_scrolls` (outer containers first, `eligible` each)
+  is shared by `update_layers` and `backdrops_changed`; it gives no ids, so
+  asking again costs none. `effect_candidates` and `eligible` walk an
+  element's ancestors with one fold, `place_through`, each saying per
+  ancestor whether it refuses, passes its children's place on, or starts a
+  layer there.
+- **What changed.** `LayerChange::between(prev, dormant, next)` is pure: for
+  each chosen layer, whether it is kept (and keeps its tiles, when its space
+  is the same), woken from sleep, or entered, and which of the last frame's
+  layers go. It is generic over `Matching`, so its unit tests use plain
+  values. `update_layers` applies it: ids, tiles moved (not copied) from
+  the last frame, sleeping, retiring, canvas damage and effect-root marks.
+- **How it composites.** `LayerFrame::composite` is one of
+  `Composite::Blend { alpha }`, `Composite::Solid { color, rect, alpha }`
+  or `Composite::Split { interior, rim, rim_passes }` (a settled effect
+  layer); the renderer (`gpu/src/composite.rs`) matches on it.
+- **Tiles.** `tiles::retile` keeps a layer's tiles each frame: tiles meeting
+  `keep` stay, the rest are evicted; damage meeting no held tile goes; tiles
+  meeting `ahead` not held yet are added and damaged whole (for each row, a
+  bitmap of the columns already held). Verified: every pixel of a held tile is in this
+  frame's damage or was held and undamaged before (`fresh_or_true`), every
+  pixel of `ahead` is held (`ahead_held`), and only kept or wanted tiles are
+  held.
+
+## 7. Overlap layers (2026-12-01)
+
+A top-level scroll container used to stay flat whenever anything painted
+after its children reached into its scrollport (a floating button, a
+popover, a toast), so scrolling it repainted the canvas. Now:
+
+- `frame::BackdropWalk` names those elements: the outermost ones painted
+  after the children whose own operations reach into the port.
+- If the backdrop is otherwise one opaque color, they are asked to
+  composite as **overlap layers**: effect layers that do not fade
+  (`EffectLayer::overlap`). They must be at opacity 1 with no transform,
+  shown, not sticky, under no translucent group, rotation or scroll
+  container, clipped by rectangles alone, and nothing painted after them
+  may meet them: the effect layers' tests (`effect_candidates`, with
+  `frame::OrderWalk` ordering them with the fading ones in paint order).
+- With them hidden from the backdrop walk, the container composites
+  (`choose_layers`: the choice with more scroll layers wins). Last frame's
+  overlap layers are tried first, so a steady scene walks once; an overlap
+  layer stays only while it meets a scroll layer's scrollport.
+- Exactness: an overlap layer is at opacity 1 where it was laid out, so it
+  composites settled (`Composite::Split`): its tiles are copied only where
+  its root paints opaquely, and its operations are drawn straight onto the
+  canvas over the rest. The frame equals the flat frame pixel for pixel.
+  It has no solid-color shortcut (a translucent color blended by the
+  compositor would round differently).
+- Effect layers now take their bounds from their root's ink after each
+  frame's recompute (`settle_bounds`; before, only a layer chosen on its
+  root's mount frame did). A layer whose content grew in the frame (a
+  right-anchored button whose label got longer) reached past its old
+  bounds, and those pixels showed what lay below. The overlap test found
+  this; an open dialog whose content grows had the same defect.
+- The re-choice after the recompute (`backdrops_changed`) compares overlap
+  layers too, so they are found in the first painted frame.
+
+Test: `gpu/tests/composite.rs`, `a_button_over_a_scrolling_list_gets_a_layer_of_its_own`.
+A list scrolls under a floating button whose label changes on some steps.
+Both composite, scrolling repaints no canvas, and every frame matches a
+full repaint. `a_sleeping_scroll_layer_keeps_up_with_changes` now covers
+the page with a translucent group (which cannot be an overlap layer) and
+asserts that the page's layer sleeps.
+
+## 8. Scale and rotation (2026-12-01)
+
+An element whose scale or rotation changes (with its opacity or
+translation, or alone) composites as an effect layer, like a fade or a
+slide:
+
+- `Graph::set_style` takes a change of only opacity, translation, scale and
+  rotation as an effect change. An effect root paints its subtree without
+  its own transform (`frame::local_transform_of`; `frame::rotation_of` and
+  `frame::rotates` leave out a composited root's rotation).
+- The layer carries a `LayerTransform`: a 2×2 matrix (scale, then rotation,
+  as it paints flat) about its transform origin in layer space (through its
+  ancestors' transforms). A layer point `p` lands at
+  `origin + M (p - origin)` plus the offset. `Layer::to_canvas` and
+  `from_canvas` map rectangles both ways (the whole pixels covering the
+  corners); where it shows, which tiles it needs, its footprint and where
+  its own damage lands on the canvas all go through them. A transform
+  change is a move (the layer composites again where it shows and showed),
+  never a raster: the tiles hold the subtree untransformed.
+- `Composite::Blend { alpha, transform }`. The renderer draws a transformed
+  tile as a quad whose corners go through the matrix (the vertex shader
+  gets where the tile's corner lands and the matrix), with texel
+  coordinates interpolated across it, and the fragment shader samples
+  bilinearly between the four nearest texels, clamped to the tile. A tile
+  that is only moved still copies texels exactly.
+- Exactness: while it moves, the frame is near the flat frame (filtered
+  edges and text), as Chromium composites a transform animation. A layer
+  with no transform left settles (`Layer::settled`): exact again.
+- Not composited: a scale that is not positive, and a layout rotation.
+- While it moves, hit testing reads its layout without its transform (as it
+  already did for a composited translation): the frames are brief.
+
+Tests: `gpu/tests/composite.rs`. In
+`a_zooming_card_composites_scaled_and_settles_exact` a card zooms from
+0.9 to 1. In `a_turning_card_composites_rotated_and_settles_exact` a card
+turns from 12° to 0°. In both, no frame after the first repaints the
+canvas. Each frame differs from a full repaint on about 6–7k pixels, at
+most a few of them by more than 96 levels. The settled frame matches a full
+repaint exactly.
+
+## 9. The 2D canvas host (2026-12-01)
+
+`web/craft-canvas.js` composites when asked (`run(..., { composite: true })`
+calls `craft_compositing(true)`):
+
+- **Shifts on the wire.** Scroll offsets travel as `SHIFT x y` (whole
+  device pixels; `crate::wire::SHIFT`, in the verified grammar) instead of
+  being folded into logical coordinates (`Scene::resolved`, still used by
+  the frame checker). The host adds the shift to every device transform it
+  sets (`put`), so content moves by whole pixels as a composited layer
+  moves it. `pixels.html` (incremental against full, flat) still finds 0
+  differing channels.
+- **The layer stream.** With compositing on, `WebApp::frame` returns the
+  root's passes (possibly none) and `craft_layers_len`/`craft_layers_ptr`
+  give the layers (`web::encode_layers`): per layer its id, clear color,
+  offset, clip, composite (blend with an optional transform, one color, or
+  settled), evicted and held tiles, its raster frame and, when settled, its
+  rim frame; then retired ids and the composite rectangles. Every embedded
+  frame keeps the frame grammar (`tests/canvas_layers.rs`).
+- **The host** (`drawLayers`) keeps the root in a canvas of its own and
+  each layer's tiles as 256-pixel canvases. It draws each raster pass once
+  into a scratch canvas covering exactly its rectangle (a tile's edge would
+  cut shapes) and copies it into the tiles it meets. It then composites,
+  where the frame says: the root, then each layer in order (tiles at their
+  offset and opacity, through the layer transform with smoothing, one
+  color, or a settled layer's operations replayed), each settled layer's
+  rim before the layers above it.
+- **Clips that cut shapes.** Chromium's 2D canvas antialiases a shape its
+  clip cuts differently from the whole shape, so the host turns on
+  `craft_ui::set_clips_cut`. Layer damage is then widened as the canvas's
+  is (`Graph::widened`), composite rectangles are widened against settled
+  layers' shapes, and a settled layer is replayed over whole rectangles,
+  with no opaque-interior split. The GPU renderer clips exactly and does
+  none of this.
+- **Exactness.** A composited 2D frame equals a composited full repaint of
+  the same state pixel for pixel (`gallery/www/composite-check.html`:
+  10 scroll steps of the Controls page, 0 differing channels each). It does
+  not equal the flat 2D frame. Chromium's 2D rasterizer rounds device
+  coordinates in float32 after the translation, so the same shape at
+  another whole-pixel offset can antialias differently. A progress bar's
+  rounded end at y = 2.25 × 516.888916 = 1163.00006 sits exactly half a
+  float32 unit off: it rounds to 1163 in a tile but stays 242.00006 when
+  drawn 921 pixels higher, and its cap differs by up to 52 levels. In
+  all, about 1.5% of channels differ (most by 1, on shadows and curves).
+  The flat 2D frame itself changes this way as content scrolls by whole
+  pixels; the GPU renderer avoids it by subtracting shifts in exact
+  arithmetic (§2). So the reference for the 2D host is the composited full
+  repaint, not the flat frame (as for the GPU renderer, a full repaint of
+  the same layers): every incremental frame equals it. Scrolled content is rastered once in its layer and
+  moved by whole pixels, so it also keeps its pixels as it scrolls, which
+  the flat 2D frame does not.
+- **Timing caveat.** The 69 → 8.9 ms figure forces each frame's raster
+  (`getImageData`). Without that, headless Chromium without a GPU shows
+  the opposite on the phone bench (composited scroll frames cost about
+  10 ms of main-thread time against 3 ms flat, fast scrolls 24 against
+  43 fps): a flat canvas's raster is deferred off the main thread, while
+  drawing tile canvases into the page canvas rasters them at once, here
+  in software. The phone bench (`#2d`) measures it where it matters.
+
+## 10. Damage routing (2026-12-01)
+
+`src/layer_routing.rs`, verified in `proofs/repaint.rs`. An element's
+path from the body is a sequence of marks (composited scroll container,
+composited effect root). `owner` gives the layer the element paints in:
+the innermost effect root on the path (the element included) or the
+innermost container strictly above it, whichever is deeper; otherwise the
+canvas. `Graph::context_at`, which sends every change's damage to a layer,
+takes its layer from `owner`. The walks that paint a layer decide what to
+skip through the same kernel's `opens`, `cuts` and `hides`
+(`frame::WalkScope`). `damage_goes_where_it_paints` proves that a layer's
+walk paints an element exactly when that layer owns it. So each element
+paints in exactly one layer, and its damage goes to that layer, whatever
+the nesting: scroll layers inside scroll layers, an effect root that is
+also a scroll container.
+
+## F. Phone measurement (2026-12-01)
+
+The phone bench (the craft_ui Phone Bench artifact: the gallery with a
+benchmark panel, `#2d` for the 2D canvas) on a Pixel 9 Pro XL (Android 16,
+WebView, 1008×1870 px at 2.25):
+
+| | scroll slow | scroll fast | list fast | dialog open | dialog close |
+|---|---|---|---|---|---|
+| WebGPU, composited and culled | 120 fps | 121 fps | 116 fps | 112 fps | 122 fps |
+| WebGPU, flat and culled | 114 fps | 73 fps (56 ms stall) | 117 fps | 96 fps (53 ms) | 79 fps (71 ms) |
+| WebGPU, flat, no culling | 65 fps (131 ms) | 60 fps (90 ms) | 106 fps | 64 fps (86 ms) | 60 fps (89 ms) |
+| 2D, composited | 48 fps (129 ms) | 16 fps (400 ms) | 109 fps | 18 fps (329 ms) | 117 fps |
+| 2D, flat | 74 fps (65 ms) | 53 fps (64 ms) | n/a | 89 fps | 104 fps |
+
+WebGPU with compositing holds the display's 120 Hz in every scenario,
+with GPU time 5 to 10 ms a frame and no stalls; flat, its fast scrolls and
+dialogs stall. In the 2D canvas, compositing stalls instead: the gaps (90
+to 400 ms) come with under 20 ms of the page's own work, so they are the
+browser's GPU raster. Each 256-pixel tile is a canvas of its own, so a new
+tile allocates a GPU surface, and copying pass pixels into tiles flushes.
+2D compositing therefore stays opt-in. Fewer, larger tile canvases (or one
+canvas per layer) are what to try before turning it on.
+

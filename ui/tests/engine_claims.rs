@@ -2,7 +2,7 @@
 //! problems web engines are known for, each checked against the framework
 //! rather than taken on faith.
 
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
 use craft_ui::web::WebApp;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -64,13 +64,16 @@ fn meets(frame: &craft_ui::Frame, area: Bounds) -> bool {
 /// unlike a property that moves things (no "layout trigger" surprises).
 #[test]
 fn a_paint_only_change_damages_only_its_element() {
-    let (_root, ()) = root(|cx| {
-        let red = cx.signal(false);
-        let view = column()
-            .child(column().id(Ids::A).w_16().h_8().reactive(move |s| if red.get() { s.bg(rgb(0xff0000)) } else { s.bg(rgb(0x0000ff)) }))
+    {
+        let red = HostCell::new(false);
+        let red_in = red.clone();
+        let mut app = Harness::rx(400.0, 300.0, move |cx| {
+                let view: View<'_> = column()
+            .child(column().id(Ids::A).w_16().h_8().style_with(move |cx, s| if red_in.get(cx) { s.bg(rgb(0xff0000)) } else { s.bg(rgb(0x0000ff)) }))
             .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00)))
-            .into_view();
-        let mut app = Harness::mount(cx, 400.0, 300.0, view);
+            .into();
+                view
+        });
         app.frame();
         let a = app.bounds(Ids::A);
         let b = app.bounds(Ids::B);
@@ -80,19 +83,22 @@ fn a_paint_only_change_damages_only_its_element() {
         assert!(damage_within(&frame, a), "{:?} outside {a:?}", frame.damage);
         assert!(!meets(&frame, b), "the sibling repainted: {:?}", frame.damage);
         assert_eq!(app.bounds(Ids::B), b, "nothing moved");
-    });
+    }
 }
 
 /// A change that moves siblings repaints them too.
 #[test]
 fn a_layout_change_damages_what_moves() {
-    let (_root, ()) = root(|cx| {
-        let tall = cx.signal(false);
-        let view = column()
-            .child(column().id(Ids::A).w_16().bg(rgb(0x0000ff)).reactive(move |s| if tall.get() { s.h_16() } else { s.h_8() }))
+    {
+        let tall = HostCell::new(false);
+        let tall_in = tall.clone();
+        let mut app = Harness::rx(400.0, 300.0, move |cx| {
+                let view: View<'_> = column()
+            .child(column().id(Ids::A).w_16().bg(rgb(0x0000ff)).style_with(move |cx, s| if tall_in.get(cx) { s.h_16() } else { s.h_8() }))
             .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00)))
-            .into_view();
-        let mut app = Harness::mount(cx, 400.0, 300.0, view);
+            .into();
+                view
+        });
         app.frame();
         let b = app.bounds(Ids::B);
         tall.set(true);
@@ -100,7 +106,7 @@ fn a_layout_change_damages_what_moves() {
         let moved = app.bounds(Ids::B);
         assert!(moved.y > b.y, "b moved down");
         assert!(meets(&frame, b) && meets(&frame, moved), "old and new places of b repaint: {:?}", frame.damage);
-    });
+    }
 }
 
 /// Interleaved writes and geometry reads cost one layout, not one per read
@@ -108,11 +114,11 @@ fn a_layout_change_damages_what_moves() {
 /// queue, and the bounds a read sees change only after the next layout.
 #[test]
 fn geometry_reads_inside_writes_do_not_force_layout() {
-    let (_root, ()) = root(|cx| {
-        let width = cx.signal(10.0f32);
-        let slot = cx.node_ref();
-        let app = Harness::mount(cx, 400.0, 300.0, column().child(column().id(Ids::A).h_8().node_ref(slot).reactive(move |s| s.w(px(width.get())))).into_view());
-        let el = slot.get().expect("mounted");
+    {
+        let width = HostCell::new(10.0f32);
+        let w = width.clone();
+        let app = Harness::rx(400.0, 300.0, move |_| column().child(column().id(Ids::A).h_8().style_with(move |cx, s| s.w(px(w.get(cx))))).into());
+        let el = app.element(Ids::A).expect("mounted");
         assert_eq!(el.bounds().width, 10.0);
         let mut seen = Vec::new();
         for w in [20.0, 30.0, 40.0] {
@@ -122,7 +128,7 @@ fn geometry_reads_inside_writes_do_not_force_layout() {
         settle();
         assert!(seen.iter().all(|&w| w == 10.0), "a read saw a layout that ran mid-batch: {seen:?}");
         assert_eq!(app.bounds(Ids::A).width, 40.0, "the frame lays out once, with the last write");
-    });
+    }
 }
 
 /// A binding that sizes an element from its own measured bounds (the web's
@@ -132,17 +138,18 @@ fn geometry_reads_inside_writes_do_not_force_layout() {
 fn a_bounds_feedback_loop_does_not_hang() {
     let (done, finished) = mpsc::channel();
     std::thread::spawn(move || {
-        let (_root, ()) = root(|cx| {
-            let width = cx.signal(10.0f32);
-            let slot = cx.node_ref();
-            let mut app = Harness::mount(cx, 4000.0, 300.0, column().id(Ids::A).h_8().node_ref(slot).reactive(move |s| s.w(px(width.get()))).into_view());
-            cx.effect(move || slot.get().map(|el| el.bounds().width).unwrap_or(0.0), move |w, _| width.set(*w + 10.0));
+        {
+            // Its width follows its own measured bounds.
+            let mut app = Harness::rx(4000.0, 300.0, |cx| {
+                let size = cx.bounds_cell();
+                column().id(Ids::A).h_8().bounds(size).style_with(move |cx, s| s.w(px(if cx[size].width > 0.0 { cx[size].width + 10.0 } else { 10.0 }))).into()
+            });
             let start = app.bounds(Ids::A).width;
             app.advance(16.0);
             let one = app.bounds(Ids::A).width;
             app.advance(16.0);
             done.send((start, one, app.bounds(Ids::A).width)).unwrap();
-        });
+        }
     });
     let (start, one, two) = finished.recv_timeout(Duration::from_secs(20)).expect("a feedback loop through bounds hung");
     // The element sits two levels deep: a frame runs at most depth + 1
@@ -156,8 +163,8 @@ fn a_bounds_feedback_loop_does_not_hang() {
 /// pixels, so borders stay crisp.
 #[test]
 fn edges_snap_to_device_pixels_at_fractional_scales() {
-    let mut web = WebApp::new(400.0, 300.0, |_| {
-        column().p(px(3.3)).item(column().id(Ids::A).w(px(33.3)).h(px(10.7)).border_1().bg(rgb(0xff0000)), |it| it.ml(px(1.1))).into_view()
+    let mut web = WebApp::rx(400.0, 300.0, |_| {
+        column().p(px(3.3)).item(column().id(Ids::A).w(px(33.3)).h(px(10.7)).border_1().bg(rgb(0xff0000)), |it| it.ml(px(1.1))).into()
     });
     web.set_pixel_scale(1.5);
     web.frame(0.0);
@@ -172,7 +179,7 @@ fn edges_snap_to_device_pixels_at_fractional_scales() {
 /// re-laid out when a web font "arrives" (no font-swap layout shift).
 #[test]
 fn text_has_its_final_size_on_the_first_frame() {
-    let mut app = Harness::new(400.0, 300.0, |_| column().child(column().id(Ids::T).child("Hello, world")).into_view());
+    let mut app = Harness::rx(400.0, 300.0, |_| column().child(column().id(Ids::T).child("Hello, world")).into());
     let first = app.bounds(Ids::T);
     assert!(first.width > 0.0 && first.height > 0.0);
     app.advance(5000.0);
@@ -182,10 +189,10 @@ fn text_has_its_final_size_on_the_first_frame() {
 /// Hover restyles repaint the hovered element without moving anything.
 #[test]
 fn hover_restyles_only_the_hovered_element() {
-    let mut app = Harness::new(400.0, 300.0, |_| {
+    let mut app = Harness::rx(400.0, 300.0, |_| {
         column()
             .child(column().id(Ids::A).w_16().h_8().bg(rgb(0x0000ff)).hover(|s| s.bg(rgb(0xff0000))))
-            .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00))).into_view()
+            .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00))).into()
     });
     app.frame();
     let a = app.bounds(Ids::A);
@@ -199,7 +206,7 @@ fn hover_restyles_only_the_hovered_element() {
 /// Switching the theme repaints everything once.
 #[test]
 fn a_theme_switch_repaints_the_whole_canvas() {
-    let mut app = Harness::new(200.0, 100.0, |_| column().id(Ids::A).child("text").into_view());
+    let mut app = Harness::rx(200.0, 100.0, |_| column().id(Ids::A).child("text").into());
     app.frame();
     craft_ui::theme::toggle_dark();
     assert!(app.frame().full);
@@ -212,7 +219,7 @@ fn a_theme_switch_repaints_the_whole_canvas() {
 /// which CSS's own designers list as the default it should have had).
 #[test]
 fn sizes_include_padding_and_border() {
-    let app = Harness::new(400.0, 300.0, |_| column().child(column().id(Ids::A).w_16().h_16().p_4().border_2()).into_view());
+    let app = Harness::rx(400.0, 300.0, |_| column().child(column().id(Ids::A).w_16().h_16().p_4().border_2()).into());
     let a = app.bounds(Ids::A);
     assert_eq!((a.width, a.height), (64.0, 64.0));
 }
@@ -222,8 +229,8 @@ fn sizes_include_padding_and_border() {
 /// needed).
 #[test]
 fn a_long_word_does_not_push_a_sibling_out_of_a_row() {
-    let app = Harness::new(400.0, 300.0, |_| {
-        row().items_center().id(Ids::Row).w(px(100.0)).child(column().id(Ids::T).child("Supercalifragilisticexpialidocious")).child(column().id(Ids::B).w_4().h_4()).into_view()
+    let app = Harness::rx(400.0, 300.0, |_| {
+        row().items_center().id(Ids::Row).w(px(100.0)).child(column().id(Ids::T).child("Supercalifragilisticexpialidocious")).child(column().id(Ids::B).w_4().h_4()).into()
     });
     let row = app.bounds(Ids::Row);
     let b = app.bounds(Ids::B);
@@ -234,10 +241,10 @@ fn a_long_word_does_not_push_a_sibling_out_of_a_row() {
 /// Text in a row item wraps at the item's share of the row.
 #[test]
 fn text_in_a_row_wraps_to_fit() {
-    let app = Harness::new(400.0, 300.0, |_| {
+    let app = Harness::rx(400.0, 300.0, |_| {
         row().items_center().id(Ids::Row).w(px(100.0))
             .child(column().id(Ids::A).child("alpha beta gamma"))
-            .child(column().id(Ids::B).child("delta epsilon zeta")).into_view()
+            .child(column().id(Ids::B).child("delta epsilon zeta")).into()
     });
     let (a, b, row) = (app.bounds(Ids::A), app.bounds(Ids::B), app.bounds(Ids::Row));
     assert!(a.x + a.width <= b.x + 0.01 && b.x + b.width <= row.x + row.width + 0.01, "{a:?} {b:?} in {row:?}");
@@ -248,8 +255,8 @@ fn text_in_a_row_wraps_to_fit() {
 /// needed.
 #[test]
 fn items_that_fit_keep_their_widths() {
-    let app = Harness::new(400.0, 300.0, |_| {
-        row().items_center().w(px(300.0)).child(column().id(Ids::A).w_8().h_4()).child(column().id(Ids::T).child("short")).child(column().id(Ids::C).w_16().h_4()).into_view()
+    let app = Harness::rx(400.0, 300.0, |_| {
+        row().items_center().w(px(300.0)).child(column().id(Ids::A).w_8().h_4()).child(column().id(Ids::T).child("short")).child(column().id(Ids::C).w_16().h_4()).into()
     });
     assert_eq!(app.bounds(Ids::A).width, 32.0);
     assert_eq!(app.bounds(Ids::C).width, 64.0);
@@ -261,12 +268,12 @@ fn items_that_fit_keep_their_widths() {
 /// child's width, as CSS stretch does in a shrink-to-fit box.
 #[test]
 fn stretch_still_equalizes_widths_in_a_content_sized_column() {
-    let app = Harness::new(400.0, 300.0, |_| {
+    let app = Harness::rx(400.0, 300.0, |_| {
         row().items_center().child(
             column().id(Ids::Menu).items_stretch()
                 .child(column().id(Ids::One).bg(rgb(0xff0000)).child("A"))
                 .child(column().id(Ids::Two).bg(rgb(0x00ff00)).child("Much longer item")),
-        ).into_view()
+        ).into()
     });
     let (one, two, menu) = (app.bounds(Ids::One), app.bounds(Ids::Two), app.bounds(Ids::Menu));
     assert_eq!(one.width, two.width);
@@ -278,10 +285,10 @@ fn stretch_still_equalizes_widths_in_a_content_sized_column() {
 /// scrolls (no CSS `min-h-0` trap).
 #[test]
 fn a_scrolling_list_takes_the_remaining_space_and_scrolls() {
-    let mut app = Harness::new(400.0, 300.0, |_| {
+    let mut app = Harness::rx(400.0, 300.0, |_| {
         column().h(px(200.0))
             .child(column().id(Ids::Header).h(px(40.0)))
-            .child(column().id(Ids::List).overflow_y_scroll().children((0..30).map(|i| column().h(px(20.0)).child(format!("row {i}"))))).into_view()
+            .child(column().id(Ids::List).overflow_y_scroll().children((0..30).map(|i| column().h(px(20.0)).child(format!("row {i}"))))).into()
     });
     assert_eq!(app.bounds(Ids::List).height, 160.0);
     let before = app.bounds("row 5").y;
@@ -299,7 +306,7 @@ fn rings(app: &Harness) -> usize {
 /// (focus-visible).
 #[test]
 fn keyboard_focus_shows_a_ring_and_pointer_focus_does_not() {
-    let mut app = Harness::new(400.0, 300.0, |_| column().child(button().id(Ids::B).w_16().h_8().child("Go")).into_view());
+    let mut app = Harness::rx(400.0, 300.0, |_| column().child(craft_ui::rx::button().id(Ids::B).w_16().h_8().child("Go")).into());
     assert_eq!(rings(&app), 0);
     app.press(Key::Tab);
     assert_eq!(rings(&app), 1, "keyboard focus shows a ring");
@@ -311,8 +318,8 @@ fn keyboard_focus_shows_a_ring_and_pointer_focus_does_not() {
 /// percentage height against an auto-height parent computes to auto).
 #[test]
 fn full_height_resolves_inside_a_content_sized_parent() {
-    let app = Harness::new(400.0, 300.0, |_| {
-        row().items_center().id(Ids::Row).child(column().id(Ids::Tall).w_4().h(px(80.0))).child(column().id(Ids::Full).w_4().h_full()).into_view()
+    let app = Harness::rx(400.0, 300.0, |_| {
+        row().items_center().id(Ids::Row).child(column().id(Ids::Tall).w_4().h(px(80.0))).child(column().id(Ids::Full).w_4().h_full()).into()
     });
     assert_eq!(app.bounds(Ids::Full).height, app.bounds(Ids::Row).height);
 }
@@ -322,10 +329,10 @@ fn full_height_resolves_inside_a_content_sized_parent() {
 /// margins collapse. The engine has CSS block flow; craft_ui does not use it.
 #[test]
 fn margins_never_collapse() {
-    let app = Harness::new(400.0, 300.0, |_| {
+    let app = Harness::rx(400.0, 300.0, |_| {
         column()
             .child(column().id(Ids::Block).item(column().id(Ids::P1).h_4(), |it| it.mb(px(10.0))).item(column().id(Ids::P2).h_4(), |it| it.mt(px(20.0))))
-            .child(column().id(Ids::Flex).item(column().id(Ids::F1).h_4(), |it| it.mb(px(10.0))).item(column().id(Ids::F2).h_4(), |it| it.mt(px(20.0)))).into_view()
+            .child(column().id(Ids::Flex).item(column().id(Ids::F1).h_4(), |it| it.mb(px(10.0))).item(column().id(Ids::F2).h_4(), |it| it.mt(px(20.0)))).into()
     });
     let gap = |a: Ids, b: Ids| {
         let (a, b) = (app.bounds(a), app.bounds(b));
@@ -340,12 +347,12 @@ fn margins_never_collapse() {
 /// a low sibling never paints above a higher sibling.
 #[test]
 fn z_index_orders_siblings_and_never_escapes_the_parent() {
-    let app = Harness::new(200.0, 200.0, |_| {
+    let app = Harness::rx(200.0, 200.0, |_| {
         column()
             .overlay(column().id(Ids::Low).size_16().bg(rgb(0xff0000)).z_index(1)
                 .overlay(column().id(Ids::Deep).size_8().bg(rgb(0x0000ff)).z_index(100), |at| at.top(px(0.0)).left(px(0.0))), |at| at.top(px(0.0)).left(px(0.0)))
             .overlay(column().id(Ids::High).size_16().bg(rgb(0x00ff00)).z_index(2), |at| at.top(px(0.0)).left(px(0.0)))
-            .child(column().id(Ids::Plain).size_4().bg(rgb(0x111111)).z_index(3)).into_view()
+            .child(column().id(Ids::Plain).size_4().bg(rgb(0x111111)).z_index(3)).into()
     });
     let fills: Vec<String> = app.paint().ops.iter().map(|op| format!("{op:?}")).collect();
     let at = |hex: &str| fills.iter().position(|op| op.contains(hex)).unwrap_or_else(|| panic!("no fill {hex}"));
@@ -358,8 +365,9 @@ fn z_index_orders_siblings_and_never_escapes_the_parent() {
 /// and scrolling brings the right rows in.
 #[test]
 fn a_virtual_list_mounts_only_what_shows() {
-    let mut app = Harness::new(300.0, 200.0, |_| {
-        column().h(px(200.0)).child(virtual_list(|| 10_000, 20.0, |_, i| column().h(px(20.0)).child(format!("item {i}")).into_view()).id(Ids::List)).into_view()
+    let mut app = Harness::rx(300.0, 200.0, |cx| {
+        let list = craft_ui::rx::virtual_list(cx, |_| 10_000, 20.0, |row| { let i = row.cx.ctx()[row.item]; column().h(px(20.0)).child(format!("item {i}")).into() }).id(Ids::List).h(px(200.0));
+        column().h(px(200.0)).child(list).into()
     });
     let mounted = app.element_count();
     assert!(mounted < 200, "mounted {mounted} elements for 10,000 rows");
@@ -374,20 +382,17 @@ fn a_virtual_list_mounts_only_what_shows() {
 /// row the reader is looking at.
 #[test]
 fn a_virtual_list_keeps_the_visible_row_in_place() {
-    let (_root, ()) = root(|cx| {
-        let tall = cx.signal(false);
-        let view = column()
-            .h(px(200.0))
-            .child(
-                virtual_list(
-                    || 1000,
-                    20.0,
-                    move |_, i| column().reactive(move |s| if tall.get() && i < 50 { s.h(px(40.0)) } else { s.h(px(20.0)) }).child(format!("item {i}")).into_view(),
-                )
-                .id(Ids::List),
-            )
-            .into_view();
-        let mut app = Harness::mount(cx, 300.0, 200.0, view);
+    {
+        let tall = HostCell::new(false);
+        let tall_in = tall.clone();
+        let mut app = Harness::rx(300.0, 200.0, move |cx| {
+            let list = craft_ui::rx::virtual_list(cx, |_| 1000, 20.0, move |row| {
+                let i = row.cx.ctx()[row.item];
+                let tall_in = tall_in.clone();
+                column().style_with(move |cx, s| if tall_in.get(cx) && i < 50 { s.h(px(40.0)) } else { s.h(px(20.0)) }).child(format!("item {i}")).into()
+            }).id(Ids::List).h(px(200.0));
+            column().h(px(200.0)).child(list).into()
+        });
         app.scroll(Ids::List, 2000.0);
         let before = app.bounds("item 100").y;
         tall.set(true);
@@ -395,20 +400,27 @@ fn a_virtual_list_keeps_the_visible_row_in_place() {
         app.advance(16.0);
         let after = app.bounds("item 100").y;
         assert!((after - before).abs() < 1.0, "the visible row moved from {before} to {after}");
-    });
+    }
 }
 
 /// A theme scope gives its subtree its own theme, and switching it
 /// restyles only that subtree.
 #[test]
 fn a_with_theme_applies_to_its_subtree_only() {
-    let (_root, ()) = root(|cx| {
-    let dark = cx.signal(true);
-    let view = column()
+    {
+        let dark = HostCell::new(true);
+        let dark_in = dark.clone();
+        let mut app = Harness::rx(300.0, 200.0, move |cx| {
+            let view: View<'_> = column()
         .child(column().id(Ids::Outside).size_8().bg(colors().background))
-        .child(with_theme(move || if dark.get() { Theme::dark() } else { Theme::light() }, |_| column().id(Ids::Inside).size_8().bg(colors().background).into_view()))
-        .into_view();
-    let mut app = Harness::mount(cx, 300.0, 200.0, view);
+        // A subtree whose theme follows a cell: a branch per theme.
+        .child(keyed(move |cx| { let d = dark_in.get(cx); vec![(d, d)] }, |row| {
+            let dark = row.cx.ctx()[row.item];
+            with_theme(move || if dark { Theme::dark() } else { Theme::light() }, |_| column().id(Ids::Inside).size_8().bg(colors().background).into())
+        }))
+        .into();
+            view
+        });
     let fill = |app: &Harness, id: Ids| {
         let b = app.bounds(id);
         let ops = app.paint().ops;
@@ -423,17 +435,20 @@ fn a_with_theme_applies_to_its_subtree_only() {
     let inside_box = app.bounds(Ids::Inside);
     assert!(!frame.full, "a scope switch is not a full repaint");
     assert!(damage_within(&frame, inside_box), "{:?} outside {inside_box:?}", frame.damage);
-    });
+    }
 }
 
 /// A transition eases toward its target, never overshoots, lands exactly,
 /// and relays out only while it moves.
 #[test]
 fn a_transition_eases_and_lands_exactly() {
-    let (_root, ()) = root(|cx| {
-    let open = cx.signal(false);
-    let width = cx.animated(move || if open.get() { 200.0 } else { 0.0 }, 300.0);
-    let mut app = Harness::mount(cx, 400.0, 100.0, column().child(column().id(Ids::Bar).h_4().bg(rgb(0x2563eb)).reactive(move |s| s.w(px(width.get())))).into_view());
+    {
+    let open = HostCell::new(false);
+    let o = open.clone();
+    let mut app = Harness::rx(400.0, 100.0, move |cx| {
+        let width = cx.animated(move |cx| if o.get(cx) { 200.0 } else { 0.0 }, 300.0);
+        column().child(column().id(Ids::Bar).h_4().bg(rgb(0x2563eb)).style_with(move |cx, s| s.w(px(cx[width])))).into()
+    });
     assert_eq!(app.bounds(Ids::Bar).width, 0.0);
     open.set(true);
     let mut last = 0.0;
@@ -449,17 +464,19 @@ fn a_transition_eases_and_lands_exactly() {
     app.frame();
     app.advance(100.0);
     assert!(app.frame().damage.is_empty(), "a landed transition does nothing");
-    });
+    }
 }
 
 /// A container query restyles an element from its own width: a row of
 /// cards stacks into a column when the window narrows.
 #[test]
 fn a_container_query_follows_the_element_s_width() {
-    let mut app = Harness::new(600.0, 400.0, |_| {
-        row().id(Ids::Cards).container_query(|b, s| if b.width < 400.0 { s.flex_col() } else { s.flex_row() })
+    let mut app = Harness::rx(600.0, 400.0, |cx| {
+        // A container query is a rule over its own bounds cell.
+        let size = cx.bounds_cell();
+        row().id(Ids::Cards).bounds(size).style_with(move |cx, s| if cx[size].width < 400.0 { s.flex_col() } else { s.flex_row() })
             .child(column().id(Ids::A).size_16().bg(rgb(0xff0000)))
-            .child(column().id(Ids::B).size_16().bg(rgb(0x00ff00))).into_view()
+            .child(column().id(Ids::B).size_16().bg(rgb(0x00ff00))).into()
     });
     app.advance(16.0);
     let (a, b) = (app.bounds(Ids::A), app.bounds(Ids::B));
@@ -474,10 +491,40 @@ fn a_container_query_follows_the_element_s_width() {
 /// The inspector describes the element under a point and its ancestors.
 #[test]
 fn the_inspector_describes_an_element() {
-    let mut app = Harness::new(300.0, 200.0, |_| column().id(Ids::Page).p_4().child(button().id(Ids::Go).w_16().h_8().bg(rgb(0x2563eb)).child("Go")).into_view());
+    let mut app = Harness::rx(300.0, 200.0, |_| column().id(Ids::Page).p_4().child(craft_ui::rx::button().id(Ids::Go).w_16().h_8().bg(rgb(0x2563eb)).child("Go")).into());
     app.hover(Ids::Go);
     let report = app.inspect(Ids::Go);
     for needle in ["Ids::Go", "Ids::Page", "bounds", "layout size", "style display", "hover true", "role button"] {
         assert!(report.contains(needle), "no {needle:?} in\n{report}");
     }
+}
+
+/// Adding or removing a subtree damages what it draws, not its layout
+/// bounds: a full-screen wrapper that paints nothing (an overlay's root, a
+/// transparent backdrop) around one small box costs that box, whatever
+/// components put around it (`extent::draws_within`).
+#[test]
+fn mounting_damages_what_a_subtree_draws_not_its_bounds() {
+    let shown = HostCell::new(false);
+    let reader = shown.clone();
+    let mut app = Harness::rx(400.0, 300.0, move |_| {
+        column().size_full()
+            .child(show(move |cx| reader.get(cx), |_| {
+                column().size_full()
+                    .child(column().id(Ids::A).w_16().h_8().bg(rgb(0xff0000)))
+                    .child(column().w_full().h_full().opacity(0.0).bg(rgb(0x000000)))
+                    .into()
+            }))
+            .into()
+    });
+    app.frame();
+    shown.set(true);
+    let frame = app.frame();
+    let a = app.bounds(Ids::A);
+    assert!(!frame.full && meets(&frame, a), "the box repaints: {:?}", frame.damage);
+    assert!(damage_within(&frame, a), "mounting damaged {:?}, beyond the box {a:?}", frame.damage);
+    shown.set(false);
+    let frame = app.frame();
+    assert!(!frame.full && meets(&frame, a), "the box's place repaints: {:?}", frame.damage);
+    assert!(damage_within(&frame, a), "removing damaged {:?}, beyond the box {a:?}", frame.damage);
 }

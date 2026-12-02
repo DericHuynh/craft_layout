@@ -8,6 +8,12 @@
 //! pass's whole attachment whatever the scissor, so the number of passes,
 //! not of draws, is what a frame costs in memory traffic. Coverage is
 //! analytic, so no pass needs multisampling.
+//!
+//! A frame may draw several targets (the canvas and a compositor's tiles):
+//! they are jobs of one batch (`record`), encoded together, uploaded once
+//! through a staging belt into shared buffers (each job's instances, clips
+//! and stops at their own offsets, bound with dynamic offsets), recorded
+//! into one command encoder and submitted once.
 
 use crate::encode::{self, Frame, STRIDE};
 use crate::outlines::Outlines;
@@ -85,6 +91,52 @@ pub struct Stats {
     pub layer_texture_pixels: u64,
 }
 
+/// What `frame` (encoded from `passes`) sends the GPU, before its passes.
+fn stats_of(frame: &Frame, passes: &[(IRect, &Scene)]) -> Stats {
+    let mut stats = Stats {
+        damage: passes.len() as u32,
+        damage_pixels: passes.iter().map(|(r, _)| (r.x1 - r.x0).max(0) as u64 * (r.y1 - r.y0).max(0) as u64).sum(),
+        draw_calls: frame.draws.len() as u32,
+        instances: (frame.instances.len() / STRIDE) as u32,
+        upload_bytes: 4 * (frame.instances.len() + frame.clips.len() + frame.stops.len()) as u64,
+        ..Stats::default()
+    };
+    for d in &frame.draws {
+        let [sx0, sy0, sx1, sy1] = d.scissor.map(|v| v as f32);
+        for b in frame.instances[d.first as usize * STRIDE..(d.first + d.count) as usize * STRIDE].chunks(STRIDE) {
+            let area = ((b[2].min(sx1) - b[0].max(sx0)).max(0.0) * (b[3].min(sy1) - b[1].max(sy0)).max(0.0)) as u64;
+            stats.fragments += area;
+            if let Some(slot) = stats.fragments_by_kind.get_mut(b[10].to_bits() as usize) {
+                *slot += area;
+            }
+        }
+    }
+    stats
+}
+
+impl Stats {
+    fn plus(self, o: &Stats) -> Stats {
+        let mut kinds = self.fragments_by_kind;
+        for (a, b) in kinds.iter_mut().zip(o.fragments_by_kind) {
+            *a += b;
+        }
+        Stats {
+            damage: self.damage + o.damage,
+            damage_pixels: self.damage_pixels + o.damage_pixels,
+            render_passes: self.render_passes + o.render_passes,
+            draw_calls: self.draw_calls + o.draw_calls,
+            instances: self.instances + o.instances,
+            upload_bytes: self.upload_bytes + o.upload_bytes,
+            fragments: self.fragments + o.fragments,
+            attachment_pixels: self.attachment_pixels + o.attachment_pixels,
+            fragments_by_kind: kinds,
+            main_passes: self.main_passes + o.main_passes,
+            layer_textures: o.layer_textures,
+            layer_texture_pixels: o.layer_texture_pixels,
+        }
+    }
+}
+
 /// The view uniforms: one per target, at offsets a dynamic binding takes.
 const VIEW_STRIDE: u64 = 256;
 
@@ -117,18 +169,43 @@ pub struct Renderer {
     outlines: Outlines,
     /// A 1 × 1 texture to bind when no layer is sampled.
     empty: (wgpu::Texture, wgpu::BindGroup),
+    /// Images (`craft_ui::image`) by id: the version uploaded (`None` for
+    /// an external surface the host registered), and their bindings.
+    images: std::collections::HashMap<u32, (Option<u32>, Option<wgpu::Texture>, wgpu::BindGroup)>,
     layers: Vec<LayerTexture>,
     frames: u64,
+    /// Uploads, through mapped staging buffers reused across frames.
+    belt: wgpu::util::StagingBelt,
+    /// The binding sizes the bind group was made with (instances, clips,
+    /// stops), in bytes.
+    bound: (u64, u64, u64),
+    /// Storage offsets must be multiples of this.
+    align: u64,
     pub stats: Stats,
+    /// Each job's stats in the last batch.
+    pub job_stats: Vec<Stats>,
+}
+
+/// One target a batch draws: `passes` (device rectangles in its space and
+/// the operations meeting each) into `target`, which holds device pixels
+/// from `origin`.
+pub struct Job<'a> {
+    pub target: &'a wgpu::Texture,
+    pub origin: (u32, u32),
+    pub passes: Vec<(IRect, &'a Scene)>,
+    pub background: Rgba,
+    /// Each pass clears its rectangle to `background` first (else it draws
+    /// over what is there).
+    pub clear: bool,
 }
 
 impl Renderer {
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("craft_ui shader"), source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()) });
-        let storage = |binding: u32, visibility: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
+        let storage = |binding: u32, visibility: wgpu::ShaderStages, dynamic: bool| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: dynamic, min_binding_size: None },
             count: None,
         };
         let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
@@ -136,10 +213,12 @@ impl Renderer {
             label: Some("craft_ui data"),
             entries: &[
                 wgpu::BindGroupLayoutEntry { binding: 0, visibility: both, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(16) }, count: None },
-                storage(1, both),
-                storage(2, wgpu::ShaderStages::FRAGMENT),
-                storage(3, wgpu::ShaderStages::FRAGMENT),
-                storage(4, wgpu::ShaderStages::FRAGMENT),
+                // Each job's instances, clips and stops: dynamic offsets.
+                storage(1, both, true),
+                storage(2, wgpu::ShaderStages::FRAGMENT, true),
+                // Outlines: appended once, shared by every job.
+                storage(3, wgpu::ShaderStages::FRAGMENT, false),
+                storage(4, wgpu::ShaderStages::FRAGMENT, true),
             ],
         });
         let layer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -191,9 +270,14 @@ impl Renderer {
             uploaded: 0,
             outlines: Outlines::default(),
             empty: (empty_texture, empty_bind),
+            images: std::collections::HashMap::new(),
             layers: Vec::new(),
             frames: 0,
+            belt: wgpu::util::StagingBelt::new(device.clone(), 1 << 20),
+            bound: (0, 0, 0),
+            align: u64::from(device.limits().min_storage_buffer_offset_alignment).max(16),
             stats: Stats::default(),
+            job_stats: Vec::new(),
         }
     }
 
@@ -206,109 +290,250 @@ impl Renderer {
         &mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture, passes: &[(IRect, &Scene)], background: Rgba, dpr: f32,
         glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
     ) {
-        let size = (target.width(), target.height());
-        let before = self.uploaded;
-        let frame = encode::encode(passes, background, size, dpr, &mut self.outlines, glyph);
-        self.stats = Stats {
-            damage: passes.len() as u32,
-            damage_pixels: passes.iter().map(|(r, _)| (r.x1 - r.x0).max(0) as u64 * (r.y1 - r.y0).max(0) as u64).sum(),
-            draw_calls: frame.draws.len() as u32,
-            instances: (frame.instances.len() / STRIDE) as u32,
-            upload_bytes: 4 * (frame.instances.len() + frame.clips.len() + frame.stops.len() + self.outlines.words.len().saturating_sub(before)) as u64,
-            fragments: frame.draws.iter().map(|d| {
-                let [sx0, sy0, sx1, sy1] = d.scissor.map(|v| v as f32);
-                frame.instances[d.first as usize * STRIDE..(d.first + d.count) as usize * STRIDE].chunks(STRIDE).map(|b| ((b[2].min(sx1) - b[0].max(sx0)).max(0.0) * (b[3].min(sy1) - b[1].max(sy0)).max(0.0)) as u64).sum::<u64>()
-            }).sum(),
-            ..Stats::default()
-        };
-        for d in &frame.draws {
-            let [sx0, sy0, sx1, sy1] = d.scissor.map(|v| v as f32);
-            for b in frame.instances[d.first as usize * STRIDE..(d.first + d.count) as usize * STRIDE].chunks(STRIDE) {
-                let area = ((b[2].min(sx1) - b[0].max(sx0)).max(0.0) * (b[3].min(sy1) - b[1].max(sy0)).max(0.0)) as u64;
-                if let Some(slot) = self.stats.fragments_by_kind.get_mut(b[10].to_bits() as usize) {
-                    *slot += area;
-                }
-            }
-        }
-        if frame.draws.is_empty() && frame.clear.is_none() {
-            return;
-        }
-        self.frames += 1;
-        // A texture for each layer that drew, and the views: the target's
-        // size and origin in device pixels, the frame's first.
-        let mut views = vec![[size.0 as f32, size.1 as f32, 0.0, 0.0]];
-        let mut slots = Vec::with_capacity(frame.layers.len());
-        for rect in &frame.layers {
-            let need = (rect[2].saturating_sub(rect[0]), rect[3].saturating_sub(rect[1]));
-            let slot = (need.0 > 0 && need.1 > 0).then(|| self.layer_texture(device, need));
-            // The texture's own size, which is the pass's viewport (it may
-            // be larger than the layer): device pixel `origin + q` is
-            // texel `q` in both the draws and the composite.
-            let texture = slot.map_or((1, 1), |slot| self.layers[slot].size);
-            slots.push(slot);
-            views.push([texture.0 as f32, texture.1 as f32, rect[0] as f32, rect[1] as f32]);
-        }
-        self.upload(device, queue, &frame, &views);
-        let target_view = target.create_view(&Default::default());
-        let Some(bind) = &self.bind else { return };
+        self.render_at(device, queue, target, (0, 0), passes, background, dpr, glyph);
+    }
+
+    /// `render` into a target holding device pixels `origin` to `origin +
+    /// size`: a layer's tile, whose passes are in the layer's space.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_at(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture, origin: (u32, u32), passes: &[(IRect, &Scene)], background: Rgba, dpr: f32,
+        glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
+    ) {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui frame") });
-        // Each layer once it is complete (the layers inside it drawn and
-        // composited), the frame's texture last.
-        let passes = frame.order.iter().map(|&id| id + 1).chain([0]);
-        for target_id in passes {
-            let (view, size, origin, load) = if target_id == 0 {
-                let load = match frame.clear {
-                    Some([r, g, b, a]) => wgpu::LoadOp::Clear(wgpu::Color { r: f64::from(r * a), g: f64::from(g * a), b: f64::from(b * a), a: f64::from(a) }),
-                    None => wgpu::LoadOp::Load,
-                };
-                (&target_view, size, (0, 0), load)
-            } else {
-                let Some(slot) = slots[target_id as usize - 1] else { continue };
-                let rect = frame.layers[target_id as usize - 1];
-                let layer = &self.layers[slot];
-                (&layer.view, layer.size, (rect[0], rect[1]), wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT))
-            };
-            self.stats.render_passes += 1;
-            self.stats.main_passes += u32::from(target_id == 0);
-            self.stats.attachment_pixels += u64::from(size.0) * u64::from(size.1);
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(if target_id == 0 { "craft_ui frame" } else { "craft_ui layer" }),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, bind, &[(u64::from(target_id) * VIEW_STRIDE) as u32]);
-            let mut scissor = None;
-            for draw in frame.draws.iter().filter(|d| d.target == target_id) {
-                // The run's damage rectangle, in the target's own pixels.
-                let [x0, y0, x1, y1] = draw.scissor;
-                let (x0, y0) = (x0.max(origin.0) - origin.0, y0.max(origin.1) - origin.1);
-                let (x1, y1) = ((x1.saturating_sub(origin.0)).min(size.0), (y1.saturating_sub(origin.1)).min(size.1));
-                if x1 <= x0 || y1 <= y0 {
-                    continue;
+        let jobs = [Job { target, origin, passes: passes.to_vec(), background, clear: true }];
+        self.record(device, &mut encoder, &jobs, dpr, glyph);
+        self.submit(queue, encoder);
+    }
+
+    /// Use `view` for external image `id` (`craft_ui::image::external`): a
+    /// texture the host renders into (a video decoder's, another
+    /// renderer's). It is sampled where the image is drawn, with no copy.
+    pub fn set_external_image(&mut self, device: &wgpu::Device, id: u32, view: &wgpu::TextureView) {
+        let bind = layer_bind(device, &self.layer_layout, view);
+        self.images.insert(id, (None, None, bind));
+    }
+
+    /// Image `id`'s texture, uploaded if new or changed since.
+    fn ensure_image(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, id: u32) {
+        use wgpu::util::DeviceExt;
+        let image = craft_ui::image::ImageId(id);
+        if craft_ui::image::is_external(image) { return; }
+        let version = craft_ui::image::version(image);
+        if self.images.get(&id).is_some_and(|(v, _, _)| *v == Some(version)) { return; }
+        let (Some((w, h)), Some(pixels)) = (craft_ui::image::size(image), craft_ui::image::pixels(image)) else { return };
+        if w == 0 || h == 0 { return; }
+        // Rows padded to the copy alignment.
+        let row = w as usize * 4;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let mut bytes = vec![0u8; padded * h as usize];
+        for y in 0..h as usize { bytes[y * padded..y * padded + row].copy_from_slice(&pixels[y * row..(y + 1) * row]); }
+        let staging = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("craft_ui image upload"), contents: &bytes, usage: wgpu::BufferUsages::COPY_SRC });
+        let texture = match self.images.remove(&id) {
+            Some((_, Some(texture), _)) if texture.width() == w && texture.height() == h => texture,
+            _ => frame_texture(device, w, h, "craft_ui image"),
+        };
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo { buffer: &staging, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded as u32), rows_per_image: Some(h) } },
+            texture.as_image_copy(),
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.stats.upload_bytes += (row * h as usize) as u64;
+        let bind = layer_bind(device, &self.layer_layout, &texture.create_view(&Default::default()));
+        self.images.insert(id, (Some(version), Some(texture), bind));
+    }
+
+    /// Write `bytes` into `target` at `offset` through the staging belt,
+    /// as a copy recorded in `encoder` (before what it records next).
+    pub fn upload(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Buffer, offset: u64, bytes: &[u8]) {
+        let Some(size) = wgpu::BufferSize::new((bytes.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)) else { return };
+        let mut view = self.belt.write_buffer(encoder, target, offset, size);
+        view.slice(..bytes.len()).copy_from_slice(bytes);
+    }
+
+    /// Finish `encoder` and submit it: the batch's one submission.
+    pub fn submit(&mut self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) {
+        self.belt.finish();
+        queue.submit([encoder.finish()]);
+        self.belt.recall();
+    }
+
+    /// Encode `jobs`, upload them, and record their passes into `encoder`,
+    /// in order (each job's layers first, then its target). Submit with
+    /// [`Renderer::submit`] after anything else the frame records.
+    pub fn record(
+        &mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, jobs: &[Job<'_>], dpr: f32,
+        glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
+    ) {
+        let before = self.uploaded;
+        let frames: Vec<Frame> = jobs.iter().map(|job| encode::encode_at(&job.passes, job.background, (job.target.width(), job.target.height()), job.origin, dpr, job.clear, &mut self.outlines, glyph)).collect();
+        self.job_stats = frames.iter().zip(jobs).map(|(frame, job)| stats_of(frame, &job.passes)).collect();
+        self.stats = self.job_stats.iter().fold(Stats::default(), |a, b| a.plus(b));
+        self.stats.upload_bytes += 4 * self.outlines.words.len().saturating_sub(before) as u64;
+        // Each job's views (its target, then its layers' textures) and
+        // where its data goes in the shared buffers.
+        let align = self.align;
+        let mut views: Vec<[f32; 4]> = Vec::new();
+        let mut plans = Vec::with_capacity(jobs.len());
+        let (mut at_inst, mut at_clip, mut at_stop) = (0u64, 0u64, 0u64);
+        let _ = &mut at_inst;
+        let (mut max_inst, mut max_clip, mut max_stop) = (16u64, 16u64, 16u64);
+        // The images the frames draw: uploaded once per version; an
+        // external one is the texture its host registered, never copied.
+        for frame in &frames {
+            for draw in &frame.draws {
+                if draw.source != encode::NONE && draw.source & encode::IMAGE_SOURCE != 0 {
+                    self.ensure_image(device, encoder, draw.source & !encode::IMAGE_SOURCE);
                 }
-                if scissor != Some([x0, y0, x1, y1]) {
-                    pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
-                    scissor = Some([x0, y0, x1, y1]);
-                }
-                pass.set_pipeline(if draw.replace { &self.replace } else if draw.path { &self.blend_path } else { &self.blend });
-                let layer = match draw.source {
-                    encode::NONE => &self.empty.1,
-                    source => match slots.get(source as usize - 1).copied().flatten() {
-                        Some(slot) => &self.layers[slot].bind,
-                        None => continue,
-                    },
-                };
-                pass.set_bind_group(1, layer, &[]);
-                pass.draw(0..6, draw.first..draw.first + draw.count);
             }
         }
-        queue.submit([encoder.finish()]);
+        for (frame, job) in frames.iter().zip(jobs) {
+            self.frames += 1;
+            let size = (job.target.width(), job.target.height());
+            let view = views.len();
+            views.push([size.0 as f32, size.1 as f32, job.origin.0 as f32, job.origin.1 as f32]);
+            let mut slots = Vec::with_capacity(frame.layers.len());
+            for rect in &frame.layers {
+                let need = (rect[2].saturating_sub(rect[0]), rect[3].saturating_sub(rect[1]));
+                let slot = (need.0 > 0 && need.1 > 0).then(|| self.layer_texture(device, need));
+                // The texture's own size, which is the pass's viewport (it
+                // may be larger than the layer): device pixel `origin + q`
+                // is texel `q` in both the draws and the composite.
+                let texture = slot.map_or((1, 1), |slot| self.layers[slot].size);
+                slots.push(slot);
+                views.push([texture.0 as f32, texture.1 as f32, rect[0] as f32, rect[1] as f32]);
+            }
+            let bytes = |words: usize| (words.max(4) * 4) as u64;
+            let (bi, bc, bs) = (bytes(frame.instances.len()), bytes(frame.clips.len()), bytes(frame.stops.len()));
+            plans.push((view, slots, at_inst, at_clip, at_stop));
+            max_inst = max_inst.max(bi);
+            max_clip = max_clip.max(bc);
+            max_stop = max_stop.max(bs);
+            at_inst += bi.next_multiple_of(align);
+            at_clip += bc.next_multiple_of(align);
+            at_stop += bs.next_multiple_of(align);
+        }
+        // Binding sizes grow in powers of two, so a batch rarely makes a
+        // new bind group; each buffer holds the last job's offset plus its
+        // binding size.
+        let sizes = (max_inst.next_power_of_two(), max_clip.next_power_of_two(), max_stop.next_power_of_two());
+        let lasts = plans.last().map_or((0, 0, 0), |p| (p.2, p.3, p.4));
+        let mut rebind = self.bind.is_none() || sizes != self.bound;
+        rebind |= self.uniforms.reserve(device, views.len() as u64 * VIEW_STRIDE);
+        rebind |= self.instances.reserve(device, lasts.0 + sizes.0);
+        rebind |= self.clips.reserve(device, lasts.1 + sizes.1);
+        rebind |= self.stops.reserve(device, lasts.2 + sizes.2);
+        let outline_words = self.outlines.words.len();
+        if self.data.reserve(device, (outline_words.max(4) * 4) as u64) {
+            rebind = true;
+            self.uploaded = 0;
+        }
+        if rebind {
+            let (si, sc, ss) = sizes;
+
+            self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("craft_ui data"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: binding(&self.uniforms.buffer, 16) },
+                    wgpu::BindGroupEntry { binding: 1, resource: binding(&self.instances.buffer, si) },
+                    wgpu::BindGroupEntry { binding: 2, resource: binding(&self.clips.buffer, sc) },
+                    wgpu::BindGroupEntry { binding: 3, resource: self.data.buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: binding(&self.stops.buffer, ss) },
+                ],
+            }));
+            self.bound = sizes;
+        }
+        // Uploads, recorded before the passes that read them.
+        let mut padded = vec![0.0f32; views.len() * (VIEW_STRIDE as usize / 4)];
+        for (i, view) in views.iter().enumerate() {
+            padded[i * (VIEW_STRIDE as usize / 4)..][..4].copy_from_slice(view);
+        }
+        let uniforms = self.uniforms.buffer.clone();
+        self.upload(encoder, &uniforms, 0, bytemuck::cast_slice(&padded));
+        let (instances, clips, stops) = (self.instances.buffer.clone(), self.clips.buffer.clone(), self.stops.buffer.clone());
+        for (frame, plan) in frames.iter().zip(&plans) {
+            self.upload(encoder, &instances, plan.2, bytemuck::cast_slice(&frame.instances));
+            self.upload(encoder, &clips, plan.3, bytemuck::cast_slice(&frame.clips));
+            self.upload(encoder, &stops, plan.4, bytemuck::cast_slice(&frame.stops));
+        }
+        if outline_words > self.uploaded {
+            // Only what was added since: records are appended, never changed.
+            let from = self.uploaded;
+            let data = self.data.buffer.clone();
+            let words = self.outlines.words[from..].to_vec();
+            self.upload(encoder, &data, (from * 4) as u64, bytemuck::cast_slice(&words));
+            self.uploaded = outline_words;
+        }
+        let Some(bind) = self.bind.clone() else { return };
+        for ((frame, job), (view_base, slots, inst_at, clip_at, stop_at)) in frames.iter().zip(jobs).zip(&plans) {
+            if frame.draws.is_empty() && frame.clear.is_none() {
+                continue;
+            }
+            let size = (job.target.width(), job.target.height());
+            let target_view = job.target.create_view(&Default::default());
+            // Each layer once it is complete (the layers inside it drawn
+            // and composited), the job's target last.
+            let targets = frame.order.iter().map(|&id| id + 1).chain([0]);
+            for target_id in targets {
+                let (view, tsize, origin, load) = if target_id == 0 {
+                    let load = match frame.clear {
+                        Some([r, g, b, a]) => wgpu::LoadOp::Clear(wgpu::Color { r: f64::from(r * a), g: f64::from(g * a), b: f64::from(b * a), a: f64::from(a) }),
+                        None => wgpu::LoadOp::Load,
+                    };
+                    (&target_view, size, job.origin, load)
+                } else {
+                    let Some(slot) = slots[target_id as usize - 1] else { continue };
+                    let rect = frame.layers[target_id as usize - 1];
+                    let layer = &self.layers[slot];
+                    (&layer.view, layer.size, (rect[0], rect[1]), wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT))
+                };
+                self.stats.render_passes += 1;
+                self.stats.main_passes += u32::from(target_id == 0);
+                self.stats.attachment_pixels += u64::from(tsize.0) * u64::from(tsize.1);
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(if target_id == 0 { "craft_ui frame" } else { "craft_ui layer" }),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                let view_offset = ((*view_base as u64 + u64::from(target_id)) * VIEW_STRIDE) as u32;
+                pass.set_bind_group(0, &bind, &[view_offset, *inst_at as u32, *clip_at as u32, *stop_at as u32]);
+                let mut scissor = None;
+                for draw in frame.draws.iter().filter(|d| d.target == target_id) {
+                    // The run's damage rectangle, in the target's own pixels.
+                    let [x0, y0, x1, y1] = draw.scissor;
+                    let (x0, y0) = (x0.max(origin.0) - origin.0, y0.max(origin.1) - origin.1);
+                    let (x1, y1) = ((x1.saturating_sub(origin.0)).min(tsize.0), (y1.saturating_sub(origin.1)).min(tsize.1));
+                    if x1 <= x0 || y1 <= y0 {
+                        continue;
+                    }
+                    if scissor != Some([x0, y0, x1, y1]) {
+                        pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                        scissor = Some([x0, y0, x1, y1]);
+                    }
+                    pass.set_pipeline(if draw.replace { &self.replace } else if draw.path { &self.blend_path } else { &self.blend });
+                    let layer = match draw.source {
+                        encode::NONE => &self.empty.1,
+                        source if source & encode::IMAGE_SOURCE != 0 => match self.images.get(&(source & !encode::IMAGE_SOURCE)) {
+                            Some((_, _, bind)) => bind,
+                            None => continue,
+                        },
+                        source => match slots.get(source as usize - 1).copied().flatten() {
+                            Some(slot) => &self.layers[slot].bind,
+                            None => continue,
+                        },
+                    };
+                    pass.set_bind_group(1, layer, &[]);
+                    pass.draw(0..6, draw.first..draw.first + draw.count);
+                }
+            }
+        }
         // Textures no layer has used for a while go.
-        let frames = self.frames;
-        self.layers.retain(|layer| frames - layer.used < 120);
+        let frames_now = self.frames;
+        self.layers.retain(|layer| frames_now - layer.used < 120);
         self.stats.layer_textures = self.layers.len() as u32;
         self.stats.layer_texture_pixels = self.layers.iter().map(|l| u64::from(l.size.0) * u64::from(l.size.1)).sum();
     }
@@ -331,53 +556,10 @@ impl Renderer {
         self.layers[index].used = frames;
         index
     }
+}
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, views: &[[f32; 4]]) {
-        let bytes = |words: usize| (words.max(1) * 4) as u64;
-        let mut rebind = self.bind.is_none();
-        rebind |= self.uniforms.reserve(device, views.len() as u64 * VIEW_STRIDE);
-        rebind |= self.instances.reserve(device, bytes(frame.instances.len()));
-        rebind |= self.clips.reserve(device, bytes(frame.clips.len()));
-        rebind |= self.stops.reserve(device, bytes(frame.stops.len()));
-        let outline_words = self.outlines.words.len();
-        if self.data.reserve(device, bytes(outline_words)) {
-            rebind = true;
-            self.uploaded = 0;
-        }
-        let mut padded = vec![0.0f32; views.len() * (VIEW_STRIDE as usize / 4)];
-        for (i, view) in views.iter().enumerate() {
-            padded[i * (VIEW_STRIDE as usize / 4)..][..4].copy_from_slice(view);
-        }
-        queue.write_buffer(&self.uniforms.buffer, 0, bytemuck::cast_slice(&padded));
-        if !frame.instances.is_empty() {
-            queue.write_buffer(&self.instances.buffer, 0, bytemuck::cast_slice(&frame.instances));
-        }
-        if !frame.clips.is_empty() {
-            queue.write_buffer(&self.clips.buffer, 0, bytemuck::cast_slice(&frame.clips));
-        }
-        if !frame.stops.is_empty() {
-            queue.write_buffer(&self.stops.buffer, 0, bytemuck::cast_slice(&frame.stops));
-        }
-        if outline_words > self.uploaded {
-            // Only what was added since: records are appended, never changed.
-            let from = self.uploaded;
-            queue.write_buffer(&self.data.buffer, (from * 4) as u64, bytemuck::cast_slice(&self.outlines.words[from..]));
-            self.uploaded = outline_words;
-        }
-        if rebind {
-            fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-                wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
-            }
-            self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("craft_ui data"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.uniforms.buffer, offset: 0, size: wgpu::BufferSize::new(16) }) },
-                    entry(1, &self.instances.buffer), entry(2, &self.clips.buffer), entry(3, &self.data.buffer), entry(4, &self.stops.buffer)],
-            }));
-        }
-        debug_assert_eq!(frame.instances.len() % STRIDE, 0);
-    }
+fn binding(buffer: &wgpu::Buffer, size: u64) -> wgpu::BindingResource<'_> {
+    wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer, offset: 0, size: wgpu::BufferSize::new(size) })
 }
 
 fn layer_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView) -> wgpu::BindGroup {

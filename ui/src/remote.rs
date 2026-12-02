@@ -27,10 +27,10 @@ pub fn respond(harness: &mut Harness, line: &str) -> String {
         "ping" => "ok".into(),
         "semantics" => crate::a11y::to_json(&harness.accessibility()),
         "input" => match crate::input::Input::parse(rest) {
-            Ok(input) => {
-                harness.apply(&input);
-                "ok".into()
-            }
+            Ok(input) => match harness.try_apply(&input) {
+                Ok(()) => "ok".into(),
+                Err(error) => alloc::format!("error: {error}"),
+            },
             Err(error) => alloc::format!("error: {error}"),
         },
         "locale" => match parse_locale(rest) {

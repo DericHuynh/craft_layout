@@ -173,7 +173,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let seed: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     let steps: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(200);
-    let mut app = Harness::new(WIDTH, HEIGHT, craft_ui_gallery::gallery);
+    let mut app = Harness::rx(WIDTH, HEIGHT, craft_ui_gallery::app);
     let mut rng = Rng(seed);
     app.advance(SETTLE_MS);
     print!("step 0 start\n{}", state(&app));
@@ -195,10 +195,11 @@ fn scene_text(scene: &craft_ui::paint::Scene) -> String {
         .ops
         .iter()
         .map(|op| match op {
-            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => {
+            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, corners, shadows, opacity } => {
                 let plain = |s: &craft_ui::style::Shadow| s.x == 0.0 && s.spread == 0.0 && !s.inset && (s.color.r, s.color.g, s.color.b) == (0.0, 0.0, 0.0);
                 let uniform = border_color.iter().all(|color| color == &border_color[0]);
-                if shadows.len() <= 1 && shadows.iter().all(plain) && uniform {
+                // Round corners (2.0) are what every quad had before corner shapes.
+                if shadows.len() <= 1 && shadows.iter().all(plain) && uniform && *corners == 2.0 {
                     let shadow = match shadows.first() {
                         Some(s) => format!("Some(Shadow {{ y: {:?}, blur: {:?}, alpha: {:?} }})", s.y, s.blur, s.color.a),
                         None => String::from("None"),

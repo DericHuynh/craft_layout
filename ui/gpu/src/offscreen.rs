@@ -2,6 +2,7 @@
 //! window shows, or read back as an image for screenshots and checks. The
 //! desktop runner (`ui/desktop`) and the tests use it.
 
+use crate::composite::Compositor;
 use crate::renderer::{Renderer, frame_texture};
 use craft_ui::damage::IRect;
 use craft_ui::web::WebApp;
@@ -11,6 +12,7 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     renderer: Renderer,
+    compositor: Compositor,
 }
 
 /// A texture frames are drawn into, and its view.
@@ -34,7 +36,8 @@ impl Gpu {
     /// A renderer on `device`.
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue) -> Option<Self> {
         let renderer = Renderer::new(&device);
-        Some(Self { device, queue, renderer })
+        let compositor = Compositor::new(&device);
+        Some(Self { device, queue, renderer, compositor })
     }
 
     /// A renderer on the machine's preferred adapter, without a window.
@@ -53,10 +56,21 @@ impl Gpu {
         self.renderer.stats
     }
 
+    /// Draw external image `id` from `view` (see
+    /// `Renderer::set_external_image`).
+    pub fn set_external_image(&mut self, id: craft_ui::image::ImageId, view: &wgpu::TextureView) {
+        self.renderer.set_external_image(&self.device, id.0, view);
+    }
+
+    /// What the last frame's compositing did (tiles rastered, composited).
+    pub fn composite_stats(&self) -> crate::CompositeStats {
+        self.compositor.stats
+    }
+
     /// Draw `app`'s whole current scene into `target` at `scale` device
     /// pixels per logical pixel.
     pub fn draw(&mut self, app: &mut WebApp, target: &Target, scale: f32) {
-        let scene = app.harness().paint();
+        let scene = app.harness().paint_shifted();
         let background = app.harness().background();
         let whole = IRect { x0: 0, y0: 0, x1: target.width as i32, y1: target.height as i32 };
         self.renderer.render(&self.device, &self.queue, &target.texture, &[(whole, &scene)], background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
@@ -72,8 +86,32 @@ impl Gpu {
 
     /// Draw `frame` (from `app.frame_passes`) into `target`.
     pub fn draw_passes(&mut self, app: &mut WebApp, frame: &craft_ui::Frame, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
-        let passes: Vec<(IRect, &craft_ui::paint::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
-        self.renderer.render(&self.device, &self.queue, &target.texture, &passes, background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
+        let mut glyph = |font, glyph| app.glyph_outline(font, glyph).to_vec();
+        if frame.composited {
+            // One submission: the canvas into the root layer, the tiles,
+            // the composite.
+            self.compositor.draw(&mut self.renderer, &self.device, &self.queue, &target.texture, frame, background, scale, &mut glyph);
+            // The stats stay the canvas's own passes'.
+            if let Some(main) = self.renderer.job_stats.first() {
+                self.renderer.stats = *main;
+            }
+        } else {
+            let passes: Vec<(IRect, &craft_ui::paint::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
+            self.renderer.render(&self.device, &self.queue, &target.texture, &passes, background, scale, &mut glyph);
+            self.compositor.stats = Default::default();
+        }
+    }
+
+    /// Draw `passes` into `target` (a probe for tests).
+    #[doc(hidden)]
+    pub fn render_passes(&mut self, app: &mut WebApp, passes: &[(IRect, &craft_ui::paint::Scene)], background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+        self.renderer.render(&self.device, &self.queue, &target.texture, passes, background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
+    }
+
+    /// Draw `passes` into `target`, which holds device pixels from `origin`.
+    #[doc(hidden)]
+    pub fn render_passes_at(&mut self, app: &mut WebApp, passes: &[(IRect, &craft_ui::paint::Scene)], background: craft_ui::style::Rgba, target: &Target, origin: (u32, u32), scale: f32) {
+        self.renderer.render_at(&self.device, &self.queue, &target.texture, origin, passes, background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
     }
 
     /// Draw `scene` (no glyphs) whole over `background` into `target`.

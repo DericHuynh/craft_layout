@@ -1,0 +1,262 @@
+//! Buttons: `Button`, `Toggle`, `ButtonGroup`.
+
+#[allow(unused_imports)]
+use super::*;
+#[allow(unused_imports)]
+use crate::rx::{IntoView, Sub};
+
+/// A button: a label, a variant and a size, after the kit's `Button`.
+///
+/// ```ignore
+/// Button::new("Save").primary().on_click(|cx| vm.save(cx))
+/// ```
+///
+/// Properties are methods and values are types, so a mistyped property or
+/// a value of the wrong kind stops the build at the call:
+///
+/// ```compile_fail
+/// use craft_ui::rx::components::Button;
+/// let _ = Button::new("Save").primry();
+/// ```
+///
+/// ```compile_fail
+/// use craft_ui::rx::components::Button;
+/// let _ = Button::new("Save").with_size("large");
+/// ```
+///
+/// ```
+/// use craft_ui::rx::components::Button;
+/// use craft_ui::components::Size;
+/// let _ = Button::new("Save").with_size(Size::Large);
+/// ```
+pub struct Button<'b> {
+    label: String,
+    /// A message for the label instead (its key recorded).
+    message: Option<View<'b>>,
+    /// An icon before the label (alone: an icon button), as drawn and named.
+    icon: Option<crate::components::Glyph>,
+    /// A chevron after the label: it opens a menu.
+    caret: bool,
+    /// A tooltip; an icon button's name.
+    tooltip: Option<String>,
+    /// While it holds: a spinner in place of the icon, and not clickable.
+    loading: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    /// A label that follows cells.
+    label_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>,
+    variant: ButtonVariant,
+    outline: bool,
+    size: Size,
+    compact: bool,
+    disabled: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    selected: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    on_click: Option<Box<dyn Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b>>,
+    /// A part of its component (`<id> / Part::..`).
+    part: Option<crate::name::Part>,
+    node_ref: Option<&'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>>,
+    id: Option<crate::name::NameId>,
+    /// Where it was built (`Button::new`'s caller), for the inspector.
+    made_at: &'static core::panic::Location<'static>,
+    style: StyleRefinement,
+}
+
+impl Styled for Button<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Button<'b> {
+    #[track_caller]
+    pub fn new(label: &str) -> Self {
+        Button { made_at: core::panic::Location::caller(), label: String::from(label), message: None, icon: None, caret: false, tooltip: None, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
+    }
+    /// A button labelled by a message: `Button::message(TasksMsg::Add)`;
+    /// found by the message's key in any locale.
+    /// Its tooltip is the message's, when it has one.
+    #[track_caller]
+    pub fn message(message: impl crate::name::Message) -> Self {
+        let mut b = Button::new("");
+        b.tooltip = crate::strings::part(&message, crate::strings::MessagePart::Tooltip);
+        b.message = Some(crate::rx::msg(message).into());
+        b
+    }
+    pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
+    pub fn primary(self) -> Self { self.with_variant(ButtonVariant::Primary) }
+    /// An icon before the label; with no label, an icon button, named by
+    /// its icon's message. The kit's (`IconName`) or the app's own.
+    pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.icon = Some(crate::components::Glyph::of(&icon)); self }
+    /// While `f` holds, a spinner in place of its icon, and it does not
+    /// click (an action in flight).
+    pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(Rc::new(f)); self }
+    /// A label that follows cells: `label_with(|cx| t(if cx[more] { Less } else { More }))`.
+    pub fn label_with(mut self, f: impl Fn(&Ctx) -> String + 'b) -> Self { self.label_with = Some(Box::new(f)); self }
+    /// A chevron after the label: the button opens a menu.
+    pub fn dropdown_caret(mut self) -> Self { self.caret = true; self }
+    /// A tooltip, shown after the hover delay; an icon button's name.
+    pub fn tooltip(mut self, text: &str) -> Self { self.tooltip = Some(String::from(text)); self }
+    /// Named as a part of the component around it (`<id> / part`).
+    pub fn part(mut self, part: crate::name::Part) -> Self { self.part = Some(part); self }
+    /// Fills `slot` with a handle to the mounted button (to focus it).
+    pub fn node_ref(mut self, slot: &'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
+    pub fn danger(self) -> Self { self.with_variant(ButtonVariant::Danger) }
+    pub fn ghost(self) -> Self { self.with_variant(ButtonVariant::Ghost) }
+    pub fn outline(mut self) -> Self { self.outline = true; self }
+    pub fn compact(mut self) -> Self { self.compact = true; self }
+    pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
+    /// Disabled while `f` holds: not clickable, styled and announced so.
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    /// Selected while `f` holds (a toggle, the chosen option).
+    pub fn selected(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.selected = Some(Box::new(f)); self }
+    pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
+    /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
+    pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b> From<Button<'b>> for View<'b> {
+    fn from(button: Button<'b>) -> View<'b> {
+        let Button { label: text, message, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, part, node_ref, id, made_at, style } = button;
+        let icon_only = icon.is_some() && text.is_empty() && message.is_none() && label_with.is_none();
+        let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
+        let look: Look = kit::<crate::looks::Button>(&options);
+        let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
+        // The states, shared by the style, assistive technology and the
+        // click; `None` is never.
+        let never = || -> Rc<dyn Fn(&Ctx) -> bool + 'b> { Rc::new(|_: &Ctx| false) };
+        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = disabled.map_or_else(never, Rc::from);
+        // Loading counts as disabled.
+        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = match loading.clone() { Some(l) => Rc::new(move |cx: &Ctx| disabled(cx) || l(cx)), None => disabled };
+        let selected: Rc<dyn Fn(&Ctx) -> bool + 'b> = selected.map_or_else(never, Rc::from);
+        let (d1, d2, d3, s1, s2) = (disabled.clone(), disabled.clone(), disabled, selected.clone(), selected);
+        let mut root: Element<'b> = div()
+            .made_at(made_at)
+            .role(Role::Button)
+            .focusable()
+            .look(&look)
+            .style_with(move |cx, s| {
+                let mut s = s;
+                if d1(cx) { s.refine(&when_disabled) }
+                if s1(cx) { s.refine(&when_selected) }
+                s
+            })
+            .state(State::Disabled, move |cx| d2(cx))
+            .state(State::Selected, move |cx| s2(cx))
+            ;
+        let icon_name = icon.as_ref().map(|g| g.label.text_and_key());
+        let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
+        match (drawn, loading) {
+            (Some((path, mirrored)), Some(l)) => {
+                let l2 = l.clone();
+                root = root.child(crate::rx::show(move |cx| l(cx), |_| spinner().into())).child(crate::rx::show(move |cx| !l2(cx), move |_| crate::rx::glyph(path, mirrored).into()));
+            }
+            (Some((path, mirrored)), None) => root = root.child(crate::rx::glyph(path, mirrored)),
+            (None, Some(l)) => root = root.child(crate::rx::show(move |cx| l(cx), |_| spinner().into())),
+            (None, None) => {}
+        }
+        // The label keeps to one line, as the old button's.
+        if let Some(message) = message { root = root.child(div().whitespace_no_wrap().child(message)); }
+        else if let Some(f) = label_with { root = root.child(div().whitespace_no_wrap().child(crate::rx::text(f))); }
+        else if !text.is_empty() { root = root.child(div().whitespace_no_wrap().child(label(&text))); }
+        if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
+        // An icon button always has a name: its tooltip's, else its icon's.
+        match (icon_only, &tooltip, icon_name) {
+            (true, Some(tip), _) => root = root.aria_label(tip),
+            (true, None, Some((name, key))) => { root = root.aria_label(&crate::strings::strip_isolates(&name).0); root.semantics_part().label_message = key; }
+            _ => {}
+        }
+        root.style.refine(&style);
+        if let Some(part) = part { root = root.part(part); }
+        if let Some(slot) = node_ref { root = root.node_ref(slot); }
+        if let Some(id) = id { root.id = Some(id); }
+        if let Some(click) = on_click {
+            root = root.on_click_event(move |cx, event| if !d3(cx.cx()) { click(cx, event) });
+        }
+        match tooltip {
+            Some(tip) => with_tooltip(root, &tip),
+            None => root.into(),
+        }
+    }
+}
+
+
+/// A button that stays pressed while a cell is true, after the kit's
+/// `Toggle`: a ghost button, selected while on.
+pub struct Toggle<'b> { button: Button<'b>, checked: &'b craft_reactive::Input<'static, bool> }
+
+impl<'b> Toggle<'b> {
+    pub fn new(checked: &'b craft_reactive::Input<'static, bool>) -> Self { Toggle { button: Button::new("").ghost(), checked } }
+    pub fn label(mut self, text: &str) -> Self { self.button.label = String::from(text); self }
+    pub fn message(mut self, message: impl crate::name::Message) -> Self { self.button.message = Some(crate::rx::msg(message).into()); self }
+    pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
+    pub fn outline(mut self) -> Self { self.button.outline = true; self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.button = self.button.id(key); self }
+}
+
+impl<'b> From<Toggle<'b>> for View<'b> {
+    fn from(t: Toggle<'b>) -> View<'b> {
+        let checked = t.checked;
+        t.button.selected(move |cx| cx[checked]).on_click(move |cx| cx[checked] = !cx[checked]).into()
+    }
+}
+
+/// Buttons joined edge to edge, after the kit's `ButtonGroup`; with
+/// `options`, a choice of one value of the app's type `V` held in a cell,
+/// the chosen button selected.
+pub struct ButtonGroup<'b, V> {
+    buttons: Vec<(Option<V>, Button<'b>)>,
+    selected: Option<(Rc<dyn Fn(&Ctx) -> V + 'b>, Rc<dyn Fn(&mut Ui<'b>, V) + 'b>)>,
+    variant: Option<ButtonVariant>,
+    outline: bool,
+    compact: bool,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<V> Styled for ButtonGroup<'_, V> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b, V: Clone + PartialEq + 'b> ButtonGroup<'b, V> {
+    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), selected: None, variant: None, outline: false, compact: false, id: None, style: StyleRefinement::default() } }
+    pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
+    pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
+    pub fn selected<H: craft_reactive::Write<'static, Value = V> + ?Sized>(mut self, cell: &'b H) -> Self {
+        self.selected = Some((Rc::new(move |cx: &Ctx| cx[cell].clone()), Rc::new(move |cx: &mut Ui<'b>, v: V| cx[cell] = v)));
+        self
+    }
+    pub fn primary(mut self) -> Self { self.variant = Some(ButtonVariant::Primary); self }
+    pub fn ghost(mut self) -> Self { self.variant = Some(ButtonVariant::Ghost); self }
+    pub fn outline(mut self) -> Self { self.outline = true; self }
+    pub fn compact(mut self) -> Self { self.compact = true; self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b, V: Clone + PartialEq + 'b> Default for ButtonGroup<'b, V> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<'b, V: Clone + PartialEq + 'b> From<ButtonGroup<'b, V>> for View<'b> {
+    fn from(g: ButtonGroup<'b, V>) -> View<'b> {
+        let ButtonGroup { buttons, selected, variant, outline, compact, id, style } = g;
+        let count = buttons.len();
+        let mut row = crate::rx::row().items_center();
+        for (index, (value, mut button)) in buttons.into_iter().enumerate() {
+            if let Some(variant) = variant { button.variant = variant; }
+            button.outline |= outline;
+            button.compact |= compact;
+            if let (Some(value), Some((get, set))) = (value, selected.clone()) {
+                let inner = button.on_click.take();
+                let v2 = value.clone();
+                button = button.selected(move |cx| get(cx) == v2).on_click_event(move |cx, event| {
+                    set(cx, value.clone());
+                    if let Some(inner) = &inner { inner(cx, event); }
+                });
+            }
+            let (first, last) = (index == 0, index + 1 == count);
+            if !first { button = button.rounded_l_none(); }
+            if !last { button = button.rounded_r_none(); }
+            row = if first { row.child(button) } else { row.item(div().child(button), |it| it.ml_neg_px()) };
+        }
+        row.style.refine(&style);
+        row.id = id;
+        row.into()
+    }
+}

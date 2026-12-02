@@ -3,9 +3,9 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use crate::style::{Styled, StyleRefinement};
-use crate::reactive::Scope;
-use crate::view::{IntoView, TextSource, View, icon_element};
+
+
+use crate::view::TextSource;
 
 macro_rules! icons {
     ($($name:ident => $data:expr),* $(,)?) => {
@@ -31,8 +31,6 @@ macro_rules! icons {
         }
     };
 }
-
-const CIRCLE: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z";
 
 icons! {
     Check => "M20 6 9 17l-5-5",
@@ -143,7 +141,7 @@ pub trait IconKey: crate::name::Name {
 impl IconKey for IconName {
     /// The nearest [`IconSet`]'s path for it, else the kit's (Lucide).
     fn path(&self) -> &'static str {
-        crate::reactive::ambient_context_value::<InstalledIcons, _>(|icons| icons.0.resolved.path(*self)).flatten().unwrap_or_else(|| IconName::path(*self))
+        crate::rx::with_context::<InstalledIcons, _>(|icons| icons.0.resolved.path(*self)).flatten().unwrap_or_else(|| IconName::path(*self))
     }
 
     /// `KitMessage::Icon(self)`: "Chevron down".
@@ -185,51 +183,16 @@ impl IconSet for KitIcons {
     fn path(&self, _icon: IconName) -> Option<&'static str> { None }
 }
 
-/// `own` over `base`: `own`'s path where it has one, `base`'s otherwise.
-struct LayeredIcons {
-    base: SharedIcons,
-    own: SharedIcons,
+/// Icons over what the new API's context has above (`rx::with_icons`).
+pub(crate) fn rx_icons_node(inherit: Option<crate::inherit::Inherit<SharedIcons>>, icons: SharedIcons, scope: bool) -> impl core::any::Any {
+    let above = crate::rx::context::<InstalledIcons>().map(|installed| installed.0.clone());
+    InstalledIcons(crate::inherit::Node::under(above.as_ref(), inherit, alloc::rc::Rc::new(KitIcons) as SharedIcons, None, scope, |base| {
+        alloc::rc::Rc::new(LayeredIcons { base, own: icons }) as SharedIcons
+    }))
 }
 
-impl IconSet for LayeredIcons {
-    fn path(&self, icon: IconName) -> Option<&'static str> { self.own.path(icon).or_else(|| self.base.path(icon)) }
-}
 
-/// The icon provider in a subtree (`crate::inherit::Node`).
-struct InstalledIcons(crate::inherit::Node<SharedIcons>);
 
-impl<'a, 'p> Scope<'a, 'p> {
-    /// Draw the kit's icons from `icons` everywhere under this scope, over
-    /// the icons inherited (`Inherit::DEFAULT`: the nearest set above, else
-    /// the kit's).
-    pub fn provide_icons(self, icons: impl IconSet) {
-        self.install_icons(None, alloc::rc::Rc::new(icons), false);
-    }
-
-    /// As `provide_icons`, with `inherit` saying what they are over.
-    pub fn provide_icons_as(self, inherit: crate::inherit::Inherit<SharedIcons>, icons: impl IconSet) {
-        self.install_icons(Some(inherit), alloc::rc::Rc::new(icons), false);
-    }
-
-    pub(crate) fn install_icons(self, inherit: Option<crate::inherit::Inherit<SharedIcons>>, icons: SharedIcons, scope: bool) {
-        let above = self.use_context::<InstalledIcons>().map(|installed| installed.0.clone());
-        let node = crate::inherit::Node::under(above.as_ref(), inherit, alloc::rc::Rc::new(KitIcons) as SharedIcons, None, scope, |base| {
-            alloc::rc::Rc::new(LayeredIcons { base, own: icons }) as SharedIcons
-        });
-        self.provide(InstalledIcons(node));
-    }
-}
-
-/// `children` with their kit icons drawn from `icons`, in a scope of their
-/// own.
-pub fn with_icons<'a>(icons: impl IconSet, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
-    crate::view::provide_with(move |cx| cx.provide_icons(icons), children)
-}
-
-/// As `with_icons`, with `inherit` saying what they are over.
-pub fn with_icons_as<'a>(inherit: crate::inherit::Inherit<SharedIcons>, icons: impl IconSet, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
-    crate::view::provide_with(move |cx| cx.provide_icons_as(inherit, icons), children)
-}
 
 /// An icon, resolved: its path and its name.
 pub struct Glyph {
@@ -244,35 +207,17 @@ impl Glyph {
     }
 }
 
-/// An icon element. Its size defaults to 16px; it takes the current text
-/// color.
-pub struct Icon {
-    path: &'static str,
-    mirrored: Option<&'static str>,
-    style: StyleRefinement,
+const CIRCLE: &str = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z";
+
+/// `own` over `base`: `own`'s path where it has one, `base`'s otherwise.
+struct LayeredIcons {
+    base: SharedIcons,
+    own: SharedIcons,
 }
 
-impl Icon {
-    pub fn new(icon: impl IconKey) -> Self {
-        Self { path: icon.path(), mirrored: icon.mirrored(), style: StyleRefinement::default() }
-    }
+impl IconSet for LayeredIcons {
+    fn path(&self, icon: IconName) -> Option<&'static str> { self.own.path(icon).or_else(|| self.base.path(icon)) }
 }
 
-impl Styled for Icon {
-    #[inline(always)]
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
-
-impl<'a> IntoView<'a> for Icon {
-    fn into_view(self) -> View<'a> {
-        icon_element(self.path, 2.0, false).mirrored_icon(self.mirrored).size_4().refine_style(&self.style).into_view()
-    }
-}
-
-impl<'a> IntoView<'a> for IconName {
-    fn into_view(self) -> View<'a> {
-        Icon::new(self).into_view()
-    }
-}
+/// The icon provider in a subtree (`crate::inherit::Node`).
+struct InstalledIcons(crate::inherit::Node<SharedIcons>);

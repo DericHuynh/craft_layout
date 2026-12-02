@@ -30,7 +30,7 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use crate::reactive::Scope;
+
 use crate::style::{StyleRefinement, Styled};
 use alloc::rc::Rc;
 
@@ -63,6 +63,8 @@ pub struct Look {
     pub selected: StyleRefinement,
     /// While disabled.
     pub disabled: StyleRefinement,
+    /// Which recipe made it (set when a component asks for its look).
+    pub source: Option<LookSource>,
 }
 
 impl Styled for Look {
@@ -116,6 +118,18 @@ pub type SharedRecipe<C> = Rc<dyn Recipe<C>>;
 /// The recipe provider for `C` in a subtree (`crate::inherit::Node`).
 struct Installed<C: Styleable>(crate::inherit::Node<SharedRecipe<C>>);
 
+/// A recipe for `C` over what the new API's context has above
+/// (`rx::components::with_recipe`).
+pub(crate) fn rx_recipe_node<C: Styleable>(inherit: Option<crate::inherit::Inherit<SharedRecipe<C>>>, recipe: SharedRecipe<C>, scope: bool) -> impl core::any::Any
+where
+    Kit: Recipe<C>,
+{
+    let above = crate::rx::context::<Installed<C>>().map(|installed| installed.0.clone());
+    Installed::<C>(crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(Kit) as SharedRecipe<C>, None, scope, |base| {
+        Rc::new(Layered { base, own: recipe }) as SharedRecipe<C>
+    }))
+}
+
 /// `own` built on `base`: the look `base` decides, then `own`'s changes.
 struct Layered<C: Styleable> {
     base: SharedRecipe<C>,
@@ -137,65 +151,8 @@ impl<C: Styleable> Recipe<C> for Headless {
     fn look(&self, _options: &C::Options, look: Look) -> Look { look }
 }
 
-impl<'a, 'p> Scope<'a, 'p> {
-    /// Use `recipe` for `C` everywhere under this scope, built on the look it
-    /// inherits (`Inherit::DEFAULT`: the nearest recipe above, else the kit's).
-    pub fn provide_recipe<C: Styleable>(self, recipe: impl Recipe<C>)
-    where
-        Kit: Recipe<C>,
-    {
-        self.install_recipe::<C>(None, Rc::new(recipe), false);
-    }
 
-    /// As `provide_recipe`, with `inherit` saying what `recipe` is built on
-    /// (`Inherit::From(Terminal::Root)`: the kit's look, whatever is above).
-    pub fn provide_recipe_as<C: Styleable>(self, inherit: crate::inherit::Inherit<SharedRecipe<C>>, recipe: impl Recipe<C>)
-    where
-        Kit: Recipe<C>,
-    {
-        self.install_recipe::<C>(Some(inherit), Rc::new(recipe), false);
-    }
 
-    pub(crate) fn install_recipe<C: Styleable>(self, inherit: Option<crate::inherit::Inherit<SharedRecipe<C>>>, recipe: SharedRecipe<C>, scope: bool)
-    where
-        Kit: Recipe<C>,
-    {
-        let above = self.use_context::<Installed<C>>().map(|installed| installed.0.clone());
-        let node = crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(Kit) as SharedRecipe<C>, None, scope, |base| {
-            Rc::new(Layered { base, own: recipe }) as SharedRecipe<C>
-        });
-        self.provide(Installed::<C>(node));
-    }
-
-    /// `C`'s look for `options`: the nearest provider's, else the kit's.
-    pub fn look<C: Styleable>(self, options: &C::Options) -> Look
-    where
-        Kit: Recipe<C>,
-    {
-        match self.use_context::<Installed<C>>() {
-            Some(installed) => installed.0.resolved.look(options, Look::default()),
-            None => Kit.look(options, Look::default()),
-        }
-    }
-}
-
-/// `children` with `recipe` for `C`: a subtree with its own look, in a
-/// scope of its own (`scoped` shares its parent's, so providing there
-/// would reach the parent's other children too).
-pub fn with_recipe<'a, C: Styleable>(recipe: impl Recipe<C>, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> crate::view::View<'b> + 'a) -> crate::view::View<'a>
-where
-    Kit: Recipe<C>,
-{
-    crate::view::provide_with(move |cx| cx.provide_recipe::<C>(recipe), children)
-}
-
-/// As `with_recipe`, with `inherit` saying what `recipe` is built on.
-pub fn with_recipe_as<'a, C: Styleable>(inherit: crate::inherit::Inherit<SharedRecipe<C>>, recipe: impl Recipe<C>, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> crate::view::View<'b> + 'a) -> crate::view::View<'a>
-where
-    Kit: Recipe<C>,
-{
-    crate::view::provide_with(move |cx| cx.provide_recipe_as::<C>(inherit, recipe), children)
-}
 
 /// `C`'s look for `options` in the scope running now (for code without a
 /// scope at hand, such as the element builder's focus ring).
@@ -203,8 +160,20 @@ pub(crate) fn ambient_look<C: Styleable>(options: &C::Options) -> Look
 where
     Kit: Recipe<C>,
 {
-    match crate::reactive::ambient_context_value::<Installed<C>, _>(|installed| installed.0.resolved.clone()) {
-        Some(recipe) => recipe.look(options, Look::default()),
-        None => Kit.look(options, Look::default()),
-    }
+    let (mut look, provided) = match crate::rx::with_context::<Installed<C>, _>(|installed| installed.0.resolved.clone()) {
+        Some(recipe) => (recipe.look(options, Look::default()), true),
+        None => (Kit.look(options, Look::default()), false),
+    };
+    // Where it came from, for the inspector.
+    look.source = Some(if provided { LookSource::Provided(core::any::type_name::<C>()) } else { LookSource::Kit(core::any::type_name::<C>()) });
+    look
+}
+
+/// Which recipe a look came from (`Look::source`), for the inspector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookSource {
+    /// The kit's recipe for this component.
+    Kit(&'static str),
+    /// A recipe the app provided (`with_recipe`), over the kit's.
+    Provided(&'static str),
 }

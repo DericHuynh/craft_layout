@@ -112,6 +112,13 @@ pub trait Styled: Sized {
     /// Let pointer events pass through to what is underneath.
     #[inline(always)]
     fn pointer_events_none(self) -> Self { self.op(Op::PointerEvents(false)) }
+    /// Take pointer events `px` logical pixels past the painted shape on
+    /// every side (React Native's `hitSlop`): a small control's touch
+    /// target grows without changing how it looks or lays out. Rounded
+    /// corners grow with it, so a circular button's target stays a circle.
+    /// Where targets overlap, the one painted later wins, as always.
+    #[inline(always)]
+    fn hit_slop(self, px: f32) -> Self { self.op(Op::HitSlop(px)) }
 
     #[inline(always)]
     fn text_size(self, size: Length) -> Self {
@@ -144,9 +151,59 @@ pub trait Styled: Sized {
     }
     #[inline(always)]
     fn font_weight(self, weight: FontWeight) -> Self { self.op(Op::Weight(weight.0)) }
-    /// Accepted for GPUI compatibility; the headless renderer is monospace.
+    /// The text's font families, tried in order: one family here (CSS
+    /// `font-family`); `system-ui`, `sans-serif` and `monospace` are
+    /// generic. Prefer [`font`](Styled::font) with a theme role.
     #[inline(always)]
-    fn font_family(self, _family: &str) -> Self { self }
+    fn font_family(self, family: &str) -> Self { self.op(Op::Font(crate::style::FontChoice::Stack(crate::text::font_stack(&[family])))) }
+    /// The theme's font families for `role` (`FontToken::Sans`, `Mono`).
+    #[inline(always)]
+    fn font(self, role: crate::theme::FontToken) -> Self { self.op(Op::Font(crate::style::FontChoice::Token(role))) }
+    /// The theme's sans-serif families (Tailwind's `font-sans`).
+    #[inline(always)]
+    fn font_sans(self) -> Self { self.font(crate::theme::FontToken::Sans) }
+    /// The theme's monospace families (Tailwind's `font-mono`).
+    #[inline(always)]
+    fn font_mono(self) -> Self { self.font(crate::theme::FontToken::Mono) }
+    /// Turn an OpenType feature on (`font-feature-settings`).
+    #[inline(always)]
+    fn font_feature(self, feature: crate::text::FontFeature) -> Self { self.op(Op::Feature(feature.bit(), true)) }
+    /// Figures of one width, for columns of numbers (Tailwind's `tabular-nums`).
+    #[inline(always)]
+    fn tabular_nums(self) -> Self { self.font_feature(crate::text::FontFeature::TabularNums) }
+    /// Figures of their own widths (`proportional-nums`).
+    #[inline(always)]
+    fn proportional_nums(self) -> Self { self.font_feature(crate::text::FontFeature::ProportionalNums) }
+    /// Figures as tall as capitals (`lining-nums`).
+    #[inline(always)]
+    fn lining_nums(self) -> Self { self.font_feature(crate::text::FontFeature::LiningNums) }
+    /// Figures for running text (`oldstyle-nums`).
+    #[inline(always)]
+    fn oldstyle_nums(self) -> Self { self.font_feature(crate::text::FontFeature::OldstyleNums) }
+    /// A slashed zero (`slashed-zero`).
+    #[inline(always)]
+    fn slashed_zero(self) -> Self { self.font_feature(crate::text::FontFeature::SlashedZero) }
+    /// Ordinal markers (`ordinal`).
+    #[inline(always)]
+    fn ordinal(self) -> Self { self.font_feature(crate::text::FontFeature::Ordinal) }
+    /// Fractions (`diagonal-fractions`).
+    #[inline(always)]
+    fn diagonal_fractions(self) -> Self { self.font_feature(crate::text::FontFeature::DiagonalFractions) }
+    /// Every numeric feature off (`normal-nums`).
+    #[inline(always)]
+    fn normal_nums(self) -> Self {
+        use crate::text::FontFeature as F;
+        let bits = [F::TabularNums, F::ProportionalNums, F::LiningNums, F::OldstyleNums, F::SlashedZero, F::Ordinal, F::DiagonalFractions].iter().fold(0, |b, f| b | f.bit());
+        self.op(Op::Feature(bits, false))
+    }
+    /// Lowercase as small capitals (CSS `font-variant-caps: small-caps`).
+    #[inline(always)]
+    fn small_caps(self) -> Self { self.font_feature(crate::text::FontFeature::SmallCaps) }
+    /// The width axis of a variable font, in percent of normal (CSS
+    /// `font-stretch`, Tailwind's `font-stretch-*`): 75 condensed, 125
+    /// expanded. A font without the axis keeps its width.
+    #[inline(always)]
+    fn font_stretch(self, percent: f32) -> Self { self.op(Op::Stretch(percent)) }
     #[inline(always)]
     fn italic(self) -> Self { self.op(Op::Italic(true)) }
     #[inline(always)]
@@ -172,8 +229,32 @@ pub trait Styled: Sized {
     /// A single line, cut with an ellipsis.
     #[inline(always)]
     fn truncate(self) -> Self { self.op(Op::NoWrap(true)).op(Op::Ellipsis(true)).op(Op::Clip(true)) }
+    /// Wrapped lines of about equal width (CSS `text-wrap: balance`,
+    /// Tailwind's `text-balance`), for headings: the narrowest wrap that
+    /// keeps the line count. The box keeps its size.
     #[inline(always)]
-    fn line_clamp(self, _lines: usize) -> Self { self.op(Op::Clip(true)) }
+    fn text_balance(self) -> Self { self.op(Op::TextWrap(crate::text::TextWrap::Balance)) }
+    /// No short last line (CSS `text-wrap: pretty`, Tailwind's
+    /// `text-pretty`): words move down while the line count holds.
+    #[inline(always)]
+    fn text_pretty(self) -> Self { self.op(Op::TextWrap(crate::text::TextWrap::Pretty)) }
+    /// Lines as full as they go (the default; Tailwind's `text-wrap`).
+    #[inline(always)]
+    fn text_wrap(self) -> Self { self.op(Op::TextWrap(crate::text::TextWrap::Greedy)) }
+    /// One line that keeps its start and its end around an ellipsis, for
+    /// paths and file names (`…/src/main.rs`). Text with right-to-left runs
+    /// is cut at its end.
+    #[inline(always)]
+    fn truncate_middle(self) -> Self { self.op(Op::NoWrap(true)).op(Op::Ellipsis(true)).op(Op::Middle(true)).op(Op::Clip(true)) }
+    /// The font shrinks so the text fits its box on one line (never grows
+    /// past its size): for numbers and labels in fixed-width tiles.
+    #[inline(always)]
+    fn text_fit(self) -> Self { self.op(Op::Fit(true)) }
+    /// At most `lines` lines of text, the last ending in an ellipsis when
+    /// the text is longer (CSS `line-clamp`); the box is as tall as the
+    /// lines shown. 0 removes the limit.
+    #[inline(always)]
+    fn line_clamp(self, lines: usize) -> Self { self.op(Op::LineClamp(lines.min(usize::from(u16::MAX)) as u16)).op(Op::Clip(true)) }
 
     /// Debugging hooks of GPUI; no effect.
     #[inline(always)]
@@ -2186,6 +2267,14 @@ pub trait Styled: Sized {
     /// The theme's corner radius.
     #[inline(always)]
     fn rounded_theme(self) -> Self { self.op(Op::ThemeRadius(TL | TR | BR | BL)) }
+    /// Corners concentric with the nearest rounded ancestor's: each the
+    /// ancestor's radius less this element's distance in from that corner
+    /// (`R − max(dx, dy)`, `shape::concentric`), so an image inside a card
+    /// with 24 px corners and 8 px of padding gets 16 px corners, and
+    /// follows when either changes. A corner far from the ancestor's is
+    /// square. Painting only: layout is unchanged.
+    #[inline(always)]
+    fn rounded_concentric(self) -> Self { self.op(Op::ConcentricRadius(TL | TR | BR | BL)) }
     /// Corner radius 0px.
     #[inline(always)]
     fn rounded_t_none(self) -> Self { self.op(Op::Radius(TL | TR, 0.0)) }
@@ -2664,19 +2753,122 @@ pub trait Styled: Sized {
     fn translate_x(self, x: f32) -> Self { self.op(Op::Translate(0, x)) }
     #[inline(always)]
     fn translate_y(self, y: f32) -> Self { self.op(Op::Translate(1, y)) }
-    /// Scale what the element draws about its origin (CSS `scale`), at
-    /// paint time.
+    /// Scale what the element draws about its origin (CSS `scale`, WPF
+    /// `RenderTransform`), at paint time: layout keeps its place, so it
+    /// animates without relayout. A transform with a layout counterpart
+    /// says which it is: `visual_` here (see `GEOMETRY.md` §2.1).
     #[inline(always)]
-    fn scale(self, factor: f32) -> Self { self.op(Op::Scale(3, factor)) }
+    fn visual_scale(self, factor: f32) -> Self { self.op(Op::Scale(3, factor)) }
     #[inline(always)]
-    fn scale_x(self, factor: f32) -> Self { self.op(Op::Scale(1, factor)) }
+    fn visual_scale_x(self, factor: f32) -> Self { self.op(Op::Scale(1, factor)) }
     #[inline(always)]
-    fn scale_y(self, factor: f32) -> Self { self.op(Op::Scale(2, factor)) }
+    fn visual_scale_y(self, factor: f32) -> Self { self.op(Op::Scale(2, factor)) }
     /// Rotate what the element draws by `degrees` clockwise about its
-    /// origin (CSS `rotate`), at paint time: hit testing follows the
-    /// rotated shape.
+    /// origin (CSS `rotate`, WPF `RenderTransform`), at paint time: layout
+    /// keeps its place, and hit testing follows the rotated shape.
     #[inline(always)]
-    fn rotate(self, degrees: f32) -> Self { self.op(Op::Rotate(degrees)) }
+    fn visual_rotate(self, degrees: f32) -> Self { self.op(Op::Rotate(degrees)) }
+    /// Rotate the element's layout by `degrees` clockwise (WPF
+    /// `LayoutTransform`, `GEOMETRY.md` §2): it is laid out in its own frame
+    /// and takes its rotated footprint in its parent, so its neighbours make
+    /// room for it. A quarter turn is exact: a 90° label takes its width as
+    /// its height there, and its text wraps at the height its parent gives
+    /// it. Other angles take the bounds of its rotated shape (its rounded
+    /// corners held), and its `Fill` takes the largest box whose rotated
+    /// bounds fit. It is drawn and hit rotated. Changing it is a layout
+    /// change; `visual_rotate` is the one to animate.
+    #[inline(always)]
+    fn layout_rotate(self, degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::rotation(degrees))) }
+    /// Scale the element's layout (WPF `LayoutTransform`): it is laid out
+    /// at its own size and takes its scaled footprint in its parent.
+    #[inline(always)]
+    fn layout_scale(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(factor, factor))) }
+    /// `layout_scale` across only.
+    #[inline(always)]
+    fn layout_scale_x(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(factor, 1.0))) }
+    /// `layout_scale` down only.
+    #[inline(always)]
+    fn layout_scale_y(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(1.0, factor))) }
+    /// Skew the element's layout by angles from the y axis (`x_degrees`) and
+    /// the x axis (`y_degrees`), as CSS `skew`, before layout.
+    #[inline(always)]
+    fn layout_skew(self, x_degrees: f32, y_degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::skew(x_degrees, y_degrees))) }
+    /// The shape of the element's rounded corners, as CSS `corner-shape:
+    /// superellipse(K)`: each corner is the curve `|x/r|ⁿ + |y/r|ⁿ = 1` with
+    /// `n = 2^K`. `K = 1` is round (the default), 2 a squircle, 0 a bevel,
+    /// larger nearly square; below 0 concave, the curve of `−K` mirrored
+    /// about the box's corner: −1 a scoop (`scoop`), `−∞` a notch
+    /// (`notch`). Painting, clipping, hit testing and layout's shape all
+    /// read it: footprints hold its hull, corner avoidance and text that
+    /// follows it read its curve, and contour spacing keeps its box.
+    #[inline(always)]
+    fn corner_shape(self, k: f32) -> Self { self.op(Op::Corners(libm::powf(2.0, k))) }
+    /// Scooped corners: `corner_shape(-1.0)`, a quarter circle cut from each
+    /// rounded corner.
+    #[inline(always)]
+    fn scoop(self) -> Self { self.op(Op::Corners(0.5)) }
+    /// Notched corners: `corner_shape(f32::NEG_INFINITY)`, each rounded
+    /// corner's square cut out.
+    #[inline(always)]
+    fn notch(self) -> Self { self.op(Op::Corners(0.0)) }
+    /// Squircle corners: `corner_shape(2.0)`, a superellipse of exponent 4.
+    #[inline(always)]
+    fn squircle(self) -> Self { self.op(Op::Corners(4.0)) }
+    /// Keep the element's children off its rounded corners (`GEOMETRY.md`
+    /// §4): each side's inset is at least what its corners need, so the
+    /// content box's corners lie inside the rounded shape, and a
+    /// content-sized element grows just enough to hold its content. Padding
+    /// wider than a corner needs is kept. The kit's panels do this.
+    ///
+    /// Each axis reads the element's declared size on the other to bound
+    /// its corners: give a pill a fixed height (`h_8`), or its ends read half
+    /// its width and grow with its label. A round element sized by its
+    /// content takes each axis from its own content; `aspect_square` keeps
+    /// it a circle. Rows or images that should run to the edges want
+    /// `overflow_hidden` instead: this rule keeps their boxes off the curve.
+    #[inline(always)]
+    fn avoid_corners(self) -> Self { self.op(Op::Containment(craft_layout::Containment::AvoidCorners)) }
+    /// `avoid_corners`, item by item (`GEOMETRY.md` §4): in a row or
+    /// column, only the first and last items clear the corners in full; the
+    /// others take only what the rounded edge reaches past the first and
+    /// last gaps, so a list's middle rows keep their width. In a grid, cell
+    /// by cell: its tracks keep the whole-box insets, and an item on an
+    /// edge track reaches past its cell toward that edge as far as the
+    /// corners allow at its distance from them (where the grid's
+    /// declarations fix how many tracks lie beyond it).
+    #[inline(always)]
+    fn avoid_corners_by_item(self) -> Self { self.op(Op::Containment(craft_layout::Containment::AvoidCornersPerItem)) }
+    /// Flow the element's text along its outline (`GEOMETRY.md` §6): each
+    /// line takes the width its rounded shape leaves over the line's band,
+    /// starting at the shape's edge, so text in a round badge reads as a
+    /// round block. Its lines break greedily (`craft_layout::shaped_lines`,
+    /// verified); rows the shape leaves no room on are skipped, as is a row
+    /// too narrow for the next word when a later row holds it, and lines
+    /// past the shape take the full width. Text starts at the top: a block
+    /// with more lines than the shape holds runs past it. Give it a definite
+    /// height: a content-sized one is measured with box-wide lines.
+    #[inline(always)]
+    fn follow_shape(self) -> Self { self.op(Op::Containment(craft_layout::Containment::FollowShape)) }
+    /// `follow_shape`, with the text block centred down the shape: it starts
+    /// on the row that keeps every line inside the shape with the most even
+    /// room above and below, as a round sticker or badge sets its words. A
+    /// block too long for the shape starts at the top, as `follow_shape`;
+    /// with `text_ellipsis` either ends inside the shape, its last line cut
+    /// with an ellipsis.
+    #[inline(always)]
+    fn follow_shape_center(self) -> Self { self.op(Op::Containment(craft_layout::Containment::FollowShapeCenter)) }
+    /// How a layout transform fills the space its parent gives
+    /// (`GEOMETRY.md` §2.3): `Fit::MaxArea` (the default, WPF's rule) takes
+    /// the largest box whose transformed bounds fit; `Fit::Scale` the
+    /// largest of its aspect ratio (`aspect_ratio`), so fixed-aspect content
+    /// scales uniformly. Its `Fill` sizes read the box.
+    #[inline(always)]
+    fn layout_fit(self, fit: craft_layout::Fit) -> Self { self.op(Op::LayoutFit(fit)) }
+    /// Apply a linear map to the element's layout (WPF `LayoutTransform`
+    /// without its offset): the general form of `layout_rotate`,
+    /// `layout_scale` and `layout_skew`, applied after any before it.
+    #[inline(always)]
+    fn layout_transform(self, linear: craft_layout::Linear) -> Self { self.op(Op::LayoutLinear(linear)) }
     /// Sticky at the top (CSS `position: sticky; top: …`): shown where it is
     /// laid out until scrolling its nearest scroll container would take its
     /// top above `inset` from the container's top, then held there while
@@ -2693,8 +2885,9 @@ pub trait Styled: Sized {
     /// Sticky at the left (`sticky_top` on that side).
     #[inline(always)]
     fn sticky_left(self, inset: f32) -> Self { self.op(Op::Sticky(3, inset)) }
-    /// Where scaling is centered, as fractions of the box (CSS
-    /// `transform-origin`; the center by default).
+    /// Where the visual transforms (`visual_scale`, `visual_rotate`) are
+    /// centered, as fractions of the box (CSS `transform-origin`; the
+    /// center by default).
     #[inline(always)]
     fn transform_origin(self, x: f32, y: f32) -> Self { self.op(Op::Origin([x, y])) }
     /// Box shadows, as CSS `box-shadow` lists them (the first on top).
@@ -2823,6 +3016,18 @@ impl ContainerStyle for StyleRefinement {}
 /// Only a sequence reads them, so only a sequence has them
 /// (`LAYOUT.md` §2.3): `grid().flex_wrap()` does not compile.
 pub trait SequenceStyle: Styled {
+    /// Measure the gaps between the children's shapes, not their boxes
+    /// (`GEOMETRY.md` §5): each child moves back toward the one before it
+    /// as far as their rounded shapes keep the gap, so a small round badge
+    /// nestles into a larger one's curve. A content-sized sequence measures
+    /// those advances when its children's sizes are fixed and they sit at
+    /// the start across; otherwise it keeps box gaps, which hold them.
+    /// Children centred across (`items_center`) of one shape nestle nowhere.
+    /// A negative gap is an overlap between shapes: a facepile's avatars
+    /// reach into each other by at most the gap's size.
+    #[inline(always)]
+    fn contour_spacing(self) -> Self { self.op(Op::ContourSpacing(true)) }
+
     /// Along `axis`: a row (`Axis::X`) or a column (`Axis::Y`).
     #[inline(always)]
     fn axis(self, axis: craft_layout::Axis) -> Self {
@@ -2909,10 +3114,20 @@ pub trait GridStyle: Styled {
         }
     }
 
+    /// This grid's rows are its parent grid's rows that it spans, with the
+    /// parent's gap between them (CSS `grid-template-rows: subgrid`): the
+    /// parts of cards side by side line up row by row. It takes effect in a
+    /// grid item (its parent gives it `row_span(n)`) whose parent has `grid_rows`; its own
+    /// `grid_rows` is then not read.
+    #[inline(always)]
+    fn grid_rows_subgrid(self) -> Self { self.op(Op::SubgridRows(true)) }
+
     /// Lay this grid out in lanes (masonry, CSS's `grid-lanes`): each column is
     /// a lane, and items in order go to the lane that ends highest, keeping
-    /// their content height. Needs equal lanes (`grid_cols(n)`, `grid_cols_fill`,
-    /// `grid_cols_fit`); with a track template it warns and lays out rows.
+    /// their content height. With a track template (`GridTemplate::list`) the
+    /// lanes have its tracks' widths: an item is as wide as the lane it
+    /// lands in, so its height can follow from that width. A subgrid's
+    /// lanes are not supported: it warns and lays out rows.
     #[inline(always)]
     fn grid_lanes(self) -> Self { self.op(Op::Lanes(true)) }
 
@@ -6067,11 +6282,13 @@ pub trait Spans: ItemOps {
 
     /// The column line a grid item starts at, from 1 (`col-start-n`). With
     /// `row_start` too it takes that cell before the auto-placed items,
-    /// which fill around it; alone it is auto-placed.
+    /// which fill around it; alone it is auto-placed down that column, as
+    /// CSS places it.
     #[inline(always)]
     fn col_start(self, line: u16) -> Self { self.op(Op::GridLine(0, line)) }
 
-    /// The row line a grid item starts at, from 1 (`row-start-n`).
+    /// The row line a grid item starts at, from 1 (`row-start-n`); alone,
+    /// the item is auto-placed along that row.
     #[inline(always)]
     fn row_start(self, line: u16) -> Self { self.op(Op::GridLine(1, line)) }
 

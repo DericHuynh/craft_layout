@@ -5,41 +5,51 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use craft_ui::components::{IconKey, IconName, IconSet, with_icons, with_icons_as};
-use craft_ui::design::{Design, with_design};
-use craft_ui::prelude::*;
-use craft_ui::recipe::{Headless, Kit, Look, Recipe, SharedRecipe, with_recipe, with_recipe_as};
-use craft_ui::strings::{self, KitMessage, Strings, with_strings, with_strings_as};
+use craft_ui::components::{IconKey, IconName, IconSet};
+use craft_ui::design::Design;
+use craft_ui::rx::components::{with_recipe, with_recipe_as};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::{with_icons, with_icons_as, with_strings, with_strings_as};
+use craft_ui::recipe::{Headless, Kit, Look, Recipe, SharedRecipe};
+use craft_ui::strings::{self, KitMessage, Strings};
 use craft_ui::theme::ColorToken;
+use craft_ui::style::{Inherit, Lookup, Terminal};
 
 fn red() -> Rgba { rgb(0xff0000) }
 
-/// Read `f` where `children` are built, under `wrap`.
-fn probe<T: 'static>(build: impl FnOnce(Rc<RefCell<Option<T>>>) -> View<'static>) -> T {
+/// What `build` records while it builds.
+fn probe<T: 'static>(build: impl for<'b> FnOnce(&mut Ui<'b>, Rc<RefCell<Option<T>>>) -> View<'b>) -> T {
     let seen = Rc::new(RefCell::new(None));
-    let (_root, ()) = root(|cx| {
-        let view = build(seen.clone());
-        let _app = Harness::mount(cx, 200.0, 100.0, view);
-    });
-    seen.borrow_mut().take().expect("the probe ran")
+    let into = seen.clone();
+    let _app = Harness::rx(200.0, 100.0, move |cx| build(cx, into));
+    let out = seen.borrow_mut().take().expect("the probe ran");
+    out
 }
 
+/// An edit over the window's theme applies over whichever theme the window
+/// has: what it paints follows a switch, the edit kept.
 #[test]
 fn a_theme_edit_changes_what_it_inherits_and_follows_switches_above() {
-    let (_root, ()) = root(|cx| {
-        let seen: Rc<RefCell<Vec<(Rgba, bool)>>> = Rc::default();
-        let probe = seen.clone();
-        let view = with_theme_edits(ThemeEdit::new().color(ColorToken::Primary, red()), move |cx| {
-            cx.effect(move || { let t = theme(); (t.color(ColorToken::Primary), t.dark) }, move |seen, _| probe.borrow_mut().push(*seen));
-            column().into_view()
-        });
-        let _app = Harness::mount(cx, 200.0, 100.0, view);
-        set_theme(Theme::dark());
-        settle();
-        let seen = seen.borrow();
-        assert_eq!(seen.first(), Some(&(red(), false)), "the edit over the window's light theme");
-        assert_eq!(seen.last(), Some(&(red(), true)), "the window switched to dark: the edit still applies, over dark");
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Ids { Edited, Plain }
+    impl IdKey for Ids {}
+    set_theme(Theme::light());
+    let mut app = Harness::rx(200.0, 100.0, |_| {
+        column()
+            .child(with_theme_edits(ThemeEdit::new().color(ColorToken::Primary, red()), |_| column().id(Ids::Edited).size_8().bg(colors().primary).text_color(colors().foreground).into()))
+            .child(column().id(Ids::Plain).size_8().bg(colors().foreground))
+            .into()
     });
+    let fill = |app: &Harness, id: Ids| {
+        let b = app.bounds(id);
+        app.paint().ops.iter().find_map(|op| match op { craft_ui::paint::PaintOp::Quad { bounds, background: Some(bg), .. } if *bounds == b => Some(format!("{bg:?}")), _ => None }).expect("painted")
+    };
+    let (edited_light, plain_light) = (fill(&app, Ids::Edited), fill(&app, Ids::Plain));
+    assert!(edited_light.contains(&format!("{:?}", red().r)), "the edit over the window's light theme: {edited_light}");
+    set_theme(Theme::dark());
+    app.advance(16.0);
+    assert_eq!(fill(&app, Ids::Edited), edited_light, "the edited token kept");
+    assert_ne!(fill(&app, Ids::Plain), plain_light, "the window switched to dark");
     set_theme(Theme::light());
 }
 
@@ -47,34 +57,34 @@ fn a_theme_edit_changes_what_it_inherits_and_follows_switches_above() {
 fn theme_terminals_and_lookups() {
     let local = || Theme::dark();
     // `From(Root)`: the window's theme, past the local scope.
-    let dark = probe(|seen| with_theme(local, move |_| with_theme_edits(Inherit::From(Terminal::Root), move |_| { *seen.borrow_mut() = Some(theme().dark); column().into_view() })));
+    let dark = probe(|_, seen| with_theme(local, move |_| with_theme_edits(Inherit::From(Terminal::Root), move |_| { *seen.borrow_mut() = Some(theme().dark); column().into() })));
     assert!(!dark, "From(Root) skips the local dark theme");
     // A value: the wireframe, whatever is above.
-    let radius = probe(|seen| with_theme(local, move |_| with_theme_edits(Inherit::From(Terminal::Value(Rc::new(Theme::wireframe()))), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into_view() })));
+    let radius = probe(|_, seen| with_theme(local, move |_| with_theme_edits(Inherit::From(Terminal::Value(Rc::new(Theme::wireframe()))), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })));
     assert_eq!(radius, 0.0, "the wireframe value");
     // `Parent` past a provider that does not offer: the fallback.
-    let dark = probe(|seen| {
+    let dark = probe(|_, seen| {
         with_theme(local, move |_| {
             with_theme_edits(ThemeEdit::new().radius(3.0).offers(false), move |_| {
-                with_theme_edits(Inherit::Nearest(Lookup::Parent, Terminal::Root), move |_| { *seen.borrow_mut() = Some(theme().dark); column().into_view() })
+                with_theme_edits(Inherit::Nearest(Lookup::Parent, Terminal::Root), move |_| { *seen.borrow_mut() = Some(theme().dark); column().into() })
             })
         })
     });
     assert!(!dark, "the parent does not offer, so Parent falls back to the root");
     // `Offering` past it: the dark scope above.
-    let (dark, radius) = probe(|seen| {
+    let (dark, radius) = probe(|_, seen| {
         with_theme(local, move |_| {
             with_theme_edits(ThemeEdit::new().radius(3.0).offers(false), move |_| {
-                with_theme_edits(Inherit::Nearest(Lookup::Offering, Terminal::Root), move |_| { let t = theme(); *seen.borrow_mut() = Some((t.dark, t.radius)); column().into_view() })
+                with_theme_edits(Inherit::Nearest(Lookup::Offering, Terminal::Root), move |_| { let t = theme(); *seen.borrow_mut() = Some((t.dark, t.radius)); column().into() })
             })
         })
     });
     assert!(dark && radius != 3.0, "Offering skips the private edit and finds the dark theme");
     // `Scope`: the nearest design, past finer edits.
-    let radius = probe(|seen| {
+    let radius = probe(|_, seen| {
         with_design(Design::new().theme(Theme::wireframe), move |_| {
             with_theme_edits(ThemeEdit::new().radius(9.0), move |_| {
-                with_theme_edits(Inherit::Nearest(Lookup::Scope, Terminal::Root), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into_view() })
+                with_theme_edits(Inherit::Nearest(Lookup::Scope, Terminal::Root), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })
             })
         })
     });
@@ -83,11 +93,11 @@ fn theme_terminals_and_lookups() {
 
 #[test]
 fn a_mode_passes_down_to_nested_edits() {
-    let radius = probe(|seen| {
+    let radius = probe(|_, seen| {
         with_theme(Theme::dark, move |_| {
             with_theme_edits(Inherit::From(Terminal::Value(Rc::new(Theme::wireframe()))), move |_| {
                 // No mode of its own: it takes the one above, so it too starts from the wireframe.
-                with_theme_edits(ThemeEdit::new().dark(true), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into_view() })
+                with_theme_edits(ThemeEdit::new().dark(true), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })
             })
         })
     });
@@ -112,27 +122,27 @@ impl Recipe<Probe> for Named {
     fn look(&self, _: &(), look: Look) -> Look { TRACE.with(|t| t.borrow_mut().push(self.0)); look }
 }
 
-fn trace_of(build: impl FnOnce(Rc<RefCell<Option<()>>>) -> View<'static>) -> Vec<&'static str> {
+fn trace_of(build: impl for<'b> FnOnce(&mut Ui<'b>, Rc<RefCell<Option<()>>>) -> View<'b>) -> Vec<&'static str> {
     TRACE.with(|t| t.borrow_mut().clear());
     probe(build);
     TRACE.with(|t| t.take())
 }
 
-fn look_here(cx: Scope<'_, '_>, seen: &Rc<RefCell<Option<()>>>) -> View<'static> {
+fn look_here<'b>(seen: &Rc<RefCell<Option<()>>>) -> View<'b> {
     TRACE.with(|t| t.borrow_mut().clear());
-    let _ = cx.look::<Probe>(&());
+    let _ = craft_ui::rx::look::<Probe>(&());
     *seen.borrow_mut() = Some(());
-    column().into_view()
+    column().into()
 }
 
 #[test]
 fn recipes_layer_over_what_they_inherit() {
-    let trace = trace_of(|seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe::<Probe>(Named("card"), move |cx| look_here(cx, &seen))));
+    let trace = trace_of(|_, seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe::<Probe>(Named("card"), move |_| look_here(&seen))));
     assert_eq!(trace, ["kit", "brand", "card"], "the default: each recipe over the one above, over the kit's");
-    let trace = trace_of(|seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe_as::<Probe>(Inherit::From(Terminal::Root), Named("widget"), move |cx| look_here(cx, &seen))));
+    let trace = trace_of(|_, seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe_as::<Probe>(Inherit::From(Terminal::Root), Named("widget"), move |_| look_here(&seen))));
     assert_eq!(trace, ["kit", "widget"], "From(Root): the kit's look, whatever brand is above");
     let headless: SharedRecipe<Probe> = Rc::new(Headless);
-    let trace = trace_of(|seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe_as::<Probe>(Inherit::From(Terminal::Value(headless)), Named("own"), move |cx| look_here(cx, &seen))));
+    let trace = trace_of(|_, seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe_as::<Probe>(Inherit::From(Terminal::Value(headless)), Named("own"), move |_| look_here(&seen))));
     assert_eq!(trace, ["own"], "over a headless value: no kit look at all");
 }
 
@@ -152,14 +162,14 @@ impl Strings<KitMessage> for Loud {
 
 #[test]
 fn strings_answer_their_messages_and_pass_the_rest_down() {
-    let texts = probe(|seen| with_strings::<KitMessage>(Loud, move |_| with_strings::<KitMessage>(Partial, move |_| {
+    let texts = probe(|_, seen| with_strings::<KitMessage>(Loud, move |_| with_strings::<KitMessage>(Partial, move |_| {
         *seen.borrow_mut() = Some((strings::text(&KitMessage::Ok), strings::text(&KitMessage::Close)));
-        column().into_view()
+        column().into()
     })));
     assert_eq!(texts, ("D'accord".to_string(), "CLOSE".to_string()), "its own message, and the inherited strings for the rest");
-    let close = probe(|seen| with_strings::<KitMessage>(Loud, move |_| with_strings_as::<KitMessage>(Inherit::From(Terminal::Root), Partial, move |_| {
+    let close = probe(|_, seen| with_strings::<KitMessage>(Loud, move |_| with_strings_as::<KitMessage>(Inherit::From(Terminal::Root), Partial, move |_| {
         *seen.borrow_mut() = Some(strings::text(&KitMessage::Close));
-        column().into_view()
+        column().into()
     })));
     assert_eq!(close, "Close", "From(Root): English under it, not the loud strings");
 }
@@ -176,14 +186,14 @@ impl IconSet for Plus {
 #[test]
 fn icon_sets_layer_too() {
     let kit = IconKey::path(&IconName::ChevronDown);
-    let paths = probe(|seen| with_icons(Arrow("M1 1"), move |_| with_icons(Plus, move |_| {
+    let paths = probe(|_, seen| with_icons(Arrow("M1 1"), move |_| with_icons(Plus, move |_| {
         *seen.borrow_mut() = Some((IconKey::path(&IconName::ChevronDown), IconKey::path(&IconName::Plus)));
-        column().into_view()
+        column().into()
     })));
     assert_eq!(paths, ("M1 1", "M0 0"), "the inner set's icon, and the outer set's for the rest");
-    let path = probe(|seen| with_icons(Arrow("M1 1"), move |_| with_icons_as(Inherit::From(Terminal::Root), Plus, move |_| {
+    let path = probe(|_, seen| with_icons(Arrow("M1 1"), move |_| with_icons_as(Inherit::From(Terminal::Root), Plus, move |_| {
         *seen.borrow_mut() = Some(IconKey::path(&IconName::ChevronDown));
-        column().into_view()
+        column().into()
     })));
     assert_eq!(path, kit, "From(Root): the kit's icons under it");
 }

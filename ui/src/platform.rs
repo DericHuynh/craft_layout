@@ -27,18 +27,41 @@ pub trait Platform: 'static {
     fn primary_is_command(&self) -> bool {
         true
     }
+    /// Put `text` on the system clipboard: the app copies something that
+    /// is not in a text field (a file's path, a link).
+    fn write_clipboard(&self, text: &str) {
+        let _ = text;
+    }
 }
 
 /// The default platform: it queues what it is asked, for the host to read.
 #[derive(Default)]
 pub struct Requests {
     urls: RefCell<Vec<String>>,
+    clipboard: RefCell<Vec<String>>,
 }
 
 impl Platform for Requests {
     fn open_url(&self, url: &Url<'_>) {
         self.urls.borrow_mut().push(String::from(url.as_str()));
     }
+    fn write_clipboard(&self, text: &str) {
+        self.clipboard.borrow_mut().push(String::from(text));
+    }
+}
+
+/// Put `text` on the system clipboard, through the host.
+pub fn copy(text: &str) {
+    platform().write_clipboard(text);
+}
+
+/// The texts asked to be put on the clipboard since the last call, oldest
+/// first, while no host platform is installed (the web host and tests).
+pub fn take_clipboard_requests() -> Vec<String> {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => core::mem::take(&mut *queue.clipboard.borrow_mut()),
+        _ => Vec::new(),
+    })
 }
 
 enum Installed {

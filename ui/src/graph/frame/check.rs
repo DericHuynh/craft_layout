@@ -91,10 +91,12 @@ fn scene_units(scene: &Scene) -> Vec<Drawn> {
 impl Graph {
     /// A fresh paint of every element, ignoring the cached segments.
     pub(crate) fn full_paint(&mut self) -> FullPaint {
+        let roots = self.flatten_effects();
         let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None };
         let body = self.body;
         let place = Place::root(self.viewport_px());
         self.full_paint_node(body, &Inherited::root(), &place, &mut paint);
+        self.restore_effects(roots);
         paint
     }
 
@@ -112,6 +114,8 @@ impl Graph {
         let place = &own;
         let mut units = Vec::new();
         segment.units(&mut units);
+        // The clips as the resolved frame draws them.
+        let resolved_clips: Rc<[PaintOp]> = Scene { ops: place.clips.to_vec(), glyphs: Default::default() }.resolved(self.scale).ops.into();
         for index in 0..segment.ops.len() {
             super::append_op(&mut scene, &segment, index, offset);
         }
@@ -120,7 +124,7 @@ impl Graph {
             // Units with no footprint draw nothing, but the replay holds them.
             let footprint = place.device(segment.unit_footprint(*unit, &mut self.text, self.scale));
             let (opaque, color) = segment.unit_opaque(*unit);
-            paint.units.push(ModelUnit { op, glyph, clips: place.clips.clone(), footprint, opaque: place.device_opaque(opaque), color });
+            paint.units.push(ModelUnit { op, glyph, clips: resolved_clips.clone(), footprint, opaque: place.device_opaque(opaque), color });
         }
         let next_inherited = inherited.child(data);
         let next = child_place(&self.tree, el, data, parent, self.scale);
@@ -138,6 +142,20 @@ impl Graph {
                     let inner = next.device(kid.extent.get());
                     if !damage::includes_rect(&extent, &inner) {
                         paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses child {child:?}'s {inner:?}"));
+                    }
+                }
+            }
+            // `covers` for the ink: it holds the element's drawn rectangle
+            // and every showing child's ink (`extent::draws_within`).
+            let ink = parent.device(data.ink.get());
+            if !damage::includes_rect(&ink, &place.device(segment.drawn)) {
+                paint.uncovered = Some(format!("{el:?}: ink {ink:?} misses its drawn {:?}", place.device(segment.drawn)));
+            }
+            for &child in &children {
+                if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid)) {
+                    let inner = next.device(kid.ink.get());
+                    if !damage::includes_rect(&ink, &inner) {
+                        paint.uncovered = Some(format!("{el:?}: ink {ink:?} misses child {child:?}'s {inner:?}"));
                     }
                 }
             }

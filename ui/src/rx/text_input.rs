@@ -1,0 +1,406 @@
+//! A single-line text field on the new API, after the kit's `TextInput`:
+//! typing, caret moves by character and word, selection, grapheme-aware
+//! deletion, undo and redo, input-method composition, and the host's copy,
+//! cut and paste. Its state is cells in its own scope; it edits any
+//! writable cell of `String` (an input or a model field).
+//!
+//! The host reaches the focused field through [`host`]: the old runtime's
+//! fields first (`crate::editing`), else this one's.
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use super::{Ctx, Ui, View, div, text};
+use crate::a11y::Role;
+use crate::editing::{next_boundary, prev_boundary, word_after, word_before};
+use crate::events::{Key, MouseButton};
+use crate::paint::Bounds;
+use crate::style::{Styled, px};
+use alloc::boxed::Box;
+use core::cell::RefCell;
+use craft_reactive::{Input, Write};
+
+/// A text field bound to a writable cell of `String`.
+pub struct TextInput<'b> {
+    build: Box<dyn FnOnce(&mut Ui<'b>, Options<'b>) -> View<'b> + 'b>,
+    options: Options<'b>,
+}
+
+#[derive(Default)]
+struct Options<'b> {
+    /// Filled with a handle to the field (to focus it: `Field` does on a
+    /// click on its label).
+    node_ref: Option<&'b Input<'static, Option<crate::view::ElementRef>>>,
+    /// Enter in the field (a form's submit).
+    submit: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    /// Its hint, read after its name (else the placeholder's, when it has
+    /// a label of its own).
+    description: Option<String>,
+    /// Text to select and copy, not to edit (`selectable_text`).
+    read_only: bool,
+    placeholder: String,
+    label: Option<String>,
+    id: Option<crate::name::NameId>,
+}
+
+impl<'b> TextInput<'b> {
+    pub fn new<H: Write<'static, Value = String> + ?Sized>(value: &'b H) -> Self {
+        TextInput { build: Box::new(move |cx, options| field(cx, value, options)), options: Options::default() }
+    }
+    pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
+    /// Its accessible name (else the placeholder's).
+    pub fn label(mut self, text: &str) -> Self { self.options.label = Some(String::from(text)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.options.id = Some(crate::name::intern(&key)); self }
+    /// Fills `slot` with a handle to the field (to focus it).
+    pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
+    /// A hint assistive technology reads after the field's name, on the
+    /// field itself (its format, what it is for).
+    pub fn description(mut self, text: &str) -> Self { self.options.description = Some(String::from(text)); self }
+    /// Runs `f` on Enter in the field: a form's submit.
+    pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
+    /// Whether it has an accessible name of its own (a [`label`](Self::label)).
+    pub(crate) fn has_label(&self) -> bool { self.options.label.is_some() }
+}
+
+impl<'b> From<TextInput<'b>> for View<'b> {
+    fn from(t: TextInput<'b>) -> View<'b> {
+        let TextInput { build, options } = t;
+        super::view(move |cx| build(cx, options))
+    }
+}
+
+/// The text and selection before an edit; a run of typing or deleting is
+/// one step.
+struct Snapshot { text: String, anchor: usize, caret: usize }
+
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Run { #[default] None, Typing(usize), Deleting(usize) }
+
+#[derive(Default)]
+struct History { undo: Vec<Snapshot>, redo: Vec<Snapshot>, run: Run }
+
+const HISTORY: usize = 200;
+
+/// The field's editing state and operations.
+struct Editor<'b, H: ?Sized> {
+    value: &'b H,
+    caret: &'b Input<'static, usize>,
+    anchor: &'b Input<'static, usize>,
+    preedit: &'b Input<'static, String>,
+    history: &'b RefCell<History>,
+    read_only: bool,
+}
+
+impl<'b, H: Write<'static, Value = String> + ?Sized> Editor<'b, H> {
+    fn within(text: &str, at: usize) -> usize {
+        let mut at = at.min(text.len());
+        while !text.is_char_boundary(at) { at -= 1; }
+        at
+    }
+    fn latest(&self, cx: &Ctx) -> (usize, usize) {
+        let text = &cx[self.value];
+        (Self::within(text, cx[self.anchor]), Self::within(text, cx[self.caret]))
+    }
+    fn range(&self, cx: &Ctx) -> (usize, usize) {
+        let (a, c) = self.latest(cx);
+        (a.min(c), a.max(c))
+    }
+    fn selected(&self, cx: &Ctx) -> String {
+        let (start, end) = self.range(cx);
+        cx[self.value].get(start..end).unwrap_or("").to_string()
+    }
+    fn set_caret(&self, cx: &mut Ctx, at: usize, extend: bool) {
+        let at = at.min(cx[self.value].len());
+        cx[self.caret] = at;
+        if !extend { cx[self.anchor] = at; }
+    }
+    fn record(&self, cx: &Ctx, run: Run) {
+        let (anchor, caret) = self.latest(cx);
+        let mut history = self.history.borrow_mut();
+        let continues = anchor == caret && run != Run::None && history.run == run;
+        if !continues {
+            if history.undo.len() == HISTORY { history.undo.remove(0); }
+            history.undo.push(Snapshot { text: cx[self.value].clone(), anchor, caret });
+        }
+        history.redo.clear();
+    }
+    fn insert(&self, cx: &mut Ctx, typed: &str) {
+        if self.read_only { return; }
+        let one = typed.chars().count() == 1;
+        let (anchor, caret) = self.latest(cx);
+        self.record(cx, if one && anchor == caret { Run::Typing(caret) } else { Run::None });
+        let (start, end) = self.range(cx);
+        cx[self.value].replace_range(start..end, typed);
+        let at = start + typed.len();
+        cx[self.caret] = at;
+        cx[self.anchor] = at;
+        cx[self.preedit] = String::new();
+        self.history.borrow_mut().run = if one { Run::Typing(at) } else { Run::None };
+    }
+    fn delete(&self, cx: &mut Ctx, forward: bool) {
+        if self.read_only { return; }
+        let (start, end) = self.range(cx);
+        if start != end { self.insert(cx, ""); return; }
+        let (from, to) = if forward { (start, next_boundary(&cx[self.value], start)) } else { (prev_boundary(&cx[self.value], start), start) };
+        if from == to { return; }
+        self.record(cx, Run::Deleting(start));
+        cx[self.value].replace_range(from..to, "");
+        cx[self.caret] = from;
+        cx[self.anchor] = from;
+        self.history.borrow_mut().run = Run::Deleting(from);
+    }
+    fn select_all(&self, cx: &mut Ctx) {
+        let len = cx[self.value].len();
+        cx[self.anchor] = 0;
+        cx[self.caret] = len;
+    }
+    fn undo(&self, cx: &mut Ctx, redo: bool) {
+        if self.read_only { return; }
+        let mut history = self.history.borrow_mut();
+        let step = if redo { history.redo.pop() } else { history.undo.pop() };
+        let Some(step) = step else { return };
+        let (anchor, caret) = self.latest(cx);
+        let now = Snapshot { text: cx[self.value].clone(), anchor, caret };
+        if redo { history.undo.push(now) } else { history.redo.push(now) }
+        history.run = Run::None;
+        drop(history);
+        cx[self.value] = step.text;
+        cx[self.anchor] = step.anchor;
+        cx[self.caret] = step.caret;
+        cx[self.preedit] = String::new();
+    }
+}
+
+/// What the host asks of the focused field.
+pub(crate) enum HostOp<'a> { Copy, Cut, Paste(&'a str), Compose(&'a str), Caret }
+
+/// What the field answers: selected text for copy and cut, the caret for
+/// the input method's window.
+pub(crate) enum HostOut { Text(Option<String>), Caret(Option<Bounds>), Done }
+
+/// A host request as the field's handler gets it: the operation, and a
+/// slot for its answer.
+pub(crate) struct HostReq {
+    op: OwnedOp,
+    out: core::cell::RefCell<Option<HostOut>>,
+}
+
+enum OwnedOp { Copy, Cut, Paste(String), Compose(String), Caret }
+
+// The focused field's host handler, an engine node of its scope: set while
+// it has focus, cleared when it loses it; stale (does nothing) once the
+// field has gone.
+crate::local::ui_local! {
+    static ACTIVE: core::cell::Cell<Option<craft_reactive::HandlerId<HostReq>>> = core::cell::Cell::new(None);
+}
+
+/// Asks the focused field on the new API; `None` when there is none.
+pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
+    let id = ACTIVE.with(|a| a.get())?;
+    let op = match op {
+        HostOp::Copy => OwnedOp::Copy,
+        HostOp::Cut => OwnedOp::Cut,
+        HostOp::Paste(t) => OwnedOp::Paste(String::from(t)),
+        HostOp::Compose(t) => OwnedOp::Compose(String::from(t)),
+        HostOp::Caret => OwnedOp::Caret,
+    };
+    let req = HostReq { op, out: core::cell::RefCell::new(None) };
+    super::with_root(|cx| cx.call(id, &req))?;
+    crate::app::settle();
+    req.out.into_inner()
+}
+
+fn field<'b, H: Write<'static, Value = String> + ?Sized>(cx: &mut Ui<'b>, value: &'b H, mut options: Options<'b>) -> View<'b> {
+    let submit = options.submit.take();
+    let len = cx.cx()[value].len();
+    let (caret, anchor, preedit, focused) = (cx.input(len), cx.input(len), cx.input(String::new()), cx.input(false));
+    let history = cx.alloc(RefCell::new(History::default()));
+    let read_only = options.read_only;
+    let ed: &'b Editor<'b, H> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
+    let text_ref = cx.node_ref();
+    let text_bounds = cx.bounds_cell();
+    // The host's way in while this field has focus.
+    let erased = cx.handler(move |cx, req: &HostReq| {
+        let cx = cx.ctx();
+        let out = match &req.op {
+            OwnedOp::Copy => HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())),
+            OwnedOp::Cut => { let t = ed.selected(cx); if !t.is_empty() { ed.insert(cx, "") } HostOut::Text(Some(t).filter(|t| !t.is_empty())) }
+            OwnedOp::Paste(t) => { ed.insert(cx, t); HostOut::Done }
+            OwnedOp::Compose(_) if ed.read_only => HostOut::Done,
+            OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
+            OwnedOp::Caret => HostOut::Caret(caret_at(cx, text_ref, ed.latest(cx).1 + cx[ed.preedit].len())),
+        };
+        *req.out.borrow_mut() = Some(out);
+    });
+    cx.on_cleanup(move |_| ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) }));
+    // The value with the composition at the caret.
+    let shown = move |cx: &Ctx| {
+        let mut shown = cx[value].clone();
+        if !cx[preedit].is_empty() {
+            let at = ed.latest(cx).1;
+            shown.insert_str(at, &cx[preedit]);
+        }
+        shown
+    };
+    // Where a byte of the shown text is, relative to the field's content
+    // box: read after layout (`text_bounds` changes when it moves).
+    let place = move |cx: &Ctx, byte: usize| -> Option<(f32, f32, f32)> {
+        let origin = cx[text_bounds];
+        let rect = caret_at(cx, text_ref, byte)?;
+        Some((rect.x - origin.x, rect.y - origin.y, rect.height))
+    };
+    let caret_place = move |cx: &Ctx| place(cx, ed.latest(cx).1 + cx[preedit].len());
+    let selection = move |cx: &Ctx| {
+        let (a, c) = ed.latest(cx);
+        if a == c || !cx[focused] { return None; }
+        let (start, end) = (place(cx, a.min(c))?, place(cx, a.max(c))?);
+        Some((start.0, start.1, end.0 - start.0, start.2))
+    };
+    let empty = move |cx: &Ctx| cx[value].is_empty() && cx[preedit].is_empty();
+    // The field scrolls sideways to follow its caret, but only after an
+    // edit or a caret move: a restyle (hover, a theme switch) that moves
+    // nothing leaves a field the user scrolled where it is (sheet row 43).
+    let scroll = cx.input((0.0f32, 0.0f32));
+    let field_bounds = cx.bounds_cell();
+    let follow = cx.input(false);
+    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone()), move |cx, _| { let cx = cx.ctx(); if !cx[follow] { cx[follow] = true; } });
+    cx.effect(move |cx| {
+        if !cx[follow] { return None; }
+        let (x, _, _) = caret_place(cx)?;
+        let (field, text_at) = (cx[field_bounds], cx[text_bounds]);
+        let offset = cx[scroll].0;
+        // The text's inset from the field's edge, as laid out.
+        let pad = (text_at.x - field.x + offset).max(0.0);
+        Some((x, offset, (field.width - 2.0 * pad).max(1.0)))
+    }, move |cx, at| {
+        let cx = cx.ctx();
+        let Some((x, offset, visible)) = at else { return };
+        let next = if x < offset { x } else if x > offset + visible - 1.0 { x - visible + 1.0 } else { offset };
+        if next != offset { cx[scroll].0 = next.max(0.0); } else { cx[follow] = false; }
+    });
+    let look = |part| super::components::kit_look::<crate::looks::TextInput>(&part);
+    use crate::looks::TextInputPart;
+    let name = options.label.clone().or_else(|| Some(options.placeholder.clone()).filter(|p| !p.is_empty()));
+    let mut root = div()
+        .focusable()
+        .role(if read_only { Role::Text } else { Role::TextInput })
+        .overflow_hidden()
+        .when(!read_only, |root| root.look(&look(TextInputPart::Field)))
+        .on_key_down(move |cx, event| {
+            let m = event.modifiers;
+            let command = m.control || m.platform;
+            let word = m.control || m.alt;
+            let at = ed.latest(cx.cx()).1;
+            let handled = match &event.key {
+                Key::Char(c) if command => {
+                    if c.eq_ignore_ascii_case(&'a') { ed.select_all(cx.ctx()); true }
+                    else if c.eq_ignore_ascii_case(&'z') { ed.undo(cx.ctx(), m.shift); true }
+                    else if c.eq_ignore_ascii_case(&'y') && !m.platform { ed.undo(cx.ctx(), true); true }
+                    else { false }
+                }
+                Key::Char(c) if !c.is_control() => { ed.insert(cx.ctx(), c.encode_utf8(&mut [0; 4])); true }
+                Key::Space => { ed.insert(cx.ctx(), " "); true }
+                Key::Backspace => { ed.delete(cx.ctx(), false); true }
+                Key::Delete => { ed.delete(cx.ctx(), true); true }
+                Key::Left => {
+                    let (start, end) = ed.range(cx.cx());
+                    let to = if start != end && !m.shift { start } else if word { word_before(&cx[value], at) } else { prev_boundary(&cx[value], at) };
+                    ed.set_caret(cx.ctx(), to, m.shift);
+                    true
+                }
+                Key::Right => {
+                    let (start, end) = ed.range(cx.cx());
+                    let to = if start != end && !m.shift { end } else if word { word_after(&cx[value], at) } else { next_boundary(&cx[value], at) };
+                    ed.set_caret(cx.ctx(), to, m.shift);
+                    true
+                }
+                Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
+                Key::Home => { ed.set_caret(cx.ctx(), 0, m.shift); true }
+                Key::End => { let len = cx[value].len(); ed.set_caret(cx.ctx(), len, m.shift); true }
+                _ => false,
+            };
+            if handled { event.stop_propagation(); }
+        })
+        .on_text(move |cx, typed| ed.insert(cx.ctx(), typed))
+        .on_mouse_down(MouseButton::Left, move |cx, event| {
+            if let Some(byte) = byte_at(cx.cx(), text_ref, event.position) { ed.set_caret(cx.ctx(), byte, event.modifiers.shift); }
+        })
+        .on_mouse_move(move |cx, event| {
+            if !event.pressed { return; }
+            if let Some(byte) = byte_at(cx.cx(), text_ref, event.position) { ed.set_caret(cx.ctx(), byte, true); }
+        })
+        .on_focus(move |cx, on| {
+            cx[focused] = on;
+            if on { ACTIVE.with(|a| a.set(Some(erased))); }
+            else {
+                cx[preedit] = String::new();
+                ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) });
+            }
+        })
+        .overlay(div().look(&look(TextInputPart::Selection)).style_with(move |cx, s| match selection(cx) {
+            Some((x, y, w, h)) => at(s.w(px(w)).h(px(h)), x, y),
+            None => s.invisible().w(px(0.0)).h(px(0.0)),
+        }), |at| at)
+        // One line tall even while empty; the placeholder overlays it.
+        .child(div().whitespace_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(shown)))
+        .overlay(div().whitespace_no_wrap().look(&look(TextInputPart::Placeholder))
+            .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
+            .child(super::label(&options.placeholder)), |at| at.left(px(0.0)).top(px(0.0)))
+        .overlay(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && !read_only, caret_place(cx)) {
+            (true, Some((x, y, h))) => at(s.h(px(h)), x, y),
+            _ => s.invisible().h(px(0.0)),
+        }), |at| at);
+    if let Some(name) = name { root = root.aria_label(&name); }
+    // The hint goes on the editable control, not a wrapper around it: a
+    // labelled field's placeholder is its hint.
+    let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));
+    if let Some(hint) = hint { root = root.aria_description(&hint); }
+    if let Some(slot) = options.node_ref { root = root.node_ref(slot); }
+    root = root.scroll_offset(scroll).bounds(field_bounds);
+    root.scrolling_part().scroll = Some((true, false));
+    root.id = options.id;
+    root.into()
+}
+
+/// `style` placed at `x`, `y` in its overlay (insets follow cells here,
+/// so they are refined into the style rather than set on the item).
+fn at(mut style: crate::style::StyleRefinement, x: f32, y: f32) -> crate::style::StyleRefinement {
+    use crate::view::arrange::{ItemBuilder, OverlayItem};
+    use crate::style::Insets;
+    style.refine(&OverlayItem::out_of_flow().left(px(x)).top(px(y)).into_spec().base);
+    style
+}
+
+/// Where the caret before `byte` of the text in `text_ref` is drawn.
+/// The byte of the text under a point (`text_ref` is the box holding it).
+fn byte_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>, (x, y): (f32, f32)) -> Option<usize> {
+    let el = cx[text_ref]?;
+    crate::graph::with(|graph| {
+        let text = graph.first_text_child(el.0)?;
+        graph.text_byte_at(text, x, y)
+    }).flatten()
+}
+
+fn caret_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>, byte: usize) -> Option<Bounds> {
+    // The text element is the box's only text child.
+    let el = cx[text_ref]?;
+    crate::graph::with(|graph| {
+        let text = graph.first_text_child(el.0)?;
+        graph.text_caret(text, byte)
+    }).flatten()
+}
+
+/// Text to select with the pointer and copy, not to edit, after the kit's
+/// `selectable_text`.
+pub fn selectable_text<'b>(content: &str) -> View<'b> {
+    let content = String::from(content);
+    super::view(move |cx| {
+        let value = cx.input(content);
+        field(cx, value, Options { read_only: true, ..Options::default() })
+    })
+}
+
+use super::IntoView;
+impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
+
+pub(crate) fn save() -> Option<craft_reactive::HandlerId<HostReq>> { ACTIVE.with(|a| a.replace(None)) }
+pub(crate) fn restore(active: Option<craft_reactive::HandlerId<HostReq>>) { ACTIVE.with(|a| a.set(active)); }

@@ -38,34 +38,31 @@ const COUNTER_INC: (f32, f32) = (150.0, 86.0);
 const BUMP: (f32, f32) = (50.0, 20.0);
 
 mod craft {
-    use craft_ui::prelude::*;
-    // GPUI's constructor, as the GPUI side is written.
-    use craft_ui::view::div;
+    use craft_ui::rx::prelude::*;
+    use craft_ui::rx::button;
     use super::Ids;
     use craft_ui::style::rgb;
 
     thread_local! {
         /// The value a click updates: host state, for updates without input.
-        pub static TARGET: std::cell::RefCell<Option<HostSignal<i32>>> = const { std::cell::RefCell::new(None) };
+        pub static TARGET: std::cell::RefCell<Option<HostCell<i32>>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Update the click target's state directly, as data arriving would.
     pub fn bump() {
-        TARGET.with(|target| target.borrow().as_ref().expect("a mounted UI").set_with(|v| v + 1));
+        TARGET.with(|target| target.borrow().as_ref().expect("a mounted UI").update(|v| *v += 1));
     }
 
-    /// The host-owned value, and a reader for the UI.
-    fn host_value() -> HostReader<i32> {
-        let value = HostSignal::new(0i32);
-        let reader = value.reader();
-        TARGET.with(|target| *target.borrow_mut() = Some(value));
-        reader
+    /// The host-owned value, for the UI to read.
+    fn host_value() -> HostCell<i32> {
+        let value = HostCell::new(0i32);
+        TARGET.with(|target| *target.borrow_mut() = Some(value.clone()));
+        value
     }
 
-    pub fn counter<'a>(_cx: Cx<'a>) -> View<'a> {
+    pub fn counter<'b>(_cx: &mut Ui<'b>) -> View<'b> {
         let count = host_value();
-        let count = move || count.get().unwrap_or(0);
-        v_flex()
+        column()
             .gap_4()
             .p_6()
             .rounded_xl()
@@ -73,48 +70,48 @@ mod craft {
             .border_color(rgb(0xe5e5e5))
             .bg(rgb(0xffffff))
             .shadow_md()
-            .child(div().h_7().text_lg().font_semibold().child("Counter"))
+            .child(div().h_7().text_lg().font_semibold().child(label("Counter")))
             .child(
-                h_flex()
+                row().items_center()
                     .gap_3()
                     .child(
                         button()
                             .id(Ids::Dec)
                             .size_9()
-                            .flex()
+                            .flex_row()
                             .items_center()
                             .justify_center()
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
                             .hover(|s| s.bg(rgb(0xe4e4e7)))
-                            .child("-")
-                            .on_click(move |_| TARGET.with(|target| target.borrow().as_ref().expect("mounted").set_with(|c| c - 1))),
+                            .child(label("-"))
+                            .on_click(move |_| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
                     )
-                    .child(div().w_12().text_2xl().font_bold().child(text(move || count().to_string()).id(Ids::Count)))
+                    .child(div().w_12().text_2xl().font_bold().child(text(move |cx| count.get(cx).to_string()).id(Ids::Count)))
                     .child(
                         button()
                             .id(Ids::Inc)
                             .size_9()
-                            .flex()
+                            .flex_row()
                             .items_center()
                             .justify_center()
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
                             .hover(|s| s.bg(rgb(0xe4e4e7)))
-                            .child("+")
+                            .child(label("+"))
                             .on_click(move |_| bump()),
                     ),
             )
-            .into_view()
+            .into()
     }
 
     /// A toolbar whose button bumps the middle row's value, over `n` rows.
-    /// Each row's value is its own signal, so a bump updates one text.
-    pub fn list<'a>(cx: Cx<'a>, n: usize) -> View<'a> {
+    /// Each row's value is its own cell, so a bump updates one text.
+    pub fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
         let target = host_value();
-        v_flex()
+        column()
             .child(
-                craft_ui::view::row().h_10().px_2().items_center().child(
+                row().h_10().px_2().items_center().child(
                     button()
                         .id(Ids::Bump)
                         .w_24()
@@ -122,36 +119,37 @@ mod craft {
                         .rounded_md()
                         .bg(rgb(0x18181b))
                         .text_color(rgb(0xffffff))
-                        .child("Bump")
+                        .child(label("Bump"))
                         .on_click(move |_| bump()),
                 ),
             )
-            .child(v_flex().children((0..n).map(move |i| {
+            .child(column().children((0..n).map(|i| {
                 if i == n / 2 {
-                    row(i, move || target.get().unwrap_or(0), true)
+                    let target = target.clone();
+                    list_row(i, move |cx| target.get(cx), true)
                 } else {
-                    let own = cx.signal(0);
-                    row(i, move || own.get(), false)
+                    let own = cx.input(0);
+                    list_row(i, move |cx| cx[own], false)
                 }
-            })))
-            .into_view()
+            }).collect::<Vec<_>>()))
+            .into()
     }
 
-    fn row<'a>(i: usize, value: impl Fn() -> i32 + 'a, target: bool) -> craft_ui::view::Div<'a> {
-        let mut value_text = text(move || value().to_string());
+    fn list_row<'b>(i: usize, value: impl Fn(&Ctx) -> i32 + 'b, target: bool) -> Element<'b> {
+        let mut value_text = text(move |cx| value(cx).to_string());
         if target {
             value_text = value_text.id(Ids::Target);
         }
-        h_flex()
+        row().items_center()
             .h_8()
             .gap_2()
             .px_3()
             .py_1()
             .border_b_1()
             .border_color(rgb(0xe5e5e5))
-            .item(div().child(format!("Item {i}")), |it| it.flex_1())
+            .item(div().child(label(&format!("Item {i}"))), |it| it.flex_1())
             .child(value_text)
-            .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child("tag"))
+            .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label("tag")))
     }
 }
 
@@ -487,8 +485,8 @@ fn measure(ui: Ui, engine: Engine, mounts: usize, updates: usize, resizes: usize
                 }
             };
             let open = || match ui {
-                Ui::Counter => Harness::new(WIDTH, HEIGHT, craft::counter),
-                Ui::List(n) => Harness::new(WIDTH, HEIGHT, move |cx| craft::list(cx, n)),
+                Ui::Counter => Harness::rx(WIDTH, HEIGHT, craft::counter),
+                Ui::List(n) => Harness::rx(WIDTH, HEIGHT, move |cx| craft::list(cx, n)),
             };
             for _ in 0..mounts {
                 craft_ui::text::clear_caches();
@@ -605,7 +603,7 @@ fn breakdown(n: usize, cached: bool) {
 /// Where a craft_ui click frame's time goes.
 fn craft_breakdown(n: usize) {
     use craft_ui::prelude::*;
-    let mut h = Harness::new(WIDTH, HEIGHT, move |cx| craft::list(cx, n));
+    let mut h = Harness::rx(WIDTH, HEIGHT, move |cx| craft::list(cx, n));
     let (mut click, mut layout, mut paint) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..20 {
         click.push(time(|| {

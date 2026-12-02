@@ -1,71 +1,63 @@
-//! Context for values that borrow their scope (`provide_scoped` /
-//! `with_scoped`): the spike for handles that aren't `'static`.
+//! Context on the new API (`rx::provide` / `rx::context`): owned values a
+//! subtree shares, the nearest provider winning. A scope's handles (a
+//! feature store, the toasts) are passed as arguments instead: the
+//! architecture's explicit dependencies (`ui/REACTIVE.md`, "a ladder"),
+//! so a missing one is a compile error, not a lookup that fails at run time.
 
-use craft_ui::components::*;
-use craft_ui::prelude::*;
-use craft_ui::reactive::ScopedKey;
+use craft_ui::components::Notification;
+use craft_ui::rx::components::{Button, Toasts, toaster};
+use craft_ui::rx::prelude::*;
 
-/// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[allow(dead_code)]
 enum Ids {
     Save,
+    Seen,
+    Add,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl IdKey for Ids {}
 
-
-struct Toasts;
-impl ScopedKey for Toasts {
-    type Value<'a> = Notifications<'a>;
-}
-
-/// A marker for a plain borrowed value, to test shadowing.
-struct Label;
-impl ScopedKey for Label {
-    type Value<'a> = &'a str;
-}
-
-/// Deep inside the tree, a button pushes a notification it found in context.
-fn deep_button<'a>(cx: Cx<'a>) -> View<'a> {
-    cx.with_scoped::<Toasts, _>(|list| {
-        Button::new().id(Ids::Save).label("Save").on_click(move |_| list.push(Notification::success("Saved").autohide(None))).into_view()
-    })
-    .unwrap_or_else(View::empty)
+/// Deep inside the tree, a button pushes a notification through the
+/// handle it was given.
+fn deep_button<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
+    Button::new("Save").id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").autohide(None)); }).into()
 }
 
 #[test]
-fn a_nested_component_reaches_a_scoped_handle() {
-    let (_root, ()) = root(|cx| {
-        let list = cx.notifications();
-        cx.provide_scoped::<Toasts>(list);
-        let view = column()
-            .child(scoped(|cx| column().child(scoped(|cx| deep_button(cx))).into_view()))
-            .child(Toaster::new(list))
-            .into_view();
-        let mut app = Harness::mount(cx, 600.0, 400.0, view);
-        app.click("Save");
-        app.advance(500.0);
-        assert_eq!(list.len(), 1);
-        assert!(app.exists("Saved"));
+fn a_nested_component_reaches_a_handle_passed_down() {
+    let mut app = Harness::rx(600.0, 400.0, |cx| {
+        let toasts = Toasts::new(cx);
+        column()
+            .child(view(move |_| column().child(view(move |_| deep_button(toasts))).into()))
+            .child(text(move |cx| format!("{}", toasts.len(cx))).id(Ids::Seen))
+            .child(toaster(toasts))
+            .into()
     });
+    app.click(Ids::Save);
+    app.advance(500.0);
+    assert_eq!(app.text(Ids::Seen), "1");
+    assert!(app.exists("Saved"));
 }
+
+/// A section's label, shared by context.
+struct Section(&'static str);
 
 #[test]
 fn the_nearest_provider_wins_and_absence_is_none() {
-    let (_root, ()) = root(|cx| {
-        assert!(cx.with_scoped::<Label, _>(|_| ()).is_none(), "nothing provided");
-        let outer: &str = cx.alloc(String::from("outer"));
-        cx.provide_scoped::<Label>(cx.alloc(outer));
-        let seen = cx.alloc(core::cell::RefCell::new(Vec::new()));
-        let view = scoped(move |inner| {
-            let name: &str = inner.alloc(String::from("inner"));
-            inner.provide_scoped::<Label>(inner.alloc(name));
-            inner.with_scoped::<Label, _>(|label| seen.borrow_mut().push(label.to_string()));
-            View::empty()
-        });
-        let _app = Harness::mount(cx, 100.0, 100.0, view);
-        cx.with_scoped::<Label, _>(|label| seen.borrow_mut().push(label.to_string()));
-        assert_eq!(*seen.borrow(), ["inner", "outer"]);
+    assert!(craft_ui::rx::context::<Section>().is_none(), "nothing provided");
+    let seen = std::rc::Rc::new(core::cell::RefCell::new(Vec::new()));
+    let (s1, s2) = (seen.clone(), seen.clone());
+    let mut app = Harness::rx(300.0, 200.0, move |cx| {
+        let rows = cx.input(0u32);
+        let read = move |into: &std::rc::Rc<core::cell::RefCell<Vec<&'static str>>>| into.borrow_mut().push(craft_ui::rx::context::<Section>().map_or("none", |s| s.0));
+        provide(Section("outer"), column()
+            .child(view(move |_| { read(&s1); View::empty() }))
+            .child(provide(Section("inner"), column()
+                // Rows mounted later see what their region was built under.
+                .child(each(move |cx| (0..cx[rows]).collect(), |i: &u32| *i, move |_| { read(&s2); View::empty() }))
+                .child(Button::new("add").id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
     });
+    app.click(Ids::Add);
+    assert_eq!(*seen.borrow(), ["outer", "inner"]);
+    assert!(craft_ui::rx::context::<Section>().is_none(), "nothing leaks outside");
 }

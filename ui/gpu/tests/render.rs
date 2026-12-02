@@ -13,7 +13,7 @@ fn the_gallery_renders_on_the_gpu() {
         return;
     };
     let (width, height, scale) = (1280u32, 820u32, 1.0f32);
-    let mut app = WebApp::new(width as f32, height as f32, craft_ui_gallery::gallery);
+    let mut app = WebApp::rx(width as f32, height as f32, craft_ui_gallery::app);
     app.frame(0.0);
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let pixel = |rgba: &[u8], x: u32, y: u32| -> [u8; 4] { let at = ((y * width + x) * 4) as usize; [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]] };
@@ -44,7 +44,7 @@ fn damage_frames_match_full_repaints() {
         return;
     };
     let (width, height, scale) = (960u32, 640u32, 1.5f32);
-    let mut app = WebApp::new(width as f32 / scale, height as f32 / scale, craft_ui_gallery::gallery);
+    let mut app = WebApp::rx(width as f32 / scale, height as f32 / scale, craft_ui_gallery::app);
     let target = craft_ui_gpu::Target::new(&gpu.device, width, height);
     app.set_pixel_scale(scale);
     assert!(gpu.draw_frame(&mut app, 0.0, &target, scale), "the first frame draws");
@@ -52,9 +52,17 @@ fn damage_frames_match_full_repaints() {
     let mut partial = 0;
     let mut worst = 0u8;
     let mut edge_pixels = 0usize;
-    let steps: [(&str, Box<dyn Fn(&mut WebApp)>); 2] = [
+    // A popover's fade composites without repainting, so each step after
+    // it repaints something: the focus ring moving through its actions,
+    // then the popover going.
+    let tab = || -> Box<dyn Fn(&mut WebApp)> { Box::new(|app: &mut WebApp| { app.harness().press(craft_ui::prelude::Key::Tab); }) };
+    let steps: [(&str, Box<dyn Fn(&mut WebApp)>); 6] = [
         ("overlays page", Box::new(|app: &mut WebApp| { app.harness().click(Page::Overlays); })),
         ("menu", Box::new(|app: &mut WebApp| { app.harness().click("#Ids::MenuTrigger"); })),
+        ("tab 1", tab()),
+        ("tab 2", tab()),
+        ("tab 3", tab()),
+        ("escape", Box::new(|app: &mut WebApp| { app.harness().press(craft_ui::prelude::Key::Escape); })),
     ];
     for (name, act) in steps {
         act(&mut app);
@@ -94,7 +102,7 @@ fn damage_frames_match_full_repaints() {
 /// layer texture is larger than the layer.
 #[test]
 fn a_layer_matches_its_members_drawn_translucent() {
-    use craft_ui::prelude::*;
+    use craft_ui::rx::prelude::*;
     let Some(mut gpu) = Gpu::headless() else {
         eprintln!("skipping: no GPU adapter");
         return;
@@ -104,13 +112,13 @@ fn a_layer_matches_its_members_drawn_translucent() {
         let (box_bg, ink) = if layered { (rgb(0x0ea5e9), rgb(0x111827)) } else { (rgba(0x0ea5_e980), rgba(0x1118_2780)) };
         let row = row().items_center().gap(px(9.0)).items_center()
             .child(column().w(px(37.0)).h(px(21.0)).rounded_full().bg(box_bg))
-            .child(column().text_color(ink).child("Managed by your organization"));
+            .child(column().text_color(ink).child(label("Managed by your organization")));
         let row = if layered { row.opacity(128.0 / 255.0) } else { row };
-        column().size_full().bg(rgb(0xffffff)).pt(px(13.0)).pl(px(17.0)).child(row).into_view()
+        column().size_full().bg(rgb(0xffffff)).pt(px(13.0)).pl(px(17.0)).child(row).into()
     }
     let mut pixels = Vec::new();
     for layered in [true, false] {
-        let mut app = WebApp::new(width as f32 / scale, height as f32 / scale, move |_cx| group(layered));
+        let mut app = WebApp::rx(width as f32 / scale, height as f32 / scale, move |_| group(layered));
         app.set_pixel_scale(scale);
         app.frame(0.0);
         pixels.push(gpu.capture(&mut app, width, height, scale));

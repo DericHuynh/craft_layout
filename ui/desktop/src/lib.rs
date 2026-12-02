@@ -16,8 +16,7 @@
 //! ```
 
 use craft_ui::events::{Key, Modifiers, MouseButton};
-use craft_ui::reactive::Cx;
-use craft_ui::view::View;
+use craft_ui::rx::{Ui, View};
 use craft_ui::web::WebApp;
 use craft_ui_gpu::wgpu;
 use craft_ui_gpu::{Gpu, Target};
@@ -121,8 +120,10 @@ impl craft_ui::platform::Platform for Desktop {
 
 /// Run `app` in a window until it is closed (or the script ends, with
 /// `quit`).
-pub fn run(options: Options, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'static) -> Result<(), String> {
+pub fn run(options: Options, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> Result<(), String> {
     craft_ui::platform::set_platform(Desktop { scripted: options.quit });
+    // Stacks that name fonts the app did not bundle find them installed.
+    craft_ui::text::set_font_source(craft_ui::text::system_font_source);
     // winit does not report the system's reduced-motion setting: take it from
     // the environment (`CRAFT_REDUCED_MOTION=1`).
     craft_ui::motion::set_reduced_motion(std::env::var("CRAFT_REDUCED_MOTION").is_ok_and(|value| value == "1"));
@@ -134,6 +135,10 @@ pub fn run(options: Options, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'sta
         None => None,
     };
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    // A task woken on another thread (a worker's result) wakes the loop,
+    // which sleeps while the app is idle.
+    let _ = PROXY.set(std::sync::Mutex::new(event_loop.create_proxy()));
+    craft_ui::rx::set_task_waker(wake_loop);
     let mut runner = Runner { options, app: Some(Box::new(app)), state: None, error: None, requests };
     event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
     match runner.error {
@@ -142,7 +147,7 @@ pub fn run(options: Options, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'sta
     }
 }
 
-type AppFn = Box<dyn for<'a> FnOnce(Cx<'a>) -> View<'a>>;
+type AppFn = Box<dyn for<'b> FnOnce(&mut Ui<'b>) -> View<'b>>;
 
 /// A script request and where its response goes.
 type Request = (String, std::sync::mpsc::Sender<String>);
@@ -230,7 +235,7 @@ impl State {
         let gpu = Gpu::with_device(device, queue).ok_or("the renderer could not start")?;
         let target = Target::new(&gpu.device, config.width, config.height);
         let scale = window.scale_factor() as f32;
-        let mut app = WebApp::new(config.width as f32 / scale, config.height as f32 / scale, app);
+        let mut app = WebApp::rx(config.width as f32 / scale, config.height as f32 / scale, app);
         app.set_pixel_scale(scale);
         Ok(Self {
             window,
@@ -341,7 +346,19 @@ impl State {
     }
 }
 
+static PROXY: std::sync::OnceLock<std::sync::Mutex<winit::event_loop::EventLoopProxy<()>>> = std::sync::OnceLock::new();
+
+fn wake_loop() {
+    if let Some(proxy) = PROXY.get() && let Ok(proxy) = proxy.lock() {
+        let _ = proxy.send_event(());
+    }
+}
+
 impl ApplicationHandler for Runner {
+    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
+        if let Some(state) = self.state.as_mut() { state.tick(); }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_some() {
             return;
@@ -363,7 +380,15 @@ impl ApplicationHandler for Runner {
         let Some(state) = self.state.as_mut() else { return };
         let scale = state.scale();
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            // The app may refuse (a document with unsaved changes asks to
+            // save first); it closes the window itself later if it wants.
+            WindowEvent::CloseRequested => if craft_ui::window::request_close() { event_loop.exit() } else { state.tick() },
+            // A file dropped from the desktop goes to what is under the pointer.
+            WindowEvent::DroppedFile(path) => {
+                let (x, y) = state.pointer;
+                craft_ui::events::drop_data(x, y, craft_ui::events::DragData::Files(vec![path.to_string_lossy().into_owned()]));
+                state.tick();
+            }
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::ScaleFactorChanged { .. } => {
                 let size = state.window.inner_size();
@@ -464,7 +489,16 @@ impl ApplicationHandler for Runner {
             }
         }
         state.tick();
-        // Animations and timers advance about every frame.
-        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)));
+        // Frames only while something moves; timers at their deadline; a
+        // still window sleeps until input or a woken task (sheet rows 73
+        // and 74). Scripts and remote requests are polled.
+        let polled = !state.script.is_empty() || state.resume_at.is_some() || self.requests.is_some();
+        let flow = match state.app.next_wakeup() {
+            _ if polled => ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)),
+            craft_ui::app::Wakeup::Frame => ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)),
+            craft_ui::app::Wakeup::At(deadline) => ControlFlow::WaitUntil(Instant::now() + Duration::from_millis((deadline - craft_ui::tasks::now()).max(0.0) as u64)),
+            craft_ui::app::Wakeup::Idle => ControlFlow::Wait,
+        };
+        event_loop.set_control_flow(flow);
     }
 }

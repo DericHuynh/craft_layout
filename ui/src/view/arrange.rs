@@ -31,8 +31,6 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::style::{ItemOps, Op, Position, StyleRefinement};
-use alloc::boxed::Box;
-use alloc::vec::Vec;
 
 /// Children one after another along an axis, wrapping into lines when
 /// asked: `row()`, `column()`, `sequence(axis)`.
@@ -81,28 +79,13 @@ impl Arrangement for Overlay {
     const KIND: Kind = Kind::Overlay;
 }
 
-/// A child's item as written: operations, and reactive operations that run
-/// again when what they read changes. Applied to the child's style after
-/// its own base, so a child cannot undo what its parent says of it.
+/// A child's item as written: its operations, applied to the child's style
+/// after its own base, so a child cannot undo what its parent says of it.
+/// (An item that follows cells is the child's own `style_with`.)
 #[derive(Default)]
 pub struct ItemSpec<'a> {
     pub(crate) base: StyleRefinement,
-    pub(crate) reactive: Vec<Box<dyn Fn(StyleRefinement) -> StyleRefinement + 'a>>,
-}
-
-impl ItemSpec<'_> {
-    /// Whether resolving it reads signals.
-    pub(crate) fn is_reactive(&self) -> bool {
-        !self.reactive.is_empty()
-    }
-
-    /// Apply it to a style under construction (`StyleRefinement::apply`).
-    pub(crate) fn apply(&self, style: &mut crate::style::Style, theme: &crate::theme::Theme) {
-        self.base.apply(style, theme);
-        for refine in &self.reactive {
-            refine(StyleRefinement::default()).apply(style, theme);
-        }
-    }
+    pub(crate) _scope: core::marker::PhantomData<&'a ()>,
 }
 
 /// An item builder: the item types of the arrangements, and a switch's item
@@ -114,22 +97,6 @@ pub trait ItemBuilder<'a>: ItemOps {
     fn into_spec(self) -> ItemSpec<'a>;
     #[doc(hidden)]
     fn from_spec(spec: ItemSpec<'a>) -> Self;
-}
-
-/// One child and the item its parent gave it (`None`: the default).
-pub struct Child<'a> {
-    pub(crate) view: super::View<'a>,
-    pub(crate) item: Option<Box<ItemSpec<'a>>>,
-}
-
-impl<'a> Child<'a> {
-    pub(crate) fn plain(view: super::View<'a>) -> Self {
-        Child { view, item: None }
-    }
-
-    pub(crate) fn with_item(view: super::View<'a>, item: ItemSpec<'a>) -> Self {
-        Child { view, item: Some(Box::new(item)) }
-    }
 }
 
 macro_rules! item_type {
@@ -160,19 +127,6 @@ macro_rules! item_type {
             }
         }
 
-        impl<'a> $name<'a> {
-            /// Item properties that follow signals: `f` runs tracked, and
-            /// again when what it read changes
-            /// (`.reactive(move |it| if wide.get() { it.grow(1.0) } else { it })`).
-            #[inline(always)]
-            pub fn reactive(mut self, f: impl Fn(Self) -> Self + 'a) -> Self {
-                self.0.reactive.push(Box::new(move |mut refinement| {
-                    refinement.refine(&f(Self::empty()).0.base);
-                    refinement
-                }));
-                self
-            }
-        }
 
         $(impl crate::style::$capability for $name<'_> {})*
 
@@ -189,6 +143,12 @@ item_type!(
     /// A child of a grid: the cells it spans, where it sits in them, its
     /// order and margins.
     GridItem, Spans, Aligns, Orders, Margins
+);
+item_type!(
+    /// An item of any arrangement (`crate::rx`, whose elements are not
+    /// typed by arrangement): every capability; the parent's arrangement
+    /// reads the ones it has.
+    AnyItem, Grows, Spans, Aligns, Orders, Margins
 );
 item_type!(
     /// A child out of the flow (every child of an overlay, or one added with

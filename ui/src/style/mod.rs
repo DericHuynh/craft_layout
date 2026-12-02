@@ -12,16 +12,19 @@ pub mod areas;
 pub use areas::{AreaError, AreaRect, GridAreas, GridPlace};
 mod refinement;
 #[doc(hidden)]
-pub use refinement::{color_views, fill_views};
+pub use refinement::{base_color_views, color_views, fill_views, font_choice_views};
 mod styled;
 
-pub use refinement::{Color, Fill, FontWeight, InsetValue, StyleRefinement, conic_gradient, linear_gradient, radial_gradient};
+pub use refinement::{BaseColor, Color, Fill, FontChoice, FontWeight, InsetValue, StyleRefinement, conic_gradient, linear_gradient, radial_gradient};
 pub(crate) use refinement::{ALL, B, BL, BR, L, R, T, TL, TR};
 #[doc(hidden)]
 pub use refinement::Op;
 pub use styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
 
 /// Every builder trait of styles and items, for `use crate::style::traits::*`.
+pub mod color;
+pub use color::{Derived, DerivedColor, Oklab, Oklch, contrast_color, oklch};
+
 pub mod traits {
     pub use super::styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
 }
@@ -367,6 +370,21 @@ pub struct TextStyle {
     pub tracking: Option<f32>,
     pub no_wrap: Option<bool>,
     pub ellipsis: Option<bool>,
+    /// At most this many lines, the last ending in an ellipsis when text was
+    /// cut (`line_clamp`); 0 for no limit.
+    pub line_clamp: Option<u16>,
+    /// How wrapping lines are chosen (`text_balance`, `text_pretty`).
+    pub wrap: Option<crate::text::TextWrap>,
+    /// An ellipsis in the middle (`truncate_middle`).
+    pub middle: Option<bool>,
+    /// The font shrinks so the text fits on one line (`text_fit`).
+    pub fit: Option<bool>,
+    /// The font families, as a [`font_stack`](crate::text::font_stack) key.
+    pub font: Option<u16>,
+    /// OpenType features turned on and off here ([`FontFeature`](crate::text::FontFeature) bits).
+    pub features: Option<(u32, u32)>,
+    /// The width axis, in percent (`font_stretch`).
+    pub stretch: Option<f32>,
 }
 
 impl TextStyle {
@@ -392,6 +410,13 @@ impl TextStyle {
             tracking: self.tracking.unwrap_or(parent.tracking),
             no_wrap: self.no_wrap.unwrap_or(parent.no_wrap),
             ellipsis: self.ellipsis.unwrap_or(parent.ellipsis),
+            line_clamp: self.line_clamp.unwrap_or(parent.line_clamp),
+            wrap: self.wrap.unwrap_or(parent.wrap),
+            middle: self.middle.unwrap_or(parent.middle),
+            fit: self.fit.unwrap_or(parent.fit),
+            font: self.font.unwrap_or(parent.font),
+            features: self.features.map_or(parent.features, |(on, off)| (parent.features | on) & !off),
+            stretch: self.stretch.unwrap_or(parent.stretch),
         }
     }
 }
@@ -424,6 +449,39 @@ pub struct ResolvedText {
     pub tracking: f32,
     pub no_wrap: bool,
     pub ellipsis: bool,
+    /// At most this many lines (0: no limit).
+    pub line_clamp: u16,
+    pub wrap: crate::text::TextWrap,
+    pub middle: bool,
+    pub fit: bool,
+    /// A [`font_stack`](crate::text::font_stack) key; 0 for any face.
+    pub font: u16,
+    pub features: u32,
+    pub stretch: f32,
+}
+
+impl ResolvedText {
+    /// How many of `count` lines show, and whether text was cut (so the
+    /// last shown line ends in an ellipsis): one line under `ellipsis`, at
+    /// most `line_clamp` under a clamp.
+    pub(crate) fn shown_lines(&self, count: usize) -> (usize, bool) {
+        let limit = if self.ellipsis { 1 } else if self.line_clamp > 0 { usize::from(self.line_clamp) } else { usize::MAX };
+        (count.min(limit), count > limit)
+    }
+
+    /// `shown_lines` for text whose lines follow its shape (`GEOMETRY.md`
+    /// §6), the shape's last row `last`: under `ellipsis`, the lines on the
+    /// shape's rows (at least one), the last cut with an ellipsis when more
+    /// follow, so text too long for its shape ends inside it.
+    pub(crate) fn shown_shaped_lines(&self, lines: &[crate::text::Line], last: Option<u32>) -> (usize, bool) {
+        match last {
+            Some(last) if self.ellipsis => {
+                let inside = lines.iter().take_while(|line| line.shape.is_none_or(|shape| shape.row <= last)).count().max(1).min(lines.len());
+                (inside, inside < lines.len())
+            }
+            _ => self.shown_lines(lines.len()),
+        }
+    }
 }
 
 impl Default for ResolvedText {
@@ -440,6 +498,13 @@ impl Default for ResolvedText {
             tracking: 0.0,
             no_wrap: false,
             ellipsis: false,
+            line_clamp: 0,
+            wrap: crate::text::TextWrap::Greedy,
+            middle: false,
+            fit: false,
+            font: 0,
+            features: 0,
+            stretch: 100.0,
         }
     }
 }
@@ -462,6 +527,8 @@ pub struct Style {
     pub grid_areas: Option<alloc::rc::Rc<GridAreas>>,
     /// A grid laid out in lanes (masonry, `grid_lanes`).
     pub lanes: bool,
+    /// A grid whose rows are its parent grid's (`grid_rows_subgrid`).
+    pub subgrid_rows: bool,
     /// A wrap's line breaking and last line (`flex_wrap_balance`,
     /// `wrap_last_line`).
     pub wrap_lines: crate::style::WrapLines,
@@ -517,6 +584,15 @@ pub struct Style {
     pub dashed: bool,
     /// Top-left, top-right, bottom-right, bottom-left.
     pub radius: [f32; 4],
+    /// The corners' superellipse exponent `n` (`|x/r|ⁿ + |y/r|ⁿ = 1`,
+    /// `Styled::corner_shape`): 2 round, 4 a squircle, 1 a bevel; below 1
+    /// concave (½ a scoop, 0 a notch, `shape::Shape::corners`).
+    pub corners: f32,
+    /// The corners (bits `1 << corner`, in `radius`'s order) whose radius
+    /// follows the nearest rounded ancestor's (`CornerRadius::Concentric`):
+    /// resolved after layout (`Graph::resolve_concentric`), `radius` there
+    /// is unused.
+    pub concentric: u8,
     /// Box shadows, drawn in order (the first on top, as CSS lists them).
     pub shadows: Vec<Shadow>,
     /// A paint-time transform (CSS `translate`, `scale`,
@@ -524,6 +600,16 @@ pub struct Style {
     /// where they are hit and where assistive technology finds them, and
     /// not the layout.
     pub transform: Option<Transform2>,
+    /// Its layout transform (WPF's `LayoutTransform`, `GEOMETRY.md` §2):
+    /// the linear map its layout ops compose, about its centre.
+    pub layout_linear: Option<craft_layout::Linear>,
+    /// How its layout transform fills its parent (`Styled::layout_fit`).
+    pub layout_fit: craft_layout::Fit,
+    /// What its children are kept inside (`Styled::avoid_corners`).
+    pub containment: craft_layout::Containment,
+    /// Its sequence's gaps are between its children's shapes
+    /// (`SequenceStyle::contour_spacing`).
+    pub contour_spacing: bool,
     /// Sticky insets, top, right, bottom, left (CSS `position: sticky`): the
     /// element shows where layout put it until scrolling its nearest scroll
     /// container would take that side past the inset, then holds there,
@@ -542,6 +628,9 @@ pub struct Style {
     pub text: TextStyle,
     pub cursor_pointer: bool,
     pub pointer_events: bool,
+    /// How far, in logical pixels, the area that takes pointer events
+    /// reaches past the painted shape on every side (`hit_slop`).
+    pub hit_slop: f32,
     /// `invisible()`: laid out but not painted or hit.
     pub visible: bool,
 }
@@ -575,6 +664,7 @@ impl Default for Style {
             grid_place: GridPlace::default(),
             grid_areas: None,
             lanes: false,
+            subgrid_rows: false,
             wrap_lines: crate::style::WrapLines::DEFAULT,
             position: Position::Static,
             inset: [None; 4],
@@ -607,8 +697,14 @@ impl Default for Style {
             border_color: [None; 4],
             dashed: false,
             radius: [0.0; 4],
+            corners: 2.0,
+            concentric: 0,
             shadows: Vec::new(),
             transform: None,
+            layout_linear: None,
+            layout_fit: craft_layout::Fit::MaxArea,
+            containment: craft_layout::Containment::Box,
+            contour_spacing: false,
             sticky: None,
             outline: [0.0; 4],
             outline_offset: 0.0,
@@ -619,6 +715,7 @@ impl Default for Style {
             text: TextStyle::default(),
             cursor_pointer: false,
             pointer_events: true,
+            hit_slop: 0.0,
             visible: true,
         }
     }
@@ -852,7 +949,7 @@ pub(crate) struct ScopedLayout(pub(crate) ScopeRules);
 
 /// The nearest enclosing `with_layout`'s rules, if any.
 pub(crate) fn scoped_layout() -> Option<ScopeRules> {
-    crate::reactive::ambient_context_value::<ScopedLayout, _>(|scoped| scoped.0)
+    crate::rx::with_context::<ScopedLayout, _>(|scoped| scoped.0)
 }
 
 /// A fresh scope identity.
@@ -862,14 +959,6 @@ pub(crate) fn new_scope(rules: LayoutDefaults) -> ScopeRules {
     ScopeRules { id: NEXT.fetch_add(1, Ordering::Relaxed), rules }
 }
 
-/// Mount `children` in a layout scope with `defaults`, as `with_theme` gives
-/// them their own tokens. The scope is a node lookups can find
-/// (`Lookup::Offering`, `Lookup::Scope`); its elements inherit by their modes,
-/// portals included, since they belong to the scope they were built in.
-pub fn with_layout<'a>(defaults: LayoutDefaults, children: impl for<'b> FnOnce(crate::reactive::Scope<'b, 'a>) -> crate::view::View<'b> + 'a) -> crate::view::View<'a> {
-    let scope = new_scope(defaults);
-    crate::view::provide_with(move |cx| cx.provide(ScopedLayout(scope)), children)
-}
 
 pub(crate) struct ParamsContext {
     pub kind: NodeKind,
@@ -960,7 +1049,62 @@ pub(crate) fn layout_params(style: &Style, parent: Option<&Style>, context: &Par
         (rule.apply)(&mut term, style, context);
     }
     place(&mut term, style, parent);
+    layout_frame(&mut term.params, style, parent);
     term.params
+}
+
+/// How an element's layout transform lowers (`GEOMETRY.md` §2.2–2.3): a
+/// quarter or three-quarter turn swaps its axes exactly (`turned`); any
+/// other map that keeps axes and lengths (a half turn, a mirror) changes
+/// only how it is drawn; any other map is a layout transform, its footprint
+/// holding its rounded corners.
+fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>) {
+    // Its shape as layout reads it: its rounded (or superellipse) corners.
+    // `rounded_full` (every radius 9999 px, as Tailwind's) is a capsule:
+    // half its shorter side, whichever that is.
+    let outline = if !style.radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
+        else if style.corners == 2.0 && style.radius.iter().all(|&r| r >= 9999.0) { craft_layout::Outline::Capsule }
+        else if style.corners == 2.0 { craft_layout::Outline::Rounded(style.radius) }
+        else { craft_layout::Outline::Superellipse(style.radius, style.corners) };
+    params.contour_spacing = style.contour_spacing;
+    if style.containment != craft_layout::Containment::Box {
+        params.containment = style.containment;
+        params.outline = outline;
+        // A capsule sized by its content is never narrower than it is tall:
+        // a round avatar of initials is a circle, a long label a pill
+        // (`GEOMETRY.md` §4), each axis still holding its content. Its
+        // height is its floor in place of its min-content: a capsule's
+        // label is no wider than it, shrunk or not. Only where its height is
+        // its own (not stretched to its row's), which its width then reads.
+        if outline == craft_layout::Outline::Capsule && style.containment.avoids_corners()
+            && params.size.x == Size::FitContent && matches!(params.min_size.x, None | Some(Size::MinContent)) && style.aspect.is_none()
+            && params.size.y == Size::FitContent && params.min_size.y.is_none()
+        {
+            params.min_size.x = Some(Size::AspectRatio(1.0));
+        }
+    }
+    // Its contour-spaced siblings read its shape.
+    if parent.is_some_and(|parent| parent.contour_spacing) {
+        params.outline = outline;
+    }
+    let Some(linear) = style.layout_linear else { return };
+    match axis_map(linear) {
+        Some(swaps) => params.turned = swaps,
+        None => {
+            params.transform = Some(craft_layout::LayoutTransform { linear, fit: style.layout_fit });
+            params.outline = outline;
+        }
+    }
+}
+
+/// Whether `linear` maps axes to axes keeping lengths (entries 0 and ±1):
+/// `Some(true)` when it swaps them, `Some(false)` when it keeps them.
+pub(crate) fn axis_map(linear: craft_layout::Linear) -> Option<bool> {
+    let unit = |v: f32| v == 1.0 || v == -1.0;
+    let (a, b, c, d) = (linear.a, linear.b, linear.c, linear.d);
+    if unit(a) && unit(d) && b == 0.0 && c == 0.0 { Some(false) }
+    else if unit(b) && unit(c) && a == 0.0 && d == 0.0 { Some(true) }
+    else { None }
 }
 
 /// The parameters of an anchor or of the body, which no rule changes (the
@@ -1025,11 +1169,12 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
         Justify::Around => Arrange::SpaceAround,
         Justify::Evenly => Arrange::SpaceEvenly,
     };
-    if style.lanes && style.display == Display::Grid && matches!(style.grid_columns, Some(MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid)) {
-        crate::log::warn("grid_lanes needs equal lanes (grid_cols(n), grid_cols_fill, grid_cols_fit): a track template lays out rows".into());
+    if style.lanes && style.display == Display::Grid && matches!(style.grid_columns, Some(MainAxisCellSize::Subgrid)) {
+        crate::log::warn("grid_lanes needs its own columns (a count or a GridTemplate): a subgrid lays out rows".into());
     }
     if style.display == Display::Grid {
         params.grid_rows = style.grid_rows;
+        params.subgrid_rows = style.subgrid_rows;
     }
     params.children_layout = match (style.display, style.main_axis()) {
         (Display::Grid, _) => ChildrenLayout::Grid {
@@ -1282,7 +1427,11 @@ fn keep_content(term: &mut Term<'_>, _: &Style, context: &ParamsContext) {
 /// counts its content toward the parent's size and then takes exactly the
 /// parent's inner size (content, held between Fill and Fill), as CSS
 /// stretch does in a shrink-to-fit box. Its content is no floor, so a parent
-/// that shrinks takes it along and its text wraps.
+/// that shrinks takes it along and its text wraps. A pixel maximum of its
+/// own (`max_h`) stays its maximum: it counts its content up to that toward
+/// the parent, then takes the parent's size, so a row of such items is as
+/// tall as the tallest, capped, and none collapses for a parent that does
+/// not count a stretched child.
 fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
     if !context.defaults.stretch_in_fitted_parent {
         return;
@@ -1291,10 +1440,12 @@ fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &Params
         let facts = term.axes[axis_index(axis)];
         let params = &mut term.params;
         let stretched = facts.explicit.is_none() && params.size[axis] == Size::Fill && style.grow == 0.0 && !term.absolute;
-        if stretched && context.parent_fit[axis_index(axis)] && params.min_size[axis].is_none() && params.max_size[axis].is_none() {
+        let floored = axis == Axis::X && context.parent_floor != ContentFloor::None;
+        let capped = matches!(params.max_size[axis], Some(Size::Pixels(_))) && !floored;
+        if stretched && context.parent_fit[axis_index(axis)] && params.min_size[axis].is_none() && (params.max_size[axis].is_none() || capped) {
             params.size[axis] = Size::FitContent;
-            params.max_size[axis] = Some(Size::Fill);
-            if axis == Axis::X && context.parent_floor != ContentFloor::None {
+            if !capped { params.max_size[axis] = Some(Size::Fill); }
+            if floored {
                 // Under an element that keeps its words whole, the parent's
                 // space is its size (`SizeBase::Maximum`), which leaves the
                 // minimum for its min-content to reach the parent's.

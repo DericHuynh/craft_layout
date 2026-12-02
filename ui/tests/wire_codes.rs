@@ -87,10 +87,12 @@ fn paint_op_codes_match_the_canvas_host() {
     let ops = { let mut ops = ops; ops.insert("DAMAGE".into(), between(&js, "const DAMAGE = ", ",").trim().parse().unwrap()); ops };
     assert_eq!(ops.get("DAMAGE"), Some(&op::DAMAGE));
     let sample = |op: &PaintOp| match op.as_exhaustive() {
+        exhaustive::PaintOpRef::Shift { .. } => "SHIFT",
         exhaustive::PaintOpRef::Quad { .. } => "QUAD",
         exhaustive::PaintOpRef::Glyphs { .. } => "GLYPHS",
         exhaustive::PaintOpRef::Path { .. } => "PATH",
         exhaustive::PaintOpRef::Icon { .. } => "ICON",
+        exhaustive::PaintOpRef::Image { .. } => "IMAGE",
         exhaustive::PaintOpRef::PushClip { .. } => "PUSH_CLIP",
         exhaustive::PaintOpRef::PushLayer { .. } => "PUSH_LAYER",
         exhaustive::PaintOpRef::PushTransform { .. } => "PUSH_TRANSFORM",
@@ -99,14 +101,16 @@ fn paint_op_codes_match_the_canvas_host() {
     let bounds = craft_ui::paint::Bounds::new(0.0, 0.0, 1.0, 1.0);
     let black = craft_ui::style::rgb(0);
     let all = [
-        PaintOp::Quad { bounds, background: None, border: [0.0; 4], border_color: [black; 4], dashed: false, radius: [0.0; 4], shadows: Vec::new(), opacity: 1.0 },
+        PaintOp::Quad { bounds, background: None, border: [0.0; 4], border_color: [black; 4], dashed: false, radius: [0.0; 4], corners: 2.0, shadows: Vec::new(), opacity: 1.0 },
         PaintOp::Glyphs { font: Default::default(), size: 1.0, color: black, skew: 0.0, opacity: 1.0, start: 0, end: 0 },
         PaintOp::Path { bounds, view: (1.0, 1.0), commands: Vec::new(), fill: None, stroke: None, opacity: 1.0 },
         PaintOp::Icon { bounds, data: "", color: black, stroke_width: 1.0, fill: false, opacity: 1.0 },
-        PaintOp::PushClip { bounds, radius: [0.0; 4] },
+        PaintOp::Image { bounds, image: 0, opacity: 1.0 },
+        PaintOp::PushClip { bounds, radius: [0.0; 4], corners: 2.0 },
         PaintOp::PushLayer { opacity: 0.5 },
         PaintOp::PushTransform { matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] },
         PaintOp::PopClip,
+        PaintOp::Shift { x: 3, y: -2 },
     ];
     for op in &all {
         let name = sample(op);

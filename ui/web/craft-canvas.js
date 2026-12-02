@@ -8,9 +8,13 @@
 //   craft_pixel_scale(devicePixelRatio)   (optional: snap edges to device pixels)
 //   craft_pointer(kind, x, y, button, modifiers)   kind 0 move, 1 down, 2 up
 //   craft_wheel(x, y, dx, dy, modifiers)  craft_key(code, modifiers)
+//   craft_touch(kind, x, y, time_ms)      kind 0 move, 1 down, 2 up, 3 cancel
 //   craft_frame(now) -> words (0 when nothing changed), craft_frame_ptr()
 //   craft_glyph(font, glyph) -> floats, craft_glyph_ptr()
 //   craft_icon(id) -> bytes, craft_icon_ptr(id)
+//   craft_image_size(id) -> w << 16 | h, craft_image_version(id),
+//   craft_image_ptr(id) -> RGBA (null for an external surface: the page
+//                                 gives its source with craft.setImageSource)
 //   craft_cursor() -> 1 over something clickable
 //   craft_open_url() -> bytes            (optional: URLs the app asked to
 //                                         open, one per line, in the text
@@ -46,7 +50,7 @@
 // Each frame repaints device-pixel rectangles, each with the operations
 // meeting it; pixels outside them keep the previous frame (see `draw`).
 
-const DAMAGE = 1, QUAD = 2, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8, PUSH_LAYER = 9, PUSH_TRANSFORM = 10;
+const DAMAGE = 1, QUAD = 2, GLYPHS = 4, PATH = 5, ICON = 6, PUSH_CLIP = 7, POP_CLIP = 8, PUSH_LAYER = 9, PUSH_TRANSFORM = 10, SHIFT = 11, IMAGE = 12;
 
 const NAMED_KEYS = {
   Enter: 1, Escape: 2, Tab: 3, Backspace: 4, Delete: 5, ' ': 6, ArrowLeft: 7, ArrowRight: 8,
@@ -83,9 +87,46 @@ function modifiers(e) {
 // applies the same rule to the radii derived here (a shadow's spread, an
 // inset shadow, a border's center line), so keep the two in lockstep
 // (`gpu/tests/parity.rs` draws them both ways).
-function roundedRect(ctx, x, y, w, h, r) {
+function roundedRect(ctx, x, y, w, h, r, n = 2) {
   const max = Math.max(0, Math.min(w, h) / 2);
-  ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), r.map((v) => Math.min(max, Math.max(0, v))));
+  const radii = r.map((v) => Math.min(max, Math.max(0, v)));
+  // As `shape::exponent` reads it: round when not a number, a notch from
+  // 1e-4 down.
+  n = Number.isNaN(n) ? 2 : n >= 1 ? Math.min(n, 1e4) : n > 1e-4 ? n : 0;
+  if (n === 2) {
+    ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), radii);
+    return;
+  }
+  // Superellipse corners (`Style::corners`), sampled as
+  // `paint::superellipse_points` samples them, clockwise from the top
+  // side's right end: |x/r|^n + |y/r|^n = 1 about each corner's centre when
+  // convex; below 1 the convex curve of exponent 1/n mirrored about the
+  // box's corner, (1 - b, 1 - a) for its point (a, b); a notch through the
+  // corner's centre.
+  const steps = 24;
+  const curve = [];
+  if (n > 0) {
+    const concave = n < 1, power = concave ? 2 * n : 2 / n;
+    for (let i = 0; i <= steps; i++) {
+      const t = (Math.PI / 2) * (i / steps);
+      const a = Math.pow(Math.abs(Math.cos(t)), power), b = Math.pow(Math.abs(Math.sin(t)), power);
+      curve.push(concave ? [1 - b, 1 - a] : [a, b]);
+    }
+  } else {
+    curve.push([1, 0], [0, 0], [0, 1]);
+  }
+  const [tl, tr, br, bl] = radii;
+  const corners = [[x + w - tr, y + tr, tr, 1, -1, true], [x + w - br, y + h - br, br, 1, 1, false],
+    [x + bl, y + h - bl, bl, -1, 1, true], [x + tl, y + tl, tl, -1, -1, false]];
+  let first = true;
+  for (const [cx, cy, rad, sx, sy, fromTop] of corners) {
+    for (const [u, v] of curve) {
+      const [px, py] = fromTop ? [v, u] : [u, v];
+      const qx = cx + sx * rad * px, qy = cy + sy * rad * py;
+      if (first) { ctx.moveTo(qx, qy); first = false; } else { ctx.lineTo(qx, qy); }
+    }
+  }
+  ctx.closePath();
 }
 
 // Start a compiled module built by `export_app!` (through wasm-bindgen) or
@@ -141,6 +182,12 @@ async function instantiate(wasmUrl) {
 export async function run(canvas, source, options = {}) {
   const k = typeof source === 'string' ? await instantiate(source) : source;
   let dpr = window.devicePixelRatio || 1;
+  // The app draws its own pressed states and selection: no browser tap
+  // highlight over the whole canvas, no long-press selection or callout.
+  canvas.style.webkitTapHighlightColor = 'transparent';
+  canvas.style.userSelect = 'none';
+  canvas.style.webkitUserSelect = 'none';
+  canvas.style.webkitTouchCallout = 'none';
   // The renderer: WebGPU when offered and available, else the 2D canvas. A
   // canvas has one kind of context for good, so this is decided first.
   let gpu = null;
@@ -197,6 +244,31 @@ export async function run(canvas, source, options = {}) {
     return path;
   }
 
+  // Images (crate::image): the app's pixels, copied into a canvas once per
+  // version; an external surface draws from the source the page gave
+  // (`setImageSource`: a <video>, an ImageBitmap, a canvas).
+  const images = new Map();
+  const external = new Map();
+  function imageSource(id) {
+    if (external.has(id)) return external.get(id);
+    if (!k.craft_image_size) return null;
+    const size = k.craft_image_size(id);
+    if (size === 0) return null;
+    const version = k.craft_image_version(id);
+    const held = images.get(id);
+    if (held && held.version === version) return held.canvas;
+    const ptr = k.craft_image_ptr(id);
+    if (!ptr) return null;
+    const w = size >>> 16, h = size & 0xffff;
+    const canvas = held ? held.canvas : document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const pixels = new Uint8ClampedArray(k.memory.buffer, ptr, w * h * 4).slice();
+    canvas.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
+    images.set(id, { version, canvas });
+    return canvas;
+  }
+
   // An icon's SVG path data (24 × 24 box) as a Path2D. Fetched once.
   function iconPath(id) {
     let path = icons.get(id);
@@ -210,9 +282,35 @@ export async function run(canvas, source, options = {}) {
 
   // Copy the frame out first: fetching outlines can grow wasm memory,
   // which detaches views of it.
+  // `composite`: the 2D canvas composites layers as craft_ui chooses them
+  // (scroll containers, fading or moving elements): the root paints into a
+  // canvas of its own, layers into tiles, and each frame copies them onto
+  // the page's canvas. Its reference is a composited full repaint, which
+  // every incremental frame equals (`gallery/www/composite-check.html`).
+  // Off by default: on a phone (Pixel 9 Pro XL, 2026-12-01) the tile
+  // canvases cost more in the browser's GPU raster than they save
+  // (`ui/COMPOSITOR.md` §9).
+  let root = null;
+  const tiles = new Map();
+  if (!gpu && options.composite === true && k.craft_compositing) {
+    root = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('2d');
+    k.craft_compositing(true);
+  }
   function draw(ptr, len) {
     const u = new Uint32Array(k.memory.buffer, ptr, len).slice();
-    drawFrame(u, ctx, { width: canvas.width, height: canvas.height, dpr, glyphPath, iconPath });
+    const env = { width: canvas.width, height: canvas.height, dpr, glyphPath, iconPath, imageSource };
+    const layersLen = root ? k.craft_layers_len() : 0;
+    if (layersLen === 0) {
+      drawFrame(u, ctx, env);
+      return;
+    }
+    if (root.canvas.width !== canvas.width || root.canvas.height !== canvas.height) {
+      root.canvas.width = canvas.width;
+      root.canvas.height = canvas.height;
+    }
+    const layers = new Uint32Array(k.memory.buffer, k.craft_layers_ptr(), layersLen).slice();
+    drawFrame(u, root, env);
+    drawLayers(layers, ctx, root.canvas, tiles, env);
   }
 
   // Input.
@@ -221,16 +319,32 @@ export async function run(canvas, source, options = {}) {
     return [e.clientX - rect.left, e.clientY - rect.top];
   };
   const button = (e) => (e.button === 2 ? 1 : e.button === 1 ? 2 : 0);
-  canvas.addEventListener('pointermove', (e) => k.craft_pointer(0, ...point(e), button(e), modifiers(e)));
+  // A finger goes to the engine's touch handling: a press until it moves
+  // past the slop, then a pan that scrolls, and a fling when it lifts
+  // (`craft_touch`, kind 0 move, 1 down, 2 up, 3 cancel). Only the primary
+  // finger counts.
+  const touch = (e) => e.pointerType === 'touch' && k.craft_touch;
+  canvas.addEventListener('pointermove', (e) => {
+    if (touch(e)) { if (e.isPrimary) k.craft_touch(0, ...point(e), e.timeStamp); return; }
+    k.craft_pointer(0, ...point(e), button(e), modifiers(e));
+  });
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
     canvas.focus();
+    if (touch(e)) { if (e.isPrimary) k.craft_touch(1, ...point(e), e.timeStamp); return; }
     k.craft_pointer(1, ...point(e), button(e), modifiers(e));
   });
   canvas.addEventListener('pointerup', (e) => {
-    k.craft_pointer(2, ...point(e), button(e), modifiers(e));
+    if (touch(e)) {
+      if (e.isPrimary) k.craft_touch(2, ...point(e), e.timeStamp);
+    } else {
+      k.craft_pointer(2, ...point(e), button(e), modifiers(e));
+    }
     openRequested();
     syncEditing();
+  });
+  canvas.addEventListener('pointercancel', (e) => {
+    if (touch(e) && e.isPrimary) k.craft_touch(3, ...point(e), e.timeStamp);
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
@@ -275,20 +389,27 @@ export async function run(canvas, source, options = {}) {
       if (forwarded.defaultPrevented) e.preventDefault();
     });
   }
-  // The mirror follows the app at most every A11Y_INTERVAL ms while frames
-  // keep coming (an animation moves bounds every frame, and serializing and
-  // rewriting the whole mirror each frame costs more than drawing on a
-  // phone), and once more when they stop.
-  const A11Y_INTERVAL = 200;
+  // The mirror follows the app outside its frames: A11Y_QUIET ms after
+  // frames stop coming, or every A11Y_INTERVAL ms while they keep coming
+  // (an animation moves bounds every frame). Serializing the tree and
+  // rewriting the mirror (which makes the browser lay it out) costs more
+  // than a frame on a phone, so it never runs inside one: the first frame of
+  // an interaction stays as quick as the rest.
+  const A11Y_QUIET = 120;
+  const A11Y_INTERVAL = 1000;
   let a11yAt = -Infinity;
   let a11yLater = 0;
   const syncA11y = (now = performance.now()) => {
     if (!a11y) return;
-    if (now - a11yAt < A11Y_INTERVAL) {
-      if (!a11yLater) a11yLater = setTimeout(() => { a11yLater = 0; syncA11y(); }, A11Y_INTERVAL);
-      return;
-    }
-    a11yAt = now;
+    // Wait for a quiet moment; but once the mirror is a second behind, let
+    // the pending update run rather than pushing it back again.
+    if (a11yLater && now - a11yAt >= A11Y_INTERVAL) return;
+    clearTimeout(a11yLater);
+    a11yLater = setTimeout(() => { a11yLater = 0; a11yNow(); }, A11Y_QUIET);
+  };
+  const a11yNow = () => {
+    const t = performance.now();
+    a11yAt = t;
     const len = k.craft_a11y();
     const json = new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len));
     if (json === a11yJson) return;
@@ -298,7 +419,11 @@ export async function run(canvas, source, options = {}) {
     a11y.style.left = `${r.left - host.left}px`;
     a11y.style.top = `${r.top - host.top}px`;
     syncAccessibility(a11y, JSON.parse(json), (id, action) => { k.craft_a11y_action(id, action); openRequested(); }, canvas);
+    hostWork.push({ t, a11y: performance.now() - t });
   };
+  // What the host did besides drawing, for benchmarks: when, and how long
+  // the accessibility mirror took.
+  const hostWork = [];
 
   // Links: the app asks the platform to open URLs; the page opens them
   // here, inside the input event, where browsers allow new windows.
@@ -458,10 +583,14 @@ export async function run(canvas, source, options = {}) {
     if (gpu) {
       drew = gpu.frame(now, canvas.width, canvas.height, dpr, force);
     } else {
+      const t = performance.now();
       if (force) k.craft_repaint_all();
       const len = k.craft_frame(now);
       if (len > 0) draw(k.craft_frame_ptr(), len);
       drew = len > 0;
+      // `onFrame`: each frame's time (the engine's and the drawing's), for
+      // benchmarks.
+      options.onFrame?.(performance.now() - t, drew);
     }
     if (drew) frames += 1;
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
@@ -506,7 +635,11 @@ export async function run(canvas, source, options = {}) {
     };
     requestAnimationFrame(loop);
   }
-  return { exports: k, frames: () => frames, tick, capture, renderer: gpu ? 'webgpu' : '2d' };
+  // An external image's source, and a new frame of it (a video's
+  // requestVideoFrameCallback): the elements showing it repaint.
+  const setImageSource = (id, source) => { external.set(id, source); if (k.craft_image_changed) k.craft_image_changed(id); };
+  const imageChanged = (id) => { if (k.craft_image_changed) k.craft_image_changed(id); };
+  return { exports: k, frames: () => frames, tick, capture, setImageSource, imageChanged, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };
@@ -522,6 +655,16 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
   const appHasFocus = !active || active === document.body || active === canvas || layer.contains(active);
   const byId = layer._craft || (layer._craft = new Map());
   const seen = new Set();
+  // Write only what changed: every DOM write makes the browser redo style,
+  // layout and its own accessibility tree for the mirror, and most syncs
+  // change a few boxes, not hundreds of nodes.
+  const attr = (el, name, value) => {
+    if (value === undefined || value === null) { if (el.hasAttribute(name)) el.removeAttribute(name); }
+    else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  };
+  // The last child placed under each parent, to keep tree order with as
+  // few moves as possible.
+  const placed = new Map();
   for (const node of nodes) {
     seen.add(node.id);
     let tag = A11Y_TAGS[node.role] || 'div';
@@ -534,21 +677,21 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
       el.addEventListener('focus', () => { if (!el._craftFocusing) act(node.id, 1); });
       byId.set(node.id, el);
     }
-    if (tag === 'div' || tag === 'span') el.setAttribute('role', node.role === 'text' ? 'text' : node.role);
-    if (tag === 'input') el.type = node.role === 'checkbox' ? 'checkbox' : 'text';
-    if (node.checked !== undefined) el.setAttribute('aria-checked', String(node.checked));
-    if (node.selected !== undefined) el.setAttribute('aria-selected', String(node.selected));
-    if (node.expanded !== undefined) el.setAttribute('aria-expanded', String(node.expanded));
-    if (node.disabled) el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled');
-    if (node.valueText !== undefined) el.setAttribute('aria-valuetext', node.valueText); else el.removeAttribute('aria-valuetext');
-    if (node.value) ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => el.setAttribute(name, String(node.value[i])));
-    else ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name) => el.removeAttribute(name));
-    if (tag === 'a' && node.href) el.href = node.href;
-    if (node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button') el.textContent = node.name;
-    else if (node.name) el.setAttribute('aria-label', node.name);
-    if (node.description) el.setAttribute('aria-description', node.description);
+    if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
+    if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : 'text'; if (el.type !== type) el.type = type; }
+    attr(el, 'aria-checked', node.checked === undefined ? undefined : String(node.checked));
+    attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
+    attr(el, 'aria-expanded', node.expanded === undefined ? undefined : String(node.expanded));
+    attr(el, 'aria-disabled', node.disabled ? 'true' : undefined);
+    attr(el, 'aria-valuetext', node.valueText);
+    ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
+    if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
+    if (node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button') { if (el.textContent !== node.name) el.textContent = node.name; }
+    else if (node.name) attr(el, 'aria-label', node.name);
+    if (node.description) attr(el, 'aria-description', node.description);
     // A roving tab stop (`skipTab`) is focusable but out of the Tab order.
-    el.tabIndex = node.focusable && !node.skipTab ? 0 : -1;
+    const tabIndex = node.focusable && !node.skipTab ? 0 : -1;
+    if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
     if (!el._craftStyled) {
       el._craftStyled = true;
       Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
@@ -561,8 +704,12 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
     }
     const parent = node.parent != null && byId.get(node.parent) && !['button', 'a', 'span', 'input'].includes(byId.get(node.parent).tagName.toLowerCase())
       ? byId.get(node.parent) : layer;
-    if (el.parentElement !== parent) parent.appendChild(el);
-    else parent.appendChild(el); // keep tree order
+    // Tree order: right after the last child placed under the same parent
+    // (or first), moving it only when it is not there already.
+    const before = placed.get(parent);
+    const want = before ? before.nextSibling : parent.firstChild;
+    if (want !== el) parent.insertBefore(el, want);
+    placed.set(parent, el);
     // A focused text box keeps DOM focus on the canvas, where typing and
     // input methods arrive (a hidden <input> would take the phone's
     // keyboard and lose the text); the canvas points screen readers at it.
@@ -590,8 +737,9 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
 //
 // `env` supplies `width` and `height` (the canvas, in device pixels),
 // `dpr`, `glyphPath(font, id)` and `iconPath(id)`, and optionally
-// `path2d(d)` (a Path2D of SVG path data) and `trace(code, operand)`,
-// called for each command with the word of its first operand.
+// `path2d(d)` (a Path2D of SVG path data), `imageSource(id)` (what to
+// draw for an image: a canvas, a video, a bitmap) and `trace(code,
+// operand)`, called for each command with the word of its first operand.
 //
 // The frame must follow the grammar of craft_ui's `wire` module (verified
 // with Verus): anything else throws, rather than drawing something the
@@ -600,7 +748,12 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
 // never leaks into the next.
 export function drawFrame(u, c, env) {
   const { width, height, dpr, glyphPath, iconPath } = env;
+  // `origin`: where `c`'s pixel (0, 0) is in the frame's space (a layer's
+  // tile); passes that miss `c` are skipped. `keep`: passes draw over what
+  // is there instead of clearing their rectangle (a settled layer's rim).
+  const [ox, oy] = env.origin ?? [0, 0];
   const path2d = env.path2d ?? ((d) => new Path2D(d));
+  const imageSource = env.imageSource ?? (() => null);
   const trace = env.trace;
   const f = new Float32Array(u.buffer, u.byteOffset, u.length);
   const bad = (what, at) => { throw new Error(`craft-canvas: ${what} at word ${at}`); };
@@ -627,11 +780,12 @@ export function drawFrame(u, c, env) {
     const start = at + 5;
     at = start + words;
     if (at > u.length) bad('a pass past the end', start);
-    const [x, y] = full ? [0, 0] : [Math.max(0, x0), Math.max(0, y0)];
+    const [x, y] = full ? [0, 0] : [Math.max(0, x0 - ox), Math.max(0, y0 - oy)];
     // A pass off the canvas still replays (nothing shows), so every frame
-    // is checked whole.
-    const w = Math.max(0, full ? width : Math.min(width, x1) - x);
-    const h = Math.max(0, full ? height : Math.min(height, y1) - y);
+    // is checked whole; a tile skips the passes that miss it.
+    const w = Math.max(0, full ? width : Math.min(width, x1 - ox) - x);
+    const h = Math.max(0, full ? height : Math.min(height, y1 - oy) - y);
+    if (env.origin && (w === 0 || h === 0)) continue;
     c.save();
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
@@ -640,7 +794,7 @@ export function drawFrame(u, c, env) {
       c.rect(x, y, w, h);
       c.clip();
     }
-    if (w > 0 && h > 0) {
+    if (w > 0 && h > 0 && !env.keep) {
       c.clearRect(x, y, w, h);
       c.fillStyle = background;
       c.fillRect(x, y, w, h);
@@ -655,9 +809,21 @@ export function drawFrame(u, c, env) {
     // The open transforms (PUSH_TRANSFORM), composed, in logical pixels:
     // every transform the replay sets goes through it (`put`).
     let m = [1, 0, 0, 1, 0, 0];
+    // The scene's shift (SHIFT), in whole device pixels.
+    let sx = 0, sy = 0;
     const compose = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
-    // A device-pixel transform `t`, under the open transforms.
-    const put = (...t) => c.setTransform(...compose([m[0], m[1], m[2], m[3], m[4] * dpr, m[5] * dpr], t));
+    const identity = () => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0;
+    // A device-pixel transform `t`, moved by the shift, under the open
+    // transforms. With none open, the shift is added to `t`'s translation
+    // as whole pixels, so content moves exactly (as a composited layer
+    // does); under a transform it moves inside it.
+    const put = (...t) => {
+      if (identity()) {
+        c.setTransform(t[0], t[1], t[2], t[3], t[4] + sx - ox, t[5] + sy - oy);
+      } else {
+        c.setTransform(...compose(compose([m[0], m[1], m[2], m[3], m[4] * dpr - ox, m[5] * dpr - oy], [1, 0, 0, 1, sx, sy]), t));
+      }
+    };
     const base = () => put(dpr, 0, 0, dpr, 0, 0);
     const box = () => { const b = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return b; };
     const radii = () => { const r = [f[i], f[i + 1], f[i + 2], f[i + 3]]; i += 4; return r; };
@@ -680,6 +846,7 @@ export function drawFrame(u, c, env) {
         case QUAD: {
           const [x, y, w, h] = box();
           const r = radii();
+          const n = f[i++];
           const opacity = f[i++];
           const kind = u[i++];
           let fill = null;
@@ -733,7 +900,7 @@ export function drawFrame(u, c, env) {
               c.shadowOffsetY = shadow.y * dpr;
               c.fillStyle = '#000';
               c.beginPath();
-              roundedRect(c, x - away - shadow.spread, y - shadow.spread, w + 2 * shadow.spread, h + 2 * shadow.spread, r.map((v) => (v > 0 ? Math.max(0, v + shadow.spread) : 0)));
+              roundedRect(c, x - away - shadow.spread, y - shadow.spread, w + 2 * shadow.spread, h + 2 * shadow.spread, r.map((v) => (v > 0 ? Math.max(0, v + shadow.spread) : 0)), n);
               c.fill();
               c.restore();
             }
@@ -741,7 +908,7 @@ export function drawFrame(u, c, env) {
           if (fill) {
             c.fillStyle = fill;
             c.beginPath();
-            roundedRect(c, x, y, w, h, r);
+            roundedRect(c, x, y, w, h, r, n);
             c.fill();
           }
           if (w > 0 && h > 0) {
@@ -750,7 +917,7 @@ export function drawFrame(u, c, env) {
               // falls inward through the hole.
               c.save();
               c.beginPath();
-              roundedRect(c, x, y, w, h, r);
+              roundedRect(c, x, y, w, h, r, n);
               c.clip();
               c.shadowColor = shadow.color;
               c.shadowBlur = shadow.blur * dpr;
@@ -761,7 +928,7 @@ export function drawFrame(u, c, env) {
               const reach = shadow.blur * 2 + Math.abs(shadow.x) + Math.abs(shadow.y) + 10;
               c.rect(x - away - reach, y - reach, w + 2 * reach, h + 2 * reach);
               const s = shadow.spread;
-              roundedRect(c, x - away + s, y + s, Math.max(0, w - 2 * s), Math.max(0, h - 2 * s), r.map((v) => Math.max(0, v - s)));
+              roundedRect(c, x - away + s, y + s, Math.max(0, w - 2 * s), Math.max(0, h - 2 * s), r.map((v) => Math.max(0, v - s)), n);
               c.fill('evenodd');
               c.restore();
             }
@@ -775,7 +942,7 @@ export function drawFrame(u, c, env) {
               c.lineCap = 'butt';
               c.setLineDash(dashed ? [4, 3] : []);
               c.beginPath();
-              roundedRect(c, x + half, y + half, w - border[0], h - border[0], r.map((v) => v - half));
+              roundedRect(c, x + half, y + half, w - border[0], h - border[0], r.map((v) => v - half), n);
               c.stroke();
               c.setLineDash([]);
             } else {
@@ -868,15 +1035,32 @@ export function drawFrame(u, c, env) {
           base();
           break;
         }
+        case IMAGE: {
+          const [x, y, w, h] = box();
+          c.globalAlpha = own(f[i++]);
+          const source = imageSource(u[i++]);
+          base();
+          if (source) c.drawImage(source, dpr * x, dpr * y, dpr * w, dpr * h);
+          break;
+        }
         case PUSH_CLIP: {
           const [x, y, w, h] = box();
           const r = radii();
+          const n = f[i++];
           c.save();
           c.beginPath();
-          roundedRect(c, x, y, w, h, r);
+          roundedRect(c, x, y, w, h, r, n);
           c.clip();
           groups.push(null);
           depth += 1;
+          break;
+        }
+        case SHIFT: {
+          if (i + 2 > end) bad('a shift past its pass', i);
+          sx = u[i] | 0;
+          sy = u[i + 1] | 0;
+          i += 2;
+          base();
           break;
         }
         case PUSH_TRANSFORM: {
@@ -932,5 +1116,180 @@ export function drawFrame(u, c, env) {
       if (i > end) bad('a command past its pass', i);
     }
     if (depth !== 0) bad('a clip left open', end);
+  }
+}
+
+const TILE = 256;
+// The scratch canvas a layer's passes are drawn in (`layerContext(-1)`),
+// grown to the largest pass so far.
+const scratchSize = [1, 1];
+
+// A composited frame's layers (craft_ui's `web::encode_layers`): raster
+// each layer's damage into its tiles (canvases of TILE device pixels kept
+// in `tiles`, by layer id, between frames), then composite onto `view`
+// where the frame says: the root canvas, then each layer in order (its
+// tiles at its offset and opacity, through its transform when it has one;
+// one color; or, settled, its tiles only inside its opaque interior and
+// its rim's operations drawn straight onto `view`).
+export function drawLayers(u, view, root, tiles, env) {
+  const f = new Float32Array(u.buffer, u.byteOffset, u.length);
+  const int = (at) => u[at] | 0;
+  const bad = (what, at) => { throw new Error(`craft-canvas: ${what} at word ${at} of the layers`); };
+  const rect = (at) => [int(at), int(at + 1), int(at + 2), int(at + 3)];
+  let i = 0;
+  const layers = [];
+  const n = u[i++];
+  for (let l = 0; l < n; l++) {
+    const layer = { id: u[i], clear: u[i + 1], ox: int(i + 2), oy: int(i + 3), clip: rect(i + 4) };
+    i += 8;
+    layer.kind = u[i++];
+    if (layer.kind === 0) {
+      layer.alpha = f[i++];
+      if (u[i++] === 1) { layer.m = [f[i], f[i + 1], f[i + 2], f[i + 3]]; layer.o = [f[i + 4], f[i + 5]]; i += 6; }
+    } else if (layer.kind === 1) {
+      layer.alpha = f[i++];
+      layer.color = rgba(u[i++]);
+      layer.rect = rect(i); i += 4;
+    } else if (layer.kind === 2) {
+      layer.alpha = 1;
+    } else {
+      bad('an unknown composite', i - 1);
+    }
+    let held = tiles.get(layer.id);
+    if (!held) { held = new Map(); tiles.set(layer.id, held); }
+    for (let e = u[i++]; e > 0; e--) { held.delete(`${int(i)},${int(i + 1)}`); i += 2; }
+    layer.tiles = [];
+    for (let t = u[i++]; t > 0; t--) { layer.tiles.push([int(i), int(i + 1)]); i += 2; }
+    const raster = u[i++];
+    layer.raster = u.subarray(i, i + raster); i += raster;
+    if (layer.kind === 2) {
+      layer.interior = [];
+      for (let r = u[i++]; r > 0; r--) { layer.interior.push(rect(i)); i += 4; }
+      const rim = u[i++];
+      layer.rim = u.subarray(i, i + rim); i += rim;
+    }
+    layer.held = held;
+    layers.push(layer);
+  }
+  for (let r = u[i++]; r > 0; r--) tiles.delete(u[i++]);
+  const composite = [];
+  for (let r = u[i++]; r > 0; r--) { composite.push(rect(i)); i += 4; }
+  if (i !== u.length) bad('words after the composite', i);
+
+  // Raster: each tile a layer holds, made when new; then each damage pass
+  // drawn once into a scratch canvas covering exactly its rectangle (as
+  // the flat frame draws it: a tile's edge would cut the shapes crossing
+  // it, which Chromium antialiases differently) and copied into the tiles
+  // it meets, pixel for pixel.
+  for (const layer of layers) {
+    for (const [tx, ty] of layer.tiles) {
+      const key = `${tx},${ty}`;
+      if (!layer.held.has(key)) {
+        const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(TILE, TILE) : Object.assign(document.createElement('canvas'), { width: TILE, height: TILE });
+        layer.held.set(key, canvas.getContext('2d'));
+      }
+    }
+    const r = layer.raster;
+    if (r.length === 0) continue;
+    if (r[0] !== DAMAGE || r[2] !== 0) bad('a layer raster is not an incremental frame', 0);
+    let at = 4;
+    for (let p = 0; p < r[3]; p++) {
+      const [x0, y0, x1, y1] = [r[at] | 0, r[at + 1] | 0, r[at + 2] | 0, r[at + 3] | 0];
+      const words = r[at + 4];
+      // (craft_ui widens a layer's damage for this host, so no rectangle
+      // cuts a shape: `set_clips_cut`.)
+      const pass = new Uint32Array(5 + 4 + words);
+      pass.set([DAMAGE, r[1], 0, 1]);
+      pass.set(r.subarray(at, at + 5 + words), 4);
+      at += 5 + words;
+      const [gx0, gy0] = [x0, y0];
+      const [w, h] = [x1 - x0, y1 - y0];
+      if (w <= 0 || h <= 0) continue;
+      const scratch = layerContext(-1, Math.max(w, scratchSize[0]), Math.max(h, scratchSize[1]));
+      scratchSize[0] = scratch.canvas.width;
+      scratchSize[1] = scratch.canvas.height;
+      drawFrame(pass, scratch, { ...env, width: scratch.canvas.width, height: scratch.canvas.height, origin: [gx0, gy0] });
+      for (const [tx, ty] of layer.tiles) {
+        const [ax, ay] = [Math.max(x0, tx * TILE), Math.max(y0, ty * TILE)];
+        const [bx, by] = [Math.min(x1, (tx + 1) * TILE), Math.min(y1, (ty + 1) * TILE)];
+        if (bx <= ax || by <= ay) continue;
+        const tile = layer.held.get(`${tx},${ty}`);
+        tile.save();
+        tile.setTransform(1, 0, 0, 1, 0, 0);
+        tile.globalAlpha = 1;
+        tile.globalCompositeOperation = 'copy';
+        tile.beginPath();
+        tile.rect(ax - tx * TILE, ay - ty * TILE, bx - ax, by - ay);
+        tile.clip();
+        tile.drawImage(scratch.canvas, gx0 - tx * TILE, gy0 - ty * TILE);
+        tile.restore();
+      }
+    }
+  }
+
+  // Composite, a layer at a time over every rectangle.
+  const [vw, vh] = [view.canvas.width, view.canvas.height];
+  const rects = composite.map(([x0, y0, x1, y1]) => [Math.max(0, x0), Math.max(0, y0), Math.min(vw, x1), Math.min(vh, y1)]).filter(([x0, y0, x1, y1]) => x1 > x0 && y1 > y0);
+  const within = (r, paint) => {
+    view.save();
+    view.setTransform(1, 0, 0, 1, 0, 0);
+    view.beginPath();
+    view.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    view.clip();
+    paint();
+    view.restore();
+  };
+  for (const r of rects) {
+    within(r, () => {
+      view.globalAlpha = 1;
+      view.globalCompositeOperation = 'copy';
+      view.drawImage(root, 0, 0);
+      view.globalCompositeOperation = 'source-over';
+    });
+  }
+  for (const layer of layers) {
+    if (layer.alpha > 0) {
+      for (const r of rects) {
+        within(r, () => {
+          view.beginPath();
+          view.rect(layer.clip[0], layer.clip[1], layer.clip[2] - layer.clip[0], layer.clip[3] - layer.clip[1]);
+          view.clip();
+          view.globalAlpha = Math.min(1, layer.alpha);
+          if (layer.kind === 1) {
+            view.fillStyle = layer.color;
+            view.fillRect(layer.rect[0], layer.rect[1], layer.rect[2] - layer.rect[0], layer.rect[3] - layer.rect[1]);
+            return;
+          }
+          if (layer.kind === 2) {
+            // Settled: its tiles only where its root paints opaquely, where
+            // a texel is the final color whatever lies below.
+            if (layer.interior.length === 0) return;
+            view.beginPath();
+            for (const [x0, y0, x1, y1] of layer.interior) view.rect(x0, y0, x1 - x0, y1 - y0);
+            view.clip();
+          }
+          if (layer.m) {
+            // Through its transform about its origin: filtered, as a
+            // moving layer is composited.
+            const [a, b, c, d] = layer.m;
+            const [px, py] = layer.o;
+            view.setTransform(a, b, c, d, px + layer.ox - (a * px + c * py), py + layer.oy - (b * px + d * py));
+            view.imageSmoothingEnabled = true;
+            for (const [tx, ty] of layer.tiles) {
+              const tile = layer.held.get(`${tx},${ty}`);
+              if (tile) view.drawImage(tile.canvas, tx * TILE, ty * TILE);
+            }
+          } else {
+            for (const [tx, ty] of layer.tiles) {
+              const tile = layer.held.get(`${tx},${ty}`);
+              if (tile) view.drawImage(tile.canvas, tx * TILE + layer.ox, ty * TILE + layer.oy);
+            }
+          }
+        });
+      }
+    }
+    // A settled layer's rim: its operations over the canvas, as they paint
+    // flat, before the layers above it.
+    if (layer.kind === 2 && layer.rim.length > 0) drawFrame(layer.rim, view, { ...env, width: vw, height: vh, keep: true });
   }
 }

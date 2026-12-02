@@ -1,0 +1,370 @@
+//! The accessibility tree, in reading order, and live regions.
+
+#[allow(unused_imports)]
+use super::*;
+
+impl Graph {
+    /// The accessibility tree: every shown element with meaning, in tree
+    /// order, under its nearest exposed ancestor (see `crate::a11y`).
+    pub(crate) fn accessibility(&mut self) -> Vec<crate::a11y::A11yNode> {
+        use crate::a11y::{A11yNode, Role};
+        let mut out = Vec::new();
+        // In reading order (`reading_children`): an overlay is read under
+        // what it is anchored to.
+        let anchored = self.anchored_overlays();
+        // (element, nearest exposed ancestor, whether an ancestor names it)
+        let mut stack = alloc::vec![(self.body, None::<u64>, false)];
+        while let Some((el, parent, named_above)) = stack.pop() {
+            let Some(data) = self.data(el) else { continue };
+            if !Self::exposed(data) {
+                continue;
+            }
+            let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+            let clickable = data.handlers().is_some_and(|handlers| !handlers.get().click.is_empty());
+            let role = semantics.and_then(|s| s.role).or(if data.focusable && clickable {
+                Some(Role::Button)
+            } else if data.scroll().is_some() {
+                Some(Role::ScrollRegion)
+            } else if data.kind == NodeKind::Text && !named_above && !data.text().is_empty() {
+                Some(Role::Text)
+            } else if data.focusable {
+                Some(Role::Group)
+            } else {
+                None
+            });
+            let mut next_parent = parent;
+            let mut names_children = named_above;
+            if let Some(role) = role
+                && role != Role::Presentation
+            {
+                let (name, label_message) = match semantics.and_then(|s| s.label.as_ref()) {
+                    Some(label) => (label.as_str().to_string(), semantics.and_then(|s| s.label_message)),
+                    None if data.kind == NodeKind::Text => (data.text().to_string(), semantics.and_then(|s| s.label_message)),
+                    None if role.named_by_content() || role == Role::ListItem => (self.text_content(el), self.content_message(el)),
+                    None => (String::new(), None),
+                };
+                if role.named_by_content() || role == Role::Text {
+                    names_children = true;
+                }
+                let id = self.a11y_id(el);
+                let Some(data) = self.data(el) else { continue };
+                let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+                out.push(A11yNode {
+                    id,
+                    parent,
+                    role,
+                    name,
+                    description: semantics.and_then(|s| s.description.as_ref()).map_or("", ElementText::as_str).to_string(),
+                    bounds: self.bounds(el).unwrap_or_default(),
+                    focusable: Self::takes_focus(data),
+                    skip_tab: data.skip_tab,
+                    focused: self.focus.focused == Some(el),
+                    checked: semantics.and_then(|s| s.checked),
+                    selected: semantics.and_then(|s| s.selected),
+                    expanded: semantics.and_then(|s| s.expanded),
+                    disabled: semantics.is_some_and(|s| s.disabled),
+                    value: semantics.and_then(|s| s.value),
+                    value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
+                    href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
+                    element: el,
+                    element_id: data.id(),
+                    label_message,
+                    live: data.extra().is_some_and(|extra| extra.live),
+                });
+                next_parent = Some(id);
+            }
+            for child in self.reading_children(el, &anchored).into_iter().rev() {
+                stack.push((child, next_parent, names_children));
+            }
+        }
+        out
+    }
+
+    /// Shown and there for the user: visible and not inert.
+    pub(super) fn exposed(data: &Node) -> bool {
+        Self::visible(data) && !data.inert
+    }
+
+    /// The inspector's header: `el`'s headless identity (the nearest exposed
+    /// element at or above it: its id path, role, label, states) and a
+    /// harness target a test can paste.
+    pub(super) fn identity_header(&mut self, el: El) -> String {
+        let nodes = self.accessibility();
+        let path = self.path(el);
+        let Some(node) = path.iter().find_map(|&at| nodes.iter().find(|node| node.element == at)) else { return String::new() };
+        let named = path.iter().find_map(|&at| self.data(at).and_then(Node::id));
+        let mut out = String::new();
+        out.push_str(&match named {
+            Some(id) => alloc::format!("identity {id}\n"),
+            None => String::from("identity (no id above)\n"),
+        });
+        let label = match node.label_message {
+            Some(message) => alloc::format!("{} (message)", crate::name::name_text(message)),
+            None if node.name.is_empty() => String::from("(unnamed)"),
+            None => alloc::format!("{:?} (text)", node.name),
+        };
+        let mut states = Vec::new();
+        for (on, name) in [(node.checked, "checked"), (node.selected, "selected"), (node.expanded, "expanded")] {
+            if let Some(on) = on {
+                states.push(alloc::format!("{name}: {on}"));
+            }
+        }
+        if node.disabled {
+            states.push(String::from("disabled"));
+        }
+        if node.focused {
+            states.push(String::from("focused"));
+        }
+        let states = if states.is_empty() { String::new() } else { alloc::format!("  [{}]", states.join(", ")) };
+        out.push_str(&alloc::format!("  {} {label}{states}\n", node.role.aria()));
+        let by_role = match node.label_message {
+            Some(message) => Some(alloc::format!("Role::{:?}.named({})", node.role, crate::name::name_text(message))),
+            None if !node.name.is_empty() => Some(alloc::format!("Role::{:?}.labeled({:?})", node.role, node.name)),
+            None => None,
+        };
+        let target = match (node.element_id, by_role, named) {
+            (Some(id), _, _) => alloc::format!("Id {id}"),
+            (None, Some(by_role), Some(scope)) => alloc::format!("within({scope}).click({by_role})"),
+            (None, Some(by_role), None) => by_role,
+            (None, None, _) => String::from("(none: give it an id or a name)"),
+        };
+        out.push_str(&alloc::format!("  target: {target}\n"));
+        out
+    }
+
+    /// `el`'s accessibility id, handed out the first time it is exposed.
+    pub(super) fn a11y_id(&mut self, el: El) -> u64 {
+        let next = self.next_a11y;
+        let Some(data) = self.data_mut(el) else { return 0 };
+        let extra = data.extra_mut();
+        if extra.a11y_id != 0 {
+            return extra.a11y_id;
+        }
+        extra.a11y_id = next;
+        self.next_a11y += 1;
+        self.a11y_ids.insert(next, el);
+        next
+    }
+
+    /// The focusable elements in tree order.
+    /// The overlays (children of the overlay layer) that are anchored to an
+    /// element that exists, with that element.
+    pub(super) fn anchored_overlays(&self) -> Vec<(El, El)> {
+        self.children(self.overlay)
+            .into_iter()
+            .filter_map(|root| Some((self.data(root)?.anchor()?.to.filter(|&to| self.data(to).is_some())?, root)))
+            .collect()
+    }
+
+    /// The tree as it is read and tabbed through, from the body: each
+    /// element's children, then the overlays anchored to it, so a menu sits
+    /// right under what opened it. The overlay layer itself keeps only the
+    /// overlays anchored to nothing (dialogs).
+    pub(super) fn reading_children(&self, el: El, anchored: &[(El, El)]) -> Vec<El> {
+        if el == self.overlay {
+            return self.children(el).into_iter().filter(|root| !anchored.iter().any(|(_, anchored)| anchored == root)).collect();
+        }
+        let visual = self.data(el).is_some_and(|data| data.style.reading_order == crate::style::ReadingOrder::Visual);
+        let mut children = match self.a11y.reading.get(&el) {
+            Some(list) if !visual => list.iter().copied().filter(|&child| self.data(child).is_some()).collect(),
+            _ => self.children(el),
+        };
+        children.extend(anchored.iter().filter(|(to, _)| *to == el).map(|&(_, root)| root));
+        children
+    }
+
+    /// If `el` is in a live region, the region's text is announced when it
+    /// differs from what the region last said.
+    pub(super) fn announce_from(&mut self, el: El) {
+        let mut at = Some(el);
+        while let Some(current) = at {
+            if self.data(current).and_then(|data| data.extra()).is_some_and(|extra| extra.live) {
+                let mut words = Vec::new();
+                let mut stack = alloc::vec![current];
+                while let Some(node) = stack.pop() {
+                    if let Some(data) = self.data(node) && !data.text().is_empty() { words.push(String::from(data.text())); }
+                    let mut kids = self.children(node);
+                    kids.reverse();
+                    stack.extend(kids);
+                }
+                let said = words.join(" ");
+                if !said.is_empty() && self.a11y.live_said.get(&current) != Some(&said) {
+                    self.a11y.live_said.insert(current, said.clone());
+                    self.a11y.announcements.push(said);
+                }
+                return;
+            }
+            at = self.parent(current);
+        }
+    }
+
+    /// Every visible element, in tree order.
+    /// Every visible text run, in reading order.
+    pub(crate) fn texts(&self) -> Vec<String> {
+        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && !data.text().is_empty()).map(|data| String::from(data.text()))).collect()
+    }
+
+    /// Every visible text element with where its glyphs are drawn: each
+    /// line's box, as painting places them (wrapped at the element's
+    /// width unless it does not wrap; one line when it ends in an ellipsis).
+    /// Each visible text's color and the color under it, for WCAG contrast:
+    /// its ancestors' solid backgrounds composited over `page`, with the
+    /// ancestors' opacity applied to both. Gradients count by their average
+    /// stop. Overlapping siblings (a popover over a page) are not modeled:
+    /// a text's background is its own ancestors'.
+    pub(crate) fn text_contrasts(&self, page: Rgba) -> Vec<TextContrast> {
+        let mut out = Vec::new();
+        for el in self.all() {
+            let Some(data) = self.data(el) else { continue };
+            if data.kind != NodeKind::Text || data.text().trim().is_empty() || data.block().is_none() || self.bounds(el).is_none() {
+                continue;
+            }
+            // Ancestors from the root down.
+            let mut chain = Vec::new();
+            let mut at = Some(el);
+            let mut shown = true;
+            let mut disabled = false;
+            while let Some(node) = at {
+                if let Some(d) = self.data(node) {
+                    shown &= Graph::visible(d);
+                    disabled |= d.extra().and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.disabled);
+                    chain.push(node);
+                }
+                at = self.parent(node);
+            }
+            // WCAG 1.4.3 exempts inactive controls; so does this.
+            if !shown || disabled { continue; }
+            let mut under = page;
+            let mut opacity = 1.0f32;
+            for &node in chain.iter().rev() {
+                let Some(d) = self.data(node) else { continue };
+                opacity *= d.style.opacity;
+                let fill = match &d.style.bg {
+                    Some(crate::style::Background::Solid(color)) => Some(*color),
+                    Some(crate::style::Background::Linear(_, stops) | crate::style::Background::Radial(_, stops)) if !stops.is_empty() => Some(average(stops.iter().map(|s| s.1))),
+                    Some(crate::style::Background::Conic(_, _, stops)) if !stops.is_empty() => Some(average(stops.iter().map(|s| s.1))),
+                    _ => None,
+                };
+                if let Some(fill) = fill { under = fill.with_alpha(opacity).over(under); }
+            }
+            let resolved = data.text_style();
+            let color = resolved.color.with_alpha(opacity).over(under);
+            // WCAG's large text: 18pt, or 14pt bold (24 and 18.67 px).
+            let large = resolved.size >= 24.0 || (resolved.size >= 18.66 && resolved.weight >= 700);
+            out.push(TextContrast { text: String::from(data.text()), color, background: under, ratio: color.contrast_ratio(under), large });
+        }
+        out
+    }
+
+    pub(crate) fn text_inks(&self) -> Vec<(String, Bounds)> {
+        let mut out = Vec::new();
+        for el in self.all() {
+            let Some(data) = self.data(el) else { continue };
+            if data.kind != NodeKind::Text || data.text().trim().is_empty() {
+                continue;
+            }
+            let (Some(block), Some(bounds)) = (data.block(), self.bounds(el)) else { continue };
+            let sided = frame::sided(data);
+            let style = &*sided;
+            let content_x = bounds.x + style.padding[3] + style.border[3];
+            let content_y = bounds.y + style.padding[0] + style.border[0];
+            let width = bounds.width - style.padding[1] - style.padding[3] - style.border[1] - style.border[3];
+            let resolved = data.text_style();
+            // The last row its shape leaves room on, when its lines follow it.
+            let mut shape_last = None;
+            let lines = if resolved.no_wrap || resolved.fit { block.lines(None) }
+                else if matches!(style.containment, craft_layout::Containment::FollowShape | craft_layout::Containment::FollowShapeCenter) {
+                    let height = bounds.height - style.padding[0] - style.padding[2] - style.border[0] - style.border[2];
+                    let rows = crate::text::shaped_rows(style.radius, style.corners, [bounds.width, bounds.height],
+                        [content_x - bounds.x, content_y - bounds.y, width, height], block.format.line_height);
+                    shape_last = rows.last().map(|row| row.row);
+                    if style.containment == craft_layout::Containment::FollowShapeCenter { block.centred_shaped_lines(&rows, width, self.scale) }
+                    else { block.shaped_lines(&rows, width, self.scale) }
+                }
+                else { block.wrapped_lines(width, self.scale, resolved.wrap) };
+            // A fitting text's lines, at the size that fits.
+            let fit = if resolved.fit { lines.iter().map(|l| l.width).fold(0.0f32, f32::max) } else { 0.0 };
+            let ratio = if fit > width && fit > 0.0 { width / fit } else { 1.0 };
+            let (shown, cut) = resolved.shown_shaped_lines(&lines, shape_last);
+            let lines = &lines[..shown];
+            let align = match frame::sided_align(resolved.align, data.rtl) {
+                crate::style::TextAlign::Left => 0.0,
+                crate::style::TextAlign::Center => 0.5,
+                crate::style::TextAlign::Right => 1.0,
+            };
+            let mut ink: Option<Bounds> = None;
+            for (row, line) in lines.iter().enumerate() {
+                // A line that follows the shape: on its row, in its span.
+                let (content_x, width, row) = match line.shape {
+                    Some(shaped) => (content_x + shaped.offset, shaped.width, shaped.row as usize),
+                    None => (content_x, width, row),
+                };
+                // An ellipsis keeps a line within the element.
+                let line_width = if resolved.ellipsis || cut { line.width.min(width) } else { line.width * ratio };
+                let x = content_x + (width - line_width) * align;
+                let height = block.format.line_height * ratio;
+                let rect = Bounds::new(x, content_y + row as f32 * height, line_width, height);
+                ink = Some(match ink {
+                    None => rect,
+                    Some(b) => {
+                        let (x0, y0) = (b.x.min(rect.x), b.y.min(rect.y));
+                        Bounds::new(x0, y0, (b.x + b.width).max(rect.x + rect.width) - x0, (b.y + b.height).max(rect.y + rect.height) - y0)
+                    }
+                });
+            }
+            if let Some(ink) = ink {
+                out.push((String::from(data.text()), ink));
+            }
+        }
+        out
+    }
+
+    /// A developer's view of `el` and its ancestors (deepest first): id,
+    /// kind, resolved style, the layout parameters the engine got, bounds
+    /// and extent, interaction state, queued frame flags, and what
+    /// assistive technology sees. For `WebApp::inspect` and the harness.
+    pub(crate) fn inspect(&mut self, el: El) -> String {
+        let mut out = self.identity_header(el);
+        for (depth, id) in self.path(el).into_iter().enumerate() {
+            let Some(data) = self.data(id) else { continue };
+            let label = data.id().map(|id| alloc::format!("#{id}")).unwrap_or_default();
+            out.push_str(&alloc::format!("{depth}: {:?} {label}\n", data.kind));
+            if let Some(site) = self.tools.made_at.get(&id) {
+                out.push_str(&alloc::format!("   made at {}:{}:{}\n", site.file(), site.line(), site.column()));
+            }
+            if let Some(b) = self.bounds(id) {
+                out.push_str(&alloc::format!("   bounds {:.1},{:.1} {:.1}x{:.1}\n", b.x, b.y, b.width, b.height));
+            }
+            let extent = data.extent.get();
+            out.push_str(&alloc::format!("   extent ({},{})-({},{}) device px\n", extent.x0, extent.y0, extent.x1, extent.y1));
+            if let Ok(params) = self.tree.params(&id) {
+                out.push_str(&alloc::format!("   layout size {:?} min {:?} max {:?} children {:?}\n", params.size, params.min_size, params.max_size, params.children_layout));
+            }
+            let style = &*data.style;
+            out.push_str(&alloc::format!(
+                "   style display {:?} w {:?} h {:?} padding {:?} margin {:?} gap {:?} bg {:?} z {} clip {} opacity {}\n",
+                style.display, style.width, style.height, style.padding, style.margin, style.gap, style.bg, style.z, style.clip, style.opacity
+            ));
+            let state = data.state;
+            if state != 0 || data.queued != 0 {
+                out.push_str(&alloc::format!("   state hover {} active {} focus {} focus-visible {} bits {state:#x}; queued flags {:#06b}\n",
+                    state & HOVER != 0, state & ACTIVE != 0, state & FOCUS != 0, state & FOCUS_VISIBLE != 0, data.queued));
+            }
+            // Where each property came from: the layers in resolution order.
+            if let Some(layers) = data.extra().and_then(|extra| extra.layers.as_deref()) {
+                out.push_str("   layers (later win):");
+                for (layer, fields) in layers {
+                    out.push_str(&alloc::format!(" {layer} {{{}}};", fields.join(", ")));
+                }
+                out.push('\n');
+            }
+            if let Some(role) = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.role) {
+                out.push_str(&alloc::format!("   role {}\n", role.aria()));
+            }
+            if data.kind == NodeKind::Text {
+                out.push_str(&alloc::format!("   text {:?}\n", data.text().to_string()));
+            }
+        }
+        out
+    }
+}

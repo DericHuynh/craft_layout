@@ -3,10 +3,10 @@
 
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
-use craft_ui_gallery::gallery;
+use craft_ui_gallery::app as gallery;
 
 fn app() -> WebApp {
-    let mut app = WebApp::new(1280.0, 820.0, gallery);
+    let mut app = WebApp::rx(1280.0, 820.0, gallery);
     app.check_frames();
     app.frame(0.0);
     app
@@ -113,7 +113,7 @@ fn ten_thousand_rows_mount_a_window_and_filter() {
 /// does not wrap can overrun), every pair of runs is apart.
 #[test]
 fn no_text_overlaps_other_text_on_any_page() {
-    let problems = overlaps_on_every_page(&[760.0, 980.0, 1280.0], false);
+    let problems = overlaps_on_every_page(&[390.0, 448.0, 760.0, 980.0, 1280.0], false);
     assert!(problems.is_empty(), "{} overlaps:\n{}", problems.len(), problems.join("\n"));
 }
 
@@ -126,7 +126,7 @@ fn overlaps_on_every_page(widths: &[f32], rtl: bool) -> Vec<String> {
         if rtl {
             craft_ui::strings::set_locale(craft_ui::strings::Locale::PseudoRtl);
         }
-        let mut app = WebApp::new(width, 1100.0, gallery);
+        let mut app = WebApp::rx(width, 1100.0, gallery);
         if rtl {
             set_layout_defaults(LayoutDefaults { dir: craft_ui::strings::Locale::PseudoRtl.dir(), ..LayoutDefaults::CRAFT });
             app.check_frames();
@@ -160,7 +160,7 @@ fn overlaps_on_every_page(widths: &[f32], rtl: bool) -> Vec<String> {
 fn the_gallery_mirrors_right_to_left_with_no_overlap() {
     {
         craft_ui::strings::set_locale(craft_ui::strings::Locale::PseudoRtl);
-        let mut app = WebApp::new(1280.0, 820.0, gallery);
+        let mut app = WebApp::rx(1280.0, 820.0, gallery);
         set_layout_defaults(LayoutDefaults { dir: Dir::Rtl, ..LayoutDefaults::CRAFT });
         app.check_frames();
         app.frame(0.0);

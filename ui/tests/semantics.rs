@@ -3,8 +3,9 @@
 //! search to one element's subtree.
 
 use craft_ui::a11y::{ExhaustiveLabel, Label, MessageKey, Untyped};
-use craft_ui::components::{Button, Checkbox};
-use craft_ui::prelude::*;
+use craft_ui::rx::components::{Button, Checkbox};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx;
 use std::any::Any;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -59,19 +60,20 @@ enum Issues {
 }
 impl IdKey for Issues {}
 
-fn issues<'a>(_: Cx<'a>) -> View<'a> {
-    column()
-        .child(Button::new().child(text(msg(IssueMsg::NewIssue))))
-        .children([1u32, 2].map(|n| row().items_center().id(Issues::Row(n)).child(Checkbox::new().label(msg(IssueMsg::Done))).child(text(format!("Issue {n}")))))
-        .child(button().aria_label_message(SettingsMsg::SignOut).child(Icon::new(IconName::Close)))
-        .into_view()
+fn issues<'b>(cx: &mut Ui<'b>) -> View<'b> {
+    let mut list = column().child(Button::message(IssueMsg::NewIssue));
+    for n in [1u32, 2] {
+        let done = cx.input(false);
+        list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(done).message(IssueMsg::Done)).child(label(&format!("Issue {n}"))));
+    }
+    list.child(rx::button().aria_label_message(SettingsMsg::SignOut).child(rx::icon(IconName::Close))).into()
 }
 
-use craft_ui::components::{Icon, IconName};
+use craft_ui::components::IconName;
 
 #[test]
 fn labels_come_back_as_the_apps_messages() {
-    let app = Harness::new(400.0, 300.0, issues);
+    let app = Harness::rx(400.0, 300.0, issues);
     let tree = app.semantics::<AppMessage>();
     let new_issue = tree.find(|node| node.role == Role::Button && node.label.message() == Some(&AppMessage::Issues(IssueMsg::NewIssue)));
     assert!(new_issue.is_some(), "a button named by its message text");
@@ -83,7 +85,7 @@ fn labels_come_back_as_the_apps_messages() {
 
 #[test]
 fn literals_that_never_went_through_a_message_are_listed() {
-    let app = Harness::new(400.0, 300.0, issues);
+    let app = Harness::rx(400.0, 300.0, issues);
     let literals: Vec<String> = app
         .semantics::<AppMessage>()
         .walk()
@@ -97,7 +99,7 @@ fn literals_that_never_went_through_a_message_are_listed() {
 
 #[test]
 fn a_message_of_another_hierarchy_is_unknown_not_a_wrong_match() {
-    let app = Harness::new(400.0, 300.0, issues);
+    let app = Harness::rx(400.0, 300.0, issues);
     let tree = app.semantics::<SettingsMsg>();
     let new_issue = tree.find(|node| matches!(&node.label, Label::Unknown(MessageKey(key)) if key == "IssueMsg::NewIssue"));
     assert!(new_issue.is_some(), "an `IssueMsg` read as `SettingsMsg` is `Unknown`, with its key");
@@ -107,25 +109,25 @@ fn a_message_of_another_hierarchy_is_unknown_not_a_wrong_match() {
 
 #[test]
 fn tests_target_role_and_typed_name_within_an_id() {
-    let (_root, ()) = root(|cx| {
-        let clicked = cx.signal(None::<u32>);
-        let view = column()
-            .child(Button::new().child(text(msg(IssueMsg::NewIssue))))
-            .children([1u32, 2].map(|n| row().items_center().id(Issues::Row(n)).child(Checkbox::new().label(msg(IssueMsg::Done)).checked(controlled(false, move |_| clicked.set(Some(n))))).child(text(format!("Issue {n}")))))
-            .into_view();
-        let mut app = Harness::mount(cx, 400.0, 300.0, view);
-        assert!(app.exists(Role::Button.named(IssueMsg::NewIssue)));
-        assert!(!app.exists(Role::Checkbox.named(IssueMsg::NewIssue)), "the role must match too");
-        app.within(Issues::Row(2)).click(Role::Checkbox.named(IssueMsg::Done));
-        assert_eq!(clicked.get(), Some(2), "the click reached row 2's checkbox, not the first in reading order");
-        assert!(!app.within(Issues::Row(1)).exists("Issue 2"), "within narrows the search to the row");
-        assert!(app.exists(Role::Checkbox.labeled("Done")), "text names work too");
+    let mut app = Harness::rx(400.0, 300.0, |cx| {
+        let clicked = cx.input(None::<u32>);
+        let mut list = column().child(Button::message(IssueMsg::NewIssue));
+        for n in [1u32, 2] {
+            list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::controlled(|_| false, move |cx, _| cx[clicked] = Some(n)).message(IssueMsg::Done)).child(label(&format!("Issue {n}"))));
+        }
+        list.child(row().id(Issues::Row(9)).child(text(move |cx| format!("{:?}", cx[clicked])))).into()
     });
+    assert!(app.exists(Role::Button.named(IssueMsg::NewIssue)));
+    assert!(!app.exists(Role::Checkbox.named(IssueMsg::NewIssue)), "the role must match too");
+    app.within(Issues::Row(2)).click(Role::Checkbox.named(IssueMsg::Done));
+    assert_eq!(app.text(Issues::Row(9)), "Some(2)", "the click reached row 2's checkbox, not the first in reading order");
+    assert!(!app.within(Issues::Row(1)).exists("Issue 2"), "within narrows the search to the row");
+    assert!(app.exists(Role::Checkbox.labeled("Done")), "text names work too");
 }
 
 #[test]
 fn the_inspector_header_gives_the_identity_and_a_target() {
-    let app = Harness::new(400.0, 300.0, issues);
+    let app = Harness::rx(400.0, 300.0, issues);
     let checkbox = app.within_bounds_of_row_checkbox();
     let report = app.inspect(checkbox);
     assert!(report.starts_with("identity Issues::Row(1)\n"), "{report}");

@@ -3,9 +3,9 @@
 //! trade sides; arrows and chevrons point the other way; text runs right to
 //! left; hit testing follows; every frame equals a full repaint.
 
-use craft_ui::components::{Icon, IconKey, IconName};
+use craft_ui::components::{IconKey, IconName};
 use craft_ui::paint::PaintOp;
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -21,8 +21,8 @@ enum Ids {
 }
 impl IdKey for Ids {}
 
-fn app(dir: Dir, view: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'static) -> WebApp {
-    let mut app = WebApp::new(300.0, 300.0, move |cx| column().size_full().dir(dir).child(view(cx)).into_view());
+fn app(dir: Dir, view: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> WebApp {
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| column().size_full().dir(dir).child(view(cx)).into());
     app.check_frames();
     app.frame(0.0);
     app
@@ -40,7 +40,7 @@ fn rows<'a>() -> View<'a> {
         .child(column().items_start().child(column().id(Ids::Pushed).w(px(30.0)).h(px(10.0))))
         .child(column().h(px(40.0)).overlay(column().id(Ids::Placed).w(px(20.0)).h(px(10.0)), |at| at.left(px(7.0)).top(px(0.0))))
         .child(grid().grid_cols(3u16).w(px(300.0)).child(column().id(Ids::Cell(0)).h(px(10.0))).child(column().id(Ids::Cell(1)).h(px(10.0))))
-        .into_view()
+        .into()
 }
 
 #[test]
@@ -64,12 +64,12 @@ fn right_to_left_mirrors_rows_padding_alignment_insets_and_grids() {
 fn boxes<'a>(seen: std::rc::Rc<std::cell::Cell<u32>>) -> View<'a> {
     row().items_center()
         .child(column().id(Ids::A).w(px(60.0)).h(px(40.0)).border_l(px(3.0)).rounded_tl_sm().bg(rgb(0xff0000)).on_click(move |_| seen.set(seen.get() + 1)))
-        .child(Icon::new(IconName::ChevronRight))
-        .into_view()
+        .child(craft_ui::rx::icon(IconName::ChevronRight))
+        .into()
 }
 
-fn label<'a>(_: Cx<'a>) -> View<'a> {
-    column().w(px(300.0)).child(column().id(Ids::Label).child("Short")).into_view()
+fn label<'b>(_: &mut Ui<'b>) -> View<'b> {
+    column().w(px(300.0)).child(column().id(Ids::Label).child("Short")).into()
 }
 
 #[test]
@@ -103,6 +103,6 @@ fn right_to_left_text_starts_at_the_right_and_a_scope_can_turn_back() {
     let r = ink(&mut app(Dir::Rtl, label));
     assert_eq!(l.x, 0.0);
     assert!((r.x + r.width - 300.0).abs() < 0.5, "right to left, its line ends at the right: {r:?}");
-    let mut back = app(Dir::Rtl, |_| column().dir(Dir::Ltr).w(px(300.0)).child(column().id(Ids::Label).child("Short")).into_view());
+    let mut back = app(Dir::Rtl, |_| column().dir(Dir::Ltr).w(px(300.0)).child(column().id(Ids::Label).child("Short")).into());
     assert_eq!(ink(&mut back).x, 0.0, "a left-to-right scope inside runs left to right");
 }

@@ -3,7 +3,7 @@
 //! `gallery/tests/lookups.rs`), over both transports.
 
 use craft_ui::strings::Locale;
-use craft_ui_gallery::{GalleryMessage, gallery, lookups};
+use craft_ui_gallery::{GalleryMessage, app as gallery, lookups};
 use craft_ui_script::{Cdp, Desktop, Script, Transport};
 
 /// The script: open the Controls page, find the switch, flip it, and see it

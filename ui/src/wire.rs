@@ -44,6 +44,16 @@ pub const PUSH_LAYER: u32 = 9;
 /// it, is drawn through that matrix, composed with the open ones.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PUSH_TRANSFORM: u32 = 10;
+/// `SHIFT x y`: what follows is moved by `(x, y)` whole device pixels (as
+/// `i32` bits), replacing the shift before it (not a group: no `POP_CLIP`
+/// closes it). A scroll offset travels this way so the renderer moves
+/// pixels exactly, as a composited layer moves them.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const SHIFT: u32 = 11;
+/// `IMAGE x y w h alpha id`: image `id` (`crate::image`) stretched over the
+/// box at `alpha`; an external one is drawn by the host there.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const IMAGE: u32 = 12;
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -80,10 +90,10 @@ pub open spec fn commands_end(u: Seq<u32>, i: int, n: nat) -> Option<int>
     }
 }
 
-/// A quad's operands from `i`: box, radii, opacity, background (none,
+/// A quad's operands from `i`: box, radii, corner exponent, opacity, background (none,
 /// solid, or a gradient's angle and stops), borders, color, dashed, shadow.
 pub open spec fn quad_end(u: Seq<u32>, i: int) -> Option<int> {
-    let k = i + 9;
+    let k = i + 10;
     let background = if !within(u, k, 1) {
         None
     } else if u[k] == 0 {
@@ -164,12 +174,16 @@ pub open spec fn step(u: Seq<u32>, i: int, depth: nat) -> Option<(int, nat)> {
             match path_end(u, a) { Some(j) => Some((j, depth)), None => None }
         } else if code == ICON {
             if within(u, a, 9) && flag(u[a + 6]) { Some((a + 9, depth)) } else { None }
+        } else if code == IMAGE {
+            if within(u, a, 6) { Some((a + 6, depth)) } else { None }
         } else if code == PUSH_CLIP {
-            if within(u, a, 8) { Some((a + 8, depth + 1)) } else { None }
+            if within(u, a, 9) { Some((a + 9, depth + 1)) } else { None }
         } else if code == PUSH_LAYER {
             if within(u, a, 1) { Some((a + 1, depth + 1)) } else { None }
         } else if code == PUSH_TRANSFORM {
             if within(u, a, 6) { Some((a + 6, depth + 1)) } else { None }
+        } else if code == SHIFT {
+            if within(u, a, 2) { Some((a + 2, depth)) } else { None }
         } else if code == POP_CLIP {
             if depth > 0 { Some((a, (depth - 1) as nat)) } else { None }
         } else {
@@ -285,14 +299,14 @@ fn commands_end_of(u: &[u32], i: usize, n: u32) -> Option<usize> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures opt(r) == quad_end(u@, i as int), no_unwind))]
 fn quad_end_of(u: &[u32], i: usize) -> Option<usize> {
-    if !fits(u, i, 9) || !fits(u, i + 9, 1) {
+    if !fits(u, i, 10) || !fits(u, i + 10, 1) {
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(!within(u@, i as int + 9, 1));
+            assert(!within(u@, i as int + 10, 1));
         }
         return None;
     }
-    let k = i + 9;
+    let k = i + 10;
     let j = if u[k] == 0 {
         k + 1
     } else if u[k] == 1 && fits(u, k + 1, 1) {
@@ -388,12 +402,16 @@ fn step_of(u: &[u32], i: usize, depth: usize) -> Option<(usize, usize)> {
         }
     } else if code == ICON {
         if fits(u, a, 9) && (u[a + 6] == 0 || u[a + 6] == 1) { Some((a + 9, depth)) } else { None }
+    } else if code == IMAGE {
+        if fits(u, a, 6) { Some((a + 6, depth)) } else { None }
     } else if code == PUSH_CLIP {
-        if fits(u, a, 8) && depth < usize::MAX { Some((a + 8, depth + 1)) } else { None }
+        if fits(u, a, 9) && depth < usize::MAX { Some((a + 9, depth + 1)) } else { None }
     } else if code == PUSH_LAYER {
         if fits(u, a, 1) && depth < usize::MAX { Some((a + 1, depth + 1)) } else { None }
     } else if code == PUSH_TRANSFORM {
         if fits(u, a, 6) && depth < usize::MAX { Some((a + 6, depth + 1)) } else { None }
+    } else if code == SHIFT {
+        if fits(u, a, 2) { Some((a + 2, depth)) } else { None }
     } else if code == POP_CLIP {
         if depth > 0 { Some((a, depth - 1)) } else { None }
     } else {
@@ -520,7 +538,7 @@ proof fn step_agree(u: Seq<u32>, v: Seq<u32>, i: int, depth: nat)
     let a = i + 1;
     assert(u[i] == v[i]);
     if u[i] == QUAD {
-        let k = a + 9;
+        let k = a + 10;
         assert(u[k] == v[k]);
         if u[k] == 2 { assert(u[k + 2] == v[k + 2]); }
         if u[k] == 3 { assert(u[k + 3] == v[k + 3]); }

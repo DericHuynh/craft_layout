@@ -1,10 +1,11 @@
 //! A responsive grid of animated stat tiles, a chart drawn on a canvas,
 //! and a card that keeps a dark theme of its own.
 
-use crate::ui::{caption, card, card_title, heading, t};
+use crate::ui::t;
 use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
+use craft_ui::rx;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -71,94 +72,99 @@ fn noise(seed: u32, i: u32) -> f32 {
     (x % 10_000) as f32 / 10_000.0
 }
 
-pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
-    let seed = cx.signal(7u32);
+/// The page on the new API (`craft_ui::rx`).
+pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::{card, card_title, heading};
+    use rx::components::{Button, Tag};
+    let seed = cx.input(7u32);
     // One series of twelve months, derived from the seed.
-    let series = cx.memo(move || (0..12).map(|month| 30.0 + 70.0 * noise(seed.get(), month)).collect::<Vec<f32>>());
-
-    let tiles = METRICS.iter().enumerate().map(move |(i, metric)| stat_tile(cx, metric, move || 0.35 + 0.6 * noise(seed.get(), 100 + i as u32)));
-
-    column()
+    let series = cx.derive(move |cx| (0..12).map(|month| 30.0 + 70.0 * noise(cx[seed], month)).collect::<Vec<f32>>());
+    // A container query is a rule over the grid's own size: as many
+    // columns as its width fits.
+    let size = cx.bounds_cell();
+    let mut tiles = rx::grid().id(Ids::Tiles).gap_4().bounds(size)
+        .style_with(move |cx, s| { let w = cx[size].width; s.grid_cols(if w > 860.0 { 4 } else if w > 440.0 { 2 } else { 1 }) });
+    for (i, metric) in METRICS.iter().enumerate() {
+        tiles = tiles.child(stat_tile(cx, metric, move |cx| 0.35 + 0.6 * noise(cx[seed], 100 + i as u32)));
+    }
+    rx::div()
         .gap_6()
         .child(
-            row().items_center()
+            rx::row().items_center()
                 .justify_between()
-                .child(heading(msg(M::Title), msg(M::Subtitle)))
-                .child(Button::new().id(Ids::Shuffle).label(msg(M::Shuffle)).icon(IconName::Refresh).primary().on_click(move |_| seed.set_with(|seed| seed + 1))),
+                .child(heading(M::Title, M::Subtitle))
+                .child(Button::message(M::Shuffle).id(Ids::Shuffle).icon(IconName::Refresh).primary().on_click(move |cx| cx[seed] += 1)),
         )
-        // A container query: as many columns as the grid's own width fits.
-        .child(grid().id(Ids::Tiles).gap_4().container_query(|bounds, s| s.grid_cols(if bounds.width > 860.0 { 4 } else if bounds.width > 440.0 { 2 } else { 1 })).children(tiles))
+        .child(tiles)
         .child(
-            row().items_center()
+            rx::row().items_center()
                 .gap_4()
                 .items_start()
-                .item(card().child(card_title(msg(M::MonthlyVolume), Tag::info().child(text(msg(M::TwelveMonths))))).child(chart(series)), |it| it.flex_1())
+                .item(card().child(card_title(M::MonthlyVolume, Tag::message(M::TwelveMonths).info())).child(chart(series)), |it| it.flex_1())
                 .child(dark_card()),
         )
-        .into_view()
+        .into()
 }
 
-/// A tile whose number and bar ease to `share()` of the metric's goal.
-fn stat_tile<'a>(cx: Cx<'a>, metric: &'a Metric, share: impl Fn() -> f32 + 'a) -> View<'a> {
-    let share = cx.memo(move || share());
-    let eased = cx.animated(move || share.get(), 500.0);
-    let rising = move || share.get() >= 0.6;
+/// A tile whose number and bar ease to `share` of the metric's goal.
+fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&rx::Ctx) -> f32 + 'b) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card};
+    let share = cx.derive(share);
+    let eased = cx.animated(move |cx| cx[share], 500.0);
+    let rising = move |cx: &rx::Ctx| cx[share] >= 0.6;
     card()
         .gap_2()
         .child(
-            row().items_center()
+            rx::row().items_center()
                 .justify_between()
-                .child(caption(msg(metric.label.clone())))
-                .child(Icon::new(metric.icon).size(px(16.0)).text_color(colors().muted_foreground)),
+                .child(caption(rx::msg(metric.label.clone())))
+                .child(rx::icon(metric.icon).size(px(16.0)).text_color(colors().muted_foreground)),
         )
-        .child(column().text_2xl().font_bold().child(text(move || t((metric.unit)((eased.get() * metric.goal + 0.5) as u32)))))
-        .child(column().h_2().w_full().rounded_full().bg(colors().muted).child(column().h_full().rounded_full().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0x22d3ee))).reactive(move |s| s.w(relative(eased.get())))))
+        .child(rx::div().text_2xl().font_bold().child(rx::text(move |cx| t((metric.unit)((cx[eased] * metric.goal + 0.5) as u32)))))
+        .child(rx::div().h_2().w_full().rounded_full().bg(colors().muted).child(rx::div().h_full().rounded_full().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0x22d3ee))).style_with(move |cx, s| s.w(relative(cx[eased])))))
         .child(
-            row().items_center()
+            rx::row().items_center()
                 .gap_1()
-                .reactive(move |s| s.text_color(if rising() { rgb(0x16a34a) } else { rgb(0xdc2626) }))
-                .child(dynamic(move || Icon::new(if rising() { IconName::TrendingUp } else { IconName::TrendingDown }).size(px(14.0))))
-                .child(text(move || t(if rising() { M::AboveTarget } else { M::BelowTarget })).text_xs()),
+                .style_with(move |cx, s| s.text_color(if rising(cx) { colors().success } else { colors().danger }))
+                .child(rx::show(move |cx| rising(cx), |_| rx::icon(IconName::TrendingUp).size(px(14.0)).into()))
+                .child(rx::show(move |cx| !rising(cx), |_| rx::icon(IconName::TrendingDown).size(px(14.0)).into()))
+                .child(rx::div().text_xs().child(rx::text(move |cx| t(if rising(cx) { M::AboveTarget } else { M::BelowTarget })))),
         )
-        .into_view()
 }
 
-/// Bars drawn on a canvas; it repaints when the series or its size change.
-fn chart<'a>(series: &'a Memo<Vec<f32>>) -> Div<'a> {
-    canvas(move |c, bounds| {
-        series.with(|values| {
-            let gap = 8.0;
-            let width = (bounds.width - gap * (values.len() as f32 - 1.0)) / values.len() as f32;
-            for (i, value) in values.iter().enumerate() {
-                let height = bounds.height * value / 100.0;
-                let x = i as f32 * (width + gap);
-                c.move_to(x, bounds.height)
-                    .line_to(x, bounds.height - height)
-                    .line_to(x + width, bounds.height - height)
-                    .line_to(x + width, bounds.height)
-                    .close()
-                    .fill(if i % 3 == 2 { rgb(0xec4899) } else { rgb(0x6366f1) });
-            }
-        })
+/// Bars painted from the series; they repaint when it or the size change.
+fn chart<'b>(series: &'b rx::Derived<'static, Vec<f32>>) -> rx::Element<'b> {
+    rx::div().h_48().w_full().paint(move |cx, c, bounds| {
+        let values = &cx[series];
+        let gap = 8.0;
+        let width = (bounds.width - gap * (values.len() as f32 - 1.0)) / values.len() as f32;
+        for (i, value) in values.iter().enumerate() {
+            let height = bounds.height * value / 100.0;
+            let x = i as f32 * (width + gap);
+            c.move_to(x, bounds.height)
+                .line_to(x, bounds.height - height)
+                .line_to(x + width, bounds.height - height)
+                .line_to(x + width, bounds.height)
+                .close()
+                .fill(if i % 3 == 2 { rgb(0xec4899) } else { rgb(0x6366f1) });
+        }
     })
-    .h_48()
-    .w_full()
 }
 
 /// A subtree with its own theme: dark here whatever the window's is.
-fn dark_card<'a>() -> View<'a> {
-    with_theme(Theme::dark, |_| {
-        card()
-            .w_72()
-            .child(card_title(msg(M::Deploys), Tag::success().child(text(msg(M::Healthy)))))
-            .child(caption(msg(M::OwnTheme)))
-            .children([M::Api, M::Web, M::Worker].into_iter().map(|service| {
-                row().items_center()
-                    .gap_2()
-                    .child(column().size_2().rounded_full().bg(rgb(0x22c55e)))
-                    .item(column().text_sm().child(text(msg(service))), |it| it.flex_1())
-                    .child(Kbd::new(craft_ui::shortcut!("cmd-enter")))
-            }))
-            .into_view()
-    })
+fn dark_card<'b>() -> rx::View<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Kbd, Tag};
+    let mut c = card()
+        .w_72()
+        .child(card_title(M::Deploys, Tag::message(M::Healthy).success()))
+        .child(caption(rx::msg(M::OwnTheme)));
+    for service in [M::Api, M::Web, M::Worker] {
+        c = c.child(rx::row().items_center()
+            .gap_2()
+            .child(rx::div().size_2().rounded_full().bg(rgb(0x22c55e)))
+            .item(rx::div().text_sm().child(rx::msg(service)), |it| it.flex_1())
+            .child(Kbd::new(&craft_ui::shortcut!("cmd-enter").symbols())));
+    }
+    rx::with_theme(Theme::dark, move |_| c.into())
 }

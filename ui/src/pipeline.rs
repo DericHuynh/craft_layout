@@ -1,0 +1,75 @@
+//! The frame pipeline: what happens between an input (or a host change)
+//! and a frame, in a fixed order of phases. Each phase may make work for
+//! the ones after it; the loop runs again until a pass makes none.
+//!
+//! 1. **Focus**: focus that must move does (back to what opened a closed
+//!    overlay; into a modal that opened). Focus handlers run here, before
+//!    layout: they need no geometry.
+//! 2. **Reactive**: the host's changes land (`rx::env`), queued actions
+//!    run, the clock advances, and ready tasks deliver their results.
+//! 3. **Layout**: when the tree changed, or requests wait for it.
+//! 4. **Post-layout**: requests that read or are limited by the new
+//!    geometry, in the order asked (`graph::AfterLayout`): scrolls the app
+//!    wrote, then the reveal of what took focus.
+//! 5. **Outputs**: layout results bound to cells (bounds, scroll offsets,
+//!    container conditions) are written; a rule reading them may change
+//!    the tree, and another pass runs.
+//!
+//! Painting happens after the pipeline settles, when the host asks for a
+//! frame.
+
+use crate::graph;
+
+/// The most passes one settle runs: a feedback loop through layout outputs
+/// is cut off here (each output is written at most once a frame).
+const MAX_PASSES: usize = 64;
+
+/// Run the pipeline until nothing is left to do: inputs delivered, rules
+/// run, tasks polled, the layout and its outputs up to date.
+pub fn settle() {
+    // A new frame: each layout output may be written once again.
+    crate::rx::new_frame();
+    for _ in 0..MAX_PASSES {
+        focus();
+        let ran = reactive();
+        layout();
+        let ran = ran | outputs();
+        if !ran && !crate::rx::due() && graph::installed() && !graph::with(|graph| graph.needs_layout()).unwrap_or(false) {
+            return;
+        }
+    }
+}
+
+/// Phase 1.
+fn focus() {
+    // Focus that was inside an overlay which closed goes back to what
+    // opened it.
+    if let Some((el, visible)) = graph::with(|graph| graph.focus.focus_return.take()).flatten() {
+        crate::events::focus_with(Some(el), visible);
+    }
+    // A modal that opened takes focus: its first focusable element (a Tab
+    // stop, unless it has none), else itself.
+    if let Some((modal, visible)) = graph::with(|graph| graph.focus.modal_focus.take()).flatten() {
+        let target = graph::with(|graph| graph.entry_focus(modal).unwrap_or(modal));
+        crate::events::focus_with(target, visible);
+    }
+}
+
+/// Phase 2. Whether tasks delivered.
+fn reactive() -> bool {
+    crate::rx::tick();
+    crate::rx::poll()
+}
+
+/// Phases 3 and 4 (`Graph::solve` runs the post-layout requests after the
+/// layout they wait for).
+fn layout() {
+    if graph::installed() {
+        graph::with(|graph| if graph.needs_layout() { graph.solve() });
+    }
+}
+
+/// Phase 5. Whether an output changed.
+fn outputs() -> bool {
+    crate::rx::sync_bounds()
+}

@@ -1,6 +1,6 @@
 //! Absolute elements placed from the far edges (CSS `right`, `bottom`).
 
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -16,13 +16,13 @@ impl craft_ui::name::IdKey for Ids {}
 
 #[test]
 fn absolute_right_and_bottom_insets() {
-    let app = Harness::new(800.0, 600.0, |_| {
+    let app = Harness::rx(800.0, 600.0, |_| {
         column()
             .size_full()
             .overlay(column().id(Ids::Fixed).w(px(100.0)).h(px(50.0)), |at| at.right(px(16.0)).bottom(px(16.0)))
             .child(portal(out_of_flow(column().id(Ids::ContentSized).child(column().w(px(100.0)).h(px(50.0))), |at| at.right(px(16.0)).bottom(px(16.0)))))
             .overlay(column().id(Ids::Fraction).w(px(100.0)).h(px(10.0)), |at| at.right(relative(0.25)).top_0())
-            .into_view()
+            .into()
     });
     for id in [Ids::Fixed, Ids::ContentSized] {
         let b = app.bounds(id);

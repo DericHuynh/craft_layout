@@ -1,9 +1,10 @@
 //! Overlays: a popover menu that closes on a choice, an outside press or
 //! Escape; tooltips; and a hover card.
 
-use crate::ui::{caption, card, card_title, heading, t};
+use crate::ui::t;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
+use craft_ui::rx;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -66,72 +67,79 @@ use OverlaysMsg as M;
 
 const ACTIONS: [(OverlaysChoice, IconName, Shortcut); 4] = [(OverlaysChoice::Rename, IconName::Pencil, craft_ui::shortcut!("f2")), (OverlaysChoice::Duplicate, IconName::Copy, craft_ui::shortcut!("cmd-d")), (OverlaysChoice::Share, IconName::Send, craft_ui::shortcut!("cmd-shift-s")), (OverlaysChoice::Delete, IconName::Trash, craft_ui::shortcut!("backspace"))];
 
-pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
-    let chosen = cx.signal(OverlaysChoice::NothingYet);
-    column()
+/// The page on the new API (`craft_ui::rx`).
+pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::{caption, card, card_title, heading};
+    use rx::components::{Avatar, Button, HoverCard, Kbd, Popover};
+    let chosen = cx.input(OverlaysChoice::NothingYet);
+    let open = cx.input(false);
+    let menu = Popover::new().id(Ids::Menu).open(open)
+        .trigger(Button::message(M::Actions).id(Ids::MenuTrigger).dropdown_caret().outline())
+        .content(move |_| {
+            let mut list = rx::div().w_56().gap_0p5();
+            for (label, icon, keys) in ACTIONS {
+                list = list.child(
+                    rx::button()
+                        // Read as its action; the shortcut is shown, not spoken.
+                        .aria_label(&t(label))
+                        .role(craft_ui::a11y::Role::Button)
+                        .focusable()
+                        .flex_row().items_center()
+                        .gap_2()
+                        .px_2()
+                        .h_8()
+                        .rounded_md()
+                        .text_sm()
+                        .hover(|s| s.bg(colors().accent))
+                        .on_click(move |cx| { cx[chosen] = label; cx[open] = false; })
+                        .child(rx::icon(icon).size(px(14.0)))
+                        .item(rx::div().child(rx::msg(label)), |it| it.flex_1())
+                        .child(Kbd::new(&keys.symbols())),
+                );
+            }
+            list.into()
+        });
+    let tip = |id: Ids, icon: IconName, name: M| Button::new("").id(id).icon(icon).ghost().tooltip(&t(name));
+    rx::div()
         .gap_6()
-        .child(heading(msg(M::Title), msg(M::Subtitle)))
+        .child(heading(M::Title, M::Subtitle))
         .child(
-            row().items_center()
+            // The three cards share a row, and stack on a narrow screen.
+            rx::row().items_center()
                 .gap_4()
                 .items_start()
+                .flex_wrap()
                 .item(
-                    card()
-                        .child(card_title(msg(M::PopoverMenu), Kbd::new(craft_ui::shortcut!("esc"))))
-                        .child(row().items_center().child(
-                            Popover::new().id(Ids::Menu)
-                                .trigger(Button::new().id(Ids::MenuTrigger).label(msg(M::Actions)).dropdown_caret(true).outline())
-                                .content(move |_, state| {
-                                    column()
-                                        .w_56()
-                                        .gap_0p5()
-                                        .children(ACTIONS.into_iter().map(move |(label, icon, keys)| {
-                                            button()
-                                                // Read as its action; the shortcut is shown, not spoken.
-                                                .aria_label(msg(label))
-                                                .flex_row().items_center()
-                                                .gap_2()
-                                                .px_2()
-                                                .h_8()
-                                                .rounded_md()
-                                                .text_sm()
-                                                .hover(|s| s.bg(colors().accent))
-                                                .on_click(move |_| {
-                                                    chosen.set(label);
-                                                    state.dismiss();
-                                                })
-                                                .child(Icon::new(icon).size(px(14.0)))
-                                                .item(column().child(text(msg(label))), |it| it.flex_1())
-                                                .child(Kbd::new(keys))
-                                        }))
-                                        .into_view()
-                                }),
-                        ))
-                        .child(caption(move || t(M::Chose(chosen.get())))), |it| it.flex_1())
+                    card().min_w(px(220.0))
+                        .child(card_title(M::PopoverMenu, Kbd::new(&craft_ui::shortcut!("esc").symbols())))
+                        .child(rx::row().items_center().child(menu))
+                        .child(caption(rx::text(move |cx| t(M::Chose(cx[chosen]))))), |it| it.flex_1())
                 .item(
-                    card()
-                        .child(card_title(msg(M::Tooltips), caption(msg(M::HoverThenWait))))
+                    card().min_w(px(220.0))
+                        .child(card_title(M::Tooltips, caption(rx::msg(M::HoverThenWait))))
                         .child(
-                            row().items_center()
+                            rx::row().items_center()
                                 .gap_2()
-                                .child(Button::new().id(Ids::Bold).icon(IconName::Bold).ghost().tooltip(msg(M::Bold)))
-                                .child(Button::new().id(Ids::Italic).icon(IconName::Italic).ghost().tooltip(msg(M::Italic)))
-                                .child(Button::new().id(Ids::Underline).icon(IconName::Underline).ghost().tooltip(msg(M::Underline)))
-                                .child(Button::new().id(Ids::Code).icon(IconName::Code).ghost().tooltip(msg(M::InlineCode))),
+                                .child(tip(Ids::Bold, IconName::Bold, M::Bold))
+                                .child(tip(Ids::Italic, IconName::Italic, M::Italic))
+                                .child(tip(Ids::Underline, IconName::Underline, M::Underline))
+                                .child(tip(Ids::Code, IconName::Code, M::InlineCode)),
                         ), |it| it.flex_1())
                 .item(
-                    card()
-                        .child(card_title(msg(M::HoverCard), caption(msg(M::HoverTheAvatar))))
-                        .child(HoverCard::new(row().items_center().gap_2().child(Avatar::new().name(t(M::Grace))).child(column().text_sm().font_medium().child(text(msg(M::Handle)))), |_| profile())), |it| it.flex_1()),
+                    card().min_w(px(220.0))
+                        .child(card_title(M::HoverCard, caption(rx::msg(M::HoverTheAvatar))))
+                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(&t(M::Grace))).child(rx::div().text_sm().font_medium().child(rx::msg(M::Handle))), |_| profile())), |it| it.flex_1()),
         )
-        .into_view()
+        .into()
 }
 
-fn profile<'a>() -> View<'a> {
-    column()
+fn profile<'c>() -> rx::View<'c> {
+    use crate::ui::rx::caption;
+    use rx::components::{Avatar, Tag};
+    rx::div()
         .gap_2()
-        .child(row().items_center().gap_3().child(Avatar::new().name(t(M::Grace)).large()).child(column().child(column().font_semibold().child(text(msg(M::Grace)))).child(caption(msg(M::GraceTitle)))))
-        .child(column().text_sm().child(text(msg(M::GraceBio))))
-        .child(row().items_center().gap_2().child(Tag::primary().child(text(msg(M::Cobol)))).child(Tag::info().child(text(msg(M::A0)))))
-        .into_view()
+        .child(rx::row().items_center().gap_3().child(Avatar::new().name(&t(M::Grace)).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::msg(M::Grace))).child(caption(rx::msg(M::GraceTitle)))))
+        .child(rx::div().text_sm().child(rx::msg(M::GraceBio)))
+        .child(rx::row().items_center().gap_2().child(Tag::message(M::Cobol).primary()).child(Tag::message(M::A0).info()))
+        .into()
 }

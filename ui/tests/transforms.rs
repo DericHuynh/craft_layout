@@ -3,9 +3,12 @@
 //! technology finds them, and not the layout. Every frame here is checked
 //! against a full repaint.
 
-use craft_ui::components::Button;
+use craft_ui::a11y::Role;
+use craft_ui::prelude::Placement;
+use craft_ui::motion::{Motion, Props};
 use craft_ui::paint::{corner_radii, within_corners};
-use craft_ui::prelude::*;
+use craft_ui::rx::components::Button;
+use craft_ui::rx::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -16,8 +19,8 @@ enum Ids {
 }
 impl IdKey for Ids {}
 
-fn app(view: impl for<'a> FnOnce(Cx<'a>) -> View<'a> + 'static) -> WebApp {
-    let mut app = WebApp::new(400.0, 300.0, view);
+fn app(view: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> WebApp {
+    let mut app = WebApp::rx(400.0, 300.0, view);
     app.check_frames();
     app.frame(0.0);
     app
@@ -32,7 +35,7 @@ fn translate_moves_drawing_hits_and_bounds_but_not_layout() {
         column()
             .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).bg(rgb(0xff0000)).role(Role::Button).aria_label("Moved").translate(100.0, 20.0).on_click(move |_| seen.set(seen.get() + 1)).child(column().id(Ids::Child).w(px(10.0)).h(px(10.0)).bg(rgb(0x00ff00))))
             .child(column().id(Ids::After).w(px(40.0)).h(px(40.0)))
-            .into_view()
+            .into()
     });
     let moved = app.harness().bounds(Ids::Box);
     assert_eq!((moved.x, moved.y, moved.width, moved.height), (100.0, 20.0, 40.0, 40.0));
@@ -52,8 +55,8 @@ fn scale_about_the_origin_and_nested_transforms_compose() {
     let mut app = app(|_| {
         column()
             .p(px(50.0))
-            .child(column().id(Ids::Box).w(px(100.0)).h(px(100.0)).scale(0.5).child(column().id(Ids::Child).w(px(20.0)).h(px(20.0)).translate(10.0, 0.0)))
-            .into_view()
+            .child(column().id(Ids::Box).w(px(100.0)).h(px(100.0)).visual_scale(0.5).child(column().id(Ids::Child).w(px(20.0)).h(px(20.0)).translate(10.0, 0.0)))
+            .into()
     });
     let scaled = app.harness().bounds(Ids::Box);
     assert_eq!((scaled.x, scaled.y, scaled.width, scaled.height), (75.0, 75.0, 50.0, 50.0), "half size, about its center");
@@ -65,18 +68,13 @@ fn scale_about_the_origin_and_nested_transforms_compose() {
 #[test]
 fn a_changing_transform_repaints_exactly() {
     let mut app = app(|cx| {
-        let shift = cx.signal(0.0f32);
-        cx.spawn(async move {
-            for step in 1..=5 {
-                sleep(16.0).await;
-                shift.set(step as f32 * 30.0);
-            }
-        });
+        // Steps every 16 ms, five of them.
+        let shift = cx.derive(|cx| ((craft_ui::rx::time(cx) / 16.0) as u32).min(5) as f32 * 30.0);
         column()
             .w(px(300.0))
             .h(px(200.0))
-            .child(column().id(Ids::Box).w(px(60.0)).h(px(60.0)).rounded_lg().bg(rgb(0x3366ff)).shadow_md().reactive(move |s| s.translate(shift.get(), shift.get() / 2.0).scale(1.0 + shift.get() / 300.0)).child(text("moving")))
-            .into_view()
+            .child(column().id(Ids::Box).w(px(60.0)).h(px(60.0)).rounded_lg().bg(rgb(0x3366ff)).shadow_md().style_with(move |cx, s| s.translate(cx[shift], cx[shift] / 2.0).visual_scale(1.0 + cx[shift] / 300.0)).child(label("moving")))
+            .into()
     });
     // Each frame is compared with a full repaint (`check_frames`).
     for frame in 1..=8 {
@@ -95,37 +93,35 @@ fn opacity_of(app: &Harness, id: Ids) -> f32 {
 
 #[test]
 fn declared_transitions_ease_and_land() {
-    let (_root, ()) = root(|cx| {
-        craft_ui::motion::set_reduced_motion(false);
-        let shown = cx.signal(true);
-        let view = column()
-            .id(Ids::Box)
-            .w(px(40.0))
-            .h(px(40.0))
-            .bg(rgb(0x000000))
-            .transition(Props::OPACITY | Props::COLORS | Props::TRANSFORM, Motion::Normal)
-            .reactive(move |s| if shown.get() { s } else { s.opacity(0.0).bg(rgb(0xffffff)).translate_x(80.0).w(px(10.0)) })
-            .into_view();
-        let mut app = Harness::mount(cx, 300.0, 100.0, view);
-        assert_eq!(opacity_of(&app, Ids::Box), 1.0, "the first style shows at once");
-        shown.set(false);
-        assert_eq!(app.bounds(Ids::Box).width, 10.0, "a property it does not ease changes at once");
-        app.advance(Motion::Normal.ms() / 3.0);
-        let mid = opacity_of(&app, Ids::Box);
-        assert!(mid > 0.0 && mid < 1.0, "on its way: {mid}");
-        let x = app.bounds(Ids::Box).x;
-        assert!(x > 0.0 && x < 80.0, "the transform eases too, and hit testing follows it: {x}");
-        app.advance(Motion::Normal.ms());
-        assert_eq!(opacity_of(&app, Ids::Box), 0.0, "and lands");
-        assert_eq!(app.bounds(Ids::Box).x, 80.0);
-        // Turned around mid-way, it starts from where it shows.
-        shown.set(true);
-        app.advance(Motion::Normal.ms() / 3.0);
-        let back = opacity_of(&app, Ids::Box);
-        assert!(back > 0.0 && back < 1.0, "{back}");
-        app.advance(Motion::Normal.ms());
-        assert_eq!(opacity_of(&app, Ids::Box), 1.0);
-    });
+    craft_ui::motion::set_reduced_motion(false);
+    let shown = HostCell::new(true);
+    let on = shown.clone();
+    let mut app = Harness::rx(300.0, 100.0, move |_| column()
+        .id(Ids::Box)
+        .w(px(40.0))
+        .h(px(40.0))
+        .bg(rgb(0x000000))
+        .transition(Props::OPACITY | Props::COLORS | Props::TRANSFORM, Motion::Normal)
+        .style_with(move |cx, s| if on.get(cx) { s } else { s.opacity(0.0).bg(rgb(0xffffff)).translate_x(80.0).w(px(10.0)) })
+        .into());
+    assert_eq!(opacity_of(&app, Ids::Box), 1.0, "the first style shows at once");
+    shown.set(false);
+    assert_eq!(app.bounds(Ids::Box).width, 10.0, "a property it does not ease changes at once");
+    app.advance(Motion::Normal.ms() / 3.0);
+    let mid = opacity_of(&app, Ids::Box);
+    assert!(mid > 0.0 && mid < 1.0, "on its way: {mid}");
+    let x = app.bounds(Ids::Box).x;
+    assert!(x > 0.0 && x < 80.0, "the transform eases too, and hit testing follows it: {x}");
+    app.advance(Motion::Normal.ms());
+    assert_eq!(opacity_of(&app, Ids::Box), 0.0, "and lands");
+    assert_eq!(app.bounds(Ids::Box).x, 80.0);
+    // Turned around mid-way, it starts from where it shows.
+    shown.set(true);
+    app.advance(Motion::Normal.ms() / 3.0);
+    let back = opacity_of(&app, Ids::Box);
+    assert!(back > 0.0 && back < 1.0, "{back}");
+    app.advance(Motion::Normal.ms());
+    assert_eq!(opacity_of(&app, Ids::Box), 1.0);
 }
 
 #[test]
@@ -136,8 +132,8 @@ fn a_rotated_bar_is_hit_where_it_shows_not_across_its_bounds() {
         let seen = seen.clone();
         column()
             .p(px(100.0))
-            .child(column().id(Ids::Box).role(Role::Button).aria_label("Bar").w(px(200.0)).h(px(20.0)).bg(rgb(0x334155)).rotate(45.0).on_click(move |_| seen.set(seen.get() + 1)))
-            .into_view()
+            .child(column().id(Ids::Box).role(Role::Button).aria_label("Bar").w(px(200.0)).h(px(20.0)).bg(rgb(0x334155)).visual_rotate(45.0).on_click(move |_| seen.set(seen.get() + 1)))
+            .into()
     });
     // A 200 x 20 bar centered at (200, 110), turned 45 degrees.
     app.harness().click((200.0, 110.0));
@@ -164,11 +160,11 @@ fn rotations_nest_and_children_turn_with_their_parent() {
         column()
             .p(px(100.0))
             .child(
-                column().w(px(100.0)).h(px(100.0)).bg(rgb(0xe2e8f0)).rotate(90.0).child(
-                    column().id(Ids::Child).w(px(20.0)).h(px(20.0)).bg(rgb(0xdc2626)).rotate(30.0).on_click(move |_| seen.set(seen.get() + 1)),
+                column().w(px(100.0)).h(px(100.0)).bg(rgb(0xe2e8f0)).visual_rotate(90.0).child(
+                    column().id(Ids::Child).w(px(20.0)).h(px(20.0)).bg(rgb(0xdc2626)).visual_rotate(30.0).on_click(move |_| seen.set(seen.get() + 1)),
                 ),
             )
-            .into_view()
+            .into()
     });
     // Turned a quarter about (150, 150), the child's corner (100, 100)
     // moves to (200, 100): its center from (110, 110) to (190, 110).
@@ -182,17 +178,8 @@ fn rotations_nest_and_children_turn_with_their_parent() {
 #[test]
 fn a_turning_element_repaints_exactly() {
     let mut app = app(|cx| {
-        let angle = cx.signal(0.0f32);
-        let shown = cx.signal(true);
-        cx.spawn(async move {
-            for step in 1..=8 {
-                sleep(16.0).await;
-                angle.set(step as f32 * 17.0);
-                if step == 5 {
-                    shown.set(false);
-                }
-            }
-        });
+        // Steps every 16 ms, eight of them; the yellow bar goes at the fifth.
+        let step = cx.derive(|cx| ((craft_ui::rx::time(cx) / 16.0) as u32).min(8));
         column()
             .size_full()
             .p(px(60.0))
@@ -203,13 +190,13 @@ fn a_turning_element_repaints_exactly() {
                     .rounded_lg()
                     .bg(rgb(0x2563eb))
                     .shadow_md()
-                    .reactive(move |s| s.rotate(angle.get()))
-                    .child(text("turning"))
-                    .child(show(move || shown.get(), |_| column().w(px(30.0)).h(px(10.0)).bg(rgb(0xfacc15)).into_view()))
+                    .style_with(move |cx, s| s.visual_rotate(cx[step] as f32 * 17.0))
+                    .child(label("turning"))
+                    .child(show(move |cx| cx[step] < 5, |_| column().w(px(30.0)).h(px(10.0)).bg(rgb(0xfacc15)).into()))
                     .child(column().w(px(40.0)).h(px(40.0)).rounded_full().overflow_hidden().bg(rgb(0x16a34a)).child(column().w(px(80.0)).h(px(10.0)).bg(rgb(0x000000)))),
             )
             .child(column().w(px(50.0)).h(px(50.0)).bg(rgb(0xf97316)))
-            .into_view()
+            .into()
     });
     // Each frame is compared with a full repaint (`check_frames`).
     for frame in 1..=10 {
@@ -221,13 +208,8 @@ fn a_turning_element_repaints_exactly() {
 #[test]
 fn a_change_inside_a_still_rotated_element_repaints_exactly() {
     let mut app = app(|cx| {
-        let step = cx.signal(0u32);
-        cx.spawn(async move {
-            for n in 1..=6 {
-                sleep(16.0).await;
-                step.set(n);
-            }
-        });
+        // Steps every 16 ms, six of them.
+        let step = cx.derive(|cx| ((craft_ui::rx::time(cx) / 16.0) as u32).min(6));
         column()
             .size_full()
             .p(px(80.0))
@@ -236,13 +218,14 @@ fn a_change_inside_a_still_rotated_element_repaints_exactly() {
                     .w(px(160.0))
                     .h(px(80.0))
                     .bg(rgb(0xe2e8f0))
-                    .rotate(30.0)
+                    .visual_rotate(30.0)
                     // A child that grows past its parent, moves and goes.
-                    .item(show(move || step.get() % 3 != 2, move |_| {
-                        column().reactive(move |s| s.w(px(40.0 + 30.0 * step.get() as f32)).h(px(20.0))).bg(rgb(0xdc2626)).into_view()
-                    }), |it| it.reactive(move |it| it.ml(px(10.0 * step.get() as f32)))),
+                    // (Moved by a wrapper's padding: a row's place is its own.)
+                    .child(column().style_with(move |cx, s| s.pl(px(10.0 * cx[step] as f32))).child(show(move |cx| cx[step] % 3 != 2, move |_| {
+                        column().style_with(move |cx, s| s.w(px(40.0 + 30.0 * cx[step] as f32)).h(px(20.0))).bg(rgb(0xdc2626)).into()
+                    }))),
             )
-            .into_view()
+            .into()
     });
     for frame in 1..=8 {
         app.harness().advance(16.0);
@@ -269,7 +252,7 @@ fn a_scroll_container_inside_a_rotation_scrolls_along_it() {
             .size_full()
             .p(px(100.0))
             .child(
-                column().w(px(100.0)).h(px(100.0)).rotate(90.0).child(
+                column().w(px(100.0)).h(px(100.0)).visual_rotate(90.0).child(
                     column()
                         .id(Rows::List)
                         .w(px(100.0))
@@ -281,7 +264,7 @@ fn a_scroll_container_inside_a_rotation_scrolls_along_it() {
                         })),
                 ),
             )
-            .into_view()
+            .into()
     });
     // Turned a quarter about (150, 150): the list's top edge is on the
     // right, so row 0 shows at x 175..200 and row 1 at x 150..175.
@@ -313,12 +296,12 @@ fn a_rotated_scroll_container_scrolls_along_its_own_axis() {
             .size_full()
             .p(px(100.0))
             .child(
-                column().id(Rows::List).w(px(100.0)).h(px(100.0)).rotate(-90.0).overflow_y_scroll().children((0..10).map(move |n| {
+                column().id(Rows::List).w(px(100.0)).h(px(100.0)).visual_rotate(-90.0).overflow_y_scroll().children((0..10).map(move |n| {
                     let seen = seen.clone();
                     column().id(Rows::Row(n)).h(px(25.0)).w_full().bg(if n % 2 == 0 { rgb(0xfca5a5) } else { rgb(0x7f1d1d) }).on_click(move |_| seen.set(Some(n)))
                 })),
             )
-            .into_view()
+            .into()
     });
     // Turned back a quarter about (150, 150): its top edge is on the left,
     // so row 0 shows at x 100..125.
@@ -355,11 +338,11 @@ fn rounded_corners_are_not_hit() {
             .size_full()
             .p(px(100.0))
             .on_click(move |_| around.set(around.get() + 1))
-            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).rounded_full().bg(rgb(0x2563eb)).on_click(move |event| {
+            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).rounded_full().bg(rgb(0x2563eb)).on_click_event(move |_, event| {
                 button.set(button.get() + 1);
                 event.stop_propagation();
             }))
-            .into_view()
+            .into()
     });
     // A circle of radius 20 about (120, 120).
     assert_eq!(clicks(&mut app, (120.0, 120.0), &hits), [1, 0], "its center");
@@ -379,12 +362,12 @@ fn a_rounded_clip_cuts_what_is_hit_inside_it() {
             .p(px(100.0))
             .on_click(move |_| around.set(around.get() + 1))
             .child(
-                column().w(px(40.0)).h(px(40.0)).rounded_full().overflow_hidden().child(column().id(Ids::Child).w(px(40.0)).h(px(40.0)).bg(rgb(0x16a34a)).on_click(move |event| {
+                column().w(px(40.0)).h(px(40.0)).rounded_full().overflow_hidden().child(column().id(Ids::Child).w(px(40.0)).h(px(40.0)).bg(rgb(0x16a34a)).on_click_event(move |_, event| {
                     child.set(child.get() + 1);
                     event.stop_propagation();
                 })),
             )
-            .into_view()
+            .into()
     });
     assert_eq!(clicks(&mut app, (120.0, 120.0), &hits), [1, 0], "inside the round clip");
     assert_eq!(clicks(&mut app, (103.0, 103.0), &hits), [0, 1], "the square child's corner, clipped off: not hit");
@@ -400,11 +383,11 @@ fn a_rotated_pill_is_hit_on_its_round_ends() {
             .size_full()
             .p(px(100.0))
             .on_click(move |_| around.set(around.get() + 1))
-            .child(column().id(Ids::Box).w(px(200.0)).h(px(20.0)).rounded_full().bg(rgb(0x334155)).rotate(45.0).on_click(move |event| {
+            .child(column().id(Ids::Box).w(px(200.0)).h(px(20.0)).rounded_full().bg(rgb(0x334155)).visual_rotate(45.0).on_click_event(move |_, event| {
                 pill.set(pill.get() + 1);
                 event.stop_propagation();
             }))
-            .into_view()
+            .into()
     });
     // Laid out at (100, 100), 200 x 20, turned 45 degrees about its center
     // (200, 110). A point `(x, y)` of its layout shows at `turn(x, y)`.
@@ -434,11 +417,11 @@ fn a_rotated_rounded_button_is_not_hit_on_its_turned_corners() {
             .size_full()
             .p(px(100.0))
             .on_click(move |_| around.set(around.get() + 1))
-            .child(Button::new().label("Turned").w(px(120.0)).h(px(60.0)).rounded_2xl().rotate(30.0).on_click(move |event| {
+            .child(Button::new("Turned").w(px(120.0)).h(px(60.0)).rounded_2xl().visual_rotate(30.0).on_click_event(move |_, event| {
                 button.set(button.get() + 1);
                 event.stop_propagation();
             }))
-            .into_view()
+            .into()
     });
     // Laid out at (100, 100), 120 x 60, turned about its center (160, 130).
     let (c, s) = (30.0f32.to_radians().cos(), 30.0f32.to_radians().sin());
@@ -459,4 +442,56 @@ fn a_rotated_rounded_button_is_not_hit_on_its_turned_corners() {
     }
     assert_eq!(clicks(&mut app, turn((160.0, 102.0)), &hits), [1, 0], "along its turned top edge");
     assert_eq!(clicks(&mut app, (160.0, 130.0), &hits), [1, 0], "its center");
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Frames {
+    Card,
+    Badge,
+}
+impl IdKey for Frames {}
+
+/// An element's own frame maps to the window as it is painted and hit
+/// (`ElementRef::to_window`, `from_window`): its corners land on its
+/// bounds, the inverse undoes it, a point mapped from its own frame hits
+/// it, and an outline anchor follows the rotated corner.
+#[test]
+fn own_frames_map_to_the_window_through_rotations() {
+    let hits = counters(1);
+    let seen = hits[0].clone();
+    let mut app = app(move |cx| {
+        let seen = seen.clone();
+        let card = cx.node_ref();
+        column()
+            .p_8()
+            .child(column().h(px(120.0)).overflow_y_scroll().child(column().h(px(40.0))).child(
+                column().id(Frames::Card).w(px(120.0)).h(px(60.0)).bg(rgb(0x334155)).translate(10.0, 0.0).visual_rotate(30.0).node_ref(card).on_click(move |_| seen.set(seen.get() + 1)),
+            ).child(column().h(px(200.0))))
+            .child(portal(column().id(Frames::Badge).w(px(10.0)).h(px(10.0)).bg(rgb(0x22c55e)).anchored(card, Placement::OutlineTopRight, 0.0)))
+            .into()
+    });
+    let element = app.harness().element(Frames::Card).expect("mounted");
+    let bounds = app.harness().bounds(Frames::Card);
+    let corners = [(0.0, 0.0), (120.0, 0.0), (0.0, 60.0), (120.0, 60.0)].map(|(x, y)| element.to_window(x, y).expect("laid out"));
+    let (x0, x1) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+    let (y0, y1) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+    assert!((x0 - bounds.x).abs() < 0.01 && (y0 - bounds.y).abs() < 0.01 && (x1 - bounds.right()).abs() < 0.01 && (y1 - bounds.bottom()).abs() < 0.01, "corners {corners:?}, bounds {bounds:?}");
+    for (x, y) in [(5.0, 5.0), (60.0, 30.0), (115.0, 55.0)] {
+        let (wx, wy) = element.to_window(x, y).unwrap();
+        let (bx, by) = element.from_window(wx, wy).unwrap();
+        assert!((bx - x).abs() < 0.01 && (by - y).abs() < 0.01, "round trip of ({x}, {y}): ({bx}, {by})");
+    }
+    // A point well inside its own frame, mapped out, is where it is hit.
+    let (wx, wy) = element.to_window(100.0, 10.0).unwrap();
+    assert_eq!(clicks(&mut app, (wx, wy), &hits), [1]);
+    // Outside the rotated shape but inside its bounding box: not hit.
+    let (ox, oy) = (bounds.x + 3.0, bounds.y + 3.0);
+    let (lx, ly) = element.from_window(ox, oy).unwrap();
+    assert!(!(0.0..=120.0).contains(&lx) || !(0.0..=60.0).contains(&ly), "({lx}, {ly}) is outside its own frame");
+    assert_eq!(clicks(&mut app, (ox, oy), &hits), [0]);
+    // The badge is centred on the rotated top-right corner.
+    let corner = element.to_window(120.0, 0.0).unwrap();
+    let badge = app.harness().bounds(Frames::Badge);
+    let centre = (badge.x + 5.0, badge.y + 5.0);
+    assert!((centre.0 - corner.0).abs() <= 0.5 && (centre.1 - corner.1).abs() <= 0.5, "badge centre {centre:?}, rotated corner {corner:?}");
 }

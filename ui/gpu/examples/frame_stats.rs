@@ -14,7 +14,7 @@ fn main() {
     let Some(mut gpu) = Gpu::headless() else { return eprintln!("no GPU adapter") };
     let (w, h, scale) = (980.0f32, 1894.0f32, 2.25f32);
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
-    let mut app = WebApp::new(w, h, craft_ui_gallery::gallery);
+    let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
     let target = Target::new(&gpu.device, dw, dh);
     let mut now = 0.0;

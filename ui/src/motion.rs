@@ -8,8 +8,7 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use crate::reactive::RawSignal;
-use core::cell::OnceCell;
+
 
 crate::open_enum! {
 /// A duration token.
@@ -89,22 +88,19 @@ impl Motion {
 }
 
 crate::local::ui_local! {
-    static REDUCED: OnceCell<RawSignal<bool>> = OnceCell::new();
+    static REDUCED: core::cell::Cell<bool> = core::cell::Cell::new(false);
 }
 
-fn reduced_signal() -> RawSignal<bool> {
-    REDUCED.with(|cell| *cell.get_or_init(|| RawSignal::new(false)))
-}
-
-/// Whether the user asked for reduced motion. Reactive.
+/// Whether the user asked for reduced motion (`rx` follows it as the
+/// `Pref::ReducedMotion` preference).
 pub fn reduced_motion() -> bool {
-    reduced_signal().get().unwrap_or(false)
+    REDUCED.with(|r| r.get())
 }
 
 /// Set the reduced-motion preference: the host does, from the platform's
 /// setting (`prefers-reduced-motion` on the web).
 pub fn set_reduced_motion(reduced: bool) {
-    reduced_signal().set(reduced);
+    REDUCED.with(|r| r.set(reduced));
     // Styles ask for it as a preference (`when_pref(Pref::ReducedMotion, …)`).
     crate::condition::set_pref(crate::condition::Pref::ReducedMotion, reduced);
 }
@@ -115,10 +111,7 @@ mod tests {
 
     #[test]
     fn reduced_motion_zeroes_durations_but_not_delays() {
-        let set = |on| {
-            set_reduced_motion(on);
-            crate::reactive::flush();
-        };
+        let set = |on| set_reduced_motion(on);
         set(false);
         assert_eq!(Motion::Dialog.ms(), 250.0);
         assert_eq!(Motion::Instant.ms(), 0.0);
@@ -163,28 +156,23 @@ pub(crate) struct Transition {
     duration: f64,
 }
 
-/// The style to show for `target` under transitions of `props`: the same
-/// style, unless a transitioned property changed, which then eases from
-/// what showed. Reads the animation clock (tracked) only while moving.
-pub(crate) fn transitioned(state: &core::cell::RefCell<Option<Transition>>, target: crate::style::Style, props: Props, motion: Motion) -> crate::style::Style {
-    let clock = crate::reactive::untrack(crate::app::animation_time);
+
+/// As [`transitioned`], at time `now`; also whether it has landed (a
+/// caller tracks the clock until it has).
+pub(crate) fn transitioned_at(state: &core::cell::RefCell<Option<Transition>>, target: crate::style::Style, props: Props, motion: Motion, now: f64) -> (crate::style::Style, bool) {
     let mut state = state.borrow_mut();
     let transition = match state.take() {
-        None => Transition { from: target.clone(), to: target, start: clock, duration: 0.0 },
+        None => Transition { from: target.clone(), to: target, start: now, duration: 0.0 },
         Some(current) if !same(&current.to, &target, props) => {
-            let shown = blend(&current, fraction(&current, clock).0, props);
-            Transition { from: shown, to: target, start: clock, duration: motion.ms() }
+            let shown = blend(&current, fraction(&current, now).0, props);
+            Transition { from: shown, to: target, start: now, duration: motion.ms() }
         }
-        // Properties it does not ease change at once.
         Some(current) => Transition { to: target, ..current },
     };
-    let (mut p, done) = fraction(&transition, clock);
-    if !done {
-        p = fraction(&transition, crate::app::animation_time()).0;
-    }
+    let (p, done) = fraction(&transition, now);
     let shown = blend(&transition, p, props);
     *state = Some(transition);
-    shown
+    (shown, done)
 }
 
 fn fraction(t: &Transition, now: f64) -> (f32, bool) {

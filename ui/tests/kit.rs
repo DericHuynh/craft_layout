@@ -2,13 +2,18 @@
 //! behavior, driven through craft_ui's headless window. Scenarios that
 //! only exist in GPUI (its element ids, its prepaint slots) are covered by
 //! the behavior they protect.
+//!
+//! On the new API (`craft_ui::rx`): a value the test reads back is shared
+//! with the app as an `Rc<Cell<..>>` its handlers write, or shown under an
+//! id; a value the test changes from outside is a [`HostCell`].
 
 use craft_ui::a11y::Role;
-use craft_ui::components::*;
-use craft_ui::prelude::*;
-// GPUI-Kit's constructors, as the port is written.
-use craft_ui::view::{div, h_flex, v_flex};
+use craft_ui::components::IconName;
+use craft_ui::prelude::Key;
+use craft_ui::rx::components::*;
+use craft_ui::rx::prelude::*;
 use std::cell::Cell;
+use std::rc::Rc;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -54,20 +59,15 @@ enum Ids {
     Disk,
     Sync,
     Missing,
+    Value,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl IdKey for Ids {}
 
-/// The notifications the tests name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Toast {
-    Sync,
-    Missing,
-    Disk,
-}
+/// A counter the app's handlers bump and the test reads.
+fn counter() -> Rc<Cell<u32>> { Rc::new(Cell::new(0)) }
 
-impl craft_ui::name::NotificationKey for Toast {}
-
+fn bump(c: &Cell<u32>) { c.set(c.get() + 1); }
 
 /// The focused node's name, as assistive technology sees it.
 fn focused(app: &Harness) -> Option<String> {
@@ -86,71 +86,79 @@ fn focus_rings(app: &Harness) -> usize {
     app.paint().ops.iter().filter(|op| matches!(op, craft_ui::paint::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == ring)).count()
 }
 
+/// A checkbox or switch's state, its toggles and clicks on its parent.
+struct Choice {
+    checked: Rc<Cell<bool>>,
+    toggles: Rc<Cell<u32>>,
+    parent: Rc<Cell<u32>>,
+    app: Harness,
+}
+
 mod checkbox {
     use super::*;
 
-    /// A checkbox toggling a signal, inside a clickable parent.
-    fn harness<'a>(cx: Cx<'a>, disabled: bool) -> (&'a Signal<bool>, &'a Cell<u32>, &'a Cell<u32>, Harness) {
-        let checked = cx.signal(false);
-        let toggles = cx.alloc(Cell::new(0));
-        let parent = cx.alloc(Cell::new(0));
-        let view = div()
-            .id(Ids::Parent)
-            .p_4()
-            .on_click(move |_| parent.set(parent.get() + 1))
-            .child(Checkbox::new().id(Ids::Check).label("Accept terms").disabled(disabled).checked(controlled(checked, move |on| {
-                toggles.set(toggles.get() + 1);
-                checked.set(on);
-            })))
-            .into_view();
-        (checked, toggles, parent, Harness::mount(cx, 300.0, 200.0, view))
+    /// A checkbox toggling a cell, inside a clickable parent.
+    fn harness(disabled: bool) -> Choice {
+        let (checked, toggles, parent) = (Rc::new(Cell::new(false)), counter(), counter());
+        let (c, t, p) = (checked.clone(), toggles.clone(), parent.clone());
+        let app = Harness::rx(300.0, 200.0, move |cx| {
+            let on = cx.input(false);
+            div()
+                .id(Ids::Parent)
+                .p_4()
+                .on_click(move |_| bump(&p))
+                .child(Checkbox::controlled(move |cx| cx[on], move |cx, value| {
+                    bump(&t);
+                    c.set(value);
+                    cx[on] = value;
+                }).id(Ids::Check).label("Accept terms").disabled(move |_| disabled))
+                .into()
+        });
+        Choice { checked, toggles, parent, app }
     }
 
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
-        let app = Harness::new(300.0, 100.0, |_| v_flex().child(Checkbox::new().id(Ids::A).label("Wi-Fi")).child(Checkbox::new().id(Ids::B).label("Wi-Fi").accessibility_label("Toggle Wi-Fi")).into_view());
+        let app = Harness::rx(300.0, 100.0, |cx| {
+            let (a, b) = (cx.input(false), cx.input(false));
+            column().child(Checkbox::new(a).id(Ids::A).label("Wi-Fi")).child(Checkbox::new(b).id(Ids::B).label("Wi-Fi").accessibility_label("Toggle Wi-Fi")).into()
+        });
         let names: Vec<String> = app.accessibility().into_iter().filter(|node| node.role == Role::Checkbox).map(|node| node.name).collect();
         assert_eq!(names, ["Wi-Fi", "Toggle Wi-Fi"]);
     }
 
     #[test]
     fn facade_pointer_activation_fires_once_without_moving_focus() {
-        let (_root, ()) = root(|cx| {
-            let (checked, toggles, parent, mut app) = harness(cx, false);
-            app.click("Accept terms");
-            assert_eq!((toggles.get(), checked.get()), (1, true));
-            assert_eq!(parent.get(), 1, "the click reaches the parent too");
-            assert_eq!(node(&app, Role::Checkbox).checked, Some(true), "assistive technology hears the new state");
-        });
+        let Choice { checked, toggles, parent, mut app } = harness(false);
+        app.click("Accept terms");
+        assert_eq!((toggles.get(), checked.get()), (1, true));
+        assert_eq!(parent.get(), 1, "the click reaches the parent too");
+        assert_eq!(node(&app, Role::Checkbox).checked, Some(true), "assistive technology hears the new state");
     }
 
     #[test]
     fn facade_supports_tab_enter_and_space() {
-        let (_root, ()) = root(|cx| {
-            let (checked, toggles, _, mut app) = harness(cx, false);
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("Accept terms"));
-            app.press(Key::Enter);
-            app.press(Key::Space);
-            assert_eq!((toggles.get(), checked.get()), (2, false));
-        });
+        let Choice { checked, toggles, mut app, .. } = harness(false);
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Accept terms"));
+        app.press(Key::Enter);
+        app.press(Key::Space);
+        assert_eq!((toggles.get(), checked.get()), (2, false));
     }
 
     #[test]
     fn facade_disabled_is_inert_and_pointer_activation_bubbles() {
-        let (_root, ()) = root(|cx| {
-            let (_, toggles, parent, mut app) = harness(cx, true);
-            app.click("Accept terms");
-            assert_eq!(toggles.get(), 0, "disabled: no toggle");
-            assert_eq!(parent.get(), 1, "the click bubbles to the parent");
-            app.press(Key::Tab);
-            assert_eq!(focused(&app), None, "disabled: no focus");
-        });
+        let Choice { toggles, parent, mut app, .. } = harness(true);
+        app.click("Accept terms");
+        assert_eq!(toggles.get(), 0, "disabled: no toggle");
+        assert_eq!(parent.get(), 1, "the click bubbles to the parent");
+        app.press(Key::Tab);
+        assert_eq!(focused(&app), None, "disabled: no focus");
     }
 
     #[test]
     fn facade_prepaints_label_and_custom_content_through_the_base_slot() {
-        let app = Harness::new(300.0, 100.0, |_| Checkbox::new().id(Ids::C).label("Remember me").into_view());
+        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Checkbox::new(on).id(Ids::C).label("Remember me").into() });
         let label = app.bounds("Remember me");
         let control = app.bounds(Ids::C);
         assert!(label.x > control.x && label.width > 0.0, "the label follows the box");
@@ -158,7 +166,7 @@ mod checkbox {
 
     #[test]
     fn the_check_mark_asks_the_icon_resolver_for_its_path() {
-        let app = Harness::new(200.0, 100.0, |_| Checkbox::new().id(Ids::C).checked(true).into_view());
+        let app = Harness::rx(200.0, 100.0, |cx| { let on = cx.input(true); Checkbox::new(on).id(Ids::C).into() });
         let ops = format!("{:?}", app.paint().ops);
         assert!(ops.contains(IconName::Check.path()), "the checked box draws the check icon");
     }
@@ -169,81 +177,72 @@ mod checkbox {
 mod switch {
     use super::*;
 
-    fn harness<'a>(cx: Cx<'a>, disabled: bool) -> (&'a Cell<u32>, &'a Cell<u32>, Harness) {
-        let on = cx.signal(false);
-        let toggles = cx.alloc(Cell::new(0));
-        let parent = cx.alloc(Cell::new(0));
-        let view = div()
-            .p_4()
-            .on_click(move |_| parent.set(parent.get() + 1))
-            .child(Switch::new().id(Ids::Wifi).label("Wi-Fi").disabled(disabled).checked(controlled(on, move |value| {
-                toggles.set(toggles.get() + 1);
-                on.set(value);
-            })))
-            .into_view();
-        (toggles, parent, Harness::mount(cx, 300.0, 200.0, view))
+    fn harness(disabled: bool) -> Choice {
+        let (checked, toggles, parent) = (Rc::new(Cell::new(false)), counter(), counter());
+        let (c, t, p) = (checked.clone(), toggles.clone(), parent.clone());
+        let app = Harness::rx(300.0, 200.0, move |cx| {
+            let on = cx.input(false);
+            // Counts its toggles: an effect over its cell.
+            cx.effect(move |cx| cx[on], move |_, value| if value != c.get() { bump(&t); c.set(value); });
+            div()
+                .p_4()
+                .on_click(move |_| bump(&p))
+                .child(Switch::new(on).id(Ids::Wifi).label("Wi-Fi").disabled(move |_| disabled))
+                .into()
+        });
+        Choice { checked, toggles, parent, app }
     }
 
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
-        let app = Harness::new(300.0, 100.0, |_| Switch::new().id(Ids::Wifi).label("Wi-Fi").accessibility_label("Toggle Wi-Fi").into_view());
+        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Switch::new(on).id(Ids::Wifi).label("Wi-Fi").accessibility_label("Toggle Wi-Fi").into() });
         assert_eq!(node(&app, Role::Switch).name, "Toggle Wi-Fi");
     }
 
     #[test]
     fn canonical_pointer_activation_fires_once_and_focuses() {
-        let (_root, ()) = root(|cx| {
-            let (toggles, _, mut app) = harness(cx, false);
-            app.click("Wi-Fi");
-            assert_eq!(toggles.get(), 1);
-            assert_eq!(focused(&app).as_deref(), Some("Wi-Fi"));
-        });
+        let Choice { toggles, mut app, .. } = harness(false);
+        app.click("Wi-Fi");
+        assert_eq!(toggles.get(), 1);
+        assert_eq!(focused(&app).as_deref(), Some("Wi-Fi"));
     }
 
     #[test]
     fn canonical_switch_supports_tab_enter_and_space() {
-        let (_root, ()) = root(|cx| {
-            let (toggles, _, mut app) = harness(cx, false);
-            app.press(Key::Tab);
-            app.press(Key::Enter);
-            app.press(Key::Space);
-            assert_eq!(toggles.get(), 2);
-            assert_eq!(node(&app, Role::Switch).checked, Some(false));
-        });
+        let Choice { toggles, mut app, .. } = harness(false);
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        app.press(Key::Space);
+        assert_eq!(toggles.get(), 2);
+        assert_eq!(node(&app, Role::Switch).checked, Some(false));
     }
 
     #[test]
     fn canonical_disabled_switch_is_inert_and_blocks_parent() {
-        let (_root, ()) = root(|cx| {
-            let (toggles, parent, mut app) = harness(cx, true);
-            app.click("Wi-Fi");
-            assert_eq!((toggles.get(), parent.get()), (0, 0));
-            assert_eq!(focused(&app), None);
-        });
+        let Choice { toggles, parent, mut app, .. } = harness(true);
+        app.click("Wi-Fi");
+        assert_eq!((toggles.get(), parent.get()), (0, 0));
+        assert_eq!(focused(&app), None);
     }
 
     #[test]
     fn disabled_switch_takes_no_focus_and_draws_no_ring() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = harness(cx, true);
-            app.press(Key::Tab);
-            assert_eq!(focused(&app), None);
-            assert_eq!(focus_rings(&app), 0);
-        });
+        let Choice { mut app, .. } = harness(true);
+        app.press(Key::Tab);
+        assert_eq!(focused(&app), None);
+        assert_eq!(focus_rings(&app), 0);
     }
 
     #[test]
     fn focus_ring_hugs_the_track_when_the_switch_is_focused() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = harness(cx, false);
-            app.press(Key::Tab);
-            assert_eq!(focus_rings(&app), 1, "keyboard focus shows a ring");
-        });
+        let Choice { mut app, .. } = harness(false);
+        app.press(Key::Tab);
+        assert_eq!(focus_rings(&app), 1, "keyboard focus shows a ring");
     }
 
     #[test]
     fn long_labels_preserve_track_size_in_narrow_containers() {
-        let app = Harness::new(160.0, 100.0, |_| div().w(px(120.0)).child(Switch::new().id(Ids::S).label("A very long label that has to wrap somewhere")).into_view());
+        let app = Harness::rx(160.0, 100.0, |cx| { let on = cx.input(false); div().w(px(120.0)).child(Switch::new(on).id(Ids::S).label("A very long label that has to wrap somewhere")).into() });
         let track = app.accessibility().into_iter().find(|node| node.role == Role::Switch).unwrap();
         assert!(track.bounds.width <= 120.0);
         let ops = format!("{:?}", app.paint().ops);
@@ -252,53 +251,65 @@ mod switch {
 
     #[test]
     fn label_prepaints_with_the_base_switch_content() {
-        let app = Harness::new(300.0, 100.0, |_| Switch::new().id(Ids::S).label("Airplane mode").into_view());
+        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Switch::new(on).id(Ids::S).label("Airplane mode").into() });
         assert!(app.bounds("Airplane mode").x > app.bounds(Ids::S).x);
     }
 }
 
 // ------------------------------------------------------------------- radio
 
+/// A cell the test reads back, shown under `Ids::Value` by `{:?}`.
+fn shown(app: &Harness) -> String { app.text(Ids::Value) }
+
 mod radio {
     use super::*;
 
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
-        let app = Harness::new(300.0, 100.0, |_| Radio::new().id(Ids::R).label("Small").accessibility_label("Small size").into_view());
+        let app = Harness::rx(300.0, 100.0, |_| Radio::new(|_| false).id(Ids::R).label("Small").accessibility_label("Small size").into());
         assert_eq!(node(&app, Role::Radio).name, "Small size");
+    }
+
+    fn group(disabled: bool, horizontal: bool) -> Harness {
+        Harness::rx(300.0, 200.0, move |cx| {
+            let size = cx.input(Some(0usize));
+            let mut g = RadioGroup::new(size).id(Ids::Size).option(0, "Small").option(1, "Medium").option(2, "Large").disabled(move |_| disabled);
+            if horizontal { g = g.horizontal(); }
+            column().child(g).child(text(move |cx| format!("{:?}", cx[size])).id(Ids::Value)).into()
+        })
     }
 
     #[test]
     fn a_group_chooses_one_and_moves_with_the_arrows() {
-        let (_root, ()) = root(|cx| {
-            let size = cx.signal(Some(0usize));
-            let view = RadioGroup::vertical().id(Ids::Size).option(0, "Small").option(1, "Medium").option(2, "Large").value(size).into_view();
-            let mut app = Harness::mount(cx, 300.0, 200.0, view);
-            app.click("Large");
-            assert_eq!(size.get(), Some(2));
-            let checked: Vec<bool> = app.accessibility().into_iter().filter(|node| node.role == Role::Radio).map(|node| node.checked == Some(true)).collect();
-            assert_eq!(checked, [false, false, true], "exactly the chosen radio is checked");
-            app.press(Key::Down);
-            assert_eq!(size.get(), Some(0), "Down wraps to the first");
-            app.press(Key::Up);
-            assert_eq!(size.get(), Some(2), "Up wraps to the last");
-            assert_eq!(node(&app, Role::RadioGroup).role, Role::RadioGroup);
-        });
+        let mut app = group(false, false);
+        app.click("Large");
+        assert_eq!(shown(&app), "Some(2)");
+        let checked: Vec<bool> = app.accessibility().into_iter().filter(|node| node.role == Role::Radio).map(|node| node.checked == Some(true)).collect();
+        assert_eq!(checked, [false, false, true], "exactly the chosen radio is checked");
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "Some(0)", "Down wraps to the first");
+        app.press(Key::Up);
+        assert_eq!(shown(&app), "Some(2)", "Up wraps to the last");
+        assert_eq!(node(&app, Role::RadioGroup).role, Role::RadioGroup);
     }
 
     #[test]
     fn a_disabled_group_does_not_change() {
-        let (_root, ()) = root(|cx| {
-            let size = cx.signal(Some(0usize));
-            let view = RadioGroup::horizontal().id(Ids::Size).option(0, "S").option(1, "M").value(size).disabled(true).into_view();
-            let mut app = Harness::mount(cx, 300.0, 200.0, view);
-            app.click("M");
-            assert_eq!(size.get(), Some(0));
-        });
+        let mut app = group(true, true);
+        app.click("Medium");
+        assert_eq!(shown(&app), "Some(0)");
     }
 }
 
 // ---------------------------------------------------- progress and slider
+
+/// A slider over a cell starting at `value`, shown under `Ids::Value`.
+fn slider(value: f32, width: f32, build: impl for<'b> Fn(Slider<'b>) -> Slider<'b> + 'static) -> Harness {
+    Harness::rx(300.0, 100.0, move |cx| {
+        let v = cx.input(value);
+        column().child(div().w(px(width)).p_4().child(build(Slider::new(v).id(Ids::Volume)))).child(text(move |cx| format!("{}", cx[v])).id(Ids::Value)).into()
+    })
+}
 
 mod slider {
     use super::*;
@@ -308,67 +319,53 @@ mod slider {
     /// moves absolute boxes by their margins.
     #[test]
     fn the_thumb_is_centered_on_the_value() {
-        let (_root, ()) = root(|cx| {
-            let volume = cx.signal(40.0f32);
-            let view = div().w(px(200.0)).p_4().child(Slider::new(volume).id(Ids::Volume).max(100.0)).into_view();
-            let app = Harness::mount(cx, 300.0, 100.0, view);
-            let slider = app.bounds(Ids::Volume);
-            // The thumb: the quad with a 2px border all round.
-            let thumb = app.paint().ops.iter().find_map(|op| match op {
-                craft_ui::paint::PaintOp::Quad { bounds, border, .. } if *border == [2.0; 4] => Some(*bounds),
-                _ => None,
-            });
-            let thumb = thumb.expect("a thumb");
-            assert_eq!(thumb.x + thumb.width / 2.0, slider.x + slider.width * 0.4, "centered on the fill's end: {thumb:?} in {slider:?}");
-            assert_eq!(thumb.y + thumb.height / 2.0, slider.y + slider.height / 2.0, "on the track's middle");
+        let app = slider(40.0, 200.0, |s| s.max(100.0));
+        let slider = app.bounds(Ids::Volume);
+        // The thumb: the quad with a 2px border all round.
+        let thumb = app.paint().ops.iter().find_map(|op| match op {
+            craft_ui::paint::PaintOp::Quad { bounds, border, .. } if *border == [2.0; 4] => Some(*bounds),
+            _ => None,
         });
+        let thumb = thumb.expect("a thumb");
+        assert_eq!(thumb.x + thumb.width / 2.0, slider.x + slider.width * 0.4, "centered on the fill's end: {thumb:?} in {slider:?}");
+        assert_eq!(thumb.y + thumb.height / 2.0, slider.y + slider.height / 2.0, "on the track's middle");
     }
 
     #[test]
     fn pointer_updates_the_migrated_state() {
-        let (_root, ()) = root(|cx| {
-            let volume = cx.signal(0.0f32);
-            let view = div().w(px(200.0)).p_4().child(Slider::new(volume).id(Ids::Volume).max(100.0).step(10.0)).into_view();
-            let mut app = Harness::mount(cx, 300.0, 100.0, view);
-            let track = app.bounds(Ids::Volume);
-            app.click((track.x + track.width * 0.72, track.y + track.height / 2.0));
-            assert_eq!(volume.get(), 70.0, "a press sets the value under the pointer, on the step grid");
-            app.drag((track.x + track.width * 0.3, track.y + track.height / 2.0), (track.x + track.width * 2.0, track.y + 4.0));
-            assert_eq!(volume.get(), 100.0, "dragging past the end stops at the maximum");
-            app.press(Key::Tab);
-            app.press(Key::Left);
-            assert_eq!(volume.get(), 90.0, "Left steps down");
-            app.press(Key::Home);
-            assert_eq!(volume.get(), 0.0);
-        });
+        let mut app = slider(0.0, 200.0, |s| s.max(100.0).step(10.0));
+        let track = app.bounds(Ids::Volume);
+        app.click((track.x + track.width * 0.72, track.y + track.height / 2.0));
+        assert_eq!(shown(&app), "70", "a press sets the value under the pointer, on the step grid");
+        app.drag((track.x + track.width * 0.3, track.y + track.height / 2.0), (track.x + track.width * 2.0, track.y + 4.0));
+        assert_eq!(shown(&app), "100", "dragging past the end stops at the maximum");
+        app.press(Key::Tab);
+        app.press(Key::Left);
+        assert_eq!(shown(&app), "90", "Left steps down");
+        app.press(Key::Home);
+        assert_eq!(shown(&app), "0");
     }
 
     #[test]
     fn disabled_slider_is_inert() {
-        let (_root, ()) = root(|cx| {
-            let volume = cx.signal(50.0f32);
-            let view = div().w(px(200.0)).child(Slider::new(volume).id(Ids::Volume).disabled(true)).into_view();
-            let mut app = Harness::mount(cx, 300.0, 100.0, view);
-            let track = app.bounds(Ids::Volume);
-            app.click((track.x + 2.0, track.y + track.height / 2.0));
-            app.press(Key::Tab);
-            app.press(Key::End);
-            assert_eq!(volume.get(), 50.0);
-        });
+        let mut app = slider(50.0, 200.0, |s| s.disabled(|_| true));
+        let track = app.bounds(Ids::Volume);
+        app.click((track.x + 2.0, track.y + track.height / 2.0));
+        app.press(Key::Tab);
+        app.press(Key::End);
+        assert_eq!(shown(&app), "50");
     }
 
     #[test]
     fn progress_fills_its_share_and_follows_its_value() {
-        let (_root, ()) = root(|cx| {
-            let done = cx.signal(25.0f32);
-            let view = div().w(px(200.0)).child(Progress::new().value(done)).into_view();
-            let app = Harness::mount(cx, 300.0, 100.0, view);
-            let fill = |app: &Harness| format!("{:?}", app.paint().ops).matches("width: 50.0").count();
-            assert!(fill(&app) > 0, "a quarter of 200px");
-            done.set(150.0);
-            assert!(format!("{:?}", app.paint().ops).contains("width: 200.0"), "clamped to full");
-            assert_eq!(node(&app, Role::ProgressBar).role, Role::ProgressBar);
-        });
+        let done = HostCell::new(25.0f32);
+        let d = done.clone();
+        let app = Harness::rx(300.0, 100.0, move |_| div().w(px(200.0)).child(Progress::new(move |cx| Some(d.get(cx)))).into());
+        let fill = |app: &Harness| format!("{:?}", app.paint().ops).matches("width: 50.0").count();
+        assert!(fill(&app) > 0, "a quarter of 200px");
+        done.set(150.0);
+        assert!(format!("{:?}", app.paint().ops).contains("width: 200.0"), "clamped to full");
+        assert_eq!(node(&app, Role::ProgressBar).role, Role::ProgressBar);
     }
 }
 
@@ -377,7 +374,7 @@ mod alert {
 
     #[test]
     fn alerts_are_announced_with_their_title_and_message() {
-        let app = Harness::new(400.0, 200.0, |_| v_flex().child(Alert::warning("Your trial ends in 3 days.").title("Heads up")).into_view());
+        let app = Harness::rx(400.0, 200.0, |_| column().child(Alert::new(craft_ui::components::AlertVariant::Warning, "Your trial ends in 3 days.").title("Heads up")).into());
         assert!(app.exists("Heads up") && app.exists("Your trial ends in 3 days."));
         assert_eq!(node(&app, Role::Alert).role, Role::Alert);
         assert!(format!("{:?}", app.paint().ops).contains(IconName::TriangleAlert.path()));
@@ -394,21 +391,23 @@ mod checkbox_base {
     // gpui-base: checkbox.rs
     #[test]
     fn indeterminate_activation_becomes_checked() {
-        let (_root, ()) = root(|cx| {
-            let reported = cx.signal(None::<bool>);
-            let view = Checkbox::new().id(Ids::All).label("Select all").indeterminate(true).checked(controlled(false, move |on| reported.set(Some(on)))).into_view();
-            let mut app = Harness::mount(cx, 300.0, 100.0, view);
-            assert_eq!(node(&app, Role::Checkbox).checked, Some(false), "mixed is not reported as checked");
-            assert!(format!("{:?}", app.paint().ops).contains(IconName::Minus.path()));
-            app.click("Select all");
-            assert_eq!(reported.get(), Some(true));
-        });
+        let reported = Rc::new(Cell::new(None::<bool>));
+        let r = reported.clone();
+        let mut app = Harness::rx(300.0, 100.0, move |_| Checkbox::controlled(|_| false, move |_, on| r.set(Some(on))).id(Ids::All).label("Select all").indeterminate(|_| true).into());
+        assert_eq!(node(&app, Role::Checkbox).checked, Some(false), "mixed is not reported as checked");
+        assert!(format!("{:?}", app.paint().ops).contains(IconName::Minus.path()));
+        app.click("Select all");
+        assert_eq!(reported.get(), Some(true));
     }
 
     #[test]
     fn accessibility_exposes_role_label_and_all_toggle_states() {
-        let app = Harness::new(300.0, 200.0, |_| {
-            v_flex().child(Checkbox::new().id(Ids::A).label("Off")).child(Checkbox::new().id(Ids::B).label("On").checked(true)).child(Checkbox::new().id(Ids::C).label("Disabled").disabled(true)).into_view()
+        let app = Harness::rx(300.0, 200.0, |_| {
+            column()
+                .child(Checkbox::controlled(|_| false, |_, _| {}).id(Ids::A).label("Off"))
+                .child(Checkbox::controlled(|_| true, |_, _| {}).id(Ids::B).label("On"))
+                .child(Checkbox::controlled(|_| false, |_, _| {}).id(Ids::C).label("Disabled").disabled(|_| true))
+                .into()
         });
         let boxes = nodes(&app, Role::Checkbox);
         let summary: Vec<(&str, Option<bool>, bool)> = boxes.iter().map(|node| (node.name.as_str(), node.checked, node.disabled)).collect();
@@ -417,13 +416,10 @@ mod checkbox_base {
 
     #[test]
     fn controlled_state_and_styling_are_application_owned() {
-        let (_root, ()) = root(|cx| {
-            // No handler: a click asks, and nothing answers, so it stays.
-            let view = Checkbox::new().id(Ids::C).label("Controlled").checked(true).into_view();
-            let mut app = Harness::mount(cx, 300.0, 100.0, view);
-            app.click("Controlled");
-            assert_eq!(node(&app, Role::Checkbox).checked, Some(true));
-        });
+        // A setter that ignores the click: it stays.
+        let mut app = Harness::rx(300.0, 100.0, |_| Checkbox::controlled(|_| true, |_, _| {}).id(Ids::C).label("Controlled").into());
+        app.click("Controlled");
+        assert_eq!(node(&app, Role::Checkbox).checked, Some(true));
     }
 }
 
@@ -433,113 +429,109 @@ mod progress_base {
     // gpui-base: progress.rs
     #[test]
     fn clamps_and_projects_numeric_accessibility() {
-        let app = Harness::new(300.0, 100.0, |_| v_flex().w(px(200.0)).child(Progress::new().value(140.0)).child(Progress::new().value(-5.0)).child(Progress::new().value(42.0)).into_view());
+        let app = Harness::rx(300.0, 100.0, |_| column().w(px(200.0)).child(Progress::new(|_| Some(140.0))).child(Progress::new(|_| Some(-5.0))).child(Progress::new(|_| Some(42.0))).into());
         let values: Vec<_> = nodes(&app, Role::ProgressBar).into_iter().map(|node| node.value).collect();
         assert_eq!(values, [Some([100.0, 0.0, 100.0]), Some([0.0, 0.0, 100.0]), Some([42.0, 0.0, 100.0])]);
     }
 
     #[test]
     fn indeterminate_progress_omits_numeric_value() {
-        let app = Harness::new(300.0, 100.0, |_| Progress::new().indeterminate().into_view());
+        let app = Harness::rx(300.0, 100.0, |_| Progress::new(|_| None).into());
         assert_eq!(node(&app, Role::ProgressBar).value, None);
     }
 
     #[test]
     fn progress_projects_its_accessible_name() {
-        let app = Harness::new(300.0, 100.0, |_| Progress::new().value(10.0).accessibility_label("Uploading").into_view());
+        let app = Harness::rx(300.0, 100.0, |_| Progress::new(|_| Some(10.0)).label("Uploading").into());
         assert_eq!(node(&app, Role::ProgressBar).name, "Uploading");
     }
 
     // gpui-base: slider.rs
     #[test]
     fn a_disabled_thumb_marks_its_node_disabled() {
-        let (_root, ()) = root(|cx| {
-            let value = cx.signal(30.0f32);
-            let app = Harness::mount(cx, 300.0, 100.0, Slider::new(value).id(Ids::S).disabled(true).into_view());
-            let slider = node(&app, Role::Slider);
-            assert!(slider.disabled && !slider.focusable);
-            assert_eq!(slider.value, Some([30.0, 0.0, 100.0]));
-        });
+        let app = slider(30.0, 200.0, |s| s.disabled(|_| true));
+        let slider = node(&app, Role::Slider);
+        assert!(slider.disabled && !slider.focusable);
+        assert_eq!(slider.value, Some([30.0, 0.0, 100.0]));
     }
 
     #[test]
     fn accessibility_steps_land_on_the_step_grid() {
-        let (_root, ()) = root(|cx| {
-            let value = cx.signal(13.0f32);
-            let mut app = Harness::mount(cx, 300.0, 100.0, Slider::new(value).id(Ids::S).min(3.0).max(53.0).step(5.0).into_view());
-            app.press(Key::Tab);
-            app.press(Key::Right);
-            assert_eq!(value.get(), 18.0, "13 + 5, on the grid from 3");
-            app.press(Key::End);
-            app.press(Key::Right);
-            assert_eq!(value.get(), 53.0, "stays at the maximum");
-        });
+        let mut app = slider(13.0, 200.0, |s| s.min(3.0).max(53.0).step(5.0));
+        app.press(Key::Tab);
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "18", "13 + 5, on the grid from 3");
+        app.press(Key::End);
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "53", "stays at the maximum");
     }
 }
 
 mod tabs {
     use super::*;
 
-    fn bar<'a>(cx: Cx<'a>) -> (&'a Signal<usize>, &'a Cell<u32>, Harness) {
-        let selected = cx.signal(0usize);
-        let tab_clicks = cx.alloc(Cell::new(0));
-        let bar = TabBar::new().id(Ids::Tabs)
-            .selected(selected)
-            .child(Tab::new(0).label("Account").on_click(move |_| tab_clicks.set(tab_clicks.get() + 1)))
-            .child(Tab::new(1).label("Password").on_click(move |_| tab_clicks.set(tab_clicks.get() + 1)))
-            .child(Tab::new(2).label("Billing").disabled(true).on_click(move |_| tab_clicks.set(tab_clicks.get() + 1)))
-            .child(Tab::new(3).label("Team"));
-        (selected, tab_clicks, Harness::mount(cx, 600.0, 100.0, bar.into_view()))
+    /// A bar over a cell, its choices counted by an effect on the cell (a
+    /// tab bar's choice is its cell: what follows a choice reads it). The
+    /// chosen value shows under `Ids::Value`.
+    fn bar() -> (Rc<Cell<u32>>, Harness) {
+        let chosen = counter();
+        let c = chosen.clone();
+        let app = Harness::rx(600.0, 100.0, move |cx| {
+            let selected = cx.input(0usize);
+            let first = cx.alloc(Cell::new(true));
+            cx.effect(move |cx| cx[selected], move |_, _| if !first.replace(false) { bump(&c) });
+            column()
+                .child(TabBar::new(selected).id(Ids::Tabs).tab(0, "Account").tab(1, "Password").disabled_tab(2, "Billing").tab(3, "Team"))
+                .child(text(move |cx| format!("{}", cx[selected])).id(Ids::Value))
+                .into()
+        });
+        (chosen, app)
     }
 
     // gpui-component: tab/tab.rs
     #[test]
     fn a11y_label_defaults_to_visible_label() {
-        let app = Harness::new(400.0, 100.0, |_| TabBar::new().id(Ids::T).child(Tab::new(0).label("General")).into_view());
+        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).tab(0, "General").into() });
         assert_eq!(node(&app, Role::Tab).name, "General");
     }
 
     #[test]
     fn explicit_a11y_label_overrides_visible_label() {
-        let app = Harness::new(400.0, 100.0, |_| TabBar::new().id(Ids::T).child(Tab::new(0).icon(IconName::Settings).accessibility_label("Settings")).into_view());
+        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).icon_tab(0, IconName::Settings, "Settings").into() });
         assert_eq!(node(&app, Role::Tab).name, "Settings");
     }
 
-    // gpui-component: tab/tab_bar.rs. GPUI-Kit's bar callback replaced the
-    // tabs' own; here the bar's value is a model, and a tab still hears its
-    // click after the bar selects it.
+    // gpui-component: tab/tab_bar.rs. GPUI-Kit's tabs had their own click
+    // callbacks; here the bar's value is a cell, and what follows a choice
+    // follows the cell.
     #[test]
     fn choosing_a_tab_selects_its_value_and_the_tab_hears_its_click() {
-        let (_root, ()) = root(|cx| {
-            let (selected, tab_clicks, mut app) = bar(cx);
-            app.click("Password");
-            assert_eq!((selected.get(), tab_clicks.get()), (1, 1));
-            let chosen: Vec<_> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.selected).collect();
-            assert_eq!(chosen, [Some(false), Some(true), Some(false), Some(false)]);
-        });
+        let (chosen, mut app) = bar();
+        app.click("Password");
+        assert_eq!((shown(&app), chosen.get()), (String::from("1"), 1));
+        let selected: Vec<_> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.selected).collect();
+        assert_eq!(selected, [Some(false), Some(true), Some(false), Some(false)]);
     }
 
     #[test]
     fn a_bar_without_a_model_keeps_its_own_selection() {
-        let mut app = Harness::new(600.0, 100.0, |_| TabBar::new().child(Tab::new("a").label("A")).child(Tab::new("b").label("B")).into_view());
+        let mut app = Harness::rx(600.0, 100.0, |cx| { let s = cx.input("a"); TabBar::new(s).tab("a", "A").tab("b", "B").into() });
         app.click("B");
-        let chosen: Vec<_> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.selected).collect();
-        assert_eq!(chosen, [Some(false), Some(true)]);
+        let selected: Vec<_> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.selected).collect();
+        assert_eq!(selected, [Some(false), Some(true)]);
     }
 
     #[test]
     fn disabled_tab_suppresses_selection_and_its_click() {
-        let (_root, ()) = root(|cx| {
-            let (selected, tab_clicks, mut app) = bar(cx);
-            app.click("Billing");
-            assert_eq!((selected.get(), tab_clicks.get()), (0, 0));
-            assert!(nodes(&app, Role::Tab)[2].disabled);
-        });
+        let (chosen, mut app) = bar();
+        app.click("Billing");
+        assert_eq!((shown(&app), chosen.get()), (String::from("0"), 0));
+        assert!(nodes(&app, Role::Tab)[2].disabled);
     }
 
     #[test]
     fn prefix_content_and_suffix_keep_their_order() {
-        let app = Harness::new(600.0, 100.0, |_| TabBar::new().id(Ids::T).prefix("Before").child(Tab::new(0).label("Tab")).suffix("After").into_view());
+        let app = Harness::rx(600.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).prefix("Before").tab(0, "Tab").suffix("After").into() });
         let (before, tab, after) = (app.bounds("Before"), app.bounds("Tab"), app.bounds("After"));
         assert!(before.x < tab.x && tab.x < after.x);
     }
@@ -547,30 +539,28 @@ mod tabs {
     // gpui-base: tabs.rs
     #[test]
     fn tabs_exposes_tab_list_role() {
-        let app = Harness::new(400.0, 100.0, |_| TabBar::new().id(Ids::T).child(Tab::new(0).label("One")).into_view());
+        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).tab(0, "One").into() });
         assert_eq!(nodes(&app, Role::TabList).len(), 1);
     }
 
     #[test]
     fn arrows_move_the_one_tab_stop_and_skip_disabled_tabs() {
-        let (_root, ()) = root(|cx| {
-            let (selected, _, mut app) = bar(cx);
-            let stops: Vec<bool> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.focusable && !tab.skip_tab).collect();
-            assert_eq!(stops, [true, false, false, false], "only the selected tab is a Tab stop");
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("Account"));
-            app.press(Key::Right);
-            app.press(Key::Right);
-            assert_eq!((selected.get(), focused(&app).as_deref()), (3, Some("Team")), "Billing is skipped");
-            app.press(Key::Right);
-            assert_eq!(selected.get(), 0, "wraps");
-            app.press(Key::End);
-            assert_eq!(selected.get(), 3);
-            app.press(Key::Home);
-            assert_eq!(selected.get(), 0);
-            app.press(Key::Tab);
-            assert_ne!(focused(&app).as_deref(), Some("Password"), "Tab leaves the tab list");
-        });
+        let (_, mut app) = bar();
+        let stops: Vec<bool> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.focusable && !tab.skip_tab).collect();
+        assert_eq!(stops, [true, false, false, false], "only the selected tab is a Tab stop");
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Account"));
+        app.press(Key::Right);
+        app.press(Key::Right);
+        assert_eq!((shown(&app), focused(&app).as_deref()), (String::from("3"), Some("Team")), "Billing is skipped");
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "0", "wraps");
+        app.press(Key::End);
+        assert_eq!(shown(&app), "3");
+        app.press(Key::Home);
+        assert_eq!(shown(&app), "0");
+        app.press(Key::Tab);
+        assert_ne!(focused(&app).as_deref(), Some("Password"), "Tab leaves the tab list");
     }
 }
 
@@ -579,43 +569,45 @@ mod radio_group {
 
     #[test]
     fn a_group_has_one_tab_stop_and_arrows_move_focus() {
-        let (_root, ()) = root(|cx| {
-            let size = cx.signal(Some(1usize));
-            let view = v_flex().child(RadioGroup::vertical().id(Ids::Size).option(0, "Small").option(1, "Medium").option(2, "Large").value(size)).child(Button::new().id(Ids::After).label("After")).into_view();
-            let mut app = Harness::mount(cx, 300.0, 200.0, view);
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("Medium"), "Tab lands on the chosen radio");
-            app.press(Key::Down);
-            assert_eq!((size.get(), focused(&app).as_deref()), (Some(2), Some("Large")));
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("After"));
+        let mut app = Harness::rx(300.0, 200.0, |cx| {
+            let size = cx.input(Some(1usize));
+            column()
+                .child(RadioGroup::new(size).vertical().id(Ids::Size).option(0, "Small").option(1, "Medium").option(2, "Large"))
+                .child(Button::new("After").id(Ids::After))
+                .child(text(move |cx| format!("{:?}", cx[size])).id(Ids::Value))
+                .into()
         });
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Medium"), "Tab lands on the chosen radio");
+        app.press(Key::Down);
+        assert_eq!((shown(&app), focused(&app).as_deref()), (String::from("Some(2)"), Some("Large")));
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("After"));
     }
 
     // gpui-base: radio.rs
     #[test]
     fn checked_and_disabled_radios_are_inert() {
-        let (_root, ()) = root(|cx| {
-            let clicks = cx.alloc(Cell::new(0));
-            let view = v_flex().child(Radio::new().id(Ids::A).label("Checked").checked(controlled(true, move |_| clicks.set(clicks.get() + 1)))).child(Radio::new().id(Ids::B).label("Disabled").disabled(true).checked(controlled(false, move |_| clicks.set(clicks.get() + 1)))).into_view();
-            let mut app = Harness::mount(cx, 300.0, 200.0, view);
-            app.click("Checked");
-            app.click("Disabled");
-            assert_eq!(clicks.get(), 0);
-        });
+        let clicks = counter();
+        let (c1, c2) = (clicks.clone(), clicks.clone());
+        let mut app = Harness::rx(300.0, 200.0, move |_| column()
+            .child(Radio::new(|_| true).id(Ids::A).label("Checked").on_click(move |_| bump(&c1)))
+            .child(Radio::new(|_| false).id(Ids::B).label("Disabled").disabled(|_| true).on_click(move |_| bump(&c2)))
+            .into());
+        app.click("Checked");
+        app.click("Disabled");
+        assert_eq!(clicks.get(), 0);
     }
 
     #[test]
     fn pointer_and_keyboard_activation_fire_once() {
-        let (_root, ()) = root(|cx| {
-            let clicks = cx.alloc(Cell::new(0));
-            let view = Radio::new().id(Ids::A).label("Pick").checked(controlled(false, move |_| clicks.set(clicks.get() + 1))).into_view();
-            let mut app = Harness::mount(cx, 300.0, 100.0, view);
-            app.click("Pick");
-            app.press(Key::Enter);
-            app.press(Key::Space);
-            assert_eq!(clicks.get(), 3);
-        });
+        let clicks = counter();
+        let c = clicks.clone();
+        let mut app = Harness::rx(300.0, 100.0, move |_| Radio::new(|_| false).id(Ids::A).label("Pick").on_click(move |_| bump(&c)).into());
+        app.click("Pick");
+        app.press(Key::Enter);
+        app.press(Key::Space);
+        assert_eq!(clicks.get(), 3);
     }
 }
 
@@ -629,113 +621,118 @@ mod accordion {
         Third,
     }
 
-    fn accordion<'a>(cx: Cx<'a>, multiple: bool) -> (&'a Signal<Vec<Section>>, Harness) {
-        let open = cx.signal(vec![Section::First]);
-        let view = Accordion::new().id(Ids::Acc)
-            .multiple(multiple)
-            .open(open)
-            .w(px(240.0))
-            .item(Section::First, |item| item.title("First").content(|_| div().id(Ids::FirstContent).h(px(40.0)).into_view()))
-            .item(Section::Second, |item| item.title("Second").content(|_| div().id(Ids::SecondContent).h(px(60.0)).into_view()))
-            .item(Section::Third, |item| item.title("Third").disabled(true).content(|_| "third".into_view()))
-            .into_view();
-        (open, Harness::mount(cx, 400.0, 400.0, view))
+    /// The accordion; `toggle` flips the Second section from outside.
+    fn accordion(multiple: bool) -> (HostCell<u32>, Harness) {
+        let toggle = HostCell::new(0u32);
+        let t = toggle.clone();
+        let app = Harness::rx(400.0, 400.0, move |cx| {
+            let open = cx.input(vec![Section::First]);
+            cx.effect(move |cx| t.get(cx), move |cx, n| if n > 0 {
+                let now = &mut cx[open];
+                if let Some(at) = now.iter().position(|s| *s == Section::Second) { now.remove(at); } else { now.push(Section::Second); }
+            });
+            Accordion::new(open)
+                .multiple(multiple)
+                .w(px(240.0))
+                .section(Section::First, "First", |_| div().id(Ids::FirstContent).h(px(40.0)).into())
+                .section(Section::Second, "Second", |_| div().id(Ids::SecondContent).h(px(60.0)).into())
+                .disabled_section(Section::Third, "Third")
+                .into()
+        });
+        (toggle, app)
     }
 
     // gpui-component: accordion.rs
     #[test]
     fn expanded_panel_keeps_content_between_its_header_and_the_next_item() {
-        let (_root, ()) = root(|cx| {
-            let (_, app) = accordion(cx, false);
-            let (first, content, second) = (app.bounds("First"), app.bounds(Ids::FirstContent), app.bounds("Second"));
-            assert!(first.y < content.y);
-            assert!(content.y + content.height <= second.y);
-        });
+        let (_, app) = accordion(false);
+        let (first, content, second) = (app.bounds("First"), app.bounds(Ids::FirstContent), app.bounds("Second"));
+        assert!(first.y < content.y);
+        assert!(content.y + content.height <= second.y);
     }
 
     #[test]
     fn settled_closed_panel_unmounts_its_content() {
-        let (_root, ()) = root(|cx| {
-            let (open, mut app) = accordion(cx, true);
-            assert!(!app.exists(Ids::SecondContent));
-            open.update(|open| open.push(Section::Second));
-            assert_eq!(app.bounds(Ids::SecondContent).height, 60.0, "the model opens it");
-            open.update(|open| open.retain(|section| *section != Section::Second));
-            app.advance(500.0);
-            assert!(!app.exists(Ids::SecondContent), "closed content is unmounted");
-        });
+        let (toggle, mut app) = accordion(true);
+        assert!(!app.exists(Ids::SecondContent));
+        toggle.set(1);
+        assert_eq!(app.bounds(Ids::SecondContent).height, 60.0, "the model opens it");
+        toggle.set(2);
+        app.advance(500.0);
+        assert!(!app.exists(Ids::SecondContent), "closed content is unmounted");
     }
 
     // gpui-base: accordion.rs
     #[test]
     fn trigger_projects_expanded_accessibility_state() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = accordion(cx, false);
-            let expanded = |app: &Harness| nodes(app, Role::Button).into_iter().map(|node| node.expanded).collect::<Vec<_>>();
-            assert_eq!(expanded(&app), [Some(true), Some(false), Some(false)]);
-            app.click("Second");
-            assert_eq!(expanded(&app), [Some(false), Some(true), Some(false)], "one open at a time");
-        });
+        let (_, mut app) = accordion(false);
+        let expanded = |app: &Harness| nodes(app, Role::Button).into_iter().map(|node| node.expanded).collect::<Vec<_>>();
+        assert_eq!(expanded(&app), [Some(true), Some(false), Some(false)]);
+        app.click("Second");
+        assert_eq!(expanded(&app), [Some(false), Some(true), Some(false)], "one open at a time");
     }
 
     #[test]
     fn pointer_requests_next_controlled_state_and_respects_disabled() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = accordion(cx, true);
-            app.click("Second");
-            app.click("Third");
-            assert!(app.exists(Ids::FirstContent) && app.exists(Ids::SecondContent), "multiple stay open");
-            assert!(!app.exists("third"), "disabled does not open");
-            app.press(Key::Tab);
-            app.press(Key::Enter);
-            assert!(!app.exists(Ids::FirstContent), "Enter closes the focused section");
-        });
+        let (_, mut app) = accordion(true);
+        app.click("Second");
+        app.click("Third");
+        assert!(app.exists(Ids::FirstContent) && app.exists(Ids::SecondContent), "multiple stay open");
+        assert!(!app.exists("third"), "disabled does not open");
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        assert!(!app.exists(Ids::FirstContent), "Enter closes the focused section");
     }
 
     // gpui-component: collapsible.rs / gpui-base: collapsible.rs
     #[test]
     fn content_is_only_rendered_while_open() {
-        let (_root, ()) = root(|cx| {
-            let open = cx.signal(false);
-            let view = Collapsible::new().open(open).trigger(Button::new().id(Ids::More).label("More").on_click(move |_| open.update(|open| *open = !*open))).content(|_| div().id(Ids::MoreContent).h(px(30.0)).into_view()).into_view();
-            let mut app = Harness::mount(cx, 300.0, 200.0, view);
-            assert!(!app.exists(Ids::MoreContent));
-            app.click("More");
-            let (trigger, content) = (app.bounds("More"), app.bounds(Ids::MoreContent));
-            assert!(content.y >= trigger.y + trigger.height - 8.0, "content sits below the trigger");
-            app.click("More");
-            assert!(!app.exists(Ids::MoreContent));
+        let mut app = Harness::rx(300.0, 200.0, |cx| {
+            let open = cx.input(false);
+            Collapsible::new(open).trigger(Button::new("More").id(Ids::More).on_click(move |cx| cx[open] = !cx[open])).content(|_| div().id(Ids::MoreContent).h(px(30.0)).into()).into()
         });
+        assert!(!app.exists(Ids::MoreContent));
+        app.click("More");
+        let (trigger, content) = (app.bounds("More"), app.bounds(Ids::MoreContent));
+        assert!(content.y >= trigger.y + trigger.height - 8.0, "content sits below the trigger");
+        app.click("More");
+        assert!(!app.exists(Ids::MoreContent));
     }
 }
 
 mod navigation {
     use super::*;
+    use craft_ui::name::{Id, Part};
+
+    /// Pagination over a cell starting at page 1 of `total`, the page shown
+    /// under `Ids::Value`.
+    fn pages(total: usize) -> Harness {
+        Harness::rx(700.0, 100.0, move |cx| {
+            let page = cx.input(1usize);
+            column().child(Pagination::new(page, total).id(Ids::P)).child(text(move |cx| format!("{}", cx[page])).id(Ids::Value)).into()
+        })
+    }
 
     // gpui-base: pagination.rs
     #[test]
     fn exposes_a_named_navigation_landmark() {
-        let app = Harness::new(600.0, 100.0, |_| Pagination::new().id(Ids::P).total_pages(5).accessibility_label("Search results pages").into_view());
+        let app = Harness::rx(600.0, 100.0, |cx| { let page = cx.input(1usize); Pagination::new(page, 5).id(Ids::P).label("Search results pages").into() });
         assert_eq!(node(&app, Role::Navigation).name, "Search results pages");
     }
 
     #[test]
     fn pages_previous_and_next_request_changes() {
-        let (_root, ()) = root(|cx| {
-            let page = cx.signal(1usize);
-            let view = Pagination::new().id(Ids::P).page(page).total_pages(20).into_view();
-            let mut app = Harness::mount(cx, 700.0, 100.0, view);
-            assert!(nodes(&app, Role::Button).iter().any(|b| b.name == "Previous" && b.disabled), "no previous page from page 1");
-            app.click("3");
-            assert_eq!(page.get(), 3);
-            app.click("Next");
-            assert_eq!(page.get(), 4);
-            app.click(Id::new(Ids::P).child(Part::Ellipsis(6, 20)));
-            assert_eq!(page.get(), 6, "an ellipsis jumps to the nearest hidden page");
-            app.click("20");
-            app.click("Next");
-            assert_eq!(page.get(), 20, "no page after the last");
-        });
+        let mut app = pages(20);
+        assert!(nodes(&app, Role::Button).iter().any(|b| b.name == "Previous" && b.disabled), "no previous page from page 1");
+        app.click("3");
+        assert_eq!(shown(&app), "3");
+        app.click("Next");
+        assert_eq!(shown(&app), "4");
+        app.click(Id::new(Ids::P).child(Part::Ellipsis(6, 20)));
+        assert_eq!(shown(&app), "6", "an ellipsis jumps to the nearest hidden page");
+        app.click("20");
+        app.click("Next");
+        assert_eq!(shown(&app), "20", "no page after the last");
     }
 
     /// Enter on a page number or an ellipsis rebuilds the buttons; the
@@ -743,41 +740,35 @@ mod navigation {
     /// lost with the button it was on.
     #[test]
     fn keyboard_focus_follows_the_page_it_chose() {
-        let (_root, ()) = root(|cx| {
-            let page = cx.signal(1usize);
-            let view = Pagination::new().id(Ids::P).page(page).total_pages(24).into_view();
-            let mut app = Harness::mount(cx, 700.0, 100.0, view);
-            while focused(&app).as_deref() != Some("2") {
-                app.press(Key::Tab);
-            }
-            app.press(Key::Enter);
-            assert_eq!(page.get(), 2);
-            assert_eq!(focused(&app).as_deref(), Some("2"), "focus stays on page 2");
-            // Tab to the ellipsis after the visible pages, then choose it.
-            while !focused(&app).is_some_and(|name| name.starts_with("Ellipsis") || name.starts_with("Page")) {
-                app.press(Key::Tab);
-            }
-            app.press(Key::Enter);
-            let now = page.get();
-            assert!(now > 2, "the ellipsis jumped ahead");
-            assert_eq!(focused(&app), Some(now.to_string()), "focus moves to the page it jumped to");
-        });
+        let mut app = pages(24);
+        while focused(&app).as_deref() != Some("2") {
+            app.press(Key::Tab);
+        }
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "2");
+        assert_eq!(focused(&app).as_deref(), Some("2"), "focus stays on page 2");
+        // Tab to the ellipsis after the visible pages, then choose it.
+        while !focused(&app).is_some_and(|name| name.starts_with("Ellipsis") || name.starts_with("Page")) {
+            app.press(Key::Tab);
+        }
+        app.press(Key::Enter);
+        let now: usize = shown(&app).parse().unwrap();
+        assert!(now > 2, "the ellipsis jumped ahead");
+        assert_eq!(focused(&app), Some(now.to_string()), "focus moves to the page it jumped to");
     }
 
     #[test]
     fn breadcrumb_steps_are_links_but_the_last() {
-        let (_root, ()) = root(|cx| {
-            let went = cx.signal("");
-            let view = Breadcrumb::new().child(BreadcrumbItem::new("Home").on_click(move |_| went.set("home"))).child(BreadcrumbItem::new("Library").on_click(move |_| went.set("library"))).child(BreadcrumbItem::new("Data").on_click(move |_| went.set("data"))).into_view();
-            let mut app = Harness::mount(cx, 500.0, 100.0, view);
-            let links: Vec<String> = nodes(&app, Role::Link).into_iter().map(|link| link.name).collect();
-            assert_eq!(links, ["Home", "Library"]);
-            app.click("Data");
-            assert_eq!(went.get(), "");
-            app.click("Library");
-            assert_eq!(went.get(), "library");
-            assert!(app.bounds("Home").x < app.bounds("Library").x);
-        });
+        let went = Rc::new(core::cell::RefCell::new(""));
+        let (w1, w2) = (went.clone(), went.clone());
+        let mut app = Harness::rx(500.0, 100.0, move |_| Breadcrumb::new().step("Home", move |_| *w1.borrow_mut() = "home").step("Library", move |_| *w2.borrow_mut() = "library").current("Data").into());
+        let links: Vec<String> = nodes(&app, Role::Link).into_iter().map(|link| link.name).collect();
+        assert_eq!(links, ["Home", "Library"]);
+        app.click("Data");
+        assert_eq!(*went.borrow(), "");
+        app.click("Library");
+        assert_eq!(*went.borrow(), "library");
+        assert!(app.bounds("Home").x < app.bounds("Library").x);
     }
 }
 
@@ -786,8 +777,8 @@ mod display {
 
     #[test]
     fn description_items_fill_their_span_of_the_row() {
-        let app = Harness::new(600.0, 300.0, |_| {
-            DescriptionList::new().columns(3).bordered(false).w(px(600.0)).item("Name", "Ada", 1).item("Email", "ada@example.com", 2).item("Address", "1 Analytical Way", 3).into_view()
+        let app = Harness::rx(600.0, 300.0, |_| {
+            DescriptionList::new().columns(3).bordered(false).w(px(600.0)).item("Name", "Ada", 1).item("Email", "ada@example.com", 2).item("Address", "1 Analytical Way", 3).into()
         });
         let (name, email, address) = (app.bounds("Name"), app.bounds("Email"), app.bounds("Address"));
         assert_eq!(name.y, email.y, "the first two share a row");
@@ -798,7 +789,7 @@ mod display {
     // gpui-component: empty.rs
     #[test]
     fn test_empty_builder() {
-        let app = Harness::new(400.0, 300.0, |_| Empty::new().title("Replaced title").description("Replaced description").icon(IconName::Inbox).title("Title").description("Description").child(Button::new().id(Ids::B).label("Action")).into_view());
+        let app = Harness::rx(400.0, 300.0, |_| Empty::new().title("Replaced title").description("Replaced description").media(craft_ui::rx::icon(IconName::Inbox)).title("Title").description("Description").action(Button::new("Action").id(Ids::B)).into());
         assert!(app.exists("Title") && app.exists("Description") && app.exists("Action"));
         assert!(!app.exists("Replaced title") && !app.exists("Replaced description"), "a later setter replaces an earlier one");
         assert!(app.bounds("Title").y < app.bounds("Description").y && app.bounds("Description").y < app.bounds("Action").y);
@@ -806,7 +797,7 @@ mod display {
 
     #[test]
     fn media_keeps_intrinsic_width_and_slot_alignment() {
-        let app = Harness::new(400.0, 300.0, |_| Empty::new().media(div().id(Ids::Media).size_10()).title("Nothing here").into_view());
+        let app = Harness::rx(400.0, 300.0, |_| Empty::new().media(div().id(Ids::Media).size_10()).title("Nothing here").into());
         let (media, title) = (app.bounds(Ids::Media), app.bounds("Nothing here"));
         assert_eq!(media.width, 40.0);
         assert!(((media.x + media.width / 2.0) - (title.x + title.width / 2.0)).abs() < 1.0, "centered on the title");
@@ -814,7 +805,7 @@ mod display {
 
     #[test]
     fn group_box_titles_a_group() {
-        let app = Harness::new(400.0, 300.0, |_| GroupBox::new().title("Notifications").outline().child("Email").into_view());
+        let app = Harness::rx(400.0, 300.0, |_| GroupBox::new().title("Notifications").with_variant(craft_ui::components::GroupBoxVariant::Outline).child("Email").into());
         assert!(app.bounds("Notifications").y < app.bounds("Email").y);
         assert_eq!(nodes(&app, Role::Group).len(), 1);
     }
@@ -822,459 +813,448 @@ mod display {
 
 mod dialog {
     use super::*;
+    use craft_ui::components::{CloseReason, Edge};
+    use craft_ui::name::{Id, Part};
+    use craft_ui::rx::text_input::TextInput;
     use std::cell::RefCell;
 
-    /// A button that opens a dialog, and a button beside it.
-    /// A page with a dialog, with motion reduced so entrances settle on
-    /// their first frame, as GPUI-Kit's dialog tests set up their window.
-    fn page<'a>(cx: Cx<'a>, dialog: impl FnOnce(&'a Signal<bool>) -> View<'a>) -> (&'a Signal<bool>, &'a Cell<u32>, Harness) {
-        craft_ui::motion::set_reduced_motion(true);
-        flush();
-        let open = cx.signal(false);
-        let beneath = cx.alloc(Cell::new(0));
-        let view = v_flex()
-            .p_4()
-            .gap_2()
-            .child(Button::new().id(Ids::Open).label("Open").on_click(move |_| open.set(true)))
-            .child(Button::new().id(Ids::Beneath).label("Beneath").on_click(move |_| beneath.set(beneath.get() + 1)))
-            .child(dialog(open))
-            .into_view();
-        (open, beneath, Harness::mount(cx, 800.0, 600.0, view))
+    /// A page with an Open button, a button beside it and a dialog over a
+    /// cell, with motion reduced so entrances settle on their first frame,
+    /// as GPUI-Kit's dialog tests set up their window. The test opens and
+    /// closes it (`set`) and reads it (`is_open`).
+    struct Page {
+        open: HostCell<(u32, bool)>,
+        beneath: Rc<Cell<u32>>,
+        app: Harness,
     }
 
-    fn simple<'a>(open: &'a Signal<bool>) -> View<'a> {
+    impl Page {
+        fn set(&mut self, on: bool) {
+            let (n, _) = self.open.peek();
+            self.open.set((n + 1, on));
+            self.app.frame();
+        }
+        fn is_open(&self) -> bool { self.app.text(Ids::Value) == "true" }
+    }
+
+    fn page(dialog: impl for<'b> FnOnce(&mut Ui<'b>, &'b Input<'static, bool>) -> View<'b> + 'static) -> Page {
+        craft_ui::motion::set_reduced_motion(true);
+        let open = HostCell::new((0u32, false));
+        let beneath = counter();
+        let (host, b) = (open.clone(), beneath.clone());
+        let app = Harness::rx(800.0, 600.0, move |cx| {
+            let cell = cx.input(false);
+            cx.effect(move |cx| host.get(cx), move |cx, (n, on)| if n > 0 { cx[cell] = on });
+            column()
+                .p_4()
+                .gap_2()
+                .child(Button::new("Open").id(Ids::Open).on_click(move |cx| cx[cell] = true))
+                .child(Button::new("Beneath").id(Ids::Beneath).on_click(move |_| bump(&b)))
+                .child(text(move |cx| format!("{}", cx[cell])).id(Ids::Value))
+                .child(dialog(cx, cell))
+                .into()
+        });
+        Page { open, beneath, app }
+    }
+
+    fn simple<'b>(_: &mut Ui<'b>, open: &'b Input<'static, bool>) -> View<'b> {
         Dialog::new(open).id(Ids::D)
             .title("Edit profile")
             .description("Make changes to your profile.")
             .content(|cx| {
-                let name = cx.signal(String::new());
-                v_flex().gap_2().child(TextInput::new(name).id(Ids::Name).placeholder("Name")).into_view()
+                let name = cx.input(String::new());
+                column().gap_2().child(TextInput::new(name).id(Ids::Name).placeholder("Name")).into()
             })
-            .footer(move |_| Button::new().id(Ids::Save).label("Save").on_click(move |_| open.set(false)).into_view())
-            .into_view()
+            .footer(move |_| Button::new("Save").id(Ids::Save).on_click(move |cx| cx[open] = false).into())
+            .into()
     }
 
     // gpui-base: dialog.rs
     #[test]
     fn a_dialog_takes_an_accessible_name() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, app) = page(cx, simple);
-            assert!(nodes(&app, Role::Dialog).is_empty());
-            open.set(true);
-            assert_eq!(node(&app, Role::Dialog).name, "Edit profile");
-        });
+        let mut p = page(simple);
+        assert!(nodes(&p.app, Role::Dialog).is_empty());
+        p.set(true);
+        assert_eq!(node(&p.app, Role::Dialog).name, "Edit profile");
     }
 
     #[test]
     fn close_trigger_supplies_accessible_button() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, mut app) = page(cx, simple);
-            open.set(true);
-            assert!(nodes(&app, Role::Button).iter().any(|b| b.name == "Close"));
-            app.click(Id::new(Ids::D).child(Part::Close));
-            assert!(!open.get());
-        });
+        let mut p = page(simple);
+        p.set(true);
+        assert!(nodes(&p.app, Role::Button).iter().any(|b| b.name == "Close"));
+        p.app.click(Id::new(Ids::D).child(Part::Close));
+        assert!(!p.is_open());
     }
 
     #[test]
     fn close_trigger_activates_once_and_respects_cancel_veto() {
-        let (_root, ()) = root(|cx| {
-            let requests = cx.alloc(RefCell::new(Vec::new()));
-            let allow = cx.alloc(Cell::new(false));
-            let (open, _, mut app) = page(cx, move |open| {
-                Dialog::new(open).id(Ids::D)
-                    .title("Unsaved changes")
-                    .on_close_request(move |reason| {
-                        requests.borrow_mut().push(reason);
-                        allow.get()
-                    })
-                    .into_view()
-            });
-            open.set(true);
-            app.click(Id::new(Ids::D).child(Part::Close));
-            assert!(open.get(), "vetoed");
-            allow.set(true);
-            app.click(Id::new(Ids::D).child(Part::Close));
-            assert!(!open.get());
-            assert_eq!(*requests.borrow(), [CloseReason::CloseButton, CloseReason::CloseButton], "once per activation");
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let allow = Rc::new(Cell::new(false));
+        let (r, a) = (requests.clone(), allow.clone());
+        let mut p = page(move |_, open| {
+            Dialog::new(open).id(Ids::D)
+                .title("Unsaved changes")
+                .on_close_request(move |_, reason| {
+                    r.borrow_mut().push(reason);
+                    a.get()
+                })
+                .into()
         });
+        p.set(true);
+        p.app.click(Id::new(Ids::D).child(Part::Close));
+        assert!(p.is_open(), "vetoed");
+        allow.set(true);
+        p.app.click(Id::new(Ids::D).child(Part::Close));
+        assert!(!p.is_open());
+        assert_eq!(*requests.borrow(), [CloseReason::CloseButton, CloseReason::CloseButton], "once per activation");
     }
 
     #[test]
     fn trigger_opens_shared_handle_and_reports_reason() {
-        let (_root, ()) = root(|cx| {
-            let reasons = cx.alloc(RefCell::new(Vec::new()));
-            let (open, _, mut app) = page(cx, move |open| Dialog::new(open).id(Ids::D).title("T").on_close_request(move |reason| {
-                reasons.borrow_mut().push(reason);
-                true
-            }).into_view());
-            app.click("Open");
-            assert!(open.get());
-            app.press(Key::Escape);
-            app.click("Open");
-            app.click((4.0, 590.0));
-            assert_eq!(*reasons.borrow(), [CloseReason::Escape, CloseReason::Backdrop]);
-            assert!(!open.get());
-        });
+        let reasons = Rc::new(RefCell::new(Vec::new()));
+        let r = reasons.clone();
+        let mut p = page(move |_, open| Dialog::new(open).id(Ids::D).title("T").on_close_request(move |_, reason| {
+            r.borrow_mut().push(reason);
+            true
+        }).into());
+        p.app.click("Open");
+        assert!(p.is_open());
+        p.app.press(Key::Escape);
+        p.app.click("Open");
+        p.app.click((4.0, 590.0));
+        assert_eq!(*reasons.borrow(), [CloseReason::Escape, CloseReason::Backdrop]);
+        assert!(!p.is_open());
     }
 
     #[test]
     fn the_backdrop_fills_the_host() {
-        let (_root, ()) = root(|cx| {
-            let (open, beneath, mut app) = page(cx, simple);
-            open.set(true);
-            let target = app.bounds("Beneath");
-            app.click((target.x + 4.0, target.y + 4.0));
-            assert_eq!(beneath.get(), 0, "the backdrop covers what is beneath");
-            assert!(!open.get(), "and a press on it closes the dialog");
-        });
+        let mut p = page(simple);
+        p.set(true);
+        let target = p.app.bounds("Beneath");
+        p.app.click((target.x + 4.0, target.y + 4.0));
+        assert_eq!(p.beneath.get(), 0, "the backdrop covers what is beneath");
+        assert!(!p.is_open(), "and a press on it closes the dialog");
     }
 
     #[test]
     fn pressing_the_popup_does_not_dismiss() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, mut app) = page(cx, simple);
-            open.set(true);
-            app.click("Make changes to your profile.");
-            assert!(open.get());
-        });
+        let mut p = page(simple);
+        p.set(true);
+        p.app.click("Make changes to your profile.");
+        assert!(p.is_open());
     }
 
     #[test]
     fn the_popup_is_centered_by_default() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, app) = page(cx, |open| Dialog::new(open).id(Ids::D).title("Centered").width(400.0).centered().into_view());
-            open.set(true);
-            let panel = app.bounds(Ids::D);
-            assert!((panel.x + panel.width / 2.0 - 400.0).abs() < 1.0, "{panel:?}");
-            assert!((panel.y + panel.height / 2.0 - 300.0).abs() < 1.0, "{panel:?}");
-        });
+        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title("Centered").width(400.0).centered().into());
+        p.set(true);
+        let panel = p.app.bounds(Ids::D);
+        assert!((panel.x + panel.width / 2.0 - 400.0).abs() < 1.0, "{panel:?}");
+        assert!((panel.y + panel.height / 2.0 - 300.0).abs() < 1.0, "{panel:?}");
     }
 
     // gpui-component: dialog/dialog.rs
     #[test]
     fn a_dialog_larger_than_the_window_stays_inside_it() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, app) = page(cx, |open| Dialog::new(open).id(Ids::D).title("Wide").width(1400.0).into_view());
-            open.set(true);
-            let panel = app.bounds(Ids::D);
-            assert!(panel.x >= 0.0 && panel.x + panel.width <= 800.0, "{panel:?}");
-        });
+        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title("Wide").width(1400.0).into());
+        p.set(true);
+        let panel = p.app.bounds(Ids::D);
+        assert!(panel.x >= 0.0 && panel.x + panel.width <= 800.0, "{panel:?}");
     }
 
     #[test]
     fn closing_the_top_dialog_leaves_the_one_below_mounted() {
-        let (_root, ()) = root(|cx| {
-            let second = cx.signal(false);
-            let (open, _, mut app) = page(cx, move |open| {
-                v_flex()
-                    .child(Dialog::new(open).id(Ids::First).title("First").content(move |_| Button::new().id(Ids::More).label("More").on_click(move |_| second.set(true)).into_view()))
-                    .child(Dialog::new(second).id(Ids::Second).title("Second"))
-                    .into_view()
-            });
-            open.set(true);
-            app.click("More");
-            assert_eq!(nodes(&app, Role::Dialog).len(), 2);
-            app.press(Key::Escape);
-            assert!(open.get() && !second.get(), "Escape closes the top one");
-            assert_eq!(focused(&app).as_deref(), Some("More"), "focus returns to what opened it");
+        let mut p = page(|cx, open| {
+            let second = cx.input(false);
+            column()
+                .child(Dialog::new(open).id(Ids::First).title("First").content(move |_| Button::new("More").id(Ids::More).on_click(move |cx| cx[second] = true).into()))
+                .child(Dialog::new(second).id(Ids::Second).title("Second"))
+                .child(text(move |cx| format!("{}", cx[second])).id(Ids::SecondContent))
+                .into()
         });
+        p.set(true);
+        p.app.click("More");
+        assert_eq!(nodes(&p.app, Role::Dialog).len(), 2);
+        p.app.press(Key::Escape);
+        assert!(p.is_open() && p.app.text(Ids::SecondContent) == "false", "Escape closes the top one");
+        assert_eq!(focused(&p.app).as_deref(), Some("More"), "focus returns to what opened it");
     }
 
     #[test]
     fn closing_dialog_does_not_block_input_beneath_it() {
-        let (_root, ()) = root(|cx| {
-            let (open, beneath, mut app) = page(cx, simple);
-            open.set(true);
-            app.press(Key::Escape);
-            app.click("Beneath");
-            assert_eq!(beneath.get(), 1);
-        });
+        let mut p = page(simple);
+        p.set(true);
+        p.app.press(Key::Escape);
+        p.app.click("Beneath");
+        assert_eq!(p.beneath.get(), 1);
     }
 
     #[test]
     fn focus_moves_in_cycles_inside_and_returns_to_the_trigger() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, mut app) = page(cx, simple);
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("Open"));
-            app.press(Key::Enter);
-            assert!(open.get());
-            assert_eq!(focused(&app).as_deref(), Some("Name"), "focus moves to the first field");
-            let mut seen = Vec::new();
-            for _ in 0..4 {
-                app.press(Key::Tab);
-                seen.push(focused(&app).unwrap_or_default());
-            }
-            assert_eq!(seen, ["Save", "Close", "Name", "Save"], "Tab cycles inside the dialog");
-            app.press(Key::Escape);
-            assert_eq!(focused(&app).as_deref(), Some("Open"), "focus returns to the trigger");
-        });
+        let mut p = page(simple);
+        p.app.press(Key::Tab);
+        assert_eq!(focused(&p.app).as_deref(), Some("Open"));
+        p.app.press(Key::Enter);
+        assert!(p.is_open());
+        assert_eq!(focused(&p.app).as_deref(), Some("Name"), "focus moves to the first field");
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            p.app.press(Key::Tab);
+            seen.push(focused(&p.app).unwrap_or_default());
+        }
+        assert_eq!(seen, ["Save", "Close", "Name", "Save"], "Tab cycles inside the dialog");
+        p.app.press(Key::Escape);
+        assert_eq!(focused(&p.app).as_deref(), Some("Open"), "focus returns to the trigger");
     }
 
     // gpui-base: alert_dialog.rs
     #[test]
     fn backdrop_is_not_closable_by_default() {
-        let (_root, ()) = root(|cx| {
-            let confirmed = cx.alloc(Cell::new(false));
-            let (open, _, mut app) = page(cx, move |open| {
-                AlertDialog::new(open).id(Ids::Delete)
-                    .title("Delete project?")
-                    .description("This can't be undone.")
-                    .ok_text("Delete")
-                    .danger()
-                    .on_ok(move || {
-                        confirmed.set(true);
-                        true
-                    })
-                    .into_view()
-            });
-            open.set(true);
-            assert_eq!(node(&app, Role::AlertDialog).name, "Delete project?");
-            app.click((4.0, 590.0));
-            assert!(open.get(), "the backdrop does not close it");
-            assert_eq!(focused(&app).as_deref(), Some("Cancel"), "the safe choice has focus");
-            // Unlike GPUI-Kit's, Escape cancels it (WAI-ARIA's alert dialog
-            // pattern), never confirming.
-            app.press(Key::Escape);
-            assert!(!open.get() && !confirmed.get(), "Escape cancels");
-            open.set(true);
-            app.click("Delete");
-            assert!(confirmed.get() && !open.get());
+        let confirmed = Rc::new(Cell::new(false));
+        let c = confirmed.clone();
+        let mut p = page(move |_, open| {
+            AlertDialog::new(open).id(Ids::Delete)
+                .title("Delete project?")
+                .description("This can't be undone.")
+                .ok_text("Delete")
+                .danger()
+                .on_ok(move |_| {
+                    c.set(true);
+                    true
+                })
+                .into()
         });
+        p.set(true);
+        assert_eq!(node(&p.app, Role::AlertDialog).name, "Delete project?");
+        p.app.click((4.0, 590.0));
+        assert!(p.is_open(), "the backdrop does not close it");
+        assert_eq!(focused(&p.app).as_deref(), Some("Cancel"), "the safe choice has focus");
+        // Unlike GPUI-Kit's, Escape cancels it (WAI-ARIA's alert dialog
+        // pattern), never confirming.
+        p.app.press(Key::Escape);
+        assert!(!p.is_open() && !confirmed.get(), "Escape cancels");
+        p.set(true);
+        p.app.click("Delete");
+        assert!(confirmed.get() && !p.is_open());
     }
 
     // gpui-component: dialog/alert_dialog.rs
     #[test]
     fn the_direct_builders_match_button_props() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, mut app) = page(cx, |open| AlertDialog::new(open).id(Ids::A).title("Sure?").ok_text("Yes").cancel_text(None).into_view());
-            open.set(true);
-            assert!(app.exists("Yes") && !app.exists("Cancel"));
-            app.click("Yes");
-            assert!(!open.get());
-        });
+        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title("Sure?").ok_text("Yes").cancel_text(None).into());
+        p.set(true);
+        assert!(p.app.exists("Yes") && !p.app.exists("Cancel"));
+        p.app.click("Yes");
+        assert!(!p.is_open());
     }
 
     #[test]
     fn escape_cancels_an_alert_but_its_backdrop_does_not() {
-        let (_root, ()) = root(|cx| {
-            let cancelled = cx.alloc(Cell::new(0));
-            let (open, _, mut app) = page(cx, move |open| AlertDialog::new(open).id(Ids::A).title("Delete?").on_cancel(move || cancelled.set(cancelled.get() + 1)).into_view());
-            open.set(true);
-            app.click((5.0, 5.0));
-            assert!(open.get(), "a press on the backdrop leaves the question open");
-            app.press(Key::Escape);
-            assert!(!open.get(), "Escape closes it");
-            assert_eq!(cancelled.get(), 1, "as Cancel would: on_cancel ran");
-        });
-        let (_root, ()) = root(|cx| {
-            let (open, _, mut app) = page(cx, |open| AlertDialog::new(open).id(Ids::A).title("Delete?").keyboard(false).into_view());
-            open.set(true);
-            app.press(Key::Escape);
-            assert!(open.get(), "keyboard(false): Escape does nothing");
-        });
+        let cancelled = counter();
+        let c = cancelled.clone();
+        let mut p = page(move |_, open| AlertDialog::new(open).id(Ids::A).title("Delete?").on_cancel(move |_| bump(&c)).into());
+        p.set(true);
+        p.app.click((5.0, 5.0));
+        assert!(p.is_open(), "a press on the backdrop leaves the question open");
+        p.app.press(Key::Escape);
+        assert!(!p.is_open(), "Escape closes it");
+        assert_eq!(cancelled.get(), 1, "as Cancel would: on_cancel ran");
+
+        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title("Delete?").keyboard(false).into());
+        p.set(true);
+        p.app.press(Key::Escape);
+        assert!(p.is_open(), "keyboard(false): Escape does nothing");
     }
 
     // gpui-base: sheet.rs
     #[test]
     fn overlay_close_requests_then_notifies() {
-        let (_root, ()) = root(|cx| {
-            let reasons = cx.alloc(RefCell::new(Vec::new()));
-            let (open, _, mut app) = page(cx, move |open| Sheet::new(open).id(Ids::S).title("Filters").on_close_request(move |reason| {
-                reasons.borrow_mut().push(reason);
-                true
-            }).into_view());
-            open.set(true);
-            let panel = app.bounds(Ids::S);
-            assert_eq!((panel.x + panel.width, panel.height), (800.0, 600.0), "against the right edge, full height");
-            app.click((10.0, 10.0));
-            assert_eq!(*reasons.borrow(), [CloseReason::Backdrop]);
-            assert!(!open.get());
-        });
+        let reasons = Rc::new(RefCell::new(Vec::new()));
+        let r = reasons.clone();
+        let mut p = page(move |_, open| Sheet::new(open).id(Ids::S).title("Filters").on_close_request(move |_, reason| {
+            r.borrow_mut().push(reason);
+            true
+        }).into());
+        p.set(true);
+        let panel = p.app.bounds(Ids::S);
+        assert_eq!((panel.x + panel.width, panel.height), (800.0, 600.0), "against the right edge, full height");
+        p.app.click((10.0, 10.0));
+        assert_eq!(*reasons.borrow(), [CloseReason::Backdrop]);
+        assert!(!p.is_open());
     }
 
     #[test]
     fn non_closable_overlay_does_not_request_close() {
-        let (_root, ()) = root(|cx| {
-            let requests = cx.alloc(Cell::new(0));
-            let (open, _, mut app) = page(cx, move |open| Sheet::new(open).id(Ids::S).edge(Edge::Left).overlay_closable(false).on_close_request(move |_| {
-                requests.set(requests.get() + 1);
-                true
-            }).into_view());
-            open.set(true);
-            app.click((790.0, 10.0));
-            assert_eq!(requests.get(), 0);
-            assert!(open.get());
-        });
+        let requests = counter();
+        let r = requests.clone();
+        let mut p = page(move |_, open| Sheet::new(open).id(Ids::S).edge(Edge::Left).backdrop_keeps_open().on_close_request(move |_, _| {
+            bump(&r);
+            true
+        }).into());
+        p.set(true);
+        p.app.click((790.0, 10.0));
+        assert_eq!(requests.get(), 0);
+        assert!(p.is_open());
     }
 
     #[test]
     fn escape_uses_the_same_close_order_and_registers_focus_trap() {
-        let (_root, ()) = root(|cx| {
-            let (open, _, mut app) = page(cx, |open| Sheet::new(open).id(Ids::S).title("Filters").content(|_| Checkbox::new().id(Ids::C).label("Only open").into_view()).into_view());
-            app.click("Open");
-            assert_eq!(focused(&app).as_deref(), Some("Only open"));
-            app.press(Key::Tab);
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("Only open"), "Tab stays in the sheet");
-            app.press(Key::Escape);
-            assert!(!open.get());
-            assert_eq!(focused(&app).as_deref(), Some("Open"));
-        });
+        let mut p = page(|_, open| Sheet::new(open).id(Ids::S).title("Filters").content(|cx| { let on = cx.input(false); Checkbox::new(on).id(Ids::C).label("Only open").into() }).into());
+        p.app.click("Open");
+        assert_eq!(focused(&p.app).as_deref(), Some("Only open"));
+        p.app.press(Key::Tab);
+        p.app.press(Key::Tab);
+        assert_eq!(focused(&p.app).as_deref(), Some("Only open"), "Tab stays in the sheet");
+        p.app.press(Key::Escape);
+        assert!(!p.is_open());
+        assert_eq!(focused(&p.app).as_deref(), Some("Open"));
     }
 }
 
 mod menu {
     use super::*;
+    use craft_ui::name::{Id, Part};
     use std::cell::RefCell;
 
-    fn dropdown<'a>(cx: Cx<'a>) -> (&'a RefCell<Vec<&'static str>>, &'a Signal<bool>, Harness) {
-        let log = cx.alloc(RefCell::new(Vec::new()));
-        let wrap = cx.signal(false);
-        let view = v_flex()
-            .p_4()
-            .child(
-                DropdownMenu::new().id(Ids::Actions)
-                    .trigger(Button::new().id(Ids::ActionsTrigger).label("Actions").outline())
-                    .menu(move |menu| {
-                        menu.label("Edit")
-                            .item(MenuItem::new("Rename").icon(IconName::Pencil).shortcut(craft_ui::shortcut!("f2")).on_click(move |_| log.borrow_mut().push("rename")))
-                            .item(MenuItem::new("Duplicate").disabled(true).on_click(move |_| log.borrow_mut().push("duplicate")))
-                            .separator()
-                            .menu_with_check("Word wrap", wrap, move |_| wrap.update(|on| *on = !*on))
-                            .item(MenuItem::new("⌫").accessibility_label("Delete").on_click(move |_| log.borrow_mut().push("delete")))
-                    }),
-            )
-            .into_view();
-        (log, wrap, Harness::mount(cx, 600.0, 400.0, view))
+    type Log = Rc<RefCell<Vec<&'static str>>>;
+
+    /// The dropdown; `wrap_on` turns Word wrap on from outside, and its
+    /// state shows under `Ids::Value`.
+    fn dropdown() -> (Log, HostCell<bool>, Harness) {
+        let log: Log = Rc::new(RefCell::new(Vec::new()));
+        let wrap_on = HostCell::new(false);
+        let (l, w) = (log.clone(), wrap_on.clone());
+        let app = Harness::rx(600.0, 400.0, move |cx| {
+            let wrap = cx.input(false);
+            cx.effect(move |cx| w.get(cx), move |cx, on| if on { cx[wrap] = true });
+            let (l1, l2, l3) = (l.clone(), l.clone(), l.clone());
+            column()
+                .p_4()
+                .child(
+                    DropdownMenu::new().id(Ids::Actions)
+                        .trigger(Button::new("Actions").id(Ids::ActionsTrigger).outline())
+                        .menu(move |menu| {
+                            menu.label("Edit")
+                                .entry(MenuItem::new("Rename").icon(IconName::Pencil).shortcut(craft_ui::shortcut!("f2")).on_click(move |_| l1.borrow_mut().push("rename")))
+                                .entry(MenuItem::new("Duplicate").disabled(true).on_click(move |_| l2.borrow_mut().push("duplicate")))
+                                .separator()
+                                .check_item("Word wrap", move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])
+                                .entry(MenuItem::new("⌫").accessibility_label("Delete").on_click(move |_| l3.borrow_mut().push("delete")))
+                        }),
+                )
+                .child(text(move |cx| format!("{}", cx[wrap])).id(Ids::Value))
+                .into()
+        });
+        (log, wrap_on, app)
     }
 
     // gpui-component: menu/context_menu.rs, dropdown_menu.rs
     #[test]
     fn menu_takes_focus_before_its_first_frame() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = dropdown(cx);
-            app.click("Actions");
-            assert_eq!(focused(&app).as_deref(), Some("Rename"), "the first enabled item has focus as the menu opens");
-            assert_eq!(nodes(&app, Role::Menu).len(), 1);
-        });
+        let (_, _, mut app) = dropdown();
+        app.click("Actions");
+        assert_eq!(focused(&app).as_deref(), Some("Rename"), "the first enabled item has focus as the menu opens");
+        assert_eq!(nodes(&app, Role::Menu).len(), 1);
     }
 
     #[test]
     fn shortcut_hint_is_painted_on_the_frame_the_menu_opens() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = dropdown(cx);
-            app.click("Actions");
-            assert!(app.exists("F2"));
-        });
+        let (_, _, mut app) = dropdown();
+        app.click("Actions");
+        assert!(app.exists("F2"));
     }
 
     #[test]
     fn item_click_fires_once_from_rows_without_an_id() {
-        let (_root, ()) = root(|cx| {
-            let (log, _, mut app) = dropdown(cx);
-            app.click("Actions");
-            app.click("Rename");
-            assert_eq!(*log.borrow(), ["rename"]);
-            assert!(nodes(&app, Role::Menu).is_empty(), "choosing closes the menu");
-        });
+        let (log, _, mut app) = dropdown();
+        app.click("Actions");
+        app.click("Rename");
+        assert_eq!(*log.borrow(), ["rename"]);
+        assert!(nodes(&app, Role::Menu).is_empty(), "choosing closes the menu");
     }
 
     #[test]
     fn action_bubbles_from_trigger_and_focus_restores_on_dismiss() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = dropdown(cx);
-            app.press(Key::Tab);
-            app.press(Key::Enter);
-            assert_eq!(focused(&app).as_deref(), Some("Rename"));
-            app.press(Key::Escape);
-            assert!(nodes(&app, Role::Menu).is_empty());
-            assert_eq!(focused(&app).as_deref(), Some("Actions"), "focus goes back to the trigger");
-        });
+        let (_, _, mut app) = dropdown();
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        assert_eq!(focused(&app).as_deref(), Some("Rename"));
+        app.press(Key::Escape);
+        assert!(nodes(&app, Role::Menu).is_empty());
+        assert_eq!(focused(&app).as_deref(), Some("Actions"), "focus goes back to the trigger");
     }
 
     #[test]
     fn arrows_skip_disabled_items_and_enter_chooses() {
-        let (_root, ()) = root(|cx| {
-            let (log, wrap, mut app) = dropdown(cx);
-            app.press(Key::Tab);
-            app.press(Key::Down);
-            assert_eq!(focused(&app).as_deref(), Some("Rename"), "Down on the trigger opens the menu");
-            app.press(Key::Down);
-            assert_eq!(focused(&app).as_deref(), Some("Word wrap"), "Duplicate is disabled");
-            app.press(Key::Enter);
-            assert!(wrap.get());
-            app.press(Key::Enter);
-            app.press(Key::End);
-            assert_eq!(focused(&app).as_deref(), Some("Delete"));
-            app.press(Key::Down);
-            assert_eq!(focused(&app).as_deref(), Some("Rename"), "wraps");
-            app.press(Key::Space);
-            assert_eq!(*log.borrow(), ["rename"]);
-            assert_eq!(focused(&app).as_deref(), Some("Actions"));
-        });
+        let (log, _, mut app) = dropdown();
+        app.press(Key::Tab);
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Rename"), "Down on the trigger opens the menu");
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Word wrap"), "Duplicate is disabled");
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "true");
+        app.press(Key::Enter);
+        app.press(Key::End);
+        assert_eq!(focused(&app).as_deref(), Some("Delete"));
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Rename"), "wraps");
+        app.press(Key::Space);
+        assert_eq!(*log.borrow(), ["rename"]);
+        assert_eq!(focused(&app).as_deref(), Some("Actions"));
     }
 
     #[test]
     fn checked_items_report_their_state() {
-        let (_root, ()) = root(|cx| {
-            let (_, wrap, mut app) = dropdown(cx);
-            wrap.set(true);
-            app.click("Actions");
-            let items: Vec<_> = nodes(&app, Role::MenuItem).into_iter().map(|item| (item.name, item.checked, item.disabled)).collect();
-            assert_eq!(
-                items,
-                [("Rename".to_string(), None, false), ("Duplicate".to_string(), None, true), ("Word wrap".to_string(), Some(true), false), ("Delete".to_string(), None, false)]
-            );
-        });
+        let (_, wrap, mut app) = dropdown();
+        wrap.set(true);
+        app.click("Actions");
+        let items: Vec<_> = nodes(&app, Role::MenuItem).into_iter().map(|item| (item.name, item.checked, item.disabled)).collect();
+        assert_eq!(
+            items,
+            [(String::from("Rename"), None, false), (String::from("Duplicate"), None, true), (String::from("Word wrap"), Some(true), false), (String::from("Delete"), None, false)]
+        );
     }
 
     #[test]
     fn tab_closes_the_menu() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = dropdown(cx);
-            app.click("Actions");
-            app.press(Key::Tab);
-            assert!(nodes(&app, Role::Menu).is_empty());
-        });
+        let (_, _, mut app) = dropdown();
+        app.click("Actions");
+        app.press(Key::Tab);
+        assert!(nodes(&app, Role::Menu).is_empty());
     }
 
     // gpui-component: menu/menu_item.rs, popup_menu.rs
     #[test]
     fn aria_label_sets_accessible_name() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = dropdown(cx);
-            app.click("Actions");
-            assert!(nodes(&app, Role::MenuItem).iter().any(|item| item.name == "Delete"));
-        });
+        let (_, _, mut app) = dropdown();
+        app.click("Actions");
+        assert!(nodes(&app, Role::MenuItem).iter().any(|item| item.name == "Delete"));
     }
 
     #[test]
     fn popup_menu_item_a11y_label_uses_visible_label() {
-        let (_root, ()) = root(|cx| {
-            let (_, _, mut app) = dropdown(cx);
-            app.click("Actions");
-            assert_eq!(nodes(&app, Role::MenuItem)[0].name, "Rename");
-        });
+        let (_, _, mut app) = dropdown();
+        app.click("Actions");
+        assert_eq!(nodes(&app, Role::MenuItem)[0].name, "Rename");
     }
 
     #[test]
     fn context_menu_opens_at_the_pointer() {
-        let (_root, ()) = root(|cx| {
-            let log = cx.alloc(RefCell::new(Vec::new()));
-            let view = ContextMenu::new().id(Ids::Canvas).menu(move |menu| menu.menu("Paste", move |_| log.borrow_mut().push("paste"))).child(div().id(Ids::Area).size(px(300.0)).bg(colors().muted)).into_view();
-            let mut app = Harness::mount(cx, 600.0, 400.0, view);
-            app.right_click((120.0, 80.0));
-            let menu = app.bounds(Id::new(Ids::Canvas).child(Part::Content));
-            assert_eq!((menu.x, menu.y), (120.0, 80.0));
-            assert_eq!(focused(&app).as_deref(), Some("Paste"));
-            app.click((500.0, 350.0));
-            assert!(!app.exists(Id::new(Ids::Canvas).child(Part::Content)), "a press outside closes it");
-            app.right_click((40.0, 40.0));
-            app.press(Key::Enter);
-            assert_eq!(*log.borrow(), ["paste"]);
-        });
+        let log: Log = Rc::new(RefCell::new(Vec::new()));
+        let l = log.clone();
+        let mut app = Harness::rx(600.0, 400.0, move |_| ContextMenu::new().id(Ids::Canvas).menu(move |menu| menu.item("Paste", move |_| l.borrow_mut().push("paste"))).child(div().id(Ids::Area).size(px(300.0)).bg(craft_ui::theme::colors().muted)).into());
+        app.right_click((120.0, 80.0));
+        let menu = app.bounds(Id::new(Ids::Canvas).child(Part::Content));
+        assert_eq!((menu.x, menu.y), (120.0, 80.0));
+        assert_eq!(focused(&app).as_deref(), Some("Paste"));
+        app.click((500.0, 350.0));
+        app.advance(craft_ui::motion::Motion::Fast.ms() + 1.0);
+        assert!(!app.exists(Id::new(Ids::Canvas).child(Part::Content)), "a press outside closes it");
+        app.right_click((40.0, 40.0));
+        app.press(Key::Enter);
+        assert_eq!(*log.borrow(), ["paste"]);
     }
 }
 
@@ -1283,10 +1263,21 @@ mod select {
 
     const FRUIT: [&str; 5] = ["Apple", "Banana", "Cherry", "Durian", "Elderberry"];
 
-    fn select<'a>(cx: Cx<'a>, initial: Option<&'static str>, configure: impl FnOnce(Select<'a, &'static str>) -> Select<'a, &'static str>) -> (&'a Signal<Option<&'static str>>, Harness) {
-        let value = cx.signal(initial);
-        let view = v_flex().p_4().gap_2().child(configure(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()).placeholder("Pick a fruit"))).child(Button::new().id(Ids::After).label("After")).into_view();
-        (value, Harness::mount(cx, 500.0, 500.0, view))
+    /// A select over a cell starting at `initial`, then an After button;
+    /// the value shows under `Ids::Value` (`{:?}`), and `outside` sets it.
+    fn select(initial: Option<&'static str>, configure: impl for<'b> FnOnce(Select<'b, &'static str>) -> Select<'b, &'static str> + 'static) -> (HostCell<Option<Option<&'static str>>>, Harness) {
+        let outside = HostCell::new(None);
+        let o = outside.clone();
+        let app = Harness::rx(500.0, 500.0, move |cx| {
+            let value = cx.input(initial);
+            cx.effect(move |cx| o.get(cx), move |cx, set| if let Some(v) = set { cx[value] = v });
+            column().p_4().gap_2()
+                .child(configure(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()).placeholder("Pick a fruit")))
+                .child(Button::new("After").id(Ids::After))
+                .child(text(move |cx| format!("{:?}", cx[value])).id(Ids::Value))
+                .into()
+        });
+        (outside, app)
     }
 
     fn open(app: &Harness) -> bool {
@@ -1296,203 +1287,233 @@ mod select {
     // gpui-base: select.rs
     #[test]
     fn arrows_open_and_transfer_focus_to_content() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = select(cx, Some("Cherry"), |s| s);
-            app.press(Key::Tab);
-            app.press(Key::Down);
-            assert!(open(&app));
-            assert_eq!(focused(&app).as_deref(), Some("Cherry"), "the chosen item has focus");
-            app.press(Key::Down);
-            assert_eq!(focused(&app).as_deref(), Some("Durian"));
-            app.press(Key::Home);
-            assert_eq!(focused(&app).as_deref(), Some("Apple"));
-        });
+        let (_, mut app) = select(Some("Cherry"), |s| s);
+        app.press(Key::Tab);
+        app.press(Key::Down);
+        assert!(open(&app));
+        assert_eq!(focused(&app).as_deref(), Some("Cherry"), "the chosen item has focus");
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Durian"));
+        app.press(Key::Home);
+        assert_eq!(focused(&app).as_deref(), Some("Apple"));
     }
 
     #[test]
     fn confirm_opens_a_closed_select() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = select(cx, None, |s| s);
-            app.press(Key::Tab);
-            app.press(Key::Enter);
-            assert!(open(&app));
-            assert_eq!(focused(&app).as_deref(), Some("Apple"), "nothing chosen: the first item");
-        });
+        let (_, mut app) = select(None, |s| s);
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        assert!(open(&app));
+        assert_eq!(focused(&app).as_deref(), Some("Apple"), "nothing chosen: the first item");
     }
 
     #[test]
     fn space_opens_and_confirms_a_non_searchable_select() {
-        let (_root, ()) = root(|cx| {
-            let (value, mut app) = select(cx, None, |s| s);
-            app.press(Key::Tab);
-            app.press(Key::Space);
-            app.press(Key::Down);
-            app.press(Key::Space);
-            assert_eq!(value.get(), Some("Banana"));
-            assert!(!open(&app));
-        });
+        let (_, mut app) = select(None, |s| s);
+        app.press(Key::Tab);
+        app.press(Key::Space);
+        app.press(Key::Down);
+        app.press(Key::Space);
+        assert_eq!(shown(&app), "Some(\"Banana\")");
+        assert!(!open(&app));
     }
 
     #[test]
     fn space_in_a_select_search_input_remains_text() {
-        let (_root, ()) = root(|cx| {
-            let (value, mut app) = select(cx, None, |s| s.searchable(true));
-            app.click(Ids::Fruit);
-            app.type_text("elder ");
-            assert!(open(&app), "typing a space does not choose");
-            assert_eq!(value.get(), None);
-            let shown: Vec<String> = nodes(&app, Role::Option).into_iter().map(|o| o.name).collect();
-            assert!(shown.is_empty(), "'elder ' (with the space) matches nothing: {shown:?}");
-            app.press(Key::Backspace);
-            let shown: Vec<String> = nodes(&app, Role::Option).into_iter().map(|o| o.name).collect();
-            assert_eq!(shown, ["Elderberry"]);
-            app.press(Key::Enter);
-            assert_eq!(value.get(), Some("Elderberry"), "Enter in the search field takes the first match");
-        });
+        let (_, mut app) = select(None, |s| s.searchable(true));
+        app.click(Ids::Fruit);
+        app.type_text("elder ");
+        assert!(open(&app), "typing a space does not choose");
+        assert_eq!(shown(&app), "None");
+        let options: Vec<String> = nodes(&app, Role::Option).into_iter().map(|o| o.name).collect();
+        assert!(options.is_empty(), "'elder ' (with the space) matches nothing: {options:?}");
+        app.press(Key::Backspace);
+        let options: Vec<String> = nodes(&app, Role::Option).into_iter().map(|o| o.name).collect();
+        assert_eq!(options, ["Elderberry"]);
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "Some(\"Elderberry\")", "Enter in the search field takes the first match");
     }
 
     #[test]
     fn escape_closes_and_restores_trigger_focus() {
-        let (_root, ()) = root(|cx| {
-            let (value, mut app) = select(cx, Some("Banana"), |s| s);
-            app.press(Key::Tab);
-            app.press(Key::Enter);
-            app.press(Key::Down);
-            app.press(Key::Escape);
-            assert!(!open(&app));
-            assert_eq!(value.get(), Some("Banana"), "Escape chooses nothing");
-            assert_eq!(node(&app, Role::Combobox).focused, true);
-        });
+        let (_, mut app) = select(Some("Banana"), |s| s);
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        app.press(Key::Down);
+        app.press(Key::Escape);
+        assert!(!open(&app));
+        assert_eq!(shown(&app), "Some(\"Banana\")", "Escape chooses nothing");
+        assert!(node(&app, Role::Combobox).focused);
     }
 
     #[test]
     fn disabled_select_is_not_keyboard_interactive() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = select(cx, None, |s| s.disabled(true));
-            app.press(Key::Tab);
-            assert_eq!(focused(&app).as_deref(), Some("After"), "Tab passes over it");
-            app.click(Ids::Fruit);
-            assert!(!open(&app));
-            assert!(node(&app, Role::Combobox).disabled);
-        });
+        let (_, mut app) = select(None, |s| s.disabled(|_| true));
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("After"), "Tab passes over it");
+        app.click(Ids::Fruit);
+        assert!(!open(&app));
+        assert!(node(&app, Role::Combobox).disabled);
     }
 
     #[test]
     fn projects_application_owned_accessible_state() {
-        let (_root, ()) = root(|cx| {
-            let (value, app) = select(cx, None, |s| s);
-            let combo = node(&app, Role::Combobox);
-            assert_eq!((combo.name.as_str(), combo.value_text.as_deref(), combo.expanded), ("Pick a fruit", Some(""), Some(false)));
-            value.set(Some("Cherry"));
-            assert_eq!(node(&app, Role::Combobox).value_text.as_deref(), Some("Cherry"));
-        });
+        let (outside, app) = select(None, |s| s);
+        let combo = node(&app, Role::Combobox);
+        assert_eq!((combo.name.as_str(), combo.value_text.as_deref(), combo.expanded), ("Pick a fruit", Some(""), Some(false)));
+        outside.set(Some(Some("Cherry")));
+        assert_eq!(node(&app, Role::Combobox).value_text.as_deref(), Some("Cherry"));
     }
 
     #[test]
     fn confirm_is_consumed_when_opening_and_accepting() {
-        let (_root, ()) = root(|cx| {
-            let submits = cx.alloc(Cell::new(0));
-            let value = cx.signal(None::<&'static str>);
-            let view = div().on_key_down(move |event| if event.key == Key::Enter { submits.set(submits.get() + 1) }).child(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec())).into_view();
-            let mut app = Harness::mount(cx, 400.0, 400.0, view);
-            app.press(Key::Tab);
-            app.press(Key::Enter);
-            app.press(Key::Enter);
-            assert_eq!(value.get(), Some("Apple"));
-            assert_eq!(submits.get(), 0, "neither Enter reaches the form");
+        let submits = counter();
+        let s = submits.clone();
+        let mut app = Harness::rx(400.0, 400.0, move |cx| {
+            let value = cx.input(None::<&'static str>);
+            div().on_key_down(move |_, event| if event.key == Key::Enter { bump(&s) })
+                .child(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()))
+                .child(text(move |cx| format!("{:?}", cx[value])).id(Ids::Value))
+                .into()
         });
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "Some(\"Apple\")");
+        assert_eq!(submits.get(), 0, "neither Enter reaches the form");
     }
 
     // gpui-component: select.rs
     #[test]
     fn an_explicit_accessibility_label_does_not_replace_the_placeholder() {
-        let (_root, ()) = root(|cx| {
-            let (_, app) = select(cx, None, |s| s.accessibility_label("Favorite fruit"));
-            assert_eq!(node(&app, Role::Combobox).name, "Favorite fruit");
-            assert!(app.exists("Pick a fruit"));
-        });
+        let (_, app) = select(None, |s| s.accessibility_label("Favorite fruit"));
+        assert_eq!(node(&app, Role::Combobox).name, "Favorite fruit");
+        assert!(app.exists("Pick a fruit"));
     }
 
     #[test]
     fn test_select_initial_selection_seeds_cursor() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = select(cx, Some("Durian"), |s| s);
-            app.click(Ids::Fruit);
-            assert_eq!(focused(&app).as_deref(), Some("Durian"));
-            let selected: Vec<_> = nodes(&app, Role::Option).into_iter().filter(|o| o.selected == Some(true)).map(|o| o.name).collect();
-            assert_eq!(selected, ["Durian"]);
-        });
+        let (_, mut app) = select(Some("Durian"), |s| s);
+        app.click(Ids::Fruit);
+        assert_eq!(focused(&app).as_deref(), Some("Durian"));
+        let selected: Vec<_> = nodes(&app, Role::Option).into_iter().filter(|o| o.selected == Some(true)).map(|o| o.name).collect();
+        assert_eq!(selected, ["Durian"]);
     }
 
     #[test]
     fn test_select_set_selected_value_clears_search_query() {
-        let (_root, ()) = root(|cx| {
-            let (value, mut app) = select(cx, None, |s| s.searchable(true));
-            app.click(Ids::Fruit);
-            app.type_text("an");
-            app.click("Banana");
-            assert_eq!(value.get(), Some("Banana"));
-            app.click(Ids::Fruit);
-            assert_eq!(nodes(&app, Role::Option).len(), 5, "the search starts empty again");
-        });
+        let (_, mut app) = select(None, |s| s.searchable(true));
+        app.click(Ids::Fruit);
+        app.type_text("an");
+        app.click("Banana");
+        assert_eq!(shown(&app), "Some(\"Banana\")");
+        app.click(Ids::Fruit);
+        assert_eq!(nodes(&app, Role::Option).len(), 5, "the search starts empty again");
     }
 
     #[test]
     fn test_select_accessibility_value_tracks_placeholder_and_selection() {
-        let (_root, ()) = root(|cx| {
-            let (value, mut app) = select(cx, None, |s| s);
-            assert!(app.exists("Pick a fruit"));
-            app.click(Ids::Fruit);
-            app.click("Cherry");
-            assert!(!app.exists("Pick a fruit") && app.exists("Cherry"));
-            assert_eq!(node(&app, Role::Combobox).value_text.as_deref(), Some("Cherry"));
-            value.set(None);
-            assert!(app.exists("Pick a fruit"));
-        });
+        let (outside, mut app) = select(None, |s| s);
+        assert!(app.exists("Pick a fruit"));
+        app.click(Ids::Fruit);
+        app.click("Cherry");
+        assert!(!app.exists("Pick a fruit") && app.exists("Cherry"));
+        assert_eq!(node(&app, Role::Combobox).value_text.as_deref(), Some("Cherry"));
+        outside.set(Some(None));
+        app.frame();
+        assert!(app.exists("Pick a fruit"));
     }
 
     #[test]
     fn replacing_items_reconciles_the_cursor_and_selection() {
-        let (_root, ()) = root(|cx| {
-            let items = cx.signal(FRUIT.to_vec());
-            let value = cx.signal(Some("Cherry"));
-            let view = Select::new(value).id(Ids::Fruit).items(items).into_view();
-            let mut app = Harness::mount(cx, 400.0, 400.0, view);
-            items.set(vec!["Apple", "Cherry"]);
-            app.advance(0.0);
-            assert_eq!(value.get(), Some("Cherry"), "still listed: still chosen");
-            items.set(vec!["Apple", "Banana"]);
-            app.advance(0.0);
-            assert_eq!(value.get(), None, "gone from the list: cleared");
-            app.click(Ids::Fruit);
-            assert_eq!(nodes(&app, Role::Option).len(), 2);
+        let items = HostCell::new(FRUIT.to_vec());
+        let i = items.clone();
+        let mut app = Harness::rx(400.0, 400.0, move |cx| {
+            let value = cx.input(Some("Cherry"));
+            column().child(Select::new(value).id(Ids::Fruit).items_with(move |cx| i.get(cx))).child(text(move |cx| format!("{:?}", cx[value])).id(Ids::Value)).into()
         });
+        items.set(vec!["Apple", "Cherry"]);
+        app.advance(0.0);
+        assert_eq!(shown(&app), "Some(\"Cherry\")", "still listed: still chosen");
+        items.set(vec!["Apple", "Banana"]);
+        app.advance(0.0);
+        assert_eq!(shown(&app), "None", "gone from the list: cleared");
+        app.click(Ids::Fruit);
+        assert_eq!(nodes(&app, Role::Option).len(), 2);
     }
 
     #[test]
     fn disabled_items_cannot_be_confirmed() {
-        let (_root, ()) = root(|cx| {
-            let (value, mut app) = select(cx, None, |s| s.disabled_items(|item| *item == "Banana"));
-            app.click(Ids::Fruit);
-            app.click("Banana");
-            assert_eq!(value.get(), None);
-            app.press(Key::Down);
-            assert_eq!(focused(&app).as_deref(), Some("Cherry"), "Down from Apple passes Banana");
+        let (_, mut app) = select(None, |s| s.disabled_items(|item| *item == "Banana"));
+        app.click(Ids::Fruit);
+        app.click("Banana");
+        assert_eq!(shown(&app), "None");
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Cherry"), "Down from Apple passes Banana");
+    }
+}
+
+/// The notifications the tests name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Toast {
+    Sync,
+    Missing,
+    Disk,
+}
+
+impl craft_ui::name::NotificationKey for Toast {}
+
+/// What a test does to the toasts from outside the app.
+enum Op {
+    Push(craft_ui::components::Notification),
+    DismissNamed(Toast),
+    Clear,
+}
+
+/// The toasts' handle from outside: ops queued, applied at the next
+/// settle; their count shows under `Ids::Value`.
+#[derive(Clone)]
+struct Driver { ops: Rc<core::cell::RefCell<Vec<Op>>>, due: HostCell<u32> }
+
+impl Driver {
+    fn new() -> Self { Driver { ops: Rc::new(core::cell::RefCell::new(Vec::new())), due: HostCell::new(0) } }
+    fn send(&self, op: Op) { self.ops.borrow_mut().push(op); self.due.update(|n| *n += 1); }
+    /// In the app: applies the queued ops to `toasts`.
+    fn attach<'b>(&self, cx: &mut Ui<'b>, toasts: &'b Toasts<'b>) {
+        let (ops, due) = (self.ops.clone(), self.due.clone());
+        cx.effect(move |cx| due.get(cx), move |cx, _| {
+            for op in ops.borrow_mut().drain(..) {
+                match op {
+                    Op::Push(n) => { toasts.push(cx.ctx(), n); }
+                    Op::DismissNamed(key) => toasts.dismiss_named(cx.ctx(), key),
+                    Op::Clear => toasts.clear(cx.ctx()),
+                }
+            }
         });
     }
 }
 
+fn count(app: &Harness) -> usize { app.text(Ids::Value).parse().unwrap() }
+
 mod notification {
     use super::*;
+    use craft_ui::components::{AlertVariant, Notification, ToastId};
+    use craft_ui::name::{Id, Part};
 
-    fn app<'a>(cx: Cx<'a>) -> (&'a Notifications<'a>, Harness) {
-        let list = cx.notifications();
-        let view = v_flex()
-            .p_4()
-            .child(Button::new().id(Ids::Save).label("Save").on_click(move |_| list.push(Notification::success("Your changes were saved.").title("Saved"))))
-            .child(Toaster::new(list))
-            .into_view();
-        (list, Harness::mount(cx, 800.0, 600.0, view))
+    fn app() -> (Driver, Harness) {
+        let driver = Driver::new();
+        let d = driver.clone();
+        let app = Harness::rx(800.0, 600.0, move |cx| {
+            let toasts = Toasts::new(cx);
+            d.attach(cx, toasts);
+            column()
+                .p_4()
+                .child(Button::new("Save").id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Your changes were saved.").title("Saved")); }))
+                .child(text(move |cx| format!("{}", toasts.len(cx))).id(Ids::Value))
+                .child(toaster(toasts))
+                .into()
+        });
+        (driver, app)
     }
 
     // gpui-component: notification.rs
@@ -1506,126 +1527,118 @@ mod notification {
 
     #[test]
     fn toast_exposes_alert_semantics() {
-        let (_root, ()) = root(|cx| {
-            let (_, mut app) = app(cx);
-            app.click("Save");
-            let alert = node(&app, Role::Alert);
-            assert!(alert.bounds.x + alert.bounds.width <= 800.0 - 15.0 && alert.bounds.y + alert.bounds.height <= 600.0 - 15.0, "bottom right: {:?}", alert.bounds);
-            assert!(app.exists("Saved") && app.exists("Your changes were saved."));
-        });
+        let (_, mut app) = app();
+        app.click("Save");
+        let alert = node(&app, Role::Alert);
+        assert!(alert.bounds.x + alert.bounds.width <= 800.0 - 15.0 && alert.bounds.y + alert.bounds.height <= 600.0 - 15.0, "bottom right: {:?}", alert.bounds);
+        assert!(app.exists("Saved") && app.exists("Your changes were saved."));
     }
 
     #[test]
     fn closing_toast_stays_mounted_until_its_transition_finishes() {
-        let (_root, ()) = root(|cx| {
-            let (list, mut app) = app(cx);
-            app.click("Save");
-            app.advance(500.0);
-            app.click(Id::new(Part::Toaster).child(ToastId::Auto(1)).child(Part::Close));
-            assert_eq!(list.len(), 1, "still mounted while it leaves");
-            app.advance(300.0);
-            assert_eq!(list.len(), 0);
-            assert!(nodes(&app, Role::Alert).is_empty());
-        });
+        let (_, mut app) = app();
+        app.click("Save");
+        app.advance(500.0);
+        app.click(Id::new(Part::Toaster).child(ToastId::Auto(1)).child(Part::Close));
+        assert_eq!(count(&app), 1, "still mounted while it leaves");
+        app.advance(300.0);
+        assert_eq!(count(&app), 0);
+        assert!(nodes(&app, Role::Alert).is_empty());
     }
 
     #[test]
     fn lifecycle_clock_runs_only_while_a_notification_is_mounted() {
-        let (_root, ()) = root(|cx| {
-            let (list, mut app) = app(cx);
-            app.click("Save");
-            app.advance(4000.0);
-            assert_eq!(list.len(), 1);
-            app.advance(2000.0);
-            assert_eq!(list.len(), 0, "closed itself after 5 s and its exit");
-            app.advance(10_000.0);
-            app.click("Save");
-            app.advance(1000.0);
-            assert_eq!(list.len(), 1, "a later one starts its own clock");
-        });
+        let (_, mut app) = app();
+        app.click("Save");
+        app.advance(4000.0);
+        assert_eq!(count(&app), 1);
+        app.advance(2000.0);
+        assert_eq!(count(&app), 0, "closed itself after 5 s and its exit");
+        app.advance(10_000.0);
+        app.click("Save");
+        app.advance(1000.0);
+        assert_eq!(count(&app), 1, "a later one starts its own clock");
     }
 
     #[test]
     fn focus_pauses_autohide_and_present_phase_is_projected() {
-        let (_root, ()) = root(|cx| {
-            let (list, mut app) = app(cx);
-            app.click("Save");
-            app.advance(500.0);
-            let toast = node(&app, Role::Alert).bounds;
-            app.hover((toast.x + 10.0, toast.y + 10.0));
-            app.advance(20_000.0);
-            assert_eq!(list.len(), 1, "hovering pauses the timeout");
-            app.hover((10.0, 500.0));
-            app.advance(6000.0);
-            assert_eq!(list.len(), 0);
-        });
+        let (_, mut app) = app();
+        app.click("Save");
+        app.advance(500.0);
+        let toast = node(&app, Role::Alert).bounds;
+        app.hover((toast.x + 10.0, toast.y + 10.0));
+        app.advance(20_000.0);
+        assert_eq!(count(&app), 1, "hovering pauses the timeout");
+        app.hover((10.0, 500.0));
+        app.advance(6000.0);
+        assert_eq!(count(&app), 0);
     }
 
     #[test]
     fn close_with_id_and_element_id_removes_only_matching_key() {
-        let (_root, ()) = root(|cx| {
-            let (list, mut app) = app(cx);
-            list.push(Notification::info("Syncing 1 of 3").id(Toast::Sync).autohide(None));
-            list.push(Notification::info("Other"));
-            list.push(Notification::info("Syncing 2 of 3").id(Toast::Sync).autohide(None));
-            app.advance(0.0);
-            assert!(!app.exists("Syncing 1 of 3") && app.exists("Syncing 2 of 3") && app.exists("Other"), "the same id replaces");
-            list.dismiss(&ToastId::named(Toast::Sync));
-            app.advance(300.0);
-            assert!(!app.exists("Syncing 2 of 3") && app.exists("Other"));
-            app.advance(60_000.0);
-            assert_eq!(list.len(), 0);
-        });
+        let (list, mut app) = app();
+        list.send(Op::Push(Notification::info("Syncing 1 of 3").id(Toast::Sync).autohide(None)));
+        list.send(Op::Push(Notification::info("Other")));
+        list.send(Op::Push(Notification::info("Syncing 2 of 3").id(Toast::Sync).autohide(None)));
+        app.advance(0.0);
+        assert!(!app.exists("Syncing 1 of 3") && app.exists("Syncing 2 of 3") && app.exists("Other"), "the same id replaces");
+        list.send(Op::DismissNamed(Toast::Sync));
+        app.advance(300.0);
+        assert!(!app.exists("Syncing 2 of 3") && app.exists("Other"));
+        app.advance(60_000.0);
+        assert_eq!(count(&app), 0);
     }
 
     #[test]
     fn close_by_type_with_no_match_is_noop() {
-        let (_root, ()) = root(|cx| {
-            let (list, mut app) = app(cx);
-            list.push(Notification::info("Here").autohide(None));
-            list.dismiss(&ToastId::named(Toast::Missing));
-            app.advance(1000.0);
-            assert_eq!(list.len(), 1);
-            list.clear();
-            app.advance(300.0);
-            assert!(list.is_empty());
-        });
+        let (list, mut app) = app();
+        list.send(Op::Push(Notification::info("Here").autohide(None)));
+        list.send(Op::DismissNamed(Toast::Missing));
+        app.advance(1000.0);
+        assert_eq!(count(&app), 1);
+        list.send(Op::Clear);
+        app.advance(300.0);
+        assert_eq!(count(&app), 0);
     }
 }
 
 mod overlay_layout {
     use super::*;
+    use craft_ui::components::{Notification, ToastId};
+    use craft_ui::name::{Id, Part};
+    use craft_ui::rx::text_input::TextInput;
 
     #[test]
     fn a_dialog_footer_follows_its_content() {
-        let (_root, ()) = root(|cx| {
-            let open = cx.signal(true);
-            let name = cx.signal(String::from("Ada"));
-            let view = Dialog::new(open).id(Ids::D)
+        let app = Harness::rx(800.0, 600.0, |cx| {
+            let open = cx.input(true);
+            let name = cx.input(String::from("Ada"));
+            Dialog::new(open).id(Ids::D)
                 .title("Edit")
-                .content(move |_| v_flex().child(TextInput::new(name).id(Ids::Field)).into_view())
-                .footer(|_| Button::new().id(Ids::Ok).label("OK").into_view())
-                .into_view();
-            let app = Harness::mount(cx, 800.0, 600.0, view);
-            let (field, ok) = (app.bounds(Ids::Field), app.bounds(Ids::Ok));
-            assert!(ok.y >= field.y + field.height, "field {field:?}, footer {ok:?}");
+                .content(move |_| column().child(TextInput::new(name).id(Ids::Field)).into())
+                .footer(|_| Button::new("OK").id(Ids::Ok).into())
+                .into()
         });
+        let (field, ok) = (app.bounds(Ids::Field), app.bounds(Ids::Ok));
+        assert!(ok.y >= field.y + field.height, "field {field:?}, footer {ok:?}");
     }
 
     #[test]
     fn notifications_show_above_a_modal() {
-        let (_root, ()) = root(|cx| {
-            let open = cx.signal(true);
-            let list = cx.notifications();
-            let view = v_flex().child(Sheet::new(open).id(Ids::S).title("Sheet")).child(Toaster::new(list)).into_view();
-            let mut app = Harness::mount(cx, 800.0, 600.0, view);
-            list.push(Notification::info("Hello").autohide(None));
-            app.advance(500.0);
-            let close = app.bounds(Id::new(Part::Toaster).child(ToastId::Auto(1)).child(Part::Close));
-            app.click((close.x + close.width / 2.0, close.y + close.height / 2.0));
-            app.advance(300.0);
-            assert!(list.is_empty(), "the toast took the click, not the sheet");
+        let driver = Driver::new();
+        let d = driver.clone();
+        let mut app = Harness::rx(800.0, 600.0, move |cx| {
+            let open = cx.input(true);
+            let toasts = Toasts::new(cx);
+            d.attach(cx, toasts);
+            column().child(Sheet::new(open).id(Ids::S).title("Sheet")).child(text(move |cx| format!("{}", toasts.len(cx))).id(Ids::Value)).child(toaster(toasts)).into()
         });
+        driver.send(Op::Push(Notification::info("Hello").autohide(None)));
+        app.advance(500.0);
+        let close = app.bounds(Id::new(Part::Toaster).child(ToastId::Auto(1)).child(Part::Close));
+        app.click((close.x + close.width / 2.0, close.y + close.height / 2.0));
+        app.advance(300.0);
+        assert_eq!(count(&app), 0, "the toast took the click, not the sheet");
     }
 }
 
@@ -1633,7 +1646,6 @@ mod link {
     use super::*;
     use craft_ui::platform::{Platform, reset_platform, set_platform, take_open_requests};
     use std::cell::RefCell;
-    use std::rc::Rc;
 
     struct Spy(Rc<RefCell<Vec<String>>>);
 
@@ -1649,7 +1661,7 @@ mod link {
         let log = Rc::new(RefCell::new(Vec::new()));
         set_platform(Spy(log.clone()));
         let clicks = log.clone();
-        let mut app = Harness::new(300.0, 100.0, move |_| Link::new().id(Ids::Docs).href(craft_ui::url::Url::from_static("https://example.com/docs")).child("Docs").on_click(move |_| clicks.borrow_mut().push("click".into())).into_view());
+        let mut app = Harness::rx(300.0, 100.0, move |_| Link::new("Docs").href(craft_ui::url::Url::from_static("https://example.com/docs")).on_click(move |_| clicks.borrow_mut().push(String::from("click"))).into());
         app.click("Docs");
         assert_eq!(*log.borrow(), ["open https://example.com/docs", "click"], "opened once, before the activation callback");
         reset_platform();
@@ -1658,7 +1670,7 @@ mod link {
     #[test]
     fn enter_and_space_each_activate_once() {
         reset_platform();
-        let mut app = Harness::new(300.0, 100.0, |_| Link::new().id(Ids::Docs).href(craft_ui::url::Url::from_static("https://example.com")).child("Docs").into_view());
+        let mut app = Harness::rx(300.0, 100.0, |_| Link::new("Docs").href(craft_ui::url::Url::from_static("https://example.com")).into());
         app.press(Key::Tab);
         app.press(Key::Enter);
         assert_eq!(take_open_requests(), ["https://example.com"]);
@@ -1673,14 +1685,14 @@ mod link {
         let log = Rc::new(RefCell::new(Vec::new()));
         set_platform(Spy(log.clone()));
         let comment = ["https://example.com/ok", "javascript:alert(1)", "java\tscript:alert(1)", "file:///etc/passwd"];
-        let mut app = Harness::new(300.0, 200.0, move |_| {
-            v_flex()
+        let mut app = Harness::rx(300.0, 200.0, move |_| {
+            column()
                 .children(comment.iter().map(|text| match craft_ui::url::Url::parse(*text) {
-                    Ok(url) => Link::new().href(url).child(*text).into_view(),
+                    Ok(url) => View::from(Link::new(text).href(url)),
                     // What the app shows instead: plain text.
-                    Err(_) => craft_ui::view::text(*text).into_view(),
+                    Err(_) => label(text).into(),
                 }))
-                .into_view()
+                .into()
         });
         for text in comment {
             app.click(text);
@@ -1692,7 +1704,7 @@ mod link {
     #[test]
     fn href_without_strategy_never_opens_externally() {
         reset_platform();
-        let mut app = Harness::new(300.0, 100.0, |_| Link::new().id(Ids::Docs).href(craft_ui::url::Url::from_static("https://example.com")).child("Docs").into_view());
+        let mut app = Harness::rx(300.0, 100.0, |_| Link::new("Docs").href(craft_ui::url::Url::from_static("https://example.com")).into());
         app.click("Docs");
         assert_eq!(take_open_requests(), ["https://example.com"], "without a host platform the request waits in the queue");
         assert!(take_open_requests().is_empty(), "and is handed out once");
@@ -1706,7 +1718,7 @@ mod focus_within {
     enum Row {
         Row,
     }
-    impl GroupKey for Row {}
+    impl craft_ui::name::GroupKey for Row {}
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     enum Within {
@@ -1720,11 +1732,11 @@ mod focus_within {
     /// and hides again when focus leaves the row.
     #[test]
     fn a_hidden_row_action_shows_while_focus_is_inside() {
-        let mut app = Harness::new(400.0, 200.0, |_| {
-            v_flex()
-                .child(h_flex().group(Row::Row).child(div().id(Within::Reveal).opacity(0.0).group_hover(Row::Row, |s| s.opacity(1.0)).group_focus_within(Row::Row, |s| s.opacity(1.0)).child(Button::new().id(Within::Action).label("Delete"))))
-                .child(Button::new().id(Within::Other).label("Elsewhere"))
-                .into_view()
+        let mut app = Harness::rx(400.0, 200.0, |_| {
+            column()
+                .child(row().group(Row::Row).child(div().id(Within::Reveal).opacity(0.0).group_hover(Row::Row, |s| s.opacity(1.0)).group_focus_within(Row::Row, |s| s.opacity(1.0)).child(Button::new("Delete").id(Within::Action))))
+                .child(Button::new("Elsewhere").id(Within::Other))
+                .into()
         });
         let opacity = |app: &Harness| app.inspect(Within::Reveal).lines().find(|line| line.contains("style display")).is_some_and(|line| line.ends_with("opacity 1"));
         assert!(!opacity(&app), "{}", app.inspect(Within::Reveal));

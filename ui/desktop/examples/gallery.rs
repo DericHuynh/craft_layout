@@ -7,7 +7,7 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     });
-    if let Err(error) = craft_ui_desktop::run(options, craft_ui_gallery::gallery) {
+    if let Err(error) = craft_ui_desktop::run(options, craft_ui_gallery::app) {
         eprintln!("craft_ui: {error}");
         std::process::exit(1);
     }

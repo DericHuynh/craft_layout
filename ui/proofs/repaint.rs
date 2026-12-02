@@ -158,29 +158,26 @@ pub mod extent;
 #[path = "../src/routing.rs"]
 pub mod routing;
 
-#[path = "../src/keyed.rs"]
-pub mod keyed;
-
 #[path = "../src/zorder.rs"]
 pub mod zorder;
 
 #[path = "../src/virtual_window.rs"]
 pub mod virtual_window;
 
-#[path = "../src/scope.rs"]
-pub mod scope;
-
-#[path = "../src/notify_rounds.rs"]
-pub mod notify_rounds;
-
 #[path = "../src/tween.rs"]
 pub mod tween;
 
-#[path = "../src/reactive/sched.rs"]
-pub mod sched;
-
 #[path = "../src/plan.rs"]
 pub mod plan;
+
+#[path = "../src/cull.rs"]
+pub mod cull;
+
+#[path = "../src/tiles.rs"]
+pub mod tiles;
+
+#[path = "../src/layer_routing.rs"]
+pub mod layer_routing;
 
 verus! {
 

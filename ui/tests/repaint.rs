@@ -10,8 +10,11 @@
 //! interiors repaint), changes under an opaque cover (occluded), scrolling,
 //! reorders, clips, inherited styles and hover.
 
-use craft_ui::components::*;
-use craft_ui::prelude::*;
+use craft_ui::components::IconName;
+use craft_ui::prelude::{Key, linear_gradient};
+use craft_ui::rx::components::{Button, Tag};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::{self, button};
 use craft_ui::web::{WebApp, op};
 
 struct Rng(u64);
@@ -29,76 +32,88 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Copy)]
-struct State<'a> {
-    count: &'a Signal<i32>,
-    rows: &'a Signal<Vec<(u32, String)>>,
-    accent: &'a Signal<bool>,
-    wide: &'a Signal<bool>,
-    hidden: &'a Signal<bool>,
+/// What the tests change from outside the app.
+#[derive(Clone)]
+struct State {
+    /// Added to the count the buttons keep.
+    count: HostCell<i32>,
+    rows: HostCell<Vec<(u32, String)>>,
+    accent: HostCell<bool>,
+    wide: HostCell<bool>,
+    hidden: HostCell<bool>,
     /// Overlapping layers: reordering changes paint order, not rectangles.
-    layers: &'a Signal<Vec<usize>>,
-    raised: &'a Signal<bool>,
-    clipped: &'a Signal<bool>,
-    faded: &'a Signal<bool>,
-    tinted: &'a Signal<bool>,
-    wave: &'a Signal<i32>,
+    layers: HostCell<Vec<usize>>,
+    raised: HostCell<bool>,
+    clipped: HostCell<bool>,
+    faded: HostCell<bool>,
+    tinted: HostCell<bool>,
+    wave: HostCell<i32>,
     /// An opaque cover over content that keeps changing.
-    cover: &'a Signal<bool>,
-    ticker: &'a Signal<i32>,
+    cover: HostCell<bool>,
+    ticker: HostCell<i32>,
     /// A solid bar's width and a solid box's offset.
-    bar: &'a Signal<i32>,
+    bar: HostCell<i32>,
 }
 
 const LAYER_COLORS: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
-fn ui<'a>(state: State<'a>) -> View<'a> {
+fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
     let State { count, rows, accent, wide, hidden, layers, raised, clipped, faded, tinted, wave, cover, ticker, bar } = state;
+    // Read once each, as cells, so rules share them.
+    let pressed = cx.input(0i32);
+    let count = cx.derive(move |cx| count.get(cx) + cx[pressed]);
+    let accent = cx.derive(move |cx| accent.get(cx));
+    let wide = cx.derive(move |cx| wide.get(cx));
+    let hidden = cx.derive(move |cx| hidden.get(cx));
+    let raised = cx.derive(move |cx| raised.get(cx));
+    let clipped = cx.derive(move |cx| clipped.get(cx));
+    let faded = cx.derive(move |cx| faded.get(cx));
+    let tinted = cx.derive(move |cx| tinted.get(cx));
+    let wave = cx.derive(move |cx| wave.get(cx));
+    let cover = cx.derive(move |cx| cover.get(cx));
+    let ticker = cx.derive(move |cx| ticker.get(cx));
+    let bar = cx.derive(move |cx| bar.get(cx));
     column()
         .p_4()
         .gap_3()
         .child(
             row().items_center()
                 .gap_2()
-                .child(Button::new().id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |_| count.update(|c| *c -= 1)))
-                .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move || format!("{}", count.get()))))
-                .child(Button::new().id(Ids::Inc).label("Add").primary().on_click(move |_| count.update(|c| *c += 1))),
+                .child(Button::new("").id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[pressed] -= 1))
+                .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move |cx| format!("{}", cx[count]))))
+                .child(Button::new("Add").id(Ids::Inc).primary().on_click(move |cx| cx[pressed] += 1)),
         )
         .child(
             column()
                 .p_2()
                 .rounded_md()
                 .border_1()
-                .reactive(move |s| if accent.get() { s.bg(rgb(0xdbeafe)).border_color(rgb(0x2563eb)).shadow_md() } else { s.bg(rgb(0xffffff)) })
-                .reactive(move |s| if wide.get() { s.w_full() } else { s.w_64() })
-                .child(text(move || format!("Accent {} wide {}", accent.get(), wide.get())).text_sm()),
+                .style_with(move |cx, s| if cx[accent] { s.bg(rgb(0xdbeafe)).border_color(rgb(0x2563eb)).shadow_md() } else { s.bg(rgb(0xffffff)) })
+                .style_with(move |cx, s| if cx[wide] { s.w_full() } else { s.w_64() })
+                .child(text(move |cx| format!("Accent {} wide {}", cx[accent], cx[wide])).text_sm()),
         )
-        .child(show(move || !hidden.get(), |_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child("A panel that comes and goes").into_view()))
+        .child(show(move |cx| !cx[hidden], |_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child("A panel that comes and goes").into()))
         .child(
             column()
                 .id(Ids::Layers)
                 .h_24()
                 .w_64()
                 .border_1()
-                .reactive(move |s| if clipped.get() { s.overflow_hidden() } else { s })
+                .style_with(move |cx, s| if cx[clipped] { s.overflow_hidden() } else { s })
                 // Under the layers until raised above them.
-                .overlay(column().w_24().h_8().bg(rgb(0x111827)).reactive(move |s| if raised.get() { s.z_index(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
-                .child(for_each(
-                    move || layers.get(),
-                    |layer| *layer,
-                    |_, layer, _| {
-                        let layer = layer.get();
-                        out_of_flow(column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])), |at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32)))
-                    },
-                )))
+                .overlay(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_index(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
+                .child(each(move |cx| layers.get(cx), |layer: &usize| *layer, |row| {
+                    let layer = row.cx.ctx()[row.item];
+                    out_of_flow(column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])), |at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32))).into()
+                })))
         .child(
             row().items_center()
                 .gap_2()
-                .reactive(move |s| {
-                    let s = s.opacity(if faded.get() { 0.5 } else { 1.0 });
-                    if tinted.get() { s.text_color(rgb(0xdc2626)) } else { s.text_color(rgb(0x111827)) }
+                .style_with(move |cx, s| {
+                    let s = s.opacity(if cx[faded] { 0.5 } else { 1.0 });
+                    if cx[tinted] { s.text_color(rgb(0xdc2626)) } else { s.text_color(rgb(0x111827)) }
                 })
-                .child(Icon::new(IconName::Star))
+                .child(rx::icon(IconName::Star))
                 .child("Inherits color and opacity"),
         )
         .child(
@@ -106,20 +121,21 @@ fn ui<'a>(state: State<'a>) -> View<'a> {
                 .id(Ids::Covered)
                 .h_16()
                 .w_64()
-                .child(text(move || format!("Under the cover {}", ticker.get())).text_sm())
-                .child(column().size_6().reactive(move |s| s.bg(rgb(LAYER_COLORS[ticker.get().rem_euclid(4) as usize]))))
-                .overlay(show(move || cover.get(), |_| column().w_32().h_16().rounded_md().bg(rgb(0x334155)).into_view()), |at| at.top(px(0.0)).left(px(24.0))))
+                .child(text(move |cx| format!("Under the cover {}", cx[ticker])).text_sm())
+                .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
+                .child(show(move |cx| cx[cover], |_| out_of_flow(column().w_32().h_16().rounded_md().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(24.0))).into())))
         .child(
             column()
                 .gap_1()
-                .child(column().id(Ids::Bar).h_3().rounded_md().bg(rgb(0x16a34a)).reactive(move |s| s.w(px(40.0 + 13.0 * bar.get() as f32))))
-                .child(column().h_4().border_2().border_color(rgb(0x1e293b)).bg(rgb(0x9333ea)).reactive(move |s| s.w(px(30.0 + 9.0 * bar.get() as f32))))
-                .item(column().h_3().w_12().bg(rgb(0x9333ea)), |it| it.reactive(move |it| it.ml(px(7.0 * bar.get() as f32))))
+                .child(column().id(Ids::Bar).h_3().rounded_md().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(40.0 + 13.0 * cx[bar] as f32))))
+                .child(column().h_4().border_2().border_color(rgb(0x1e293b)).bg(rgb(0x9333ea)).style_with(move |cx, s| s.w(px(30.0 + 9.0 * cx[bar] as f32))))
+                // A solid box moved (by a wrapper's padding).
+                .child(column().style_with(move |cx, s| s.pl(px(7.0 * cx[bar] as f32))).child(column().h_3().w_12().bg(rgb(0x9333ea))))
                 // Text overflowing a narrow box: its ancestors' extents grow.
-                .child(column().w_8().whitespace_no_wrap().text_xs().child(text(move || "=".repeat(1 + 3 * bar.get() as usize)))),
+                .child(column().w_8().whitespace_no_wrap().text_xs().child(text(move |cx| "=".repeat(1 + 3 * cx[bar] as usize)))),
         )
-        .child(canvas(move |c, b| {
-            let v = wave.get() as f32;
+        .child(div().paint(move |cx, c, b| {
+            let v = cx[wave] as f32;
             c.move_to(0.0, 10.0).line_to(b.width * 0.5, 10.0 + v * 3.0).line_to(b.width, 10.0).stroke(rgb(0x2563eb), 2.0);
         }).h_8().w_48())
         .child(
@@ -128,49 +144,53 @@ fn ui<'a>(state: State<'a>) -> View<'a> {
                 .h_48()
                 .overflow_y_scroll()
                 .border_1()
-                .child(for_each(
-                    move || rows.get(),
-                    |row| row.0,
-                    |_, row, _| {
-                        craft_ui::view::row().items_center()
-                            .id(Ids::Row(row.with_untracked(|row| row.0) as u32))
-                            .h_8()
-                            .px_2()
-                            .gap_2()
-                            .hover(|s| s.bg(rgb(0xf4f4f5)))
-                            .item(column().child(move || row.with(|row| row.1.clone())), |it| it.flex_1())
-                            .child(Tag::info().child("tag"))
-                            .into_view()
-                    },
-                )),
+                .child(keyed(move |cx| rows.get(cx).into_iter().map(|row| (row.0, row)).collect(), |row| {
+                    let item = row.item;
+                    let id = row.cx.ctx()[item].0;
+                    rx::row().items_center()
+                        .id(Ids::Row(id))
+                        .h_8()
+                        .px_2()
+                        .gap_2()
+                        .hover(|s| s.bg(rgb(0xf4f4f5)))
+                        .item(column().child(text(move |cx| cx[item].1.clone())), |it| it.flex_1())
+                        .child(Tag::new("tag").info())
+                        .into()
+                })),
         )
-        .into_view()
+        .into()
 }
 
-fn new_state<'a>(cx: Cx<'a>) -> State<'a> {
+fn new_state() -> State {
     State {
-        count: cx.signal(0),
-        rows: cx.signal((0..12).map(|i| (i, format!("Row {i}"))).collect()),
-        accent: cx.signal(false),
-        wide: cx.signal(false),
-        hidden: cx.signal(false),
-        layers: cx.signal(vec![0, 1, 2, 3]),
-        raised: cx.signal(false),
-        clipped: cx.signal(false),
-        faded: cx.signal(false),
-        tinted: cx.signal(false),
-        wave: cx.signal(0),
-        cover: cx.signal(true),
-        ticker: cx.signal(0),
-        bar: cx.signal(3),
+        count: HostCell::new(0),
+        rows: HostCell::new((0..12).map(|i| (i, format!("Row {i}"))).collect()),
+        accent: HostCell::new(false),
+        wide: HostCell::new(false),
+        hidden: HostCell::new(false),
+        layers: HostCell::new(vec![0, 1, 2, 3]),
+        raised: HostCell::new(false),
+        clipped: HostCell::new(false),
+        faded: HostCell::new(false),
+        tinted: HostCell::new(false),
+        wave: HostCell::new(0),
+        cover: HostCell::new(true),
+        ticker: HostCell::new(0),
+        bar: HostCell::new(3),
     }
+}
+
+/// The app over `state`.
+fn mount(width: f32, height: f32, state: &State) -> WebApp {
+    let state = state.clone();
+    WebApp::rx(width, height, move |cx| ui(cx, state))
 }
 
 #[test]
 fn scripted_edits_repaint_exactly() {
-    let (_root, ()) = root(|cx| {
-    let state = new_state(cx);
-    let mut app = WebApp::mount(cx, 480.0, 720.0, ui(state));
+    {
+    let state = new_state();
+    let mut app = mount(480.0, 720.0, &state);
     app.set_pixel_scale(2.0);
     app.check_frames();
     let mut now = 0.0;
@@ -234,7 +254,7 @@ fn scripted_edits_repaint_exactly() {
     app.resize(520.0, 560.0);
     frame(&mut app);
     assert!(frame(&mut app).is_none(), "idle");
-    });
+    }
 }
 
 #[test]
@@ -247,9 +267,9 @@ fn random_edits_repaint_exactly() {
 /// Random edits from `seed`, each batch followed by a checked frame, which
 /// goes to `sink`.
 fn random_edits(seed: u64, mut sink: impl FnMut(&[u32])) {
-    let (_root, ()) = root(|cx| {
-        let state = new_state(cx);
-        let mut app = WebApp::mount(cx, 480.0, 720.0, ui(state));
+    {
+        let state = new_state();
+        let mut app = mount(480.0, 720.0, &state);
         app.set_pixel_scale([1.0, 1.5, 2.0][seed as usize % 3]);
         app.check_frames();
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
@@ -259,7 +279,7 @@ fn random_edits(seed: u64, mut sink: impl FnMut(&[u32])) {
             // One to three edits, then a checked frame.
             for _ in 0..1 + rng.below(3) {
                 match rng.below(20) {
-                    0 => state.count.update(|c| *c += rng.below(7) as i32 - 3),
+                    0 => { let d = rng.below(7) as i32 - 3; state.count.update(|c| *c += d) },
                     1 => state.accent.update(|a| *a = !*a),
                     2 => state.wide.update(|w| *w = !*w),
                     3 => state.hidden.update(|h| *h = !*h),
@@ -305,7 +325,7 @@ fn random_edits(seed: u64, mut sink: impl FnMut(&[u32])) {
                     13 => state.clipped.update(|c| *c = !*c),
                     14 => state.faded.update(|f| *f = !*f),
                     15 => state.tinted.update(|t| *t = !*t),
-                    16 => state.wave.update(|w| *w = rng.below(7) as i32 - 3),
+                    16 => { let w = rng.below(7) as i32 - 3; state.wave.set(w) },
                     17 => state.ticker.update(|t| *t += 1),
                     18 => state.cover.update(|c| *c = !*c),
                     19 => state.bar.set(rng.below(12) as i32),
@@ -321,14 +341,14 @@ fn random_edits(seed: u64, mut sink: impl FnMut(&[u32])) {
                 sink(words);
             }
         }
-    });
+    }
 }
 
 // The browser demo's UI, driven like wasm-demo/www/pixels.html drives it.
 extern crate alloc;
 #[path = "../wasm-demo/src/showcase.rs"]
 mod showcase;
-use showcase::showcase as demo_showcase;
+use showcase::app as demo_showcase;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -358,7 +378,7 @@ fn the_demo_interactions_repaint_exactly() {
 /// The demo, hovered, clicked and scrolled, with checked frames going to
 /// `sink`.
 fn demo_interactions(mut sink: impl FnMut(&[u32])) {
-    let mut app = WebApp::new(1400.0, 673.0, demo_showcase);
+    let mut app = WebApp::rx(1400.0, 673.0, demo_showcase);
     app.check_frames();
     let mut now = 0.0;
     let mut frame = |app: &mut WebApp| {
@@ -398,7 +418,7 @@ fn demo_interactions(mut sink: impl FnMut(&[u32])) {
 #[test]
 fn the_demo_random_checkpoints_repaint_exactly() {
     let (width, height) = (1400.0, 673.0);
-    let mut app = WebApp::new(width, height, demo_showcase);
+    let mut app = WebApp::rx(width, height, demo_showcase);
     app.check_frames();
     let mut now = 0.0;
     app.frame(now);
@@ -476,7 +496,7 @@ fn the_demo_random_checkpoints_repaint_exactly() {
 /// reach the canvas as a whole-canvas repaint (`n = 0`) with nothing drawn.
 #[test]
 fn a_click_that_changes_nothing_sends_no_frame() {
-    let mut app = WebApp::new(1400.0, 673.0, demo_showcase);
+    let mut app = WebApp::rx(1400.0, 673.0, demo_showcase);
     app.check_frames();
     let mut now = 0.0;
     assert_eq!(app.frame(now).expect("the first frame draws")[2], 1);
@@ -516,11 +536,11 @@ fn area(passes: &[([i32; 4], usize)]) -> i32 {
 /// changed, and still checked against a full repaint.
 #[test]
 fn frames_repaint_only_what_shows_a_change() {
-    let (_root, ()) = root(|cx| {
-    let ticker = cx.signal(0i32);
-    let width = cx.signal(60.0f32);
-    let label = cx.signal(9);
-    let mut app = WebApp::mount(cx, 400.0, 300.0, {
+    {
+    let (ticker, width, label) = (HostCell::new(0i32), HostCell::new(60.0f32), HostCell::new(9));
+    let (t, w, l) = (ticker.clone(), width.clone(), label.clone());
+    let mut app = WebApp::rx(400.0, 300.0, move |cx| {
+        let (ticker, width, label) = (cx.derive(move |cx| t.get(cx)), cx.derive(move |cx| w.get(cx)), cx.derive(move |cx| l.get(cx)));
         column()
             .p_4()
             .gap_4()
@@ -530,13 +550,13 @@ fn frames_repaint_only_what_shows_a_change() {
                 column()
                     .w_32()
                     .h_16()
-                    .child(text(move || format!("Ticker {}", ticker.get())))
-                    .child(column().size_6().reactive(move |s| s.bg(rgb(LAYER_COLORS[ticker.get().rem_euclid(4) as usize]))))
+                    .child(text(move |cx| format!("Ticker {}", cx[ticker])))
+                    .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
                     .overlay(column().w_full().h_full().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(0.0))))
-            .child(column().h_8().bg(rgb(0x16a34a)).reactive(move |s| s.w(px(width.get()))))
-            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new().id(Ids::B).label("Hover me").outline()))
-            .child(text(move || format!("Total: {}", label.get())))
-            .into_view()
+            .child(column().h_8().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(cx[width]))))
+            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new("Hover me").id(Ids::B).outline()))
+            .child(text(move |cx| format!("Total: {}", cx[label])))
+            .into()
     });
     app.check_frames();
     let mut now = 0.0;
@@ -565,36 +585,35 @@ fn frames_repaint_only_what_shows_a_change() {
     app.pointer_move(hover.x + 4.0, hover.y + 4.0, Default::default());
     let hovered = frame(&mut app).expect("the hover");
     assert!(hovered.iter().all(|(_, words)| *words < 200), "{hovered:?}");
-    });
+    }
 }
 
 /// A list long enough that frames find its children through the index
 /// (from 64 children), under edits, moves, scrolling and hover.
 #[test]
 fn long_lists_repaint_exactly() {
-    let (_root, ()) = root(|cx| {
-    let rows = cx.signal((0..300u32).map(|i| (i, format!("Row {i}"))).collect::<Vec<_>>());
+    {
+    let rows = HostCell::new((0..300u32).map(|i| (i, format!("Row {i}"))).collect::<Vec<_>>());
     // One taller row: the rows after it move, and nothing else changes.
-    let tall = cx.signal(5u32);
-    let mut app = WebApp::mount(cx, 420.0, 600.0, {
+    let tall = HostCell::new(5u32);
+    let (r, t) = (rows.clone(), tall.clone());
+    let mut app = WebApp::rx(420.0, 600.0, move |cx| {
+        let tall = cx.derive(move |cx| t.get(cx));
         column()
             .p_2()
-            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(for_each(
-                move || rows.get(),
-                |row| row.0,
-                move |_, row, _| {
-                    let id = row.with_untracked(|row| row.0);
-                    craft_ui::view::row().items_center()
-                        .reactive(move |s| if tall.get() == id { s.h_12() } else { s.h_6() })
-                        .px_2()
-                        .border_b_1()
-                        .hover(|s| s.bg(rgb(0xf4f4f5)))
-                        .item(column().child(move || row.with(|row| row.1.clone())), |it| it.flex_1())
-                        .child(column().w_8().h_3().bg(rgb(0x2563eb)))
-                        .into_view()
-                },
-            )))
-            .into_view()
+            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(keyed(move |cx| r.get(cx).into_iter().map(|row| (row.0, row)).collect(), move |row| {
+                let item = row.item;
+                let id = row.cx.ctx()[item].0;
+                rx::row().items_center()
+                    .style_with(move |cx, s| if cx[tall] == id { s.h_12() } else { s.h_6() })
+                    .px_2()
+                    .border_b_1()
+                    .hover(|s| s.bg(rgb(0xf4f4f5)))
+                    .item(column().child(text(move |cx| cx[item].1.clone())), |it| it.flex_1())
+                    .child(column().w_8().h_3().bg(rgb(0x2563eb)))
+                    .into()
+            })))
+            .into()
     });
     app.set_pixel_scale(1.5);
     app.check_frames();
@@ -625,20 +644,21 @@ fn long_lists_repaint_exactly() {
                     }
                 });
             }
-            3 => rows.update(|rows| rows.swap(rng.below(30) as usize, rng.below(30) as usize)),
+            3 => { let (a, b) = (rng.below(30) as usize, rng.below(30) as usize); rows.update(|rows| rows.swap(a, b)) },
             4 => app.wheel(200.0, 300.0, 0.0, rng.below(200) as f32 - 80.0, Default::default()),
             _ => app.pointer_move(20.0 + rng.below(380) as f32, 20.0 + rng.below(560) as f32, Default::default()),
         }
         now += 16.0;
         app.frame(now);
     }
-    });
+    }
 }
 
 /// A UI drawing every command the frame format has: gradients, shadows,
 /// dashed and uneven borders, rings, glyphs, every path command, icons and
 /// clips.
-fn every_command<'a>(step: &'a Signal<i32>) -> View<'a> {
+fn every_command<'b>(cx: &mut Ui<'b>, step: HostCell<i32>) -> View<'b> {
+    let step = cx.derive(move |cx| step.get(cx));
     column()
         .p_4()
         .gap_2()
@@ -650,15 +670,17 @@ fn every_command<'a>(step: &'a Signal<i32>) -> View<'a> {
                 .shadow_md()
                 .border_1()
                 .border_dashed()
-                .reactive(move |s| s.bg(linear_gradient(30.0 + 15.0 * step.get() as f32, rgb(0x2563eb), rgb(0xdb2777)))),
+                .style_with(move |cx, s| s.bg(linear_gradient(30.0 + 15.0 * cx[step] as f32, rgb(0x2563eb), rgb(0xdb2777)))),
         )
         .child(column().w_24().h_6().border_t_2().border_l_4().bg(rgb(0xf1f5f9)))
-        .child(button().p_1().rounded_md().reactive(move |s| if step.get() >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child("Focus me"))
-        .child(Icon::new(IconName::Star))
-        .child(text(move || format!("Step {}", step.get())))
+        .child(button().p_1().rounded_md().style_with(move |cx, s| if cx[step] >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child("Focus me"))
+        .child(rx::icon(IconName::Star))
+        // An image (`IMAGE` on the wire).
+        .child(div().w_8().h_8().image(craft_ui::image::add(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 128])))
+        .child(text(move |cx| format!("Step {}", cx[step])))
         .child(
-            column().rounded_lg().overflow_hidden().w_48().h_16().child(canvas(move |c, b| {
-                let v = step.get() as f32;
+            column().rounded_lg().overflow_hidden().w_48().h_16().child(div().size_full().paint(move |cx, c, b| {
+                let v = cx[step] as f32;
                 c.move_to(0.0, 0.0)
                     .line_to(b.width, 4.0 + v)
                     .quad_to(b.width, b.height, b.width * 0.5, b.height)
@@ -669,7 +691,7 @@ fn every_command<'a>(step: &'a Signal<i32>) -> View<'a> {
                     .stroke(rgb(0x92400e), 1.5);
             })),
         )
-        .into_view()
+        .into()
 }
 
 /// Frames Rust writes, with corrupted copies, for `tests/wire.mjs`.
@@ -677,9 +699,10 @@ fn wire_corpus() -> Vec<(Vec<u32>, bool)> {
     let mut frames = Vec::new();
     random_edits(3, |words| frames.push(words.to_vec()));
     demo_interactions(|words| frames.push(words.to_vec()));
-    let (_root, ()) = root(|cx| {
-        let step = cx.signal(0);
-        let mut app = WebApp::mount(cx, 320.0, 400.0, every_command(step));
+    {
+        let step = HostCell::new(0);
+        let s = step.clone();
+        let mut app = WebApp::rx(320.0, 400.0, move |cx| every_command(cx, s));
         app.check_frames();
         let mut now = 0.0;
         for i in 0..8 {
@@ -692,7 +715,7 @@ fn wire_corpus() -> Vec<(Vec<u32>, bool)> {
                 app.key_down(Key::Tab, Default::default());
             }
         }
-    });
+    }
     let mut corpus: Vec<(Vec<u32>, bool)> = Vec::new();
     let mut rng = Rng(0x5eed_f00d);
     for words in &frames {
@@ -756,13 +779,13 @@ fn targeted_corruptions(words: &[u32]) -> Vec<Vec<u32>> {
         // A PUSH_CLIP last, never closed.
         let end = start + words[count] as usize;
         let mut bad = words.to_vec();
-        bad.splice(end..end, [op::PUSH_CLIP, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bad.splice(end..end, [op::PUSH_CLIP, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         bad[count] += 9;
         out.push(bad);
         // A POP_CLIP first and a PUSH_CLIP last: balanced in count, but the
         // pop closes nothing.
         let mut bad = words.to_vec();
-        bad.splice(end..end, [op::PUSH_CLIP, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bad.splice(end..end, [op::PUSH_CLIP, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         bad.insert(start, op::POP_CLIP);
         bad[count] += 10;
         out.push(bad);

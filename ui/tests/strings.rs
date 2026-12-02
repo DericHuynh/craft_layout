@@ -3,13 +3,15 @@
 //! locales, messages' keys, and one component driven by a signal, a store
 //! field and `controlled(…)`.
 
-use craft_ui::components::{AlertDialog, Button, ButtonVariant, Checkbox, Disableable};
+use craft_ui::components::ButtonVariant;
+use craft_ui::rx::components::{AlertDialog, Button, Checkbox, with_recipe};
 use craft_ui::exhaustive;
 use craft_ui::looks::{self, ButtonOptions};
 use craft_ui::name::Message;
-use craft_ui::prelude::*;
-use craft_ui::recipe::{Kit, Look, Recipe, with_recipe};
-use craft_ui::strings::{self, KitMessage, Locale, Strings, with_strings};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::with_strings;
+use craft_ui::recipe::{Kit, Look, Recipe};
+use craft_ui::strings::{self, KitMessage, Locale, Strings};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {
@@ -88,57 +90,48 @@ impl Recipe<looks::Button> for TallExhaustive {
 
 /// A branded subtree beside a plain one: the recipe and the strings apply
 /// only under the scope that provides them.
-fn branded_beside_plain<'a>(cx: Cx<'a>, recipe: impl Recipe<looks::Button>) -> View<'a> {
-    let open = cx.signal(true);
+fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>) -> View<'b> {
+    let open = cx.input(true);
     column()
         .child(with_recipe::<looks::Button>(recipe, move |_| {
-            with_strings::<KitMessage>(French, move |_| column().child(Button::new().id(Ids::Branded).primary().label("Save")).child(AlertDialog::new(open).title("Supprimer ?")).into_view())
+            with_strings::<KitMessage>(French, move |_| column().child(Button::new("Save").id(Ids::Branded).primary()).child(AlertDialog::new(open).title("Supprimer ?")).into())
         }))
-        .child(Button::new().id(Ids::Plain).primary().label("Save"))
-        .into_view()
+        .child(Button::new("Save").id(Ids::Plain).primary())
+        .into()
 }
 
 #[test]
 fn a_subtree_overrides_button_and_strings() {
     for recipe in [0, 1] {
-        let (_root, ()) = root(|cx| {
-            craft_ui::motion::set_reduced_motion(true);
-            let view = if recipe == 0 { branded_beside_plain(cx, Tall) } else { branded_beside_plain(cx, TallExhaustive) };
-            let app = Harness::mount(cx, 600.0, 400.0, view);
-            assert_eq!(app.bounds(Ids::Branded).height, 77.0, "the provided recipe styles the subtree");
-            assert_ne!(app.bounds(Ids::Plain).height, 77.0, "and nothing outside it");
-            assert!(app.exists("Valider") && app.exists("Annuler"), "the dialog under the French strings speaks French");
-            assert!(!app.exists("OK"));
-            assert!(app.exists(Role::Button.named(KitMessage::Ok)), "and is still found by its message, in any language");
-        });
+        craft_ui::motion::set_reduced_motion(true);
+        let app = Harness::rx(600.0, 400.0, move |cx| if recipe == 0 { branded_beside_plain(cx, Tall) } else { branded_beside_plain(cx, TallExhaustive) });
+        assert_eq!(app.bounds(Ids::Branded).height, 77.0, "the provided recipe styles the subtree");
+        assert_ne!(app.bounds(Ids::Plain).height, 77.0, "and nothing outside it");
+        assert!(app.exists("Valider") && app.exists("Annuler"), "the dialog under the French strings speaks French");
+        assert!(!app.exists("OK"));
+        assert!(app.exists(Role::Button.named(KitMessage::Ok)), "and is still found by its message, in any language");
     }
 }
 
 #[test]
 fn outside_a_provided_scope_the_kit_speaks_english() {
-    let (_root, ()) = root(|cx| {
-        craft_ui::motion::set_reduced_motion(true);
-        let open = cx.signal(true);
-        let app = Harness::mount(cx, 600.0, 400.0, AlertDialog::new(open).title("Delete?").into_view());
-        assert!(app.exists("OK") && app.exists("Cancel"));
-    });
+    craft_ui::motion::set_reduced_motion(true);
+    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title("Delete?").into() });
+    assert!(app.exists("OK") && app.exists("Cancel"));
 }
 
 #[test]
 fn the_identity_locale_shows_keys_scripts_decode() {
-    let (_root, ()) = root(|cx| {
-        craft_ui::motion::set_reduced_motion(true);
-        strings::set_locale(Locale::Identity);
-        let _ = craft_ui::take_warnings();
-        let open = cx.signal(true);
-        let app = Harness::mount(cx, 600.0, 400.0, AlertDialog::new(open).title(msg(KitMessage::Pagination)).into_view());
-        assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
-        let tree = app.semantics::<KitMessage>();
-        let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
-        assert!(decoded.contains(&KitMessage::Ok) && decoded.contains(&KitMessage::Cancel), "{decoded:?}");
-        assert_eq!(strings::identity_key("⟦KitMessage::Page(3)⟧").and_then(KitMessage::decode), Some(KitMessage::Page(3)));
-        strings::set_locale(Locale::Translated);
-    });
+    craft_ui::motion::set_reduced_motion(true);
+    strings::set_locale(Locale::Identity);
+    let _ = craft_ui::take_warnings();
+    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(&strings::text(&KitMessage::Pagination)).into() });
+    assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
+    let tree = app.semantics::<KitMessage>();
+    let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
+    assert!(decoded.contains(&KitMessage::Ok) && decoded.contains(&KitMessage::Cancel), "{decoded:?}");
+    assert_eq!(strings::identity_key("⟦KitMessage::Page(3)⟧").and_then(KitMessage::decode), Some(KitMessage::Page(3)));
+    strings::set_locale(Locale::Translated);
 }
 
 #[test]
@@ -196,36 +189,51 @@ struct Settings {
     agreed: bool,
 }
 
+/// One checkbox, bound three ways: to a cell it writes, to a model's
+/// field, and controlled (the owner decides, here refusing).
 #[test]
-fn one_component_with_a_signal_a_store_field_and_controlled() {
-    let (_root, ()) = root(|cx| {
-        // A signal: the checkbox writes it.
-        let agreed = cx.signal(false);
-        let mut app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).label("Agree").checked(agreed).into_view());
-        app.click(Ids::Agree);
-        assert!(agreed.get());
-        drop(app);
-
-        // A store's field: the checkbox edits the store in place.
-        let settings = cx.store(Settings::default());
-        let mut app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).label("Agree").checked(settings.field(|s| s.agreed, |s, v| s.agreed = v)).into_view());
-        app.click(Ids::Agree);
-        assert!(settings.with(|s| s.agreed));
-        drop(app);
-
-        // Controlled: the owner decides; refusing leaves it unchecked.
-        let asked = cx.signal(None::<bool>);
-        let mut app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).label("Agree").checked(controlled(false, move |v| asked.set(Some(v)))).into_view());
-        app.click(Ids::Agree);
-        assert_eq!(asked.get(), Some(true), "asked to check it");
-        let checked = app.semantics::<KitMessage>().find(|node| node.role == Role::Checkbox).and_then(|node| node.states.checked);
-        assert_eq!(checked, Some(false), "and shows the owner's value");
-        drop(app);
-
-        // Read-only and disabled still compose.
-        let app = Harness::mount(cx, 300.0, 100.0, Checkbox::new().id(Ids::Agree).checked(true).disabled(true).into_view());
-        assert!(app.exists(Ids::Agree));
+fn one_component_with_a_cell_a_field_and_controlled() {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Shown { Value }
+    impl IdKey for Shown {}
+    // A cell: the checkbox writes it.
+    let mut app = Harness::rx(300.0, 100.0, |cx| {
+        let agreed = cx.input(false);
+        column().child(Checkbox::new(agreed).id(Ids::Agree).label("Agree")).child(text(move |cx| format!("{}", cx[agreed])).id(Shown::Value)).into()
     });
+    app.click(Ids::Agree);
+    assert_eq!(app.text(Shown::Value), "true");
+    drop(app);
+
+    // A struct's field, through a derived cell's setter.
+    let mut app = Harness::rx(300.0, 100.0, |cx| {
+        let settings = cx.input(Settings::default());
+        column()
+            .child(Checkbox::controlled(move |cx| cx[settings].agreed, move |cx, v| cx[settings].agreed = v).id(Ids::Agree).label("Agree"))
+            .child(text(move |cx| format!("{}", cx[settings].agreed)).id(Shown::Value))
+            .into()
+    });
+    app.click(Ids::Agree);
+    assert_eq!(app.text(Shown::Value), "true");
+    drop(app);
+
+    // Controlled: the owner decides; refusing leaves it unchecked.
+    let mut app = Harness::rx(300.0, 100.0, |cx| {
+        let asked = cx.input(None::<bool>);
+        column()
+            .child(Checkbox::controlled(|_| false, move |cx, v| cx[asked] = Some(v)).id(Ids::Agree).label("Agree"))
+            .child(text(move |cx| format!("{:?}", cx[asked])).id(Shown::Value))
+            .into()
+    });
+    app.click(Ids::Agree);
+    assert_eq!(app.text(Shown::Value), "Some(true)", "asked to check it");
+    let checked = app.semantics::<KitMessage>().find(|node| node.role == Role::Checkbox).and_then(|node| node.states.checked);
+    assert_eq!(checked, Some(false), "and shows the owner's value");
+    drop(app);
+
+    // Read-only and disabled still compose.
+    let app = Harness::rx(300.0, 100.0, |_| Checkbox::controlled(|_| true, |_, _| {}).id(Ids::Agree).disabled(|_| true).into());
+    assert!(app.exists(Ids::Agree));
 }
 
 craft_ui::messages! {
@@ -247,7 +255,7 @@ impl craft_ui::components::IconKey for AppIcon {
     }
 
     fn label(&self) -> craft_ui::view::TextSource<'static> {
-        msg(AppIconMsg::Logo)
+        craft_ui::view::msg(AppIconMsg::Logo)
     }
 }
 
@@ -270,13 +278,14 @@ impl IdKey for IconIds {}
 
 #[test]
 fn icons_are_the_apps_or_a_set_and_always_named() {
-    use craft_ui::components::{IconName, with_icons};
-    let app = Harness::new(400.0, 200.0, |_| {
+    use craft_ui::components::IconName;
+    use craft_ui::rx::with_icons;
+    let app = Harness::rx(400.0, 200.0, |_| {
         column()
-            .child(Button::new().id(IconIds::Logo).icon(AppIcon::Logo))
-            .child(with_icons(Squares, |_| Button::new().id(IconIds::Home).icon(IconName::House).into_view()))
-            .child(Button::new().id(IconIds::Plain).icon(IconName::House))
-            .into_view()
+            .child(Button::new("").id(IconIds::Logo).icon(AppIcon::Logo))
+            .child(with_icons(Squares, |_| Button::new("").id(IconIds::Home).icon(IconName::House).into()))
+            .child(Button::new("").id(IconIds::Plain).icon(IconName::House))
+            .into()
     });
     assert!(app.exists(Role::Button.named(AppIconMsg::Logo)), "an icon-only button is named by its icon's message");
     assert!(app.exists(Role::Button.named(KitMessage::Icon(IconName::House))), "the kit's icons by `KitMessage::Icon`");
@@ -306,14 +315,26 @@ fn token_families_come_from_the_theme() {
     use craft_ui::theme::{RadiusToken, SpaceToken, TextToken};
     let theme = Theme::light();
     assert_eq!((theme.space(SpaceToken::Md), theme.radius_of(RadiusToken::Md), theme.text_step(TextToken::Sm).size), (12.0, 6.0, 14.0));
-    let app = Harness::new(400.0, 200.0, |_| {
+    let app = Harness::rx(400.0, 200.0, |_| {
         with_recipe::<looks::Button>(Spaced, |_| {
             column()
-                .child(with_theme(|| Theme::light().with_space(SpaceToken::Xl, 40.0), |_| Button::new().id(TokenIds::Roomy).label("Roomy").into_view()))
-                .child(Button::new().id(TokenIds::Plain).label("Plain"))
-                .into_view()
+                .child(with_theme(|| Theme::light().with_space(SpaceToken::Xl, 40.0), |_| Button::new("Roomy").id(TokenIds::Roomy).into()))
+                .child(Button::new("Plain").id(TokenIds::Plain))
+                .into()
         })
     });
     assert_eq!(app.bounds(TokenIds::Roomy).height, 40.0, "a theme scope's spacing reaches a recipe written in tokens");
     assert_eq!(app.bounds(TokenIds::Plain).height, 24.0, "the default scale elsewhere");
+}
+
+/// A script input naming an element that is not there is an error for the
+/// script, not a stop for the program.
+#[test]
+fn a_script_input_on_a_missing_target_is_an_error() {
+    let mut app = Harness::rx(200.0, 100.0, |_| column().child("Here").into());
+    let reply = craft_ui::remote::respond(&mut app, "input scroll:#Nothing::There:24");
+    assert!(reply.starts_with("error:"), "{reply}");
+    assert!(craft_ui::remote::respond(&mut app, "input click:Not here").starts_with("error:"));
+    assert_eq!(craft_ui::remote::respond(&mut app, "input click:Here"), "ok");
+    assert_eq!(craft_ui::remote::respond(&mut app, "input click:5,5"), "ok");
 }

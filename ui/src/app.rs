@@ -10,67 +10,26 @@ use crate::graph;
 use crate::name::{Id, IdKey};
 use crate::events::{self, Key, Modifiers, MouseButton};
 use crate::paint::{Bounds, Scene, to_svg};
-use crate::reactive::{self, Cx, RawScope, RawSignal, flush};
-use crate::style::Styled;
-use crate::theme::colors;
-use crate::view::{View, mount};
+
+
+
 
 crate::local::ui_local! {
-    static CLOCK: core::cell::OnceCell<RawSignal<f64>> = core::cell::OnceCell::new();
+    static CLOCK: core::cell::Cell<f64> = core::cell::Cell::new(0.0);
 }
 
-/// The clock: owned by the runtime for the program's life.
-fn clock() -> RawSignal<f64> {
-    CLOCK.with(|cell| *cell.get_or_init(|| RawSignal::new(0.0f64)))
-}
-
-/// The animation clock in milliseconds. Reactive: animated components
-/// (spinners, shimmers) read it. The harness advances it with virtual time;
-/// a windowed backend advances it every frame while something animates.
+/// The animation clock in milliseconds: `rx` copies it into the root's
+/// clock cell each settle, so rules that read `rx::time` follow it. The
+/// harness advances it with virtual time; a windowed backend advances it
+/// every frame while something animates.
 pub fn animation_time() -> f64 {
-    clock().get().unwrap_or(0.0)
+    CLOCK.with(|c| c.get())
 }
 
 /// Run the UI to a settled state: every write applied, every woken task
 /// polled, and the layout up to date.
 pub fn settle() {
-    // A new frame: bounds notifications start again from the root, and
-    // those the last frame left over go out first.
-    if graph::installed() {
-        graph::with(|graph| {
-            graph.notify_floor = None;
-            graph.pending_frames = if graph.notify_pending { graph.pending_frames + 1 } else { 0 };
-            if graph.notify_pending {
-                graph.publish_bounds();
-            }
-        });
-    }
-    for _ in 0..64 {
-        flush();
-        // Focus that was inside an overlay which closed goes back to what
-        // opened it.
-        if let Some((el, visible)) = graph::with(|graph| graph.focus_return.take()).flatten() {
-            crate::events::focus_with(Some(el), visible);
-        }
-        // A modal that opened takes focus: its first focusable element (a
-        // Tab stop, unless it has none), else itself.
-        if let Some((modal, visible)) = graph::with(|graph| graph.modal_focus.take()).flatten() {
-            let target = graph::with(|graph| graph.entry_focus(modal).unwrap_or(modal));
-            crate::events::focus_with(target, visible);
-        }
-        let ran = reactive::poll_tasks();
-        flush();
-        if graph::installed() {
-            graph::with(|graph| {
-                if graph.layout_dirty {
-                    graph.solve();
-                }
-            });
-        }
-        if !ran && !reactive::has_work() && graph::installed() && graph::with(|graph| graph.layout_dirty) != Some(true) {
-            return;
-        }
-    }
+    crate::pipeline::settle();
 }
 
 /// What a harness action targets: an element by [`Id`] (or a key, the
@@ -159,69 +118,41 @@ impl From<(f32, f32)> for Target<'_> {
     }
 }
 
-/// A headless window: mount a root view, drive it with input, read its
-/// layout and render it to SVG.
+/// A headless window: run an app (`crate::rx`), drive it with input, read
+/// its layout and render it to SVG.
 pub struct Harness {
-    /// The scope the UI is mounted in, disposed when the harness is dropped.
-    scope: RawScope,
+    /// Its window: current while the harness is used.
+    window: crate::window::Window,
     width: f32,
     height: f32,
+    /// The app, ended with the harness.
+    rx_app: Option<craft_reactive::Child<'static>>,
 }
 
 impl Harness {
-    /// Mount `app` in a window of `width` × `height` and settle it.
-    /// `app` receives the root scope: `Harness::new(400.0, 300.0, |cx| app(cx))`.
-    pub fn new(width: f32, height: f32, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a>) -> Self {
-        let scope = RawScope::root_with(|cx| Self::start(cx, width, height, |cx| app(cx)));
-        settle();
-        Self { scope, width, height }
-    }
+    /// Make this harness's window current (a host driving it directly).
+    pub(crate) fn enter_window(&self) { self.window.enter(); }
 
-    /// Mount `view` in a window, in a scope under `cx`: for tests that make
-    /// state in a root scope and drive it while the window runs.
-    ///
-    /// ```ignore
-    /// let (_root, ()) = root(|cx| {
-    ///     let rows = cx.signal(3);
-    ///     let mut h = Harness::mount(cx, 300.0, 200.0, list(rows));
-    ///     rows.set(5);
-    ///     h.frame();
-    /// });
-    /// ```
-    pub fn mount<'a>(cx: Cx<'a>, width: f32, height: f32, view: View<'a>) -> Self {
-        let scope = cx.detached(move |inner| Self::start(inner, width, height, move |_| view));
-        settle();
-        Self { scope, width, height }
-    }
-
-    fn start<'c, 'a>(cx: crate::reactive::Scope<'c, 'a>, width: f32, height: f32, app: impl FnOnce(crate::reactive::Scope<'c, 'a>) -> View<'a>) {
-        graph::uninstall();
+    /// A window of `width` × `height` running `app`, settled.
+    pub fn rx(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        let window = crate::window::Window::new();
         graph::install(width, height);
-        let (body, overlay) = graph::with(|graph| (graph.body, graph.overlay)).unwrap_or_else(|| {
-            let root = graph::detached_root();
-            (root, root)
+        // A harness is a developer's tool: its inspector says where each
+        // element was built.
+        graph::record_sites(true);
+        crate::condition::set_record_layers(true);
+        let rx_app = crate::rx::mount_window(move |cx| {
+            crate::rx::window_surface(cx);
+            app(cx)
         });
-        let observer = reactive::untrack(|| {
-            // The window surface follows the theme, as GPUI-Kit's Root.
-            let surface = column().bg(colors().background).text_color(colors().foreground).text_sm();
-            let refinement = surface_refinement(surface);
-            crate::view::bind(cx, move || {
-                let theme = crate::theme::theme();
-                let mut style = crate::style::Style::default();
-                refinement.apply(&mut style, &theme);
-                let background = match &style.bg {
-                    Some(crate::style::Background::Solid(color)) => *color,
-                    _ => crate::style::Rgba::WHITE,
-                };
-                graph::with(|graph| {
-                    graph.background = background;
-                    graph.set_style(body, style);
-                });
-            });
-            let view = app(cx);
-            mount(view, cx, body, Some(overlay));
-        });
-        let () = observer;
+        settle();
+        Self { window, width, height, rx_app }
+    }
+
+    /// The element `target` names, as an app holds it from a `NodeRef`.
+    pub fn element<'t>(&self, target: impl Into<Target<'t>>) -> Option<crate::view::ElementRef> {
+        self.window.enter();
+        Self::find_in(&target.into(), None).and_then(|(el, _)| el).map(crate::view::ElementRef)
     }
 
     fn locate(&self, target: &Target<'_>) -> Option<Bounds> {
@@ -231,39 +162,45 @@ impl Harness {
     /// Where `target` is drawn, among the elements under `within` (all
     /// elements without it).
     fn locate_in(target: &Target<'_>, within: Option<graph::El>) -> Option<Bounds> {
+        Self::find_in(target, within).map(|(_, bounds)| bounds)
+    }
+
+    /// The element `target` names (none for a point) and where it is drawn.
+    fn find_in(target: &Target<'_>, within: Option<graph::El>) -> Option<(Option<graph::El>, Bounds)> {
         settle();
         graph::with(|graph| {
             let inside = |graph: &graph::Graph, el: graph::El| within.is_none_or(|root| graph.path(el).contains(&root));
             match target {
-            Target::Point(x, y) => Some(Bounds::new(*x, *y, 0.0, 0.0)),
-            Target::Id(id) => graph.find_id(*id).filter(|&el| inside(graph, el)).and_then(|el| graph.bounds(el)),
-            Target::IdText(text) => graph.find_id_text(text).filter(|&el| inside(graph, el)).and_then(|el| graph.bounds(el)),
+            Target::Point(x, y) => Some((None, Bounds::new(*x, *y, 0.0, 0.0))),
+            Target::Id(id) => graph.find_id(*id).filter(|&el| inside(graph, el)).and_then(|el| Some((Some(el), graph.bounds(el)?))),
+            Target::IdText(text) => graph.find_id_text(text).filter(|&el| inside(graph, el)).and_then(|el| Some((Some(el), graph.bounds(el)?))),
             Target::Role(RoleTarget { role, name }) => graph
                 .accessibility()
                 .into_iter()
                 .find(|node| {
-                    node.role == *role
+                    // `Heading(0)` asks for a heading of any level.
+                    (node.role == *role || (*role == crate::a11y::Role::Heading(0) && matches!(node.role, crate::a11y::Role::Heading(_))))
                         && match name {
                             RoleName::Message(message) => node.label_message == Some(*message),
                             RoleName::Text(text) => node.name == *text,
                         }
                         && inside(graph, node.element)
                 })
-                .map(|node| node.bounds),
+                .map(|node| (Some(node.element), node.bounds)),
             Target::Text(text) => {
-                let mut best: Option<(f32, Bounds)> = None;
+                let mut best: Option<(f32, graph::El, Bounds)> = None;
                 for el in graph.all() {
                     if graph.text_content(el) == *text
                         && inside(graph, el)
                         && let Some(bounds) = graph.bounds(el)
                     {
                         let area = bounds.width * bounds.height;
-                        if best.is_none_or(|(best, _)| area < best) {
-                            best = Some((area, bounds));
+                        if best.is_none_or(|(best, _, _)| area < best) {
+                            best = Some((area, el, bounds));
                         }
                     }
                 }
-                best.map(|(_, bounds)| bounds)
+                best.map(|(_, el, bounds)| (Some(el), bounds))
             }
             }
         })
@@ -272,7 +209,19 @@ impl Harness {
 
     fn point<'t>(&self, target: impl Into<Target<'t>>) -> (f32, f32) {
         let target = target.into();
-        let bounds = self.locate(&target).unwrap_or_else(|| panic!("no element matches {target:?}"));
+        let (el, bounds) = Self::find_in(&target, None).unwrap_or_else(|| panic!("no element matches {target:?}"));
+        // As a person would, and as browser test drivers do: scroll the
+        // element into view first, so a pointer can reach it.
+        let bounds = match el {
+            Some(el) => graph::with(|graph| {
+                graph.scroll_into_view(el);
+                graph.bounds(el)
+            })
+            .flatten()
+            .unwrap_or(bounds),
+            None => bounds,
+        };
+        settle();
         match target {
             Target::Point(x, y) => (x, y),
             _ => bounds.center(),
@@ -281,11 +230,14 @@ impl Harness {
 
     /// Whether an element matches `target`.
     pub fn exists<'t>(&self, target: impl Into<Target<'t>>) -> bool {
+        self.window.enter();
         self.locate(&target.into()).is_some()
     }
 
     /// Where the element matching `target` is drawn.
+    #[track_caller]
     pub fn bounds<'t>(&self, target: impl Into<Target<'t>>) -> Bounds {
+        self.window.enter();
         let target = target.into();
         self.locate(&target).unwrap_or_else(|| panic!("no element matches {target:?}"))
     }
@@ -294,6 +246,7 @@ impl Harness {
     /// identity locale, a run that isn't a message's key (`⟦…⟧`) never went
     /// through a message.
     pub fn texts(&self) -> Vec<String> {
+        self.window.enter();
         settle();
         graph::with(|graph| graph.texts()).unwrap_or_default()
     }
@@ -301,27 +254,53 @@ impl Harness {
     /// Every visible text run with the box its glyphs are drawn in (each
     /// line placed as painting places it): for checking that no text spills
     /// over another.
+    /// Each visible text with its color, the color under it and their WCAG
+    /// contrast ratio, under the current theme (see
+    /// [`TextContrast`](crate::graph::TextContrast)).
+    pub fn text_contrasts(&self) -> Vec<crate::graph::TextContrast> {
+        self.window.enter();
+        settle();
+        let page = crate::theme::theme().color(crate::theme::ColorToken::Background);
+        graph::with(|graph| graph.text_contrasts(page)).unwrap_or_default()
+    }
+
     pub fn text_inks(&self) -> Vec<(String, Bounds)> {
+        self.window.enter();
         settle();
         graph::with(|graph| graph.text_inks()).unwrap_or_default()
     }
 
     /// The text of the element with `id` and its descendants.
+    /// The text of the element with `id`. A wrong id fails here, at the
+    /// caller's line, naming the id: it never reads as empty text.
+    #[track_caller]
     pub fn text(&self, id: impl Into<Id>) -> String {
+        self.window.enter();
+        let id = id.into();
+        self.try_text(id).unwrap_or_else(|| panic!("no element has the id {id}: nothing to read text from"))
+    }
+
+    /// The text of the element with `id`, if there is one.
+    pub fn try_text(&self, id: impl Into<Id>) -> Option<String> {
+        self.window.enter();
         let id = id.into();
         settle();
-        graph::with(|graph| graph.find_id(id).map(|el| graph.text_content(el)).unwrap_or_default()).unwrap_or_default()
+        graph::with(|graph| graph.find_id(id).map(|el| graph.text_content(el))).flatten()
     }
 
     /// Move the pointer over `target`.
+    #[track_caller]
     pub fn hover<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
+        self.window.enter();
         let (x, y) = self.point(target);
         events::pointer_move(x, y, Modifiers::default());
         self
     }
 
     /// Click `target`: move there, press and release.
+    #[track_caller]
     pub fn click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
+        self.window.enter();
         let (x, y) = self.point(target);
         events::pointer_move(x, y, Modifiers::default());
         events::pointer_down(x, y, MouseButton::Left, Modifiers::default());
@@ -330,7 +309,9 @@ impl Harness {
     }
 
     /// Right-click `target`.
+    #[track_caller]
     pub fn right_click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
+        self.window.enter();
         let (x, y) = self.point(target);
         events::pointer_move(x, y, Modifiers::default());
         events::pointer_down(x, y, MouseButton::Right, Modifiers::default());
@@ -339,7 +320,9 @@ impl Harness {
     }
 
     /// Press on `from` and drag to `to` in a few steps.
+    #[track_caller]
     pub fn drag<'t>(&mut self, from: impl Into<Target<'t>>, to: (f32, f32)) -> &mut Self {
+        self.window.enter();
         let (x, y) = self.point(from);
         events::pointer_move(x, y, Modifiers::default());
         events::pointer_down(x, y, MouseButton::Left, Modifiers::default());
@@ -352,7 +335,9 @@ impl Harness {
     }
 
     /// Scroll the wheel by `dy` over `target`.
+    #[track_caller]
     pub fn scroll<'t>(&mut self, target: impl Into<Target<'t>>, dy: f32) -> &mut Self {
+        self.window.enter();
         let (x, y) = self.point(target);
         events::wheel(x, y, (0.0, dy), Modifiers::default());
         self
@@ -360,22 +345,26 @@ impl Harness {
 
     /// Type `text` into the focused element.
     pub fn type_text(&mut self, text: &str) -> &mut Self {
+        self.window.enter();
         events::type_text(text);
         self
     }
 
     pub fn press(&mut self, key: Key) -> &mut Self {
+        self.window.enter();
         events::key_down(key, Modifiers::default());
         self
     }
 
     pub fn press_with(&mut self, key: Key, modifiers: Modifiers) -> &mut Self {
+        self.window.enter();
         events::key_down(key, modifiers);
         self
     }
 
     /// Resize the window.
     pub fn resize(&mut self, width: f32, height: f32) -> &mut Self {
+        self.window.enter();
         self.width = width;
         self.height = height;
         graph::with(|graph| graph.resize(width, height));
@@ -383,43 +372,76 @@ impl Harness {
         self
     }
 
+    /// When the host should call the app next if no input comes: at the
+    /// next frame while something animates or a frame is due, at a timer's
+    /// deadline, or not at all (idle: a still window costs nothing).
+    pub fn next_wakeup(&mut self) -> Wakeup {
+        self.window.enter();
+        settle();
+        let dirty = graph::with(|graph| graph.paint_dirty || graph.layout_dirty).unwrap_or(false);
+        if dirty || crate::rx::animating() || crate::events::flinging() || crate::rx::due() {
+            return Wakeup::Frame;
+        }
+        match crate::tasks::next_timer() {
+            Some(deadline) => Wakeup::At(deadline),
+            None => Wakeup::Idle,
+        }
+    }
+
     /// Advance the UI clock by `ms`, firing timers in order.
     pub fn advance(&mut self, ms: f64) -> &mut Self {
-        let end = reactive::now() + ms;
+        self.window.enter();
+        let end = crate::tasks::now() + ms;
         settle();
-        while let Some(next) = reactive::next_timer() {
+        // A fling after a touch pan scrolls on with the clock.
+        crate::events::fling(ms);
+        while let Some(next) = crate::tasks::next_timer() {
             if next > end {
                 break;
             }
-            reactive::advance_time(next);
+            crate::tasks::advance_time(next);
             settle();
         }
-        reactive::advance_time(end);
-        clock().set(end);
+        crate::tasks::advance_time(end);
+        CLOCK.with(|c| c.set(end));
         settle();
         self
     }
 
-    /// The scene of the current frame, freshly painted in full.
+    /// The scene of the current frame, freshly painted in full, every
+    /// operation where it lands (logical pixels).
     pub fn paint(&self) -> Scene {
+        self.window.enter();
+        settle();
+        graph::with(|graph| graph.paint().resolved(graph.scale)).unwrap_or_default()
+    }
+
+    /// The full scene with scroll offsets kept as whole-device-pixel
+    /// `PaintOp::Shift`s, for a renderer that moves operations exactly
+    /// (the GPU one).
+    pub fn paint_shifted(&self) -> Scene {
+        self.window.enter();
         settle();
         graph::with(|graph| graph.paint()).unwrap_or_default()
     }
 
     /// The window's background: what a renderer clears to before the scene.
     pub fn background(&self) -> crate::style::Rgba {
+        self.window.enter();
         graph::with(|graph| graph.background).unwrap_or(crate::style::Rgba::WHITE)
     }
 
     /// The next incremental frame: what changed since the last one, as a
     /// canvas repaints it (see [`crate::web`]).
     pub fn frame(&mut self) -> crate::graph::Frame {
+        self.window.enter();
         settle();
-        graph::with(|graph| graph.paint_frame()).unwrap_or_default()
+        graph::with(|graph| graph.paint_frame().resolved(graph.scale)).unwrap_or_default()
     }
 
     /// The current frame as SVG, text drawn from the font's outlines.
     pub fn svg(&self) -> String {
+        self.window.enter();
         let scene = self.paint();
         graph::with(|graph| {
             let background = graph.background;
@@ -431,6 +453,7 @@ impl Harness {
     /// Write the current frame to `path` as SVG.
     #[cfg(feature = "std")]
     pub fn save_svg(&self, path: impl AsRef<std::path::Path>) -> &Self {
+        self.window.enter();
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -442,6 +465,7 @@ impl Harness {
     /// A developer's description of the element matching `target` and its
     /// ancestors: style, layout parameters, bounds, state (devtools).
     pub fn inspect<'t>(&self, target: impl Into<Target<'t>>) -> String {
+        self.window.enter();
         settle();
         let target = target.into();
         // An id names the element itself (even one that takes no hits);
@@ -453,15 +477,63 @@ impl Harness {
         graph::with(|graph| graph.hit(x, y).map(|el| graph.inspect(el))).flatten().unwrap_or_default()
     }
 
+    /// The work done since the last call: layout producers evaluated and
+    /// elements repainted, counted apart (a sparse change should cost a
+    /// little of each).
+    pub fn work(&mut self) -> crate::graph::Work {
+        self.window.enter();
+        settle();
+        graph::with(|graph| core::mem::take(&mut graph.tools.work)).unwrap_or_default()
+    }
+
+    /// Files dropped on `target` from outside the app (the desktop's file
+    /// manager): what the host does for a file drop. Whether something
+    /// took them.
+    pub fn drop_files<'t>(&mut self, target: impl Into<Target<'t>>, paths: &[&str]) -> bool {
+        self.window.enter();
+        let (x, y) = self.point(target);
+        events::drop_data(x, y, crate::events::DragData::Files(paths.iter().map(|p| String::from(*p)).collect()))
+    }
+
+    /// What live regions announced since the last call, in order: what a
+    /// screen reader would read out without the user moving focus.
+    pub fn announcements(&mut self) -> Vec<String> {
+        self.window.enter();
+        settle();
+        graph::with(|graph| core::mem::take(&mut graph.a11y.announcements)).unwrap_or_default()
+    }
+
     /// The accessibility tree assistive technology sees (`crate::a11y`).
     pub fn accessibility(&self) -> Vec<crate::a11y::A11yNode> {
+        self.window.enter();
         settle();
         graph::with(|graph| graph.accessibility()).unwrap_or_default()
     }
 
     /// Do `input` (see [`crate::input`]): the one entry point the desktop
     /// runner, the differential harness and scripts share.
+    /// `apply`, unless the input names a target that matches no element:
+    /// then nothing happens and the error says which (scripts from outside
+    /// the program must not stop it).
+    pub fn try_apply(&mut self, input: &crate::input::Input<'_>) -> Result<(), alloc::string::String> {
+        self.window.enter();
+        use crate::input::Input;
+        let target = match input {
+            Input::Click(target) | Input::RightClick(target) | Input::Hover(target) | Input::Scroll(target, _) => Some(target),
+            _ => None,
+        };
+        if let Some(target) = target {
+            settle();
+            if self.locate(target).is_none() {
+                return Err(alloc::format!("no element matches {target:?}"));
+            }
+        }
+        self.apply(input);
+        Ok(())
+    }
+
     pub fn apply(&mut self, input: &crate::input::Input<'_>) -> &mut Self {
+        self.window.enter();
         use crate::input::Input;
         match input {
             Input::Click(target) => self.click(*target),
@@ -479,12 +551,14 @@ impl Harness {
     /// label and states, as a tree, with labels from `M`'s messages typed
     /// (`STYLING.md` §4.10).
     pub fn semantics<M: crate::name::Message>(&self) -> crate::a11y::Semantic<M> {
+        self.window.enter();
         crate::a11y::semantic_tree(&self.accessibility())
     }
 
     /// Actions on the elements under the one with `id` only:
     /// `app.within(row).click(Role::Checkbox.named(IssueMsg::Done))`.
     pub fn within(&mut self, id: impl Into<Id>) -> Within<'_> {
+        self.window.enter();
         let id = id.into();
         settle();
         let root = graph::with(|graph| graph.find_id(id)).flatten().unwrap_or_else(|| panic!("no element has the id {id}"));
@@ -493,20 +567,19 @@ impl Harness {
 
     /// Element count, for diagnostics.
     pub fn element_count(&self) -> usize {
+        self.window.enter();
         graph::with(|graph| graph.all().len()).unwrap_or(0)
     }
 }
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        self.scope.dispose();
-        graph::uninstall();
+        // The app ends in its own window; the window then ends.
+        self.window.enter();
+        if let Some(app) = self.rx_app.take() { crate::rx::unmount(app); }
     }
 }
 
-fn surface_refinement(mut div: crate::view::Div<'_>) -> crate::style::StyleRefinement {
-    div.style().clone()
-}
 
 /// A harness narrowed to one element's subtree (see [`Harness::within`]).
 pub struct Within<'h> {
@@ -533,6 +606,7 @@ impl Within<'_> {
     }
 
     /// Click the element under the scope matching `target`.
+    #[track_caller]
     pub fn click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
         let point = self.point(target);
         self.harness.click(point);
@@ -540,9 +614,24 @@ impl Within<'_> {
     }
 
     /// Move the pointer over the element under the scope matching `target`.
+    #[track_caller]
     pub fn hover<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
         let point = self.point(target);
         self.harness.hover(point);
         self
     }
 }
+
+/// When a host should next call the app ([`Harness::next_wakeup`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wakeup {
+    /// At the next display frame: something moves.
+    Frame,
+    /// At this time on the UI clock (`tasks::now`): a timer is due.
+    At(f64),
+    /// Not until input or a woken task (`rx::set_task_waker`).
+    Idle,
+}
+
+pub(crate) fn save_clock() -> f64 { CLOCK.with(|c| c.replace(0.0)) }
+pub(crate) fn restore_clock(now: f64) { CLOCK.with(|c| c.set(now)); }

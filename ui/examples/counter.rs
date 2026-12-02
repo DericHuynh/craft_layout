@@ -1,5 +1,7 @@
-//! A signal, a memo, a split effect, GPUI-style styling and `show`.
-use craft_ui::prelude::*;
+//! A cell, a derived cell, an effect, GPUI-style styling and `show`.
+use craft_ui::rx::button;
+use craft_ui::rx::prelude::*;
+use craft_ui::theme::colors;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -10,16 +12,16 @@ enum Ids {
     Dec,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl IdKey for Ids {}
 
+fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
+    let count = cx.input(initial);
+    let doubled = cx.derive(move |cx| cx[count] * 2);
+    // Solid 2.0 effects: compute tracks, apply runs after the transaction.
+    let previous = cx.alloc(core::cell::Cell::new(None::<i32>));
+    cx.effect(move |cx| cx[count], move |_, now| println!("count {:?} -> {now}", previous.replace(Some(now))));
 
-fn counter<'a>(cx: Cx<'a>, initial: i32) -> View<'a> {
-    let count = cx.signal(initial);
-    let doubled = cx.memo(move || count.get() * 2);
-    // Solid 2.0 effects: compute tracks, apply runs after the flush.
-    cx.effect(move || count.get(), |count, previous| println!("count {previous:?} -> {count}"));
-
-    let step = move |label: &'a str, id: Ids, delta: i32| {
+    let step = move |name: &str, id: Ids, delta: i32| {
         button()
             .id(id)
             .size_9()
@@ -30,8 +32,8 @@ fn counter<'a>(cx: Cx<'a>, initial: i32) -> View<'a> {
             .bg(colors().secondary)
             .hover(|s| s.bg(colors().secondary_hover))
             .active(|s| s.bg(colors().secondary_active))
-            .child(label)
-            .on_click(move |_| count.set_with(|count| count + delta))
+            .child(label(name))
+            .on_click(move |cx| cx[count] += delta)
     };
 
     column()
@@ -43,27 +45,25 @@ fn counter<'a>(cx: Cx<'a>, initial: i32) -> View<'a> {
         .border_color(colors().border)
         .bg(colors().background)
         .shadow_md()
-        .child(text("Counter").text_lg().font_semibold())
+        .child(label("Counter").text_lg().font_semibold())
         .child(
             row().items_center()
                 .gap_3()
                 .child(step("-", Ids::Dec, -1))
-                .child(text(move || count.get().to_string()).id(Ids::Value).w(px(48.)).text_2xl().font_bold().text_center())
+                .child(text(move |cx| cx[count].to_string()).id(Ids::Value).w(px(48.)).text_2xl().font_bold().text_center())
                 .child(step("+", Ids::Inc, 1)),
         )
-        .child(text(move || format!("doubled: {}", doubled.get())).text_color(colors().muted_foreground))
-        .child(
-            show(
-                move || count.get() >= 3,
-                |_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child("High score!").into_view(),
-            )
-            .fallback(|_| text("Click + three times").text_xs().text_color(colors().muted_foreground).into_view()),
-        )
-        .into_view()
+        .child(text(move |cx| format!("doubled: {}", cx[doubled])).text_color(colors().muted_foreground))
+        .child(show(
+            move |cx| cx[count] >= 3,
+            |_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child("High score!").into(),
+        ))
+        .child(show(move |cx| cx[count] < 3, |_| label("Click + three times").text_xs().text_color(colors().muted_foreground).into()))
+        .into()
 }
 
 fn main() {
-    let mut app = Harness::new(400.0, 280.0, |cx| column().p_8().child(counter(cx, 0)).into_view());
+    let mut app = Harness::rx(400.0, 280.0, |cx| column().p_8().child(counter(cx, 0)).into());
     app.save_svg("target/frames/counter-0.svg");
     app.click(Ids::Inc).click(Ids::Inc).click(Ids::Inc);
     app.hover(Ids::Dec);

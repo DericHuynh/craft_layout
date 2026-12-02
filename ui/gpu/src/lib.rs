@@ -11,12 +11,15 @@
 //! A pixel's value depends only on its position and the operations over it,
 //! so an incremental frame equals a full repaint.
 
+mod composite;
 mod encode;
 mod outlines;
 mod renderer;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+pub use composite::{CompositeStats, Compositor};
+pub use encode::set_culling;
 pub use renderer::{FORMAT, Renderer, Stats, frame_texture};
 pub use wgpu;
 

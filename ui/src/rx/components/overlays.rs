@@ -1,0 +1,490 @@
+//! Overlays: popovers, dialogs, sheets, hover cards, alert dialogs, toasts.
+
+#[allow(unused_imports)]
+use super::*;
+#[allow(unused_imports)]
+use crate::rx::{IntoView, Sub};
+
+/// A trigger that opens content anchored next to it in the overlay layer,
+/// after the kit's `Popover`. The content is built in its own scope while
+/// open; it closes on a press outside it or Escape. Pass `open` to open it
+/// from elsewhere.
+pub struct Popover<'b> {
+    trigger: Option<View<'b>>,
+    content: Option<Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>>,
+    placement: crate::graph::Placement,
+    open: Option<&'b craft_reactive::Input<'static, bool>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for Popover<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Popover<'b> {
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, open: None, id: None, style: StyleRefinement::default() } }
+    pub fn trigger(mut self, trigger: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(trigger.into_view()); self }
+    pub fn content(mut self, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(content)); self }
+    pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
+    /// Whether it is open, in a cell the app also writes.
+    pub fn open(mut self, open: &'b craft_reactive::Input<'static, bool>) -> Self { self.open = Some(open); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl Default for Popover<'_> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<'b> From<Popover<'b>> for View<'b> {
+    fn from(p: Popover<'b>) -> View<'b> {
+        crate::rx::view(move |cx| {
+            let Popover { trigger, content, placement, open, id, style } = p;
+            let open = match open { Some(open) => open, None => cx.input(false) };
+            // The press that closed it from outside: ending on the trigger,
+            // it does not open it again.
+            let dismissed_by = cx.input(None::<u64>);
+            let anchor = cx.node_ref();
+            let content = cx.alloc(content);
+            let surface = kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover);
+            let style = cx.alloc(style);
+            let mut root = div().node_ref(anchor).on_click(move |cx| {
+                let press = crate::events::current_press();
+                if press.is_some() && cx[dismissed_by] == press { return; }
+                let now = !cx[open];
+                cx[open] = now;
+            });
+            if let Some(trigger) = trigger { root = root.child(trigger); }
+            root = root.child(crate::rx::show(move |cx| cx[open], move |cx| {
+                let mut panel = div().look(&surface).p_3().anchored(anchor, placement, 4.0).on_dismiss(move |cx| {
+                    cx[dismissed_by] = crate::events::current_press();
+                    cx[open] = false;
+                });
+                panel.style.refine(style);
+                if let Some(content) = content { panel = panel.child(content(cx)); }
+                crate::rx::portal(panel)
+            }));
+            root.id = id;
+            root.into()
+        })
+    }
+}
+
+pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>;
+
+/// A modal dialog over a backdrop, after the kit's `Dialog`: open while its
+/// cell is; a title, description, content and footer built in the panel's
+/// scope while open; it closes by its close button, the backdrop, or Escape,
+/// and keeps focus inside while open. (Its entrance animation is not ported
+/// yet.)
+pub struct Dialog<'b> {
+    open: &'b craft_reactive::Input<'static, bool>,
+    title: Option<String>,
+    description: Option<String>,
+    content: Option<Part<'b>>,
+    footer: Option<Part<'b>>,
+    width: f32,
+    /// A sheet's edge and size; a dialog without.
+    sheet: Option<(crate::components::Edge, f32)>,
+    /// How it comes in and goes out.
+    entrance: crate::components::DialogEntrance,
+    /// A dialog's distance from the window top; `None`: centered.
+    top: Option<f32>,
+    /// `Dialog`, or `AlertDialog` for a question.
+    role: Role,
+    /// The close button in the corner.
+    close_button: bool,
+    /// Escape closes it.
+    keyboard: bool,
+    backdrop_closes: bool,
+    /// Asked before any close, with why; `false` keeps it open.
+    on_close_request: Option<Rc<dyn Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for Dialog<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Dialog<'b> {
+    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self {
+        Dialog { open, title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
+    }
+    pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
+    pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
+    pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
+    pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
+    pub fn width(mut self, width: f32) -> Self { self.width = width; self }
+    /// How it comes in and goes out ([`DialogEntrance::SlideDown`] by
+    /// default), played backwards on the way out; none under reduced
+    /// motion.
+    ///
+    /// [`DialogEntrance::SlideDown`]: crate::components::DialogEntrance::SlideDown
+    pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.entrance = entrance; self }
+    /// In the window's middle, instead of near its top.
+    pub fn centered(mut self) -> Self { self.top = None; self }
+    /// No close button, and Escape does not close it.
+    pub fn not_closable(mut self) -> Self { self.close_button = false; self.keyboard = false; self }
+    /// Whether Escape closes it (it does by default).
+    pub fn keyboard(mut self, on: bool) -> Self { self.keyboard = on; self }
+    /// Asked before it closes by the close button, Escape or the backdrop,
+    /// with which; returning `false` keeps it open.
+    pub fn on_close_request(mut self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { self.on_close_request = Some(Rc::new(f)); self }
+    /// A press on the backdrop does not close it.
+    pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b> From<Dialog<'b>> for View<'b> {
+    fn from(d: Dialog<'b>) -> View<'b> {
+        crate::rx::view(move |cx| {
+            let Dialog { open, title, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, id, style } = d;
+            use crate::components::CloseReason;
+            // Every close goes through here, in the dialog's own scope.
+            let this = cx.this();
+            let request: &'b dyn Fn(&mut Ui<'b>, CloseReason) = cx.alloc(move |cx: &mut Ui<'b>, reason: CloseReason| {
+                let close = on_close_request.as_ref().is_none_or(|f| f(cx, reason));
+                if close { cx[open] = false; }
+            });
+            let close = move |cx: &mut Ctx, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); };
+            use crate::components::DialogEntrance;
+            // A sheet slides from its edge; a dialog as its entrance says.
+            let motion = if sheet.is_some() && entrance != DialogEntrance::None { crate::motion::Motion::Dialog } else { entrance.motion() };
+            let (title, description, content, footer, style) = (cx.alloc(title), cx.alloc(description), cx.alloc(content), cx.alloc(footer), cx.alloc(style));
+            let surface = cx.alloc(kit::<crate::looks::Surface>(&if sheet.is_some() { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Dialog }));
+            crate::rx::presence(move |cx| cx[open], motion, move |cx, shown| {
+                let mut header = div().gap_1p5();
+                if close_button { header = header.pr_6(); }
+                if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(label(t))); }
+                if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(label(d))); }
+                use crate::components::Edge;
+                let mut panel = div().role(role).gap_4().p_6().look(surface);
+                panel = match sheet {
+                    None => panel.w(crate::style::px(width)).max_w(crate::style::relative(0.92)).max_h(crate::style::relative(0.9)),
+                    Some((Edge::Left | Edge::Right, size)) => panel.w(crate::style::px(size)),
+                    Some((_, size)) => panel.h(crate::style::px(size)),
+                };
+                panel = panel.child(header);
+                if let Some(t) = title { panel = panel.aria_label(t); }
+                if let Some(content) = content {
+                    // A sheet's body takes the height between header and
+                    // footer; a dialog's is its content's.
+                    let body = div().text_sm().child(content(cx));
+                    panel = if sheet.is_some() { panel.item(body.min_h_0(), |it| it.flex_1()) } else { panel.child(body) };
+                }
+                if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
+                if close_button {
+                    let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label("Close").focusable().cursor_pointer()
+                        .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
+                        .child(crate::rx::icon(crate::components::IconName::Close))
+                        .on_click(move |cx| close(cx.ctx(), CloseReason::CloseButton));
+                    panel = panel.overlay(close, |at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)));
+                }
+                panel.style.refine(style);
+                panel.id = id;
+                // The entrance, played backwards on the way out: a fade, and
+                // a slide as a translation (paint only, not laid out again).
+                let distance = crate::theme::theme().motion.distance_short;
+                panel = panel.style_with(move |cx, s| {
+                    if entrance == DialogEntrance::None { return s; }
+                    let away = 1.0 - shown.progress(cx);
+                    let (x, y) = match (sheet, top) {
+                        (None, Some(top)) => (0.0, match entrance { DialogEntrance::SlideDown => -top * away, DialogEntrance::FadeSlide => -distance.min(top) * away, _ => 0.0 }),
+                        (None, None) => (0.0, 0.0),
+                        (Some((Edge::Left, size)), _) => (-size * away, 0.0),
+                        (Some((Edge::Right, size)), _) => (size * away, 0.0),
+                        (Some((Edge::Top, size)), _) => (0.0, -size * away),
+                        (Some((Edge::Bottom, size)), _) => (0.0, size * away),
+                    };
+                    let s = s.opacity(1.0 - away);
+                    let s = if x != 0.0 { s.translate_x(x) } else { s };
+                    if y != 0.0 { s.translate_y(y) } else { s }
+                });
+                let backdrop = div().bg(crate::style::rgba(0x0000_0080)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on_click(move |cx| if backdrop_closes { close(cx.ctx(), CloseReason::Backdrop) });
+                let layer = div().modal().size_full()
+                    // Leaving: no input, focus or reading.
+                    .inert(move |cx| shown.leaving(cx))
+                    .on_dismiss(move |cx| if keyboard { close(cx.ctx(), CloseReason::Escape) })
+                    .overlay(backdrop, |at| at.inset_0())
+                    .overlay(panel, move |at| match sheet {
+                        None => match top {
+                            Some(top) => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::px(top)),
+                            None => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::relative(0.5)).translate_center_y(),
+                        },
+                        Some((Edge::Left, _)) => at.left(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
+                        Some((Edge::Right, _)) => at.right(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
+                        Some((Edge::Top, _)) => at.top(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
+                        Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
+                    });
+                crate::rx::portal(layer)
+            })
+        })
+    }
+}
+
+/// A window's notifications, a feature store: a cell of the shown ones,
+/// newest last. Make it once (`Toasts::new(cx)`), show it with
+/// [`toaster`], and push from any handler given it. Each toast hides
+/// itself after its `autohide` with a task in its own row's scope, so a
+/// toast closed early cancels its timer; the timer waits while the pointer
+/// is over the toaster.
+pub struct Toasts<'b> {
+    list: &'b craft_reactive::Input<'static, Vec<(u64, crate::components::Notification)>>,
+    next: &'b craft_reactive::Input<'static, u64>,
+    paused: &'b craft_reactive::Input<'static, bool>,
+    /// The ones on their way out: shown, fading, then removed.
+    leaving: &'b craft_reactive::Input<'static, Vec<u64>>,
+    /// How many show at once.
+    limit: usize,
+}
+
+impl<'b> Toasts<'b> {
+    pub fn new(cx: &mut Ui<'b>) -> &'b Toasts<'b> {
+        let list = cx.input(Vec::new());
+        let next = cx.input(0u64);
+        let paused = cx.input(false);
+        let leaving = cx.input(Vec::new());
+        cx.alloc(Toasts { list, next, paused, leaving, limit: 5 })
+    }
+    /// Show `notification`, replacing one with the same id. Its key.
+    pub fn push(&self, cx: &mut Ctx, notification: crate::components::Notification) -> u64 {
+        if let Some(id) = notification.id
+            && let Some(at) = cx[self.list].iter().position(|(_, n)| n.id == Some(id))
+        {
+            let key = cx[self.list][at].0;
+            cx[self.list][at].1 = notification;
+            return key;
+        }
+        cx[self.next] += 1;
+        let key = cx[self.next];
+        cx[self.list].push((key, notification));
+        key
+    }
+    /// Closes the toast `key`: it fades out, then goes.
+    pub fn dismiss(&self, cx: &mut Ctx, key: u64) {
+        if cx[self.list].iter().any(|(k, _)| *k == key) && !cx[self.leaving].contains(&key) { cx[self.leaving].push(key); }
+    }
+    pub fn clear(&self, cx: &mut Ctx) {
+        let keys: Vec<u64> = cx[self.list].iter().map(|(k, _)| *k).collect();
+        for key in keys { self.dismiss(cx, key); }
+    }
+    /// Closes the toast pushed with `.id(key)`, if one shows.
+    pub fn dismiss_named(&self, cx: &mut Ctx, key: impl crate::name::NotificationKey) {
+        let crate::components::ToastId::Named(id) = crate::components::ToastId::named(key) else { return };
+        let found: Vec<u64> = cx[self.list].iter().filter(|(_, n)| n.id == Some(id)).map(|(k, _)| *k).collect();
+        for k in found { self.dismiss(cx, k); }
+    }
+    /// How many are mounted, counting those on their way out.
+    pub fn len(&self, cx: &Ctx) -> usize { cx[self.list].len() }
+    pub fn is_empty(&self, cx: &Ctx) -> bool { self.len(cx) == 0 }
+}
+
+/// Where `toasts` show: the window's bottom-right corner, newest at the
+/// bottom, above dialogs.
+pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
+    use crate::view::arrange::{ItemBuilder, OverlayItem};
+    use crate::style::Insets;
+    let limit = toasts.limit;
+    let rows = crate::rx::each(
+        move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect() },
+        |(key, _): &(u64, crate::components::Notification)| *key,
+        move |row| toast(row.cx, toasts, row.item),
+    );
+    let mut root = div().part(crate::name::Part::Toaster).z_index(100).w(crate::style::px(356.0)).gap_2().on_hover(move |cx, over| cx[toasts.paused] = over).child(rows);
+    root.style.refine(&OverlayItem::out_of_flow().bottom(crate::style::px(16.0)).right(crate::style::px(16.0)).into_spec().base);
+    crate::rx::portal(root)
+}
+
+fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: &'c craft_reactive::Input<'static, (u64, crate::components::Notification)>) -> View<'c> {
+    use crate::components::{AlertVariant, IconName};
+    use crate::motion::Motion;
+    let (key, n) = cx.ctx()[item].clone();
+    // Fades in, and out once dismissed; then it goes.
+    let gone = cx.derive(move |cx| cx[toasts.leaving].contains(&key));
+    let shown = cx.animated_from(Some(0.0), move |cx| if cx[gone] { 0.0 } else { 1.0 }, |to| if to > 0.0 { Motion::ToastEnter.ms() } else { Motion::ToastExit.ms() });
+    cx.effect(move |cx| cx[gone], move |cx, gone| if gone {
+        cx.task(crate::tasks::sleep(Motion::ToastExit.ms()), move |cx, ()| {
+            cx[toasts.list].retain(|(k, _)| *k != key);
+            cx[toasts.leaving].retain(|k| *k != key);
+        });
+    });
+    // Hides itself after its time (counted once it is in), waiting while
+    // the toaster is hovered; the task is this row's, cancelled when the
+    // toast goes first.
+    if let Some(ms) = n.autohide.map(|ms| ms + Motion::ToastEnter.ms()) {
+        fn arm<'c, 'b: 'c>(cx: &mut Ui<'c>, toasts: &'b Toasts<'b>, key: u64, ms: f64) {
+            cx.task(crate::tasks::sleep(ms), move |cx, ()| {
+                if cx[toasts.paused] { arm(cx, toasts, key, 500.0) } else { toasts.dismiss(cx.ctx(), key) }
+            });
+        }
+        arm(cx, toasts, key, ms);
+    }
+    let colors = crate::theme::colors();
+    let (color, icon) = match n.kind {
+        AlertVariant::Info => (colors.info, IconName::Info),
+        AlertVariant::Success => (colors.success, IconName::CircleCheck),
+        AlertVariant::Warning => (colors.warning, IconName::TriangleAlert),
+        AlertVariant::Error => (colors.danger, IconName::CircleX),
+    };
+    let mut body = div().gap_1().text_sm();
+    if let Some(title) = &n.title { body = body.child(div().font_semibold().child(label(title))); }
+    body = body.child(div().text_color(colors.muted_foreground).child(label(&n.message)));
+    // Named by its id if it has one, else by its key.
+    let part = match n.id { Some(id) => crate::components::ToastId::Named(id), None => crate::components::ToastId::Auto(key) };
+    crate::rx::row().part(part).items_start().gap_3().p_4().role(Role::Alert)
+        .inert(move |cx| cx[gone])
+        .style_with(move |cx, s| s.opacity(cx[shown]))
+        .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
+        .child(div().pt_0p5().text_color(color).child(crate::rx::icon(icon)))
+        .item(body, |it| it.flex_1())
+        .child(Button::new(&crate::strings::text(&crate::strings::KitMessage::Close)).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx.ctx(), key)))
+        .into()
+}
+
+/// A panel that slides in from an edge of the window, after the kit's
+/// `Sheet`: a [`Dialog`] seated on an edge, its body taking the height.
+pub struct Sheet<'b>(Dialog<'b>);
+
+impl<'b> Sheet<'b> {
+    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self {
+        let mut d = Dialog::new(open);
+        d.sheet = Some((crate::components::Edge::Right, 380.0));
+        Sheet(d)
+    }
+    pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
+    pub fn size(mut self, size: f32) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size } self }
+    pub fn title(self, text: &str) -> Self { Sheet(self.0.title(text)) }
+    pub fn description(self, text: &str) -> Self { Sheet(self.0.description(text)) }
+    pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
+    pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
+    pub fn id(self, key: impl crate::name::IdKey) -> Self { Sheet(self.0.id(key)) }
+    /// See [`Dialog::on_close_request`].
+    pub fn on_close_request(self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { Sheet(self.0.on_close_request(f)) }
+    /// A press on the backdrop does not close it.
+    pub fn backdrop_keeps_open(self) -> Self { Sheet(self.0.backdrop_keeps_open()) }
+}
+
+impl<'b> From<Sheet<'b>> for View<'b> {
+    fn from(s: Sheet<'b>) -> View<'b> { s.0.into() }
+}
+
+/// A card under a trigger, shown a moment after the pointer enters it and
+/// hidden when it leaves, after the kit's `HoverCard`. The content is built
+/// in its own scope while shown.
+pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, style: StyleRefinement }
+
+impl Styled for HoverCard<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> HoverCard<'b> {
+    pub fn new(trigger: Element<'b>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
+        HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, style: StyleRefinement::default() }
+    }
+    pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
+}
+
+impl<'b> From<HoverCard<'b>> for View<'b> {
+    fn from(h: HoverCard<'b>) -> View<'b> {
+        crate::rx::view(move |cx| {
+            let HoverCard { trigger, content, placement, style } = h;
+            let hovered = cx.input(false);
+            let open = cx.input(false);
+            let anchor = cx.node_ref();
+            let trigger = trigger.node_ref(anchor).on_hover(move |cx, on| {
+                cx[hovered] = on;
+                if !on { cx[open] = false; return; }
+                cx.task(crate::tasks::sleep(crate::components::tooltip::tooltip_delay()), move |cx, ()| if cx[hovered] { cx[open] = true });
+            });
+            let (content, style) = (cx.alloc(content), cx.alloc(style));
+            let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard));
+            div().child(trigger).child(crate::rx::show(move |cx| cx[open], move |cx| {
+                let mut card = div().look(surface).p_4().w_64().anchored(anchor, placement, 6.0).child(content(cx));
+                card.style.refine(style);
+                crate::rx::portal(card)
+            })).into()
+        })
+    }
+}
+
+/// A dialog that asks to confirm, after the kit's `AlertDialog`: its title
+/// and description, Cancel, and an OK button that runs `on_ok` and closes
+/// when it returns `true`.
+pub struct AlertDialog<'b> {
+    dialog: Dialog<'b>,
+    open: &'b craft_reactive::Input<'static, bool>,
+    /// The OK button's text; `None`: the kit's message (`KitMessage::Ok`).
+    ok: Option<String>,
+    /// The Cancel button's text; `Some(None)`: no Cancel button.
+    cancel: Option<Option<String>>,
+    danger: bool,
+    on_ok: Option<Rc<dyn Fn(&mut Ui<'b>) -> bool + 'b>>,
+    /// Run when it is cancelled: by Cancel or Escape.
+    on_cancel: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
+}
+
+impl<'b> AlertDialog<'b> {
+    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self {
+        // No close button, and the backdrop keeps it: a question is
+        // answered. Escape cancels it (WAI-ARIA's alert dialog).
+        let mut dialog = Dialog::new(open).backdrop_keeps_open().centered().width(420.0);
+        dialog.close_button = false;
+        dialog.role = Role::AlertDialog;
+        AlertDialog { dialog, open, ok: None, cancel: None, danger: false, on_ok: None, on_cancel: None }
+    }
+    pub fn title(mut self, text: &str) -> Self { self.dialog = self.dialog.title(text); self }
+    pub fn description(mut self, text: &str) -> Self { self.dialog = self.dialog.description(text); self }
+    pub fn ok_text(mut self, text: &str) -> Self { self.ok = Some(String::from(text)); self }
+    pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.dialog = self.dialog.entrance(entrance); self }
+    /// The OK button in the danger color (a deletion).
+    pub fn danger(mut self) -> Self { self.danger = true; self }
+    pub fn on_ok(mut self, f: impl Fn(&mut Ui<'b>) -> bool + 'b) -> Self { self.on_ok = Some(Rc::new(f)); self }
+    /// The Cancel button's text; `None`: no Cancel button.
+    pub fn cancel_text(mut self, text: Option<&str>) -> Self { self.cancel = Some(text.map(String::from)); self }
+    /// Run when it is cancelled, by Cancel or Escape.
+    pub fn on_cancel(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_cancel = Some(Rc::new(f)); self }
+    /// Whether Escape cancels it (it does by default).
+    pub fn keyboard(mut self, on: bool) -> Self { self.dialog = self.dialog.keyboard(on); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.dialog = self.dialog.id(key); self }
+}
+
+impl<'b> From<AlertDialog<'b>> for View<'b> {
+    fn from(a: AlertDialog<'b>) -> View<'b> {
+        let AlertDialog { dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
+        let this: Rc<core::cell::Cell<Option<craft_reactive::Scope<'b>>>> = Rc::new(core::cell::Cell::new(None));
+        let scope = this.clone();
+        // Escape cancels, as the Cancel button does.
+        let escape_cancels = on_cancel.clone();
+        let dialog = dialog.on_close_request(move |cx, reason| {
+            if reason == crate::components::CloseReason::Escape && let Some(f) = &escape_cancels { f(cx) }
+            true
+        });
+        let inner = dialog.footer(move |_| {
+            let (on_ok, ok) = (on_ok.clone(), ok.clone());
+            let (on_cancel, cancel_scope) = (on_cancel.clone(), scope.clone());
+            let cancel_button = match &cancel {
+                Some(None) => None,
+                Some(Some(text)) => Some(Button::new(text)),
+                None => Some(Button::message(crate::strings::KitMessage::Cancel)),
+            }.map(|b| b.outline().on_click(move |cx| {
+                if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx.ctx(), s, |cx| f(cx)); }
+                cx[open] = false;
+            }));
+            let mut confirm = match &ok { Some(text) => Button::new(text), None => Button::message(crate::strings::KitMessage::Ok) };
+            confirm = if danger { confirm.danger() } else { confirm.primary() };
+            let scope = scope.clone();
+            let confirm = confirm.on_click(move |cx| {
+                let close = match (&on_ok, scope.get()) {
+                    (Some(f), Some(s)) => crate::rx::enter(cx.ctx(), s, |cx| f(cx)).unwrap_or(true),
+                    _ => true,
+                };
+                if close { cx[open] = false; }
+            });
+            let mut row = crate::rx::row().items_center().gap_2();
+            if let Some(cancel) = cancel_button { row = row.child(cancel); }
+            row.child(confirm).into()
+        });
+        crate::rx::view(move |cx| { this.set(Some(cx.this())); inner.into() })
+    }
+}

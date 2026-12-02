@@ -202,53 +202,107 @@ pub struct Handlers<'a> {
     /// Text typed while the element has focus.
     pub(crate) text: Vec<Box<dyn Fn(&str) + 'a>>,
     pub(crate) focus: Vec<Box<dyn Fn(bool) + 'a>>,
+    /// Focus came inside it, or left it (it or a descendant has focus).
+    pub(crate) focus_within: Vec<Box<dyn Fn(bool) + 'a>>,
+    /// What it hands a drag that starts on it (`Element::drag_data`).
+    pub(crate) drag: Vec<Box<dyn Fn(&DragSlot) + 'a>>,
+    /// What it does with data dropped on it (`Element::on_drop`).
+    pub(crate) drop: Vec<Box<dyn Fn(&DropEvent) + 'a>>,
     /// Actions it runs (`on_action`), by interned name.
     pub(crate) actions: Vec<(crate::name::NameId, Box<dyn Fn() + 'a>)>,
 }
 
 impl Handlers<'_> {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.click.is_empty()
-            && self.mouse_down.is_empty()
-            && self.mouse_up.is_empty()
-            && self.mouse_move.is_empty()
-            && self.hover.is_empty()
-            && self.wheel.is_empty()
-            && self.key_down.is_empty()
-            && self.text.is_empty()
-            && self.focus.is_empty()
-            && self.actions.is_empty()
-    }
 }
 
-/// An element's handlers for the length of a dispatch: holding it keeps
-/// their memory alive even if a handler disposes their scope.
+/// An element's handlers for the length of a dispatch: shared, so a handler
+/// may remove the element meanwhile.
 struct HandlersRef {
-    handlers: graph::Attached<Handlers<'static>>,
-    _hold: crate::reactive::Hold,
+    handlers: graph::Held<Handlers<'static>>,
 }
 
 impl core::ops::Deref for HandlersRef {
     type Target = Handlers<'static>;
     fn deref(&self) -> &Handlers<'static> {
-        // Read from the element after `_hold` was made.
-        self.handlers.get(&self._hold)
+        self.handlers.get()
     }
 }
 
-fn handlers(el: El) -> Option<(HandlersRef, Bounds)> {
-    let hold = crate::reactive::Hold::new();
-    let (handlers, bounds) = graph::with(|graph| Some((graph.data(el)?.handlers()?, graph.bounds(el)?))).flatten()?;
-    Some((HandlersRef { handlers, _hold: hold }, bounds))
+/// What a drag carries: text, files (paths), or the app's own value.
+#[derive(Clone)]
+pub enum DragData {
+    Text(String),
+    /// Paths: files dragged in from the desktop, or offered by a source.
+    Files(Vec<String>),
+    /// An app's own payload (a row, a card), shared.
+    App(alloc::rc::Rc<dyn core::any::Any>),
 }
 
-/// Call the overlay dismiss handler `find` takes from the graph, if any,
-/// keeping its memory alive meanwhile. Whether one was called.
-fn call_dismiss(find: impl FnOnce() -> Option<graph::Attached<Box<dyn Fn()>>>) -> bool {
-    let hold = crate::reactive::Hold::new();
+impl core::fmt::Debug for DragData {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            DragData::Text(t) => write!(f, "Text({t:?})"),
+            DragData::Files(p) => write!(f, "Files({p:?})"),
+            DragData::App(_) => f.write_str("App(..)"),
+        }
+    }
+}
+
+/// Where a drag source writes its data when a drag starts.
+#[derive(Clone, Default)]
+pub struct DragSlot(pub(crate) alloc::rc::Rc<core::cell::RefCell<Option<DragData>>>);
+
+impl DragSlot {
+    pub fn set(&self, data: DragData) { *self.0.borrow_mut() = Some(data); }
+}
+
+/// Data dropped on an element, and where in the window.
+#[derive(Clone, Debug)]
+pub struct DropEvent {
+    pub data: DragData,
+    pub position: (f32, f32),
+}
+
+/// How far the pointer moves with the button held before a press on a
+/// drag source becomes a drag.
+const DRAG_SLOP: f32 = 4.0;
+
+/// Drop `data` at window point `(x, y)`: the deepest element there with a
+/// drop handler, or its nearest ancestor with one, takes it. For drags the
+/// host delivers (files from the desktop) and for drags within the app.
+/// Whether one took it.
+pub fn drop_data(x: f32, y: f32, data: DragData) -> bool {
+    settle();
+    let path = graph::with(|graph| graph.hit(x, y).map(|hit| graph.path(hit))).flatten().unwrap_or_default();
+    for el in path.iter().rev() {
+        if let Some(handlers) = handlers_unplaced(*el) && !handlers.drop.is_empty() {
+            for handler in &handlers.drop {
+                handler(&DropEvent { data: data.clone(), position: (x, y) });
+            }
+            settle();
+            return true;
+        }
+    }
+    false
+}
+
+fn handlers(el: El) -> Option<(HandlersRef, Bounds)> {
+    let (handlers, bounds) = graph::with(|graph| Some((graph.data(el)?.handlers()?, graph.bounds(el)?))).flatten()?;
+    Some((HandlersRef { handlers }, bounds))
+}
+
+/// `el`'s handlers, laid out or not: focus is delivered to an element that
+/// took it before its first layout (a dialog's first field).
+fn handlers_unplaced(el: El) -> Option<HandlersRef> {
+    let handlers = graph::with(|graph| graph.data(el)?.handlers()).flatten()?;
+    Some(HandlersRef { handlers })
+}
+
+/// Call the overlay dismiss handler `find` takes from the graph, if any.
+/// Whether one was called.
+fn call_dismiss(find: impl FnOnce() -> Option<graph::Held<Box<dyn Fn()>>>) -> bool {
     let Some(dismiss) = find() else { return false };
-    let dismiss = dismiss.get(&hold);
-    dismiss();
+    (dismiss.get())();
     true
 }
 
@@ -333,9 +387,23 @@ pub fn current_press() -> Option<u64> {
 /// The pointer moved to `(x, y)`.
 pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) {
     settle();
+    // Past the slop, a press on a drag source starts a drag: the source
+    // hands over its data and is marked dragging.
+    let starting = graph::with(|graph| graph.pointer.drag.as_ref().filter(|d| d.data.is_none() && libm::hypotf(x - d.from.0, y - d.from.1) > DRAG_SLOP).map(|d| d.source)).flatten();
+    if let Some(source) = starting {
+        let slot = DragSlot::default();
+        if let Some(handlers) = handlers_unplaced(source) {
+            for handler in &handlers.drag { handler(&slot); }
+        }
+        let data = slot.0.borrow_mut().take();
+        graph::with(|graph| {
+            if let Some(drag) = &mut graph.pointer.drag { drag.data = data.clone(); }
+            if data.is_some() { graph.set_state_bit(source, graph::DRAGGING, true); }
+        });
+    }
     let Some((hit, pressed)) = graph::with(|graph| {
-        graph.pointer = Some((x, y));
-        (graph.hit(x, y), graph.pressed.clone())
+        graph.pointer.at = Some((x, y));
+        (graph.hit(x, y), graph.pointer.pressed.clone())
     }) else {
         return;
     };
@@ -345,14 +413,14 @@ pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) {
         // `routing::hover_notes_alternate`: each element hears enter and
         // leave in turn, and was last told it is hovered exactly when it
         // is on the path.
-        let (entered, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.hovered, &path);
+        let (entered, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.pointer.hovered, &path);
         for &el in &left {
             graph.set_state_bit(el, HOVER, false);
         }
         for &el in &entered {
             graph.set_state_bit(el, HOVER, true);
         }
-        graph.hovered = path.clone();
+        graph.pointer.hovered = path.clone();
         (entered, left)
     }) else {
         return;
@@ -368,7 +436,7 @@ pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) {
     // then bubble (`routing::moves_follow_the_press`).
     let targets = crate::routing::move_targets(&pressed, &path);
     let stopped = Cell::new(false);
-    let is_pressed = graph::with(|graph| !graph.pressed.is_empty()).unwrap_or(false);
+    let is_pressed = graph::with(|graph| !graph.pointer.pressed.is_empty()).unwrap_or(false);
     dispatch(targets, |el| {
         if let Some((handlers, bounds)) = handlers(el) {
             for handler in &handlers.mouse_move {
@@ -392,7 +460,7 @@ pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     let path = graph::with(|graph| graph.path(hit)).unwrap_or_default();
     // Focus the nearest focusable element.
     let focus_target = graph::with(|graph| {
-        let focusable: Vec<bool> = path.iter().map(|&el| graph.data(el).is_some_and(|data| data.focusable)).collect();
+        let focusable: Vec<bool> = path.iter().map(|&el| graph.data(el).is_some_and(graph::Graph::takes_focus)).collect();
         crate::routing::first_flagged(&focusable).and_then(|i| path.get(i).copied())
     })
     .flatten();
@@ -406,8 +474,14 @@ pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
         for &el in &path {
             graph.set_state_bit(el, ACTIVE, true);
         }
-        graph.pressed = path.clone();
+        graph.pointer.pressed = path.clone();
+        graph.pointer.drag = None;
     });
+    // A press on a drag source (or inside one) may become a drag.
+    if button == MouseButton::Left {
+        let source = path.iter().rev().copied().find(|&el| handlers_unplaced(el).is_some_and(|h| !h.drag.is_empty()));
+        graph::with(|graph| graph.pointer.drag = source.map(|el| graph::Drag { source: el, from: (x, y), data: None }));
+    }
     let stopped = Cell::new(false);
     dispatch(&path, |el| {
         if let Some((handlers, bounds)) = handlers(el) {
@@ -435,7 +509,7 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     let _release = Release;
     settle();
     let Some(pressed) = graph::with(|graph| {
-        let pressed = core::mem::take(&mut graph.pressed);
+        let pressed = core::mem::take(&mut graph.pointer.pressed);
         for &el in &pressed {
             graph.set_state_bit(el, ACTIVE, false);
         }
@@ -458,6 +532,16 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     });
     settle();
     if button != MouseButton::Left {
+        return;
+    }
+    // A drag in progress drops where it is released, and does not click.
+    let dragged = graph::with(|graph| {
+        let drag = graph.pointer.drag.take()?;
+        graph.set_state_bit(drag.source, graph::DRAGGING, false);
+        drag.data
+    }).flatten();
+    if let Some(data) = dragged {
+        drop_data(x, y, data);
         return;
     }
     // The clicked elements: those pressed and still under the pointer,
@@ -558,16 +642,12 @@ pub(crate) fn focus(target: Option<El>) {
     focus_with(target, true);
 }
 
-/// Whether something has focus, and if so whether it shows a ring.
-pub(crate) fn focus_visibility() -> Option<bool> {
-    graph::with(|graph| graph.focused.map(|el| graph.data(el).is_some_and(|data| data.state & FOCUS_VISIBLE != 0))).flatten()
-}
 
 /// Move focus to `target`; `visible` when the keyboard moved it, so it
 /// shows a ring, and not when a pointer press did.
 pub(crate) fn focus_with(target: Option<El>, visible: bool) {
     let previous = graph::with(|graph| {
-        let previous = graph.focused;
+        let previous = graph.focus.focused;
         if let Some(target) = target {
             graph.set_state_bit(target, FOCUS_VISIBLE, visible);
         }
@@ -583,14 +663,37 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
             graph.set_state_bit(target, FOCUS, true);
             graph.set_focus_within(target, true);
         }
-        graph.focused = target;
+        graph.focus.focused = target;
+        // Focus from the keyboard or the program scrolls the element into
+        // view, as browsers do (`scrollIntoView({block: "nearest"})`),
+        // once it is laid out; a click's focus does not move the page.
+        if visible && let Some(target) = target {
+            graph.after_layout(graph::AfterLayout::Reveal(target));
+        }
         Some(previous)
     })
     .flatten();
     let Some(previous) = previous else { return };
+    // Focus within: the elements focus left, then those it came into
+    // (their common ancestors still have it, and hear nothing).
+    let (left, entered) = graph::with(|graph| {
+        let was = previous.map(|el| graph.path(el)).unwrap_or_default();
+        let now = target.map(|el| graph.path(el)).unwrap_or_default();
+        let left: Vec<El> = was.iter().copied().filter(|el| !now.contains(el)).collect();
+        let entered: Vec<El> = now.iter().copied().filter(|el| !was.contains(el)).collect();
+        (left, entered)
+    })
+    .unwrap_or_default();
     for (el, on) in previous.into_iter().map(|el| (el, false)).chain(target.into_iter().map(|el| (el, true))) {
-        if let Some((handlers, _)) = handlers(el) {
+        if let Some(handlers) = handlers_unplaced(el) {
             for handler in &handlers.focus {
+                handler(on);
+            }
+        }
+    }
+    for (el, on) in left.into_iter().map(|el| (el, false)).chain(entered.into_iter().map(|el| (el, true))) {
+        if let Some(handlers) = handlers_unplaced(el) {
+            for handler in &handlers.focus_within {
                 handler(on);
             }
         }
@@ -621,7 +724,7 @@ fn dismiss_outside(hit: Option<El>) {
 /// overlay.
 pub fn key_down(key: Key, modifiers: Modifiers) {
     settle();
-    let path = graph::with(|graph| graph.focused.map(|el| graph.path(el)).unwrap_or_else(|| vec![graph.body])).unwrap_or_default();
+    let path = graph::with(|graph| graph.focus.focused.map(|el| graph.path(el)).unwrap_or_else(|| vec![graph.body])).unwrap_or_default();
     let stopped = Cell::new(false);
     dispatch(&path, |el| {
         if let Some((handlers, _)) = handlers(el) {
@@ -646,7 +749,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     // click starts at the button and bubbles.
     let space = key == Key::Space || key == Key::Char(' ');
     if (key == Key::Enter || space) && !modifiers.control && !modifiers.alt && !modifiers.platform {
-        let target = graph::with(|graph| graph.focused.filter(|&el| graph.activates(el, space))).flatten();
+        let target = graph::with(|graph| graph.focus.focused.filter(|&el| graph.activates(el, space))).flatten();
         if let Some(target) = target {
             click_from(target, modifiers);
             return;
@@ -660,7 +763,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
             if order.is_empty() {
                 return None;
             }
-            let index = graph.focused.and_then(|el| order.iter().position(|&o| o == el));
+            let index = graph.focus.focused.and_then(|el| order.iter().position(|&o| o == el));
             // `routing::tab_visits_all`, `routing::tab_back_undoes`.
             order.get(crate::routing::tab_next(index, order.len(), previous && !next)).copied()
         })
@@ -669,22 +772,31 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
         settle();
     } else if kit(crate::keymap::KitAction::Dismiss) && call_dismiss(|| graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
         settle();
+    } else {
+        // An arrow nothing used, inside an arrow-navigation region: focus
+        // moves to the nearest focusable element that way.
+        let direction = [
+            (crate::keymap::KitAction::Left, (-1.0, 0.0)),
+            (crate::keymap::KitAction::Right, (1.0, 0.0)),
+            (crate::keymap::KitAction::Up, (0.0, -1.0)),
+            (crate::keymap::KitAction::Down, (0.0, 1.0)),
+        ].into_iter().find(|(action, _)| kit(*action)).map(|(_, d)| d);
+        if let Some(direction) = direction {
+            let next = graph::with(|graph| graph.spatial_next(direction)).flatten();
+            if next.is_some() {
+                focus(next);
+                settle();
+            }
+        }
     }
 }
 
-/// Run `action` as if its keys were pressed: from the focused element up.
-pub(crate) fn run_action(action: crate::name::NameId) {
-    settle();
-    if run_actions(&[action]) {
-        settle();
-    }
-}
 
 /// Run the first handler for one of `bound` (newest binding first) on the
 /// focused element or an ancestor, or, with nothing focused, on the
 /// window's content and its ancestors. Whether one ran.
-fn run_actions(bound: &[crate::name::NameId]) -> bool {
-    let path = graph::with(|graph| match graph.focused {
+pub(crate) fn run_actions(bound: &[crate::name::NameId]) -> bool {
+    let path = graph::with(|graph| match graph.focus.focused {
         Some(el) => graph.path(el),
         None => graph.children(graph.body).first().map(|&el| graph.path(el)).unwrap_or_else(|| vec![graph.body]),
     })
@@ -704,7 +816,7 @@ fn run_actions(bound: &[crate::name::NameId]) -> bool {
 /// Text typed on the keyboard, delivered to the focused element.
 pub fn type_text(text: &str) {
     settle();
-    let path = graph::with(|graph| graph.focused.map(|el| graph.path(el)).unwrap_or_default()).unwrap_or_default();
+    let path = graph::with(|graph| graph.focus.focused.map(|el| graph.path(el)).unwrap_or_default()).unwrap_or_default();
     // The nearest element with text handlers takes it.
     dispatch(&path, |el| {
         let Some((handlers, _)) = handlers(el) else { return false };
@@ -714,4 +826,167 @@ pub fn type_text(text: &str) {
         !handlers.text.is_empty()
     });
     settle();
+}
+
+
+/// A finger on the screen: where it went down and is now, whether it is
+/// panning (scrolling what is under it) or pressing, and its recent
+/// positions with their times (milliseconds), for the fling.
+struct Touch {
+    start: (f32, f32),
+    last: (f32, f32),
+    panning: bool,
+    /// The pressed element drags with moves (a slider, a text field's
+    /// selection): the touch stays a press.
+    keeps: bool,
+    samples: Vec<(f64, f32, f32)>,
+}
+
+/// Scrolling that goes on after a pan ends: where, and how fast (pixels of
+/// content per millisecond).
+struct Fling {
+    at: (f32, f32),
+    velocity: (f32, f32),
+}
+
+crate::local::ui_local! {
+    static TOUCH: core::cell::RefCell<Option<Touch>> = const { core::cell::RefCell::new(None) };
+    static FLING: core::cell::RefCell<Option<Fling>> = const { core::cell::RefCell::new(None) };
+}
+
+/// How far (logical pixels) a finger moves before its press becomes a pan.
+pub const TOUCH_SLOP: f32 = 8.0;
+/// The fling keeps this much of its speed per 16 ms.
+const FLING_DECAY: f32 = 0.95;
+/// Below this speed (pixels per millisecond) a fling stops.
+const FLING_STOP: f32 = 0.02;
+
+/// A finger went down at `(x, y)` at time `t` (milliseconds): a press, as
+/// a button's, until it moves past `TOUCH_SLOP`. It stops a fling.
+pub fn touch_down(x: f32, y: f32, t: f64) {
+    FLING.with(|f| f.borrow_mut().take());
+    pointer_down(x, y, MouseButton::Left, Modifiers::default());
+    let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty()));
+    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)] }));
+}
+
+/// The finger moved to `(x, y)` at time `t`. Past the slop it pans: the
+/// press is let go without a click, and the content under where it went
+/// down scrolls with it (as the wheel routes: the innermost scroll
+/// container that can move).
+pub fn touch_move(x: f32, y: f32, t: f64) {
+    let step = TOUCH.with(|touch| {
+        let mut touch = touch.borrow_mut();
+        let touch = touch.as_mut()?;
+        let far = libm::hypotf(x - touch.start.0, y - touch.start.1) > TOUCH_SLOP;
+        let starts = !touch.panning && !touch.keeps && far;
+        if starts {
+            touch.panning = true;
+        }
+        // A pan that starts catches up from where the finger went down, so
+        // the content stays under it.
+        let from = if starts { touch.start } else { touch.last };
+        let delta = (from.0 - x, from.1 - y);
+        touch.last = (x, y);
+        touch.samples.push((t, x, y));
+        if touch.samples.len() > 8 {
+            touch.samples.remove(0);
+        }
+        Some((touch.panning, starts, touch.start, delta))
+    });
+    match step {
+        Some((true, starts, start, delta)) => {
+            if starts {
+                cancel_press();
+            }
+            wheel(start.0, start.1, delta, Modifiers::default());
+        }
+        Some((false, ..)) => pointer_move(x, y, Modifiers::default()),
+        None => {}
+    }
+}
+
+/// The finger lifted at `(x, y)` at time `t`: a press releases (and may
+/// click); a pan flings on at the finger's last speed.
+pub fn touch_up(x: f32, y: f32, t: f64) {
+    let Some(touch) = TOUCH.with(|touch| touch.borrow_mut().take()) else { return };
+    if !touch.panning {
+        pointer_up(x, y, MouseButton::Left, Modifiers::default());
+        return;
+    }
+    // The speed over the last 100 ms of movement.
+    let recent: Vec<&(f64, f32, f32)> = touch.samples.iter().filter(|s| t - s.0 <= 100.0).collect();
+    if let (Some(first), Some(last)) = (recent.first(), recent.last()) {
+        let dt = (last.0 - first.0) as f32;
+        if dt > 0.0 {
+            let velocity = ((first.1 - last.1) / dt, (first.2 - last.2) / dt);
+            // With reduced motion, content stops where the finger lifts:
+            // no coasting.
+            if libm::hypotf(velocity.0, velocity.1) > FLING_STOP && !crate::motion::reduced_motion() {
+                FLING.with(|f| *f.borrow_mut() = Some(Fling { at: touch.start, velocity }));
+            }
+        }
+    }
+}
+
+/// The touch was taken away (the browser's own gesture): nothing clicks.
+pub fn touch_cancel() {
+    if TOUCH.with(|touch| touch.borrow_mut().take()).is_some() {
+        cancel_press();
+    }
+}
+
+/// Let go of the press without a click or a release handler: a pan took
+/// the touch over.
+fn cancel_press() {
+    graph::with(|graph| {
+        for el in core::mem::take(&mut graph.pointer.pressed) {
+            graph.set_state_bit(el, ACTIVE, false);
+        }
+    });
+    HELD.with(|held| held.set(false));
+    settle();
+}
+
+/// Advance a fling by `ms`: scroll by its speed, which decays, until it
+/// stops or the content cannot move further.
+pub(crate) fn fling(ms: f64) {
+    let mut left = ms;
+    while left > 0.0 {
+        let dt = left.min(16.0) as f32;
+        left -= f64::from(dt);
+        let Some((at, delta)) = FLING.with(|f| f.borrow().as_ref().map(|f| (f.at, (f.velocity.0 * dt, f.velocity.1 * dt)))) else { return };
+        let before = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0);
+        wheel(at.0, at.1, delta, Modifiers::default());
+        let moved = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0) != before;
+        FLING.with(|f| {
+            let mut f = f.borrow_mut();
+            if let Some(fl) = f.as_mut() {
+                let k = libm::powf(FLING_DECAY, dt / 16.0);
+                fl.velocity = (fl.velocity.0 * k, fl.velocity.1 * k);
+                if !moved || libm::hypotf(fl.velocity.0, fl.velocity.1) < FLING_STOP {
+                    *f = None;
+                }
+            }
+        });
+    }
+}
+
+/// Whether a fling is under way (frames must keep coming).
+pub fn flinging() -> bool {
+    FLING.with(|f| f.borrow().is_some())
+}
+
+/// One window's pointer state between events (`window::Window`).
+pub(crate) struct Saved { press: u64, held: bool, touch: Option<Touch>, fling: Option<Fling> }
+
+pub(crate) fn save() -> Saved {
+    Saved { press: PRESS.with(|p| p.replace(0)), held: HELD.with(|h| h.replace(false)), touch: TOUCH.with(|t| t.borrow_mut().take()), fling: FLING.with(|f| f.borrow_mut().take()) }
+}
+
+pub(crate) fn restore(s: Saved) {
+    PRESS.with(|p| p.set(s.press));
+    HELD.with(|h| h.set(s.held));
+    TOUCH.with(|t| *t.borrow_mut() = s.touch);
+    FLING.with(|f| *f.borrow_mut() = s.fling);
 }

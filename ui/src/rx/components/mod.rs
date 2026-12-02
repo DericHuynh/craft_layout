@@ -1,0 +1,87 @@
+//! The kit's components on the new API (`REACTIVE.md`, R3/R4), ported one
+//! by one from `crate::components`. Each takes its look from the same
+//! recipe as the old one (`crate::looks`), so it looks the same. Recipes are
+//! the kit's for now: installing a recipe for a subtree needs context on
+//! the new API, which comes later.
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use super::{Ctx, Element, IntoView, Ui, View, div, label};
+use crate::a11y::{Role, State};
+use crate::components::{ButtonVariant, Size};
+use crate::recipe::{Kit, Look, Recipe};
+use crate::style::{ContainerStyle, StyleRefinement, Styled};
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+
+mod button;
+mod display;
+mod forms;
+mod layout;
+mod menus;
+mod overlays;
+pub use button::*;
+pub use display::*;
+pub use forms::*;
+pub use layout::*;
+pub use menus::*;
+pub use overlays::*;
+
+/// The kit's look for `C`.
+pub(crate) fn kit_look<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Recipe<C> { kit::<C>(options) }
+
+fn kit<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Recipe<C> {
+    // The recipes installed above (`with_recipe`), layered over the kit's.
+    crate::recipe::ambient_look::<C>(options)
+}
+
+/// `children` with `recipe` styling every `C` built in them, over the
+/// recipes inherited (as the old `with_recipe`).
+pub fn with_recipe<'b, C: crate::recipe::Styleable + 'static>(recipe: impl Recipe<C>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> where Kit: Recipe<C> {
+    let recipe: crate::recipe::SharedRecipe<C> = Rc::new(recipe);
+    View::from_component(move |_| super::provide_with(crate::recipe::rx_recipe_node::<C>(None, recipe, false), children))
+}
+
+/// As [`with_recipe`], with `inherit` saying what it is built on.
+pub fn with_recipe_as<'b, C: crate::recipe::Styleable + 'static>(inherit: crate::inherit::Inherit<crate::recipe::SharedRecipe<C>>, recipe: impl Recipe<C>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> where Kit: Recipe<C> {
+    let recipe: crate::recipe::SharedRecipe<C> = Rc::new(recipe);
+    View::from_component(move |_| super::provide_with(crate::recipe::rx_recipe_node::<C>(Some(inherit), recipe, false), children))
+}
+
+impl<'b> IntoView<'b> for Button<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Label { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Field<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Header<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Kbd { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Separator { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Tag { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Checkbox<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Switch<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, V: Clone + PartialEq + 'b> IntoView<'b> for RadioGroup<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Radio<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Badge<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Popover<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Dialog<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Progress<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Alert { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Link<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Empty<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for GroupBox<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Avatar { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, V: Clone + PartialEq + 'b> IntoView<'b> for TabBar<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Collapsible<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Breadcrumb<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Slider<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for DropdownMenu<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> IntoView<'b> for Select<'b, T> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for ContextMenu<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, V: Clone + PartialEq + 'b> IntoView<'b> for Accordion<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Pagination<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for DescriptionList<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Toggle<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, V: Clone + PartialEq + 'b> IntoView<'b> for ButtonGroup<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Sheet<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for HoverCard<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for AlertDialog<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for NumberInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for MenuBar<'b> { fn into_view(self) -> View<'b> { self.into() } }

@@ -1,5 +1,8 @@
 //! Exports for `bench.mjs`: mount a UI, then run frames of one kind each
 //! call. The UIs match `compare-gpui`'s list and a text-heavy variant.
+// Built for the browser only (`wasm32`): on the host it is empty, so a
+// workspace-wide `cargo build` passes.
+#![cfg(target_arch = "wasm32")]
 #![no_std]
 
 extern crate alloc;
@@ -8,7 +11,9 @@ use alloc::format;
 use craft_ui::web::wasm_bindgen::prelude::wasm_bindgen;
 use alloc::vec::Vec;
 use craft_ui::events::{Modifiers, MouseButton};
-use craft_ui::prelude::*;
+use craft_ui::prelude::IdKey;
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::button;
 use craft_ui::style::rgb;
 use craft_ui::web::{Global, WebApp, encode};
 
@@ -23,19 +28,19 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// The toolbar button's id.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Bump;
-impl craft_ui::name::IdKey for Bump {}
+impl IdKey for Bump {}
 
 static APP: Global<Option<WebApp>> = Global::new(|| None);
 // The two values the driver changes without input: host state the UI reads.
-static TARGET: Global<Option<HostSignal<i32>>> = Global::new(|| None);
-static VISIBLE: Global<Option<HostSignal<i32>>> = Global::new(|| None);
+static TARGET: Global<Option<HostCell<i32>>> = Global::new(|| None);
+static VISIBLE: Global<Option<HostCell<i32>>> = Global::new(|| None);
 static NOW: Global<f64> = Global::new(|| 0.0);
 static WORDS: Global<Vec<u32>> = Global::new(Vec::new);
 
-fn bump(slot: &'static Global<Option<HostSignal<i32>>>) {
+fn bump(slot: &'static Global<Option<HostCell<i32>>>) {
     slot.with(|signal| {
-        if let Some(signal) = signal {
-            signal.set_with(|v| v + 1);
+        if let Some(cell) = signal {
+            cell.update(|v| *v += 1);
         }
     });
 }
@@ -54,10 +59,10 @@ fn tick() -> f64 {
 const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is placed from the font's advances, \
     kerning and marks, so long paragraphs exercise placement and encoding.";
 
-fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
+fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) -> View<'b> {
     let (target, visible) = (n / 2, 3.min(n - 1));
-    let (target_value, visible_value) = (HostSignal::new(0), HostSignal::new(0));
-    let (target_reader, visible_reader) = (target_value.reader(), visible_value.reader());
+    let (target_value, visible_value) = (HostCell::new(0), HostCell::new(0));
+    let (target_reader, visible_reader) = (target_value.clone(), visible_value.clone());
     TARGET.with(|slot| *slot = Some(target_value));
     VISIBLE.with(|slot| *slot = Some(visible_value));
     column()
@@ -70,17 +75,18 @@ fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
                     .rounded_md()
                     .bg(rgb(0x18181b))
                     .text_color(rgb(0xffffff))
-                    .child("Bump")
+                    .child(label("Bump"))
                     .on_click(move |_| bump(&TARGET)),
             ),
         )
-        .child(column().children((0..n).map(move |i| {
-            // Each row's value is its own signal; two are the host's.
-            let own = cx.signal(0);
-            let value = move || match i {
-                _ if i == target => target_reader.get().unwrap_or(0),
-                _ if i == visible => visible_reader.get().unwrap_or(0),
-                _ => own.get(),
+        .child(column().children((0..n).map(|i| {
+            // Each row's value is its own cell; two are the host's.
+            let own = cx.input(0);
+            let (target_reader, visible_reader) = (target_reader.clone(), visible_reader.clone());
+            let value = move |cx: &Ctx| match i {
+                _ if i == target => target_reader.get(cx),
+                _ if i == visible => visible_reader.get(cx),
+                _ => cx[own],
             };
             let row = row().items_center()
                 .gap_2()
@@ -88,16 +94,16 @@ fn list<'a>(cx: Cx<'a>, n: usize, paragraphs: bool) -> View<'a> {
                 .py_1()
                 .border_b_1()
                 .border_color(rgb(0xe5e5e5))
-                .item(column().child(format!("Item {i}")), |it| it.flex_1())
-                .child(text(move || format!("{}", value())))
-                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child("tag"));
+                .item(column().child(label(&format!("Item {i}"))), |it| it.flex_1())
+                .child(text(move |cx| format!("{}", value(cx))))
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label("tag")));
             if paragraphs {
-                column().child(row).child(column().px_3().pb_2().text_sm().child(LOREM))
+                column().child(row).child(column().px_3().pb_2().text_sm().child(label(LOREM)))
             } else {
                 row.h_8()
             }
-        })))
-        .into_view()
+        }).collect::<Vec<_>>()))
+        .into()
 }
 
 /// Mount `n` rows (with a wrapped paragraph each when `paragraphs`), snap to
@@ -107,7 +113,7 @@ pub fn bench_mount(n: u32, paragraphs: u32, pixel_scale: f32) {
     let paragraphs = paragraphs != 0;
     APP.with(|app| *app = None);
     craft_ui::text::clear_caches();
-    let mut app = WebApp::new(1024.0, 768.0, move |cx| list(cx, n as usize, paragraphs));
+    let mut app = WebApp::rx(1024.0, 768.0, move |cx| list(cx, n as usize, paragraphs));
     if pixel_scale > 0.0 {
         app.set_pixel_scale(pixel_scale);
     }
@@ -121,7 +127,7 @@ pub fn bench_mount(n: u32, paragraphs: u32, pixel_scale: f32) {
 pub fn bench_mount_scroll(n: u32, pixel_scale: f32) {
     APP.with(|app| *app = None);
     craft_ui::text::clear_caches();
-    let mut app = WebApp::new(1024.0, 768.0, move |cx| column().child(column().h(px(700.0)).overflow_y_scroll().child(list(cx, n as usize, false))).into_view());
+    let mut app = WebApp::rx(1024.0, 768.0, move |cx| column().child(column().h(px(700.0)).overflow_y_scroll().child(list(cx, n as usize, false))).into());
     if pixel_scale > 0.0 {
         app.set_pixel_scale(pixel_scale);
     }

@@ -2,13 +2,16 @@
 //! `craft_ui::export_app!` exports it (through wasm-bindgen) to `web/craft-canvas.js`, which
 //! forwards input and replays each changed frame on the canvas's 2D
 //! context. `build.sh` builds it and assembles `www/`.
+// Built for the browser only (`wasm32`): on the host it is empty, so a
+// workspace-wide `cargo build` passes.
+#![cfg(target_arch = "wasm32")]
 #![no_std]
 
 extern crate alloc;
 
 mod showcase;
 
-craft_ui::export_app!(showcase::showcase);
+craft_ui::export_app!(showcase::app);
 
 #[global_allocator]
 static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;

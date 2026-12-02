@@ -2,11 +2,11 @@
 //! here in-process.
 
 use craft_ui::web::WebApp;
-use craft_ui_gallery::{GalleryMessage, gallery, lookups};
+use craft_ui_gallery::{GalleryMessage, lookups};
 
 #[test]
 fn the_airplane_switch_is_found_and_toggled_in_process() {
-    let mut app = WebApp::new(1280.0, 820.0, gallery);
+    let mut app = WebApp::rx(1280.0, 820.0, craft_ui_gallery::app);
     app.frame(0.0);
     app.harness().click("#Page::Controls");
     let tree = app.harness().semantics::<GalleryMessage>();

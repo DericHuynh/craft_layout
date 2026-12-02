@@ -63,6 +63,28 @@ pub trait Message: Name {
     /// and the fallback where no `Strings<Self>` is provided.
     fn english(&self) -> String;
 
+    /// The English text with its inserted values marked for bidi isolation
+    /// ([`isolate`](crate::strings::isolate)); `messages!` makes it.
+    #[doc(hidden)]
+    fn english_marked(&self) -> String {
+        self.english()
+    }
+
+    /// One of the message's other texts, in English and marked like
+    /// `english_marked`: `None` when it has none. `messages!` makes it from
+    /// the texts declared beside the value.
+    fn english_part(&self, part: crate::strings::MessagePart) -> Option<String> {
+        let _ = part;
+        None
+    }
+
+    /// Its arguments' texts, in declaration order (`messages!` makes it):
+    /// how a styled argument is found in any translation (`rx::msg_styled`).
+    #[doc(hidden)]
+    fn arg_texts(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The message's key, `KitMessage::Page(3)`: what the identity locale
     /// shows and scripts decode. `messages!` makes it from variant names
     /// and arguments; written by hand, it is the `Debug` form.
@@ -346,41 +368,6 @@ impl Id {
 
 fn name_as<K: IdKey>(name: NameId) -> Option<K> {
     INTERNER.with(|interner| interner.borrow().names[name.0 as usize].as_any().downcast_ref::<K>().cloned())
-}
-
-/// How a builder names its element, resolved when the element mounts.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum IdSpec {
-    /// An app's key, under the enclosing [`id_scope`](crate::view::id_scope)s.
-    Key(NameId),
-    /// A kit part, under the nearest ancestor with an id (or, in a portal,
-    /// the portal's owner).
-    Part(NameId),
-    /// A whole path.
-    Path(Id),
-}
-
-/// The id prefix [`id_scope`](crate::view::id_scope) gives what it mounts.
-pub(crate) struct IdScope(pub Id);
-
-/// The id a portal's content has its parts under: its owner's.
-pub(crate) struct PartOwner(pub Id);
-
-impl IdSpec {
-    /// The id this names for an element mounted in `cx` under `parent`.
-    pub(crate) fn resolve(self, cx: crate::reactive::Scope<'_, '_>, parent: crate::graph::El) -> Id {
-        match self {
-            IdSpec::Key(name) => Id::under(cx.use_context::<IdScope>().map(|scope| scope.0), name),
-            IdSpec::Part(name) => {
-                let owner = crate::graph::with(|graph| graph.nearest_id(parent))
-                    .flatten()
-                    .or_else(|| cx.use_context::<PartOwner>().map(|owner| owner.0))
-                    .or_else(|| cx.use_context::<IdScope>().map(|scope| scope.0));
-                Id::under(owner, name)
-            }
-            IdSpec::Path(id) => id,
-        }
-    }
 }
 
 impl<K: IdKey> From<K> for Id {

@@ -2,9 +2,8 @@
 //! and resolution order, the inspector's layers, and the builder's size.
 //! Each style switches a height, which the layout reports.
 
-use craft_ui::components::Checkbox;
-use craft_ui::condition::{AnyContainer, ContainerQueries, Pref, choose_pref, set_pref};
-use craft_ui::prelude::*;
+use craft_ui::condition::{AnyContainer, ContainerQueries, Pref, choose_pref, pref, set_pref};
+use craft_ui::rx::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {
@@ -20,15 +19,12 @@ fn height(app: &Harness, id: Ids) -> f32 {
 
 #[test]
 fn a_kit_state_set_on_the_element() {
-    let (_root, ()) = root(|cx| {
-        let checked = cx.signal(false);
-        let app = Harness::mount(cx, 200.0, 200.0, column().id(Ids::A).w(px(10.0)).h(px(10.0)).checked(checked).when_state(State::Checked, |s| s.h(px(30.0))).into_view());
-        assert_eq!(height(&app, Ids::A), 10.0);
-        checked.set(true);
-        assert_eq!(height(&app, Ids::A), 30.0);
-        // Disabled, set through the general setter.
-        let _ = Checkbox::new();
-    });
+    let checked = HostCell::new(false);
+    let c = checked.clone();
+    let app = Harness::rx(200.0, 200.0, move |_| column().id(Ids::A).w(px(10.0)).h(px(10.0)).checked(move |cx| c.get(cx)).when_state(State::Checked, |s| s.h(px(30.0))).into());
+    assert_eq!(height(&app, Ids::A), 10.0);
+    checked.set(true);
+    assert_eq!(height(&app, Ids::A), 30.0);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -39,15 +35,14 @@ impl StateKey for Drop {}
 
 #[test]
 fn an_apps_own_state() {
-    let (_root, ()) = root(|cx| {
-        let over = cx.signal(false);
-        let app = Harness::mount(cx, 200.0, 200.0, column().id(Ids::A).h(px(10.0)).state(Drop::Over, over).when_state(Drop::Over, |s| s.h(px(40.0))).into_view());
-        assert_eq!(height(&app, Ids::A), 10.0);
-        over.set(true);
-        assert_eq!(height(&app, Ids::A), 40.0);
-        over.set(false);
-        assert_eq!(height(&app, Ids::A), 10.0);
-    });
+    let over = HostCell::new(false);
+    let o = over.clone();
+    let app = Harness::rx(200.0, 200.0, move |_| column().id(Ids::A).h(px(10.0)).state(Drop::Over, move |cx| o.get(cx)).when_state(Drop::Over, |s| s.h(px(40.0))).into());
+    assert_eq!(height(&app, Ids::A), 10.0);
+    over.set(true);
+    assert_eq!(height(&app, Ids::A), 40.0);
+    over.set(false);
+    assert_eq!(height(&app, Ids::A), 10.0);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -58,8 +53,8 @@ impl GroupKey for Card {}
 
 #[test]
 fn a_groups_state() {
-    let mut app = Harness::new(300.0, 200.0, |_| {
-        column().group(Card::Row).w(px(200.0)).h(px(100.0)).child(column().id(Ids::A).h(px(10.0)).when_state(State::group(Card::Row, State::Hover), |s| s.h(px(50.0)))).into_view()
+    let mut app = Harness::rx(300.0, 200.0, |_| {
+        column().group(Card::Row).w(px(200.0)).h(px(100.0)).child(column().id(Ids::A).h(px(10.0)).when_state(State::group(Card::Row, State::Hover), |s| s.h(px(50.0)))).into()
     });
     assert_eq!(height(&app, Ids::A), 10.0);
     app.hover((150.0, 80.0));
@@ -74,50 +69,47 @@ impl PeerKey for Field {}
 
 #[test]
 fn a_peers_state() {
-    let (_root, ()) = root(|cx| {
-        let invalid = cx.signal(false);
-        let view = column()
-            .child(column().peer(Field::Email).h(px(10.0)).state(State::Invalid, invalid))
+    let invalid = HostCell::new(false);
+    let i = invalid.clone();
+    let app = Harness::rx(200.0, 200.0, move |_| {
+        column()
+            .child(column().peer(Field::Email).h(px(10.0)).state(State::Invalid, move |cx| i.get(cx)))
             .child(column().id(Ids::A).h(px(10.0)).when_state(State::peer(Field::Email, State::Invalid), |s| s.h(px(25.0))))
-            .into_view();
-        let app = Harness::mount(cx, 200.0, 200.0, view);
-        assert_eq!(height(&app, Ids::A), 10.0);
-        invalid.set(true);
-        assert_eq!(height(&app, Ids::A), 25.0, "a later sibling follows its peer");
+            .into()
     });
+    assert_eq!(height(&app, Ids::A), 10.0);
+    invalid.set(true);
+    assert_eq!(height(&app, Ids::A), 25.0, "a later sibling follows its peer");
 }
 
 #[test]
 fn has_follows_any_descendant() {
-    let (_root, ()) = root(|cx| {
-        let invalid = cx.signal(false);
-        let shown = cx.signal(true);
-        let view = column()
+    let (invalid, shown) = (HostCell::new(false), HostCell::new(true));
+    let (i, sh) = (invalid.clone(), shown.clone());
+    let app = Harness::rx(200.0, 200.0, move |_| {
+        column()
             .id(Ids::Parent)
             .min_h(px(10.0))
             .when_state(State::has(State::Invalid), |s| s.min_h(px(60.0)))
-            .child(column().child(show(move || shown.get(), move |_| column().h(px(5.0)).state(State::Invalid, invalid).into_view())))
-            .into_view();
-        let app = Harness::mount(cx, 200.0, 200.0, view);
-        assert_eq!(height(&app, Ids::Parent), 10.0);
-        invalid.set(true);
-        assert_eq!(height(&app, Ids::Parent), 60.0, "a grandchild became invalid");
-        shown.set(false);
-        assert_eq!(height(&app, Ids::Parent), 10.0, "and stops counting once removed");
+            .child(column().child(show(move |cx| sh.get(cx), move |_| { let i = i.clone(); column().h(px(5.0)).state(State::Invalid, move |cx| i.get(cx)).into() })))
+            .into()
     });
+    assert_eq!(height(&app, Ids::Parent), 10.0);
+    invalid.set(true);
+    assert_eq!(height(&app, Ids::Parent), 60.0, "a grandchild became invalid");
+    shown.set(false);
+    assert_eq!(height(&app, Ids::Parent), 10.0, "and stops counting once removed");
 }
 
 #[test]
 fn a_kit_preference_set_by_the_host() {
-    let (_root, ()) = root(|cx| {
-        craft_ui::motion::set_reduced_motion(false);
-        let app = Harness::mount(cx, 200.0, 200.0, column().id(Ids::A).h(px(10.0)).when_pref(Pref::ReducedMotion, |s| s.h(px(20.0))).into_view());
-        assert_eq!(height(&app, Ids::A), 10.0);
-        craft_ui::motion::set_reduced_motion(true);
-        assert_eq!(height(&app, Ids::A), 20.0);
-        set_pref(Pref::ReducedMotion, false);
-        assert_eq!(height(&app, Ids::A), 10.0);
-    });
+    craft_ui::motion::set_reduced_motion(false);
+    let app = Harness::rx(200.0, 200.0, |_| column().id(Ids::A).h(px(10.0)).when_pref(Pref::ReducedMotion, |s| s.h(px(20.0))).into());
+    assert_eq!(height(&app, Ids::A), 10.0);
+    craft_ui::motion::set_reduced_motion(true);
+    assert_eq!(height(&app, Ids::A), 20.0);
+    set_pref(Pref::ReducedMotion, false);
+    assert_eq!(height(&app, Ids::A), 10.0);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -129,17 +121,14 @@ impl PrefKey for Density {}
 
 #[test]
 fn an_apps_preference_one_value_at_a_time() {
-    let (_root, ()) = root(|cx| {
-        choose_pref(Density::Comfortable);
-        let view = column().id(Ids::A).h(px(40.0)).when_pref(Density::Compact, |s| s.h(px(28.0))).into_view();
-        let app = Harness::mount(cx, 200.0, 200.0, view);
-        assert_eq!(height(&app, Ids::A), 40.0);
-        choose_pref(Density::Compact);
-        assert_eq!(height(&app, Ids::A), 28.0);
-        assert!(!pref(Density::Comfortable), "choosing one turns the others off");
-        choose_pref(Density::Comfortable);
-        assert_eq!(height(&app, Ids::A), 40.0);
-    });
+    choose_pref(Density::Comfortable);
+    let app = Harness::rx(200.0, 200.0, |_| column().id(Ids::A).h(px(40.0)).when_pref(Density::Compact, |s| s.h(px(28.0))).into());
+    assert_eq!(height(&app, Ids::A), 40.0);
+    choose_pref(Density::Compact);
+    assert_eq!(height(&app, Ids::A), 28.0);
+    assert!(!pref(Density::Comfortable), "choosing one turns the others off");
+    choose_pref(Density::Comfortable);
+    assert_eq!(height(&app, Ids::A), 40.0);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -150,66 +139,73 @@ impl ContainerKey for Pane {}
 
 #[test]
 fn a_named_containers_size() {
-    let (_root, ()) = root(|cx| {
-        let width = cx.signal(200.0f32);
-        let view = column()
+    let width = HostCell::new(200.0f32);
+    let w = width.clone();
+    let mut app = Harness::rx(600.0, 200.0, move |_| {
+        column()
             .container(Pane::Sidebar)
-            .reactive(move |s| s.w(px(width.get())))
+            .style_with(move |cx, s| s.w(px(w.get(cx))))
             .child(column().child(column().id(Ids::A).h(px(10.0)).when_state(Pane::Sidebar.width_below(240.0), |s| s.h(px(35.0)))))
-            .into_view();
-        let app = Harness::mount(cx, 600.0, 200.0, view);
-        assert_eq!(height(&app, Ids::A), 35.0, "the sidebar is narrower than 240");
-        width.set(300.0);
-        assert_eq!(height(&app, Ids::A), 10.0);
+            .into()
     });
+    app.advance(16.0);
+    assert_eq!(height(&app, Ids::A), 35.0, "the sidebar is narrower than 240");
+    width.set(300.0);
+    app.advance(16.0);
+    assert_eq!(height(&app, Ids::A), 10.0);
 }
 
 #[test]
 fn the_nearest_container_of_any_name() {
-    let app = Harness::new(600.0, 200.0, |_| {
-        column().w(px(500.0)).container(Pane::Sidebar).child(column().id(Ids::A).h(px(10.0)).when_state(AnyContainer.width_at_least(400.0), |s| s.h(px(45.0)))).into_view()
+    let mut app = Harness::rx(600.0, 200.0, |_| {
+        column().w(px(500.0)).container(Pane::Sidebar).child(column().id(Ids::A).h(px(10.0)).when_state(AnyContainer.width_at_least(400.0), |s| s.h(px(45.0)))).into()
     });
+    app.advance(16.0);
     assert_eq!(height(&app, Ids::A), 45.0);
 }
 
 #[test]
 fn later_conditions_win_and_conditions_win_over_reactive() {
-    let (_root, ()) = root(|cx| {
-        let over = cx.signal(true);
-        let view = column()
+    let over = HostCell::new(true);
+    let o = over.clone();
+    let app = Harness::rx(200.0, 200.0, move |_| {
+        column()
             .id(Ids::A)
             .h(px(10.0))
-            .reactive(|s| s.h(px(15.0)))
-            .state(Drop::Over, over)
+            .style_with(|_, s| s.h(px(15.0)))
+            .state(Drop::Over, move |cx| o.get(cx))
             .when_state(Drop::Over, |s| s.h(px(20.0)))
             .when_pref(Pref::Print, |s| s.h(px(99.0)))
             .when_state(State::Checked, |s| s.h(px(99.0)))
-            .into_view();
-        let app = Harness::mount(cx, 200.0, 200.0, view);
-        assert_eq!(height(&app, Ids::A), 20.0, "a condition refines the reactive style");
-        over.set(false);
-        assert_eq!(height(&app, Ids::A), 15.0, "the reactive style refines the base");
-        let app2 = Harness::mount(cx, 200.0, 200.0, column().id(Ids::B).h(px(10.0)).state(Drop::Over, true).when_state(Drop::Over, |s| s.h(px(20.0))).when_state(State::group(Card::Row, State::Hover), |s| s).when_state(Drop::Over, |s| s.w(px(5.0))).into_view());
-        assert_eq!(app2.bounds(Ids::B).width, 5.0, "the same condition again merges into its first entry");
-        set_pref(Pref::Print, false);
+            .into()
     });
+    assert_eq!(height(&app, Ids::A), 20.0, "a condition refines the reactive style");
+    over.set(false);
+    assert_eq!(height(&app, Ids::A), 15.0, "the reactive style refines the base");
+    drop(app);
+    let app2 = Harness::rx(200.0, 200.0, |_| column().id(Ids::B).h(px(10.0)).state(Drop::Over, |_| true).when_state(Drop::Over, |s| s.h(px(20.0))).when_state(State::group(Card::Row, State::Hover), |s| s).when_state(Drop::Over, |s| s.w(px(5.0))).into());
+    assert_eq!(app2.bounds(Ids::B).width, 5.0, "the same condition again merges into its first entry");
+    set_pref(Pref::Print, false);
 }
 
 #[test]
 fn the_inspector_lists_each_layer_and_what_it_sets() {
-    let app = Harness::new(200.0, 200.0, |_| column().id(Ids::A).h(px(10.0)).bg(rgb(0xff0000)).hover(|s| s.bg(rgb(0x00ff00))).when_pref(Pref::Dark, |s| s.opacity(0.5)).into_view());
+    // Recorded by default only in debug builds: on here in every build.
+    craft_ui::condition::set_record_layers(true);
+    let app = Harness::rx(200.0, 200.0, |_| column().id(Ids::A).h(px(10.0)).bg(rgb(0xff0000)).hover(|s| s.bg(rgb(0x00ff00))).when_pref(Pref::Dark, |s| s.opacity(0.5)).into());
     let report = app.inspect(Ids::A);
     let layers = report.lines().find(|line| line.contains("layers")).unwrap_or_else(|| panic!("{report}"));
-    assert!(layers.contains("base {height, bg}") && layers.contains("when Hover {bg}") && layers.contains("when pref Pref::Dark {opacity}"), "{layers}");
+    // The element's own style is named by where it was written.
+    let inline = format!("inline at {}:", file!());
+    assert!(layers.contains(&inline) && layers.contains("{height, bg}") && layers.contains("when Hover {bg}") && layers.contains("when pref Pref::Dark {opacity}"), "{layers}");
 }
 
 #[test]
 fn the_builder_did_not_grow() {
-    // Before phase E: 1224 bytes on 64-bit targets. Seven state-style fields
-    // (four boxed slots, three vectors: 104 bytes) became one list of
-    // conditions, a boxed pair of names and a list of app states (56 bytes).
-    let size = core::mem::size_of::<craft_ui::view::Div<'static>>();
-    assert!(size <= 1176, "Div grew to {size} bytes");
+    // The old builder (`Div`) was 1176 bytes after phase E; the element
+    // that replaced it boxes its state styles.
+    let size = core::mem::size_of::<craft_ui::rx::Element<'static>>();
+    assert!(size <= 1024, "rx::Element is {size} bytes");
 }
 
 fn opacity_of(app: &Harness, id: Ids) -> f32 {
@@ -221,20 +217,22 @@ fn opacity_of(app: &Harness, id: Ids) -> f32 {
 #[test]
 fn layout_facts_wrap_lines_and_overflow() {
     use craft_ui::condition::Fact;
-    let (_root, ()) = root(|cx| {
-        let width = cx.signal(200.0f32);
-        let item = || column().w(px(80.0)).h(px(20.0));
-        let view = row()
-            .id(Ids::Parent)
-            .h(px(30.0))
-            .flex_wrap()
-            .reactive(move |s| s.w(px(width.get())))
-            .when_state(Fact::Overflowing(false), |s| s.opacity(0.25))
-            .child(item().id(Ids::A).when_state(Fact::LastInLine, |s| s.opacity(0.75)))
-            .child(item())
-            .child(item().id(Ids::B).when_state(Fact::Wrapped, |s| s.opacity(0.5)).when_state(Fact::Line(1), |s| s.w(px(70.0))))
-            .into_view();
-        let mut app = Harness::mount(cx, 400.0, 200.0, view);
+    {
+        let width = HostCell::new(200.0f32);
+        let w = width.clone();
+        let mut app = Harness::rx(400.0, 200.0, move |_| {
+            let item = || column().w(px(80.0)).h(px(20.0));
+            row()
+                .id(Ids::Parent)
+                .h(px(30.0))
+                .flex_wrap()
+                .style_with(move |cx, s| s.w(px(w.get(cx))))
+                .when_state(Fact::Overflowing(false), |s| s.opacity(0.25))
+                .child(item().id(Ids::A).when_state(Fact::LastInLine, |s| s.opacity(0.75)))
+                .child(item())
+                .child(item().id(Ids::B).when_state(Fact::Wrapped, |s| s.opacity(0.5)).when_state(Fact::Line(1), |s| s.w(px(70.0))))
+                .into()
+        });
         app.advance(16.0);
         // 200 wide: two per line, so the third wraps onto line 1.
         assert_eq!(opacity_of(&app, Ids::A), 1.0, "first of two on line 0, not last");
@@ -248,25 +246,27 @@ fn layout_facts_wrap_lines_and_overflow() {
         width.set(90.0);
         app.advance(16.0);
         assert_eq!(opacity_of(&app, Ids::A), 0.75, "one per line: the first is last on its line");
-    });
+    }
 }
 
 #[test]
 fn min_max_and_clamp_sizes() {
-    let (_root, ()) = root(|cx| {
-        let width = cx.signal(400.0f32);
-        let view = column()
-            .reactive(move |s| s.w(px(width.get())))
-            .child(column().id(Ids::A).h(px(10.0)).w_clamp(px(120.0), relative(0.5), px(300.0)))
-            .child(column().id(Ids::B).h(px(10.0)).w_min_of(relative(1.0), px(250.0)))
-            .child(column().id(Ids::Parent).h(px(10.0)).w_max_of(relative(0.25), px(80.0)))
-            .into_view();
-        let app = Harness::mount(cx, 1000.0, 200.0, view);
+    {
+        let width = HostCell::new(400.0f32);
+        let w = width.clone();
+        let app = Harness::rx(1000.0, 200.0, move |_| {
+            column()
+                .style_with(move |cx, s| s.w(px(w.get(cx))))
+                .child(column().id(Ids::A).h(px(10.0)).w_clamp(px(120.0), relative(0.5), px(300.0)))
+                .child(column().id(Ids::B).h(px(10.0)).w_min_of(relative(1.0), px(250.0)))
+                .child(column().id(Ids::Parent).h(px(10.0)).w_max_of(relative(0.25), px(80.0)))
+                .into()
+        });
         let widths = |app: &Harness| [app.bounds(Ids::A).width, app.bounds(Ids::B).width, app.bounds(Ids::Parent).width];
         assert_eq!(widths(&app), [200.0, 250.0, 100.0], "half; the smaller; the larger");
         width.set(200.0);
         assert_eq!(widths(&app), [120.0, 200.0, 80.0], "held at the floor; the parent is the smaller now; the floor wins");
         width.set(900.0);
         assert_eq!(widths(&app)[0], 300.0, "held at the ceiling");
-    });
+    }
 }

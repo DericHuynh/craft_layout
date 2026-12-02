@@ -29,9 +29,9 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use alloc::rc::Rc;
 use crate::a11y::State;
 use crate::name::{ContainerKey, GroupKey, NameId, PeerKey, PrefKey, StateKey};
-use crate::reactive::RawSignal;
 use core::any::TypeId;
 use core::cell::RefCell;
 
@@ -43,6 +43,9 @@ pub struct Condition(pub(crate) Kind);
 pub(crate) enum Kind {
     /// The element is in a state (its bit).
     Own(u32),
+    /// The element is in a state and not disabled: pointer feedback
+    /// (hover, pressed), which a disabled control does not give.
+    OwnEnabled(u32),
     /// The nearest ancestor in group `NameId` is.
     Group(NameId, u32),
     /// The nearest earlier sibling (of it or an ancestor) named as peer
@@ -125,15 +128,16 @@ impl Condition {
     pub(crate) fn holds(&self, el: crate::graph::El, own: u64) -> bool {
         use crate::graph;
         let state_of = |el: Option<crate::graph::El>| {
-            el.and_then(|el| graph::with(|graph| graph.state_signal(el)).flatten()).and_then(|signal| signal.get()).unwrap_or(0)
+            el.and_then(|el| graph::with(|graph| graph.state_word(el))).unwrap_or(0)
         };
         match self.0 {
             Kind::Own(bit) => own as u32 & bit != 0,
+            Kind::OwnEnabled(bit) => own as u32 & bit != 0 && own as u32 & crate::graph::DISABLED == 0,
             Kind::Has(bit) => (own >> 32) as u32 & bit != 0,
             Kind::Group(name, bit) => state_of(graph::with(|graph| graph.group_of(el, name)).flatten()) as u32 & bit != 0,
             Kind::Peer(name, bit) => state_of(graph::with(|graph| graph.peer_of(el, name)).flatten()) as u32 & bit != 0,
             Kind::Fact(fact) => {
-                let word = graph::with(|graph| graph.facts_signal(el)).flatten().and_then(|signal| signal.get()).unwrap_or(0);
+                let word = graph::with(|graph| graph.facts_word(el)).unwrap_or(0);
                 let bit = |at: u32| word >> at & 1 == 1;
                 let line = (word >> 32) as u32;
                 match fact {
@@ -144,10 +148,10 @@ impl Condition {
                     Fact::Line(n) => bit(4) && line == n,
                 }
             }
-            Kind::Pref(name) => PREFS.with(|prefs| prefs.borrow().iter().find(|pref| pref.name == name).map(|pref| pref.on)).is_some_and(|on| on.get().unwrap_or(false)),
+            Kind::Pref(name) => PREFS.with(|prefs| prefs.borrow().iter().find(|pref| pref.name == name).is_some_and(|pref| pref.on.get())),
             Kind::Container { name, horizontal, below, px } => {
                 let container = graph::with(|graph| graph.container_of(el, name)).flatten();
-                let bounds = container.and_then(|c| graph::with(|graph| graph.bounds_signal(c)).flatten()).and_then(|signal| signal.get());
+                let bounds = container.and_then(|c| graph::with(|graph| graph.bounds(c)).flatten());
                 bounds.is_some_and(|bounds| {
                     let size = if horizontal { bounds.width } else { bounds.height };
                     if below { size < px } else { size >= px }
@@ -156,15 +160,12 @@ impl Condition {
         }
     }
 
-    /// Whether it reads the element's own state signal.
-    pub(crate) fn reads_own_state(&self) -> bool {
-        matches!(self.0, Kind::Own(_) | Kind::Has(_))
-    }
 
     /// How the inspector names it.
     pub(crate) fn describe(&self) -> String {
         match self.0 {
             Kind::Own(bit) => state_name(bit),
+            Kind::OwnEnabled(bit) => alloc::format!("{} (enabled)", state_name(bit)),
             Kind::Has(bit) => alloc::format!("has {}", state_name(bit)),
             Kind::Group(name, bit) => alloc::format!("group {} {}", crate::name::name_text(name), state_name(bit)),
             Kind::Peer(name, bit) => alloc::format!("peer {} {}", crate::name::name_text(name), state_name(bit)),
@@ -220,6 +221,8 @@ fn state_name(bit: u32) -> String {
 }
 
 crate::local::ui_local! {
+    /// Bumped when a preference changes: pref conditions check again.
+    static PREF_EPOCH: core::cell::Cell<u64> = core::cell::Cell::new(0);
     static RECORD_LAYERS: core::cell::Cell<bool> = core::cell::Cell::new(cfg!(debug_assertions));
     static APP_STATES: RefCell<Vec<NameId>> = RefCell::new(Vec::new());
     static PREFS: RefCell<Vec<PrefSlot>> = RefCell::new(Vec::new());
@@ -228,7 +231,7 @@ crate::local::ui_local! {
 struct PrefSlot {
     name: NameId,
     family: TypeId,
-    on: RawSignal<bool>,
+    on: Rc<core::cell::Cell<bool>>,
 }
 
 crate::open_enum! {
@@ -247,25 +250,26 @@ pub enum Pref in pref_views {
 
 impl PrefKey for Pref {}
 
-/// The signal of preference `key`, made the first time it is used.
-fn pref_signal<K: PrefKey>(key: &K) -> (NameId, RawSignal<bool>) {
+/// Preference `key`'s slot, made the first time it is used.
+fn pref_signal<K: PrefKey>(key: &K) -> (NameId, Rc<core::cell::Cell<bool>>) {
     let name = crate::name::intern(key);
     PREFS.with(|prefs| {
         let mut prefs = prefs.borrow_mut();
         if let Some(slot) = prefs.iter().find(|slot| slot.name == name) {
-            return (name, slot.on);
+            return (name, slot.on.clone());
         }
-        let on = RawSignal::new(false);
-        prefs.push(PrefSlot { name, family: TypeId::of::<K>(), on });
+        let on = Rc::new(core::cell::Cell::new(false));
+        prefs.push(PrefSlot { name, family: TypeId::of::<K>(), on: on.clone() });
         (name, on)
     })
 }
 
 /// Turn preference `key` on or off.
 pub fn set_pref(key: impl PrefKey, on: bool) {
-    let (_, signal) = pref_signal(&key);
-    if crate::reactive::untrack(|| signal.get()) != Some(on) {
-        signal.set(on);
+    let (_, slot) = pref_signal(&key);
+    if slot.get() != on {
+        slot.set(on);
+        { PREF_EPOCH.with(|e| e.set(e.get() + 1)); crate::rx::env::changed(crate::rx::env::Env::Prefs); }
     }
 }
 
@@ -274,18 +278,16 @@ pub fn set_pref(key: impl PrefKey, on: bool) {
 pub fn choose_pref<K: PrefKey>(key: K) {
     let (name, _) = pref_signal(&key);
     let family = TypeId::of::<K>();
-    let others: Vec<(NameId, RawSignal<bool>)> = PREFS.with(|prefs| prefs.borrow().iter().filter(|slot| slot.family == family).map(|slot| (slot.name, slot.on)).collect());
-    for (other, signal) in others {
-        let on = other == name;
-        if crate::reactive::untrack(|| signal.get()) != Some(on) {
-            signal.set(on);
-        }
+    let others: Vec<(NameId, Rc<core::cell::Cell<bool>>)> = PREFS.with(|prefs| prefs.borrow().iter().filter(|slot| slot.family == family).map(|slot| (slot.name, slot.on.clone())).collect());
+    for (other, slot) in others {
+        slot.set(other == name);
     }
+    { PREF_EPOCH.with(|e| e.set(e.get() + 1)); crate::rx::env::changed(crate::rx::env::Env::Prefs); }
 }
 
-/// Whether preference `key` is on. Tracked.
+/// Whether preference `key` is on (`rx::pref` follows it).
 pub fn pref(key: impl PrefKey) -> bool {
-    pref_signal(&key).1.get().unwrap_or(false)
+    pref_signal(&key).1.get()
 }
 
 /// A size condition on a container: built from a [`ContainerKey`]
@@ -349,4 +351,9 @@ pub fn set_record_layers(on: bool) {
 
 pub(crate) fn recording_layers() -> bool {
     RECORD_LAYERS.with(core::cell::Cell::get)
+}
+
+/// Bumped whenever a preference changes (`set_pref`, `choose_pref`).
+pub(crate) fn pref_epoch() -> u64 {
+    PREF_EPOCH.with(core::cell::Cell::get)
 }

@@ -3,12 +3,12 @@
 //! context.
 
 use super::Density;
-use crate::ui::{caption, card, heading, t};
+use crate::ui::t;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use craft_ui::components::*;
 use craft_ui::prelude::*;
+use craft_ui::rx;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -59,63 +59,66 @@ fn title(n: u32) -> String {
     t(M::Ticket(format!("{n:05}"), TEAMS[n as usize % TEAMS.len()].clone()))
 }
 
-pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
-    let query = cx.signal(String::new());
+/// The page on the new API (`craft_ui::rx`).
+pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::{caption, card, heading};
+    let query = cx.input(String::new());
     // The rows the filter keeps, recomputed only when the query changes.
-    let matches = cx.memo(move || query.with(|query| {
-        let query = query.to_lowercase();
+    let matches = cx.derive(move |cx| {
+        let query = cx[query].to_lowercase();
         (0..ROWS).filter(|&n| query.is_empty() || title(n).to_lowercase().contains(&query)).collect::<Vec<u32>>()
-    }));
-
-    column()
+    });
+    let list = rx::virtual_list(cx, move |cx| cx[matches].len(), 40.0, move |row| {
+        let index = row.cx.ctx()[row.item];
+        let n = row.cx.ctx()[matches].get(index).copied().unwrap_or(0);
+        list_row(n)
+    })
+    .id(Ids::Tickets)
+    .h(px(460.0))
+    .rounded_md()
+    .border_1()
+    .border_color(colors().border);
+    rx::div()
         .gap_6()
-        .child(heading(msg(M::Title), msg(M::Subtitle)))
+        .child(heading(M::Title, M::Subtitle))
         .child(
             card()
                 .child(
-                    row().items_center()
+                    rx::row().items_center()
                         .gap_3()
-                        .item(column().child(TextInput::new(query).id(Ids::Filter).placeholder(t(M::FilterHint)).label(t(M::Filter))), |it| it.flex_1())
-                        .child(caption(move || t(M::Matches(matches.with(Vec::len), ROWS)))),
+                        .item(rx::div().child(rx::text_input::TextInput::new(query).id(Ids::Filter).placeholder(&t(M::FilterHint)).label(&t(M::Filter))), |it| it.flex_1())
+                        .child(caption(rx::text(move |cx| t(M::Matches(cx[matches].len(), ROWS))))),
                 )
-                .child(
-                    virtual_list(move || matches.with(Vec::len), 40.0, move |_, index| {
-                        let n = matches.with(|matches| matches.get(index).copied()).unwrap_or(0);
-                        list_row(n)
-                    })
-                    .id(Ids::Tickets)
-                    .h(px(460.0))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors().border),
-                ),
+                .child(list),
         )
-        .into_view()
+        .into()
 }
 
-fn list_row<'a>(n: u32) -> View<'a> {
+fn list_row<'b>(n: u32) -> rx::View<'b> {
+    use crate::ui::rx::caption;
+    use rx::components::Tag;
     // Every seventh ticket carries a description: rows differ in height.
     let detailed = n % 7 == 0;
-    column()
+    let mut row = rx::div()
         .px_4()
         .gap_1()
         .border_b_1()
         .border_color(colors().border)
         .py_3()
         .when_pref(Density::Compact, |s| s.py_1())
-        .when(n % 2 == 1, |row| row.bg(colors().list_even))
         .hover(|s| s.bg(colors().list_hover))
         .child(
-            row().items_center()
+            rx::row().items_center()
                 .gap_3()
-                .item(column().text_sm().child(title(n)), |it| it.flex_1())
+                .item(rx::div().text_sm().child(rx::label(&title(n))), |it| it.flex_1())
                 .child(match n % 4 {
-                    0 => Tag::success().child(text(msg(M::Done))),
-                    1 => Tag::info().child(text(msg(M::Open))),
-                    2 => Tag::warning().child(text(msg(M::Review))),
-                    _ => Tag::secondary().child(text(msg(M::Backlog))),
+                    0 => Tag::message(M::Done).success(),
+                    1 => Tag::message(M::Open).info(),
+                    2 => Tag::message(M::Review).warning(),
+                    _ => Tag::message(M::Backlog),
                 }),
-        )
-        .when(detailed, |row| row.child(caption(msg(M::Longer))))
-        .into_view()
+        );
+    if n % 2 == 1 { row = row.bg(colors().list_even); }
+    if detailed { row = row.child(caption(rx::msg(M::Longer))); }
+    row.into()
 }

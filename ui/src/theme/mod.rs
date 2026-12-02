@@ -18,10 +18,7 @@ pub fn colors() -> &'static ThemeColors {
     &tokens::COLORS
 }
 
-use crate::reactive::{Memo, RawSignal, Scope};
-use crate::view::View;
 use crate::style::{Rgba, rgb};
-use core::cell::OnceCell;
 use alloc::rc::Rc;
 
 /// A set of token colors.
@@ -74,6 +71,44 @@ impl Theme {
         self.colors[token.index()] = color;
         self
     }
+
+    /// This theme with `accent` as its primary color, and every color that
+    /// sits on or beside it derived so that text stays legible (as COSMIC
+    /// derives its palette): the foreground on it is white or black,
+    /// whichever reads better (at least 4.5:1, whatever the accent); hover
+    /// and pressed move away from that foreground, so they never lose
+    /// contrast; links take the accent moved toward the theme's foreground
+    /// until they read on its background; the focus ring and the sidebar's
+    /// primary follow.
+    pub fn with_accent(mut self, accent: Rgba) -> Self {
+        let accent = accent.with_alpha(1.0);
+        let on = crate::style::color::contrast_of(accent);
+        // Away from the foreground: darker under white text, lighter under black.
+        let away = if on == Rgba::WHITE { Rgba::BLACK } else { Rgba::WHITE };
+        let background = self.color(ColorToken::Background);
+        let foreground = self.color(ColorToken::Foreground);
+        let mut link = accent;
+        let mut step = 0.0;
+        while link.contrast_ratio(background) < 4.5 && step < 1.0 {
+            step += 0.05;
+            link = accent.mix(foreground, step);
+        }
+        for (token, color) in [
+            (ColorToken::Primary, accent),
+            (ColorToken::PrimaryForeground, on),
+            (ColorToken::PrimaryHover, accent.mix(away, 0.1)),
+            (ColorToken::PrimaryActive, accent.mix(away, 0.2)),
+            (ColorToken::Ring, accent),
+            (ColorToken::SidebarPrimary, accent),
+            (ColorToken::SidebarPrimaryForeground, on),
+            (ColorToken::LinkForeground, link),
+            (ColorToken::LinkHoverForeground, link.mix(foreground, 0.2)),
+            (ColorToken::LinkActiveForeground, link.mix(foreground, 0.3)),
+        ] {
+            self.colors[token.index()] = color;
+        }
+        self
+    }
 }
 
 /// A shared theme compared by identity, so setting a theme always notifies.
@@ -87,50 +122,43 @@ impl PartialEq for ThemeRef {
 }
 
 crate::local::ui_local! {
-    static THEME: OnceCell<RawSignal<ThemeRef>> = OnceCell::new();
+    // The window's theme. Who follows it reads `rx`'s theme version
+    // (bumped by `set_theme`).
+    static THEME: core::cell::RefCell<Option<Rc<Theme>>> = core::cell::RefCell::new(None);
 }
 
-/// The window's theme: owned by the runtime for the program's life.
-fn theme_signal() -> RawSignal<ThemeRef> {
-    THEME.with(|cell| *cell.get_or_init(|| RawSignal::new(ThemeRef(Rc::new(Theme::light())))))
-}
-
-/// A theme provider's place in the inheritance tree (`crate::inherit`):
-/// compared by identity, as `ThemeRef`.
+/// A subtree's theme on the new API (`rx::with_theme`,
+/// `rx::with_theme_edits`): a maker that builds its inheritance node from
+/// the window's theme now, through the subtrees above, so an edit over the
+/// window's theme follows a switch.
 #[derive(Clone)]
-struct ThemeNode(crate::inherit::Node<Rc<Theme>>);
+pub(crate) struct RxTheme(pub(crate) Rc<dyn Fn() -> crate::inherit::Node<Rc<Theme>>>);
 
-impl PartialEq for ThemeNode {
-    fn eq(&self, other: &Self) -> bool {
-        let same = |a: &Option<Rc<Theme>>, b: &Option<Rc<Theme>>| match (a, b) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        Rc::ptr_eq(&self.0.resolved, &other.0.resolved) && self.0.offers == other.0.offers && same(&self.0.offering, &other.0.offering) && same(&self.0.scope, &other.0.scope)
-    }
+impl RxTheme {
+    /// The theme it resolves to now.
+    pub(crate) fn now(&self) -> Rc<Theme> { (self.0)().resolved }
 }
 
-/// A theme for one subtree (`with_theme`, `with_theme_edits`): its memo, in
-/// the subtree's scope, which outlives every binding that finds it.
-struct ScopedTheme;
-
-impl crate::reactive::ScopedKey for ScopedTheme {
-    type Value<'a> = Memo<ThemeNode>;
+/// A subtree theme over what the new API's context has above.
+pub(crate) fn rx_theme(mode: Option<crate::inherit::Inherit<Rc<Theme>>>, offers: Option<bool>, scope: bool, own: Rc<dyn Fn(Rc<Theme>) -> Rc<Theme>>) -> RxTheme {
+    let above = crate::rx::context::<RxTheme>();
+    RxTheme(Rc::new(move || {
+        let above = above.as_ref().map(|a| (a.0)());
+        crate::inherit::Node::under(above.as_ref(), mode.clone(), root_theme(), offers, scope, |base| own(base))
+    }))
 }
 
-/// The window's theme, subscribing.
 fn root_theme() -> Rc<Theme> {
-    theme_signal().get().map(|theme| theme.0).unwrap_or_else(|| Rc::new(Theme::light()))
+    THEME.with(|t| t.borrow_mut().get_or_insert_with(|| Rc::new(Theme::light())).clone())
 }
 
-/// The theme that applies here: the nearest enclosing provider's
-/// (`scope::nearest`, verified), else the window's. Reactive.
+/// The theme that applies here: the subtree's being built (`rx::with_theme`,
+/// `with_theme_edits`), else the window's.
 pub fn theme() -> Rc<Theme> {
-    match crate::reactive::ambient_scoped::<ScopedTheme, _>(|memo| memo.get().0.resolved) {
-        Some(theme) => theme,
-        None => root_theme(),
+    if let Some(theme) = crate::rx::context::<RxTheme>() {
+        return theme.now();
     }
+    root_theme()
 }
 
 /// Changes to the theme a subtree inherits, and to how it inherits it: the
@@ -195,7 +223,7 @@ impl ThemeEdit {
     }
 
     /// Whether it changes the theme itself (not only how it is inherited).
-    fn changes_tokens(&self) -> bool {
+    pub(crate) fn changes_tokens(&self) -> bool {
         !self.colors.is_empty() || self.radius.is_some() || self.dark.is_some() || self.motion.is_some()
     }
 }
@@ -204,54 +232,20 @@ impl From<crate::inherit::Inherit<Rc<Theme>>> for ThemeEdit {
     fn from(inherit: crate::inherit::Inherit<Rc<Theme>>) -> Self { ThemeEdit::new().inherit(inherit) }
 }
 
-/// Mount `children` with their own theme: `make` runs reactively, so the
-/// scope can switch themes without touching the rest of the window. The
-/// theme replaces what is inherited; `with_theme_edits` changes it instead.
-pub fn with_theme<'a>(make: impl Fn() -> Theme + 'a, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
-    crate::view::provide_with(move |cx| provide_theme(cx, make, false), children)
-}
-
-/// Mount `children` with the theme they inherit changed by `edit`, which
-/// also says where it is inherited from (`ThemeEdit::inherit`) and whether
-/// it is offered further down. Reactive: a theme switch above flows through.
-pub fn with_theme_edits<'a>(edit: impl Into<ThemeEdit>, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
-    let edit = edit.into();
-    crate::view::provide_with(move |cx| install_theme(cx, edit.inherit.clone(), edit.offers, false, move |base| {
-        if edit.changes_tokens() { Rc::new(edit.apply(&base)) } else { base }
-    }), children)
-}
-
-/// Provide the theme `make` makes, reactively, in `cx` (a design scope when
-/// `scope`).
-pub(crate) fn provide_theme<'s, 'a>(cx: Scope<'s, 'a>, make: impl Fn() -> Theme + 's, scope: bool) {
-    install_theme(cx, None, None, scope, move |_| Rc::new(make()));
-}
-
-/// Install a theme provider: `own` makes its theme from the inherited one,
-/// inside a memo, so both the window's theme and the providers above are
-/// read reactively.
-fn install_theme<'s, 'a>(cx: Scope<'s, 'a>, mode: Option<crate::inherit::Inherit<Rc<Theme>>>, offers: Option<bool>, scope: bool, own: impl Fn(Rc<Theme>) -> Rc<Theme> + 's) {
-    let above: Option<&'s Memo<ThemeNode>> = cx.with_scoped::<ScopedTheme, _>(|memo| memo);
-    let current = cx.memo(move || {
-        let above = above.map(|memo| memo.get().0);
-        ThemeNode(crate::inherit::Node::under(above.as_ref(), mode.clone(), root_theme(), offers, scope, &own))
-    });
-    cx.provide_scoped::<ScopedTheme>(current);
-}
-
 /// The current theme, without subscribing.
 pub(crate) fn current_theme() -> Rc<Theme> {
-    crate::reactive::untrack(theme)
+    theme()
 }
 
-/// Switch the current theme.
+/// Switch the window's theme.
 pub fn set_theme(theme: Theme) {
-    theme_signal().set(ThemeRef(Rc::new(theme)));
+    THEME.with(|t| *t.borrow_mut() = Some(Rc::new(theme)));
+    crate::rx::env::changed(crate::rx::env::Env::Theme);
 }
 
 /// Switch between the default light and dark themes.
 pub fn toggle_dark() {
-    let dark = crate::reactive::untrack(|| theme().dark);
+    let dark = theme().dark;
     set_theme(if dark { Theme::light() } else { Theme::dark() });
 }
 

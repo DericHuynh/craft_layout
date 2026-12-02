@@ -7,8 +7,6 @@
 use crate::alloc_prelude::*;
 use super::WebApp;
 use crate::events::{Key, Modifiers, MouseButton};
-use crate::reactive::Cx;
-use crate::view::View;
 use core::cell::RefCell;
 
 /// The app and the buffers the page reads from or writes into. Pointers
@@ -59,12 +57,12 @@ fn key(code: u32) -> Option<Key> {
 }
 
 /// Mount `app` in a window of `width` × `height`, replacing any app.
-pub fn start(width: f32, height: f32, app: impl for<'a> FnOnce(Cx<'a>) -> View<'a>) {
+pub fn start(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) {
     // The old app is dropped outside the host's borrow: its cleanups are
     // user code.
     let old = with_host(|host| host.app.take());
     drop(old);
-    let app = WebApp::new(width, height, app);
+    let app = WebApp::rx(width, height, app);
     with_host(|host| host.app = Some(app));
 }
 
@@ -84,6 +82,10 @@ pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) 
         1 => app.pointer_down(x, y, button, modifiers),
         _ => app.pointer_up(x, y, button, modifiers),
     });
+}
+
+pub fn touch(kind: u32, x: f32, y: f32, t: f64) {
+    with_app(|app| app.touch(kind, x, y, t));
 }
 
 pub fn wheel(x: f32, y: f32, dx: f32, dy: f32, modifier_bits: u32) {
@@ -108,6 +110,26 @@ pub fn frame(now: f64) -> usize {
 
 pub fn frame_ptr() -> *const u32 {
     with_host(|host| host.frame.0 as *const u32)
+}
+
+/// The last frame's layers' length in words (0 when not compositing), at
+/// [`layers_ptr`] (see [`super::encode_layers`]).
+pub fn layers_len() -> usize {
+    with_host(|host| host.app.as_ref().map_or(0, |app| app.layers().len()))
+}
+
+pub fn layers_ptr() -> *const u32 {
+    with_host(|host| host.app.as_ref().map_or(core::ptr::null(), |app| app.layers().as_ptr()))
+}
+
+/// Turn compositing on or off for the 2D canvas host (`drawLayers` in
+/// `web/craft-canvas.js`), whose clips cut shapes inexactly
+/// (`crate::set_clips_cut`); the next frame repaints everything.
+pub fn compositing(on: bool) {
+    // The canvas host's 2D context antialiases a shape its clip cuts.
+    crate::set_clips_cut(on);
+    crate::set_compositing(on);
+    with_app(|app| app.repaint_all());
 }
 
 /// A glyph's outline, its length in floats, at [`glyph_ptr`].
@@ -135,6 +157,30 @@ pub fn icon(id: u32) -> usize {
 
 pub fn icon_ptr(id: u32) -> *const u8 {
     icon_data(id).as_ptr()
+}
+
+/// An image's size as `width << 16 | height` (0 when there is none), for
+/// the canvas host.
+pub fn image_size(id: u32) -> u32 {
+    crate::image::size(crate::image::ImageId(id)).map_or(0, |(w, h)| (w.min(0xffff) << 16) | h.min(0xffff))
+}
+
+/// A new frame of an external image (the page's video advanced).
+pub fn image_changed(id: u32) {
+    crate::image::update(crate::image::ImageId(id), alloc::vec::Vec::new());
+}
+
+/// An image's version: the host uploads it again when it changes.
+pub fn image_version(id: u32) -> u32 {
+    crate::image::version(crate::image::ImageId(id))
+}
+
+/// Where an image's RGBA pixels are (null for an external surface, which
+/// the host draws from its own source).
+pub fn image_ptr(id: u32) -> *const u8 {
+    // The pixels stay alive in the registry until the image updates or
+    // goes, after the host's copy.
+    crate::image::pixels(crate::image::ImageId(id)).map_or(core::ptr::null(), |p| p.as_ptr())
 }
 
 /// Whether the pointer is over something clickable.
@@ -335,6 +381,10 @@ macro_rules! export_app {
                 h::pointer(kind, x, y, button, modifiers)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_touch(kind: u32, x: f32, y: f32, t: f64) {
+                h::touch(kind, x, y, t)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_wheel(x: f32, y: f32, dx: f32, dy: f32, modifiers: u32) {
                 h::wheel(x, y, dx, dy, modifiers)
             }
@@ -351,6 +401,18 @@ macro_rules! export_app {
                 h::frame_ptr()
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_layers_len() -> usize {
+                h::layers_len()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_layers_ptr() -> *const u32 {
+                h::layers_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_compositing(on: bool) {
+                h::compositing(on)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_glyph(font: u32, glyph: u32) -> usize {
                 h::glyph(font, glyph)
             }
@@ -365,6 +427,22 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_icon_ptr(id: u32) -> *const u8 {
                 h::icon_ptr(id)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_image_size(id: u32) -> u32 {
+                h::image_size(id)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_image_changed(id: u32) {
+                h::image_changed(id)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_image_version(id: u32) -> u32 {
+                h::image_version(id)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_image_ptr(id: u32) -> *const u8 {
+                h::image_ptr(id)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_input(text: &str) -> bool {

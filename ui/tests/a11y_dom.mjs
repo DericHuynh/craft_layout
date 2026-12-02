@@ -7,16 +7,29 @@ import { readFileSync } from 'node:fs';
 
 class El {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentElement = null; this.attrs = {}; this.style = {}; this.listeners = {}; this.textContent = ''; }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  removeAttribute(k) { delete this.attrs[k]; }
-  getAttribute(k) { return this.attrs[k]; }
+  setAttribute(k, v) { writes++; this.attrs[k] = String(v); }
+  removeAttribute(k) { writes++; delete this.attrs[k]; }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  hasAttribute(k) { return k in this.attrs; }
+  get firstChild() { return this.children[0] ?? null; }
+  get nextSibling() { const s = this.parentElement?.children ?? []; return s[s.indexOf(this) + 1] ?? null; }
+  insertBefore(c, ref) {
+    writes++;
+    if (c.parentElement) c.parentElement.children = c.parentElement.children.filter((x) => x !== c);
+    c.parentElement = this;
+    const at = ref ? this.children.indexOf(ref) : -1;
+    if (at < 0) this.children.push(c); else this.children.splice(at, 0, c);
+    return c;
+  }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
-  appendChild(c) { if (c.parentElement) c.parentElement.children = c.parentElement.children.filter((x) => x !== c); c.parentElement = this; this.children.push(c); return c; }
+  appendChild(c) { writes++; if (c.parentElement) c.parentElement.children = c.parentElement.children.filter((x) => x !== c); c.parentElement = this; this.children.push(c); return c; }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); this.parentElement = null; }
   contains(x) { for (let e = x; e; e = e.parentElement) if (e === this) return true; return false; }
   focus() { globalThis.document.activeElement = this; for (const f of this.listeners.focus || []) f({}); }
   fire(t) { for (const f of this.listeners[t] || []) f({ preventDefault() {} }); }
 }
+// DOM writes, to check that a sync that changes nothing writes nothing.
+let writes = 0;
 globalThis.document = { createElement: (t) => new El(t), activeElement: null };
 const { syncAccessibility } = await import('../web/craft-canvas.js');
 
@@ -46,6 +59,16 @@ document.activeElement = null;
 syncAccessibility(layer, nodes.map((n) => ({ ...n, focused: n.id === saveId })), (id, a) => actions.push([id, a]));
 if (document.activeElement !== save) fail('app focus did not move DOM focus');
 if (actions.length) fail('moving DOM focus echoed back to the app');
+// The same tree again changes nothing in the DOM: no moves, no attribute
+// or text writes (each would make the browser redo the mirror).
+const settled = nodes.map((n) => ({ ...n, focused: n.id === saveId }));
+const writesBefore = writes;
+syncAccessibility(layer, settled, () => {});
+if (writes !== writesBefore) fail(`an unchanged tree wrote to the DOM ${writes - writesBefore} times`);
+// The tree order holds after a sync.
+const order = [];
+const walkOrder = (e) => { for (const c of e.children) { order.push(c); walkOrder(c); } };
+walkOrder(layer);
 // Removed nodes leave the mirror.
 syncAccessibility(layer, nodes.filter((n) => n.name !== 'Docs'), () => {});
 if (docs.parentElement) fail('a removed node stayed');

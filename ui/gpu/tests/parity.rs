@@ -8,16 +8,17 @@
 //! Needs a GPU adapter and `chromium` on the path; it says so and passes
 //! when either is missing.
 
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
+use craft_ui::prelude::linear_gradient;
 use craft_ui::style::Shadow;
 use craft_ui::web::WebApp;
 use craft_ui_gpu::{Gpu, save_png};
 use std::io::{Read, Write};
 
 const W: u32 = 360;
-const H: u32 = 240;
+const H: u32 = 300;
 
-fn scene<'a>(_: Cx<'a>) -> View<'a> {
+fn scene<'a>() -> View<'a> {
     let tile = || column().w(px(70.0)).h(px(50.0)).rounded_lg();
     column()
         .size_full()
@@ -38,20 +39,30 @@ fn scene<'a>(_: Cx<'a>) -> View<'a> {
                 .child(tile().bg(rgb(0xffffff)).shadows([Shadow::drop(6.0, 10.0, 0.35), Shadow { x: -4.0, y: 0.0, blur: 4.0, spread: 2.0, color: rgba(0xff00_0099), inset: false }]))
                 .child(tile().bg(rgb(0xffffff)).shadows([Shadow { x: 0.0, y: 3.0, blur: 6.0, spread: 1.0, color: rgba(0x0000_0080), inset: true }]))
                 .child(tile().bg(rgb(0x0ea5e9)).outline(2.0, rgb(0x111827)).outline_offset(3.0).outline_t(4.0))
-                .child(tile().bg(rgb(0x8b5cf6)).translate(6.0, 4.0).scale(0.8)),
+                .child(tile().bg(rgb(0xa855f7)).squircle().border_1().border_color(rgb(0x111827)))
+                .child(tile().bg(rgb(0x8b5cf6)).translate(6.0, 4.0).visual_scale(0.8)),
         )
         .child(
             row().items_center()
                 .gap(px(14.0))
                 .child(column().w(px(100.0)).h(px(50.0)).rounded_xl().overflow_hidden().bg(rgb(0xfef3c7)).child(column().w(px(160.0)).h(px(20.0)).bg(rgb(0xb45309))))
                 .child(column().w(px(100.0)).h(px(50.0)).opacity(0.5).bg(rgb(0x14b8a6)).child(column().w(px(50.0)).h(px(30.0)).bg(rgb(0x111827))))
-                .child(column().w(px(50.0)).h(px(30.0)).rounded_md().bg(rgb(0xdb2777)).border_2().border_color(rgb(0x1e3a8a)).rotate(25.0))
+                .child(column().w(px(50.0)).h(px(30.0)).rounded_md().bg(rgb(0xdb2777)).border_2().border_color(rgb(0x1e3a8a)).visual_rotate(25.0))
                 // A pill: radii past half its height, a spread shadow and a
                 // border, each corner's radius from `paint::corner_radii`.
                 .child(column().w(px(44.0)).h(px(18.0)).rounded_full().bg(rgb(0xfde68a)).border_2().border_color(rgb(0x92400e)).shadows([Shadow { x: 0.0, y: 2.0, blur: 4.0, spread: 3.0, color: rgba(0x0000_0066), inset: false }]))
-                .child(column().w(px(40.0)).h(px(40.0)).rounded_lg().overflow_hidden().bg(rgb(0xfef9c3)).rotate(-35.0).child(column().w(px(80.0)).h(px(12.0)).bg(linear_gradient(90.0, rgb(0x7c3aed), rgb(0x0ea5e9))))),
+                .child(column().w(px(40.0)).h(px(40.0)).rounded_lg().overflow_hidden().bg(rgb(0xfef9c3)).visual_rotate(-35.0).child(column().w(px(80.0)).h(px(12.0)).bg(linear_gradient(90.0, rgb(0x7c3aed), rgb(0x0ea5e9))))),
         )
-        .into_view()
+        .child(
+            // Concave corners (`corner_shape` below 0): a scoop with a
+            // border, a notch, and a scooped clip.
+            row().items_center()
+                .gap(px(14.0))
+                .child(tile().rounded(px(16.0)).scoop().bg(rgb(0x22c55e)).border_2().border_color(rgb(0x14532d)))
+                .child(tile().rounded(px(14.0)).notch().bg(rgb(0xf97316)))
+                .child(tile().rounded(px(18.0)).scoop().overflow_hidden().bg(rgb(0xe0e7ff)).child(column().w(px(90.0)).h(px(20.0)).bg(rgb(0x4338ca)))),
+        )
+        .into()
 }
 
 /// The frame drawn by `craft-canvas.js` in Chromium: RGBA rows.
@@ -118,7 +129,7 @@ fn the_canvas_and_the_gpu_draw_the_same() {
         eprintln!("skipping: no chromium");
         return;
     }
-    let mut app = WebApp::new(W as f32, H as f32, scene);
+    let mut app = WebApp::rx(W as f32, H as f32, |_| scene());
     let words = app.frame(0.0).expect("a first frame").to_vec();
     let on_gpu = gpu.capture(&mut app, W, H, 1.0);
     let Some(on_canvas) = canvas_pixels(&words) else { panic!("chromium did not draw the frame") };

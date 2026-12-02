@@ -12,19 +12,58 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::paint::{Bounds, CanvasOp};
-use crate::reactive::RawSignal;
 use crate::style::{Display, NodeKind, ParamsContext, ResolvedText, Rgba, Style, Transform, content_sized, layout_params};
 use crate::text::{TextBlock, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 use craft_layout::{Anchor, Axis, Destination, LayoutTree, NodeId, Pos, Size, Xy};
 
+mod compositor;
 mod frame;
+mod focus;
+mod a11y;
+mod overlays;
 mod inputs;
 use crate::invalidation::class;
 use inputs::Watched;
 pub(crate) use inputs::Change;
 pub use frame::Frame;
+pub use compositor::{Composite, LayerFrame, LayerTransform, TILE, tile_rect};
+
+crate::local::ui_local! {
+    static COMPOSITING: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    static CLIPS_CUT: core::cell::Cell<bool> = core::cell::Cell::new(false);
+}
+
+/// The renderer antialiases a shape its clip cuts differently from the
+/// whole shape (Chromium's 2D canvas does; the GPU renderer clips exactly).
+/// With compositing on, the compositor then keeps every clip it draws
+/// through off the shapes: layer damage is widened as the canvas's is,
+/// and a settled layer is replayed over whole widened rectangles instead
+/// of split into its opaque interior and a rim (`compositor`).
+pub fn set_clips_cut(on: bool) {
+    CLIPS_CUT.with(|cell| cell.set(on));
+    with(|graph| {
+        if graph.clips_cut != on {
+            graph.clips_cut = on;
+            graph.invalidate_all();
+        }
+    });
+}
+
+/// Composite (`compositor`: scroll containers and fading elements as
+/// layers), for a renderer that draws `Frame::layers` and keeps the canvas
+/// in a texture of its own. Off by default: frames are flat. It holds for
+/// the UI that runs now and those mounted after.
+pub fn set_compositing(on: bool) {
+    COMPOSITING.with(|cell| cell.set(on));
+    with(|graph| {
+        if graph.compositing != on {
+            graph.compositing = on;
+            graph.invalidate_all();
+        }
+    });
+}
 #[cfg(feature = "std")]
 pub(crate) use frame::{FullPaint, check_frame};
 use crate::damage::IRect;
@@ -54,7 +93,7 @@ pub(crate) const DRAGGING: u32 = 1 << 13;
 /// The first bit apps' `StateKey`s get (`crate::condition`).
 pub(crate) const FIRST_APP_STATE: u32 = 14;
 
-pub(crate) use crate::reactive::attach::{Attached, ElementText};
+pub(crate) use crate::held::{ElementText, Held};
 
 pub(crate) fn transform_text(text: &str, transform: Transform) -> String {
     match transform {
@@ -98,6 +137,18 @@ pub enum Placement in placement_views {
     RightStart,
     /// The center of the window, as a dialog.
     Center,
+    /// Centered on the trigger's outline toward its top-left: on a rounded
+    /// trigger, on the corner's arc (`shape::Shape::boundary`), so a status
+    /// dot sits on a circular avatar's edge whatever its size or radius.
+    /// The gap moves it outward along that direction (inward when
+    /// negative).
+    OutlineTopLeft,
+    /// `OutlineTopLeft` toward the top-right.
+    OutlineTopRight,
+    /// `OutlineTopLeft` toward the bottom-right.
+    OutlineBottomRight,
+    /// `OutlineTopLeft` toward the bottom-left.
+    OutlineBottomLeft,
 }
 }
 
@@ -120,7 +171,6 @@ pub(crate) struct Scroll {
     pub offset: (f32, f32),
     /// The furthest the content can scroll, as of the last layout.
     pub max: (f32, f32),
-    pub setter: Option<RawSignal<(f32, f32)>>,
 }
 
 /// `v` within `[0, max]`, for any floats: NaN becomes 0, and a maximum
@@ -162,7 +212,6 @@ impl Styles {
 
 /// Frames in a row with bounds changes left over before that is reported
 /// as a feedback loop.
-const LOOP_FRAMES: u32 = 3;
 
 /// An element's visual data: the context of its layout node.
 pub(crate) struct Node {
@@ -175,6 +224,10 @@ pub(crate) struct Node {
     /// Shown but not there for the user: content leaving with an exit
     /// transition. Its subtree takes no pointer events, focus or reading.
     pub inert: bool,
+    /// It is a composited effect layer's root (`compositor`): its segment
+    /// and its subtree's are painted without its opacity, which the
+    /// compositor applies.
+    pub(crate) effect_root: bool,
     /// What the next frame needs for it (`frame::dirty` flags); on the
     /// dirty list when nonzero.
     queued: u8,
@@ -185,7 +238,6 @@ pub(crate) struct Node {
     /// drawn and hit with its sides traded (`frame::sided`).
     pub(crate) rtl: bool,
     // Paint inputs (`inputs::Watched`): every write is noted.
-    pub hidden: Watched<bool, { class::VISIBILITY }>,
     /// Whether the style sets any text property; painting passes the
     /// inherited text style through unchanged otherwise.
     sets_text: Watched<bool, { class::INHERITED }>,
@@ -208,6 +260,11 @@ pub(crate) struct Node {
     /// bounds). Frames skip subtrees whose extent misses the damage; hit
     /// testing skips those whose extent misses the point.
     extent: Cell<IRect>,
+    /// Device pixels, in its content space, covering the footprints of it
+    /// and its descendants (a clipping element's bounds when a child
+    /// draws), as of the last frame: its extent without the bounds. What
+    /// moving, adding or removing it damages (`extent::draws_within`).
+    ink: Cell<IRect>,
     /// The element's own paint operations, as of the last frame.
     segment: frame::Segment,
     /// Its children by extent, for walks over many children; rebuilt after
@@ -224,6 +281,12 @@ pub(crate) struct Node {
 #[derive(Default)]
 pub(crate) struct TextPart {
     pub text: Watched<ElementText, { class::TEXT }>,
+    /// Byte ranges of inserted values (a message's arguments) that bidi
+    /// isolates (`strings::isolate`).
+    isolates: Vec<(u32, u32)>,
+    /// Its runs with styles of their own (`view::text_spans`), colors
+    /// resolved; boxed, since few texts have any.
+    spans: Option<Box<Vec<crate::text::TextSpan>>>,
     block: Watched<Option<TextBlock>, { class::TEXT }>,
     text_style: Watched<ResolvedText, { class::TEXT }>,
 }
@@ -234,34 +297,37 @@ pub(crate) struct TextPart {
 pub(crate) struct Extra {
     /// In the arena of the scope that mounted the element, which removes
     /// the element before freeing it.
-    pub handlers: Option<Attached<crate::events::Handlers<'static>>>,
+    pub handlers: Option<Held<crate::events::Handlers<'static>>>,
     pub group: Option<crate::name::NameId>,
     /// Its peer name: later siblings style themselves by its states.
     pub peer: Option<crate::name::NameId>,
     /// Its container name, for container conditions.
     pub container: Option<crate::name::NameId>,
-    /// The state bits in the low half and, for an element that asks
-    /// (`State::has`), its subtree's in the high half.
-    state_signal: Option<RawSignal<u64>>,
     /// Whether `has` bits are kept for it, and their value.
     watches_has: bool,
     has: u32,
-    /// Its layout facts, packed (`condition::Fact`), for elements that ask.
-    facts_signal: Option<RawSignal<u64>>,
+    /// A live region: text changing in it is announced.
+    pub live: bool,
+    /// Arrow keys move focus spatially inside it (`arrow_navigation`).
+    pub arrows: bool,
     /// Its style's layers and what each sets (`Command::Layers`).
     layers: Option<Box<[(String, Vec<&'static str>)]>>,
     pub scroll: Watched<Option<Scroll>, { class::SCROLL_SETUP }>,
     pub canvas: Watched<Option<Rc<Vec<CanvasOp>>>, { class::CREATED }>,
     pub icon: Watched<Option<IconPaint>, { class::CREATED }>,
-    bounds_signal: Option<RawSignal<Bounds>>,
+    /// The image it shows (`crate::image`) and the version painted.
+    pub image: Watched<Option<(u32, u32)>, { class::CREATED }>,
     pub anchor: Option<AnchorSpec>,
     anchor_position: Option<(f32, f32)>,
     /// As `handlers`.
-    pub dismiss: Option<Attached<Box<dyn Fn()>>>,
+    pub dismiss: Option<Held<Box<dyn Fn()>>>,
     /// Declared accessibility semantics (`.role`, `.aria_label`).
     pub semantics: Option<Box<crate::a11y::Semantics>>,
     /// Its accessibility id, once the tree has exposed it (0 before).
     pub a11y_id: u64,
+    /// The radii of its concentric corners (`Style::concentric`), physical
+    /// corner order, as last resolved (`Graph::resolve_concentric`).
+    pub concentric: [f32; 4],
 }
 
 /// One fewer z-indexed child, unless the count saturated (it no longer
@@ -300,6 +366,12 @@ impl Node {
         self.text_part.as_ref().map_or("", |part| part.text.as_str())
     }
 
+    /// The text's runs with styles of their own (none for a plain text).
+    #[inline]
+    pub(crate) fn text_spans(&self) -> &[crate::text::TextSpan] {
+        self.text_part.as_ref().and_then(|part| part.spans.as_deref()).map_or(&[], |spans| &spans[..])
+    }
+
     #[inline]
     pub(crate) fn block(&self) -> Option<&TextBlock> {
         self.text_part.as_ref().and_then(|part| part.block.as_ref())
@@ -321,6 +393,10 @@ impl Node {
     }
 
     #[inline]
+    pub(crate) fn image(&self) -> Option<u32> {
+        self.extra().and_then(|extra| *extra.image).map(|(id, _)| id)
+    }
+
     pub(crate) fn icon(&self) -> Option<IconPaint> {
         self.extra().and_then(|extra| *extra.icon)
     }
@@ -336,8 +412,8 @@ impl Node {
     }
 
     #[inline]
-    pub(crate) fn handlers(&self) -> Option<Attached<crate::events::Handlers<'static>>> {
-        self.extra().and_then(|extra| extra.handlers)
+    pub(crate) fn handlers(&self) -> Option<Held<crate::events::Handlers<'static>>> {
+        self.extra().and_then(|extra| extra.handlers.clone())
     }
 
     #[inline]
@@ -351,8 +427,8 @@ impl Node {
     }
 
     #[inline]
-    pub(crate) fn dismiss(&self) -> Option<Attached<Box<dyn Fn()>>> {
-        self.extra().and_then(|extra| extra.dismiss)
+    pub(crate) fn dismiss(&self) -> Option<Held<Box<dyn Fn()>>> {
+        self.extra().and_then(|extra| extra.dismiss.clone())
     }
 
     #[inline]
@@ -364,16 +440,6 @@ impl Node {
     pub(crate) fn container(&self) -> Option<crate::name::NameId> {
         self.extra().and_then(|extra| extra.container)
     }
-
-    #[inline]
-    fn state_signal(&self) -> Option<RawSignal<u64>> {
-        self.extra().and_then(|extra| extra.state_signal)
-    }
-
-    #[inline]
-    fn bounds_signal(&self) -> Option<RawSignal<Bounds>> {
-        self.extra().and_then(|extra| extra.bounds_signal)
-    }
 }
 
 impl Node {
@@ -383,9 +449,9 @@ impl Node {
             state: 0,
             focusable: false,
             skip_tab: false,
+            effect_root: false,
             inert: false,
             queued: 0,
-            hidden: Watched::new(false),
             floor: crate::style::ContentFloor::None,
             rtl: false,
             sets_text: Watched::new(false),
@@ -395,6 +461,7 @@ impl Node {
             moved: 0,
             style: Watched::new(style),
             extent: Cell::new(IRect::default()),
+            ink: Cell::new(IRect::default()),
             segment: frame::Segment::default(),
             index: Cell::new(None),
             text_part: None,
@@ -408,6 +475,9 @@ pub(crate) struct Graph {
     /// The elements holding sticky (`Style::sticky`): where they show
     /// follows their scroller's offset and the layout.
     sticky: Vec<El>,
+    /// Elements with concentric corners (`Style::concentric`); stale
+    /// entries are dropped as they are found.
+    concentric: Vec<El>,
     /// How many elements keep `has` bits: state changes walk their
     /// ancestors only while there are some.
     has_watchers: usize,
@@ -416,44 +486,23 @@ pub(crate) struct Graph {
     pub overlay: El,
     pub viewport: Xy<f32>,
     pub layout_dirty: bool,
-    /// This frame's bounds-notification floor (`notify_rounds::deliver`):
-    /// the next round delivers only to deeper elements.
-    pub(crate) notify_floor: Option<u32>,
-    /// Bounds changes this frame could not deliver, waiting for the next.
-    pub(crate) notify_pending: bool,
-    /// Frames in a row that ended with bounds changes left over. One is a
-    /// cascade settling (a container query changing its own height); a
-    /// run of them is a loop.
-    pub(crate) pending_frames: u32,
     /// Exposed elements by accessibility id, and the next id to hand out.
     pub(crate) a11y_ids: alloc::collections::BTreeMap<u64, El>,
     pub(crate) next_a11y: u64,
     pub paint_dirty: bool,
-    viewport_signal: RawSignal<Xy<f32>>,
-    pub hovered: Vec<El>,
-    pub pressed: Vec<El>,
-    pub focused: Option<El>,
-    /// Where focus goes after the focused element was removed with its
-    /// overlay: the element the overlay is anchored to, and whether focus
-    /// was visible. `app::settle` applies it.
-    pub(crate) focus_return: Option<(El, bool)>,
-    /// Open modal overlays, oldest first, each with what had focus when it
-    /// opened. Tab stays inside the newest; closing it gives focus back.
-    modals: Vec<(El, Option<El>, bool, bool)>,
-    /// A modal that just opened: focus moves into it once it is built.
-    pub(crate) modal_focus: Option<(El, bool)>,
-    pub pointer: Option<(f32, f32)>,
     pub background: Rgba,
     // Registries, so a frame or a click never scans the whole graph.
-    watched: Vec<El>,
     scrolled: Vec<El>,
-    anchored: Vec<El>,
-    dismissable: Vec<El>,
-    /// Elements whose size reads the window (`w_screen`, `h_screen`).
-    screen_sized: Vec<El>,
-    /// The source order of the children of parents whose children use
-    /// `order`: the layout tree holds them in layout order.
-    reading: hashbrown::HashMap<El, Vec<El>>,
+    /// An element focused from the keyboard or the program, to scroll into
+    /// view after the next layout (`reveal_pending`).
+    /// What waits for the next layout, in the order asked
+    /// (`pipeline`, the post-layout phase).
+    after_layout: Vec<AfterLayout>,
+    /// Offsets the app asked for (`Command::ScrollTo`), applied after the
+    /// next layout.
+
+    /// The elements showing each image, to repaint when it updates.
+    image_users: hashbrown::HashMap<u32, Vec<El>>,
     /// The layout rules in effect (`style::LayoutDefaults`).
     pub(crate) layout_defaults: crate::style::LayoutDefaults,
     /// Elements by id (indexed by the id's dense index), for lookups and
@@ -464,6 +513,9 @@ pub(crate) struct Graph {
     /// Counts layouts and scrolls; the paint that recorded the extents saw
     /// `extents_epoch`.
     geometry_epoch: u64,
+    /// Bumped whenever an element's state bits change: conditions on state
+    /// need checking again only then (or after a layout).
+    state_epoch: u64,
     extents_epoch: u64,
     /// Elements the next frame updates; their `queued` flags say how.
     dirty: Vec<El>,
@@ -477,8 +529,25 @@ pub(crate) struct Graph {
     /// The next frame repaints everything.
     full_repaint: bool,
     /// Device pixels per logical pixel.
-    scale: f32,
+    pub(crate) scale: f32,
     painted_theme: Option<Rc<crate::theme::Theme>>,
+    /// The renderer composites layers (`compositor`): scroll containers
+    /// paint their children into layers of their own.
+    pub(crate) compositing: bool,
+    /// The renderer's clips cut shapes inexactly (`set_clips_cut`).
+    pub(crate) clips_cut: bool,
+    /// The compositor's layers and what it keeps between frames.
+    compositor: compositor::Compositor,
+    /// Where the pointer is and what it holds: hovered and pressed paths, its position, a drag.
+    pub(crate) pointer: Pointer,
+    /// Focus: the focused element, where focus returns when an overlay closes, the open modals and focus scopes.
+    pub(crate) focus: Focus,
+    /// Overlays: anchored elements, what a press outside or Escape dismisses, elements sized to the window.
+    pub(crate) overlays: Overlays,
+    /// Assistive technology: reading order around overlays, live regions and what they said.
+    pub(crate) a11y: A11y,
+    /// Developer tools: where elements were built, and the work counted for `Harness::work`.
+    pub(crate) tools: Tools,
 }
 
 impl crate::routing::Key for El {
@@ -559,16 +628,21 @@ impl crate::hit::Hit for HitSearch<'_> {
     /// rounded clip cuts what is hit as it cuts what is seen.
     fn inside_at(&self, el: El) -> bool {
         let place = self.own(el);
-        if !frame::device_bounds(&self.graph.tree, el, self.graph.scale).is_some_and(|bounds| self.holds_at(&bounds, place)) {
+        let s = self.graph.scale;
+        // Its hit slop: whole device pixels, as its extent grows by
+        // (`frame::hit_slop_px`), so the extent still bounds its hits.
+        let slop = self.graph.data(el).map_or(0, |data| frame::hit_slop_px(data, s));
+        if !frame::device_bounds(&self.graph.tree, el, s).is_some_and(|bounds| self.holds_at(&frame::grown(&bounds, slop), place)) {
             return false;
         }
         let Some((shape, radii)) = frame::shown_shape(&self.graph.tree, el) else { return true };
         if radii.iter().all(|r| *r <= 0.0) {
             return true;
         }
-        let s = self.graph.scale;
         let (x, y) = self.center_at(place);
-        crate::paint::within_corners([shape.x * s, shape.y * s, shape.width * s, shape.height * s], radii.map(|r| r * s), x, y)
+        let k = slop as f32;
+        let corners = self.graph.tree.context(&el).ok().flatten().map_or(2.0, |data| data.style.corners);
+        crate::paint::within_shape([shape.x * s - k, shape.y * s - k, shape.width * s + 2.0 * k, shape.height * s + 2.0 * k], radii.map(|r| if r > 0.0 { r * s + k } else { 0.0 }), corners, x, y)
     }
 
     /// Its extent is in its parent's content space (a rotated element's
@@ -617,16 +691,18 @@ fn style_classes(old: &Style, new: &Style) -> u32 {
     if old.visible != new.visible || old.display != new.display {
         classes |= class::VISIBILITY;
     }
-    if old.radius != new.radius {
+    if old.radius != new.radius || old.concentric != new.concentric {
         classes |= class::RADIUS;
     }
-    if old.clip != new.clip {
+    // Children are clipped inside the border: a border change moves the
+    // clip as well as the element's own drawing.
+    if old.clip != new.clip || old.border != new.border {
         classes |= class::CLIP;
     }
     // A transform moves the subtree's drawing (its segments, what its
     // children are passed), its clip and where it may paint; so does
     // holding sticky.
-    if old.transform != new.transform || old.sticky != new.sticky {
+    if old.transform != new.transform || old.sticky != new.sticky || old.layout_linear != new.layout_linear {
         classes |= class::INHERITED | class::LAYOUT | class::CLIP;
     }
     if paint_z(old) != paint_z(new) {
@@ -645,7 +721,7 @@ pub(crate) fn paint_z(style: &Style) -> i32 {
 /// Whether a style moves where its element shows at paint time (a
 /// transform, or holding sticky): its ancestors are walked for it.
 fn moves(style: &Style) -> bool {
-    style.transform.is_some() || style.sticky.is_some()
+    style.transform.is_some() || style.sticky.is_some() || style.layout_linear.is_some()
 }
 
 /// Whether a style's lengths read the window size.
@@ -679,33 +755,10 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
         graph.apply_commands();
         Some(result)
     });
-    // Writes made while the graph was borrowed asked for a flush; ask now.
-    crate::reactive::resume_scheduler();
     result
 }
 
-/// Apply the queued commands now, without asking the scheduler for
-/// anything: before scope memory is freed, since a queued command may hold
-/// text borrowed from it. With no graph installed the commands can never
-/// apply, and are dropped.
-pub(crate) fn apply_pending() {
-    let dropped = GRAPH.with(|cell| {
-        let Ok(mut guard) = cell.try_borrow_mut() else { return Vec::new() };
-        match guard.as_mut() {
-            Some(graph) => {
-                graph.apply_commands();
-                Vec::new()
-            }
-            None => COMMANDS.with(|commands| core::mem::take(&mut *commands.borrow_mut())),
-        }
-    });
-    drop(dropped);
-}
 
-/// Whether the graph is borrowed right now.
-pub(crate) fn busy() -> bool {
-    GRAPH.with(|cell| cell.try_borrow_mut().is_err())
-}
 
 /// A mutation of the element graph from view code: bindings, cleanups and
 /// reconciliation queue these instead of borrowing the graph, so a mutation
@@ -713,12 +766,11 @@ pub(crate) fn busy() -> bool {
 /// flush) waits for the borrow to end instead of failing.
 pub(crate) enum Command {
     Text(El, ElementText),
+    TextSpans(El, Vec<crate::text::TextSpan>),
     Style(El, Box<Style>),
-    Hidden(El, bool),
     Canvas(El, Option<Rc<Vec<CanvasOp>>>),
     Anchor(El, Option<AnchorSpec>),
     Remove(El),
-    Move(El, Option<El>),
     ScrollTo(El, (f32, f32)),
     /// A state assistive technology reads.
     State(El, crate::a11y::State, bool),
@@ -755,28 +807,30 @@ impl Graph {
         }) {
             match command {
                 Command::Text(el, text) => self.set_text(el, text),
+                Command::TextSpans(el, spans) => self.set_spans(el, spans),
                 Command::Style(el, style) => self.set_style(el, *style),
-                Command::Hidden(el, hidden) => self.set_hidden(el, hidden),
                 Command::Canvas(el, canvas) => self.set_canvas(el, canvas),
                 Command::Anchor(el, anchor) => self.set_anchor(el, anchor),
                 Command::Remove(el) => self.remove(el),
-                Command::Move(el, before) => self.move_before(el, before),
-                Command::ScrollTo(el, offset) => {
-                    let current = self.data(el).and_then(|data| data.scroll()).map_or((0.0, 0.0), |scroll| scroll.offset);
-                    crate::events::scroll_by(self, el, (offset.0 - current.0, offset.1 - current.1));
-                }
+                // Applied after the next layout, against the content it lays
+                // out: an offset written with the content that needs it
+                // (rows inserted above, then the offset that keeps the
+                // reader's place) is not clamped to the old content.
+                Command::ScrollTo(el, offset) => self.after_layout(AfterLayout::ScrollTo(el, offset)),
                 Command::Value(el, value) => {
                     if let Some(data) = self.data_mut(el) {
                         data.extra_mut().semantics.get_or_insert_with(Default::default).value = value;
                     }
                 }
                 Command::FocusScope(el, trap) => {
-                    let visible = self.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
-                    self.modals.push((el, self.focused, visible, trap));
-                    self.modal_focus = Some((el, visible));
+                    let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
+                    self.focus.modals.push((el, self.focus.focused, visible, trap));
+                    self.focus.modal_focus = Some((el, visible));
                 }
                 Command::ValueText(el, text) => {
                     if let Some(data) = self.data_mut(el) {
+                        // Read aloud, not shaped: the isolation marks go.
+                        let text = if text.as_str().contains(['\u{2068}', '\u{2069}']) { ElementText::Owned(crate::strings::strip_isolates(text.as_str()).0) } else { text };
                         data.extra_mut().semantics.get_or_insert_with(Default::default).value_text = Some(text);
                     }
                 }
@@ -802,6 +856,13 @@ impl Graph {
                         data.extra_mut().semantics.get_or_insert_with(Default::default).set(state, on);
                     }
                     self.set_state_bit(el, state.bit(), on);
+                    // A control disabled while pressed is no longer pressed
+                    // (as `:active` ends on a disabled button): the press
+                    // does not show, and it does not come back when the
+                    // control is enabled again before the release.
+                    if state == crate::a11y::State::Disabled && on {
+                        self.set_state_bit(el, ACTIVE, false);
+                    }
                 }
                 Command::StateBit(el, bit, on) => self.set_state_bit(el, bit, on),
                 Command::Layers(el, layers) => {
@@ -818,23 +879,14 @@ pub(crate) fn installed() -> bool {
     GRAPH.with(|graph| graph.try_borrow().is_ok_and(|graph| graph.is_some()))
 }
 
-/// An element of no installed graph: every operation on it does nothing.
-pub(crate) fn detached_root() -> El {
-    LayoutTree::<Node>::new().root()
-}
 
 /// Install a fresh graph for a window of `width` × `height`. The text system
 /// (fonts and shaping caches) carries over from the previous graph.
 pub(crate) fn install(width: f32, height: f32) {
     let viewport = Xy::new(width, height);
-    let viewport_signal = RawSignal::new(viewport);
     // Keep the fonts and shaping caches across graphs.
     let previous = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
-    let released = previous.as_ref().map(Graph::signals);
     let text = previous.map(|graph| graph.text).or_else(|| SPARE_TEXT.with(|spare| spare.borrow_mut().take())).unwrap_or_else(TextSystem::new);
-    if let Some(released) = released {
-        released.release();
-    }
     let mut tree: LayoutTree<Node> = LayoutTree::new();
     let body = tree.root();
     let body_style = Rc::new(Style::default());
@@ -850,32 +902,26 @@ pub(crate) fn install(width: f32, height: f32) {
         overlay: body,
         viewport,
         layout_dirty: true,
-        notify_floor: None,
-        notify_pending: false,
-        pending_frames: 0,
         a11y_ids: alloc::collections::BTreeMap::new(),
         next_a11y: 1,
         paint_dirty: true,
-        viewport_signal,
-        hovered: Vec::new(),
-        pressed: Vec::new(),
-        focused: None,
-        pointer: None,
+        pointer: Pointer::default(),
+        focus: Focus::default(),
+        overlays: Overlays::default(),
+        a11y: A11y::default(),
+        tools: Tools::default(),
         background: Rgba::WHITE,
-        watched: Vec::new(),
         scrolled: Vec::new(),
-        anchored: Vec::new(),
         sticky: Vec::new(),
-        dismissable: Vec::new(),
-        focus_return: None,
-        modals: Vec::new(),
-        modal_focus: None,
-        screen_sized: Vec::new(),
-        reading: hashbrown::HashMap::new(),
+        concentric: Vec::new(),
+        after_layout: Vec::new(),
+
+        image_users: hashbrown::HashMap::new(),
         layout_defaults: crate::style::LayoutDefaults::CRAFT,
         ids: Vec::new(),
         styles: Styles::default(),
         geometry_epoch: 1,
+        state_epoch: 1,
         extents_epoch: 0,
         dirty: Vec::new(),
         damage: Vec::new(),
@@ -884,6 +930,9 @@ pub(crate) fn install(width: f32, height: f32) {
         full_repaint: true,
         scale: 1.0,
         painted_theme: None,
+        compositing: COMPOSITING.with(core::cell::Cell::get),
+        clips_cut: CLIPS_CUT.with(core::cell::Cell::get),
+        compositor: compositor::Compositor::new(),
     };
     graph.tree.track_moved(true);
     // The overlay layer: a window-sized absolute layer above everything,
@@ -908,36 +957,9 @@ pub(crate) fn uninstall() {
     // can run code that reads the graph.
     let graph = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
     if let Some(graph) = graph {
-        let signals = graph.signals();
         let Graph { text, tree, .. } = graph;
         SPARE_TEXT.with(|spare| *spare.borrow_mut() = Some(text));
         drop(tree);
-        signals.release();
-    }
-}
-
-/// The runtime signals a graph made: its viewport's and its elements'.
-struct GraphSignals {
-    viewport: RawSignal<Xy<f32>>,
-    elements: Vec<(Option<RawSignal<u64>>, Option<RawSignal<Bounds>>, Option<RawSignal<u64>>)>,
-}
-
-impl GraphSignals {
-    /// Dispose them: the graph that made them is gone.
-    fn release(self) {
-        self.viewport.dispose();
-        for (state, bounds, facts) in self.elements {
-            state.iter().for_each(RawSignal::dispose);
-            bounds.iter().for_each(RawSignal::dispose);
-            facts.iter().for_each(RawSignal::dispose);
-        }
-    }
-}
-
-impl Graph {
-    fn signals(&self) -> GraphSignals {
-        let elements = self.all().into_iter().filter_map(|el| self.data(el)).map(|data| (data.state_signal(), data.bounds_signal(), data.extra().and_then(|extra| extra.facts_signal))).collect();
-        GraphSignals { viewport: self.viewport_signal, elements }
     }
 }
 
@@ -958,9 +980,9 @@ pub(crate) fn clear_text_caches() {
     });
 }
 
-/// The window size. Reactive.
+/// The window size.
 pub fn viewport() -> Xy<f32> {
-    with(|graph| graph.viewport_signal).and_then(|signal| signal.get()).unwrap_or(Xy::new(0.0, 0.0))
+    with(|graph| graph.viewport).unwrap_or(Xy::new(0.0, 0.0))
 }
 
 /// Add a font for text. Returns false when it cannot be read.
@@ -1045,7 +1067,7 @@ impl Graph {
         if self.layout_rules(el) != self.layout_defaults {
             self.refresh_params(el);
         }
-        if let Some(list) = self.reading.get_mut(&parent) {
+        if let Some(list) = self.a11y.reading.get_mut(&parent) {
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
             list.insert(at, el);
         }
@@ -1161,13 +1183,13 @@ impl Graph {
 
     /// Lay `parent`'s children out by `order`, ties in source order.
     fn apply_order(&mut self, parent: El) {
-        let Some(list) = self.reading.get(&parent) else { return };
+        let Some(list) = self.a11y.reading.get(&parent) else { return };
         let mut desired = list.clone();
         desired.retain(|&el| self.data(el).is_some());
         desired.sort_by_key(|&el| self.data(el).map_or(0, |data| data.style.order));
         if desired.iter().all(|&el| self.data(el).is_none_or(|data| data.style.order == 0)) {
             // Back to source order: no separate reading order needed.
-            self.reading.remove(&parent);
+            self.a11y.reading.remove(&parent);
         }
         if desired == self.children(parent) {
             return;
@@ -1227,6 +1249,9 @@ impl Graph {
     /// Remove `el` and its subtree.
     pub(crate) fn remove(&mut self, el: El) {
         let Some(child) = el.as_child() else { return };
+        if !self.tools.made_at.is_empty() { self.tools.made_at.remove(&el); }
+        if !self.a11y.live_said.is_empty() { self.a11y.live_said.remove(&el); }
+        if !self.image_users.is_empty() { for users in self.image_users.values_mut() { users.retain(|&u| u != el); } }
         let parent = self.parent(el);
         if let Some(parent) = parent
             && self.data(el).is_some_and(|data| paint_z(&data.style) != 0)
@@ -1240,15 +1265,12 @@ impl Graph {
             self.drop_index(parent);
         }
         self.release_focus(el);
-        // The signals the graph made for the subtree go with it.
-        let mut signals: Vec<(Option<RawSignal<u64>>, Option<RawSignal<Bounds>>, Option<RawSignal<u64>>)> = Vec::new();
         let mut watchers = 0;
         let mut stack = alloc::vec![el];
         let mut ids = Vec::new();
         let mut unstuck = Vec::new();
         while let Some(at) = stack.pop() {
             if let Some(data) = self.data(at) {
-                signals.push((data.state_signal(), data.bounds_signal(), data.extra().and_then(|extra| extra.facts_signal)));
                 watchers += usize::from(data.extra().is_some_and(|extra| extra.watches_has));
                 if moves(&data.style) {
                     frame::count_transformed(false);
@@ -1273,15 +1295,15 @@ impl Graph {
         if self.tree.remove(&child).is_err() {
             return;
         }
-        if !self.reading.is_empty() {
+        if !self.a11y.reading.is_empty() {
             if let Some(parent) = parent
-                && let Some(list) = self.reading.get_mut(&parent)
+                && let Some(list) = self.a11y.reading.get_mut(&parent)
             {
                 list.retain(|&x| x != el);
             }
             // The removed subtree's own reading orders go with it.
             let tree = &self.tree;
-            self.reading.retain(|&key, _| tree.context(&key).ok().flatten().is_some());
+            self.a11y.reading.retain(|&key, _| tree.context(&key).ok().flatten().is_some());
         }
         if let Some(parent) = parent {
             self.repaint_rules(parent);
@@ -1291,22 +1313,17 @@ impl Graph {
         if let Some(parent) = parent {
             self.refresh_has_above(parent);
         }
-        for (state, bounds, facts) in signals {
-            state.iter().for_each(RawSignal::dispose);
-            bounds.iter().for_each(RawSignal::dispose);
-            facts.iter().for_each(RawSignal::dispose);
-        }
         let live = |tree: &LayoutTree<Node>, el: &El| tree.params(el).is_ok();
-        self.hovered.retain(|el| live(&self.tree, el));
-        self.pressed.retain(|el| live(&self.tree, el));
-        if self.focused.is_some_and(|el| !live(&self.tree, &el)) {
-            self.focused = None;
+        self.pointer.hovered.retain(|el| live(&self.tree, el));
+        self.pointer.pressed.retain(|el| live(&self.tree, el));
+        if self.focus.focused.is_some_and(|el| !live(&self.tree, &el)) {
+            self.focus.focused = None;
             // The removed subtree held the focus: its ancestors no longer do.
             if let Some(parent) = parent {
                 self.set_focus_within(parent, false);
             }
         }
-        for registry in [&mut self.watched, &mut self.scrolled, &mut self.anchored, &mut self.dismissable, &mut self.screen_sized] {
+        for registry in [&mut self.scrolled, &mut self.overlays.anchored, &mut self.overlays.dismissable, &mut self.overlays.screen_sized] {
             registry.retain(|el| live(&self.tree, el));
         }
         self.layout_dirty = true;
@@ -1317,7 +1334,7 @@ impl Graph {
         let Some(child) = el.as_child() else { return };
         // Under a parent that uses `order`, this moves the source order.
         if let Some(parent) = self.parent(el)
-            && let Some(list) = self.reading.get_mut(&parent)
+            && let Some(list) = self.a11y.reading.get_mut(&parent)
         {
             list.retain(|&x| x != el);
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
@@ -1343,12 +1360,112 @@ impl Graph {
         self.layout_dirty = true;
     }
 
+    /// Resolve concentric corners from the layout just solved, outer
+    /// elements first (a concentric element may be another's ancestor):
+    /// each corner the nearest rounded ancestor's radius less the
+    /// element's insets from that corner (`shape::concentric`). An element
+    /// whose radii change repaints, with its clip.
+    pub(crate) fn resolve_concentric(&mut self) {
+        if self.concentric.is_empty() {
+            return;
+        }
+        let live: Vec<El> = self.concentric.iter().copied().filter(|&el| self.graph_has(el)).collect();
+        self.concentric = live;
+        let mut order: Vec<(usize, El)> = self.concentric.iter().map(|&el| (self.ancestors(el).len(), el)).collect();
+        order.sort_by_key(|&(depth, _)| depth);
+        for (_, el) in order {
+            let Some(data) = self.data(el) else { continue };
+            let mask = data.style.concentric;
+            // Physical corners: right to left trades left and right.
+            let mask = if data.rtl { (mask & 0b0001) << 1 | (mask & 0b0010) >> 1 | (mask & 0b0100) << 1 | (mask & 0b1000) >> 1 } else { mask };
+            let rounded = |graph: &Graph, a: El| graph.data(a).is_some_and(|d| d.style.concentric != 0 || frame::sided(d).radius.iter().any(|&r| r > 0.0));
+            let ancestor = self.ancestors(el).into_iter().find(|&a| rounded(self, a));
+            let radii = match (ancestor, frame::layout_bounds(&self.tree, el)) {
+                (Some(a), Some(inner)) => match (self.data(a), frame::layout_bounds(&self.tree, a)) {
+                    (Some(outer_data), Some(outer)) => {
+                        let outer_radii = crate::paint::corner_radii(outer.width, outer.height, frame::sided(outer_data).radius);
+                        crate::shape::concentric([outer.x, outer.y, outer.width, outer.height], outer_radii, [inner.x, inner.y, inner.width, inner.height])
+                    }
+                    _ => [0.0; 4],
+                },
+                _ => [0.0; 4],
+            };
+            let radii: [f32; 4] = core::array::from_fn(|c| if mask & (1 << c) != 0 { radii[c] } else { 0.0 });
+            if self.data(el).is_some_and(|d| d.extra().map_or([0.0; 4], |x| x.concentric) != radii) {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().concentric = radii;
+                }
+                self.invalidate_with(el, crate::invalidation::flags_for(class::RADIUS | class::CLIP));
+            }
+        }
+    }
+
+    /// The ancestors of `el`, nearest first.
+    fn ancestors(&self, el: El) -> Vec<El> {
+        let mut out = Vec::new();
+        let mut at = self.parent(el);
+        while let Some(p) = at {
+            out.push(p);
+            at = self.parent(p);
+        }
+        out
+    }
+
+    fn graph_has(&self, el: El) -> bool {
+        self.data(el).is_some_and(|data| data.style.concentric != 0)
+    }
+
     pub(crate) fn set_style(&mut self, el: El, style: Style) {
         if self.data(el).is_none_or(|data| **data.style == style) {
             return;
         }
         let shared = self.styles.intern(style);
         let style = &*shared;
+        // Only its opacity, translation, scale or rotation changed (a fade,
+        // a slide, a zoom or a turn): it may composite as an effect layer, and while it does,
+        // the compositor applies them and nothing repaints.
+        let only_opacity = self.compositing
+            && self.data(el).is_some_and(|data| {
+                let motion = |s: &Style| s.transform.map(|t| (t.translate, t.scale, t.rotate));
+                (data.style.opacity != style.opacity || motion(&data.style) != motion(style)) && {
+                    let mut same = (**data.style).clone();
+                    same.opacity = style.opacity;
+                    match (&mut same.transform, style.transform) {
+                        (Some(t), Some(new)) => {
+                            t.translate = new.translate;
+                            t.scale = new.scale;
+                            t.rotate = new.rotate;
+                        }
+                        (None, Some(new)) => same.transform = Some(new),
+                        // A slide, zoom or turn that ends by dropping its
+                        // transform.
+                        (Some(_), None) => same.transform = None,
+                        _ => {}
+                    }
+                    same == *style
+                }
+            });
+        if only_opacity {
+            self.note_fading(el);
+            if self.data(el).is_some_and(|data| data.effect_root) {
+                if let Some(data) = self.data_mut(el) {
+                    // Whether it has a transform can change here too (none
+                    // to a translation): the count of transformed elements
+                    // follows, or a later removal leaves it short and every
+                    // other transform paints as none.
+                    if moves(&data.style) != moves(style) {
+                        frame::count_transformed(moves(style));
+                    }
+                    let change = data.style.set_as(shared.clone(), class::INHERITED);
+                    let _ = change.classes();
+                }
+                self.paint_dirty = true;
+                return;
+            }
+        }
+        if style.concentric != 0 && !self.concentric.contains(&el) {
+            self.concentric.push(el);
+        }
         let was_sticky = self.data(el).is_some_and(|data| data.style.sticky.is_some());
         if was_sticky != style.sticky.is_some() {
             if style.sticky.is_some() {
@@ -1375,8 +1492,8 @@ impl Graph {
         if *data.sets_text != sets_text {
             change = change.and(data.sets_text.set(sets_text));
         }
-        if screen_sized && !self.screen_sized.contains(&el) {
-            self.screen_sized.push(el);
+        if screen_sized && !self.overlays.screen_sized.contains(&el) {
+            self.overlays.screen_sized.push(el);
         }
         if old_z != new_z
             && let Some(parent) = self.parent(el)
@@ -1395,10 +1512,10 @@ impl Graph {
         }
         self.note(el, change);
         if order_change && let Some(parent) = self.parent(el) {
-            if !self.reading.contains_key(&parent) {
+            if !self.a11y.reading.contains_key(&parent) {
                 // Until now the layout order was the source order.
                 let children = self.children(parent);
-                self.reading.insert(parent, children);
+                self.a11y.reading.insert(parent, children);
             }
             self.apply_order(parent);
         }
@@ -1420,23 +1537,46 @@ impl Graph {
     }
 
     pub(crate) fn set_text(&mut self, el: El, text: ElementText) {
+        // Marked values (a message's arguments) become isolated ranges; the
+        // marks are not part of the text.
+        let (text, isolates) = if text.as_str().contains(['\u{2068}', '\u{2069}']) {
+            let (text, isolates) = crate::strings::strip_isolates(text.as_str());
+            (ElementText::Owned(text), isolates)
+        } else {
+            (text, Vec::new())
+        };
+        self.set_isolates(el, isolates);
         let Some(data) = self.data_mut(el) else { return };
         if data.text() == text.as_str() {
             return;
         }
         let change = data.text_part_mut().text.set(text);
         self.note(el, change);
+        self.announce_from(el);
         self.refresh_text(el, true);
     }
 
-    pub(crate) fn set_hidden(&mut self, el: El, hidden: bool) {
-        if let Some(data) = self.data_mut(el)
-            && *data.hidden != hidden
-        {
-            let change = data.hidden.set(hidden);
-            self.refresh_params(el);
-            self.note(el, change);
+
+
+    pub(crate) fn set_spans(&mut self, el: El, spans: Vec<crate::text::TextSpan>) {
+        let Some(data) = self.data_mut(el) else { return };
+        if data.text_spans() == &spans[..] {
+            return;
         }
+        data.text_part_mut().spans = (!spans.is_empty()).then(|| Box::new(spans));
+        // Shaped again (a run's weight changes its glyphs), and painted
+        // again either way (its color does not).
+        self.refresh_text(el, true);
+        self.invalidate_with(el, crate::invalidation::flags_for(class::TEXT));
+    }
+
+    pub(crate) fn set_isolates(&mut self, el: El, isolates: Vec<(u32, u32)>) {
+        let Some(data) = self.data_mut(el) else { return };
+        if data.text_part.as_ref().map_or(isolates.is_empty(), |part| part.isolates == isolates) {
+            return;
+        }
+        data.text_part_mut().isolates = isolates;
+        self.refresh_text(el, true);
     }
 
     /// A paint input of `el` changed: queue what the next frame needs for
@@ -1456,20 +1596,6 @@ impl Graph {
         self.invalidate_with(el, flags);
     }
 
-    pub(crate) fn set_anchor(&mut self, el: El, anchor: Option<AnchorSpec>) {
-        if let Some(data) = self.data_mut(el) {
-            if let Some(extra) = data.extra_for(anchor.is_some()) {
-                extra.anchor = anchor;
-                if anchor.is_none() {
-                    extra.anchor_position = None;
-                }
-            }
-            if anchor.is_some() && !self.anchored.contains(&el) {
-                self.anchored.push(el);
-            }
-            self.layout_dirty = true;
-        }
-    }
 
     pub(crate) fn set_scroll(&mut self, el: El, scroll: Scroll) {
         if let Some(data) = self.data_mut(el) {
@@ -1502,12 +1628,17 @@ impl Graph {
                 if let Some(state) = scroll {
                     state.offset = offset;
                     state.max = max;
-                    if let Some(setter) = state.setter {
-                        setter.set(offset);
-                    }
                 }
             });
-            self.note(el, change);
+            if self.layer_of_container(el).is_some() {
+                // Composited: its layer lands elsewhere this frame (the
+                // compositor composites it whole); nothing repaints.
+                let _ = change.classes();
+                self.paint_dirty = true;
+                self.geometry_epoch += 1;
+            } else {
+                self.note(el, change);
+            }
             // What holds sticky in it moves against the scroll.
             let held: Vec<El> = self.sticky.iter().copied().filter(|&s| self.scroller_of(s) == Some(el)).collect();
             for s in held {
@@ -1516,17 +1647,7 @@ impl Graph {
         }
     }
 
-    /// The nearest scroll container around `el`.
-    fn scroller_of(&self, el: El) -> Option<El> {
-        let mut at = self.parent(el);
-        while let Some(p) = at {
-            if self.data(p).is_some_and(|data| data.scroll().is_some()) {
-                return Some(p);
-            }
-            at = self.parent(p);
-        }
-        None
-    }
+
 
     /// A sticky element's place changed: repaint it as a transform change.
     fn unstick(&mut self, el: El) {
@@ -1541,6 +1662,19 @@ impl Graph {
         let (content_w, content_h) = self.content_size(el);
         let axis = |on: bool, content: f32, size: f32| if on { clamp_offset(content - size, f32::MAX) } else { 0.0 };
         (axis(scroll.x, content_w, bounds.width), axis(scroll.y, content_h, bounds.height))
+    }
+
+    /// Show `image` in `el`, and repaint `el` when it updates.
+    pub(crate) fn set_image(&mut self, el: El, image: Option<crate::image::ImageId>) {
+        let shown = image.map(|id| (id.0, crate::image::version(id)));
+        if let Some(data) = self.data_mut(el)
+            && let Some(extra) = data.extra_for(shown.is_some())
+        {
+            let change = extra.image.set(shown);
+            self.note(el, change);
+        }
+        for users in self.image_users.values_mut() { users.retain(|&u| u != el); }
+        if let Some(id) = image { self.image_users.entry(id.0).or_default().push(el); }
     }
 
     /// Draw `icon` in `el`.
@@ -1563,28 +1697,18 @@ impl Graph {
         }
     }
 
-    pub(crate) fn set_dismiss(&mut self, el: El, dismiss: Option<Attached<Box<dyn Fn()>>>) {
+    pub(crate) fn set_dismiss(&mut self, el: El, dismiss: Option<Held<Box<dyn Fn()>>>) {
         if let Some(data) = self.data_mut(el) {
             let registered = data.dismiss().is_some();
             if let Some(extra) = data.extra_for(dismiss.is_some()) {
                 extra.dismiss = dismiss;
             }
             if !registered && self.data(el).is_some_and(|data| data.dismiss().is_some()) {
-                self.dismissable.push(el);
+                self.overlays.dismissable.push(el);
             }
         }
     }
 
-    /// The dismissable layers that show, oldest first.
-    pub(crate) fn dismissable(&self) -> Vec<(El, Attached<Box<dyn Fn()>>)> {
-        self.dismissable
-            .iter()
-            .filter(|&&el| self.layout_rect(el).is_some())
-            // A leaving overlay is no longer dismissed: it is going.
-            .filter(|&&el| !self.path(el).iter().any(|&at| self.data(at).is_some_and(|data| data.inert)))
-            .filter_map(|&el| self.data(el).and_then(|data| data.dismiss()).map(|dismiss| (el, dismiss)))
-            .collect()
-    }
 
     pub(crate) fn resolved_text(&self, el: El) -> ResolvedText {
         let mut chain = Vec::new();
@@ -1628,7 +1752,7 @@ impl Graph {
         let no_wrap = if data.kind == NodeKind::Text { data.text_style().no_wrap } else { false };
         let defaults = self.layout_rules(el);
         let scroll = data.scroll().map_or([false; 2], |scroll| [scroll.x, scroll.y]);
-        let context = ParamsContext { kind: data.kind, viewport: self.viewport, hidden: *data.hidden, no_wrap, parent_fit, parent_floor, defaults, scroll };
+        let context = ParamsContext { kind: data.kind, viewport: self.viewport, hidden: false, no_wrap, parent_fit, parent_floor, defaults, scroll };
         let mut params = layout_params(&data.style, parent_style.as_deref(), &context);
         let floor = crate::style::content_floor(&data.style, &params, &context);
         if let Some((x, y)) = data.anchor_position() {
@@ -1696,6 +1820,9 @@ impl Graph {
             tracking: resolved.tracking,
             line_height: resolved.line_height,
             rtl: data.rtl,
+            family: resolved.font,
+            features: resolved.features,
+            stretch: resolved.stretch,
         };
         let unchanged = data.text_style() == resolved && data.block().is_some_and(|block| block.format == format);
         if unchanged && !changed {
@@ -1705,8 +1832,9 @@ impl Graph {
         // The text is read in place: the tree and the text system are
         // separate fields.
         let Some(data) = self.tree.context(&el).ok().flatten() else { return };
+        let isolates = data.text_part.as_ref().map_or(&[][..], |part| &part.isolates[..]);
         let block = match resolved.transform {
-            Transform::None => self.text.layout(data.text(), format),
+            Transform::None => self.text.layout_rich(data.text(), format, isolates, data.text_spans()),
             transform => self.text.layout(&transform_text(data.text(), transform), format),
         };
         if let Some(data) = self.data_mut(el) {
@@ -1737,13 +1865,10 @@ impl Graph {
     /// The interaction state of `el`. Reactive through its state signal.
     /// The signal of `el`'s state bits (low half) and, once it asks for
     /// them (`watch_has`), its subtree's (high half).
-    pub(crate) fn state_signal(&mut self, el: El) -> Option<RawSignal<u64>> {
-        let data = self.data_mut(el)?;
-        if data.state_signal().is_none() {
-            let value = u64::from(data.state) | (u64::from(data.extra().map_or(0, |extra| extra.has)) << 32);
-            data.extra_mut().state_signal = Some(RawSignal::new(value));
-        }
-        data.state_signal()
+    /// `el`'s state bits in the low half and, for an element that asks
+    /// (`State::has`), its subtree's in the high half.
+    pub(crate) fn state_word(&self, el: El) -> u64 {
+        self.data(el).map_or(0, |data| u64::from(data.state) | (u64::from(data.extra().map_or(0, |extra| extra.has)) << 32))
     }
 
     /// Keep `el`'s `has` bits from now on: the states it or any descendant
@@ -1774,9 +1899,6 @@ impl Graph {
             return;
         }
         extra.has = has;
-        if let Some(signal) = extra.state_signal {
-            signal.set(u64::from(data.state) | (u64::from(has) << 32));
-        }
     }
 
     /// Refresh the `has` bits of the watchers among `el` and its ancestors.
@@ -1823,14 +1945,6 @@ impl Graph {
         None
     }
 
-    /// Set or clear `FOCUS_WITHIN` on `el` and every ancestor.
-    pub(crate) fn set_focus_within(&mut self, el: El, on: bool) {
-        let mut at = Some(el);
-        while let Some(current) = at {
-            self.set_state_bit(current, FOCUS_WITHIN, on);
-            at = self.parent(current);
-        }
-    }
 
     pub(crate) fn set_state_bit(&mut self, el: El, bit: u32, on: bool) {
         let Some(data) = self.data_mut(el) else { return };
@@ -1839,10 +1953,7 @@ impl Graph {
             return;
         }
         data.state = state;
-        if let Some(signal) = data.state_signal() {
-            let has = data.extra().map_or(0, |extra| extra.has);
-            signal.set(u64::from(state) | (u64::from(has) << 32));
-        }
+        self.state_epoch += 1;
         self.refresh_has_above(el);
     }
 
@@ -1895,8 +2006,47 @@ impl Graph {
         Some(Bounds::new(rect.x - dx, rect.y - dy, rect.width, rect.height))
     }
 
+    /// The map from `el`'s own frame (its box's top-left at the origin,
+    /// before its own and its ancestors' paint-time transforms) to window
+    /// coordinates: through its translations and scales, then the scrolls
+    /// and rotations around it, in the order `bounds` applies them, so the
+    /// corners of its box map to where `bounds` finds them.
+    pub(crate) fn window_map(&self, el: El) -> Option<frame::Mat> {
+        let rect = self.layout_rect(el)?;
+        let a = self.tree.view(&el).map_or(frame::Affine2::IDENTITY, frame::transform_of);
+        // Own frame to shown layout coordinates.
+        let shown = frame::Mat { a: a.sx, b: 0.0, c: 0.0, d: a.sy, e: a.sx * rect.x + a.tx, f: a.sy * rect.y + a.ty };
+        if frame::rotations_of(&self.tree, el, self.scale).is_none() {
+            let (dx, dy) = self.scroll_offset(el);
+            return Some(frame::Mat::translation(-dx, -dy).then(shown));
+        }
+        // In device pixels, as `frame::shown_corners` maps them.
+        let s = self.scale;
+        let mut m = frame::Mat { a: s, b: 0.0, c: 0.0, d: s, e: 0.0, f: 0.0 }.then(shown);
+        let mut at = Some(el);
+        let mut first = true;
+        while let Some(current) = at {
+            let Some(data) = self.data(current) else { break };
+            if !first {
+                let (sx, sy) = frame::scroll_shift(data, s);
+                m = frame::Mat::translation(-(sx as f32), -(sy as f32)).then(m);
+            }
+            if let Some(r) = frame::rotation_at(&self.tree, current, s) {
+                m = r.then(m);
+            }
+            first = false;
+            at = self.parent(current);
+        }
+        Some(frame::Mat { a: 1.0 / s, b: 0.0, c: 0.0, d: 1.0 / s, e: 0.0, f: 0.0 }.then(m))
+    }
+
     /// Where a caret before byte `byte` of text element `el` sits: its
     /// window position and line height.
+    /// `el`'s first child that is text.
+    pub(crate) fn first_text_child(&self, el: El) -> Option<El> {
+        self.tree.children(&el).ok()?.map(NodeId::from).find(|&child| self.data(child).is_some_and(|data| data.kind == NodeKind::Text))
+    }
+
     pub(crate) fn text_caret(&self, el: El, byte: usize) -> Option<Bounds> {
         let data = self.data(el)?;
         let block = data.block()?;
@@ -1923,8 +2073,11 @@ impl Graph {
         let mut bottom = own.bottom();
         for child in self.children(el) {
             if let Some(rect) = self.layout_rect(child) {
-                right = right.max(rect.right() + data.style.padding[1]);
-                bottom = bottom.max(rect.bottom() + data.style.padding[2]);
+                // The padding and border after the last child: the
+                // scrollport is the padding box, so the content scrolls
+                // fully clear of the border.
+                right = right.max(rect.right() + data.style.padding[1] + data.style.border[1].max(0.0));
+                bottom = bottom.max(rect.bottom() + data.style.padding[2] + data.style.border[2].max(0.0));
             }
         }
         (right - own.x, bottom - own.y)
@@ -1934,7 +2087,7 @@ impl Graph {
     /// `el`'s layout facts, packed: bit 0 overflowing across, bit 1 down,
     /// bit 2 first in its wrap line, bit 3 last, bit 4 in a wrap line; its
     /// line in the high half.
-    fn facts_word(&self, el: El) -> u64 {
+    pub(crate) fn facts_word(&self, el: El) -> u64 {
         let Some(facts) = self.tree.view(&el).ok().and_then(|view| view.facts().ok()) else { return 0 };
         let bit = |on: bool, at: u32| u64::from(on) << at;
         bit(facts.overflowing[0], 0) | bit(facts.overflowing[1], 1) | bit(facts.first_in_line, 2) | bit(facts.last_in_line, 3) | bit(facts.line.is_some(), 4)
@@ -1943,30 +2096,11 @@ impl Graph {
 
     /// The signal of `el`'s layout facts (`facts_word`), kept after each
     /// layout with its bounds.
-    pub(crate) fn facts_signal(&mut self, el: El) -> Option<RawSignal<u64>> {
-        self.bounds_signal(el)?;
-        let word = self.facts_word(el);
-        let data = self.data_mut(el)?;
-        let extra = data.extra_mut();
-        Some(*extra.facts_signal.get_or_insert_with(|| RawSignal::new(word)))
-    }
-
-    pub(crate) fn bounds_signal(&mut self, el: El) -> Option<RawSignal<Bounds>> {
-        let current = self.bounds(el).unwrap_or_default();
-        let data = self.data_mut(el)?;
-        if data.bounds_signal().is_none() {
-            data.extra_mut().bounds_signal = Some(RawSignal::new(current));
-            self.watched.push(el);
-        }
-        self.data(el)?.bounds_signal()
-    }
-
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
         self.viewport = Xy::new(width, height);
-        self.viewport_signal.set(self.viewport);
         // Screen lengths are the only parameters that read the window; the
         // solver re-evaluates whatever the new window size reaches.
-        let screen_sized = self.screen_sized.clone();
+        let screen_sized = self.overlays.screen_sized.clone();
         for el in screen_sized {
             self.refresh_params(el);
         }
@@ -1986,6 +2120,35 @@ impl Graph {
     }
 
     /// Rectangles moved (a layout or a scroll): extents need a new paint.
+    /// Scroll each scroll container around `el`, innermost first, just
+    /// enough that `el` shows in its scrollport (its padding box): the
+    /// nearest edge, as `scrollIntoView({block: 'nearest'})`.
+    pub(crate) fn scroll_into_view(&mut self, el: El) {
+        let mut at = self.parent(el);
+        while let Some(scroller) = at {
+            at = self.parent(scroller);
+            let Some(data) = self.data(scroller) else { continue };
+            let Some(scroll) = data.scroll() else { continue };
+            let offset = scroll.offset;
+            let (Some(target), Some(outer)) = (self.bounds(el), self.bounds(scroller)) else { continue };
+            let (port, _) = frame::clip_box(&outer, data);
+            let nearest = |lo: f32, hi: f32, plo: f32, phi: f32| {
+                if hi - lo > phi - plo || lo < plo { lo - plo } else if hi > phi { hi - phi } else { 0.0 }
+            };
+            let dx = if scroll.x { nearest(target.x, target.right(), port.x, port.right()) } else { 0.0 };
+            let dy = if scroll.y { nearest(target.y, target.bottom(), port.y, port.bottom()) } else { 0.0 };
+            if dx != 0.0 || dy != 0.0 {
+                self.scroll_to(scroller, (offset.0 + dx, offset.1 + dy));
+                self.geometry_changed();
+            }
+        }
+    }
+
+    /// Counts layouts and scrolls: it changes when anything moved.
+    pub(crate) fn scroll_offsets_hash(&self) -> u64 {
+        self.geometry_epoch
+    }
+
     pub(crate) fn geometry_changed(&mut self) {
         self.geometry_epoch += 1;
     }
@@ -2003,8 +2166,21 @@ impl Graph {
             let result = self.tree.solve_layout_with_text_measures(
                 self.viewport,
                 |_, node, wrap| {
-                    let (width, height) = node.and_then(|node| node.block()).map_or((0.0, 0.0), |block| block.measure(wrap));
-                    Xy::new(width, height)
+                    let Some(node) = node else { return Xy::new(0.0, 0.0) };
+                    let Some(block) = node.block() else { return Xy::new(0.0, 0.0) };
+                    // `text_fit`: one line, as wide as the box allows, its
+                    // height shrunk with the font.
+                    if node.text_style().fit {
+                        let (width, height) = block.measure(None);
+                        return match wrap {
+                            Some(limit) if width > limit && width > 0.0 => Xy::new(limit, height * (limit / width).max(0.05)),
+                            _ => Xy::new(width, height),
+                        };
+                    }
+                    let (width, height) = block.measure(wrap);
+                    // A clamp shows at most its lines.
+                    let shown = node.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
+                    Xy::new(width, if shown == 0 { height } else { shown as f32 * block.format.line_height })
                 },
                 // At min-content a line that does not wrap stays whole,
                 // words stay whole under `min_w_content`, and otherwise
@@ -2012,7 +2188,10 @@ impl Graph {
                 |_, node| {
                     let Some(node) = node else { return 0.0 };
                     let Some(block) = node.block() else { return 0.0 };
-                    if node.text_style().no_wrap {
+                    if node.text_style().fit {
+                        // A fitting text shrinks to whatever room it gets.
+                        0.0
+                    } else if node.text_style().no_wrap {
                         block.measure(None).0
                     } else if node.floor == crate::style::ContentFloor::Words {
                         block.min_content_width()
@@ -2021,8 +2200,9 @@ impl Graph {
                     }
                 },
             );
-            if let Err(error) = result {
-                crate::log::warn(alloc::format!("layout failed: {error:?}"));
+            match result {
+                Ok(stats) => self.tools.work.layout += stats.computed as u64,
+                Err(error) => crate::log::warn(alloc::format!("layout failed: {error:?}")),
             }
             self.place_anchored();
         }
@@ -2030,299 +2210,25 @@ impl Graph {
         for s in self.sticky.clone() {
             self.unstick(s);
         }
-        self.publish_bounds();
+        self.run_after_layout();
         // Content may have shrunk: keep every offset within its new limit.
         for el in self.scrolled.clone() {
             if let Some(scroll) = self.data(el).and_then(|data| data.scroll()) {
                 self.scroll_to(el, scroll.offset);
             }
         }
-        let scrolled: Vec<(RawSignal<(f32, f32)>, (f32, f32))> =
-            self.scrolled.iter().filter_map(|&el| self.data(el).and_then(|data| data.scroll()).and_then(|scroll| scroll.setter.map(|set| (set, scroll.offset)))).collect();
-        for (setter, offset) in scrolled {
-            setter.set(offset);
-        }
     }
 
-    /// Publish the bounds that components read, one round of the frame's
-    /// depth rule (`notify_rounds::deliver`, verified): a round after the
-    /// first notifies only elements deeper than the shallowest the round
-    /// before notified, so a frame's rounds are bounded by the tree depth.
-    /// Changes left over wait for the next frame.
-    pub(crate) fn publish_bounds(&mut self) {
-        let mut entries: Vec<(RawSignal<Bounds>, Bounds, Option<(RawSignal<u64>, u64)>)> = Vec::new();
-        let mut depths: Vec<u32> = Vec::new();
-        let mut changed: Vec<bool> = Vec::new();
-        for &el in &self.watched {
-            let (Some(signal), Some(bounds)) = (self.data(el).and_then(|data| data.bounds_signal()), self.bounds(el)) else { continue };
-            let depth = self.path(el).len() as u32;
-            // Layout facts travel with the bounds, under the same depth rule.
-            let facts = self.data(el).and_then(|data| data.extra()).and_then(|extra| extra.facts_signal).map(|facts| (facts, self.facts_word(el)));
-            let facts_changed = facts.is_some_and(|(signal, word)| crate::reactive::untrack(|| signal.get()) != Some(word));
-            changed.push(crate::reactive::untrack(|| signal.get()) != Some(bounds) || facts_changed);
-            depths.push(depth);
-            entries.push((signal, bounds, facts));
-        }
-        let (deliver, next) = crate::notify_rounds::deliver::<crate::memory::Heap>(&depths, &changed, self.notify_floor);
-        let left = changed.iter().filter(|&&c| c).count() > deliver.len();
-        if left && self.pending_frames == LOOP_FRAMES {
-            crate::log::warn(alloc::format!("bounds changes kept feeding back into layout for {LOOP_FRAMES} frames; each frame delivers what its depth rule allows"));
-        }
-        self.notify_pending = left;
-        if next.is_some() {
-            self.notify_floor = next;
-        }
-        for index in deliver {
-            let (signal, bounds, facts) = entries[index];
-            signal.set(bounds);
-            if let Some((signal, word)) = facts {
-                signal.set(word);
-            }
-        }
+
+    pub(crate) fn visible(data: &Node) -> bool {
+        data.style.display != Display::Hidden
     }
 
-    fn place_anchored(&mut self) {
-        let anchored: Vec<(El, AnchorSpec)> = self.anchored.iter().filter_map(|&el| self.data(el).and_then(|data| data.anchor()).map(|anchor| (el, anchor))).collect();
-        for (el, spec) in anchored {
-            let Some(own) = self.layout_rect(el) else { continue };
-            let target = match (spec.point, spec.to) {
-                (Some((x, y)), _) => Bounds::new(x, y, 0.0, 0.0),
-                (None, Some(to)) => match self.bounds(to) {
-                    Some(bounds) => bounds,
-                    None => continue,
-                },
-                (None, None) => Bounds::new(0.0, 0.0, self.viewport.x, self.viewport.y),
-            };
-            let (w, h) = (own.width, own.height);
-            let (vw, vh) = (self.viewport.x, self.viewport.y);
-            let gap = spec.gap;
-            let below = target.bottom() + gap;
-            let above = target.y - gap - h;
-            let (mut x, mut y) = match spec.placement {
-                Placement::Bottom => (target.x + (target.width - w) / 2.0, below),
-                Placement::BottomStart => (target.x, below),
-                Placement::BottomEnd => (target.right() - w, below),
-                Placement::Top => (target.x + (target.width - w) / 2.0, above),
-                Placement::TopStart => (target.x, above),
-                Placement::TopEnd => (target.right() - w, above),
-                Placement::Left => (target.x - gap - w, target.y + (target.height - h) / 2.0),
-                Placement::LeftStart => (target.x - gap - w, target.y),
-                Placement::Right => (target.right() + gap, target.y + (target.height - h) / 2.0),
-                Placement::RightStart => (target.right() + gap, target.y),
-                Placement::Center => ((vw - w) / 2.0, (vh - h) / 2.0),
-            };
-            // Flip to the other side when there is no room, then clamp.
-            let vertical = matches!(spec.placement, Placement::Bottom | Placement::BottomStart | Placement::BottomEnd | Placement::Top | Placement::TopStart | Placement::TopEnd);
-            if vertical && y + h > vh && above >= 0.0 && y == below {
-                y = above;
-            } else if vertical && y < 0.0 && below + h <= vh {
-                y = below;
-            }
-            x = x.clamp(0.0, (vw - w).max(0.0));
-            y = y.clamp(0.0, (vh - h).max(0.0));
-            let position = Some((crate::math::round(x), crate::math::round(y)));
-            if self.data(el).is_some_and(|data| data.anchor_position() != position) {
-                if let Some(data) = self.data_mut(el)
-                    && let Some(extra) = data.extra_for(position.is_some())
-                {
-                    extra.anchor_position = position;
-                }
-                self.refresh_params(el);
-            }
-        }
-    }
 
-    fn visible(data: &Node) -> bool {
-        !*data.hidden && data.style.display != Display::Hidden
-    }
 
-    /// Shown and there for the user: visible and not inert.
-    fn exposed(data: &Node) -> bool {
-        Self::visible(data) && !data.inert
-    }
 
-    /// The accessibility tree: every shown element with meaning, in tree
-    /// order, under its nearest exposed ancestor (see `crate::a11y`).
-    pub(crate) fn accessibility(&mut self) -> Vec<crate::a11y::A11yNode> {
-        use crate::a11y::{A11yNode, Role};
-        let mut out = Vec::new();
-        // In reading order (`reading_children`): an overlay is read under
-        // what it is anchored to.
-        let anchored = self.anchored_overlays();
-        // (element, nearest exposed ancestor, whether an ancestor names it)
-        let mut stack = alloc::vec![(self.body, None::<u64>, false)];
-        while let Some((el, parent, named_above)) = stack.pop() {
-            let Some(data) = self.data(el) else { continue };
-            if !Self::exposed(data) {
-                continue;
-            }
-            let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
-            let hold = crate::reactive::Hold::new();
-            let clickable = data.handlers().is_some_and(|handlers| !handlers.get(&hold).click.is_empty());
-            let role = semantics.and_then(|s| s.role).or(if data.focusable && clickable {
-                Some(Role::Button)
-            } else if data.scroll().is_some() {
-                Some(Role::ScrollRegion)
-            } else if data.kind == NodeKind::Text && !named_above && !data.text().is_empty() {
-                Some(Role::Text)
-            } else if data.focusable {
-                Some(Role::Group)
-            } else {
-                None
-            });
-            let mut next_parent = parent;
-            let mut names_children = named_above;
-            if let Some(role) = role
-                && role != Role::Presentation
-            {
-                let (name, label_message) = match semantics.and_then(|s| s.label.as_ref()) {
-                    Some(label) => (label.as_str().to_string(), semantics.and_then(|s| s.label_message)),
-                    None if data.kind == NodeKind::Text => (data.text().to_string(), semantics.and_then(|s| s.label_message)),
-                    None if role.named_by_content() || role == Role::ListItem => (self.text_content(el), self.content_message(el)),
-                    None => (String::new(), None),
-                };
-                if role.named_by_content() || role == Role::Text {
-                    names_children = true;
-                }
-                let id = self.a11y_id(el);
-                let Some(data) = self.data(el) else { continue };
-                let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
-                out.push(A11yNode {
-                    id,
-                    parent,
-                    role,
-                    name,
-                    description: semantics.and_then(|s| s.description.as_ref()).map_or("", ElementText::as_str).to_string(),
-                    bounds: self.bounds(el).unwrap_or_default(),
-                    focusable: data.focusable,
-                    skip_tab: data.skip_tab,
-                    focused: self.focused == Some(el),
-                    checked: semantics.and_then(|s| s.checked),
-                    selected: semantics.and_then(|s| s.selected),
-                    expanded: semantics.and_then(|s| s.expanded),
-                    disabled: semantics.is_some_and(|s| s.disabled),
-                    value: semantics.and_then(|s| s.value),
-                    value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
-                    href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
-                    element: el,
-                    element_id: data.id(),
-                    label_message,
-                });
-                next_parent = Some(id);
-            }
-            for child in self.reading_children(el, &anchored).into_iter().rev() {
-                stack.push((child, next_parent, names_children));
-            }
-        }
-        out
-    }
 
-    /// A developer's view of `el` and its ancestors (deepest first): id,
-    /// kind, resolved style, the layout parameters the engine got, bounds
-    /// and extent, interaction state, queued frame flags, and what
-    /// assistive technology sees. For `WebApp::inspect` and the harness.
-    pub(crate) fn inspect(&mut self, el: El) -> String {
-        let mut out = self.identity_header(el);
-        for (depth, id) in self.path(el).into_iter().enumerate() {
-            let Some(data) = self.data(id) else { continue };
-            let label = data.id().map(|id| alloc::format!("#{id}")).unwrap_or_default();
-            out.push_str(&alloc::format!("{depth}: {:?} {label}\n", data.kind));
-            if let Some(b) = self.bounds(id) {
-                out.push_str(&alloc::format!("   bounds {:.1},{:.1} {:.1}x{:.1}\n", b.x, b.y, b.width, b.height));
-            }
-            let extent = data.extent.get();
-            out.push_str(&alloc::format!("   extent ({},{})-({},{}) device px\n", extent.x0, extent.y0, extent.x1, extent.y1));
-            if let Ok(params) = self.tree.params(&id) {
-                out.push_str(&alloc::format!("   layout size {:?} min {:?} max {:?} children {:?}\n", params.size, params.min_size, params.max_size, params.children_layout));
-            }
-            let style = &*data.style;
-            out.push_str(&alloc::format!(
-                "   style display {:?} w {:?} h {:?} padding {:?} margin {:?} gap {:?} bg {:?} z {} clip {} opacity {}\n",
-                style.display, style.width, style.height, style.padding, style.margin, style.gap, style.bg, style.z, style.clip, style.opacity
-            ));
-            let state = data.state;
-            if state != 0 || data.queued != 0 {
-                out.push_str(&alloc::format!("   state hover {} active {} focus {} focus-visible {} bits {state:#x}; queued flags {:#06b}\n",
-                    state & HOVER != 0, state & ACTIVE != 0, state & FOCUS != 0, state & FOCUS_VISIBLE != 0, data.queued));
-            }
-            // Where each property came from: the layers in resolution order.
-            if let Some(layers) = data.extra().and_then(|extra| extra.layers.as_deref()) {
-                out.push_str("   layers (later win):");
-                for (layer, fields) in layers {
-                    out.push_str(&alloc::format!(" {layer} {{{}}};", fields.join(", ")));
-                }
-                out.push('\n');
-            }
-            if let Some(role) = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.role) {
-                out.push_str(&alloc::format!("   role {}\n", role.aria()));
-            }
-            if data.kind == NodeKind::Text {
-                out.push_str(&alloc::format!("   text {:?}\n", data.text().to_string()));
-            }
-        }
-        out
-    }
 
-    /// The inspector's header: `el`'s headless identity (the nearest exposed
-    /// element at or above it: its id path, role, label, states) and a
-    /// harness target a test can paste.
-    fn identity_header(&mut self, el: El) -> String {
-        let nodes = self.accessibility();
-        let path = self.path(el);
-        let Some(node) = path.iter().find_map(|&at| nodes.iter().find(|node| node.element == at)) else { return String::new() };
-        let named = path.iter().find_map(|&at| self.data(at).and_then(Node::id));
-        let mut out = String::new();
-        out.push_str(&match named {
-            Some(id) => alloc::format!("identity {id}\n"),
-            None => String::from("identity (no id above)\n"),
-        });
-        let label = match node.label_message {
-            Some(message) => alloc::format!("{} (message)", crate::name::name_text(message)),
-            None if node.name.is_empty() => String::from("(unnamed)"),
-            None => alloc::format!("{:?} (text)", node.name),
-        };
-        let mut states = Vec::new();
-        for (on, name) in [(node.checked, "checked"), (node.selected, "selected"), (node.expanded, "expanded")] {
-            if let Some(on) = on {
-                states.push(alloc::format!("{name}: {on}"));
-            }
-        }
-        if node.disabled {
-            states.push(String::from("disabled"));
-        }
-        if node.focused {
-            states.push(String::from("focused"));
-        }
-        let states = if states.is_empty() { String::new() } else { alloc::format!("  [{}]", states.join(", ")) };
-        out.push_str(&alloc::format!("  {} {label}{states}\n", node.role.aria()));
-        let by_role = match node.label_message {
-            Some(message) => Some(alloc::format!("Role::{:?}.named({})", node.role, crate::name::name_text(message))),
-            None if !node.name.is_empty() => Some(alloc::format!("Role::{:?}.labeled({:?})", node.role, node.name)),
-            None => None,
-        };
-        let target = match (node.element_id, by_role, named) {
-            (Some(id), _, _) => alloc::format!("Id {id}"),
-            (None, Some(by_role), Some(scope)) => alloc::format!("within({scope}).click({by_role})"),
-            (None, Some(by_role), None) => by_role,
-            (None, None, _) => String::from("(none: give it an id or a name)"),
-        };
-        out.push_str(&alloc::format!("  target: {target}\n"));
-        out
-    }
-
-    /// `el`'s accessibility id, handed out the first time it is exposed.
-    fn a11y_id(&mut self, el: El) -> u64 {
-        let next = self.next_a11y;
-        let Some(data) = self.data_mut(el) else { return 0 };
-        let extra = data.extra_mut();
-        if extra.a11y_id != 0 {
-            return extra.a11y_id;
-        }
-        extra.a11y_id = next;
-        self.next_a11y += 1;
-        self.a11y_ids.insert(next, el);
-        next
-    }
 
     /// The element an accessibility id names, if it still lives.
     pub(crate) fn from_a11y_id(&mut self, id: u64) -> Option<El> {
@@ -2336,7 +2242,7 @@ impl Graph {
     }
 
     /// `el`'s children in paint order: by z-index when any child has one.
-    fn paint_order(tree: &LayoutTree<Node>, el: El, data: &Node, out: &mut Vec<El>) {
+    pub(crate) fn paint_order(tree: &LayoutTree<Node>, el: El, data: &Node, out: &mut Vec<El>) {
         out.clear();
         if let Ok(children) = tree.children(&el) {
             out.extend(children.map(NodeId::from));
@@ -2385,82 +2291,11 @@ impl Graph {
         self.path(el).contains(&ancestor)
     }
 
-    /// The focusable elements in tree order.
-    /// The overlays (children of the overlay layer) that are anchored to an
-    /// element that exists, with that element.
-    fn anchored_overlays(&self) -> Vec<(El, El)> {
-        self.children(self.overlay)
-            .into_iter()
-            .filter_map(|root| Some((self.data(root)?.anchor()?.to.filter(|&to| self.data(to).is_some())?, root)))
-            .collect()
-    }
 
-    /// The tree as it is read and tabbed through, from the body: each
-    /// element's children, then the overlays anchored to it, so a menu sits
-    /// right under what opened it. The overlay layer itself keeps only the
-    /// overlays anchored to nothing (dialogs).
-    fn reading_children(&self, el: El, anchored: &[(El, El)]) -> Vec<El> {
-        if el == self.overlay {
-            return self.children(el).into_iter().filter(|root| !anchored.iter().any(|(_, anchored)| anchored == root)).collect();
-        }
-        let visual = self.data(el).is_some_and(|data| data.style.reading_order == crate::style::ReadingOrder::Visual);
-        let mut children = match self.reading.get(&el) {
-            Some(list) if !visual => list.iter().copied().filter(|&child| self.data(child).is_some()).collect(),
-            _ => self.children(el),
-        };
-        children.extend(anchored.iter().filter(|(to, _)| *to == el).map(|&(_, root)| root));
-        children
-    }
 
-    /// Whether `path` passes through an open focus scope.
-    pub(crate) fn in_focus_scope(&self, path: &[El]) -> bool {
-        self.modals.iter().any(|&(el, ..)| path.contains(&el))
-    }
 
-    /// `el` is going (removed or turned inert): focus inside an overlay
-    /// goes back to what it is anchored to, and a focus scope gives focus
-    /// back to what had it when it opened, if focus was inside it (or
-    /// nowhere).
-    fn release_focus(&mut self, el: El) {
-        if let Some(back) = self.focus_return_for(el) {
-            self.focus_return = Some(back);
-        }
-        if let Some(at) = self.modals.iter().position(|&(modal, ..)| modal == el) {
-            let (_, opener, visible, _) = self.modals.remove(at);
-            let inside = self.focused.is_none_or(|focused| self.path(focused).contains(&el));
-            if inside && let Some(opener) = opener.filter(|&opener| self.data(opener).is_some() && !self.path(opener).contains(&el)) {
-                self.focus_return = Some((opener, visible));
-            }
-            if self.modal_focus.is_some_and(|(modal, _)| modal == el) {
-                self.modal_focus = None;
-            }
-        }
-    }
 
-    /// The newest open modal overlay.
-    pub(crate) fn top_modal(&self) -> Option<El> {
-        self.modals.iter().rev().filter(|&&(.., trap)| trap).map(|&(el, ..)| el).find(|&el| self.data(el).is_some())
-    }
 
-    pub(crate) fn focus_order(&self) -> Vec<El> {
-        let anchored = self.anchored_overlays();
-        let mut order = Vec::new();
-        // Inside an open modal, Tab cycles through it alone, with the
-        // overlays anchored inside it.
-        let root = self.top_modal().unwrap_or(self.body);
-        let mut stack = alloc::vec![root];
-        while let Some(el) = stack.pop() {
-            let Some(data) = self.data(el) else { continue };
-            if !Self::exposed(data) {
-                continue;
-            }
-            if data.focusable && !data.skip_tab {
-                order.push(el);
-            }
-            stack.extend(self.reading_children(el, &anchored).into_iter().rev());
-        }
-        order
-    }
 
     /// Whether Enter (and, with `space`, Space) activates `el` as a click:
     /// buttons, checkboxes and switches; links on Enter only.
@@ -2474,28 +2309,6 @@ impl Graph {
         }
     }
 
-    /// Where focus goes when the scope `el` opens: its first Tab stop;
-    /// else its selected focusable element (the chosen option); else its
-    /// first focusable one.
-    pub(crate) fn entry_focus(&self, el: El) -> Option<El> {
-        let mut focusable = Vec::new();
-        let mut stack = alloc::vec![el];
-        while let Some(at) = stack.pop() {
-            let Some(data) = self.data(at) else { continue };
-            if !Self::exposed(data) {
-                continue;
-            }
-            if data.focusable {
-                if !data.skip_tab {
-                    return Some(at);
-                }
-                focusable.push(at);
-            }
-            stack.extend(self.reading_children(at, &[]).into_iter().rev());
-        }
-        let selected = |&at: &El| self.data(at).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.selected == Some(true));
-        focusable.iter().copied().find(selected).or_else(|| focusable.first().copied())
-    }
 
     /// The first focusable element in `el`'s subtree.
     pub(crate) fn first_focusable(&self, el: El) -> Option<El> {
@@ -2505,7 +2318,7 @@ impl Graph {
             if !Self::exposed(data) {
                 continue;
             }
-            if data.focusable {
+            if Self::takes_focus(data) {
                 return Some(at);
             }
             stack.extend(self.reading_children(at, &[]).into_iter().rev());
@@ -2513,19 +2326,6 @@ impl Graph {
         None
     }
 
-    /// If the focused element is inside `el`, which is going, and `el` is
-    /// in an overlay anchored to an element: where focus goes back to.
-    fn focus_return_for(&self, el: El) -> Option<(El, bool)> {
-        let focused = self.focused?;
-        let path = self.path(focused);
-        if !path.contains(&el) {
-            return None;
-        }
-        let root = *path.iter().find(|&&at| self.parent(at) == Some(self.overlay))?;
-        let to = self.data(root)?.anchor()?.to?;
-        let visible = self.data(focused).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
-        Some((self.first_focusable(to).unwrap_or(to), visible))
-    }
 
     /// The text shown by `el` and its descendants, for tests and lookups.
     /// The message `el`'s content came from: its one visible text, if that
@@ -2569,56 +2369,8 @@ impl Graph {
         out
     }
 
-    /// Every visible element, in tree order.
-    /// Every visible text run, in reading order.
-    pub(crate) fn texts(&self) -> Vec<String> {
-        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && !data.text().is_empty()).map(|data| String::from(data.text()))).collect()
-    }
 
-    /// Every visible text element with where its glyphs are drawn: each
-    /// line's box, as painting places them (wrapped at the element's
-    /// width unless it does not wrap; one line when it ends in an ellipsis).
-    pub(crate) fn text_inks(&self) -> Vec<(String, Bounds)> {
-        let mut out = Vec::new();
-        for el in self.all() {
-            let Some(data) = self.data(el) else { continue };
-            if data.kind != NodeKind::Text || data.text().trim().is_empty() {
-                continue;
-            }
-            let (Some(block), Some(bounds)) = (data.block(), self.bounds(el)) else { continue };
-            let sided = frame::sided(data);
-            let style = &*sided;
-            let content_x = bounds.x + style.padding[3] + style.border[3];
-            let content_y = bounds.y + style.padding[0] + style.border[0];
-            let width = bounds.width - style.padding[1] - style.padding[3] - style.border[1] - style.border[3];
-            let resolved = data.text_style();
-            let lines = if resolved.no_wrap { block.lines(None) } else { block.lines_within(width, self.scale) };
-            let lines = if resolved.ellipsis { &lines[..lines.len().min(1)] } else { &lines[..] };
-            let align = match frame::sided_align(resolved.align, data.rtl) {
-                crate::style::TextAlign::Left => 0.0,
-                crate::style::TextAlign::Center => 0.5,
-                crate::style::TextAlign::Right => 1.0,
-            };
-            let mut ink: Option<Bounds> = None;
-            for (row, line) in lines.iter().enumerate() {
-                // An ellipsis keeps a line within the element.
-                let line_width = if resolved.ellipsis { line.width.min(width) } else { line.width };
-                let x = content_x + (width - line_width) * align;
-                let rect = Bounds::new(x, content_y + row as f32 * block.format.line_height, line_width, block.format.line_height);
-                ink = Some(match ink {
-                    None => rect,
-                    Some(b) => {
-                        let (x0, y0) = (b.x.min(rect.x), b.y.min(rect.y));
-                        Bounds::new(x0, y0, (b.x + b.width).max(rect.x + rect.width) - x0, (b.y + b.height).max(rect.y + rect.height) - y0)
-                    }
-                });
-            }
-            if let Some(ink) = ink {
-                out.push((String::from(data.text()), ink));
-            }
-        }
-        out
-    }
+
 
     pub(crate) fn all(&self) -> Vec<El> {
         let mut order = Vec::new();
@@ -2657,26 +2409,32 @@ mod tests {
 
     impl crate::name::IdKey for Ids {}
 
-    use crate::prelude::*;
+    use crate::app::Harness;
+    use crate::rx::prelude::*;
+    use crate::style::{px, rgb};
+    use crate::name::Id;
+
+    /// A title over 40 rows in a scrolling list.
+    fn rows<'b>(_: &mut Ui<'b>) -> View<'b> {
+        column()
+            .p_2()
+            .gap_2()
+            .child(column().id(Ids::Title).h_8().child("Rows"))
+            .child(
+                column()
+                    .id(Ids::List)
+                    .h_64()
+                    .overflow_y_scroll()
+                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(label(&alloc::format!("Row {i}"))).on_click(|_| {}))),
+            )
+            .into()
+    }
 
     /// After a paint, hit testing prunes subtrees by their recorded extents;
     /// it must find exactly what the full walk finds, scrolled or not.
     #[test]
     fn pruned_hits_match_the_full_walk() {
-        let mut h = Harness::new(300.0, 400.0, |_| {
-            column()
-                .p_2()
-                .gap_2()
-                .child(column().id(Ids::Title).h_8().child("Rows"))
-                .child(
-                    column()
-                        .id(Ids::List)
-                        .h_64()
-                        .overflow_y_scroll()
-                        .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(format!("Row {i}")).on_click(|_| {}))),
-                )
-                .into_view()
-        });
+        let mut h = Harness::rx(300.0, 400.0, rows);
         let check = |h: &mut Harness| {
             h.frame();
             crate::graph::with(|graph| {
@@ -2693,111 +2451,81 @@ mod tests {
         check(&mut h);
     }
 
-    /// User code that runs while the runtime holds a borrow (a destructor
-    /// of a removed element's handler or of a disposed signal's value, a
-    /// scheduler that flushes at once) can write signals and flush without
-    /// a borrow failing.
+    /// User code that runs while a row is disposed (a destructor of a
+    /// value the row owns) can write host state and settle the window
+    /// without a borrow failing.
     #[test]
-    fn user_code_under_runtime_borrows_cannot_panic() {
-        struct Noisy<'a>(&'a Signal<u32>);
-        impl Drop for Noisy<'_> {
+    fn user_code_during_disposal_cannot_panic() {
+        struct Noisy(HostCell<u32>);
+        impl Drop for Noisy {
             fn drop(&mut self) {
-                self.0.set_with(|n| n + 1);
-                crate::reactive::flush();
+                self.0.update(|n| *n += 1);
+                crate::app::settle();
             }
         }
-        crate::reactive::set_scheduler(Some(alloc::boxed::Box::new(crate::reactive::flush)));
-        let (_root, drops) = root(|cx| {
-            let rows = cx.signal(alloc::vec![1u32, 2, 3]);
-            let drops = cx.signal(0u32);
-            let view = for_each(
-                move || rows.get(),
-                |row| *row,
-                move |cx, row, _| {
-                    let noisy = Noisy(drops);
-                    // A signal holding a value with a destructor, disposed
-                    // with the row.
-                    let held = cx.signal_with(Noisy(drops), Equals::Never);
-                    let _ = held;
-                    column()
-                        .h_4()
-                        .child(text(move || format!("Row {}", row.get())))
-                        .on_click(move |_| {
-                            let _ = &noisy;
-                        })
-                        .into_view()
-                },
-            )
-            .into_view();
-            let mut h = Harness::mount(cx, 200.0, 200.0, view);
-            h.frame();
-            rows.set(alloc::vec![2]);
-            h.frame();
-            rows.set(alloc::vec![]);
-            h.frame();
-            drop(h);
-            crate::reactive::set_scheduler(None);
-            crate::reactive::flush();
-            drops.get_untracked()
-        });
-        assert!(drops >= 2, "{drops}");
+        let (items, drops) = (HostCell::new(alloc::vec![1u32, 2, 3]), HostCell::new(0u32));
+        let (i, d) = (items.clone(), drops.clone());
+        let mut h = Harness::rx(200.0, 200.0, move |_| each(move |cx| i.get(cx), |row: &u32| *row, move |row| {
+            let item = row.item;
+            let noisy: &Noisy = row.cx.alloc(Noisy(d.clone()));
+            column().h_4().child(text(move |cx| alloc::format!("Row {}", cx[item]))).on_click(move |_| { let _ = noisy; }).into()
+        }));
+        h.frame();
+        items.set(alloc::vec![2]);
+        h.frame();
+        items.set(alloc::vec![]);
+        h.frame();
+        drop(h);
+        assert!(drops.peek() >= 2, "{}", drops.peek());
     }
 
     /// A very deep element tree costs heap, not native stack: mounting,
-    /// layout, painting (full and incremental), hit testing, flushing and
-    /// removal all run on a thread with a small stack.
+    /// layout, painting (full and incremental), hit testing and removal
+    /// all run on a thread with a small stack.
     #[test]
     fn deep_trees_need_no_deep_stack() {
         let handle = std::thread::Builder::new()
             .stack_size(1 << 20)
             .spawn(|| {
                 let depth = 20_000;
-                let (_root, count) = root(|cx| {
-                    let shown = cx.signal(true);
-                    let view = show(
-                        move || shown.get(),
-                        move |_| {
-                            let mut node = column().w_4().h_4().bg(rgb(0x2563eb)).on_click(|_| {});
-                            for _ in 0..depth {
-                                node = column().child(node);
-                            }
-                            node.into_view()
-                        },
-                    )
-                    .into_view();
-                    let mut h = Harness::mount(cx, 300.0, 200.0, view);
-                    let _ = h.paint();
-                    let _ = h.frame();
-                    assert!(crate::graph::with(|graph| graph.hit(2.0, 2.0)).flatten().is_some());
-                    shown.set(false);
-                    let _ = h.frame();
-                    h.element_count()
-                });
-                count
+                let shown = HostCell::new(true);
+                let s = shown.clone();
+                let mut h = Harness::rx(300.0, 200.0, move |_| show(move |cx| s.get(cx), move |_| {
+                    let mut node = column().w_4().h_4().bg(rgb(0x2563eb)).on_click(|_| {});
+                    for _ in 0..depth {
+                        node = column().child(node);
+                    }
+                    node.into()
+                }));
+                let _ = h.paint();
+                let _ = h.frame();
+                assert!(crate::graph::with(|graph| graph.hit(2.0, 2.0)).flatten().is_some());
+                shown.set(false);
+                let _ = h.frame();
+                h.element_count()
             })
             .unwrap();
         assert!(handle.join().unwrap() < 10);
     }
 
-    /// Dropping a window frees everything it made: no hold is left open,
-    /// no husk waits, and no node or record of it stays in the runtime.
+    /// Dropping a window frees everything it made: no element of it stays
+    /// in the graph, and the app's scope and cells go with it.
     #[test]
     fn a_dropped_window_frees_its_memory() {
-        // The theme lives for the program; make it first.
-        let _ = crate::theme::theme();
-        crate::graph::uninstall();
-        let before = crate::reactive::debug_counts();
-        let h = Harness::new(300.0, 300.0, |cx| {
-            let n = cx.signal(3i32);
+        let made = HostCell::new(0u32);
+        let m = made.clone();
+        let h = Harness::rx(300.0, 300.0, move |cx| {
+            let n = cx.input(3i32);
+            m.update(|c| *c += 1);
             column()
-                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |_| n.set(i)).child(text(move || alloc::format!("{}", n.get())))))
-                .child(show(move || n.get() > 1, |_| column().child("shown").into_view()))
-                .into_view()
+                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |cx| cx[n] = i).child(text(move |cx| alloc::format!("{}", cx[n])))))
+                .child(show(move |cx| cx[n] > 1, |_| column().child("shown").into()))
+                .into()
         });
+        assert!(h.element_count() > 100);
         drop(h);
-        crate::graph::uninstall();
-        let after = crate::reactive::debug_counts();
-        assert_eq!(after, before, "(holds, husks, nodes) before and after");
+        assert_eq!(crate::graph::with(|graph| graph.all().len()).unwrap_or(0), 0, "no element of the window stays");
+        assert_eq!(made.peek(), 1);
     }
 
     /// `clamp_offset` lands in `[0, max]` for every float, keeping
@@ -2829,15 +2557,17 @@ mod tests {
     /// delta changes nothing, and shrinking content pulls the offset back.
     #[test]
     fn scroll_offsets_stay_within_the_content() {
-        let (_root, ()) = root(|cx| {
-        let rows = cx.signal(40usize);
-        let view = column()
+        let count = HostCell::new(40usize);
+        let c = count.clone();
+        let mut h = Harness::rx(300.0, 400.0, move |_| column()
             .id(Ids::List)
             .h_64()
             .overflow_y_scroll()
-            .child(for_each(move || (0..rows.get()).collect::<alloc::vec::Vec<_>>(), |i| *i, |_, i, _| column().h_6().child(format!("Row {}", i.get())).into_view()))
-            .into_view();
-        let mut h = Harness::mount(cx, 300.0, 400.0, view);
+            .child(each(move |cx| (0..c.get(cx)).collect::<alloc::vec::Vec<_>>(), |i: &usize| *i, |row| {
+                let i = row.cx.ctx()[row.item];
+                column().h_6().child(label(&alloc::format!("Row {i}"))).into()
+            }))
+            .into());
         let state = |h: &mut Harness| {
             h.frame();
             crate::graph::with(|graph| {
@@ -2852,12 +2582,11 @@ mod tests {
         assert!(max > 0.0 && offset == max && shift as f32 == max.floor(), "{offset} {max} {shift}");
         h.scroll(Ids::List, f32::NAN);
         assert_eq!(state(&mut h).0, offset);
-        rows.set(12);
+        count.set(12);
         let (offset, max, shift) = state(&mut h);
         assert!(offset <= max && offset == max && shift as f32 <= max, "after shrinking: {offset} {max} {shift}");
-        rows.set(3);
+        count.set(3);
         assert_eq!(state(&mut h), (0.0, 0.0, 0));
-        });
     }
 
     /// At a fractional scale and fractional scroll offsets, the pruned and
@@ -2867,20 +2596,7 @@ mod tests {
     /// 188 of these points.)
     #[test]
     fn pruned_hits_match_at_fractional_scroll_and_scale() {
-        let mut h = Harness::new(300.0, 400.0, |_| {
-            column()
-                .p_2()
-                .gap_2()
-                .child(column().id(Ids::Title).h_8().child("Rows"))
-                .child(
-                    column()
-                        .id(Ids::List)
-                        .h_64()
-                        .overflow_y_scroll()
-                        .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(format!("Row {i}")).on_click(|_| {}))),
-                )
-                .into_view()
-        });
+        let mut h = Harness::rx(300.0, 400.0, rows);
         crate::graph::with(|graph| graph.scale = 1.5);
         let mut bad = 0;
         for scroll in [0.4f32, 0.4, 0.3, 7.7, 0.2] {
@@ -2898,6 +2614,7 @@ mod tests {
             });
         }
         assert_eq!(bad, 0, "{bad} mismatches");
+        let _ = px(0.0);
     }
 }
 
@@ -2918,4 +2635,199 @@ mod kani_proofs {
             assert!(out == 0.0);
         }
     }
+}
+
+/// A visible text, the colors it is drawn with and on, and their WCAG
+/// contrast ratio ([`crate::app::Harness::text_contrasts`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextContrast {
+    pub text: String,
+    /// The text's color as seen (its opacity applied over the background).
+    pub color: Rgba,
+    pub background: Rgba,
+    pub ratio: f32,
+    /// WCAG's large text (24 px, or 18.67 px bold): it needs 3, not 4.5.
+    pub large: bool,
+}
+
+impl TextContrast {
+    /// Whether it meets WCAG 2 AA: 4.5, or 3 for large text.
+    pub fn meets_aa(&self) -> bool {
+        self.ratio >= if self.large { 3.0 } else { 4.5 }
+    }
+}
+
+fn average(colors: impl Iterator<Item = Rgba>) -> Rgba {
+    let (mut sum, mut n) = ([0.0f32; 4], 0.0f32);
+    for c in colors { sum[0] += c.r; sum[1] += c.g; sum[2] += c.b; sum[3] += c.a; n += 1.0; }
+    Rgba { r: sum[0] / n, g: sum[1] / n, b: sum[2] / n, a: sum[3] / n }
+}
+
+
+crate::local::ui_local! {
+    static RECORD_SITES: core::cell::Cell<bool> = core::cell::Cell::new(false);
+}
+
+/// Whether to record where each element is built from now on (for the
+/// inspector: "made at file:line"). Test harnesses and developer tools turn
+/// it on; an app that does not pays nothing per element.
+pub fn record_sites(on: bool) {
+    RECORD_SITES.with(|r| r.set(on));
+}
+
+pub(crate) fn recording_sites() -> bool {
+    RECORD_SITES.with(|r| r.get())
+}
+
+/// Work the engine did, counted separately so a change can be checked for
+/// costing only what it should (`Harness::work`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Layout: sizing producers evaluated (the layout engine's own count;
+    /// a full first solve reports none).
+    pub layout: u64,
+    /// Paint: elements whose paint operations were rebuilt.
+    pub painted: u64,
+}
+
+/// A press on a drag source (`events::pointer_down`) and, once a drag, its
+/// data.
+pub(crate) struct Drag {
+    pub source: El,
+    pub from: (f32, f32),
+    pub data: Option<crate::events::DragData>,
+}
+
+/// An image's pixels changed (`image::update`): the elements showing it
+/// repaint, and nothing else does.
+pub(crate) fn image_changed(image: crate::image::ImageId) {
+    with(|graph| {
+        let users = graph.image_users.get(&image.0).cloned().unwrap_or_default();
+        for el in users { graph.set_image(el, Some(image)); }
+    });
+}
+
+/// A request that needs the next layout (`pipeline`'s post-layout phase):
+/// it reads or limits by geometry the layout is about to change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AfterLayout {
+    /// Scroll an element to an offset the app wrote, clamped to the content
+    /// the layout produced (rows inserted above, then the offset that keeps
+    /// the reader's place).
+    ScrollTo(El, (f32, f32)),
+    /// Scroll an element focused from the keyboard or the program into view.
+    Reveal(El),
+}
+
+impl Graph {
+    /// Ask for `request` after the next layout. A newer request of the
+    /// same kind for the same element replaces the older; reveals keep only
+    /// the last (focus moved on).
+    pub(crate) fn after_layout(&mut self, request: AfterLayout) {
+        self.after_layout.retain(|r| match (r, &request) {
+            (AfterLayout::ScrollTo(a, _), AfterLayout::ScrollTo(b, _)) => a != b,
+            (AfterLayout::Reveal(_), AfterLayout::Reveal(_)) => false,
+            _ => true,
+        });
+        self.after_layout.push(request);
+    }
+
+    /// Whether a layout pass is needed: the layout changed, or requests
+    /// wait for one.
+    pub(crate) fn needs_layout(&self) -> bool {
+        self.layout_dirty || !self.after_layout.is_empty()
+    }
+
+    /// The post-layout phase: the requests in the order asked, scrolls
+    /// before reveals (a reveal reads where the scrolls left things).
+    fn run_after_layout(&mut self) {
+        let mut requests = core::mem::take(&mut self.after_layout);
+        requests.sort_by_key(|r| matches!(r, AfterLayout::Reveal(_)));
+        for request in requests {
+            match request {
+                AfterLayout::ScrollTo(el, offset) => {
+                    let current = self.data(el).and_then(|data| data.scroll()).map_or((0.0, 0.0), |scroll| scroll.offset);
+                    crate::events::scroll_by(self, el, (offset.0 - current.0, offset.1 - current.1));
+                }
+                AfterLayout::Reveal(el) => self.reveal(el),
+            }
+        }
+    }
+}
+
+impl Graph {
+    /// What conditions read changes with: the state bits and the layout.
+    pub(crate) fn condition_epoch(&self) -> (u64, u64) {
+        (self.state_epoch, self.geometry_epoch)
+    }
+}
+
+/// Where the pointer is and what it holds: hovered and pressed paths, its position, a drag.
+#[derive(Default)]
+pub(crate) struct Pointer {
+    pub(crate) hovered: Vec<El>,
+    pub(crate) pressed: Vec<El>,
+    pub(crate) at: Option<(f32, f32)>,
+    /// A press on a drag source, and once it moves past the slop, the
+    /// data it carries.
+    pub(crate) drag: Option<Drag>,
+}
+
+/// Focus: the focused element, where focus returns when an overlay closes, the open modals and focus scopes.
+#[derive(Default)]
+pub(crate) struct Focus {
+    pub(crate) focused: Option<El>,
+    /// Where focus goes after the focused element was removed with its
+    /// overlay: the element the overlay is anchored to, and whether focus
+    /// was visible. `app::settle` applies it.
+    pub(crate) focus_return: Option<(El, bool)>,
+    /// Open modal overlays, oldest first, each with what had focus when it
+    /// opened. Tab stays inside the newest; closing it gives focus back.
+    pub(crate) modals: Vec<(El, Option<El>, bool, bool)>,
+    /// A modal that just opened: focus moves into it once it is built.
+    pub(crate) modal_focus: Option<(El, bool)>,
+}
+
+/// Overlays: anchored elements, what a press outside or Escape dismisses, elements sized to the window.
+#[derive(Default)]
+pub(crate) struct Overlays {
+    pub(crate) anchored: Vec<El>,
+    pub(crate) dismissable: Vec<El>,
+    /// Elements whose size reads the window (`w_screen`, `h_screen`).
+    pub(crate) screen_sized: Vec<El>,
+}
+
+/// Assistive technology: reading order around overlays, live regions and what they said.
+#[derive(Default)]
+pub(crate) struct A11y {
+    /// The source order of the children of parents whose children use
+    /// `order`: the layout tree holds them in layout order.
+    pub(crate) reading: hashbrown::HashMap<El, Vec<El>>,
+    /// What live regions said, in order, for assistive technology to read
+    /// (`Harness::announcements`), and what each last said.
+    pub(crate) announcements: Vec<String>,
+    pub(crate) live_said: hashbrown::HashMap<El, String>,
+}
+
+/// Developer tools: where elements were built, and the work counted for `Harness::work`.
+#[derive(Default)]
+pub(crate) struct Tools {
+    /// Where each element was built (the builder's caller), while
+    /// [`record_sites`] is on: what the inspector shows, so a style can be
+    /// traced to the line that wrote it. Off, nothing is kept per element.
+    pub(crate) made_at: hashbrown::HashMap<El, &'static core::panic::Location<'static>>,
+    /// The work done since it was last read (`Harness::work`).
+    pub(crate) work: Work,
+}
+
+/// One window's graph and the commands waiting for it (`window::Window`).
+pub(crate) struct Saved { graph: Option<Graph>, commands: Vec<Command> }
+
+pub(crate) fn save() -> Saved {
+    Saved { graph: GRAPH.with(|g| g.borrow_mut().take()), commands: COMMANDS.with(|c| core::mem::take(&mut *c.borrow_mut())) }
+}
+
+pub(crate) fn restore(s: Saved) {
+    GRAPH.with(|g| *g.borrow_mut() = s.graph);
+    COMMANDS.with(|c| *c.borrow_mut() = s.commands);
 }

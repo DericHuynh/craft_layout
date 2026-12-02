@@ -7,29 +7,33 @@
 //! per part.
 //!
 //! ```
-//! use craft_ui::design::{Design, with_design};
-//! use craft_ui::prelude::*;
+//! use craft_ui::design::Design;
+//! use craft_ui::prelude::{LayoutDefaults, Shrink};
+//! use craft_ui::rx::prelude::*;
 //! use craft_ui::theme::Theme;
 //!
 //! let brand = Design::new()
 //!     .theme(Theme::dark)
 //!     .layout(LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
-//! let _view = with_design(brand, |_| column().into_view());
+//! let _app = Harness::rx(200.0, 100.0, move |_| with_design(brand, |_| column().into()));
 //! ```
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::components::IconSet;
 use crate::name::Message;
-use crate::reactive::Scope;
 use crate::recipe::{Recipe, Styleable};
 use crate::strings::Strings;
 use crate::style::LayoutDefaults;
 use crate::theme::Theme;
-use crate::view::View;
 use alloc::rc::Rc;
 
-/// A part that installs itself in a scope (a recipe, messages, icons).
-type Install = Rc<dyn for<'b, 'p> Fn(Scope<'b, 'p>)>;
+/// A part as the new API provides it: its type and value, made over the
+/// context above (`rx::with_design`).
+type RxPart = Rc<dyn Fn() -> (core::any::TypeId, Rc<dyn core::any::Any>)>;
+
+fn part(value: impl core::any::Any) -> (core::any::TypeId, Rc<dyn core::any::Any>) {
+    (core::any::Any::type_id(&value), Rc::new(value))
+}
 
 /// A design system: any of a theme, layout rules, recipes, messages and
 /// icons. Parts left out come from the enclosing scope.
@@ -37,7 +41,7 @@ type Install = Rc<dyn for<'b, 'p> Fn(Scope<'b, 'p>)>;
 pub struct Design {
     theme: Option<Rc<dyn Fn() -> Theme>>,
     layout: Option<LayoutDefaults>,
-    installs: Vec<Install>,
+    rx: Vec<RxPart>,
 }
 
 impl Design {
@@ -61,38 +65,42 @@ impl Design {
     where
         crate::recipe::Kit: Recipe<C>,
     {
-        let recipe: crate::recipe::SharedRecipe<C> = Rc::new(recipe);
         // A design is a scope that `Lookup::Scope` finds.
-        self.installs.push(Rc::new(move |cx: Scope<'_, '_>| cx.install_recipe::<C>(None, recipe.clone(), true)));
+        let shared: crate::recipe::SharedRecipe<C> = Rc::new(recipe);
+        self.rx.push(Rc::new(move || part(crate::recipe::rx_recipe_node::<C>(None, shared.clone(), true))));
         self
     }
 
     /// The messages of `M`.
     pub fn strings<M: Message>(mut self, strings: impl Strings<M> + Clone) -> Self {
-        let strings: crate::strings::SharedStrings<M> = Rc::new(strings);
-        self.installs.push(Rc::new(move |cx: Scope<'_, '_>| cx.install_strings::<M>(None, strings.clone(), true)));
+        let shared: crate::strings::SharedStrings<M> = Rc::new(strings);
+        self.rx.push(Rc::new(move || part(crate::strings::rx_strings_node::<M>(None, shared.clone(), true))));
         self
     }
 
     /// The icon set.
     pub fn icons(mut self, icons: impl IconSet + Clone) -> Self {
-        let icons: crate::components::icon::SharedIcons = Rc::new(icons);
-        self.installs.push(Rc::new(move |cx: Scope<'_, '_>| cx.install_icons(None, icons.clone(), true)));
+        let shared: crate::components::icon::SharedIcons = Rc::new(icons);
+        self.rx.push(Rc::new(move || part(crate::components::icon::rx_icons_node(None, shared.clone(), true))));
         self
     }
 }
 
-/// Mount `children` under `design`.
-pub fn with_design<'a>(design: Design, children: impl for<'b> FnOnce(Scope<'b, 'a>) -> View<'b> + 'a) -> View<'a> {
-    crate::view::provide_with(move |cx| {
-        if let Some(make) = design.theme.clone() {
-            crate::theme::provide_theme(cx, move || make(), true);
+impl Design {
+    /// Its parts for the new API, theme and layout first.
+    pub(crate) fn rx_parts(&self) -> Vec<RxPart> {
+        let mut parts: Vec<RxPart> = Vec::new();
+        if let Some(make) = self.theme.clone() {
+            parts.push(Rc::new(move || {
+                let make = make.clone();
+                let own: Rc<dyn Fn(Rc<Theme>) -> Rc<Theme>> = Rc::new(move |_| Rc::new(make()));
+                part(crate::theme::rx_theme(None, None, true, own))
+            }));
         }
-        if let Some(defaults) = design.layout {
-            cx.provide(crate::style::ScopedLayout(crate::style::new_scope(defaults)));
+        if let Some(defaults) = self.layout {
+            parts.push(Rc::new(move || part(crate::style::ScopedLayout(crate::style::new_scope(defaults)))));
         }
-        for install in &design.installs {
-            install(cx);
-        }
-    }, children)
+        parts.extend(self.rx.iter().cloned());
+        parts
+    }
 }

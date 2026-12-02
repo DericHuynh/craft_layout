@@ -1,0 +1,423 @@
+//! The root of the view layer: the reactive root, its tasks and clock, the
+//! host's versioned values (preferences, theme, region), layout outputs
+//! written to cells, and mounting a window.
+
+#[allow(unused_imports)]
+use super::*;
+
+// ---------------------------------------------------------------------------
+// The root
+
+crate::local::ui_local! {
+    pub(super) static ROOT: RefCell<Option<Box<Ctx>>> = RefCell::new(None);
+}
+
+// Whether the root is running, and the handler calls made meanwhile (a
+// focus moved by a handler or an effect calls the focus handlers of the
+// elements it leaves and enters): they run when it is done, in order.
+crate::local::ui_local! {
+    pub(super) static BUSY: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    pub(super) static QUEUED: RefCell<Vec<Box<dyn FnOnce(&mut Ctx)>>> = RefCell::new(Vec::new());
+}
+
+/// Runs `f` with the root, if there is one and it is not already running;
+/// then the handler calls queued while it ran.
+pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
+    let mut root = ROOT.with(|root| root.borrow_mut().take())?;
+    BUSY.with(|b| b.set(true));
+    let out = f(&mut root);
+    loop {
+        let jobs = QUEUED.with(|q| core::mem::take(&mut *q.borrow_mut()));
+        if jobs.is_empty() { break; }
+        for job in jobs { job(&mut root); }
+    }
+    BUSY.with(|b| b.set(false));
+    ROOT.with(|slot| *slot.borrow_mut() = Some(root));
+    Some(out)
+}
+
+// A task was started or woken since the root's tasks were last polled.
+crate::local::ui_local! {
+    pub(super) static DUE: core::cell::Cell<bool> = core::cell::Cell::new(false);
+}
+
+/// Wakes the root's tasks: marks them due for the next settle pass. The
+/// flag is shared, not the UI thread's own: a future completed on another
+/// thread (a worker's channel, a blocking service run elsewhere) wakes it
+/// from there, and the UI sees it on its next pass. That is the way back
+/// to the UI thread: the result lands in the task's `done`, on the UI.
+pub(super) struct Due(core::sync::atomic::AtomicBool);
+impl alloc::task::Wake for Due {
+    fn wake(self: alloc::sync::Arc<Self>) { self.wake_by_ref(); }
+    fn wake_by_ref(self: &alloc::sync::Arc<Self>) {
+        self.0.store(true, core::sync::atomic::Ordering::Release);
+        // An idle host waits for input: tell it there is work.
+        let f = HOST_WAKER.load(core::sync::atomic::Ordering::Acquire);
+        if !f.is_null() {
+            // SAFETY: only `set_task_waker` stores here, and it stores a `fn()`.
+            let f: fn() = unsafe { core::mem::transmute::<*mut (), fn()>(f) };
+            f();
+        }
+    }
+}
+
+/// The host's way to be woken when a task becomes ready (from any thread):
+/// a `fn` that, say, sends an event to its event loop.
+pub(super) static HOST_WAKER: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Tell the host `wake` when a task is woken (on any thread), so a host
+/// that sleeps while idle (`app::Wakeup::Idle`) polls it.
+pub fn set_task_waker(wake: fn()) {
+    HOST_WAKER.store(wake as *mut (), core::sync::atomic::Ordering::Release);
+}
+
+crate::local::ui_local! {
+    pub(super) static WOKEN: RefCell<alloc::sync::Arc<Due>> = RefCell::new(fresh_woken());
+}
+
+/// Whether the root's tasks are due (`app::settle` keeps going).
+pub(crate) fn due() -> bool { DUE.with(|due| due.get()) || WOKEN.with(|w| w.borrow().0.load(core::sync::atomic::Ordering::Acquire)) }
+
+fn fresh_woken() -> alloc::sync::Arc<Due> { alloc::sync::Arc::new(Due(core::sync::atomic::AtomicBool::new(false))) }
+
+/// Polls the root's tasks if one was started or woken, and delivers what
+/// is ready; whether any landed (`app::settle` repeats while work lands).
+pub(crate) fn poll() -> bool {
+    let started = DUE.with(|due| due.replace(false));
+    let woken = WOKEN.with(|w| w.borrow().0.swap(false, core::sync::atomic::Ordering::AcqRel));
+    if !started && !woken { return false; }
+    let waker = core::task::Waker::from(WOKEN.with(|w| w.borrow().clone()));
+    let mut context = core::task::Context::from_waker(&waker);
+    with_root(|cx| cx.poll_delivered(&mut context) > 0).unwrap_or(false)
+}
+
+// The root's animation clock: a cell of the root, written each settle pass.
+crate::local::ui_local! {
+    pub(super) static CLOCK: core::cell::Cell<Option<NonNull<Input<'static, f64>>>> = core::cell::Cell::new(None);
+}
+
+pub(super) fn clock<'b>() -> &'b Input<'static, f64> {
+    let clock = CLOCK.with(|c| c.get()).expect("the root is running");
+    // SAFETY: made with the root, which outlives every scope and so every
+    // `'b` that asks; never freed before the root.
+    unsafe { clock.as_ref() }
+}
+
+/// The animation clock in milliseconds, tracked: a rule or paint reading
+/// it runs again each frame.
+pub fn time(cx: &Ctx) -> f64 { cx[clock()] }
+
+/// Whether something animates: a rule reads the animation clock (an
+/// easing transition, a spinner, a canvas that reads `time`). Nothing
+/// reading it, the window needs no frames.
+pub(crate) fn animating() -> bool {
+    if CLOCK.with(|c| c.get()).is_none() { return false; }
+    with_root(|cx| cx.is_observed(clock())).unwrap_or(false)
+}
+
+
+/// Whether preference `key` is on (`choose_pref`), tracked: a style or rule
+/// reading it follows the choice.
+pub fn pref(cx: &Ctx, key: impl crate::name::PrefKey) -> bool {
+    super::env::track(cx, super::env::Env::Prefs);
+    crate::condition::pref(key)
+}
+
+
+
+/// A value the host (a test, a platform callback) sets from outside the
+/// app, read by its rules: `cell.get(cx)` is tracked, and rules reading it
+/// run again on the next settle pass after `cell.set(..)`.
+pub struct HostCell<T>(Rc<RefCell<T>>);
+
+impl<T> Clone for HostCell<T> {
+    fn clone(&self) -> Self { HostCell(self.0.clone()) }
+}
+
+impl<T: Clone> HostCell<T> {
+    pub fn new(value: T) -> Self { HostCell(Rc::new(RefCell::new(value))) }
+    /// Sets the value; rules reading it run again on the next settle pass.
+    pub fn set(&self, value: T) {
+        *self.0.borrow_mut() = value;
+        super::env::changed(super::env::Env::Host);
+    }
+    /// The value now, outside rules (the host's own read).
+    pub fn peek(&self) -> T { self.0.borrow().clone() }
+    /// Change the value in place, as [`set`](Self::set) does.
+    pub fn update(&self, f: impl FnOnce(&mut T)) {
+        let mut value = self.peek();
+        f(&mut value);
+        self.set(value);
+    }
+    /// The value, tracked.
+    pub fn get(&self, cx: &Ctx) -> T {
+        super::env::track(cx, super::env::Env::Host);
+        self.0.borrow().clone()
+    }
+}
+
+
+
+// Actions run from handlers here (a menu item's), run on the next settle
+// pass: the root is busy while a handler runs.
+crate::local::ui_local! {
+    pub(super) static ACTIONS: RefCell<Vec<crate::name::NameId>> = RefCell::new(Vec::new());
+}
+
+/// Runs `action` (`keymap::Action`) as its shortcut would: the first
+/// handler for it on the focused element or an ancestor. From a handler,
+/// once the handler has returned.
+pub fn run_action(action: impl crate::keymap::Action) {
+    let name = crate::name::intern(&action);
+    ACTIONS.with(|a| a.borrow_mut().push(name));
+}
+
+/// Queues an action by name (`run_action`).
+pub(crate) fn queue_action(name: crate::name::NameId) { ACTIONS.with(|a| a.borrow_mut().push(name)); }
+
+/// Moves the root's clock to the animation time (`app::settle`).
+pub(crate) fn tick() {
+    super::env::apply();
+    let actions = ACTIONS.with(|a| core::mem::take(&mut *a.borrow_mut()));
+    for action in actions { crate::events::run_actions(&[action]); }
+    let Some(clock) = CLOCK.with(|c| c.get()) else { return };
+    let now = crate::app::animation_time();
+    // SAFETY: as in `clock`.
+    // In a transaction: effects that read the clock deliver at its end.
+    with_root(|cx| cx.transaction(|cx| cx.set(unsafe { clock.as_ref() }, now)));
+}
+
+// Layout outputs as cells: elements whose bounds or scroll offset go to
+// cells after each layout. Each entry is the element, the engine handler
+// that writes the cell (a stale one does nothing), and what was last
+// written.
+crate::local::ui_local! {
+    pub(super) static TRACKED: RefCell<Vec<(El, Output, u64)>> = RefCell::new(Vec::new());
+    // The frame (`app::settle` call) now: each output is written at most
+    // once a frame, so a size that follows its own bounds grows a frame at
+    // a time instead of looping in one.
+    pub(super) static FRAME: core::cell::Cell<u64> = core::cell::Cell::new(1);
+}
+
+/// A new frame (`app::settle`).
+pub(crate) fn new_frame() { FRAME.with(|f| f.set(f.get() + 1)); }
+
+#[derive(Clone)]
+pub(super) enum Output {
+    /// Its bounds in the window, or (`true`) in the content of the scroll
+    /// container it is in: where it is in what scrolls, which scrolling
+    /// does not change.
+    Bounds(craft_reactive::HandlerId<crate::paint::Bounds>, Option<crate::paint::Bounds>, bool),
+    Scroll(craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>),
+    /// Which of its style conditions hold, a bit each.
+    Conditions(craft_reactive::HandlerId<u64>, Rc<[crate::condition::Condition]>, Option<u64>),
+}
+
+/// Tracks `el`'s output for `cx`'s scope, until the scope goes.
+pub(super) fn track<'b>(cx: &mut Ui<'b>, el: El, output: Output) {
+    TRACKED.with(|t| t.borrow_mut().push((el, output, 0)));
+    cx.on_cleanup(move |_| TRACKED.with(|t| t.borrow_mut().retain(|(e, _, _)| *e != el)));
+}
+
+crate::local::ui_local! {
+    /// What conditions were last checked against (`sync_bounds`).
+    static CONDITION_EPOCH: core::cell::Cell<Option<(u64, u64, u64)>> = core::cell::Cell::new(None);
+}
+
+/// Writes each tracked element's bounds and scroll offset to its cell
+/// after a layout (`app::settle`); whether any changed, so settle runs
+/// again.
+pub(crate) fn sync_bounds() -> bool {
+    let mut calls: Vec<Output> = Vec::new();
+    let frame = FRAME.with(|f| f.get());
+    // Conditions read state bits, the layout and preferences: when none
+    // changed since the last pass, those already checked hold as they did.
+    let epoch = graph::with(|g| g.condition_epoch()).map(|(s, g)| (s, g, crate::condition::pref_epoch()));
+    let stale = CONDITION_EPOCH.with(|e| e.replace(epoch)) != epoch;
+    let mut deferred = false;
+    TRACKED.with(|t| {
+        for (el, output, written) in t.borrow_mut().iter_mut() {
+            // Written already this frame: what changed since waits for the
+            // next one.
+            if *written == frame {
+                let changed = match output {
+                    Output::Bounds(_, last, _) => *last != graph::with(|g| g.bounds(*el)).flatten(),
+                    Output::Scroll(_, last) => *last != graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten(),
+                    Output::Conditions(..) => false,
+                };
+                deferred |= changed;
+                continue;
+            }
+            let before = calls.len();
+            match output {
+                Output::Bounds(id, last, in_content) => {
+                    let now = graph::with(|g| {
+                        let mut b = g.bounds(*el)?;
+                        if *in_content {
+                            // The nearest scroll container: its bounds and
+                            // offset as laid out, read with the element's.
+                            let mut at = g.parent(*el);
+                            while let Some(p) = at {
+                                if let Some(scroll) = g.data(p).and_then(|d| d.scroll()) {
+                                    let pb = g.bounds(p)?;
+                                    b.x = b.x - pb.x + scroll.offset.0;
+                                    b.y = b.y - pb.y + scroll.offset.1;
+                                    break;
+                                }
+                                at = g.parent(p);
+                            }
+                        }
+                        Some(b)
+                    }).flatten().unwrap_or_default();
+                    if *last != Some(now) { *last = Some(now); calls.push(Output::Bounds(*id, Some(now), *in_content)); }
+                }
+                Output::Conditions(_, _, Some(_)) if !stale => {}
+                Output::Conditions(id, tests, last) => {
+                    let own = graph::with(|g| g.state_word(*el)).unwrap_or(0);
+                    let now = tests.iter().enumerate().fold(0u64, |bits, (i, c)| if c.holds(*el, own) { bits | 1 << i } else { bits });
+                    if *last != Some(now) { *last = Some(now); calls.push(Output::Conditions(*id, Rc::from([]), Some(now))); }
+                }
+                Output::Scroll(id, last) => {
+                    let now = graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten().unwrap_or_default();
+                    if *last != Some(now) { *last = Some(now); calls.push(Output::Scroll(*id, Some(now))); }
+                }
+            }
+            if calls.len() > before { *written = frame; }
+        }
+    });
+    let _ = deferred;
+    if calls.is_empty() { return false; }
+    with_root(|cx| cx.transaction(|cx| for call in calls {
+        match call {
+            Output::Bounds(id, Some(v), _) => { cx.call(id, &v); }
+            Output::Scroll(id, Some(v)) => { cx.call(id, &v); }
+            Output::Conditions(id, _, Some(v)) => { cx.call(id, &v); }
+            _ => {}
+        }
+    }));
+    true
+}
+
+/// Mounts `app` inside the element `at` (an id the old API gave it).
+pub fn mount(at: impl Into<crate::name::Id>, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) {
+    let id = at.into();
+    let parent = graph::with(|graph| graph.find_id(id)).flatten().expect("mount: no element with that id");
+    mount_under(parent, app);
+}
+
+/// Mounts `app` as the window's content (`Harness::rx`).
+pub(crate) fn mount_window(app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> Option<Child<'static>> {
+    let (body, overlay) = graph::with(|graph| (graph.body, graph.overlay))?;
+    // Before the overlay layer, which paints above it.
+    with_insert(Some((body, overlay)), || mount_under(body, app))
+}
+
+/// The window's surface (the body): the theme's background, text color and
+/// size, following the theme, as GPUI-Kit's `Root`.
+pub(crate) fn window_surface(cx: &mut Ui<'_>) {
+    use crate::style::{StyleRefinement, Styled as _};
+    let mut surface = column().bg(crate::theme::colors().background).text_color(crate::theme::colors().foreground).text_sm();
+    let refinement: StyleRefinement = surface.style().clone();
+    let Some(body) = graph::with(|graph| graph.body) else { return };
+    cx.rule_effect(move |cx| super::env::track(cx, super::env::Env::Theme), move |_, ()| {
+        let theme = crate::theme::theme();
+        let mut style = crate::style::Style::default();
+        refinement.apply(&mut style, &theme);
+        let background = match &style.bg {
+            Some(crate::style::Background::Solid(color)) => *color,
+            _ => crate::style::Rgba::WHITE,
+        };
+        graph::with(|graph| {
+            graph.background = background;
+            graph.set_style(body, style);
+        });
+    });
+}
+
+/// Ends an app [`mount_window`] mounted (the harness, when dropped).
+pub(crate) fn unmount(app: Child<'static>) {
+    // Its cleanups remove its elements and tracked outputs.
+    with_root(|cx| cx.dispose_scope(app));
+}
+
+pub(super) fn mount_under(parent: El, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> Option<Child<'static>> {
+    ensure_root();
+    let child = with_root(|cx| {
+        cx.scope(|scoped| {
+            let cx = ui(scoped);
+            let view = app(cx);
+            mount_view(cx, view, parent);
+        }).0
+    });
+    crate::app::settle();
+    child
+}
+
+
+/// Makes the root the first time the new API mounts.
+pub(super) fn ensure_root() {
+    if ROOT.with(|root| root.borrow().is_none()) && !BUSY.with(|b| b.get()) {
+        // SAFETY: the runtime never hands out a handle of the root itself,
+        // only of scopes, and keeps one root per thread.
+        let mut root = Box::new(unsafe { Ctx::new_unbranded() });
+        let clock: &Input<'static, f64> = root.input(crate::app::animation_time());
+        CLOCK.with(|c| c.set(Some(NonNull::from(clock))));
+        super::env::install(&mut root);
+        ROOT.with(|slot| *slot.borrow_mut() = Some(root));
+    }
+}
+
+/// One window's part of the view layer's state (`window::Window`): its
+/// reactive root and what the root runs with.
+pub(crate) struct Saved {
+    root: Option<Box<Ctx>>,
+    queued: Vec<Box<dyn FnOnce(&mut Ctx)>>,
+    due: bool,
+    woken: alloc::sync::Arc<Due>,
+    clock: Option<NonNull<Input<'static, f64>>>,
+    actions: Vec<crate::name::NameId>,
+    tracked: Vec<(El, Output, u64)>,
+    frame: u64,
+    condition_epoch: Option<(u64, u64, u64)>,
+    env: super::env::Saved,
+    text_input: Option<craft_reactive::HandlerId<super::text_input::HostReq>>,
+}
+
+/// Take the current window's view-layer state out, leaving none.
+pub(crate) fn save() -> Saved {
+    debug_assert!(!BUSY.with(|b| b.get()), "a window switches only between calls");
+    Saved {
+        root: ROOT.with(|r| r.borrow_mut().take()),
+        queued: QUEUED.with(|q| core::mem::take(&mut *q.borrow_mut())),
+        due: DUE.with(|d| d.replace(false)),
+        woken: WOKEN.with(|w| core::mem::replace(&mut *w.borrow_mut(), fresh_woken())),
+        clock: CLOCK.with(|c| c.replace(None)),
+        actions: ACTIONS.with(|a| core::mem::take(&mut *a.borrow_mut())),
+        tracked: TRACKED.with(|t| core::mem::take(&mut *t.borrow_mut())),
+        frame: FRAME.with(|f| f.replace(1)),
+        condition_epoch: CONDITION_EPOCH.with(|e| e.replace(None)),
+        env: super::env::save(),
+        text_input: super::text_input::save(),
+    }
+}
+
+/// Put a window's view-layer state back (`save`'s).
+pub(crate) fn restore(s: Saved) {
+    ROOT.with(|r| *r.borrow_mut() = s.root);
+    QUEUED.with(|q| *q.borrow_mut() = s.queued);
+    DUE.with(|d| d.set(s.due));
+    WOKEN.with(|w| *w.borrow_mut() = s.woken);
+    CLOCK.with(|c| c.set(s.clock));
+    ACTIONS.with(|a| *a.borrow_mut() = s.actions);
+    TRACKED.with(|t| *t.borrow_mut() = s.tracked);
+    FRAME.with(|f| f.set(s.frame));
+    CONDITION_EPOCH.with(|e| e.set(s.condition_epoch));
+    super::env::restore(s.env);
+    super::text_input::restore(s.text_input);
+}
+
+/// End the current window's root (its window is closing): its scopes'
+/// cleanups run, with the graph already gone.
+pub(crate) fn drop_root() {
+    let _ = save();
+}

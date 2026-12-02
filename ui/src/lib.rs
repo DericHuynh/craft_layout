@@ -26,11 +26,9 @@
 //!
 //! # Unsafe code
 //!
-//! Only the reactive kernel uses `unsafe`: scope arenas and the lifetimes
-//! erased into them (`reactive`, whose `attach` module states what the
-//! graph may keep), the no_std thread-local (`local`), and the one cast in
-//! `View::mount_with`. Everything else is checked by the compiler; the lint
-//! below keeps it so.
+//! Only the view kernel (`rx`: lifetime casts between scope contexts, and
+//! the root's brand) and the no_std thread-local (`local`) use `unsafe`.
+//! Everything else is checked by the compiler; the lint below keeps it so.
 
 #![no_std]
 #![deny(unsafe_code)]
@@ -50,10 +48,9 @@ pub(crate) mod alloc_prelude {
     pub(crate) use alloc::boxed::Box;
     pub(crate) use alloc::string::{String, ToString};
     pub(crate) use alloc::vec::Vec;
-    // The builder traits of containers and items (`LAYOUT.md` §2.3), and
-    // the constructors of the typed containers.
+    // The builder traits of containers and items (`LAYOUT.md` §2.3).
     pub(crate) use crate::style::traits::*;
-    pub(crate) use crate::view::{FluentBuilder, ParentElement, column, grid, overlay, row, sequence};
+    pub(crate) use crate::view::FluentBuilder;
 }
 
 #[macro_use]
@@ -115,9 +112,9 @@ mod log;
 pub mod input;
 pub mod keymap;
 pub mod looks;
-pub mod model;
 pub mod recipe;
 pub mod strings;
+pub mod intl;
 pub mod remote;
 pub mod condition;
 pub mod design;
@@ -127,18 +124,23 @@ pub mod name;
 pub mod platform;
 pub mod url;
 pub mod damage;
-pub(crate) mod memory;
+#[doc(hidden)]
+pub mod memory;
 mod hit;
 mod extent;
 mod invalidation;
-mod keyed;
 mod zorder;
 mod virtual_window;
-mod scope;
-mod notify_rounds;
 mod tween;
 mod animate;
 mod plan;
+/// Culling a renderer's draws (verified: `ui/proofs/repaint.rs`).
+#[doc(hidden)]
+pub mod cull;
+pub mod tiles;
+#[doc(hidden)]
+pub mod layer_routing;
+pub mod shape;
 mod prune;
 mod routing;
 mod space;
@@ -156,21 +158,34 @@ pub mod components;
 mod graph;
 pub mod events;
 pub mod paint;
-#[allow(unsafe_code)]
-pub mod reactive;
+mod held;
+pub mod tasks;
 pub mod style;
 pub mod text;
 pub mod theme;
 pub mod view;
 pub mod web;
+pub mod window;
+pub mod image;
+pub mod upgrading;
+pub mod soft;
+mod pipeline;
 
-pub use graph::{Frame, Placement, viewport};
+pub use graph::{Composite, Frame, LayerFrame, LayerTransform, Placement, TILE, Work, record_sites, set_clips_cut, set_compositing, tile_rect, viewport};
 
 #[doc(hidden)]
 pub mod __private {
     pub use alloc::format;
     pub use alloc::string::String;
+    pub use alloc::vec::Vec;
+    pub use icu_locale_core;
 }
+
+/// The view API, on craft_reactive (`REACTIVE.md`). Its unsafe code is the
+/// kernel's: lifetime casts between scope contexts, and the root's brand
+/// (see the module docs).
+#[allow(unsafe_code)]
+pub mod rx;
 
 pub mod prelude {
     pub use crate::app::{Harness, Target, animation_time, settle};
@@ -178,21 +193,17 @@ pub mod prelude {
     pub use crate::condition::{AnyContainer, ContainerQueries, Fact, Pref, choose_pref, pref, set_pref};
     pub use crate::keymap::{Action, KitAction, Shortcut};
     pub use crate::name::{AreaKey, ContainerKey, GroupKey, Id, IdKey, Message, NotificationKey, Part, PeerKey, PrefKey, StateKey};
-    pub use crate::view::msg;
     pub use crate::strings::{KitMessage, Strings};
-    pub use crate::model::{IntoModel, Model, controlled};
     pub use crate::graph::{Placement, viewport};
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};
-    pub use crate::reactive::*;
     pub use crate::style::palette::tw;
-    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, with_layout, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, rgba};
+    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, rgba};
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
     pub use craft_layout::Axis;
     pub use crate::motion::{Motion, Props};
     pub use craft_layout::{GridTemplate, LastLine, Track};
-    pub use crate::theme::{Theme, ThemeEdit, colors, set_theme, theme, with_theme, with_theme_edits, toggle_dark};
-    pub use crate::view::{Div, ElementRef, FluentBuilder, InteractiveElement, IntoProp, IntoText, IntoView, NodeRef, ParentElement, Prop, ScrollHandle, Text, View, button, canvas, column, dynamic, errored, for_each, grid, id_scope, loading, out_of_flow, overlay, portal, provide, repeat, row, scoped, sequence, show, switch, switch_on, text, virtual_list};
+    pub use crate::theme::{Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
+    pub use crate::view::{ElementRef, FluentBuilder, IntoText, Span, Text, TextSource, msg, msg_part, span};
     pub use crate::view::arrange::{Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
-    pub use crate::view::switch::{Branches, SwitchItem, content};
 }

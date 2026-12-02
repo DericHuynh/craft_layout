@@ -3,7 +3,7 @@
 //! frame is checked against a full repaint.
 
 use craft_ui::paint::PaintOp;
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
 use craft_ui::web::WebApp;
 
 const RED: u32 = 0xff0000;
@@ -20,7 +20,7 @@ fn rules(app: &mut WebApp, color: u32) -> Vec<(f32, f32, f32, f32)> {
 }
 
 fn ruled_grid(span: bool) -> WebApp {
-    let mut app = WebApp::new(400.0, 300.0, move |_| {
+    let mut app = WebApp::rx(400.0, 300.0, move |_| {
         grid()
             .w(px(320.0))
             .gap(px(10.0))
@@ -29,7 +29,7 @@ fn ruled_grid(span: bool) -> WebApp {
             .row_rules(GapRule::new(2.0).color(rgb(BLUE)).inset(5.0))
             .item(column().h(px(20.0)), |it| it.when(span, |it| it.col_span(2)))
             .children((0..4).map(|_| column().h(px(20.0))))
-            .into_view()
+            .into()
     });
     app.check_frames();
     app.frame(0.0);
@@ -51,7 +51,7 @@ fn grid_rules_follow_the_tracks_and_break_around_spans() {
 
 #[test]
 fn full_rules_cross_spans_and_stack_rules_sit_between_items() {
-    let mut app = WebApp::new(400.0, 300.0, |_| {
+    let mut app = WebApp::rx(400.0, 300.0, |_| {
         column()
             .child(
                 grid().w(px(320.0)).gap(px(10.0)).grid_cols(3)
@@ -62,7 +62,7 @@ fn full_rules_cross_spans_and_stack_rules_sit_between_items() {
                 row().items_center().gap(px(20.0)).h(px(30.0)).column_rules(GapRule::new(4.0).color(rgb(BLUE)))
                     .children((0..3).map(|_| column().w(px(40.0)).h(px(10.0)))),
             )
-            .into_view()
+            .into()
     });
     app.check_frames();
     app.frame(0.0);
@@ -73,17 +73,17 @@ fn full_rules_cross_spans_and_stack_rules_sit_between_items() {
 
 #[test]
 fn rules_repaint_when_children_change() {
-    let mut app = WebApp::new(400.0, 300.0, |cx| {
-        let more = cx.signal(false);
+    let mut app = WebApp::rx(400.0, 300.0, |cx| {
+        let more = cx.input(false);
         grid()
             .w(px(320.0))
             .gap(px(10.0))
             .grid_cols(3)
             .row_rules(GapRule::new(2.0).color(rgb(BLUE)))
-            .child(column().h(px(20.0)).on_click(move |_| more.set(!more.get())))
+            .child(column().h(px(20.0)).on_click(move |cx| cx[more] = !cx[more]))
             .children((0..2).map(|_| column().h(px(20.0))))
-            .child(show(move || more.get(), |_| column().h(px(20.0)).into_view()))
-            .into_view()
+            .child(show(move |cx| cx[more], |_| column().h(px(20.0)).into()))
+            .into()
     });
     app.check_frames();
     app.frame(0.0);

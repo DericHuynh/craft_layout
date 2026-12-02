@@ -1,0 +1,30 @@
+error[E0277]: `Invoice` is not a view, so it cannot be a child
+ --> tests/errors/child_of_wrong_type.rs:8:63
+  |
+8 |     let _ = Harness::rx(100.0, 100.0, move |_| column().child(invoice).into());
+  |                                                         ----- ^^^^^^^ this child's type is `Invoice`
+  |                                                         |
+  |                                                         required by a bound introduced by this call
+  |
+help: the trait `IntoView<'_>` is not implemented for `Invoice`
+ --> tests/errors/child_of_wrong_type.rs:4:1
+  |
+4 | struct Invoice { total: u32 }
+  | ^^^^^^^^^^^^^^
+  = note: a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text (`&str`, `String`)
+  = note: to show your own type, write `impl IntoView<'_> for Invoice`, or build it into an element where it is used
+  = help: the following other types implement trait `IntoView<'b>`:
+            &str
+            ButtonGroup<'b, V>
+            Collapsible<'b>
+            DropdownMenu<'b>
+            KeyedVirtualList<'b, K>
+            NumberInput<'b>
+            String
+            Toggle<'b>
+          and $N others
+note: required by a bound in `craft_ui::rx::Element::<'b>::child`
+ --> src/rx/element.rs
+  |
+  |     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
+  |                                        ^^^^^^^^^^^^ required by this bound in `Element::<'b>::child`

@@ -466,16 +466,16 @@ pub(crate) const LIGHT: &[(u32, f32)] = &[
     (0xdc2626, 1.000), // chart-bearish
     (0x16a34a, 1.000), // chart-bullish
     (0xe5e5e5, 0.600), // chart-grid
-    (0xef4444, 1.000), // danger
-    (0xfafafa, 1.000), // danger-foreground
+    (0xdc2626, 1.000), // danger
+    (0xffffff, 1.000), // danger-foreground
     (0x171717, 1.000), // description-list-label-foreground
     (0x3b82f6, 1.000), // drag-border
     (0x3b82f6, 0.251), // drop-target
     (0x0a0a0a, 1.000), // foreground
     (0xf5f5f5, 1.000), // group-box
     (0x171717, 1.000), // group-box-foreground
-    (0x06b6d4, 1.000), // info
-    (0xfafafa, 1.000), // info-foreground
+    (0x0e7490, 1.000), // info
+    (0xffffff, 1.000), // info-foreground
     (0xe5e5e5, 1.000), // input-border
     (0x0a0a0a, 1.000), // link-active-foreground
     (0x0a0a0a, 1.000), // link-foreground
@@ -488,7 +488,7 @@ pub(crate) const LIGHT: &[(u32, f32)] = &[
     (0x2563eb, 1.000), // list-highlight-foreground
     (0xf5f5f5, 1.000), // list-hover
     (0xf5f5f5, 1.000), // muted
-    (0x737373, 1.000), // muted-foreground
+    (0x6b6b6b, 1.000), // muted-foreground
     (0x000000, 0.051), // overlay
     (0xffffff, 1.000), // popover
     (0x0a0a0a, 1.000), // popover-foreground
@@ -518,8 +518,8 @@ pub(crate) const LIGHT: &[(u32, f32)] = &[
     (0xffffff, 1.000), // slider-thumb
     (0xf8f8f8, 1.000), // status-bar
     (0xe5e5e5, 1.000), // status-bar-border
-    (0x22c55e, 1.000), // success
-    (0xfafafa, 1.000), // success-foreground
+    (0x15803d, 1.000), // success
+    (0xffffff, 1.000), // success-foreground
     (0xd4d4d4, 1.000), // switch
     (0xffffff, 1.000), // tab-active
     (0x171717, 1.000), // tab-active-foreground
@@ -538,7 +538,7 @@ pub(crate) const LIGHT: &[(u32, f32)] = &[
     (0xf8f8f8, 1.000), // title-bar
     (0xe5e5e5, 1.000), // title-bar-border
     (0xeab308, 1.000), // warning
-    (0xfafafa, 1.000), // warning-foreground
+    (0x171717, 1.000), // warning-foreground
     (0xe5e5e5, 1.000), // window-border
 ];
 
@@ -571,7 +571,7 @@ pub(crate) const DARK: &[(u32, f32)] = &[
     (0x16a34a, 1.000), // chart-bullish
     (0x262626, 0.600), // chart-grid
     (0xf87171, 1.000), // danger
-    (0xdc2626, 1.000), // danger-foreground
+    (0x0a0a0a, 1.000), // danger-foreground
     (0xf5f5f5, 1.000), // description-list-label-foreground
     (0x3b82f6, 1.000), // drag-border
     (0x3b82f6, 0.098), // drop-target
@@ -579,7 +579,7 @@ pub(crate) const DARK: &[(u32, f32)] = &[
     (0x0a0a0a, 1.000), // group-box
     (0xfafafa, 1.000), // group-box-foreground
     (0x22d3ee, 1.000), // info
-    (0x0891b2, 1.000), // info-foreground
+    (0x0a0a0a, 1.000), // info-foreground
     (0x2f2f2f, 1.000), // input-border
     (0xd4d4d4, 1.000), // link-active-foreground
     (0xfafafa, 1.000), // link-foreground
@@ -623,7 +623,7 @@ pub(crate) const DARK: &[(u32, f32)] = &[
     (0x171717, 1.000), // status-bar
     (0x262626, 1.000), // status-bar-border
     (0x4ade80, 1.000), // success
-    (0x16a34a, 1.000), // success-foreground
+    (0x0a0a0a, 1.000), // success-foreground
     (0x404040, 1.000), // switch
     (0x0a0a0a, 1.000), // tab-active
     (0xfafafa, 1.000), // tab-active-foreground
@@ -642,7 +642,7 @@ pub(crate) const DARK: &[(u32, f32)] = &[
     (0x171717, 1.000), // title-bar
     (0x262626, 1.000), // title-bar-border
     (0xfacc15, 1.000), // warning
-    (0xca8a04, 1.000), // warning-foreground
+    (0x0a0a0a, 1.000), // warning-foreground
     (0x262626, 1.000), // window-border
 ];
 

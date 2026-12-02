@@ -2,11 +2,14 @@
 //! its first page lands, refetches shown with `is_pending`, a flaky request
 //! caught by `errored` with a retry, and an optimistic "like".
 
-use crate::ui::{caption, card, card_title, heading, t};
+use craft_ui::tasks::sleep;
+use crate::ui::t;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
-use craft_ui::components::*;
+use craft_ui::components::{IconName, Size};
 use craft_ui::prelude::*;
+use craft_ui::rx;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -79,108 +82,121 @@ async fn fetch_people(page: usize) -> Vec<Person> {
     (0..4).map(|i| page * 4 + i).map(|n| Person { name: t(NAMES[n % NAMES.len()].clone()), commits: (n as u32 * 37 + 11) % 400 }).collect()
 }
 
-pub fn page<'a>(cx: Cx<'a>) -> View<'a> {
-    column()
+/// The page on the new API (`craft_ui::rx`): server state is a resource
+/// (a value cell and a pending cell, refetched when its key changes), and
+/// an optimistic update a handler writing the cell before its task lands.
+pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::heading;
+    let people = people(cx);
+    let side = rx::div().gap_4().child(flaky(cx)).child(likes(cx));
+    rx::div()
         .gap_6()
-        .child(heading(msg(M::Title), msg(M::Subtitle)))
-        .child(row().gap_4().items_start().item(people(cx), |it| it.flex_1()).child(column().gap_4().w(px(340.0)).child(flaky(cx)).child(likes(cx))))
-        .into_view()
+        .child(heading(M::Title, M::Subtitle))
+        // Side by side, or stacked on a narrow screen.
+        // Beside each other the side column keeps about its 340 px (the list
+        // takes nearly all the room left); stacked, each fills its line.
+        .child(rx::row().gap_4().items_start().flex_wrap().item(people.min_w(px(300.0)), |it| it.grow(1000.0)).item(side, |it| it.flex_1().flex_basis(px(340.0))))
+        .into()
 }
 
-fn people<'a>(cx: Cx<'a>) -> Div<'a> {
-    let page = cx.signal(0usize);
-    let people = cx.async_memo(move || fetch_people(page.get()));
-    let pending = move || is_pending(|| people.with(|_| ()));
+fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, skeleton, spinner};
+    let page = cx.input(0usize);
+    let people = cx.resource(move |cx| cx[page], fetch_people);
+    let (value, pending) = (people.value, people.pending);
+    // Until the first page lands: placeholders.
+    let fallback = rx::show(move |cx| cx[value].is_none(), |_| {
+        let mut rows = rx::div().gap_3();
+        for _ in 0..4 {
+            rows = rows.child(rx::row().items_center().gap_3().child(skeleton().size_8().rounded_full()).item(skeleton().h_4(), |it| it.flex_1()));
+        }
+        rows.into()
+    });
+    let list = rx::div().gap_1()
+        // A refetch keeps the old page on screen, dimmed.
+        .style_with(move |cx, s| s.opacity(if cx[pending] { 0.5 } else { 1.0 }))
+        .child(rx::each(move |cx| cx[value].clone().unwrap_or_default(), |person: &Person| person.name.clone(), |row| person_row(row.cx.ctx()[row.item].clone(), row.item)));
     card()
-        .child(card_title(msg(M::Contributors), dynamic(move || pending().then(|| Spinner::new().size(px(14.0))))))
+        .child(card_title(M::Contributors, rx::show(move |cx| cx[pending], |_| spinner().size(px(14.0)).into())))
+        .child(fallback)
+        .child(list)
         .child(
-            loading(move |_| {
-                column()
-                    .gap_1()
-                    .reactive(move |s| s.opacity(if pending() { 0.5 } else { 1.0 }))
-                    .child(for_each(move || people.get(), |person| person.name.clone(), |_, person, _| person_row(person)))
-                    .into_view()
-            })
-            .fallback(|_| column().gap_3().children((0..4).map(|_| row().items_center().gap_3().child(Skeleton::new().size_8().rounded_full()).item(Skeleton::new().h_4(), |it| it.flex_1()))).into_view()),
-        )
-        .child(
-            row().items_center()
+            rx::row().items_center()
                 .justify_between()
-                .child(caption(move || t(M::Page(page.get() + 1))))
+                .child(caption(rx::text(move |cx| t(M::Page(cx[page] + 1)))))
                 .child(
-                    row().items_center()
+                    rx::row().items_center()
                         .gap_2()
-                        .child(Button::new().id(Ids::Prev).icon(IconName::ChevronLeft).outline().small().disabled(move || page.get() == 0).on_click(move |_| page.set_with(|page| page.saturating_sub(1))))
-                        .child(Button::new().id(Ids::Next).icon(IconName::ChevronRight).outline().small().on_click(move |_| page.set_with(|page| page + 1)))
-                        .child(Button::new().id(Ids::Reload).label(msg(M::Refresh)).icon(IconName::Refresh).ghost().small().on_click(move |_| cx.spawn(refresh(|| people.with(|_| ()))))),
+                        .child(Button::new("").id(Ids::Prev).icon(IconName::ChevronLeft).outline().with_size(Size::Small).disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
+                        .child(Button::new("").id(Ids::Next).icon(IconName::ChevronRight).outline().with_size(Size::Small).on_click(move |cx| cx[page] += 1))
+                        .child(Button::message(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx.ctx()))),
                 ),
         )
 }
 
-fn person_row<'a>(person: &'a ReadSignal<Person>) -> View<'a> {
-    let name = person.with_untracked(|person| person.name.clone());
-    row().items_center()
+fn person_row<'c>(person: Person, cell: &'c rx::Input<'static, Person>) -> rx::View<'c> {
+    use crate::ui::rx::caption;
+    use rx::components::Avatar;
+    rx::row().items_center()
         .gap_3()
         .py_1()
-        .child(Avatar::new().name(name.clone()).small())
-        .item(column().child(column().text_sm().font_medium().child(name)).child(caption(move || t(M::Commits(person.with(|person| person.commits))))), |it| it.flex_1())
-        .into_view()
+        .child(Avatar::new().name(&person.name).with_size(Size::Small))
+        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(&person.name))).child(caption(rx::text(move |cx| t(M::Commits(cx[cell].commits))))), |it| it.flex_1())
+        .into()
 }
 
-/// A request that fails every other attempt, behind an `errored` boundary.
-fn flaky<'a>(cx: Cx<'a>) -> Div<'a> {
-    let attempt = cx.signal(1u32);
-    let status = cx.try_async_memo(move || {
-        let attempt = attempt.get();
-        async move {
-            sleep(LATENCY).await;
-            if attempt % 2 == 0 { Err(t(M::ServerError)) } else { Ok(t(M::Succeeded(attempt))) }
+/// A request that fails every other attempt; a failure shows with a retry.
+fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, Tag, spinner};
+    let attempt = cx.input(1u32);
+    let status = cx.resource(move |cx| cx[attempt], |attempt| async move {
+        sleep(LATENCY).await;
+        if attempt % 2 == 0 { Err(t(M::ServerError)) } else { Ok(t(M::Succeeded(attempt))) }
+    });
+    let value = status.value;
+    // A row per case (waiting, succeeded, failed): rebuilt when the case
+    // changes, its item following the value within a case.
+    let case = |v: &Option<Result<String, String>>| match v { None => 0u8, Some(Ok(_)) => 1, Some(Err(_)) => 2 };
+    let body = rx::keyed(move |cx| { let v = cx[value].clone(); vec![(case(&v), v)] }, move |row| {
+        match row.cx.ctx()[row.item].clone() {
+            None => rx::row().items_center().gap_2().child(spinner().size(px(14.0))).child(caption(rx::msg(M::Requesting))).into(),
+            Some(Ok(_)) => rx::row().items_center().gap_2()
+                .child(rx::icon(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a)))
+                .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => String::new() })))
+                .into(),
+            Some(Err(error)) => rx::div().gap_2()
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(&error))))
+                .child(Button::message(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1))
+                .into(),
         }
     });
     card()
-        .child(card_title(msg(M::Flaky), Tag::warning().child(text(msg(M::HalfErrors)))))
-        .child(
-            errored(move |_| {
-                loading(move |_| {
-                    column()
-                        .gap_1()
-                        .child(row().items_center().gap_2().child(Icon::new(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a))).child(text(move || status.get()).text_sm()))
-                        .into_view()
-                })
-                .fallback(|_| row().items_center().gap_2().child(Spinner::new().size(px(14.0))).child(caption(msg(M::Requesting))).into_view())
-                .into_view()
-            })
-            .fallback(move |_, error, reset| {
-                column()
-                    .gap_2()
-                    .child(row().items_center().gap_2().child(Icon::new(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(text(String::from(error)).text_sm()))
-                    .child(Button::new().id(Ids::Retry).label(msg(M::Retry)).small().outline().on_click(move |_| {
-                        attempt.set_with(|attempt| attempt + 1);
-                        reset();
-                    }))
-                    .into_view()
-            }),
-        )
-        .child(Button::new().id(Ids::Fail).label(msg(M::RequestAgain)).ghost().small().on_click(move |_| attempt.set_with(|attempt| attempt + 1)))
+        .child(card_title(M::Flaky, Tag::message(M::HalfErrors).warning()))
+        .child(body)
+        .child(Button::message(M::RequestAgain).id(Ids::Fail).ghost().with_size(Size::Small).on_click(move |cx| cx[attempt] += 1))
 }
 
 /// An optimistic like: the count moves at once, and settles on the
-/// server's answer when the action's transition ends.
-fn likes<'a>(cx: Cx<'a>) -> Div<'a> {
-    let server = cx.signal(41u32);
-    let shown = cx.optimistic(move || server.get());
-    let like = cx.action(move |()| async move {
-        shown.update(|likes| *likes += 1);
-        sleep(LATENCY).await;
-        server.set_with(|likes| likes + 1);
-    });
+/// server's answer when the request ends.
+fn likes<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::Button;
+    let server = cx.input(41u32);
+    let shown = cx.input(41u32);
+    let saving = cx.input(false);
     card()
-        .child(card_title(msg(M::Optimistic), caption(move || t(if like.pending() { M::Saving } else { M::Saved }))))
+        .child(card_title(M::Optimistic, caption(rx::text(move |cx| t(if cx[saving] { M::Saving } else { M::Saved })))))
         .child(
-            row().items_center()
+            rx::row().items_center()
                 .gap_3()
-                .child(Button::new().id(Ids::Like).label(msg(M::Like)).icon(IconName::Heart).primary().loading(move || like.pending()).on_click(move |_| like.run(())))
-                .child(column().text_xl().font_bold().child(text(move || t(M::Count(shown.get()))))),
+                .child(Button::message(M::Like).id(Ids::Like).icon(IconName::Heart).primary().loading(move |cx| cx[saving]).on_click(move |cx| {
+                    cx[shown] += 1;
+                    cx[saving] = true;
+                    cx.task(sleep(LATENCY), move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; cx[saving] = false; });
+                }))
+                .child(rx::div().text_xl().font_bold().child(rx::text(move |cx| t(M::Count(cx[shown])))))
         )
-        .child(caption(msg(M::MovesFirst)))
+        .child(caption(rx::msg(M::MovesFirst)))
 }

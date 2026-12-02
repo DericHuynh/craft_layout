@@ -1,126 +1,130 @@
 //! What the API makes impossible or harmless: each hazard a reactive UI
 //! commonly hits, and what happens here. (Using a handle after its scope is
-//! gone does not compile: see the `compile_fail` examples in
-//! `craft_ui::reactive`.)
+//! gone does not compile: a handle borrows its scope, `&'b Input<..>`.)
 
-use craft_ui::prelude::*;
+use craft_ui::rx::button;
+use craft_ui::rx::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[allow(dead_code)]
 enum Ids {
     L,
+    N,
+    Add,
+    Hide,
 }
 
-impl craft_ui::name::IdKey for Ids {}
-
+impl IdKey for Ids {}
 
 #[test]
-fn a_self_feeding_effect_cannot_hang_a_flush() {
+fn a_self_feeding_effect_cannot_hang_a_settle() {
     let (done, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let (_root, n) = root(|cx| {
-            let n = cx.signal(0u64);
-            cx.effect(move || n.get(), move |v, _| n.set(*v + 1));
-            let _h = Harness::mount(cx, 100.0, 100.0, text(move || n.get().to_string()).into_view());
-            settle();
-            n.get_untracked()
+        let h = Harness::rx(100.0, 100.0, |cx| {
+            let n = cx.input(0u64);
+            cx.effect(move |cx| cx[n], move |cx, v| cx[n] = v + 1);
+            text(move |cx| cx[n].to_string()).id(Ids::N).into()
         });
-        done.send(n).unwrap();
+        settle();
+        done.send(h.text(Ids::N).parse::<u64>().unwrap_or(0)).unwrap();
     });
-    let n = rx.recv_timeout(std::time::Duration::from_secs(if cfg!(miri) { 900 } else { 10 })).expect("a self-feeding effect hung the flush");
+    let n = rx.recv_timeout(std::time::Duration::from_secs(if cfg!(miri) { 900 } else { 10 })).expect("a self-feeding effect hung the settle");
     assert!(n > 0, "it ran");
-    assert!(n < 10_000, "each flush ran it a bounded number of times: {n}");
+    assert!(n < 10_000, "each settle ran it a bounded number of times: {n}");
 }
 
 #[test]
 fn an_effect_that_converges_settles() {
-    let (_root, ()) = root(|cx| {
-        let n = cx.signal(0);
-        cx.effect(move || n.get(), move |v, _| if *v < 10 { n.set(*v + 1) });
-        let _h = Harness::mount(cx, 100.0, 100.0, text(move || n.get().to_string()).into_view());
-        settle();
-        assert_eq!(n.get_untracked(), 10);
+    let h = Harness::rx(100.0, 100.0, |cx| {
+        let n = cx.input(0);
+        cx.effect(move |cx| cx[n], move |cx, v| if v < 10 { cx[n] = v + 1 });
+        text(move |cx| cx[n].to_string()).id(Ids::N).into()
     });
+    settle();
+    assert_eq!(h.text(Ids::N), "10");
 }
 
 #[test]
 fn repeated_keys_keep_their_own_rows() {
-    let (_root, ()) = root(|cx| {
-        let items = cx.signal(vec![1, 1, 2]);
-        let renders = cx.alloc(Cell::new(0));
-        let view = column()
-            .id(Ids::L)
-            .child(for_each(
-                move || items.get(),
-                |x| *x,
-                move |_, x, _| {
-                    renders.set(renders.get() + 1);
-                    text(move || x.get().to_string()).into_view()
-                },
-            ))
-            .into_view();
-        let h = Harness::mount(cx, 100.0, 100.0, view);
-        assert_eq!(h.text(Ids::L), "1 1 2");
-        items.set(vec![2, 1, 1, 1]);
-        settle();
-        assert_eq!(h.text(Ids::L), "2 1 1 1");
-        assert_eq!(renders.get(), 4, "the existing rows were kept; only the new 1 was made");
+    let renders = Rc::new(Cell::new(0));
+    let counted = renders.clone();
+    let mut h = Harness::rx(100.0, 100.0, move |cx| {
+        let items = cx.input(vec![1, 1, 2]);
+        let counted = counted.clone();
+        column()
+            .child(column().id(Ids::L).child(each(move |cx| cx[items].clone(), |x: &i32| *x, move |row| {
+                counted.set(counted.get() + 1);
+                let item = row.item;
+                text(move |cx| cx[item].to_string()).into()
+            })))
+            .child(button().id(Ids::Add).on_click(move |cx| cx[items] = vec![2, 1, 1, 1]).child("go"))
+            .into()
     });
+    assert_eq!(h.text(Ids::L), "1 1 2");
+    h.click(Ids::Add);
+    assert_eq!(h.text(Ids::L), "2 1 1 1");
+    assert_eq!(renders.get(), 4, "the existing rows were kept; only the new 1 was made");
 }
 
+/// Context is looked up by type and answers `Option`: a missing one is a
+/// value to handle, not a panic deep in a build. What a subtree must have
+/// is passed as an argument instead, so its absence does not compile.
 #[test]
-fn a_missing_context_says_which() {
+fn a_missing_context_is_none() {
     struct Missing;
-    let result = std::panic::catch_unwind(|| {
-        let _h = Harness::new(100.0, 100.0, |cx| {
-            let _: &Missing = cx.expect_context();
-            column().into_view()
-        });
+    let seen = Rc::new(Cell::new(true));
+    let s = seen.clone();
+    let _h = Harness::rx(100.0, 100.0, move |_| {
+        s.set(craft_ui::rx::context::<Missing>().is_some());
+        column().into()
     });
-    let message = result.expect_err("a missing context is an error");
-    let message = message.downcast_ref::<String>().cloned().unwrap_or_default();
-    assert!(message.contains("Missing"), "{message}");
+    assert!(!seen.get(), "nothing provided it");
 }
 
 #[test]
 fn a_task_ends_with_its_component() {
     let finished = Rc::new(Cell::new(false));
     let f = finished.clone();
-    let (_root, ()) = root(move |cx| {
-        let shown = cx.signal(true);
-        let view = show(
-            move || shown.get(),
-            move |cx| {
-                let local = cx.signal(1);
+    let mut h = Harness::rx(100.0, 100.0, move |cx| {
+        let shown = cx.input(true);
+        let f = f.clone();
+        column()
+            .child(show(move |cx| cx[shown], move |cx| {
+                let local = cx.input(1);
                 let f = f.clone();
-                cx.spawn(async move {
-                    sleep(50.0).await;
-                    let _ = local.get();
+                cx.task(craft_ui::tasks::sleep(50.0), move |cx, ()| {
+                    let _ = cx[local];
                     f.set(true);
                 });
-                column().into_view()
-            },
-        )
-        .into_view();
-        let mut h = Harness::mount(cx, 100.0, 100.0, view);
-        h.advance(10.0);
-        shown.set(false);
-        h.advance(100.0);
+                column().into()
+            }))
+            .child(button().id(Ids::Hide).on_click(move |cx| cx[shown] = false).child("hide"))
+            .into()
     });
+    h.advance(10.0);
+    h.click(Ids::Hide);
+    h.advance(100.0);
     assert!(!finished.get(), "the task ran after its component was gone");
 }
 
+/// A handler's writes are one transaction: it reads its own writes, and
+/// rules see them all at once when it ends, never half of them.
 #[test]
-fn writes_batch_until_the_flush() {
-    let (_root, ()) = root(|cx| {
-        let n = cx.signal(1);
-        n.set(2);
-        assert_eq!(n.get(), 1, "a read before the flush sees the old value");
-        n.set_with(|latest| latest * 10);
-        flush();
-        assert_eq!(n.get(), 20, "the function form saw the latest write");
+fn a_handlers_writes_land_together() {
+    let seen = Rc::new(core::cell::RefCell::new(Vec::new()));
+    let s = seen.clone();
+    let mut h = Harness::rx(100.0, 100.0, move |cx| {
+        let (a, b) = (cx.input(1), cx.input(1));
+        let (s, s2) = (s.clone(), s.clone());
+        cx.effect(move |cx| (cx[a], cx[b]), move |_, pair| s.borrow_mut().push(pair));
+        button().id(Ids::Add).on_click(move |cx| {
+            cx[a] = 2;
+            s2.borrow_mut().push((cx[a], -1));
+            cx[b] = cx[a] * 10;
+        }).child("go").into()
     });
+    h.click(Ids::Add);
+    assert_eq!(*seen.borrow(), [(1, 1), (2, -1), (2, 20)], "the handler read its own write; the effect saw both writes, once");
 }

@@ -1,0 +1,92 @@
+//! The 2D canvas host's layer stream (`web::encode_layers`): with
+//! compositing on and clips that cut shapes (`set_clips_cut`), a scrolling
+//! page's frames carry its layers, every frame inside the stream keeps the
+//! frame grammar, and the stream reads to its end as `drawLayers` in
+//! `web/craft-canvas.js` reads it.
+
+use craft_ui::rx::prelude::*;
+use craft_ui::web::{WebApp, frame_valid};
+
+/// Read the stream as the host does: the layers' ids, kinds and frames.
+fn read(u: &[u32]) -> (Vec<(u32, u32)>, usize) {
+    let mut i = 0;
+    let mut layers = Vec::new();
+    let n = u[i];
+    i += 1;
+    for _ in 0..n {
+        let id = u[i];
+        i += 8;
+        let kind = u[i];
+        i += 1;
+        match kind {
+            0 => {
+                i += 1;
+                let transformed = u[i];
+                i += 1;
+                if transformed == 1 {
+                    i += 6;
+                }
+            }
+            1 => i += 6,
+            2 => {}
+            other => panic!("unknown composite {other}"),
+        }
+        for _ in 0..2 {
+            let tiles = u[i] as usize;
+            i += 1 + 2 * tiles;
+        }
+        let raster = u[i] as usize;
+        i += 1;
+        if raster > 0 {
+            assert!(frame_valid(&u[i..i + raster]), "layer {id}'s raster frame keeps the grammar");
+        }
+        i += raster;
+        if kind == 2 {
+            let interior = u[i] as usize;
+            i += 1 + 4 * interior;
+            let rim = u[i] as usize;
+            i += 1;
+            if rim > 0 {
+                assert!(frame_valid(&u[i..i + rim]), "layer {id}'s rim frame keeps the grammar");
+            }
+            i += rim;
+        }
+        layers.push((id, kind));
+    }
+    let retired = u[i] as usize;
+    i += 1 + retired;
+    let composite = u[i] as usize;
+    i += 1 + 4 * composite;
+    assert_eq!(i, u.len(), "the stream ends after the composite rectangles");
+    (layers, composite)
+}
+
+#[test]
+fn a_scrolling_page_sends_its_layers_to_the_canvas_host() {
+    craft_ui::set_clips_cut(true);
+    craft_ui::set_compositing(true);
+    let mut app = WebApp::rx(420.0, 700.0, |_| {
+        column().size_full()
+            .child(column().size_full().overflow_y_scroll().bg(rgb(0xf5f5f5))
+                .child(column().p_4().gap_2().children((0..60).map(|i| row().h(px(40.0)).px_3().items_center().rounded_md().shadow_sm().bg(rgb(0xffffff)).child(format!("Row {i}"))))))
+            .overlay(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child("New item"), |at| at.right(px(16.0)).bottom(px(16.0)))
+            .into()
+    });
+    app.set_pixel_scale(2.0);
+    let mut now = 0.0;
+    let mut kinds = Vec::new();
+    for step in 0..12 {
+        if step > 2 {
+            app.wheel(210.0, 350.0, 0.0, if step % 4 == 0 { -90.0 } else { 130.0 }, Default::default());
+        }
+        now += 16.0;
+        let Some(words) = app.frame(now).map(<[u32]>::to_vec) else { continue };
+        assert!(frame_valid(&words), "step {step}: the root's frame keeps the grammar");
+        let (layers, _) = read(app.layers());
+        kinds.extend(layers.into_iter().map(|l| l.1));
+    }
+    assert!(kinds.contains(&0), "the list composites as a scroll layer: {kinds:?}");
+    assert!(kinds.contains(&2), "the button composites settled, replayed whole: {kinds:?}");
+    craft_ui::set_compositing(false);
+    craft_ui::set_clips_cut(false);
+}

@@ -625,7 +625,7 @@ mod tests {
         let mut checked = 0usize;
         let (mut worst, mut total, mut count) = (0.0f64, 0.0f64, 0usize);
         for weight in [400, 700] {
-            let font = system.select(weight, false).unwrap();
+            let font = system.select(&crate::text::TextFormat { weight, ..crate::text::TextFormat::default() }).unwrap();
             let text = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789&@%$#?!";
             let block = system.layout(text, crate::text::tests_format());
             let ids: Vec<u32> = block.paragraphs[0].shaped.ids.clone();

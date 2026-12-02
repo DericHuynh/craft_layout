@@ -12,6 +12,7 @@
 //! canvas (`craft-canvas.js` calls [`craft_gpu_frame`] from its resize
 //! observer), so a cleared canvas is never shown.
 
+use crate::composite::Compositor;
 use crate::renderer::{Renderer, frame_texture};
 use craft_ui::damage::IRect;
 use craft_ui::paint::Scene;
@@ -30,11 +31,91 @@ struct Gpu {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    compositor: Compositor,
     /// The frame, kept between frames; in the browser, dropping a texture
     /// handle destroys the texture.
     target: wgpu::Texture,
     view: wgpu::TextureView,
     blitter: wgpu::util::TextureBlitter,
+}
+
+/// Totals since the benchmark last read them (`craft_gpu_stats`).
+#[derive(Default)]
+struct Totals {
+    frames: f64,
+    engine_ms: f64,
+    render_ms: f64,
+    damage_pixels: f64,
+    fragments: f64,
+    instances: f64,
+    draw_calls: f64,
+    render_passes: f64,
+    upload_bytes: f64,
+    tiles_rastered: f64,
+    composited_pixels: f64,
+    /// Submit to the GPU's "work done", summed over the frames that
+    /// reported it, and how many did.
+    gpu_ms: f64,
+    gpu_frames: f64,
+}
+
+fn now_ms() -> f64 {
+    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
+}
+
+thread_local! {
+    static TOTALS: Rc<RefCell<Totals>> = Rc::new(RefCell::new(Totals::default()));
+    static PHASES: RefCell<Phases> = RefCell::new(Phases::default());
+}
+
+/// Each drawn frame's phases, for finding where a slow frame went: when it
+/// started, then milliseconds of engine (layout, paint, damage), record
+/// (encode and submit), acquire (the canvas's texture), present (copy and
+/// present). The last 128 frames.
+#[derive(Default)]
+struct Phases {
+    pending: [f64; 3],
+    frames: alloc_ring::Ring,
+}
+
+mod alloc_ring {
+    #[derive(Default)]
+    pub struct Ring(pub Vec<[f64; 5]>);
+    impl Ring {
+        pub fn push(&mut self, row: [f64; 5]) {
+            if self.0.len() >= 128 {
+                self.0.remove(0);
+            }
+            self.0.push(row);
+        }
+    }
+}
+
+/// The last drawn frames' phases, five numbers each (see `Phases`).
+#[wasm_bindgen]
+pub fn craft_gpu_frames() -> Vec<f64> {
+    PHASES.with(|p| p.borrow().frames.0.iter().flatten().copied().collect())
+}
+
+/// The benchmark's switches: composite layers, and cull hidden pixels.
+/// The next frame repaints everything.
+#[wasm_bindgen]
+pub fn craft_gpu_options(compositing: bool, culling: bool) {
+    craft_ui::set_compositing(compositing);
+    crate::set_culling(culling);
+    host::repaint_all();
+}
+
+/// Totals since the last call, then reset: frames drawn, engine and render
+/// CPU milliseconds, damaged and shaded pixels, instances, draws, passes,
+/// uploaded bytes, tiles rastered, composited pixels, GPU milliseconds
+/// (submit to done) and how many frames reported them.
+#[wasm_bindgen]
+pub fn craft_gpu_stats() -> Vec<f64> {
+    TOTALS.with(|t| {
+        let t = core::mem::take(&mut *t.borrow_mut());
+        vec![t.frames, t.engine_ms, t.render_ms, t.damage_pixels, t.fragments, t.instances, t.draw_calls, t.render_passes, t.upload_bytes, t.tiles_rastered, t.composited_pixels, t.gpu_ms, t.gpu_frames]
+    })
 }
 
 thread_local! {
@@ -92,10 +173,14 @@ pub async fn craft_gpu_attach(canvas: web_sys::HtmlCanvasElement) -> Result<(), 
     };
     surface.configure(&device, &config);
     let renderer = Renderer::new(&device);
+    let compositor = Compositor::new(&device);
+    // This renderer composites layers (scrolling and fades move layers
+    // instead of repainting).
+    craft_ui::set_compositing(true);
     let blitter = wgpu::util::TextureBlitter::new(&device, format);
     let target = frame_texture(&device, width, height, "craft_ui frame");
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let gpu = Gpu { _instance: instance, _adapter: adapter, device, queue, surface, config, renderer, target, view, blitter };
+    let gpu = Gpu { _instance: instance, _adapter: adapter, device, queue, surface, config, renderer, compositor, target, view, blitter };
     GPU.with(|slot| *slot.borrow_mut() = Some(Rc::new(RefCell::new(gpu))));
     Ok(())
 }
@@ -108,8 +193,52 @@ pub fn craft_gpu_frame(now: f64, width: u32, height: u32, scale: f32, force: boo
     if force {
         host::repaint_all();
     }
+    let t0 = now_ms();
     let Some((frame, background)) = host::app(|app| app.frame_passes(now)).flatten() else { return false };
-    gpu().is_some_and(|gpu| gpu.borrow_mut().draw(&frame, background, width.max(1), height.max(1), scale))
+    let t1 = now_ms();
+    let drew = gpu().is_some_and(|gpu| {
+        let mut gpu = gpu.borrow_mut();
+        let drew = gpu.draw(&frame, background, width.max(1), height.max(1), scale);
+        if drew {
+            // When the GPU finishes this frame's work.
+            let submitted = now_ms();
+            gpu.queue.on_submitted_work_done(move || {
+                TOTALS.with(|t| {
+                    let mut t = t.borrow_mut();
+                    t.gpu_ms += now_ms() - submitted;
+                    t.gpu_frames += 1.0;
+                });
+            });
+            let (s, c) = (gpu.renderer.stats, gpu.compositor.stats);
+            TOTALS.with(|t| {
+                let mut t = t.borrow_mut();
+                t.damage_pixels += s.damage_pixels as f64;
+                t.fragments += s.fragments as f64;
+                t.instances += f64::from(s.instances);
+                t.draw_calls += f64::from(s.draw_calls);
+                t.render_passes += f64::from(s.render_passes);
+                t.upload_bytes += s.upload_bytes as f64;
+                t.tiles_rastered += f64::from(c.tiles_rastered);
+                t.composited_pixels += c.composited_pixels as f64;
+            });
+        }
+        drew
+    });
+    let t2 = now_ms();
+    if drew {
+        PHASES.with(|p| {
+            let mut p = p.borrow_mut();
+            let [record, acquire, present] = p.pending;
+            p.frames.push([t0, t1 - t0, record, acquire, present]);
+        });
+    }
+    TOTALS.with(|t| {
+        let mut t = t.borrow_mut();
+        t.frames += 1.0;
+        t.engine_ms += t1 - t0;
+        t.render_ms += t2 - t1;
+    });
+    drew
 }
 
 impl Gpu {
@@ -125,15 +254,23 @@ impl Gpu {
             self.view = self.target.create_view(&wgpu::TextureViewDescriptor::default());
         }
         let mut outline = |font, glyph| host::app(|app: &mut craft_ui::web::WebApp| app.glyph_outline(font, glyph).to_vec()).unwrap_or_default();
-        if resized && !frame.full {
+        let t_record = now_ms();
+        if frame.composited {
+            // One submission: the canvas into the root layer, the tiles,
+            // the composite.
+            self.compositor.draw(&mut self.renderer, &self.device, &self.queue, &self.target, frame, background, scale, &mut outline);
+        } else if resized && !frame.full {
+            self.compositor.stats = Default::default();
             // A new texture holds nothing yet: draw everything.
-            let scene = host::app(|app| app.harness().paint()).unwrap_or_default();
+            let scene = host::app(|app| app.harness().paint_shifted()).unwrap_or_default();
             let whole = IRect { x0: 0, y0: 0, x1: width as i32, y1: height as i32 };
             self.renderer.render(&self.device, &self.queue, &self.target, &[(whole, &scene)], background, scale, &mut outline);
         } else {
+            self.compositor.stats = Default::default();
             let passes: Vec<(IRect, &Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
             self.renderer.render(&self.device, &self.queue, &self.target, &passes, background, scale, &mut outline);
         }
+        let t_acquire = now_ms();
         let surface_texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -146,10 +283,16 @@ impl Gpu {
             }
         };
         let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let t_present = now_ms();
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui present") });
         self.blitter.copy(&self.device, &mut encoder, &self.view, &view);
         self.queue.submit([encoder.finish()]);
         self.queue.present(surface_texture);
+        let t_end = now_ms();
+        PHASES.with(|p| {
+            let mut p = p.borrow_mut();
+            p.pending = [t_acquire - t_record, t_present - t_acquire, t_end - t_present];
+        });
         true
     }
 }

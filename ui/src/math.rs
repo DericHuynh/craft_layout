@@ -41,10 +41,6 @@ pub(crate) fn atan2(y: f32, x: f32) -> f32 {
     libm::atan2f(y, x)
 }
 
-#[inline(always)]
-pub(crate) fn fract64(x: f64) -> f64 {
-    x - libm::floor(x)
-}
 
 #[inline(always)]
 pub(crate) fn cos64(x: f64) -> f64 {

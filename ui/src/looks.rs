@@ -97,6 +97,9 @@ impl Styleable for Surface {
 impl Recipe<Surface> for Kit {
     fn look(&self, kind: &SurfaceKind, look: Look) -> Look {
         let c = colors();
+        // Panels keep their content off their rounded corners (`GEOMETRY.md`
+        // §4, decision 3).
+        let look = look.avoid_corners();
         match kind {
             SurfaceKind::Dialog | SurfaceKind::Sheet => look
                 .bg(c.background)
@@ -685,3 +688,146 @@ impl Recipe<Separator> for Kit {
         }
     }
 }
+
+crate::open_enum! {
+/// What an [`Avatar`](crate::components::Avatar) shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AvatarKind in avatar_kind_views {
+    /// A name's initials, on one of eight colors picked by the name.
+    Initials,
+    /// No name: a person icon.
+    Placeholder,
+    /// An [`AvatarGroup`](crate::components::AvatarGroup)'s `+n`.
+    Count,
+}
+}
+
+/// What an avatar's look depends on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AvatarOptions {
+    pub kind: AvatarKind,
+    pub size: Size,
+    /// Which of eight colors the name picks (0 to 7), for `Initials`.
+    pub tint: u8,
+}
+
+/// An [`Avatar`](crate::components::Avatar).
+pub struct Avatar;
+
+impl Styleable for Avatar {
+    type Options = AvatarOptions;
+}
+
+/// The colors initials sit on, picked by the name.
+/// 700 shades, so white initials meet WCAG AA on every one (4.9 to 7.1).
+pub const AVATAR_TINTS: [u32; 8] = [0x1d4ed8, 0x6d28d9, 0xbe185d, 0xc2410c, 0x047857, 0x0e7490, 0xa16207, 0xb91c1c];
+
+/// The side of an avatar of `size`, in pixels.
+pub fn avatar_side(size: Size) -> f32 {
+    match size {
+        Size::XSmall => 20.0,
+        Size::Small => 24.0,
+        Size::Medium => 32.0,
+        Size::Large => 48.0,
+    }
+}
+
+impl Recipe<Avatar> for Kit {
+    fn look(&self, o: &AvatarOptions, look: Look) -> Look {
+        let c = colors();
+        let side = avatar_side(o.size);
+        let look = look.size(px(side)).rounded_full().items_center().justify_center().overflow_hidden();
+        match o.kind {
+            AvatarKind::Initials => look.bg(crate::style::rgb(AVATAR_TINTS[usize::from(o.tint % 8)])).text_color(crate::style::rgb(0xffffff)).font_semibold().text_size(px(side * 0.4)),
+            AvatarKind::Placeholder => look.bg(c.muted).text_color(c.muted_foreground),
+            AvatarKind::Count => look.bg(c.muted).text_color(c.muted_foreground).text_xs().font_medium(),
+        }
+    }
+}
+
+crate::open_enum! {
+/// The parts of a [`DescriptionList`](crate::components::DescriptionList).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DescriptionListPart in description_list_part_views {
+    Root,
+    /// A row of items (its bottom border when the list is bordered).
+    Row,
+    /// The cell around one label and value.
+    Cell,
+    Label,
+    Value,
+    /// A line across the list between items.
+    Divider,
+}
+}
+
+/// What a description list's look depends on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct DescriptionListOptions {
+    pub part: DescriptionListPart,
+    pub bordered: bool,
+}
+
+/// A [`DescriptionList`](crate::components::DescriptionList).
+pub struct DescriptionList;
+
+impl Styleable for DescriptionList {
+    type Options = DescriptionListOptions;
+}
+
+impl Recipe<DescriptionList> for Kit {
+    fn look(&self, o: &DescriptionListOptions, look: Look) -> Look {
+        let c = colors();
+        match o.part {
+            DescriptionListPart::Root => look.text_sm().when(o.bordered, |s| s.rounded_lg().border_1().border_color(c.border)),
+            DescriptionListPart::Row => look.when(o.bordered, |s| s.border_b_1().border_color(c.border)),
+            DescriptionListPart::Cell => look.px_3().py_2(),
+            DescriptionListPart::Label => look.text_color(c.muted_foreground),
+            DescriptionListPart::Value => look,
+            DescriptionListPart::Divider => look.h_px().bg(c.border),
+        }
+    }
+}
+
+/// A [`Skeleton`](crate::components::Skeleton): the block (its pulse is the
+/// component's).
+pub struct Skeleton;
+
+impl Styleable for Skeleton {
+    type Options = ();
+}
+
+impl Recipe<Skeleton> for Kit {
+    fn look(&self, _: &(), look: Look) -> Look {
+        look.h_4().rounded_md().bg(colors().skeleton)
+    }
+}
+
+crate::open_enum! {
+/// The parts of a [`Label`](crate::components::Label).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LabelPart in label_part_views {
+    Root,
+    /// The muted text after the label.
+    Secondary,
+}
+}
+
+/// A [`Label`](crate::components::Label).
+pub struct Label;
+
+impl Styleable for Label {
+    type Options = LabelPart;
+}
+
+impl Recipe<Label> for Kit {
+    fn look(&self, part: &LabelPart, look: Look) -> Look {
+        match part {
+            LabelPart::Root => look.items_center().gap_1(),
+            LabelPart::Secondary => look.text_color(colors().muted_foreground),
+        }
+    }
+}
+

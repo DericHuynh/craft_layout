@@ -21,7 +21,7 @@ mod app;
 mod pages;
 mod ui;
 
-pub use app::{GalleryMessage, Page, ShellMsg, gallery};
+pub use app::{GalleryMessage, Page, ShellMsg, app};
 pub use pages::controls::ControlsMsg;
 
 /// Lookups over the gallery's semantic tree, shared by its Rust tests and
@@ -38,11 +38,11 @@ pub mod lookups {
 }
 
 #[cfg(target_arch = "wasm32")]
-craft_ui::export_app!(gallery);
+craft_ui::export_app!(app);
 
 /// The WebGPU renderer's exports (`craft_gpu_attach`, `craft_gpu_frame`).
 #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
-pub use craft_ui_gpu::web::{craft_gpu_attach, craft_gpu_frame};
+pub use craft_ui_gpu::web::{craft_gpu_attach, craft_gpu_frame, craft_gpu_frames, craft_gpu_options, craft_gpu_stats};
 
 #[cfg(all(target_arch = "wasm32", not(feature = "gpu")))]
 #[global_allocator]

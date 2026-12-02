@@ -1,21 +1,20 @@
-//! A small app written the way the API reads, as a check that it composes:
-//! props by reference, a store, a context borrowed from an ancestor, async
-//! data, and boundaries.
+//! A small app written the way the new API reads (`craft_ui::rx`), as a
+//! check that it composes: a list of cells edited in place, rows that get
+//! their item as a cell, a service from context, async data, and a failure
+//! shown as a value.
 
-use craft_ui::components::*;
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::{self, Input};
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[allow(dead_code)]
 enum Ids {
     Draft,
     Add,
     T(u32),
 }
 
-impl craft_ui::name::IdKey for Ids {}
-
+impl IdKey for Ids {}
 
 #[derive(Clone, PartialEq, Debug)]
 struct Todo {
@@ -28,59 +27,50 @@ struct Api {
     base: String,
 }
 
-/// A row: its item as a read-only signal, a callback borrowed from the
-/// list. Nothing is cloned.
-fn todo_row<'a>(todo: &'a ReadSignal<Todo>, toggle: &'a dyn Fn(u32)) -> View<'a> {
-    let id = todo.with_untracked(|todo| todo.id);
+/// A row: its item as a cell that follows it, the list to toggle it in.
+/// Nothing is cloned.
+fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static, Vec<Todo>>, id: u32) -> View<'c> {
     row().items_center()
         .gap_2()
-        .child(button().id(Ids::T(id)).on_click(move |_| toggle(id)).child(text(move || if todo.with(|todo| todo.done) { "[x]" } else { "[ ]" })))
-        .child(text(move || todo.with(|todo| todo.title.clone())))
-        .into_view()
+        .child(rx::button().id(Ids::T(id)).on_click(move |cx| {
+            if let Some(todo) = cx[todos].iter_mut().find(|todo| todo.id == id) { todo.done = !todo.done; }
+        }).child(text(move |cx| String::from(if cx[todo].done { "[x]" } else { "[ ]" }))))
+        .child(text(move |cx| cx[todo].title.clone()))
+        .into()
 }
 
-fn app<'a>(cx: Cx<'a>) -> View<'a> {
-    let todos = cx.store(vec![Todo { id: 1, title: "a".into(), done: false }]);
-    let draft = cx.signal(String::new());
-    let api: &Api = cx.expect_context();
-    let count = cx.async_memo(move || async move {
-        sleep(10.0).await;
-        api.base.len() as u32
+fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+    let todos = cx.input(vec![Todo { id: 1, title: "a".into(), done: false }]);
+    let draft = cx.input(String::new());
+    let api = rx::context::<Api>().expect("an Api provided");
+    let count = cx.resource(|_| (), move |()| {
+        let api = api.clone();
+        async move {
+            craft_ui::tasks::sleep(10.0).await;
+            api.base.len() as u32
+        }
     });
-    let toggle: &dyn Fn(u32) = cx.alloc(move |id| {
-        todos.update(move |todos| {
-            if let Some(todo) = todos.iter_mut().find(|todo| todo.id == id) {
-                todo.done = !todo.done;
-            }
-        })
-    });
+    let failed = cx.derive(|_| Err::<String, String>(String::from("boom")));
+    let value = count.value;
     column()
-        .child(TextInput::new(draft).id(Ids::Draft).placeholder("New todo"))
-        .child(
-            button()
-                .id(Ids::Add)
-                .on_click(move |_| {
-                    let title = draft.get();
-                    todos.update(move |todos| {
-                        let id = todos.len() as u32 + 1;
-                        todos.push(Todo { id, title, done: false })
-                    });
-                    draft.set(String::new());
-                })
-                .child("Add"),
-        )
-        .child(for_each(move || todos.get(), |todo| todo.id, move |_, todo, _| todo_row(todo, toggle)))
-        .child(loading(move |_| text(move || format!("server {}", count.get())).into_view()).fallback(|_| text("...").into_view()))
-        .child(errored(|_| text(|| throw::<String>("boom")).into_view()).fallback(|_, error, _reset| text(format!("error: {error}")).into_view()))
-        .into_view()
+        .child(rx::text_input::TextInput::new(draft).id(Ids::Draft).placeholder("New todo"))
+        .child(rx::button().id(Ids::Add).on_click(move |cx| {
+            let title = core::mem::take(&mut cx[draft]);
+            let id = cx[todos].len() as u32 + 1;
+            cx[todos].push(Todo { id, title, done: false });
+        }).child("Add"))
+        .child(each(move |cx| cx[todos].clone(), |todo: &Todo| todo.id, move |row| {
+            let id = row.cx.ctx()[row.item].id;
+            todo_row(row.item, todos, id)
+        }))
+        .child(text(move |cx| cx[value].map_or_else(|| String::from("..."), |n| format!("server {n}"))))
+        .child(text(move |cx| match &cx[failed] { Ok(v) => v.clone(), Err(error) => format!("error: {error}") }))
+        .into()
 }
 
 #[test]
 fn the_app_composes() {
-    let mut h = Harness::new(400.0, 300.0, |cx| {
-        cx.provide(Api { base: "https://x".into() });
-        app(cx)
-    });
+    let mut h = Harness::rx(400.0, 300.0, |_| provide(Api { base: "https://x".into() }, view(app)));
     h.click(Ids::Draft);
     h.type_text("b");
     h.click(Ids::Add);
@@ -89,6 +79,6 @@ fn the_app_composes() {
     assert!(h.exists("b"), "the new todo shows");
     assert!(h.exists("[x]"), "the first todo toggled");
     assert!(h.exists("server 9"), "the async value landed");
-    assert!(h.exists("error: boom"), "the boundary caught the failure");
+    assert!(h.exists("error: boom"), "the failure shows as a value");
     assert_eq!(h.text(Ids::Draft), "New todo", "the draft was cleared: the placeholder shows");
 }

@@ -1,6 +1,6 @@
 //! What an element costs: live heap bytes per element, measured by a
 //! counting allocator over two tree sizes (fixed costs cancel).
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Row(u32);
@@ -136,16 +136,16 @@ fn live() -> isize {
 
 /// Live bytes after mounting, laying out and painting `n` elements built
 /// by `item`, each a child of one column.
-fn mounted(n: usize, item: for<'x> fn(Cx<'x>, usize) -> View<'x>) -> isize {
+fn mounted(n: usize, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> isize {
     let before = live();
     let blocks = COUNT.load(Ordering::Relaxed);
     TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
-    let mut app = Harness::new(800.0, 600.0, move |cx| {
+    let mut app = Harness::rx(800.0, 600.0, move |cx| {
         let mut column = column();
         for i in 0..n {
             column = column.child(item(cx, i));
         }
-        column.into_view()
+        column.into()
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
@@ -168,7 +168,7 @@ fn mounted(n: usize, item: for<'x> fn(Cx<'x>, usize) -> View<'x>) -> isize {
     after - before
 }
 
-fn per_element(name: &str, item: for<'x> fn(Cx<'x>, usize) -> View<'x>) -> f64 {
+fn per_element(name: &str, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> f64 {
     let (small, large) = (2000, 4000);
     // Warm caches (fonts, shaping) so they count as fixed.
     let _ = mounted(10, item);
@@ -212,12 +212,12 @@ fn per_layout_node() -> f64 {
 fn attribution() {
     let n = 4000;
     TRACK.store(2, Ordering::Relaxed);
-    let mut app = Harness::new(800.0, 600.0, move |_| {
+    let mut app = Harness::rx(800.0, 600.0, move |_| {
         let mut list = column();
         for _ in 0..n {
-            list = list.child(column().into_view());
+            list = list.child(column());
         }
-        list.into_view()
+        list.into()
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
@@ -232,8 +232,8 @@ fn attribution() {
 #[test]
 fn element_costs() {
     per_layout_node();
-    per_element("empty div", |_, _| column().into_view());
-    per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into_view());
-    per_element("text", |_, i| text(format!("row {i}")).into_view());
-    per_element("div with id", |_, i| column().id(Row(i as u32)).into_view());
+    per_element("empty div", |_, _| column().into());
+    per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into());
+    per_element("text", |_, i| label(&format!("row {i}")).into());
+    per_element("div with id", |_, i| column().id(Row(i as u32)).into());
 }

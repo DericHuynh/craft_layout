@@ -1,0 +1,671 @@
+//! Forms: fields, choices (checkbox, switch, radio), sliders, numbers, selects.
+
+#[allow(unused_imports)]
+use super::*;
+#[allow(unused_imports)]
+use crate::rx::{IntoView, Sub};
+
+/// A form field: a visible label over its control, tied to it. The label
+/// names the control for assistive technology, and a click on it focuses
+/// the control, as an HTML `<label for>` does; a description below says
+/// what the field wants.
+///
+/// ```ignore
+/// Field::new("Display name", TextInput::new(name).on_submit(save))
+/// ```
+pub struct Field<'b> { label: String, input: crate::rx::text_input::TextInput<'b>, description: Option<String>, id: Option<crate::name::NameId> }
+
+impl<'b> Field<'b> {
+    pub fn new(label: &str, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: String::from(label), input, description: None, id: None } }
+    /// Help under the control, muted.
+    pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b> From<Field<'b>> for View<'b> {
+    fn from(f: Field<'b>) -> View<'b> {
+        let Field { label: text, input, description, id } = f;
+        crate::rx::view(move |cx| {
+            let slot = cx.node_ref();
+            let input = if input.has_label() { input } else { input.label(&text) };
+            let input = input.node_ref(slot);
+            // The description is read on the control, after its name.
+            let input = match &description { Some(d) => input.description(d), None => input };
+            use crate::looks::LabelPart;
+            // The label is the control's name: read once, through it.
+            let caption = div().look(&kit::<crate::looks::Label>(&LabelPart::Root)).role(Role::Presentation)
+                .on_click(move |cx| if let Some(el) = cx.ctx()[slot] { el.focus() })
+                .child(label(&text));
+            let mut col = crate::rx::column().gap_1p5().child(caption).child(input);
+            if let Some(d) = description {
+                col = col.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(label(&d)));
+            }
+            col.id = id;
+            col.into()
+        })
+    }
+}
+
+/// A checkbox bound to a writable cell (an input or a model field), after
+/// the kit's `Checkbox`: it shows and toggles the cell.
+pub struct Checkbox<'b> {
+    get: Rc<dyn Fn(&Ctx) -> bool + 'b>,
+    toggle: Box<dyn Fn(&mut Ui<'b>) + 'b>,
+    /// Neither on nor off while it holds (some of a group).
+    indeterminate: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    label: Option<Caption>,
+    /// What assistive technology reads instead of the visible label.
+    accessibility_label: Option<String>,
+    disabled: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for Checkbox<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Checkbox<'b> {
+    pub fn new<H: craft_reactive::Write<'static, Value = bool> + ?Sized>(checked: &'b H) -> Self {
+        Checkbox {
+            get: Rc::new(move |cx: &Ctx| cx[checked]),
+            toggle: Box::new(move |cx: &mut Ui<'b>| { let on = !cx[checked]; cx[checked] = on; }),
+            label: None, accessibility_label: None, indeterminate: None, disabled: None, id: None, style: StyleRefinement::default(),
+        }
+    }
+    /// A checkbox showing `get` and calling `set` with the new value: for a
+    /// value computed from others (a "select all" over its group).
+    pub fn controlled(get: impl Fn(&Ctx) -> bool + 'b, set: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
+        let get: Rc<dyn Fn(&Ctx) -> bool + 'b> = Rc::new(get);
+        let g = get.clone();
+        Checkbox { get, toggle: Box::new(move |cx: &mut Ui<'b>| { let on = !g(cx.cx()); set(cx, on) }), label: None, accessibility_label: None, indeterminate: None, disabled: None, id: None, style: StyleRefinement::default() }
+    }
+    /// Neither on nor off while `f` holds (some of its group): a dash, and
+    /// announced as mixed.
+    pub fn indeterminate(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.indeterminate = Some(Rc::new(f)); self }
+    pub fn label(mut self, text: impl Into<Caption>) -> Self { self.label = Some(text.into()); self }
+    /// Labelled by a message (found by its key).
+    pub fn message(mut self, message: impl crate::name::Message) -> Self { self.label = Some(Caption::message(message)); self }
+    /// What assistive technology reads, instead of the visible label.
+    pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b> From<Checkbox<'b>> for View<'b> {
+    fn from(c: Checkbox<'b>) -> View<'b> {
+        use crate::looks::ChoicePart;
+        let Checkbox { get, toggle, label: text, accessibility_label, indeterminate, disabled, id, style } = c;
+        let mixed: Rc<dyn Fn(&Ctx) -> bool + 'b> = match indeterminate { Some(f) => f, None => Rc::new(|_: &Ctx| false) };
+        let (m1, m2, m3, m4, m5) = (mixed.clone(), mixed.clone(), mixed.clone(), mixed.clone(), mixed);
+        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = match disabled { Some(f) => Rc::from(f), None => Rc::new(|_: &Ctx| false) };
+        let (row_look, box_look) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Box));
+        let (row_disabled, box_checked) = (row_look.disabled.clone(), box_look.selected.clone());
+        let (g1, g2, g3, d1, d2, d3) = (get.clone(), get.clone(), get, disabled.clone(), disabled.clone(), disabled);
+        let mut root = div()
+            .role(Role::Checkbox)
+            .focusable()
+            .cursor_pointer()
+            .look(&row_look)
+            .style_with(move |cx, s| { let mut s = s; if d1(cx) { s.refine(&row_disabled) } s })
+            .state(State::Checked, move |cx| g1(cx) && !m1(cx))
+            .state(State::Indeterminate, move |cx| m2(cx))
+            .state(State::Disabled, move |cx| d2(cx))
+            .on_click(move |cx| if !d3(cx.cx()) { toggle(cx) })
+            .child(div().look(&box_look)
+                .style_with(move |cx, s| { let mut s = s; if g2(cx) || m3(cx) { s.refine(&box_checked) } s })
+                .child(crate::rx::show(move |cx| g3(cx) && !m4(cx), |_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(12.0)).into()))
+                .child(crate::rx::show(move |cx| m5(cx), |_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::px(12.0)).into())));
+        if let Some(text) = &text { root = root.child(div().text_sm().child(text.view())); }
+        if let Some(name) = &accessibility_label { root = root.aria_label(name); }
+        root.style.refine(&style);
+        root.id = id;
+        root.into()
+    }
+}
+
+/// A switch bound to a writable cell, after the kit's `Switch`: a track
+/// whose thumb slides between off and on.
+pub struct Switch<'b> { inner: Checkbox<'b> }
+
+impl Styled for Switch<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.inner.style }
+}
+
+impl<'b> Switch<'b> {
+    pub fn new<H: craft_reactive::Write<'static, Value = bool> + ?Sized>(on: &'b H) -> Self { Switch { inner: Checkbox::new(on) } }
+    pub fn label(mut self, text: impl Into<Caption>) -> Self { self.inner = self.inner.label(text); self }
+    /// Labelled by a message (found by its key).
+    pub fn message(mut self, message: impl crate::name::Message) -> Self { self.inner = self.inner.message(message); self }
+    /// What assistive technology reads, instead of the visible label.
+    pub fn accessibility_label(mut self, text: &str) -> Self { self.inner = self.inner.accessibility_label(text); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.inner = self.inner.disabled(f); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.inner = self.inner.id(key); self }
+}
+
+impl<'b> From<Switch<'b>> for View<'b> {
+    fn from(s: Switch<'b>) -> View<'b> {
+        use crate::looks::ChoicePart;
+        let Checkbox { get, toggle, label: text, accessibility_label, disabled, id, style, indeterminate: _ } = s.inner;
+        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = match disabled { Some(f) => Rc::from(f), None => Rc::new(|_: &Ctx| false) };
+        let (row_look, track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
+        let (row_disabled, track_on, thumb_on) = (row_look.disabled.clone(), track.selected.clone(), thumb.selected.clone());
+        let (g1, g2, g3, d1, d2, d3) = (get.clone(), get.clone(), get, disabled.clone(), disabled.clone(), disabled);
+        let mut root = div()
+            .role(Role::Switch)
+            .focusable()
+            .cursor_pointer()
+            .look(&row_look)
+            .style_with(move |cx, s| { let mut s = s; if d1(cx) { s.refine(&row_disabled) } s })
+            .state(State::Checked, move |cx| g1(cx))
+            .state(State::Disabled, move |cx| d2(cx))
+            // Disabled, it swallows the press (GPUI-Kit's switch blocks its
+            // parent; its checkbox lets the press through).
+            .on_click_event(move |cx, event| if d3(cx.cx()) { event.stop_propagation() } else { toggle(cx) })
+            .child(div().look(&track)
+                .style_with(move |cx, s| { let mut s = s; if g2(cx) { s.refine(&track_on) } s })
+                .child(div().look(&thumb).style_with(move |cx, s| { let mut s = s; if g3(cx) { s.refine(&thumb_on) } s })));
+        if let Some(text) = &text { root = root.child(div().text_sm().child(text.view())); }
+        if let Some(name) = &accessibility_label { root = root.aria_label(name); }
+        root.style.refine(&style);
+        root.id = id;
+        root.into()
+    }
+}
+
+/// Radios of which one is chosen, after the kit's `RadioGroup`: one per
+/// value of the app's type `V`, the chosen one in a writable cell of
+/// `Option<V>`. Up and Left choose the previous, Down and Right the next.
+/// Focus moves with the choice, and the group is one Tab stop (the chosen
+/// radio, or the first).
+pub struct RadioGroup<'b, V> {
+    options: Vec<(V, String)>,
+    get: Rc<dyn Fn(&Ctx) -> Option<V> + 'b>,
+    set: Rc<dyn Fn(&mut Ui<'b>, V) + 'b>,
+    vertical: bool,
+    disabled: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<V> Styled for RadioGroup<'_, V> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b, V: Clone + PartialEq + 'b> RadioGroup<'b, V> {
+    pub fn new<H: craft_reactive::Write<'static, Value = Option<V>> + ?Sized>(value: &'b H) -> Self {
+        RadioGroup {
+            options: Vec::new(),
+            get: Rc::new(move |cx: &Ctx| cx[value].clone()),
+            set: Rc::new(move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v)),
+            vertical: true, disabled: None, id: None, style: StyleRefinement::default(),
+        }
+    }
+    pub fn option(mut self, value: V, label: &str) -> Self { self.options.push((value, String::from(label))); self }
+    pub fn horizontal(mut self) -> Self { self.vertical = false; self }
+    pub fn vertical(mut self) -> Self { self.vertical = true; self }
+    /// No choosing, and no focus, while `f` holds.
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Rc::new(f)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b, V: Clone + PartialEq + 'b> From<RadioGroup<'b, V>> for View<'b> {
+    fn from(g: RadioGroup<'b, V>) -> View<'b> {
+        // Built in a scope: each radio's ref is a cell there.
+        crate::rx::view(move |cx| radio_group(cx, g))
+    }
+}
+
+fn radio_group<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
+    use crate::looks::ChoicePart;
+    use crate::style::SequenceStyle;
+    let RadioGroup { options, get, set, vertical, disabled, id, style } = g;
+    let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = disabled.unwrap_or_else(|| Rc::new(|_: &Ctx| false));
+    let set = { let disabled = disabled.clone(); Rc::new(move |cx: &mut Ui<'b>, v: V| if !disabled(cx.cx()) { set(cx, v) }) };
+    let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
+    let values: Rc<Vec<V>> = Rc::new(options.iter().map(|(v, _)| v.clone()).collect());
+    let refs: Rc<Vec<_>> = Rc::new(options.iter().map(|_| cx.node_ref()).collect());
+    // The chosen index, or none.
+    let index_of = { let (get, values) = (get.clone(), values.clone()); Rc::new(move |cx: &Ctx| get(cx).and_then(|v| values.iter().position(|x| *x == v))) };
+    let (keys_index, keys_set, keys_values, keys_refs) = (index_of.clone(), set.clone(), values.clone(), refs.clone());
+    let mut group = div().role(Role::RadioGroup).gap_3()
+        .on_key_down(move |cx, event| {
+            let step: isize = match event.kit_action() {
+                Some(crate::keymap::KitAction::Up | crate::keymap::KitAction::Left) => -1,
+                Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Right) => 1,
+                _ => return,
+            };
+            let count = keys_values.len() as isize;
+            if count == 0 { return; }
+            let current = keys_index(cx.cx()).map_or(-1, |i| i as isize);
+            let next = (current + step).rem_euclid(count) as usize;
+            keys_set(cx, keys_values[next].clone());
+            // Focus moves with the choice, as a native radio group's does.
+            if let Some(el) = cx[keys_refs[next]] { el.focus(); }
+            event.stop_propagation();
+        });
+    group = if vertical { group.flex_col() } else { group.flex_row() };
+    for (index, (value, text)) in options.into_iter().enumerate() {
+        let (g1, g2, g3, set, stop) = (get.clone(), get.clone(), get.clone(), set.clone(), index_of.clone());
+        let (v1, v2, v3, v4) = (value.clone(), value.clone(), value.clone(), value);
+        let (circle_on, dot) = (circle.selected.clone(), dot.clone());
+        let (d1, d2) = (disabled.clone(), disabled.clone());
+        let radio = div().part(crate::name::Part::Item(index as u32)).role(Role::Radio).focusable().cursor_pointer().look(&row_look)
+            .node_ref(refs[index])
+            // One Tab stop: the chosen radio, or the first if none is.
+            .tab_stop(move |cx| !d1(cx) && stop(cx).unwrap_or(0) == index)
+            .state(State::Disabled, move |cx| d2(cx))
+            .state(State::Checked, move |cx| g1(cx).as_ref() == Some(&v1))
+            .on_click(move |cx| set(cx, v4.clone()))
+            .child(div().look(&circle)
+                .style_with(move |cx, s| { let mut s = s; if g2(cx).as_ref() == Some(&v2) { s.refine(&circle_on) } s })
+                .child(crate::rx::show(move |cx| g3(cx).as_ref() == Some(&v3), move |_| div().look(&dot).into())))
+            .child(div().text_sm().child(label(&text)));
+        group = group.child(radio);
+    }
+    group.style.refine(&style);
+    group.id = id;
+    group.into()
+}
+
+/// One radio, after the kit's `Radio`: checked while `checked` holds,
+/// calling `on_click` when chosen. Several of one choice go in a
+/// [`RadioGroup`], which also moves between them with the arrows.
+pub struct Radio<'b> {
+    checked: Rc<dyn Fn(&Ctx) -> bool + 'b>,
+    on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    label: Option<String>,
+    accessibility_label: Option<String>,
+    disabled: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for Radio<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Radio<'b> {
+    pub fn new(checked: impl Fn(&Ctx) -> bool + 'b) -> Self { Radio { checked: Rc::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
+    /// Takes no click or focus while `f` holds.
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Rc::new(f)); self }
+    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    /// What assistive technology reads, instead of the visible label.
+    pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
+    pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b> From<Radio<'b>> for View<'b> {
+    fn from(r: Radio<'b>) -> View<'b> {
+        use crate::looks::ChoicePart;
+        let Radio { checked, on_click, label: text, accessibility_label, disabled, id, style } = r;
+        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = disabled.unwrap_or_else(|| Rc::new(|_: &Ctx| false));
+        let (d1, d2) = (disabled.clone(), disabled);
+        let c4 = checked.clone();
+        let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
+        let circle_on = circle.selected.clone();
+        let (c1, c2, c3) = (checked.clone(), checked.clone(), checked);
+        let mut root = div().role(Role::Radio).focusable().cursor_pointer().look(&row_look)
+            .state(State::Checked, move |cx| c1(cx))
+            .state(State::Disabled, move |cx| d1(cx))
+            .child(div().look(&circle)
+                .style_with(move |cx, s| { let mut s = s; if c2(cx) { s.refine(&circle_on) } s })
+                .child(crate::rx::show(move |cx| c3(cx), move |_| div().look(&dot).into())));
+        // Choosing the chosen one, or a disabled one, does nothing.
+        if let Some(f) = on_click { root = root.on_click(move |cx| if !d2(cx.cx()) && !c4(cx.cx()) { f(cx) }); }
+        if let Some(text) = &text { root = root.child(div().text_sm().child(label(text))); }
+        if let Some(name) = &accessibility_label { root = root.aria_label(name); }
+        root.style.refine(&style);
+        root.id = id;
+        root.into()
+    }
+}
+
+/// A value between `min` and `max`, in steps, bound to a cell, after the
+/// kit's `Slider`: dragged, clicked, or moved with the arrows, Home and End.
+pub struct Slider<'b> {
+    get: Rc<dyn Fn(&Ctx) -> f32 + 'b>,
+    set: Rc<dyn Fn(&mut Ui<'b>, f32) + 'b>,
+    min: f32,
+    max: f32,
+    step: f32,
+    disabled: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for Slider<'_> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Slider<'b> {
+    pub fn new<H: craft_reactive::Write<'static, Value = f32> + ?Sized>(value: &'b H) -> Self {
+        Slider { get: Rc::new(move |cx: &Ctx| cx[value]), set: Rc::new(move |cx: &mut Ui<'b>, v: f32| cx[value] = v), min: 0.0, max: 100.0, step: 1.0, disabled: None, id: None, style: StyleRefinement::default() }
+    }
+    pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
+    pub fn min(mut self, min: f32) -> Self { self.min = min; self }
+    pub fn max(mut self, max: f32) -> Self { self.max = max; self }
+    pub fn step(mut self, step: f32) -> Self { self.step = step; self }
+    /// Takes no pointer, keys or focus while `f` holds.
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Rc::new(f)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b> From<Slider<'b>> for View<'b> {
+    fn from(s: Slider<'b>) -> View<'b> {
+        use crate::components::slider::{snap, value_at};
+        use crate::looks::SliderPart;
+        let Slider { get, set, min, max, step, disabled, id, style } = s;
+        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = disabled.unwrap_or_else(|| Rc::new(|_: &Ctx| false));
+        // Every way in goes through `put`, which does nothing while disabled.
+        let set = { let disabled = disabled.clone(); Rc::new(move |cx: &mut Ui<'b>, v: f32| if !disabled(cx.cx()) { set(cx, v) }) };
+        let (d1, d2, d3) = (disabled.clone(), disabled.clone(), disabled);
+        let look = |part| kit::<crate::looks::Slider>(&part);
+        let share = { let get = get.clone(); Rc::new(move |cx: &Ctx| { let span = max - min; if span == 0.0 { 0.0 } else { ((get(cx) - min) / span).clamp(0.0, 1.0) } }) };
+        let put = { let set = set.clone(); Rc::new(move |cx: &mut Ui<'b>, v: f32| set(cx, snap(v, min, max, step))) };
+        let (p1, p2, p3, g1, g2, s1, s2) = (put.clone(), put.clone(), put, get.clone(), get, share.clone(), share);
+        let at = move |event: &crate::events::PointerEvent| if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 };
+        let mut root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
+            .state(State::Disabled, move |cx| d1(cx))
+            .tab_stop(move |cx| !d2(cx))
+            .style_with(move |cx, s| if d3(cx) { s.opacity(0.5) } else { s })
+            .aria_value(move |cx| Some([g1(cx), min, max]))
+            .on_mouse_down(crate::events::MouseButton::Left, move |cx, e| p1(cx, value_at(at(e), min, max, step)))
+            .on_mouse_move(move |cx, e| if e.pressed { p2(cx, value_at(at(e), min, max, step)) })
+            .on_key_down(move |cx, event| {
+                let value = g2(cx.cx());
+                let by = if step > 0.0 { step } else { (max - min) / 100.0 };
+                let next = match event.kit_action() {
+                    Some(crate::keymap::KitAction::Left | crate::keymap::KitAction::Down) => value - by,
+                    Some(crate::keymap::KitAction::Right | crate::keymap::KitAction::Up) => value + by,
+                    Some(crate::keymap::KitAction::First) => min,
+                    Some(crate::keymap::KitAction::Last) => max,
+                    _ => return,
+                };
+                p3(cx, next);
+                event.stop_propagation();
+            })
+            .child(div().look(&look(SliderPart::Track)).child(div().look(&look(SliderPart::Fill)).style_with(move |cx, s| s.w(crate::style::relative(s1(cx))))));
+        // The thumb, centered on the value along the track's middle.
+        let thumb = div().look(&look(SliderPart::Thumb)).style_with(move |cx, s| {
+            use crate::view::arrange::{ItemBuilder, OverlayItem};
+            use crate::style::Insets;
+            let mut s = s;
+            s.refine(&OverlayItem::out_of_flow().left(crate::style::relative(s2(cx))).into_spec().base);
+            s.translate_x(-8.0)
+        });
+        root = root.overlay(thumb, |at| at.top(crate::style::relative(0.5)).translate_center_y());
+        root.style.refine(&style);
+        root.id = id;
+        root.into()
+    }
+}
+
+/// One of `items`, bound to a cell of `Option<T>`, after the kit's
+/// `Select`: a trigger showing the choice (or a placeholder) that opens a
+/// listbox below it. Up, Down, Home and End move over enabled options;
+/// choosing closes it; Escape, Tab and a press outside dismiss it.
+pub struct Select<'b, T> {
+    get: Rc<dyn Fn(&Ctx) -> Option<T> + 'b>,
+    set: Rc<dyn Fn(&mut Ui<'b>, Option<T>) + 'b>,
+    items: Rc<dyn Fn(&Ctx) -> Vec<T> + 'b>,
+    disabled_items: Option<Rc<dyn Fn(&T) -> bool + 'b>>,
+    placeholder: String,
+    /// The name assistive technology reads; else the placeholder.
+    accessibility_label: Option<String>,
+    /// A field above the options that filters them.
+    searchable: bool,
+    disabled: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<T> Styled for Select<'_, T> {
+    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> Select<'b, T> {
+    pub fn new<H: craft_reactive::Write<'static, Value = Option<T>> + ?Sized>(value: &'b H) -> Self {
+        Select { get: Rc::new(move |cx: &Ctx| cx[value].clone()), set: Rc::new(move |cx: &mut Ui<'b>, v: Option<T>| cx[value] = v), items: Rc::new(|_: &Ctx| Vec::new()), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, disabled: None, id: None, style: StyleRefinement::default() }
+    }
+    pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Rc::new(move |_: &Ctx| items.clone()); self }
+    /// Items that follow cells; a chosen value no longer among them is
+    /// cleared.
+    pub fn items_with(mut self, f: impl Fn(&Ctx) -> Vec<T> + 'b) -> Self { self.items = Rc::new(f); self }
+    pub fn disabled_items(mut self, f: impl Fn(&T) -> bool + 'b) -> Self { self.disabled_items = Some(Rc::new(f)); self }
+    /// What assistive technology reads instead of the placeholder (which
+    /// still shows).
+    pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
+    /// A field above the options filters them as you type; Enter in it
+    /// takes the first match.
+    pub fn searchable(mut self, on: bool) -> Self { self.searchable = on; self }
+    /// Does not open, or take focus, while `f` holds.
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Rc::new(f)); self }
+    pub fn placeholder(mut self, text: &str) -> Self { self.placeholder = String::from(text); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> From<Select<'b, T>> for View<'b> {
+    fn from(s: Select<'b, T>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
+}
+
+fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
+    use crate::looks::{ListPart, SelectPart};
+    let Select { get, set, items, disabled_items, placeholder, accessibility_label, searchable, disabled, id, style } = s;
+    let open = cx.input(false);
+    let dismissed_by = cx.input(None::<u64>);
+    let anchor = cx.node_ref();
+    let this = cx.this();
+    let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = disabled.unwrap_or_else(|| Rc::new(|_: &Ctx| false));
+    let usable: Rc<dyn Fn(&T) -> bool + 'b> = match disabled_items { Some(f) => Rc::new(move |item: &T| !f(item)), None => Rc::new(|_: &T| true) };
+    // A choice no longer among the items is cleared.
+    { let (items, get, set) = (items.clone(), get.clone(), set.clone());
+      cx.effect(move |cx| get(cx).is_some_and(|v| !items(cx).contains(&v)), move |cx, gone| if gone { set(cx, None) }); }
+    let look = |part| kit::<crate::looks::Select>(&part);
+    let trigger_look = look(SelectPart::Trigger);
+    let placeholder_look = look(SelectPart::Placeholder);
+    let (g1, g2, g3) = (get.clone(), get.clone(), get.clone());
+    let (d1, d2, d3) = (disabled.clone(), disabled.clone(), disabled.clone());
+    let opener = move |cx: &mut Ui<'b>| {
+        if d1(cx.cx()) { return; }
+        let press = crate::events::current_press();
+        if press.is_some() && cx[dismissed_by] == press { return; }
+        let now = !cx[open];
+        cx[open] = now;
+    };
+    let shown_placeholder = placeholder.clone();
+    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(accessibility_label.as_deref().unwrap_or(&placeholder))
+        .aria_value_text(move |cx| g3(cx).map_or_else(String::new, |v| v.to_string()))
+        .state(State::Expanded, move |cx| cx[open])
+        .state(State::Disabled, move |cx| d2(cx))
+        .focusable().cursor_pointer().look(&trigger_look)
+        .style_with(move |cx, s| if d3(cx) { s.opacity(0.5) } else { s })
+        .on_click(opener)
+        .on_key_down(move |cx, event| {
+            if disabled(cx.cx()) { return; }
+            let opens = matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) || matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) || event.key == crate::events::Key::Char(' ');
+            if opens {
+                if !cx[open] { cx[open] = true; }
+                event.stop_propagation();
+            }
+        })
+        .item(div().min_w_0().whitespace_no_wrap().overflow_hidden().text_ellipsis()
+            .style_with(move |cx, s| { let mut s = s; if g1(cx).is_none() { s.refine(&placeholder_look.base) } s })
+            .child(crate::rx::text(move |cx| g2(cx).map_or_else(|| shown_placeholder.clone(), |v| v.to_string()))), |it| it.flex_1())
+        .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
+    trigger.id = id;
+    trigger.style.refine(&style);
+    let lists = cx.alloc((items, usable, get, set));
+    crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open], move |cx| {
+        let (items, usable, get, set) = lists;
+        let option_look = cx.alloc(kit::<crate::looks::List>(&ListPart::Option));
+        // The items as the list opened; the query narrows which show.
+        let all: Rc<Vec<T>> = Rc::new(items(cx.ctx()));
+        let query = cx.input(String::new());
+        let refs: Rc<Vec<_>> = Rc::new(all.iter().map(|_| cx.node_ref()).collect());
+        let matches = { let all = all.clone(); move |cx: &Ctx| -> Vec<usize> {
+            let q = cx[query].to_lowercase();
+            (0..all.len()).filter(|&i| q.is_empty() || all[i].to_string().to_lowercase().contains(&q)).collect()
+        } };
+        let choose = { let set = set.clone(); move |cx: &mut Ui<'_>, item: T| {
+            cx[open] = false;
+            let set = set.clone();
+            crate::rx::enter(cx.ctx(), this, move |cx| set(cx, Some(item)));
+        } };
+        // The next option shown and enabled from `from` in `step`'s
+        // direction, wrapping.
+        let next = { let (all, usable, refs) = (all.clone(), usable.clone(), refs.clone()); move |cx: &Ctx, from: Option<usize>, step: isize| -> Option<usize> {
+            let count = all.len() as isize;
+            if count == 0 { return None; }
+            let start = from.map_or(if step > 0 { -1 } else { count }, |at| at as isize);
+            (1..=count).map(|i| (start + step * i).rem_euclid(count) as usize).find(|&i| usable(&all[i]) && cx[refs[i]].is_some())
+        } };
+        let (k_refs, k_all, k_choose, k_matches, k_usable) = (refs.clone(), all.clone(), choose.clone(), matches.clone(), usable.clone());
+        let width = cx.ctx()[anchor].map_or(180.0, |el| el.bounds().width);
+        let mut list = div().part(crate::name::Part::List).role(Role::Listbox).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1().gap_1()
+            .min_w(crate::style::px(width))
+            .anchored(anchor, crate::graph::Placement::BottomStart, 4.0)
+            .on_dismiss(move |cx| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
+            .on_key_down(move |cx, event| {
+                let current = k_refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
+                // Enter in the search field takes the first match.
+                if searchable && current.is_none() && event.key == crate::events::Key::Enter {
+                    if let Some(&first) = k_matches(cx.cx()).iter().find(|&&i| k_usable(&k_all[i])) { k_choose(cx, k_all[first].clone()); }
+                    event.stop_propagation();
+                    return;
+                }
+                let target = match event.kit_action() {
+                    Some(crate::keymap::KitAction::Down) => next(cx.cx(), current, 1),
+                    Some(crate::keymap::KitAction::Up) => next(cx.cx(), current, -1),
+                    Some(crate::keymap::KitAction::First) if !searchable => next(cx.cx(), None, 1),
+                    Some(crate::keymap::KitAction::Last) if !searchable => next(cx.cx(), None, -1),
+                    Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => { cx[open] = false; event.stop_propagation(); return; }
+                    _ => return,
+                };
+                if let Some(t) = target { if let Some(el) = cx[k_refs[t]] { el.focus(); } }
+                event.stop_propagation();
+            });
+        if searchable {
+            list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(&crate::strings::text(&crate::strings::KitMessage::Search)));
+        }
+        let (r_all, r_refs) = (all.clone(), refs.clone());
+        let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)).collect(), move |row| {
+            let at = row.cx.ctx()[row.item];
+            let item = r_all[at].clone();
+            let chosen_now = get(row.cx.ctx()).as_ref() == Some(&item);
+            let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(r_refs[at]).state(State::Selected, move |_| chosen_now);
+            option.style.refine(&option_look.base);
+            if usable(&item) {
+                let (item, choose) = (item.clone(), choose.clone());
+                option = option.focusable().tab_stop(|_| false).cursor_pointer().look(&option_look.interactions())
+                    .on_click(move |cx| choose(cx, item.clone()));
+            } else {
+                option = option.state(State::Disabled, |_| true);
+                option.style.refine(&option_look.disabled);
+            }
+            option.item(div().whitespace_no_wrap().child(label(&item.to_string())), |it| it.flex_1())
+                .child(div().size_4().child(if chosen_now { crate::rx::icon(crate::components::IconName::Check).into() } else { View::empty() }))
+                .into()
+        });
+        list = list.child(options);
+        crate::rx::portal(list)
+    })).into()
+}
+
+/// A number field for a cell of `Option<f64>`, written the region's way
+/// (`intl::region`). While it has focus it shows the edit form: no
+/// grouping, the region's decimal mark, a plain minus; what is typed stays
+/// as typed, and a partial entry (`-`, `12,`) leaves the value as it was
+/// until it reads as a number. Without focus it shows the display form:
+/// grouped, with `fraction_digits` digits, as `intl::number` writes it
+/// (`-1.234,50` in German, `-1,234.50` in English). Emptied, the value is
+/// `None`.
+pub struct NumberInput<'b> { value: &'b craft_reactive::Input<'static, Option<f64>>, digits: u8, label: Option<String>, id: Option<crate::name::NameId> }
+
+impl<'b> NumberInput<'b> {
+    pub fn new(value: &'b craft_reactive::Input<'static, Option<f64>>) -> Self { NumberInput { value, digits: 2, label: None, id: None } }
+    /// Digits after the decimal mark in the display form.
+    pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
+    /// Its accessible name.
+    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+}
+
+/// The region's decimal mark and grouping mark, read from how it writes a
+/// sample.
+fn number_marks() -> (char, Option<char>) {
+    let decimal = crate::intl::Quantity::decimal(1.5, 1).map(crate::intl::number).and_then(|s| s.chars().find(|c| !c.is_ascii_digit())).unwrap_or('.');
+    let group = crate::intl::number(1_234_567u32).chars().find(|c| !c.is_ascii_digit());
+    (decimal, group)
+}
+
+/// `text` as a number written the region's way (grouping marks and spaces
+/// ignored, either minus), or `None` while it does not read as one.
+fn parse_number(text: &str, decimal: char, group: Option<char>) -> Option<f64> {
+    let mut plain = String::new();
+    for c in text.trim().chars() {
+        match c {
+            '-' | '\u{2212}' => plain.push('-'),
+            c if c == decimal => plain.push('.'),
+            c if Some(c) == group || c.is_whitespace() || c == '\u{a0}' || c == '\u{202f}' => {}
+            c if c.is_ascii_digit() => plain.push(c),
+            _ => return None,
+        }
+    }
+    if plain.ends_with('.') || plain == "-" { return None; }
+    plain.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// `value`'s edit form: the region's decimal mark, no grouping, `-`.
+fn edit_form(value: f64, decimal: char) -> String {
+    let mut s = alloc::format!("{value}");
+    if s.contains('e') { s = alloc::format!("{value:.6}"); }
+    s.replace('.', &decimal.to_string())
+}
+
+impl<'b> From<NumberInput<'b>> for View<'b> {
+    fn from(n: NumberInput<'b>) -> View<'b> {
+        let NumberInput { value, digits, label, id } = n;
+        crate::rx::view(move |cx| {
+            let display = move |v: Option<f64>| v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
+            let start = display(cx.ctx()[value]);
+            let draft = cx.input(start);
+            let editing = cx.input(false);
+            // Not editing: the field shows the display form of the value,
+            // in the region now.
+            cx.effect(move |cx| { crate::rx::env::track(cx, crate::rx::env::Env::Region); (cx[value], cx[editing]) }, move |cx, (v, on)| {
+                let cx = cx.ctx();
+                if !on { let shown = display(v); if cx[draft] != shown { cx[draft] = shown; } }
+            });
+            // Editing: what is typed sets the value when it reads as one.
+            cx.effect(move |cx| (cx[draft].clone(), cx[editing]), move |cx, (text, on)| {
+                if !on { return; }
+                let cx = cx.ctx();
+                let (decimal, group) = number_marks();
+                if text.trim().is_empty() { if cx[value].is_some() { cx[value] = None; } return; }
+                if let Some(v) = parse_number(&text, decimal, group) && cx[value] != Some(v) { cx[value] = Some(v); }
+            });
+            // Editing when the region changes: the edit form is written
+            // again in the new region's marks, so what follows is read the
+            // new way and means the same number.
+            let seen = cx.alloc(core::cell::Cell::new(number_marks()));
+            cx.effect(move |cx| { crate::rx::env::track(cx, crate::rx::env::Env::Region); }, move |cx, ()| {
+                let marks = number_marks();
+                if seen.replace(marks) == marks { return; }
+                let cx = cx.ctx();
+                if cx[editing] { cx[draft] = cx[value].map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
+            });
+            let mut input = crate::rx::text_input::TextInput::new(draft);
+            if let Some(l) = &label { input = input.label(l); }
+            let mut root = div().on_focus_within(move |cx, on| {
+                let cx = cx.ctx();
+                cx[editing] = on;
+                // Focus switches the field to the edit form of the value.
+                if on { let (decimal, _) = number_marks(); cx[draft] = cx[value].map(|v| edit_form(v, decimal)).unwrap_or_default(); }
+            }).child(input);
+            root.id = id;
+            root.into()
+        })
+    }
+}

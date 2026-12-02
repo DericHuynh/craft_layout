@@ -55,6 +55,10 @@ pub mod op {
     /// `alpha`: a group composited at `alpha`, closed by `POP_CLIP`.
     pub const PUSH_LAYER: u32 = crate::wire::PUSH_LAYER;
     pub const PUSH_TRANSFORM: u32 = crate::wire::PUSH_TRANSFORM;
+    /// `x y`: whole device pixels what follows moves by (`i32` bits).
+    pub const SHIFT: u32 = crate::wire::SHIFT;
+    /// `x y w h opacity image`: an image (`crate::image`) over the box.
+    pub const IMAGE: u32 = crate::wire::IMAGE;
 }
 
 fn color(color: Rgba) -> u32 {
@@ -137,14 +141,106 @@ pub fn encode_frame(frame: &Frame, background: Rgba, out: &mut Vec<u32>, icons: 
     *out = writer.finish();
 }
 
+/// Passes as a frame (see [`encode_frame`]): each rectangle cleared to
+/// `clear` and its pass replayed. No rectangles, no words.
+fn encode_passes(rects: &[crate::damage::IRect], passes: &[Scene], clear: Rgba, out: &mut Vec<u32>, icons: &mut Vec<&'static str>) {
+    if rects.is_empty() {
+        return;
+    }
+    let mut writer = Writer::new(Vec::new(), color(clear), false);
+    for (rect, pass) in rects.iter().zip(passes) {
+        writer.begin_pass([rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32));
+        encode_ops(pass, &mut writer, icons);
+    }
+    out.extend(writer.finish());
+}
+
+/// Write a composited frame's layers to `out` (replacing its words), for a
+/// host that keeps the root's pixels in a canvas of its own and composites
+/// (`web/craft-canvas.js`, `drawLayers`). Integers are `i32` bits, colors
+/// RGBA8, rectangles `x0 y0 x1 y1`, frames as [`encode_frame`] writes them
+/// (length first; 0 for none):
+///
+/// - `n`, then per layer: `id clear offset_x offset_y clip`, the composite
+///   (`0 alpha 0` a blend, `0 alpha 1 a b c d origin_x origin_y` a blend
+///   through a transform, `1 alpha color rect` one color, `2` settled),
+///   `n_evict tiles…`, `n_tiles tiles…`, its raster frame (its damage, in
+///   its space, cleared to `clear`), and when settled `n_interior rects…`
+///   and its rim frame (drawn onto the canvas, not cleared);
+/// - `n_retired ids…`;
+/// - `n_composite rects…`: where the canvas is composited again.
+pub fn encode_layers(frame: &Frame, out: &mut Vec<u32>, icons: &mut Vec<&'static str>) {
+    let rect = |out: &mut Vec<u32>, r: &crate::damage::IRect| out.extend([r.x0, r.y0, r.x1, r.y1].map(|v| v as u32));
+    let tiles = |out: &mut Vec<u32>, tiles: &[(i32, i32)]| {
+        out.push(tiles.len() as u32);
+        for &(x, y) in tiles {
+            out.extend([x as u32, y as u32]);
+        }
+    };
+    let framed = |out: &mut Vec<u32>, words: Vec<u32>| {
+        out.push(words.len() as u32);
+        out.extend(words);
+    };
+    out.clear();
+    out.push(frame.layers.len() as u32);
+    for layer in &frame.layers {
+        out.extend([layer.id, color(layer.clear), layer.offset.0 as u32, layer.offset.1 as u32]);
+        rect(out, &layer.clip);
+        match &layer.composite {
+            graph::Composite::Blend { alpha, transform } => {
+                out.extend([0, alpha.to_bits()]);
+                match transform {
+                    Some(t) => {
+                        out.push(1);
+                        out.extend([t.matrix[0], t.matrix[1], t.matrix[2], t.matrix[3], t.origin[0], t.origin[1]].map(f32::to_bits));
+                    }
+                    None => out.push(0),
+                }
+            }
+            graph::Composite::Solid { color: fill, rect: at, alpha } => {
+                out.extend([1, alpha.to_bits(), color(*fill)]);
+                rect(out, at);
+            }
+            graph::Composite::Split { .. } => out.push(2),
+        }
+        tiles(out, &layer.evict);
+        tiles(out, &layer.tiles);
+        let mut raster = Vec::new();
+        encode_passes(&layer.damage, &layer.passes, layer.clear, &mut raster, icons);
+        framed(out, raster);
+        if let graph::Composite::Split { interior, rim, rim_passes } = &layer.composite {
+            out.push(interior.len() as u32);
+            for r in interior {
+                rect(out, r);
+            }
+            let mut words = Vec::new();
+            encode_passes(rim, rim_passes, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, &mut words, icons);
+            framed(out, words);
+        }
+    }
+    out.push(frame.retired.len() as u32);
+    out.extend(frame.retired.iter().copied());
+    out.push(frame.composite.len() as u32);
+    for r in &frame.composite {
+        rect(out, r);
+    }
+}
+
 fn encode_ops(scene: &Scene, out: &mut Writer, icons: &mut Vec<&'static str>) {
     let mut e = Encoder { out, icons, words: Vec::new() };
     for paint in &scene.ops {
         match paint {
-            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, shadows, opacity } => {
+            PaintOp::Shift { x, y } => {
+                e.out.push(op::SHIFT);
+                e.out.push(*x as u32);
+                e.out.push(*y as u32);
+            }
+            PaintOp::Quad { bounds, background, border, border_color, dashed, radius, corners, shadows, opacity } => {
                 e.out.push(op::QUAD);
                 e.bounds(bounds);
                 e.radii(radius);
+                // The corners' superellipse exponent: 2 round.
+                e.f(*corners);
                 e.f(*opacity);
                 // Background: 0 none, 1 solid color, 2 linear (angle),
                 // 3 radial (center), 4 conic (from, center); gradients then
@@ -276,10 +372,17 @@ fn encode_ops(scene: &Scene, out: &mut Writer, icons: &mut Vec<&'static str>) {
                 let id = e.icon(data);
                 e.out.push(id);
             }
-            PaintOp::PushClip { bounds, radius } => {
+            PaintOp::Image { bounds, image, opacity } => {
+                e.out.push(op::IMAGE);
+                e.bounds(bounds);
+                e.f(*opacity);
+                e.out.push(*image);
+            }
+            PaintOp::PushClip { bounds, radius, corners } => {
                 e.out.push(op::PUSH_CLIP);
                 e.bounds(bounds);
                 e.radii(radius);
+                e.f(*corners);
             }
             PaintOp::PushLayer { opacity } => {
                 e.out.push(op::PUSH_LAYER);
@@ -319,6 +422,8 @@ pub struct WebApp {
     #[cfg(feature = "std")]
     checked: Option<Option<FullPaint>>,
     frame: Vec<u32>,
+    /// With compositing on, the frame's layers (`encode_layers`).
+    layers: Vec<u32>,
     icons: Vec<&'static str>,
     time: Option<f64>,
     outline: Rc<[f32]>,
@@ -326,14 +431,10 @@ pub struct WebApp {
 }
 
 impl WebApp {
-    /// Mount `app` in a window of `width` × `height` logical pixels.
-    pub fn new(width: f32, height: f32, app: impl for<'a> FnOnce(crate::reactive::Cx<'a>) -> crate::view::View<'a>) -> Self {
-        Self::with_harness(Harness::new(width, height, app))
-    }
-
-    /// Mount `view` in a scope under `cx` (see [`Harness::mount`]).
-    pub fn mount<'a>(cx: crate::reactive::Cx<'a>, width: f32, height: f32, view: crate::view::View<'a>) -> Self {
-        Self::with_harness(Harness::mount(cx, width, height, view))
+    /// A window of `width` × `height` logical pixels running `app` (see
+    /// [`Harness::rx`]).
+    pub fn rx(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        Self::with_harness(Harness::rx(width, height, app))
     }
 
     fn with_harness(harness: Harness) -> Self {
@@ -342,6 +443,7 @@ impl WebApp {
             #[cfg(feature = "std")]
             checked: None,
             frame: Vec::new(),
+            layers: Vec::new(),
             icons: Vec::new(),
             time: None,
             outline: Rc::from(Vec::new()),
@@ -353,38 +455,62 @@ impl WebApp {
     /// page's `devicePixelRatio`. Edges land on whole device pixels, so
     /// borders and backgrounds stay crisp.
     pub fn set_pixel_scale(&mut self, scale: f32) {
+        self.harness.enter_window();
         graph::with(|graph| graph.set_pixel_scale(Some(scale)));
     }
 
     /// The window changed size. Resizing a canvas clears it, so the next
     /// frame always redraws.
     pub fn resize(&mut self, width: f32, height: f32) {
+        self.harness.enter_window();
         self.harness.resize(width, height);
         graph::with(|graph| graph.paint_dirty = true);
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32, modifiers: Modifiers) {
+        self.harness.enter_window();
         self.pointer = (x, y);
         events::pointer_move(x, y, modifiers);
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+        self.harness.enter_window();
         events::pointer_down(x, y, button, modifiers);
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+        self.harness.enter_window();
         events::pointer_up(x, y, button, modifiers);
     }
 
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) {
+        self.harness.enter_window();
         events::wheel(x, y, (dx, dy), modifiers);
     }
 
+    /// A touch: `kind` 0 move, 1 down, 2 up, 3 cancel, at time `t`
+    /// (milliseconds). A drag past the slop scrolls; a quick one flings.
+    pub fn touch(&mut self, kind: u32, x: f32, y: f32, t: f64) {
+        self.harness.enter_window();
+        self.pointer = (x, y);
+        match kind {
+            0 => events::touch_move(x, y, t),
+            1 => events::touch_down(x, y, t),
+            2 => events::touch_up(x, y, t),
+            _ => events::touch_cancel(),
+        }
+        if events::flinging() {
+            graph::with(|graph| graph.paint_dirty = true);
+        }
+    }
+
     pub fn key_down(&mut self, key: Key, modifiers: Modifiers) {
+        self.harness.enter_window();
         events::key_down(key, modifiers);
     }
 
     pub fn type_text(&mut self, text: &str) {
+        self.harness.enter_window();
         events::type_text(text);
     }
 
@@ -392,20 +518,25 @@ impl WebApp {
     /// frame commands when anything visible changed since the last frame:
     /// the damage and the operations that repaint it.
     pub fn frame(&mut self, now: f64) -> Option<&[u32]> {
+        self.harness.enter_window();
         let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
         self.time = Some(now);
         self.harness.advance(elapsed);
         if graph::with(|graph| graph.paint_dirty) != Some(true) {
             return None;
         }
+        // Shifts travel as whole device pixels (`op::SHIFT`): the canvas
+        // moves pixels exactly, as a composited layer does.
         let frame = graph::with(|graph| graph.paint_frame())?;
         #[cfg(feature = "std")]
         if let Some(previous) = &mut self.checked {
+            let scale = graph::with(|graph| graph.scale).unwrap_or(1.0);
+            let resolved = frame.clone().resolved(scale);
             let result = graph::with(|graph| {
                 let after = graph.full_paint();
                 let result = match previous.as_ref() {
-                    Some(before) => graph::check_frame(graph, before, &after, &frame),
-                    None if frame.full => graph::check_frame(graph, &after, &after, &frame),
+                    Some(before) => graph::check_frame(graph, before, &after, &resolved),
+                    None if resolved.full => graph::check_frame(graph, &after, &after, &resolved),
                     None => Err("the first checked frame must repaint everything".into()),
                 };
                 *previous = Some(after);
@@ -418,6 +549,15 @@ impl WebApp {
         let background = graph::with(|graph| graph.background)?;
         self.frame.clear();
         encode_frame(&frame, background, &mut self.frame, &mut self.icons);
+        self.layers.clear();
+        if frame.composited {
+            // Composited: the root's passes (possibly none) go to its own
+            // canvas, and the layers say what to show over it.
+            if self.frame.is_empty() {
+                self.frame = Writer::new(core::mem::take(&mut self.frame), color(background), false).finish();
+            }
+            encode_layers(&frame, &mut self.layers, &mut self.icons);
+        }
         #[cfg(feature = "std")]
         if self.checked.is_some() && !self.frame.is_empty() {
             assert!(crate::wire::validate(&self.frame), "an encoded frame breaks the frame grammar (crate::wire)");
@@ -425,11 +565,26 @@ impl WebApp {
         (!self.frame.is_empty()).then_some(&self.frame[..])
     }
 
+    /// When to call [`frame`](Self::frame) next if no input comes (see
+    /// [`Harness::next_wakeup`](crate::app::Harness::next_wakeup)).
+    pub fn next_wakeup(&mut self) -> crate::app::Wakeup {
+        self.harness.enter_window();
+        self.harness.next_wakeup()
+    }
+
+    /// The last frame's layers when compositing is on (see
+    /// [`encode_layers`]); empty otherwise.
+    pub fn layers(&self) -> &[u32] {
+        self.harness.enter_window();
+        &self.layers
+    }
+
     /// Repaint the whole canvas at the next frame.
     /// Advance to `now` and return the incremental frame (damage and a pass
     /// per damage rectangle) with the background, for a renderer that draws
     /// passes itself (the WebGPU one), or `None` when nothing changed.
     pub fn frame_passes(&mut self, now: f64) -> Option<(crate::graph::Frame, crate::style::Rgba)> {
+        self.harness.enter_window();
         let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
         self.time = Some(now);
         self.harness.advance(elapsed);
@@ -442,6 +597,7 @@ impl WebApp {
     }
 
     pub fn repaint_all(&mut self) {
+        self.harness.enter_window();
         graph::with(|graph| graph.invalidate_all());
     }
 
@@ -453,6 +609,7 @@ impl WebApp {
     #[doc(hidden)]
     #[cfg(feature = "std")]
     pub fn check_frames(&mut self) {
+        self.harness.enter_window();
         self.checked = Some(None);
         graph::with(|graph| graph.invalidate_all());
     }
@@ -460,17 +617,20 @@ impl WebApp {
     /// A glyph's outline in ems, y up: `0 x y` move, `1 x y` line,
     /// `2 cx cy x y` quadratic, `3 c1x c1y c2x c2y x y` cubic, `4` close.
     pub fn glyph_outline(&mut self, font: u32, glyph: u32) -> &[f32] {
+        self.harness.enter_window();
         self.outline = graph::with(|graph| graph.glyph_outline(font, glyph)).unwrap_or_else(|| Rc::from(Vec::new()));
         &self.outline
     }
 
     /// An icon's SVG path data, by the id frames refer to it with.
     pub fn icon(&self, id: u32) -> &'static str {
+        self.harness.enter_window();
         self.icons.get(id as usize).copied().unwrap_or("")
     }
 
     /// Whether the pointer is over something clickable, for the cursor.
     pub fn pointer_cursor(&self) -> bool {
+        self.harness.enter_window();
         let (x, y) = self.pointer;
         graph::with(|graph| {
             let Some(hit) = graph.hit(x, y) else { return false };
@@ -483,12 +643,14 @@ impl WebApp {
     /// invisible DOM over the canvas (`syncAccessibility` in
     /// `web/craft-canvas.js`).
     pub fn accessibility_json(&mut self) -> String {
+        self.harness.enter_window();
         crate::a11y::to_json(&self.harness.accessibility())
     }
 
     /// Assistive technology acted on node `id`: 0 activates it (a click at
     /// its center), 1 focuses it.
     pub fn a11y_action(&mut self, id: u64, action: u32) {
+        self.harness.enter_window();
         let Some(el) = graph::with(|graph| graph.from_a11y_id(id)).flatten() else { return };
         match action {
             // A click on the element itself, whatever is drawn over it.
@@ -500,44 +662,52 @@ impl WebApp {
     /// A developer's description of the element at `(x, y)` and its
     /// ancestors (devtools: `craftInspect(x, y)` in the browser console).
     pub fn inspect(&mut self, x: f32, y: f32) -> String {
+        self.harness.enter_window();
         crate::app::settle();
         graph::with(|graph| graph.hit(x, y).map(|el| graph.inspect(el))).flatten().unwrap_or_default()
     }
 
     /// The selected text, for the platform's copy (`crate::editing`).
     pub fn copy_text(&mut self) -> Option<String> {
+        self.harness.enter_window();
         crate::editing::copy_text()
     }
 
     /// The selected text, removed from the field it was in (cut).
     pub fn cut_text(&mut self) -> Option<String> {
+        self.harness.enter_window();
         crate::editing::cut_text()
     }
 
     /// The platform pasted `text`.
     pub fn paste(&mut self, text: &str) {
+        self.harness.enter_window();
         crate::editing::paste(text);
     }
 
     /// An input method is composing `text` (EditContext's text update).
     pub fn compose(&mut self, text: &str) {
+        self.harness.enter_window();
         crate::editing::compose(text);
     }
 
     /// An input method committed `text`.
     pub fn commit(&mut self, text: &str) {
+        self.harness.enter_window();
         crate::editing::commit(text);
     }
 
     /// Where the focused field's caret is, in logical pixels, for the input
     /// method's candidate window.
     pub fn ime_rect(&mut self) -> Option<crate::paint::Bounds> {
+        self.harness.enter_window();
         crate::app::settle();
         crate::editing::ime_rect()
     }
 
     /// The underlying harness, for queries such as element bounds.
     pub fn harness(&mut self) -> &mut Harness {
+        self.harness.enter_window();
         &mut self.harness
     }
 }
@@ -554,14 +724,14 @@ mod tests {
 
     impl crate::name::IdKey for Ids {}
 
-    use super::*;
-    use crate::prelude::*;
+    use super::{WebApp, op};
+    use crate::rx::prelude::*;
 
     #[test]
     fn frames_encode_only_when_something_changes() {
-        let (_root, ()) = root(|cx| {
-        let count = cx.signal(0);
-        let mut app = WebApp::mount(cx, 200.0, 100.0, column().id(Ids::Count).p_2().child(text(move || count.get().to_string())).into_view());
+        let count = HostCell::new(0i32);
+        let c = count.clone();
+        let mut app = WebApp::rx(200.0, 100.0, move |_| column().id(Ids::Count).p_2().child(text(move |cx| alloc::format!("{}", c.get(cx)))).into());
         let first = app.frame(0.0).expect("the first frame").to_vec();
         // The first frame repaints the whole canvas in one pass.
         assert_eq!(&first[..4], &[op::DAMAGE, first[1], 1, 1]);
@@ -575,14 +745,13 @@ mod tests {
         let rect = &next[4..8];
         let (width, height) = (rect[2] as i32 - rect[0] as i32, rect[3] as i32 - rect[1] as i32);
         assert!(width < 16 && height < 20, "damage {width} x {height}");
-        });
     }
 
     /// Glyph placement runs vector kernels on wasm with `simd128` and scalar
     /// loops elsewhere; both must place every glyph at the same bits.
     #[test]
     fn glyph_placement_is_identical_on_every_target() {
-        let mut app = WebApp::new(320.0, 600.0, |_| {
+        let mut app = WebApp::rx(320.0, 600.0, |_| {
             column()
                 .p_3()
                 .gap_2()
@@ -592,7 +761,7 @@ mod tests {
                         .when(i % 2 == 1, |div| div.text_center().font_semibold())
                         .child("Kerning: AVA Wave. Ligatures: office, fluffy. Wrapped at break opportunities, placed in runs.")
                 }))
-                .into_view()
+                .into()
         });
         let _ = app.frame(0.0);
         let scene = app.harness().paint();
@@ -607,7 +776,7 @@ mod tests {
 
     #[test]
     fn glyph_outlines_are_available_for_encoded_glyphs() {
-        let mut app = WebApp::new(200.0, 100.0, |_| column().child("Hi").into_view());
+        let mut app = WebApp::rx(200.0, 100.0, |_| column().child("Hi").into());
         let frame = app.frame(0.0).unwrap().to_vec();
         let at = frame.iter().position(|&word| word == op::GLYPHS).unwrap();
         let (font, count, glyph) = (frame[at + 1], frame[at + 6], frame[at + 7]);

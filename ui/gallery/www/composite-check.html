@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>2D compositing self-check</title>
+  <style>html, body { margin: 0; height: 100%; overflow: hidden; } canvas { display: block; width: 100vw; height: 100vh; }</style>
+</head>
+<body>
+  <canvas id="app" tabindex="0"></canvas>
+  <pre id="result">running</pre>
+  <script type="module">
+    // The 2D canvas host compositing (`run(..., { composite: true })`):
+    // the Controls page scrolls; after each scroll the incremental frame is
+    // compared with a composited full repaint of the same state at the same
+    // time ("self", which must be 0) and with a flat full repaint ("flat":
+    // Chromium's 2D rasterizer rounds device coordinates in float32, so
+    // curves can antialias differently at another whole-pixel offset; see
+    // ui/COMPOSITOR.md §9). Build the gallery (gallery/build.sh), serve
+    // www/, and run, for example:
+    //   chromium --headless=new --disable-gpu --window-size=980,1894 \
+    //     --force-device-scale-factor=2.25 --virtual-time-budget=120000 \
+    //     --dump-dom http://127.0.0.1:8000/composite-check.html
+    import init from './craft_ui_gallery.js';
+    import { run } from './craft-canvas.js';
+    const report = (text) => { document.getElementById('result').textContent = text; };
+    window.addEventListener('error', (e) => report(`ERROR ${e.message}`));
+    window.addEventListener('unhandledrejection', (e) => report(`ERROR ${e.reason}`));
+    try {
+      const exports = await init();
+      const canvas = document.getElementById('app');
+      const app = await run(canvas, exports, { manual: true, composite: true });
+      const k = app.exports;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const ctx = canvas.getContext('2d');
+      let now = 0;
+      const tick = (n = 1) => { for (let i = 0; i < n; i++) { now += 16; app.tick(now); } };
+      tick(5);
+      k.craft_pointer(0, 100, 170, 0, 0); k.craft_pointer(1, 100, 170, 0, 0); k.craft_pointer(2, 100, 170, 0, 0);
+      tick(60);
+      const read = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const compare = (a, b) => { let n = 0, max = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d) { n++; if (d > max) max = d; } } return [n, max]; };
+      const [w, h] = [canvas.width / devicePixelRatio, canvas.height / devicePixelRatio];
+      const steps = [24, 300, 7.5, 900, -50, -333, 120, 2000, -24, -5000];
+      const out = [];
+      let composited = 0;
+      for (let s = 0; s < steps.length; s++) {
+        k.craft_wheel(w * 0.6, h * 0.5, 0, steps[s], 0);
+        tick(2);
+        composited += k.craft_layers_len() > 7 ? 1 : 0;
+        const a = read();
+        k.craft_repaint_all();
+        app.tick(now);
+        const full = read();
+        k.craft_compositing(false);
+        app.tick(now);
+        const flat = read();
+        k.craft_compositing(true);
+        app.tick(now);
+        const [n, max] = compare(a, full);
+        const [fn, fmax] = compare(a, flat);
+        out.push(`${s}: self ${n}/${max} flat ${fn}/${fmax}`);
+      }
+      report(`RESULT composited_steps=${composited} ${out.join(' | ')}`);
+    } catch (e) {
+      report(`ERROR ${e.message} ${e.stack}`);
+    }
+  </script>
+</body>
+</html>

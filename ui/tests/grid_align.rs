@@ -2,7 +2,7 @@
 //! their alignment with their content height (CSS `align-items` and
 //! `align-self` in a grid).
 
-use craft_ui::prelude::*;
+use craft_ui::rx::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {
@@ -12,18 +12,18 @@ enum Ids {
 }
 impl IdKey for Ids {}
 
-fn cells<'a>(grid: Div<'a, Grid>) -> View<'a> {
+fn cells<'a>(grid: Element<'a>) -> View<'a> {
     grid.grid_cols(3)
         .w(px(300.0))
         .child(column().id(Ids::Tall).h(px(40.0)))
         .child(column().id(Ids::Short).child(column().h(px(10.0))))
         .item(column().id(Ids::End).child(column().h(px(10.0))), |it| it.self_end())
-        .into_view()
+        .into()
 }
 
 #[test]
 fn grid_items_stretch_down_their_row() {
-    let app = Harness::new(400.0, 200.0, |_| cells(grid()));
+    let app = Harness::rx(400.0, 200.0, |_| cells(grid()));
     let short = app.bounds(Ids::Short);
     assert_eq!((short.y, short.height), (0.0, 40.0), "stretched");
     let end = app.bounds(Ids::End);
@@ -32,7 +32,7 @@ fn grid_items_stretch_down_their_row() {
 
 #[test]
 fn grid_items_sit_at_the_grids_alignment() {
-    let app = Harness::new(400.0, 200.0, |_| cells(grid().items_center()));
+    let app = Harness::rx(400.0, 200.0, |_| cells(grid().items_center()));
     let short = app.bounds(Ids::Short);
     assert_eq!((short.y, short.height), (15.0, 10.0), "centered in its cell");
     assert_eq!(app.bounds(Ids::Short).width, 100.0, "still across its column");
@@ -42,7 +42,7 @@ fn grid_items_sit_at_the_grids_alignment() {
 /// Row templates: rows sized from the grid's height, as columns are.
 #[test]
 fn grid_rows_size_the_rows() {
-    let app = Harness::new(400.0, 400.0, |_| {
+    let app = Harness::rx(400.0, 400.0, |_| {
         grid()
             .grid_cols(2)
             .grid_rows(&[Track::px(20.0), Track::fr(1.0)])
@@ -52,7 +52,7 @@ fn grid_rows_size_the_rows() {
             .child(column().id(Ids::Tall))
             .child(column())
             .child(column().id(Ids::Short))
-            .into_view()
+            .into()
     });
     assert_eq!((app.bounds(Ids::Tall).y, app.bounds(Ids::Tall).height), (0.0, 20.0));
     assert_eq!((app.bounds(Ids::Short).y, app.bounds(Ids::Short).height), (30.0, 100.0), "the rest of the height");

@@ -57,6 +57,11 @@ pub enum Role in role_views {
     Group,
     /// Present only for its children: not exposed itself.
     Presentation,
+    /// A live region whose changes are announced politely: a result
+    /// count, the selected result (`Element::live`).
+    Status,
+    /// An application's menu bar: its items open menus.
+    MenuBar,
 }
 }
 
@@ -73,11 +78,11 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 37] = [
+        const ROLES: [Role; 39] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
-            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region,
+            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -99,6 +104,8 @@ impl Role {
             Role::Dialog => "dialog",
             Role::AlertDialog => "alertdialog",
             Role::Alert => "alert",
+            Role::Status => "status",
+            Role::MenuBar => "menubar",
             Role::Radio => "radio",
             Role::RadioGroup => "radiogroup",
             Role::Slider => "slider",
@@ -178,6 +185,8 @@ pub struct A11yNode {
     pub(crate) element: crate::graph::El,
     pub(crate) element_id: Option<crate::name::Id>,
     pub(crate) label_message: Option<crate::name::NameId>,
+    /// A live region: its changes are announced (`Element::live`).
+    pub live: bool,
 }
 
 crate::open_enum! {
@@ -295,6 +304,9 @@ pub fn to_json(nodes: &[A11yNode]) -> String {
         let b = node.bounds;
         out.push_str(&alloc::format!(",\"x\":{},\"y\":{},\"w\":{},\"h\":{}", b.x, b.y, b.width, b.height));
         out.push_str(&alloc::format!(",\"focusable\":{},\"focused\":{}", node.focusable, node.focused));
+        if node.live {
+            out.push_str(",\"live\":\"polite\"");
+        }
         if let Some(checked) = node.checked {
             out.push_str(&alloc::format!(",\"checked\":{checked}"));
         }
