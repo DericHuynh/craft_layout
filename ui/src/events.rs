@@ -873,8 +873,10 @@ crate::local::window_local! {
 
 /// How far (logical pixels) a finger moves before its press becomes a pan.
 pub const TOUCH_SLOP: f32 = 8.0;
-/// The fling keeps this much of its speed per 16 ms.
-const FLING_DECAY: f32 = 0.95;
+/// The fling keeps this much of its speed per 16 ms: 0.998 a millisecond,
+/// as Safari's momentum scrolling (a flick at 1.5 px/ms coasts about
+/// 750 px over two seconds, as a browser's does).
+const FLING_DECAY: f32 = 0.968;
 /// Below this speed (pixels per millisecond) a fling stops.
 const FLING_STOP: f32 = 0.02;
 

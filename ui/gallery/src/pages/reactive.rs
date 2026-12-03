@@ -160,11 +160,19 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Avatar, Button};
     let players = cx.input(vec![("Ada", 920u32), ("Grace", 870), ("Alan", 810), ("Edsger", 760), ("Barbara", 700)]);
+    let round = cx.input(0u32);
     let shuffle = move |cx: &mut rx::Ui<'b>| {
-        // Each score moves to the player above: a new leader every time.
-        let mut scores: Vec<u32> = cx[players].iter().map(|p| p.1).collect();
-        scores.rotate_left(1);
-        for (player, score) in cx[players].iter_mut().zip(scores) { player.1 = score; }
+        // New scores each round (the same round gives the same scores), and
+        // the last player jumps to the lead: the order and the points change.
+        cx[round] += 1;
+        let r = cx[round];
+        let n = cx[players].len();
+        for (i, player) in cx[players].iter_mut().enumerate() {
+            let noise = (r.wrapping_mul(2654435761) ^ (i as u32).wrapping_mul(40503)) % 120;
+            player.1 = 500 + noise * 3 + i as u32;
+        }
+        let last = cx[players].iter().enumerate().min_by_key(|(_, p)| p.1).map_or(n - 1, |(i, _)| i);
+        cx[players][last].1 = 900 + r % 90;
     };
     let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
     let rows = rx::div().gap_1().child(rx::each(ranked, |p: &(&'static str, u32)| p.0, move |rx::Row { cx, item, index }| {

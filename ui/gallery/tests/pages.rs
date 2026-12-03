@@ -226,7 +226,12 @@ fn reactivity_shows_optimistic_items_ranks_ratings_failures_and_a_measure() {
     assert!(app.harness().bounds("Ada").y < app.harness().bounds("Barbara").y, "Ada leads");
     app.harness().click("#Rx::Shuffle");
     step(&mut app, 16.0);
-    assert!(app.harness().bounds("Barbara").y < app.harness().bounds("Ada").y, "Barbara has Ada's 920 now");
+    let ink = |app: &mut WebApp, text: &str| app.harness().text_inks().into_iter().find(|(t, _)| t == text).map(|(_, b)| b.y).unwrap_or_else(|| panic!("no {text:?}"));
+    assert!((ink(&mut app, "901 pts") - ink(&mut app, "#1")).abs() < 8.0, "the new top score is ranked #1");
+    assert!(app.harness().exists("901 pts") && !app.harness().exists("920 pts"), "with new points: {:?}", app.harness().texts().into_iter().filter(|t| t.ends_with("pts")).collect::<Vec<_>>());
+    app.harness().click("#Rx::Shuffle");
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("902 pts") && !app.harness().exists("901 pts"), "and again");
     // Repeat: a rating, and skeleton rows by count.
     app.harness().click("#Rx::Star(4)");
     step(&mut app, 16.0);

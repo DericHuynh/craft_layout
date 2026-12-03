@@ -479,3 +479,47 @@ fn row59_two_shortcuts_one_command_and_a_menu_bar() {
     assert!(open_menu(&app).is_empty(), "choosing closed the menu");
     keymap::reset();
 }
+
+/// A flick keeps its momentum as a browser's does, in a scroll container
+/// and in a virtual list alike: at 1.5 px/ms it coasts on for well over a
+/// second and several hundred pixels after the finger lifts.
+#[test]
+fn a_flick_coasts_like_a_browsers_in_lists_and_virtual_lists() {
+    for virtual_list in [false, true] {
+        let mut web = WebApp::rx(400.0, 800.0, move |cx| {
+            if virtual_list {
+                let list = craft_ui::rx::virtual_list(cx, |_| 2000, 40.0, |row| {
+                    let i = row.cx.ctx()[row.item];
+                    column().h(px(40.0)).child(format!("Row {i}")).into()
+                });
+                column().child(list.id(Ids::List).h(px(800.0))).into()
+            } else {
+                column().id(Ids::List).h(px(800.0)).overflow_y_scroll()
+                    .children((0..2000u32).map(|i| column().h(px(40.0)).child(format!("Row {i}"))))
+                    .into()
+            }
+        });
+        web.frame(0.0);
+        let top = |web: &mut WebApp| {
+            let inks = web.harness().text_inks();
+            let (text, b) = inks.iter().filter(|(t, _)| t.starts_with("Row ")).min_by(|a, b| a.1.y.total_cmp(&b.1.y)).unwrap().clone();
+            text[4..].parse::<f32>().unwrap() * 40.0 - b.y
+        };
+        let (x, y0, speed) = (200.0, 700.0, 1.5f32);
+        let mut t = 100.0;
+        web.touch(1, x, y0, t);
+        for i in 1..=10 { t += 16.0; web.touch(0, x, y0 - speed * 16.0 * i as f32, t); web.frame(t); }
+        web.touch(2, x, y0 - speed * 160.0, t);
+        let lifted = top(&mut web);
+        let mut now = t;
+        let mut frames = 0;
+        while craft_ui::events::flinging() && frames < 1000 {
+            now += 16.0;
+            web.frame(now);
+            frames += 1;
+        }
+        let coasted = top(&mut web) - lifted;
+        assert!(frames * 16 > 1500, "virtual {virtual_list}: it coasts over a second and a half: {} ms", frames * 16);
+        assert!(coasted > 600.0, "virtual {virtual_list}: and on for several hundred pixels: {coasted}");
+    }
+}
