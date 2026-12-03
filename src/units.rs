@@ -49,6 +49,38 @@ pub(crate) open spec fn value(l: Lu) -> int {
     l.0 as int
 }
 
+/// +∞ and −∞: the `i64` extremes, which finite lengths never reach (they
+/// stay within `±FINITE`).
+pub(crate) open spec fn is_inf(l: Lu) -> bool {
+    l.0 == i64::MAX || l.0 == i64::MIN
+}
+
+/// The bound finite lengths keep: one below the infinities.
+pub(crate) open spec fn finite_bound() -> int {
+    i64::MAX as int - 1
+}
+
+/// `x` within the finite range.
+pub(crate) open spec fn clamp_finite(x: int) -> int {
+    if x > finite_bound() { finite_bound() } else if x < -finite_bound() { -finite_bound() } else { x }
+}
+
+/// The sum with infinities absorbing, as floats do: an infinite operand
+/// gives its infinity (+∞ + −∞ gives +∞, where a float gives NaN: layout
+/// never adds opposite infinities, and a defined answer keeps it total).
+pub(crate) open spec fn add_spec(a: Lu, b: Lu) -> int {
+    if a.0 == i64::MAX || b.0 == i64::MAX { i64::MAX as int }
+    else if a.0 == i64::MIN || b.0 == i64::MIN { i64::MIN as int }
+    else { clamp_finite(value(a) + value(b)) }
+}
+
+/// The difference with infinities absorbing: `a − b` is `a + (−b)`.
+pub(crate) open spec fn sub_spec(a: Lu, b: Lu) -> int {
+    if a.0 == i64::MAX || b.0 == i64::MIN { i64::MAX as int }
+    else if a.0 == i64::MIN || b.0 == i64::MAX { i64::MIN as int }
+    else { clamp_finite(value(a) - value(b)) }
+}
+
 /// `n / d` rounded to the nearest integer, ties to even (`d > 0`).
 pub(crate) open spec fn round_div(n: int, d: int) -> int
     recommends d > 0,
@@ -158,6 +190,22 @@ proof fn floor_total_nonneg(s: Seq<i64>)
 
 } // verus!
 
+/// `x` within the finite range (short of the infinities).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures r as int == clamp_finite(x as int),
+    no_unwind
+))]
+fn clamp_finite_i128(x: i128) -> i64 {
+    if x > i64::MAX as i128 - 1 {
+        i64::MAX - 1
+    } else if x < -(i64::MAX as i128 - 1) {
+        -(i64::MAX - 1)
+    } else {
+        x as i64
+    }
+}
+
 /// `x` within the `i64` bounds.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -177,23 +225,47 @@ fn clamp_i128(x: i128) -> i64 {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Lu {
     pub(crate) const ZERO: Lu = Lu(0);
+    /// +∞: unbounded space, a Max that is not set.
+    pub(crate) const INFINITY: Lu = Lu(i64::MAX);
+    /// −∞.
+    pub(crate) const NEG_INFINITY: Lu = Lu(i64::MIN);
 
-    /// The sum, saturated.
+    /// Whether it is +∞ or −∞.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == is_inf(self), no_unwind))]
+    pub(crate) fn is_infinite(self) -> bool {
+        self.0 == i64::MAX || self.0 == i64::MIN
+    }
+
+    /// The sum, with infinities absorbing and finite results saturated
+    /// short of them.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-        ensures value(r) == clamp(value(self) + value(other)),
+        ensures value(r) == add_spec(self, other),
         no_unwind
     ))]
     pub(crate) fn add(self, other: Lu) -> Lu {
-        Lu(clamp_i128(self.0 as i128 + other.0 as i128))
+        if self.0 == i64::MAX || other.0 == i64::MAX {
+            Lu::INFINITY
+        } else if self.0 == i64::MIN || other.0 == i64::MIN {
+            Lu::NEG_INFINITY
+        } else {
+            Lu(clamp_finite_i128(self.0 as i128 + other.0 as i128))
+        }
     }
 
-    /// The difference, saturated.
+    /// The difference, with infinities absorbing and finite results
+    /// saturated short of them.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-        ensures value(r) == clamp(value(self) - value(other)),
+        ensures value(r) == sub_spec(self, other),
         no_unwind
     ))]
     pub(crate) fn sub(self, other: Lu) -> Lu {
-        Lu(clamp_i128(self.0 as i128 - other.0 as i128))
+        if self.0 == i64::MAX || other.0 == i64::MIN {
+            Lu::INFINITY
+        } else if self.0 == i64::MIN || other.0 == i64::MAX {
+            Lu::NEG_INFINITY
+        } else {
+            Lu(clamp_finite_i128(self.0 as i128 - other.0 as i128))
+        }
     }
 
     /// The larger.
@@ -214,21 +286,30 @@ impl Lu {
         if self.0 <= other.0 { self } else { other }
     }
 
-    /// `self · num / den`, rounded half to even and saturated: ratios,
-    /// percentages, weights.
+    /// `self · num / den`, rounded half to even and saturated short of the
+    /// infinities: ratios, percentages, weights. An infinity times a
+    /// positive ratio stays itself, times a negative one flips, times zero
+    /// is zero.
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         requires 0 < den <= u32::MAX as i64, -(u32::MAX as int) <= num <= u32::MAX as int,
-        ensures value(r) == clamp(round_div(value(self) * num, den as int)),
+        ensures
+            !is_inf(self) ==> value(r) == clamp_finite(round_div(value(self) * num, den as int)),
+            is_inf(self) && num == 0 ==> value(r) == 0,
+            is_inf(self) && num > 0 ==> r == self,
+            is_inf(self) && num < 0 ==> is_inf(r) && r != self,
         no_unwind
     ))]
     pub(crate) fn scaled(self, num: i64, den: i64) -> Lu {
+        if self.0 == i64::MAX || self.0 == i64::MIN {
+            return if num == 0 { Lu::ZERO } else if num > 0 { self } else if self.0 == i64::MAX { Lu::NEG_INFINITY } else { Lu::INFINITY };
+        }
         #[cfg(verus_keep_ghost)]
         proof! {
             assert(-0x8000_0000_0000_0000_0000_0000 <= (self.0 as int) * (num as int) <= 0x8000_0000_0000_0000_0000_0000) by (nonlinear_arith)
                 requires i64::MIN <= self.0 <= i64::MAX, -0x1_0000_0000 <= num <= 0x1_0000_0000;
         }
         let product = self.0 as i128 * num as i128;
-        Lu(clamp_i128(round_div_i128(product, den as i128)))
+        Lu(clamp_finite_i128(round_div_i128(product, den as i128)))
     }
 }
 
@@ -494,8 +575,14 @@ mod tests {
         assert_eq!(to_px(Lu(5).scaled(1, 2)), 2.0 * unit);
         assert_eq!(to_px(Lu(-3).scaled(1, 2)), -2.0 * unit);
         assert_eq!(to_px(px(30.0).scaled(1, 3)), 10.0);
-        assert_eq!(Lu(i64::MAX).add(Lu(1)), Lu(i64::MAX));
-        assert_eq!(Lu(i64::MIN).sub(Lu(1)), Lu(i64::MIN));
+        // Infinities absorb; finite results saturate short of them.
+        assert_eq!(Lu::INFINITY.sub(px(10.0)), Lu::INFINITY);
+        assert_eq!(Lu::INFINITY.add(px(-10.0)), Lu::INFINITY);
+        assert_eq!(Lu(i64::MAX - 1).add(Lu(5)), Lu(i64::MAX - 1));
+        assert!(!Lu(i64::MAX - 1).add(Lu(5)).is_infinite());
+        assert_eq!(Lu::ZERO.sub(Lu::INFINITY), Lu::NEG_INFINITY);
+        assert_eq!(Lu::INFINITY.scaled(1, 2), Lu::INFINITY);
+        assert_eq!(Lu::INFINITY.scaled(0, 2), Lu::ZERO);
     }
 
     #[test]
