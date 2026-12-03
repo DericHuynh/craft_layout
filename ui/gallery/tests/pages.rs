@@ -240,3 +240,48 @@ fn reactivity_shows_optimistic_items_ranks_ratings_failures_and_a_measure() {
     // On settled: measured once, after layout.
     assert!(!app.harness().exists("Not measured yet"), "measured after the first layout");
 }
+
+/// Overlays leave nothing behind as they go, at a phone's width: a dialog
+/// closing, and the newest of two toasts dismissed, each frame of their
+/// exits checked against a full repaint.
+#[test]
+fn overlays_leave_nothing_behind_as_they_go() {
+    let mut app = WebApp::rx(400.0, 860.0, gallery);
+    app.check_frames();
+    let mut now = 0.0;
+    let mut frames = |app: &mut WebApp, ms: f64| {
+        let mut left = ms;
+        while left > 0.0 {
+            app.harness().advance(16.0);
+            now += 16.0;
+            app.frame(now);
+            left -= 16.0;
+        }
+    };
+    app.frame(0.0);
+    app.harness().click(craft_ui_gallery::Page::Controls);
+    frames(&mut app, 300.0);
+    let at = app.harness().bounds("#Ids::OpenDelete");
+    app.harness().scroll("#Ids::Content", at.y - 300.0);
+    frames(&mut app, 100.0);
+    app.harness().click("#Ids::OpenDelete");
+    frames(&mut app, 400.0);
+    app.harness().click("Delete");
+    frames(&mut app, 600.0);
+    assert!(!app.harness().exists("#Ids::DeleteDialog"), "the dialog closed");
+    app.harness().click("#Ids::Notify");
+    frames(&mut app, 100.0);
+    app.harness().click("#Ids::Notify");
+    frames(&mut app, 400.0);
+    // The newest toast is the lowest; its Close goes, the older stays.
+    let mut closes: Vec<_> = app.harness().text_inks().into_iter().filter(|(t, _)| t == "Close").map(|(_, b)| b).collect();
+    closes.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(closes.len(), 2, "two toasts: {closes:?}");
+    let newest = closes[1];
+    let (x, y) = (newest.x + newest.width / 2.0, newest.y + newest.height / 2.0);
+    app.pointer_down(x, y, craft_ui::events::MouseButton::Left, Default::default());
+    app.pointer_up(x, y, craft_ui::events::MouseButton::Left, Default::default());
+    frames(&mut app, 800.0);
+    let left: Vec<_> = app.harness().text_inks().into_iter().filter(|(t, _)| t == "Close").collect();
+    assert_eq!(left.len(), 1, "one toast left: {left:?}");
+}

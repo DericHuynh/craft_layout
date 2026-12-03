@@ -494,3 +494,62 @@ fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f
     }
     craft_ui::set_compositing(false);
 }
+
+/// At a phone's size: the delete dialog closing as a toast comes in, then
+/// the newest of two toasts dismissed while the older slides down. Every
+/// frame composited equals a full repaint (no ghost of a toast, no flash).
+#[test]
+fn overlays_going_at_a_phone_size_leave_exact_frames() {
+    let Some(mut gpu) = Gpu::headless() else { return };
+    let (w, h, scale) = (400.0f32, 860.0f32, 2.0f32);
+    let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
+    let frames = Target::new(&gpu.device, dw, dh);
+    let reference = Target::new(&gpu.device, dw, dh);
+    let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
+    app.set_pixel_scale(scale);
+    craft_ui::set_compositing(true);
+    let mut now = 0.0;
+    gpu.draw_frame(&mut app, now, &frames, scale);
+    app.harness().click(Page::Controls);
+    for _ in 0..30 {
+        now += 16.0;
+        gpu.draw_frame(&mut app, now, &frames, scale);
+    }
+    let at = app.harness().bounds("#Ids::OpenDelete").y;
+    app.harness().scroll(craft_ui::app::Target::Point(w * 0.5, h * 0.5), at - 300.0);
+    let mut step = |app: &mut WebApp, gpu: &mut Gpu, now: &mut f64, what: &str, n: usize| {
+        for i in 0..n {
+            *now += 16.0;
+            if let Some((frame, background)) = app.frame_passes(*now) {
+                gpu.draw_passes(app, &frame, background, &frames, scale);
+            }
+            gpu.draw(app, &reference, scale);
+            let (a, b) = (gpu.read(&frames), gpu.read(&reference));
+            // A fade blends its layer once, the flat frame each member:
+            // a level or two apart is rounding, more is a wrong pixel.
+            let off = a.chunks(4).zip(b.chunks(4)).enumerate().find(|(_, (p, q))| p.iter().zip(q.iter()).any(|(u, v)| u.abs_diff(*v) > 6));
+            if let Some((at, (p, q))) = off {
+                let (x, y) = (at as u32 % dw, at as u32 / dw);
+                let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+                save_png(&dir.join("phone.png"), dw, dh, &a).unwrap();
+                save_png(&dir.join("phone-reference.png"), dw, dh, &b).unwrap();
+                panic!("{what}, frame {i}: pixel ({x}, {y}) composited {p:?}, full repaint {q:?}; images in {}", dir.display());
+            }
+        }
+    };
+    step(&mut app, &mut gpu, &mut now, "scrolled", 10);
+    app.harness().click("#Ids::OpenDelete");
+    step(&mut app, &mut gpu, &mut now, "dialog opening", 30);
+    app.harness().click("Delete");
+    step(&mut app, &mut gpu, &mut now, "dialog closing", 40);
+    app.harness().click("#Ids::Notify");
+    step(&mut app, &mut gpu, &mut now, "first toast", 10);
+    app.harness().click("#Ids::Notify");
+    step(&mut app, &mut gpu, &mut now, "second toast", 30);
+    let mut closes: Vec<_> = app.harness().text_inks().into_iter().filter(|(t, _)| t == "Close").map(|(_, b)| b).collect();
+    closes.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let newest = *closes.last().unwrap();
+    app.harness().click(craft_ui::app::Target::Point(newest.x + newest.width / 2.0, newest.y + newest.height / 2.0));
+    step(&mut app, &mut gpu, &mut now, "newest toast dismissed", 40);
+    craft_ui::set_compositing(false);
+}

@@ -1145,9 +1145,13 @@ impl Graph {
                     }
                 }
             } else {
+                // Where it shows now or showed last frame: content that
+                // moved inside it (a toast sliding down its stack) leaves
+                // the old place, outside where it shows now, to recomposite.
                 let layer = &self.compositor.layers[i];
+                let reach = before.map_or(shown, |b| damage::union(&shown, &b.at));
                 for r in &damage_rects {
-                    let r = damage::intersection(&layer.to_canvas(r), &shown);
+                    let r = damage::intersection(&damage::intersection(&layer.to_canvas(r), &reach), &damage::intersection(&clip, &canvas));
                     if !damage::is_empty(&r) {
                         damage::add_damage::<crate::memory::Heap>(&mut composite, r);
                     }
@@ -1177,6 +1181,10 @@ impl Graph {
                 }
             }
         }
+        // Disjoint: a renderer composites each rectangle in turn, and
+        // where two overlapped, whatever blends (a fading layer, a settled
+        // layer's rim) would be blended twice there.
+        let composite = disjoint(composite);
         // Settled effect layers: one blend, as painted directly.
         for (i, lf) in out.iter_mut().enumerate() {
             let layer = &self.compositor.layers[i];
@@ -1197,6 +1205,27 @@ impl Graph {
         }
         (out, composite)
     }
+}
+
+/// The pixels of `rects`, each once: every rectangle less those before it.
+fn disjoint(rects: Vec<IRect>) -> Vec<IRect> {
+    let mut out: Vec<IRect> = Vec::with_capacity(rects.len());
+    for r in rects {
+        let mut pieces = vec![r];
+        for kept in &out {
+            let mut next = Vec::with_capacity(pieces.len());
+            for p in pieces {
+                if damage::is_empty(&damage::intersection(&p, kept)) {
+                    next.push(p);
+                } else {
+                    damage::subtract::<crate::memory::Heap>(&p, kept, &mut next);
+                }
+            }
+            pieces = next.into_iter().filter(|p| !damage::is_empty(p)).collect();
+        }
+        out.extend(pieces);
+    }
+    out
 }
 
 /// What a frame does to one layer.
