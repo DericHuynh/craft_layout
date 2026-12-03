@@ -33,8 +33,8 @@ pub(crate) open spec fn other_axis(axis: Axis) -> Axis {
     if axis is X { Y } else { X }
 }
 
-pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: Num, ratio: Num) -> Num {
-    if main is X { F::product(cross, ratio) } else { F::quotient(cross, ratio) }
+pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: Num, ratio: f32) -> Num {
+    if main is X { F::scaled(cross, ratio) } else { F::divided(cross, ratio) }
 }
 
 pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross: Axis, inner: Num) -> Option<Num> {
@@ -42,7 +42,7 @@ pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross
     if params.reframed() { None } else {
     match on_axis(params.size, cross) {
         Size::Fill => Some(subtract_margins::<F>(inner, margin_pair::<F>(params, cross))),
-        Size::Frac(fraction) => Some(F::product(inner, fraction)),
+        Size::Frac(fraction) => Some(F::scaled(inner, fraction)),
         _ => None,
     }
     }
@@ -50,7 +50,7 @@ pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross
 
 pub(crate) open spec fn stack_regular<F: FrameFloat>(params: LayoutParams, main: Axis, cross: Num) -> Option<(Num, bool)> {
     match on_axis(params.size, main) {
-        Size::Pixels(size) => Some((size, true)),
+        Size::Pixels(size) => Some((F::length_value(size), true)),
         Size::AspectRatio(ratio) => Some((aspect::<F>(main, cross, ratio), false)),
         _ => None,
     }
@@ -107,7 +107,7 @@ fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Nu
             let [start, end] = *params.margin.component(cross);
             inside_margins::<F>(inner, [F::margin(start), F::margin(end)])
         }
-        Size::Frac(fraction) => crate::units::scale(inner, fraction),
+        Size::Frac(fraction) => F::scale(inner, fraction),
         _ => return None,
     };
     if F::finite(size) { Some(size) } else { None }
@@ -117,7 +117,7 @@ fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Nu
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == aspect::<F>(main, cross, ratio), no_unwind))]
 pub(crate) fn aspect_size<F: FrameFloat>(main: Axis, cross: Num, ratio: f32) -> Num {
-    if matches!(main, X) { crate::units::scale(cross, ratio) } else { crate::units::divide_by(cross, ratio) }
+    if matches!(main, X) { F::scale(cross, ratio) } else { F::divide_by(cross, ratio) }
 }
 
 impl NodeLayoutData {
@@ -160,7 +160,7 @@ impl NodeLayoutData {
         }
         let cross_size = stack_leaf_cross::<F>(params, cross, inner_cross)?;
         let (size, level, pixel) = match main_size {
-            Size::Pixels(size) => (crate::units::from_px(size), 0, true),
+            Size::Pixels(size) => (F::length(size), 0, true),
             Size::AspectRatio(ratio) => {
                 let size = aspect_size::<F>(main, cross_size, ratio);
                 (size, 4, false)

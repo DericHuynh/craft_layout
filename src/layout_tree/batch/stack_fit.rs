@@ -139,7 +139,7 @@ impl StackFit {
         } else if let Some(stack) = crate::arrangement::stack(&params.children_layout) {
             let gaps = if stack.axis == axis {
                 sizing_finish::stack_gap_total::<RustFloat>(
-                    stack.spacing,
+                    crate::units::from_px(stack.spacing),
                     frame.records[row].n_placed_children,
                 )
             } else {

@@ -91,7 +91,7 @@ pub(crate) struct Overlay;
 pub(crate) struct Sequence {
     pub axis: Axis,
     pub arrange: Arrange,
-    pub spacing: Num,
+    pub spacing: f32,
     pub lines: Option<Lines>,
 }
 
@@ -106,8 +106,8 @@ pub(crate) struct Sequence {
 pub(crate) struct Grid<'a> {
     pub columns: &'a MainAxisCellSize,
     pub main_axis: Axis,
-    pub spacing_x: Num,
-    pub spacing_y: Num,
+    pub spacing_x: f32,
+    pub spacing_y: f32,
     pub backfill: bool,
     pub lanes: bool,
     pub sized_x: bool,
@@ -142,9 +142,9 @@ pub(crate) fn arranged_with(layout: &ChildrenLayout, sized_x: bool, sized_y: boo
     match layout {
         ChildrenLayout::Free => Arranged::Overlay(Overlay),
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } =>
-            Arranged::Sequence(Sequence { axis: *axis, arrange: *arrange, spacing: crate::units::from_px(*spacing), lines: *lines }),
+            Arranged::Sequence(Sequence { axis: *axis, arrange: *arrange, spacing: *spacing, lines: *lines }),
         ChildrenLayout::Grid { columns, main_axis, spacing_x, spacing_y, backfill, lanes } =>
-            Arranged::Grid(Grid { columns, main_axis: *main_axis, spacing_x: crate::units::from_px(*spacing_x), spacing_y: crate::units::from_px(*spacing_y), backfill: *backfill, lanes: *lanes, sized_x, sized_y }),
+            Arranged::Grid(Grid { columns, main_axis: *main_axis, spacing_x: *spacing_x, spacing_y: *spacing_y, backfill: *backfill, lanes: *lanes, sized_x, sized_y }),
     }
 }
 
@@ -507,7 +507,7 @@ pub(crate) fn counted_axis_of(layout: &ChildrenLayout) -> Option<Axis> {
 pub(crate) struct Stack {
     pub(crate) axis: Axis,
     pub(crate) arrange: Arrange,
-    pub(crate) spacing: Num,
+    pub(crate) spacing: f32,
 }
 
 /// A wrapping sequence's policies (`wrap`).
@@ -517,7 +517,7 @@ pub(crate) struct Stack {
 pub(crate) struct Wrap {
     pub(crate) axis: Axis,
     pub(crate) arrange: Arrange,
-    pub(crate) spacing: Num,
+    pub(crate) spacing: f32,
     pub(crate) lines: Lines,
 }
 
@@ -531,7 +531,7 @@ pub(crate) fn stack(layout: &ChildrenLayout) -> Option<Stack> {
     match *layout {
         ChildrenLayout::Free => None,
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } => match lines {
-            None => Some(Stack { axis, arrange, spacing: crate::units::from_px(spacing) }),
+            None => Some(Stack { axis, arrange, spacing }),
             Some(_) => None,
         },
         ChildrenLayout::Grid { columns: _, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ } => None,
@@ -547,7 +547,7 @@ pub(crate) fn wrap(layout: &ChildrenLayout) -> Option<Wrap> {
     match *layout {
         ChildrenLayout::Free => None,
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } => match lines {
-            Some(lines) => Some(Wrap { axis, arrange, spacing: crate::units::from_px(spacing), lines }),
+            Some(lines) => Some(Wrap { axis, arrange, spacing, lines }),
             None => None,
         },
         ChildrenLayout::Grid { columns: _, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ } => None,

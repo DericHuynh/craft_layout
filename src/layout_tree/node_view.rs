@@ -142,7 +142,7 @@ impl<'a, T> NodeView<'a, T> {
                 let parent = self.parent().map(|parent| *parent.params());
                 let column = self.grid_cell().map_or(0, |cell| cell[0]);
                 let (tracks, gap) = self.resolved_window(false)
-                    .unwrap_or_else(|| crate::sizing_finish::subgrid_of(params, parent.as_ref(), column));
+                    .unwrap_or_else(|| { let (tracks, gap) = crate::sizing_finish::subgrid_of(params, parent.as_ref(), column); (tracks, from_px(gap)) });
                 spacing[main] = gap;
                 Some(tracks)
             }
@@ -168,7 +168,7 @@ impl<'a, T> NodeView<'a, T> {
                 let parent = self.parent().map(|parent| *parent.params());
                 let row = self.grid_cell().map_or(0, |cell| cell[1]);
                 let (tracks, gap) = self.resolved_window(true)
-                    .unwrap_or_else(|| crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row));
+                    .unwrap_or_else(|| { let (tracks, gap) = crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row); (tracks, from_px(gap)) });
                 spacing[axis] = gap;
                 Some(tracks)
             } else {

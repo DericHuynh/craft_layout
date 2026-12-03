@@ -25,8 +25,8 @@ pub open spec fn rows<I,E>(buffer: Buffer<I,E>, run: Run) -> Seq<(I,E,bool)> {
     Seq::new(run.len as nat, |n: int| (buffer.ids[n], buffer.edges[n], marked(run.dirty, n as usize)))
 }
 
-pub open spec fn published_rows<I,E>(ids: Seq<I>, snapped: Seq<E>, mask: u8, origin: [f32; 2])
-    -> Seq<(I,E,bool,[f32; 2])> {
+pub open spec fn published_rows<I,E>(ids: Seq<I>, snapped: Seq<E>, mask: u8, origin: [crate::units::Num; 2])
+    -> Seq<(I,E,bool,[crate::units::Num; 2])> {
     Seq::new(ids.len(), |i: int| (ids[i], snapped[i], marked(mask, i as usize), origin))
 }
 

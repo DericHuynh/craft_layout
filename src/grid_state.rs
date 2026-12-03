@@ -300,11 +300,11 @@ impl WidthRounding for RustWidthRounding {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures key.columns > 0, no_unwind))]
 pub(crate) fn width_key<M: WidthRounding>(inner: Num, width: Num, gap: Num) -> WidthKey {
-    let step = width + gap;
-    if step == Num::ZERO {
+    let step = width.add(gap);
+    if step.0 == 0 {
         WidthKey { tracks: Num::ONE, columns: 1 }
     } else {
-        M::floor_columns((inner + gap) / step)
+        M::floor_columns((inner.add(gap)).div(step))
     }
 }
 

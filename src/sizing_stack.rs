@@ -331,7 +331,7 @@ pub(crate) open spec fn preserved_reads(before: spec_fn(int) -> u32, after: spec
             (#[trigger] after(key)) == kernel::IN_PROGRESS || after(key) == kernel::SOLVED
 }
 
-proof fn step_keeps_ready_words(search: dfs::Search, edges: dfs::Edges, initial: spec_fn(int) -> Seq<u32>, key: int)
+proof fn step_keeps_ready_words(search: dfs::Search, edges: dfs::Edges, initial: spec_fn(int) -> Seq<crate::units::Word>, key: int)
     requires search.todo.len() > 0,
         (search.state)(key) == kernel::IN_PROGRESS || (search.state)(key) == kernel::SOLVED,
     ensures (dfs::step(search, edges, initial, None).next.state)(key) == kernel::IN_PROGRESS
@@ -543,7 +543,7 @@ pub(crate) fn finish_worklist<W: SizingWork + ?Sized>(work: &mut W, opened: W::O
         proof! {
             let prior = saved@.1;
             let rest = pending(work, tasks);
-            let init = |_: int| Seq::<u32>::empty();
+            let init = |_: int| Seq::<crate::units::Word>::empty();
             assert(prior.todo.first() == task_key::<W>(task));
             assert(rest.todo =~= prior.todo.drop_first());
             assert(rest.state == prior.state);
@@ -565,7 +565,7 @@ pub(crate) fn finish_worklist<W: SizingWork + ?Sized>(work: &mut W, opened: W::O
         }
         #[cfg(verus_keep_ghost)]
         proof! {
-            let init = |_: int| Seq::<u32>::empty();
+            let init = |_: int| Seq::<crate::units::Word>::empty();
             let after = dfs::step(saved@.1, work.edges(), init, None).next;
             assert(pending(work, tasks).todo =~= after.todo);
             assert(pending(work, tasks).state =~= after.state);

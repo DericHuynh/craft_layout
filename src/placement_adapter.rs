@@ -50,16 +50,15 @@ pub(crate) proof fn same_published_edges<F: FrameFloat>(
         forall|axis: int, edge: int| 0 <= axis < 2 && 0 <= edge < 2 ==> {
             let a = #[trigger] F::word(left@[axis]@[edge]);
             let b = F::word(right@[axis]@[edge]);
-            a == b || crate::input_words::layout_nan(a) && crate::input_words::layout_nan(b)
+            a == b
         },
     ensures forall|axis: int, edge: int| 0 <= axis < 2 && 0 <= edge < 2 ==>
         #[trigger] F::word(left_output@[axis]@[edge]) == F::word(right_output@[axis]@[edge]),
 {
     assert forall|axis: int, edge: int| 0 <= axis < 2 && 0 <= edge < 2 implies
         #[trigger] F::word(left_output@[axis]@[edge]) == F::word(right_output@[axis]@[edge]) by {
-        let a = F::word(left@[axis]@[edge]);
-        let b = F::word(right@[axis]@[edge]);
-        crate::input_words::stable_layout_words(a, b);
+        F::word_roundtrip(left@[axis]@[edge]);
+        F::word_roundtrip(right@[axis]@[edge]);
     }
 }
 }
@@ -263,14 +262,16 @@ pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(style =>
     ensures style.layout == params.children_layout,
-        style.padding == [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)],
+        style.padding == [[F::length_value(params.padding.x[0]), F::length_value(params.padding.x[1])],
+            [F::length_value(params.padding.y[0]), F::length_value(params.padding.y[1])]],
         style.flipped == [params.children_origin_flipped.x, params.children_origin_flipped.y],
         style.contour == params.contour_spacing, style.items is None,
     no_unwind
 ))]
-pub(crate) fn parent_style(params: &LayoutParams) -> ParentStyle {
+pub(crate) fn parent_style<F: FrameFloat>(params: &LayoutParams) -> ParentStyle {
     ParentStyle {
-        layout: params.children_layout, padding: [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)],
+        layout: params.children_layout,
+        padding: [[F::length(params.padding.x[0]), F::length(params.padding.x[1])], [F::length(params.padding.y[0]), F::length(params.padding.y[1])]],
         flipped: [params.children_origin_flipped.x, params.children_origin_flipped.y],
         contour: params.contour_spacing,
         items: None,
@@ -306,7 +307,7 @@ pub(crate) fn clear_work<T: Records + ?Sized>(tree: &mut T, id: T::Id) {
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<u32> {
-    match scale { Some(value) => Some(crate::units::f32_word(value)), None => None }
+    match scale { Some(value) => Some(F::declared_word(value)), None => None }
 }
 }
 
@@ -320,7 +321,7 @@ pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<
 ))]
 pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<f32>, dirty: &mut bool, next: Option<f32>) {
     let changed = match (*current, next) {
-        (Some(current), Some(next)) => crate::units::f32_bits(current) != crate::units::f32_bits(next),
+        (Some(current), Some(next)) => F::declared_bits(current) != F::declared_bits(next),
         (None, None) => false,
         _ => true,
     };

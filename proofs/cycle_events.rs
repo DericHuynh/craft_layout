@@ -7,7 +7,7 @@ verus! {
 /// slot consumes the ordered values currently visible to that invocation. An
 /// in-progress read thus sees exactly the same provisional bits as full DFS.
 pub enum Event {
-    Begin { key:int, provisional:Seq<u32> },
+    Begin { key:int, provisional:Seq<crate::units::Word> },
     Finish { key:int, reads:Seq<int> },
 }
 
@@ -20,10 +20,10 @@ impl Event {
     }
 }
 
-pub type Storage = Map<int,Seq<u32>>;
-pub type Compute = spec_fn(int,Seq<Seq<u32>>) -> Seq<u32>;
+pub type Storage = Map<int,Seq<crate::units::Word>>;
+pub type Compute = spec_fn(int,Seq<Seq<crate::units::Word>>) -> Seq<crate::units::Word>;
 
-pub open spec fn arguments(reads:Seq<int>, state:Storage) -> Seq<Seq<u32>> {
+pub open spec fn arguments(reads:Seq<int>, state:Storage) -> Seq<Seq<crate::units::Word>> {
     Seq::new(reads.len(),|i:int| state[reads[i]])
 }
 pub open spec fn replay(events:Seq<Event>, initial:Storage, eval:Compute) -> Storage

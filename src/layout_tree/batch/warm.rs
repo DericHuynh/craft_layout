@@ -295,7 +295,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                             DirectSize::ViewportFrac => host.data.window_size[axis],
                             DirectSize::ParentFrac => host.parent_inner(parent, axis),
                             _ => {
-                                let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(Num::ZERO, |stack| stack.spacing);
+                                let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(Num::ZERO, |stack| crate::units::from_px(stack.spacing));
                                 let count = host.records[parent].n_placed_children;
                                 let gaps =
                                     sizing_finish::stack_gap_total::<RustFloat>(spacing, count);

@@ -81,7 +81,7 @@ pub(crate) struct Scratch {
 #[cfg(verus_keep_ghost)]
 verus! {
 /// The provisional value each slot's readers see on a back edge.
-pub type Provisional = spec_fn(int) -> Seq<u32>;
+pub type Provisional = spec_fn(int) -> Seq<crate::units::Word>;
 
 /// Each pair with its producer and reader exchanged.
 pub open spec fn swap(es: Seq<(usize, usize)>) -> Seq<(usize, usize)> {
@@ -116,7 +116,7 @@ pub open spec fn gas(roots: Seq<usize>, ready: Seq<bool>, es: Seq<(usize, usize)
 
 /// The full solver's search transcript, and whether it ran to the end.
 pub open spec fn transcript(roots: Seq<usize>, ready: Seq<bool>, es: Seq<(usize, usize)>, n: int,
-    provisional: spec_fn(int) -> Seq<u32>) -> (Seq<Event>, bool)
+    provisional: spec_fn(int) -> Seq<crate::units::Word>) -> (Seq<Event>, bool)
 {
     dfs::drive(start(roots, ready), inputs_of(es, n), provisional, None, everything(), gas(roots, ready, es, n))
 }
@@ -193,7 +193,7 @@ pub open spec fn open_listed(stack: Seq<(usize, usize)>, st: Seq<u8>, n: int) ->
 
 /// The transcript so far is well formed with the back edges reported so far.
 #[verifier::opaque]
-pub open spec fn formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>, out: Seq<(usize, usize)>) -> bool {
+pub open spec fn formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<crate::units::Word>, out: Seq<(usize, usize)>) -> bool {
     well_formed(events, provisional, cut_by(out))
 }
 
@@ -237,7 +237,7 @@ pub open spec fn visits_only(bottom: Seq<Task>, n: int) -> bool {
 /// The search's facts between steps.
 pub open spec fn searching(st: Seq<u8>, stack: Seq<(usize, usize)>, offsets: Seq<usize>, inputs: Seq<usize>,
     ready: Seq<bool>, n: int, g: Edges, bottom: Seq<Task>, search: Search, events: Seq<Event>,
-    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>) -> bool
+    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>) -> bool
 {
     &&& st.len() == n && ready.len() == n && 0 <= n <= usize::MAX && values_ok(st) && rows_hold(offsets, inputs, g, n)
     &&& offsets.len() == n + 1
@@ -527,7 +527,7 @@ pub open spec fn recorded(reported: Seq<(usize, usize)>, out: Seq<(usize, usize)
 }
 
 /// The exec search's transcript is a prefix of the model's, which runs to the end.
-pub open spec fn driving(first: Search, model: Search, g: Edges, provisional: spec_fn(int) -> Seq<u32>, n: int,
+pub open spec fn driving(first: Search, model: Search, g: Edges, provisional: spec_fn(int) -> Seq<crate::units::Word>, n: int,
     events: Seq<Event>, total: nat, fuel: nat) -> bool
 {
     let rest = dfs::drive(model, g, provisional, None, everything(), fuel);
@@ -630,7 +630,7 @@ proof fn frames_top(stack: Seq<(usize, usize)>, offsets: Seq<usize>, inputs: Seq
 }
 
 proof fn begin_search(st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, roots: Seq<usize>,
-    n: int, g: Edges, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>)
+    n: int, g: Edges, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>)
     requires
         st.len() == n, ready.len() == n, 0 <= n <= usize::MAX, out.len() == 0, rows_hold(offsets, inputs, g, n),
         offsets.len() == n + 1,
@@ -664,7 +664,7 @@ proof fn begin_search(st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>, read
 }
 
 /// The search takes the model's next step.
-proof fn take_step(first: Search, model: Search, g: Edges, provisional: spec_fn(int) -> Seq<u32>, n: int,
+proof fn take_step(first: Search, model: Search, g: Edges, provisional: spec_fn(int) -> Seq<crate::units::Word>, n: int,
     events: Seq<Event>, total: nat, fuel: nat)
     requires driving(first, model, g, provisional, n, events, total, fuel), model.todo.len() > 0,
     ensures
@@ -712,7 +712,7 @@ proof fn rest_visits(bottom: Seq<Task>, rest: Seq<Task>, n: int)
 
 proof fn stack_facts(st: Seq<u8>, stack: Seq<(usize, usize)>, offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>,
     n: int, g: Edges, bottom: Seq<Task>, model: Search, events: Seq<Event>, out: Seq<(usize, usize)>,
-    provisional: spec_fn(int) -> Seq<u32>)
+    provisional: spec_fn(int) -> Seq<crate::units::Word>)
     requires searching(st, stack, offsets, inputs, ready, n, g, bottom, model, events, out, provisional), stack.len() > 0,
     ensures ({
         let top = stack.last();
@@ -733,7 +733,7 @@ proof fn stack_facts(st: Seq<u8>, stack: Seq<(usize, usize)>, offsets: Seq<usize
 /// Taking a root that is open or done.
 proof fn root_reused(st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges,
     bottom: Seq<Task>, rest: Seq<Task>, model: Search, events: Seq<Event>, out: Seq<(usize, usize)>,
-    provisional: spec_fn(int) -> Seq<u32>, root: int)
+    provisional: spec_fn(int) -> Seq<crate::units::Word>, root: int)
     requires
         searching(st, Seq::empty(), offsets, inputs, ready, n, g, bottom, model, events, out, provisional),
         bottom.len() > 0, bottom.first() == Task::Visit(root), bottom.drop_first() == rest,
@@ -755,7 +755,7 @@ proof fn root_reused(st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>, ready
 /// Taking an unseen ready root.
 proof fn root_ready(before: Seq<u8>, st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int,
     g: Edges, bottom: Seq<Task>, rest: Seq<Task>, model: Search, events: Seq<Event>, out: Seq<(usize, usize)>,
-    provisional: spec_fn(int) -> Seq<u32>, root: int)
+    provisional: spec_fn(int) -> Seq<crate::units::Word>, root: int)
     requires
         searching(before, Seq::empty(), offsets, inputs, ready, n, g, bottom, model, events, out, provisional),
         bottom.len() > 0, bottom.first() == Task::Visit(root), bottom.drop_first() == rest,
@@ -830,7 +830,7 @@ proof fn settled(before: Seq<u8>, st: Seq<u8>, ready: Seq<bool>, n: int, g: Edge
 /// Opening an unseen root that is not ready.
 proof fn root_open(before: Seq<u8>, st: Seq<u8>, stack: Seq<(usize, usize)>, offsets: Seq<usize>, inputs: Seq<usize>,
     ready: Seq<bool>, n: int, g: Edges, bottom: Seq<Task>, rest: Seq<Task>, model: Search, events: Seq<Event>,
-    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>, root: int)
+    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>, root: int)
     requires
         searching(before, Seq::empty(), offsets, inputs, ready, n, g, bottom, model, events, out, provisional),
         bottom.len() > 0, bottom.first() == Task::Visit(root), bottom.drop_first() == rest,
@@ -868,7 +868,7 @@ proof fn opened_todo(stack: Seq<(usize, usize)>, under: Seq<(usize, usize)>, off
 /// follow the model's first.
 proof fn opened(before: Seq<u8>, st: Seq<u8>, under: Seq<(usize, usize)>, stack: Seq<(usize, usize)>,
     offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges, rest: Seq<Task>, model: Search,
-    events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>, key: int)
+    events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>, key: int)
     requires
         before.len() == n && ready.len() == n && 0 <= n <= usize::MAX && values_ok(before) && rows_hold(offsets, inputs, g, n),
         offsets.len() == n + 1, model.todo.len() > 0, model.todo.first() == Task::Visit(key),
@@ -945,7 +945,7 @@ proof fn opened_stack(before: Seq<u8>, st: Seq<u8>, under: Seq<(usize, usize)>, 
 }
 
 proof fn opened_events(before: Seq<u8>, st: Seq<u8>, ready: Seq<bool>, n: int, g: Edges, events: Seq<Event>,
-    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>, key: int)
+    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>, key: int)
     requires
         transcript_ok(before, ready, n, g, events, out), formed(events, provisional, out),
         before.len() == n, ready.len() == n,
@@ -1022,7 +1022,7 @@ proof fn opened_events(before: Seq<u8>, st: Seq<u8>, ready: Seq<bool>, n: int, g
 }
 
 /// A begin of a key no event names keeps the transcript well formed.
-proof fn begun_formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>, out: Seq<(usize, usize)>, key: int)
+proof fn begun_formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<crate::units::Word>, out: Seq<(usize, usize)>, key: int)
     requires
         formed(events, provisional, out),
         forall|e: int| 0 <= e < events.len() ==> (#[trigger] events[e]).target() != key,
@@ -1090,7 +1090,7 @@ proof fn begun_formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>,
 /// Advancing past an input of the top frame, and the model's matching visit.
 proof fn advanced_facts(before: Seq<u8>, stack: Seq<(usize, usize)>, advanced: Seq<(usize, usize)>, offsets: Seq<usize>,
     inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges, rest: Seq<Task>, model: Search, events: Seq<Event>,
-    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>)
+    out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>)
     requires
         searching(before, stack, offsets, inputs, ready, n, g, rest, model, events, out, provisional),
         stack.len() > 0, stack.last().1 < offsets[stack.last().0 as int + 1],
@@ -1138,7 +1138,7 @@ proof fn advanced_facts(before: Seq<u8>, stack: Seq<(usize, usize)>, advanced: S
 /// Reading an unseen ready input.
 proof fn input_ready(before: Seq<u8>, st: Seq<u8>, stack: Seq<(usize, usize)>, advanced: Seq<(usize, usize)>,
     offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges, rest: Seq<Task>, model: Search,
-    events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>)
+    events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>)
     requires
         searching(before, stack, offsets, inputs, ready, n, g, rest, model, events, out, provisional),
         stack.len() > 0, stack.last().1 < offsets[stack.last().0 as int + 1],
@@ -1181,7 +1181,7 @@ proof fn input_ready(before: Seq<u8>, st: Seq<u8>, stack: Seq<(usize, usize)>, a
 /// Reading an input that is open or done.
 proof fn input_seen(st: Seq<u8>, stack: Seq<(usize, usize)>, advanced: Seq<(usize, usize)>,
     offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges, rest: Seq<Task>, model: Search,
-    events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>)
+    events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>)
     requires
         searching(st, stack, offsets, inputs, ready, n, g, rest, model, events, out, provisional),
         stack.len() > 0, stack.last().1 < offsets[stack.last().0 as int + 1],
@@ -1204,7 +1204,7 @@ proof fn input_seen(st: Seq<u8>, stack: Seq<(usize, usize)>, advanced: Seq<(usiz
 /// Opening an unseen input that is not ready.
 proof fn input_open(before: Seq<u8>, st: Seq<u8>, stack: Seq<(usize, usize)>, advanced: Seq<(usize, usize)>,
     stack_after: Seq<(usize, usize)>, offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges,
-    rest: Seq<Task>, model: Search, events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>)
+    rest: Seq<Task>, model: Search, events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>)
     requires
         searching(before, stack, offsets, inputs, ready, n, g, rest, model, events, out, provisional),
         stack.len() > 0, stack.last().1 < offsets[stack.last().0 as int + 1],
@@ -1275,7 +1275,7 @@ proof fn recorded_step(reported: Seq<(usize, usize)>, before_out: Seq<(usize, us
 /// Finishing the top slot: its open reads are its back edges.
 proof fn finished(before: Seq<u8>, st: Seq<u8>, stack: Seq<(usize, usize)>, stack_after: Seq<(usize, usize)>,
     offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges, rest: Seq<Task>, model: Search,
-    events: Seq<Event>, reported: Seq<(usize, usize)>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>,
+    events: Seq<Event>, reported: Seq<(usize, usize)>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>,
     reader: int)
     requires
         searching(before, stack, offsets, inputs, ready, n, g, rest, model, events, reported, provisional),
@@ -1450,7 +1450,7 @@ proof fn cut_facts(reported: Seq<(usize, usize)>, out: Seq<(usize, usize)>, inpu
 
 /// The finish of the top slot keeps the transcript well formed.
 proof fn finished_formed(before: Seq<u8>, ready: Seq<bool>, n: int, g: Edges, events: Seq<Event>,
-    reported: Seq<(usize, usize)>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>, reader: int)
+    reported: Seq<(usize, usize)>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>, reader: int)
     requires
         transcript_ok(before, ready, n, g, events, reported), formed(events, provisional, reported),
         before.len() == n, ready.len() == n, values_ok(before),
@@ -1673,7 +1673,7 @@ proof fn order_entry_done(st: Seq<u8>, ready: Seq<bool>, n: int, g: Edges, event
 
 /// The search stops with every slot that has inputs finished.
 proof fn order_done(st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>, ready: Seq<bool>, n: int, g: Edges,
-    model: Search, events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<u32>,
+    model: Search, events: Seq<Event>, out: Seq<(usize, usize)>, provisional: spec_fn(int) -> Seq<crate::units::Word>,
     roots: Seq<usize>, es: Seq<(usize, usize)>, order: Seq<usize>)
     requires
         searching(st, Seq::empty(), offsets, inputs, ready, n, g,
@@ -1764,7 +1764,7 @@ proof fn kept_sub(es: Seq<(usize, usize)>, cut: Seq<(usize, usize)>, i: int)
 }
 
 /// A finish is unique in a well-formed transcript.
-proof fn finish_unique(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>, cut: spec_fn(int, int) -> bool,
+proof fn finish_unique(events: Seq<Event>, provisional: spec_fn(int) -> Seq<crate::units::Word>, cut: spec_fn(int, int) -> bool,
     v: int, f: int, g: int)
     requires well_formed(events, provisional, cut), 0 <= f < events.len(), 0 <= g < events.len(),
         is_finish(events[f], v), is_finish(events[g], v),
@@ -1776,7 +1776,7 @@ proof fn finish_unique(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>
 /// Without its back edges, the captured graph rises in the search's finish
 /// order: every kept edge's producer finishes before its reader, or never
 /// begins.
-pub proof fn cut_graph_ranked(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>, out: Seq<(usize, usize)>,
+pub proof fn cut_graph_ranked(events: Seq<Event>, provisional: spec_fn(int) -> Seq<crate::units::Word>, out: Seq<(usize, usize)>,
     es: Seq<(usize, usize)>, n: int, cut: Seq<(usize, usize)>)
     requires
         well_formed(events, provisional, cut_by(out)), searched_all(events, es, n), edges_below(es, n), 0 <= n <= usize::MAX,
@@ -1849,7 +1849,7 @@ pub proof fn ranked_acyclic(g: Seq<Seq<usize>>, rank: spec_fn(int) -> int)
 }
 
 /// With every root taken and the stack empty, the model's search is over.
-proof fn search_done(first: Search, model: Search, g: Edges, provisional: spec_fn(int) -> Seq<u32>, n: int,
+proof fn search_done(first: Search, model: Search, g: Edges, provisional: spec_fn(int) -> Seq<crate::units::Word>, n: int,
     events: Seq<Event>, total: nat, fuel: nat, st: Seq<u8>, offsets: Seq<usize>, inputs: Seq<usize>,
     ready: Seq<bool>, roots: Seq<usize>, out: Seq<(usize, usize)>, es: Seq<(usize, usize)>)
     requires

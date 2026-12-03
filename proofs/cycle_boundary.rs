@@ -8,7 +8,7 @@ use vstd::prelude::*;
 verus! {
 
 pub(crate) proof fn ready_nodes_are_not_rewritten(
-    s:Search, edges:Edges, initial:spec_fn(int)->Seq<u32>, ready:Region, gas:nat,
+    s:Search, edges:Edges, initial:spec_fn(int)->Seq<crate::units::Word>, ready:Region, gas:nat,
 )
     requires
         forall|k:int| #[trigger] ready(k) ==> (s.state)(k)==kernel::SOLVED,

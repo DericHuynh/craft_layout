@@ -162,11 +162,11 @@ impl<F: FloatModel> FillNumber<F> {
 #[cfg(verus_keep_ghost)]
 verus! {
     impl<F: FloatModel> NumericModel for FillNumber<F> {
-        closed spec fn zero_bits() -> Self { Self::new(0.0) }
+        closed spec fn zero_bits() -> Self { Self::new(Num::ZERO) }
         closed spec fn sum(a: Self, b: Self) -> Self { Self::new(F::sum(a.value, b.value)) }
         closed spec fn charge(a: Self, b: Self) -> Self { Self::new(F::difference(a.value, b.value)) }
         closed spec fn clamp_nonnegative(a: Self) -> Self {
-            if F::less(Num::ZERO, a.value) { a } else { Self::new(0.0) }
+            if F::less(Num::ZERO, a.value) { a } else { Self::new(Num::ZERO) }
         }
         closed spec fn max_weight(old: Option<Self>, weight: Self) -> Self {
             let absolute = F::magnitude(weight.value);
@@ -1017,7 +1017,7 @@ verus! {
 pub(crate) closed spec fn single_share<F: FloatOps>(
     child: FillChild, budget: Num, weight: Num, worst: Option<Num>,
 ) -> Option<Num> {
-    let share = F::available_share(budget, 0.0, weight);
+    let share = F::available_share(budget, Num::ZERO, weight);
     match worst {
         None => Some(share),
         Some(unconstrained) => if !F::is_finite(F::product(share, unconstrained)) {

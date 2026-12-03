@@ -111,7 +111,7 @@ pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
     inputs: ChildInputs, vertical: bool, fractions: bool,
 ) -> Num {
     let size = if excluded(declaration(inputs, vertical, Kind::Regular), fractions) {
-        0.0
+        Num::ZERO
     } else {
         seen_word::<F>(inputs, vertical, Kind::Regular)
     };

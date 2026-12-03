@@ -57,7 +57,7 @@ pub struct Stack<F:NumericModel> {
     pub children: Seq<ChildShare<F>>,
     pub final_on_main: spec_fn(int)->int,
     pub declaration: spec_fn(int,usize)->int,
-    pub read: spec_fn(Seq<u32>)->F,
+    pub read: spec_fn(Seq<crate::units::Word>)->F,
     // Includes the parent's padding and total spacing (locally known).
     pub initial_budget: spec_fn(F)->F,
 }

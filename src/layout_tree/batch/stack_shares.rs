@@ -181,7 +181,7 @@ fn compile_share(
     }
     Some(Share {
         padding: padding(p, axis),
-        gaps: stack_gap_total::<RustFloat>(spacing, record.n_placed_children),
+        gaps: stack_gap_total::<RustFloat>(crate::units::from_px(spacing), record.n_placed_children),
         weight,
         max_unconstrained,
         bounds,

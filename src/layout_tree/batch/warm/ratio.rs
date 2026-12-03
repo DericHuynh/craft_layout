@@ -19,7 +19,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures ({
-        let cross = crate::units::scaled_by(available, fraction);
+        let cross = F::scaled(available, fraction);
         let main = aspect::<F>(other_axis(axis), cross, ratio);
         out == if F::finite_word(cross) && F::finite_word(main) {
             Some(if axis is X { [cross, main] } else { [main, cross] })
@@ -33,7 +33,7 @@ pub(crate) fn finite_sizes<F: FrameFloat>(
     fraction: f32,
     ratio: f32,
 ) -> Option<[Num; 2]> {
-    let cross = crate::units::scale(available, fraction);
+    let cross = F::scale(available, fraction);
     let main = aspect_size::<F>(axis.other(), cross, ratio);
     if !F::finite(cross) || !F::finite(main) {
         return None;

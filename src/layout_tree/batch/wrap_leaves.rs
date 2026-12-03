@@ -174,7 +174,7 @@ impl Program {
         self.runs.push(Run {
             parent,
             axis,
-            spacing,
+            spacing: crate::units::from_px(spacing),
             line_spacing,
             start,
             end: self.leaves.len(),

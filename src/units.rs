@@ -335,10 +335,13 @@ impl Lu {
     pub(crate) const ONE: Lu = Lu(PER_PX);
     /// Half a pixel.
     pub(crate) const HALF: Lu = Lu(PER_PX / 2);
+    /// Two pixels (the divisor that finds a centre).
+    pub(crate) const TWO: Lu = Lu(2 * PER_PX);
     /// The largest finite length.
     pub(crate) const MAX: Lu = Lu(i64::MAX - 1);
 
     /// `n` whole pixels.
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec))]
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == n as int * PER_PX as int, no_unwind))]
     pub(crate) const fn px(n: i32) -> Lu {
         #[cfg(verus_keep_ghost)]
@@ -375,7 +378,23 @@ impl Lu {
     /// a grid line); the infinities give the `i64` extremes over `PER_PX`.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r as int == value(self) / PER_PX as int, no_unwind))]
     pub(crate) const fn whole(self) -> i64 {
-        self.0.div_euclid(PER_PX)
+        let a = self.0;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(a as int, 65536);
+            vstd::arithmetic::div_mod::lemma_mod_bound(a as int, 65536);
+        }
+        if a >= 0 { a / PER_PX } else {
+            let q = -((-(a + 1)) / PER_PX) - 1;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let m = -(a as int + 1);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m, 65536);
+                vstd::arithmetic::div_mod::lemma_mod_bound(m, 65536);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(a as int, 65536, q as int, (a as int) - 65536 * (q as int));
+            }
+            q
+        }
     }
 
     /// Whether it is neither infinity.
@@ -767,55 +786,21 @@ pub(crate) fn split<M: crate::vec_memory::VecMemory>(budget: Lu, weights: &[u32]
     shares
 }
 
-#[cfg(verus_keep_ghost)]
-verus! {
-/// A declared `f32` length in units: rounded half to even (trusted, at the
-/// engine's edge; native tests check it).
-pub(crate) uninterp spec fn of_px(px: f32) -> Lu;
-/// A length times a declared `f32` factor (a fraction, ratio or weight),
-/// rounded to the nearest unit (trusted, see `scale`).
-pub(crate) uninterp spec fn scaled_by(value: Lu, factor: f32) -> Lu;
-}
+// The engine's edge: `f32` declarations in, as `FrameFloat`'s `length`,
+// `scale`, `divide_by` and `declared_bits` route them for verified code
+// (`prepare_frame::RustFloat`'s implementation calls these).
 
 /// From `f32` pixels at the engine's edge, rounding half to even;
 /// saturated, and zero for NaN.
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == of_px(px), no_unwind))]
-#[cfg_attr(verus_keep_ghost, verifier::when_used_as_spec(of_px))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) fn from_px(px: f32) -> Lu {
     from_f64(px as f64)
 }
 
-#[cfg(verus_keep_ghost)]
-verus! {
-/// A declared `f32`'s bit pattern (trusted: Rust's `f32::to_bits`).
-pub(crate) uninterp spec fn f32_word(value: f32) -> u32;
-/// The `f32` with a bit pattern.
-pub(crate) uninterp spec fn f32_decode(word: u32) -> f32;
-
-/// `f32::to_bits` and `f32::from_bits` are inverse on every value.
-pub(crate) proof fn f32_word_roundtrip(value: f32)
-    ensures f32_decode(f32_word(value)) == value,
-{
-    admit();
-}
-
-/// Declarations with the same bits are the same value.
-pub(crate) proof fn same_f32_word(left: f32, right: f32)
-    requires f32_word(left) == f32_word(right),
-    ensures left == right,
-{
-    f32_word_roundtrip(left);
-    f32_word_roundtrip(right);
-}
-}
-
 /// A declared `f32`'s bit pattern, for exact comparison of declarations.
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == f32_word(value), no_unwind))]
-#[cfg_attr(verus_keep_ghost, verifier::when_used_as_spec(f32_word))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) fn f32_bits(value: f32) -> u32 {
     value.to_bits()
 }
@@ -823,8 +808,7 @@ pub(crate) fn f32_bits(value: f32) -> u32 {
 /// A pair of declared `f32` lengths (a node's two paddings or margins on
 /// an axis) in units.
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == px_pair(pair), no_unwind))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) fn px_pair(pair: [f32; 2]) -> [Lu; 2] {
     [from_px(pair[0]), from_px(pair[1])]
 }
@@ -847,14 +831,14 @@ pub(crate) fn from_px_down(px: f32) -> Lu {
 
 /// From `f64` pixels: rounded half to even, NaN to zero, and values past
 /// the `i64` range (the infinities included) to the infinities.
-#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) fn from_f64(px: f64) -> Lu {
     round_units(px * PER_PX as f64)
 }
 
 /// A count of units given as `f64`: rounded half to even, NaN to zero, and
 /// values past the `i64` range to the infinities.
-#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+#[cfg(not(verus_keep_ghost))]
 fn round_units(scaled: f64) -> Lu {
     if scaled.is_nan() {
         return Lu::ZERO;
@@ -872,9 +856,7 @@ fn round_units(scaled: f64) -> Lu {
 /// a nonzero factor is the infinity of the product's sign; times zero or
 /// NaN, zero.
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == scaled_by(value, factor), no_unwind))]
-#[cfg_attr(verus_keep_ghost, verifier::when_used_as_spec(scaled_by))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) fn scale(value: Lu, factor: f32) -> Lu {
     if !value.is_finite() {
         return if factor == 0.0 || factor.is_nan() { Lu::ZERO }
@@ -887,9 +869,7 @@ pub(crate) fn scale(value: Lu, factor: f32) -> Lu {
 /// A length over a declared `f32` divisor (a sum of weights), rounded to
 /// the nearest unit. Over zero: the infinity of the length's sign, or zero.
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == divided_by(value, divisor), no_unwind))]
-#[cfg_attr(verus_keep_ghost, verifier::when_used_as_spec(divided_by))]
+#[cfg(not(verus_keep_ghost))]
 pub(crate) fn divide_by(value: Lu, divisor: f32) -> Lu {
     if divisor == 0.0 || divisor.is_nan() {
         // IEEE: the zero's sign counts.
@@ -901,12 +881,6 @@ pub(crate) fn divide_by(value: Lu, divisor: f32) -> Lu {
     }
     let quotient = round_units(value.0 as f64 / divisor as f64);
     if quotient.is_finite() || !divisor.is_finite() { quotient } else if quotient.0 > 0 { Lu::MAX } else { Lu(-Lu::MAX.0) }
-}
-
-#[cfg(verus_keep_ghost)]
-verus! {
-/// A length over a declared `f32` divisor (trusted, see `divide_by`).
-pub(crate) uninterp spec fn divided_by(value: Lu, divisor: f32) -> Lu;
 }
 
 /// To pixels at the engine's edge, exact below 2^53 units; the infinities

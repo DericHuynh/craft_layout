@@ -14,7 +14,7 @@ verus! {
 /// The arguments of `key` in the cut system: a cut read takes the input's
 /// provisional value, every other read the input's value in `storage`.
 pub open spec fn cut_arguments(reads: Seq<int>, storage: Storage, cut: spec_fn(int) -> bool,
-    provisional: spec_fn(int) -> Seq<u32>) -> Seq<Seq<u32>>
+    provisional: spec_fn(int) -> Seq<crate::units::Word>) -> Seq<Seq<crate::units::Word>>
 {
     Seq::new(reads.len(), |j: int| if cut(reads[j]) { provisional(reads[j]) } else { storage[reads[j]] })
 }
@@ -38,7 +38,7 @@ pub open spec fn is_finish(event: Event, key: int) -> bool {
 /// A search transcript: each key begins at most once with its provisional
 /// value and finishes at most once, after it began. When a key finishes, each
 /// read is cut and still open, finished earlier, or never begun in the run.
-pub open spec fn well_formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<u32>,
+pub open spec fn well_formed(events: Seq<Event>, provisional: spec_fn(int) -> Seq<crate::units::Word>,
     cut: spec_fn(int, int) -> bool) -> bool
 {
     &&& forall|i: int, j: int| 0 <= i < j < events.len() && events[i].target() == events[j].target()
@@ -114,7 +114,7 @@ proof fn replay_last_write(events: Seq<Event>, initial: Storage, eval: Compute, 
 /// The value of `key` before event `at`: provisional while it is open, its
 /// final value once it has finished, and the initial value if it never began.
 proof fn replay_prefix_value(events: Seq<Event>, initial: Storage, eval: Compute,
-    provisional: spec_fn(int) -> Seq<u32>, cut: spec_fn(int, int) -> bool, at: int, key: int)
+    provisional: spec_fn(int) -> Seq<crate::units::Word>, cut: spec_fn(int, int) -> bool, at: int, key: int)
     requires well_formed(events, provisional, cut), 0 <= at <= events.len(), initial.contains_key(key),
     ensures ({
         let before = replay(events.subrange(0, at), initial, eval);
@@ -172,7 +172,7 @@ proof fn replay_prefix_value(events: Seq<Event>, initial: Storage, eval: Compute
 /// The search's final storage is a fixed point of the cut system: every
 /// finished key holds its evaluation at the cut arguments.
 pub proof fn search_storage_is_cut_fixed_point(events: Seq<Event>, initial: Storage, eval: Compute,
-    provisional: spec_fn(int) -> Seq<u32>, cut: spec_fn(int, int) -> bool, at: int)
+    provisional: spec_fn(int) -> Seq<crate::units::Word>, cut: spec_fn(int, int) -> bool, at: int)
     requires
         well_formed(events, provisional, cut), 0 <= at < events.len(), events[at] is Finish,
         forall|j: int| 0 <= j < events[at]->reads.len() ==> initial.contains_key(#[trigger] events[at]->reads[j]),

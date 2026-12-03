@@ -111,7 +111,7 @@ pub(crate) struct WrappedFill<I> {
     pub parent_style: LayoutParams,
     pub child_flags: NodeFlags,
     pub flow_flags: NodeFlags,
-    pub cross_word: u32,
+    pub cross_word: crate::units::Word,
     pub size: Num,
     pub level: u16,
 }
@@ -385,7 +385,7 @@ struct LocalChild<I> {
 ))]
 fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Axis) -> Option<LocalChild<A::Id>> {
     let params = tree.params(node);
-    if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(crate::units::from_px(params.fill_weight)) || params.custom_size_rule()
+    if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(A::Float::length(params.fill_weight)) || params.custom_size_rule()
         || params.containment.avoids_corners()
         || !crate::arrangement::lineless(&params.children_layout)
     {
@@ -418,20 +418,20 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
             if flags.check_state(axis, Kind::Regular) != UNSOLVED { return None; }
             let min = match min {
                 None => None,
-                Some(Size::Pixels(value)) if A::Float::finite(crate::units::from_px(value)) => Some(crate::units::from_px(value)),
+                Some(Size::Pixels(value)) if A::Float::finite(A::Float::length(value)) => Some(A::Float::length(value)),
                 _ => return None,
             };
             let max = match max {
                 None => None,
-                Some(Size::Pixels(value)) if A::Float::finite(crate::units::from_px(value)) => Some(crate::units::from_px(value)),
+                Some(Size::Pixels(value)) if A::Float::finite(A::Float::length(value)) => Some(A::Float::length(value)),
                 _ => return None,
             };
-            if matches!((min, max), (Some(a), Some(b)) if a > b) { return None; }
+            if matches!((min, max), (Some(a), Some(b)) if a.0 > b.0) { return None; }
             LocalSize::Fill { min, max }
         }
         _ => return None,
     };
-    Some(LocalChild { node, size, weight: crate::units::from_px(params.fill_weight), margins: margins::<A::Float>(params, axis) })
+    Some(LocalChild { node, size, weight: A::Float::length(params.fill_weight), margins: margins::<A::Float>(params, axis) })
 }
 
 #[inline(always)]
@@ -481,19 +481,19 @@ fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOC
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant index <= count <= LOCAL_BOUNDS, decreases count-index))]
     while index < count {
         let item = children[index]?;
-        let bound = share * item.weight;
+        let bound = share.mul(item.weight);
         if !A::Float::finite(bound) { return None; }
         let final_size = match item.size {
             LocalSize::Pixels { regular, capped: false } => {
-                constrained |= bound < regular;
+                constrained |= bound.0 < regular.0;
                 A::Float::max(regular, bound)
             }
             LocalSize::Pixels { regular, capped: true } => {
-                constrained |= regular < bound;
+                constrained |= regular.0 < bound.0;
                 A::Float::min(regular, bound)
             }
             LocalSize::Fill { min, max } => {
-                constrained |= matches!(min, Some(min) if bound < min) || matches!(max, Some(max) if max < bound);
+                constrained |= matches!(min, Some(min) if bound.0 < min.0) || matches!(max, Some(max) if max.0 < bound.0);
                 clamp::<A::Float>(bound, min, max)
             }
         };
@@ -562,15 +562,15 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
         if count == LOCAL_BOUNDS { return false; }
         next = following(tree, node, child);
         let Some(item) = local_child(tree, child, axis, cross) else { return false; };
-        budget = fill_budget::charge(budget, item.margins[0] + item.margins[1]);
-        weight += item.weight;
+        budget = fill_budget::charge(budget, item.margins[0].add(item.margins[1]));
+        weight = weight.add(item.weight);
         children[count] = Some(item);
         count += 1;
     }
     if count == 0 { return false; }
     let budget = fill_budget::nonnegative(budget);
     let mut share = fill_budget::share(budget, Num::ZERO, weight);
-    let mut results = [(Num::ZERO, Num::ZERO); 4];
+    let mut results = [(Num::ZERO, Num::ZERO), (Num::ZERO, Num::ZERO), (Num::ZERO, Num::ZERO), (Num::ZERO, Num::ZERO)];
     let Some(constrained) = local_results::<A>(&children, count, share, &mut results) else { return false; };
     // If every target already fits, every violation in the ordinary fold is
     // positive zero and it returns this exact first share.
@@ -600,10 +600,10 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
 fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
     let ChildrenLayout::Sequence { axis: main, spacing, arrange: _, lines: _ } = tree.params(node).children_layout else { return Num::ZERO; };
-    let spacing = crate::units::from_px(spacing);
+    let spacing = A::Float::length(spacing);
     if main.index() != axis.index() { return Num::ZERO; }
     let n = Num::count_wide(tree.record(node).n_placed_children as u128);
-    spacing * A::Float::max(n - Num::ONE, Num::ZERO)
+    spacing.mul(A::Float::max(n.sub(Num::ONE), Num::ZERO))
 }
 
 #[inline(always)]
@@ -616,7 +616,7 @@ fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
 fn seed_bound<A: Access + ?Sized>(tree: &mut A, node: A::Id, axis: Axis, kind: Kind, bound: Option<Size>) -> bool {
     let Some(bound) = bound else { return true; };
     let Size::Pixels(pixels) = bound else { return false; };
-    let pixels = crate::units::from_px(pixels);
+    let pixels = A::Float::length(pixels);
     let data = tree.edit(node);
     let index = slot_index(axis, kind);
     data.publish_slot(index, pixels);
@@ -671,8 +671,8 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
             }
         } else {
             let [start, end] = margins::<A::Float>(params, axis);
-            budget = fill_budget::charge(budget, start + end);
-            total_weight += crate::units::from_px(params.fill_weight);
+            budget = fill_budget::charge(budget, start.add(end));
+            total_weight = total_weight.add(A::Float::length(params.fill_weight));
         }
     }
 
@@ -688,12 +688,12 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     while let Some(child) = next {
         next = following(tree, node, child);
         if tree.params(child).disabled { continue; }
-        let regular = share * tree.params(child).fill_weight;
+        let regular = A::Float::multiply(share, A::Float::length(tree.params(child).fill_weight));
         let (min, max) = if PIXEL_BOUNDS {
             (bound(tree, child, axis, Kind::Min), bound(tree, child, axis, Kind::Max))
         } else { (None, None) };
         let final_size = clamp::<A::Float>(regular, min, max);
-        if !A::Float::finite(final_size) || matches!((min, max), (Some(a), Some(b)) if a > b) {
+        if !A::Float::finite(final_size) || matches!((min, max), (Some(a), Some(b)) if a.0 > b.0) {
             // Exceptional values retain ordinary warning and measurement order.
             tree.slot(child, X, Kind::Final);
             tree.slot(child, Y, Kind::Final);
@@ -751,7 +751,7 @@ pub(crate) fn children<A: Access + ?Sized>(tree: &mut A, node: A::Id) -> bool {
         // Equal rows only: a row template sizes rows apart (the general path).
         ChildrenLayout::Grid { columns: MainAxisCellSize::Count(_), spacing_x, spacing_y, main_axis: _, backfill: _, lanes: _ }
             if tree.params(node).grid_rows.is_none() && !tree.params(node).subgrid_rows => {
-            return grid(tree, node, Xy::new(crate::units::from_px(spacing_x), crate::units::from_px(spacing_y)));
+            return grid(tree, node, Xy::new(A::Float::length(spacing_x), A::Float::length(spacing_y)));
         }
         _ => return false,
     };

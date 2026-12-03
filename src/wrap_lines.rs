@@ -106,13 +106,13 @@ pub trait LineSource: LineModel {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn extend_main(main: Num, spacing: Num, extent: Num) -> Num {
-    main + spacing + extent
+    main.add(spacing).add(extent)
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn beyond_limit(main: Num, limit: Num) -> bool { main > limit }
+pub(crate) fn beyond_limit(main: Num, limit: Num) -> bool { main.0 > limit.0 }
 
 /// Fresh sizing tests the margin-inclusive, pre-Fill main extent. Replay
 /// ignores the fitting limit and uses the marked starts and resolved main sizes.

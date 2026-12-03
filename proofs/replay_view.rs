@@ -21,7 +21,7 @@ pub struct Replay {
     pub n: nat,
     pub initial_state: spec_fn(int) -> u32,
     pub regional_state: spec_fn(int) -> u32,
-    pub provisional: spec_fn(int) -> Seq<u32>,
+    pub provisional: spec_fn(int) -> Seq<crate::units::Word>,
     pub initial: Storage,
     pub cached: Storage,
     pub eval: Compute,
@@ -169,21 +169,21 @@ pub struct PlaceNode {
 
 pub struct Placement {
     pub output: Geometry,
-    pub frame: Seq<u32>,
+    pub frame: Seq<crate::units::Word>,
 }
 
-pub type Draw = spec_fn(Key, Seq<int>, Seq<u32>, Seq<Placement>) -> Placement;
+pub type Draw = spec_fn(Key, Seq<int>, Seq<crate::units::Word>, Seq<Placement>) -> Placement;
 
 pub struct PlacedRecord {
     pub local: Seq<int>,
-    pub measured: Seq<u32>,
+    pub measured: Seq<crate::units::Word>,
     pub inherited: Seq<Placement>,
     pub result: Placement,
 }
 
 pub type Placements = Map<Key, PlacedRecord>;
 
-pub open spec fn words(source: Storage, node: PlaceNode) -> Seq<u32> {
+pub open spec fn words(source: Storage, node: PlaceNode) -> Seq<crate::units::Word> {
     Seq::new(node.inputs.len(), |i:int| {
         let r = node.inputs[i];
         source[r.producer][r.word]

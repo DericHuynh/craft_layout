@@ -563,9 +563,9 @@ pub enum Run {
 /// Width derived by the runtime is stored verbatim. The same word, converted
 /// to usize, drives the otherwise independent integer placement kernel.
 pub struct Producer {
-    pub key: u32,
-    pub binary32_to_columns: spec_fn(u32)->usize,
-    pub encode: spec_fn(usize)->u32,
+    pub key: crate::units::Word,
+    pub binary32_to_columns: spec_fn(crate::units::Word)->usize,
+    pub encode: spec_fn(usize)->crate::units::Word,
     pub vertical: bool,
     pub items: Seq<Span>,
     pub layout: Layout,
@@ -614,7 +614,7 @@ impl Producer {
         }
     }
 
-    pub open spec fn cell(self,run:Run,i:int)->[u32;2] {
+    pub open spec fn cell(self,run:Run,i:int)->[crate::units::Word;2] {
         let (row,col)=match run {
             Run::Direct { cursors } => {
                 let p=cursors[i];
@@ -625,7 +625,7 @@ impl Producer {
         state::physical_pair((self.encode)(col),(self.encode)(row),self.vertical)
     }
 
-    pub open spec fn lines(self,run:Run)->(u32,u32) {
+    pub open spec fn lines(self,run:Run)->(crate::units::Word,crate::units::Word) {
         let rows=match run {
             Run::Direct { cursors } => {
                 let end=cursors.last();
@@ -678,7 +678,7 @@ pub proof fn initialized_grid_has_unique_words(p:Producer,a:Run,b:Run)
     }
 }
 
-pub open spec fn main_word(words:(u32,u32), vertical:bool)->u32 {
+pub open spec fn main_word(words:(crate::units::Word,crate::units::Word), vertical:bool)->crate::units::Word {
     if vertical {words.1} else {words.0}
 }
 
@@ -734,7 +734,7 @@ pub proof fn width_grid_side_readers_receive_notifications(reader:Part,in_flow:b
 /// search scratch. Only the arithmetic decoding of the producer's rule is
 /// factored out as a deterministic function of its completed slot bits.
 pub proof fn cyclic_width_grid_reemits_full_assignment(r:Replay, main_final:int,
-    shape:spec_fn(Seq<u32>)->Producer, a:Run,b:Run)
+    shape:spec_fn(Seq<crate::units::Word>)->Producer, a:Run,b:Run)
     requires
         r.closed(), r.inside(main_final),
         shape(r.full_sizing()[main_final]).observes(a),
@@ -776,7 +776,7 @@ impl GridWord {
     }
 }
 
-pub open spec fn bundle(size:u32, p:Producer, run:Run)->Seq<u32> {
+pub open spec fn bundle(size:crate::units::Word, p:Producer, run:Run)->Seq<crate::units::Word> {
     let lines=p.lines(run);
     Seq::new(3+2*p.items.len(), |i:int| {
         if i==0 { size }
@@ -798,7 +798,7 @@ pub open spec fn placement_reads(producer:int, in_flow_index:Option<int>)->Seq<R
     }
 }
 
-pub proof fn physical_side_reads_use_their_own_words(size:u32,p:Producer,run:Run,child:int)
+pub proof fn physical_side_reads_use_their_own_words(size:crate::units::Word,p:Producer,run:Run,child:int)
     requires p.observes(run), 0<=child<p.items.len(),
     ensures ({
         let data=bundle(size,p,run);
@@ -814,7 +814,7 @@ pub proof fn physical_side_reads_use_their_own_words(size:u32,p:Producer,run:Run
     lemma_fundamental_div_mod_converse(2*child+1,2,child,1);
 }
 
-proof fn equivalent_runs_publish_equal_bundles(size:u32,p:Producer,a:Run,b:Run)
+proof fn equivalent_runs_publish_equal_bundles(size:crate::units::Word,p:Producer,a:Run,b:Run)
     requires p.observes(a), p.observes(b),
     ensures bundle(size,p,a)==bundle(size,p,b),
 {
@@ -832,12 +832,12 @@ proof fn equivalent_runs_publish_equal_bundles(size:u32,p:Producer,a:Run,b:Run)
 /// use the same resolved scalar, padding and spacing as the runtime.
 pub struct WidthGrid {
     pub final_slot:int,
-    pub resolve:spec_fn(Seq<Seq<u32>>)->u32,
-    pub describe:spec_fn(u32)->Producer,
+    pub resolve:spec_fn(Seq<Seq<crate::units::Word>>)->crate::units::Word,
+    pub describe:spec_fn(crate::units::Word)->Producer,
 }
 
 impl WidthGrid {
-    pub open spec fn finish(self,args:Seq<Seq<u32>>)->Seq<u32> {
+    pub open spec fn finish(self,args:Seq<Seq<crate::units::Word>>)->Seq<crate::units::Word> {
         let size=(self.resolve)(args);
         let shape=(self.describe)(size);
         let run=choose |run:Run| shape.observes(run);
@@ -845,11 +845,11 @@ impl WidthGrid {
     }
 
     pub open spec fn installed(self,r:Replay)->bool {
-        forall |args:Seq<Seq<u32>>| #[trigger] (r.eval)(self.final_slot,args)==self.finish(args)
+        forall |args:Seq<Seq<crate::units::Word>>| #[trigger] (r.eval)(self.final_slot,args)==self.finish(args)
     }
 }
 
-pub proof fn observed_grid_finishes_with_the_producer_words(grid:WidthGrid,args:Seq<Seq<u32>>,run:Run)
+pub proof fn observed_grid_finishes_with_the_producer_words(grid:WidthGrid,args:Seq<Seq<crate::units::Word>>,run:Run)
     requires (grid.describe)((grid.resolve)(args)).observes(run),
     ensures grid.finish(args)==bundle((grid.resolve)(args),(grid.describe)((grid.resolve)(args)),run),
 {
@@ -860,7 +860,7 @@ pub proof fn observed_grid_finishes_with_the_producer_words(grid:WidthGrid,args:
     equivalent_runs_publish_equal_bundles(size,shape,run,selected);
 }
 
-pub open spec fn finish_args(events:Seq<Event>,at:int,initial:Storage,eval:cycles::Compute)->Seq<Seq<u32>> {
+pub open spec fn finish_args(events:Seq<Event>,at:int,initial:Storage,eval:cycles::Compute)->Seq<Seq<crate::units::Word>> {
     cycles::arguments(events[at].inputs(),cycles::replay(events.take(at),initial,eval))
 }
 

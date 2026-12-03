@@ -89,7 +89,7 @@ pub proof fn previous_result_prepares_the_boundary(edit:Edit, prior:Storage)
     assert forall |k:int| #[trigger] runnable.shell(k) implies ({
         &&& (runnable.old.edges)(k) == (runnable.new.edges)(k)
         &&& (runnable.old.provisional)(k) == (runnable.new.provisional)(k)
-        &&& forall |args:Seq<Seq<u32>>| #[trigger] (runnable.old.eval)(k,args) == (runnable.new.eval)(k,args)
+        &&& forall |args:Seq<Seq<crate::units::Word>>| #[trigger] (runnable.old.eval)(k,args) == (runnable.new.eval)(k,args)
     }) by { assert(edit.shell(k)); }
     assert forall |k:int| #[trigger] runnable.old.inside(k) == runnable.new.inside(k)
         by { assert(edit.old.inside(k) == edit.new.inside(k)); }

@@ -58,9 +58,9 @@ struct BoundedLeaf {
 fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf> {
     let cross = axis.other();
     let Size::Pixels(main) = *params.size.component(axis) else { return None; };
-    let main = crate::units::from_px(main);
+    let main = F::length(main);
     let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
-    let cross_size = crate::units::from_px(cross_size);
+    let cross_size = F::length(cross_size);
     let bound = match (*params.min_size.component(axis), *params.max_size.component(axis)) {
         (Some(Size::Fill), None) => Kind::Min,
         (None, Some(Size::Fill)) => Kind::Max,
@@ -69,17 +69,17 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
     if params.disabled || params.free_placement || params.reframed()
         || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(main) || !F::finite(cross_size) || !F::finite(crate::units::from_px(params.fill_weight)) || params.custom_size_rule()
+        || !F::finite(main) || !F::finite(cross_size) || !F::finite(F::length(params.fill_weight)) || params.custom_size_rule()
     {
         return None;
     }
     let [main_start, main_end] = *params.margin.component(axis);
     let [cross_start, cross_end] = *params.margin.component(cross);
-    let margins = F::margin(main_start) + F::margin(main_end);
-    let cross_margins = F::margin(cross_start) + F::margin(cross_end);
-    let outer_cross = if cross_margins == Num::ZERO { cross_size } else { cross_size + cross_margins };
+    let margins = F::margin(main_start).add(F::margin(main_end));
+    let cross_margins = F::margin(cross_start).add(F::margin(cross_end));
+    let outer_cross = if cross_margins.0 == 0 { cross_size } else { cross_size.add(cross_margins) };
     Some(BoundedLeaf {
-        main, cross: cross_size, margins, outer_cross, weight: crate::units::from_px(params.fill_weight), bound,
+        main, cross: cross_size, margins, outer_cross, weight: F::length(params.fill_weight), bound,
         spans: crate::declarations::grid_searched(params),
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
@@ -90,11 +90,11 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: Num) -> Option<(Num, Num)> {
-    let bound = share * leaf.weight;
+    let bound = share.mul(leaf.weight);
     if !F::finite(bound) { return None; }
     let final_size = match leaf.bound {
-        Kind::Min if bound >= leaf.main => F::max(leaf.main, bound),
-        Kind::Max if bound <= leaf.main => F::min(leaf.main, bound),
+        Kind::Min if bound.0 >= leaf.main.0 => F::max(leaf.main, bound),
+        Kind::Max if bound.0 <= leaf.main.0 => F::min(leaf.main, bound),
         _ => return None,
     };
     Some((bound, final_size))
@@ -129,7 +129,7 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: Num,
 pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, Num)> {
     let params = tree.params(node);
     let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
-    let spacing = crate::units::from_px(spacing);
+    let spacing = T::Float::length(spacing);
     match axis {
         Axis::X => ready_on_axis::<T, true>(tree, node, spacing),
         Axis::Y => ready_on_axis::<T, false>(tree, node, spacing),
@@ -151,7 +151,7 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     let cross = axis.other();
     let params = tree.params(node);
     let Size::Pixels(main) = *params.size.component(axis) else { return None; };
-    let main = crate::units::from_px(main);
+    let main = T::Float::length(main);
     if !matches!(*params.size.component(cross), Size::FitContent)
         || params.disabled || !matches!(params.text, TextContent::None)
         || !matches!(params.content_measure, ContentMeasure::None)
@@ -242,7 +242,7 @@ struct FillLeaf {
 fn pixel_bound<F: FrameFloat>(size: Option<Size>) -> Option<Option<Num>> {
     match size {
         None => Some(None),
-        Some(Size::Pixels(value)) if F::finite(crate::units::from_px(value)) => Some(Some(crate::units::from_px(value))),
+        Some(Size::Pixels(value)) if F::finite(F::length(value)) => Some(Some(F::length(value))),
         _ => None,
     }
 }
@@ -254,24 +254,24 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     let cross = axis.other();
     if !matches!(*params.size.component(axis), Size::Fill) { return None; }
     let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
-    let cross_size = crate::units::from_px(cross_size);
+    let cross_size = F::length(cross_size);
     if params.disabled || params.free_placement || params.reframed()
         || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(cross_size) || !F::finite(crate::units::from_px(params.fill_weight))
+        || !F::finite(cross_size) || !F::finite(F::length(params.fill_weight))
     {
         return None;
     }
     let min = pixel_bound::<F>(*params.min_size.component(axis))?;
     let max = pixel_bound::<F>(*params.max_size.component(axis))?;
-    if matches!((min, max), (Some(a), Some(b)) if a > b) { return None; }
+    if matches!((min, max), (Some(a), Some(b)) if a.0 > b.0) { return None; }
     let [main_start, main_end] = *params.margin.component(axis);
     let [cross_start, cross_end] = *params.margin.component(cross);
-    let margins = F::margin(main_start) + F::margin(main_end);
-    let cross_margins = F::margin(cross_start) + F::margin(cross_end);
-    let outer_cross = if cross_margins == Num::ZERO { cross_size } else { cross_size + cross_margins };
+    let margins = F::margin(main_start).add(F::margin(main_end));
+    let cross_margins = F::margin(cross_start).add(F::margin(cross_end));
+    let outer_cross = if cross_margins.0 == 0 { cross_size } else { cross_size.add(cross_margins) };
     Some(FillLeaf {
-        min, max, cross: cross_size, margins, outer_cross, weight: crate::units::from_px(params.fill_weight),
+        min, max, cross: cross_size, margins, outer_cross, weight: F::length(params.fill_weight),
         spans: crate::declarations::grid_searched(params),
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
@@ -331,8 +331,8 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
         }
     };
 
-    let a_size = share * a.weight;
-    let b_size = share * b.weight;
+    let a_size = share.mul(a.weight);
+    let b_size = share.mul(b.weight);
     if !T::Float::finite(a_size) || !T::Float::finite(b_size) { return None; }
     let max_cross = T::Float::max(T::Float::max(Num::ZERO, a.outer_cross), b.outer_cross);
     let spans = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };

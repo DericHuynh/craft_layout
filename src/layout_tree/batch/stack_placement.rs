@@ -132,7 +132,7 @@ impl Frame {
                     child_params.position.x
                 };
                 let rect = if matches!(cross_pos, Pos::Start) && zero_margins(child_params) {
-                    RustFloat::place_start(&mut cursor, cross_start, x, child_size, spacing)
+                    RustFloat::place_start(&mut cursor, cross_start, x, child_size, crate::units::from_px(spacing))
                 } else {
                     stack_item::<RustFloat>(
                         &frame,
@@ -140,7 +140,7 @@ impl Frame {
                         child_size,
                         x,
                         &mut cursor,
-                        spacing,
+                        crate::units::from_px(spacing),
                     )
                 };
                 if let Some(branch) = publish(

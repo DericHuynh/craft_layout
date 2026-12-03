@@ -22,7 +22,7 @@ pub(crate) trait IntrinsicOracle<I> {
 
 pub(crate) open spec fn known_limit<F: FrameFloat>(params: LayoutParams, axis: Axis) -> Option<Num> {
     match on_axis(params.max_size, axis) {
-        Some(Size::Pixels(value)) => Some(content_extent::<F>(params, axis, value)),
+        Some(Size::Pixels(value)) => Some(content_extent::<F>(params, axis, F::length_value(value))),
         _ => None,
     }
 }
@@ -32,7 +32,7 @@ pub(crate) open spec fn measure_axis(axis: Axis) -> MeasureAxis {
 }
 
 pub(crate) open spec fn measure_word<F: FrameFloat>(number: Option<Num>) -> Option<u32> {
-    match number { Some(value) => Some(F::word(value)), None => None }
+    match number { Some(value) => Some(F::declared_word(F::published(value))), None => None }
 }
 
 pub(crate) open spec fn content_request<F: FrameFloat>(axis: Axis, known: Xy<Option<Num>>, max: Xy<Option<Num>>) -> MeasureRequest {
@@ -73,7 +73,7 @@ pub(crate) open spec fn text_request<A: FinishModel + ?Sized>(access: &A, slot: 
     let params = access.finish_layout(slot.node);
     if params.text is None { None }
     else if params.text_wraps_on(slot.axis()) {
-        Some(MeasureRequest::TextHeight { wrap_width: Some(A::Float::word(opposite_content(access, slot))) })
+        Some(MeasureRequest::TextHeight { wrap_width: Some(A::Float::declared_word(A::Float::published(opposite_content(access, slot)))) })
     } else if slot.vertical {
         Some(MeasureRequest::TextHeight { wrap_width: None })
     } else if min_content_slot(access, slot) {
@@ -96,7 +96,7 @@ pub(crate) open spec fn own_extent<A: FinishModel + IntrinsicOracle<A::Id> + ?Si
     let text = match text_request(access, slot) {
         Some(req) => (access.measurement())(slot.node, req), None => Num::ZERO,
     };
-    let with_image = match params.image { Some(image) => A::Float::maximum(text, on_axis(image, slot.axis())), None => text };
+    let with_image = match params.image { Some(image) => A::Float::maximum(text, A::Float::length_value(on_axis(image, slot.axis()))), None => text };
     if params.content_measure is None { with_image }
     else { A::Float::maximum(with_image, (access.measurement())(slot.node, canonical_request(access, slot))) }
 }
@@ -186,7 +186,7 @@ pub(crate) struct StackRow {
     pub(crate) minimum: Option<Num>,
     pub(crate) maximum: Option<Num>,
     pub(crate) margins: [Num; 2],
-    pub(crate) fraction: Option<Num>,
+    pub(crate) fraction: Option<f32>,
     pub(crate) span: u16,
     /// The span on the other axis: the lanes a lanes grid's item covers.
     pub(crate) other_span: u16,
@@ -262,9 +262,9 @@ pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
     match row.fraction {
         Some(frac) => {
             let extent = extent + F::units(margin);
-            let wanted = F::product(estimate, frac);
+            let wanted = F::scaled(estimate, frac);
             let allowed = clamp_extent::<F>(wanted, row.minimum, row.maximum);
-            if F::number_eq(allowed, wanted) { (extent, F::sum(free_frac, frac), true) }
+            if F::number_eq(allowed, wanted) { (extent, F::sum(free_frac, F::length_value(frac)), true) }
             else { (extent + F::units(allowed), free_frac, true) }
         }
         None => (extent + F::units(stack_row_extent::<F>(row)), free_frac, has_frac),
@@ -507,12 +507,12 @@ pub(crate) open spec fn grid_intrinsic_value<A: FinishModel + ?Sized>(access: &A
         ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, lanes, .. } => {
             let spacing = if slot.vertical { spacing_y } else { spacing_x };
             let (tracks, cell) = match columns {
-                MainAxisCellSize::Width(width) if main_axis.index() == slot.axis().index() => (Num::ONE, width),
-                MainAxisCellSize::FitWidth(width) if main_axis.index() == slot.axis().index() => (Num::ONE, width),
+                MainAxisCellSize::Width(width) if main_axis.index() == slot.axis().index() => (Num::ONE, A::Float::length_value(width)),
+                MainAxisCellSize::FitWidth(width) if main_axis.index() == slot.axis().index() => (Num::ONE, A::Float::length_value(width)),
                 _ => {
                     let tracks = grid_track_word(access, slot);
                     let rows = stack_rows(access, slot);
-                    (tracks, grid_prefix::<A::Float>(rows, tracks, spacing, rows.len()))
+                    (tracks, grid_prefix::<A::Float>(rows, tracks, A::Float::length_value(spacing), rows.len()))
                 }
             };
             // A template's flexible tracks each take the widest item per `fr` unit.
@@ -525,12 +525,12 @@ pub(crate) open spec fn grid_intrinsic_value<A: FinishModel + ?Sized>(access: &A
                 _ if crate::grid_content::sized_axis::<A::Float>(access.finish_layout(slot.node), slot.vertical) =>
                     access.finish_content_extent(slot.node, slot.vertical, cell),
                 MainAxisCellSize::Tracks(template) if main_axis.index() == slot.axis().index() =>
-                    crate::grid_template::content_extent::<A::Float>(template, cell, spacing),
+                    crate::grid_template::content_extent::<A::Float>(template, cell, A::Float::length_value(spacing)),
                 // A row template across the main axis: as its columns' template is.
                 _ if main_axis.index() != slot.axis().index() && rows is Some =>
-                    crate::grid_template::content_extent::<A::Float>(rows->Some_0, cell, spacing),
-                _ if lanes_cross(slot, access.finish_layout(slot.node).children_layout) => lanes_value(access, slot, spacing),
-                _ => grid_extent::<A::Float>(tracks, cell, spacing),
+                    crate::grid_template::content_extent::<A::Float>(rows->Some_0, cell, A::Float::length_value(spacing)),
+                _ if lanes_cross(slot, access.finish_layout(slot.node).children_layout) => lanes_value(access, slot, A::Float::length_value(spacing)),
+                _ => grid_extent::<A::Float>(tracks, cell, A::Float::length_value(spacing)),
             };
             inherent_outer::<A::Float>(access.finish_layout(slot.node), slot.axis(), children, own_extent(access, slot), Num::ZERO)
         },
@@ -626,7 +626,7 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
 ))]
 fn pixel_max<A: IntrinsicContent>(access: &A, node: A::Id, params: &LayoutParams, axis: Axis) -> Option<Num> {
     match *params.max_size.component(axis) {
-        Some(Size::Pixels(pixels)) => Some(content_of::<A::Float>(access.params(node), axis, crate::units::from_px(pixels))),
+        Some(Size::Pixels(pixels)) => Some(content_of::<A::Float>(access.params(node), axis, A::Float::length(pixels))),
         _ => None,
     }
 }
@@ -691,7 +691,7 @@ pub(crate) fn intrinsic_content<A: IntrinsicContent>(access: &mut A, slot: Reque
         }
     };
     if let Some(image) = access.params(slot.node).image {
-        own = A::Float::max(own, crate::units::from_px(*image.component(axis)));
+        own = A::Float::max(own, A::Float::length(*image.component(axis)));
     }
     if !matches!(access.params(slot.node).content_measure, ContentMeasure::None) {
         own = A::Float::max(own, custom_content(access, slot));
@@ -1084,11 +1084,11 @@ fn scan_stack_child<A: IntrinsicRows>(
         #[cfg(verus_keep_ghost)]
         proof! { A::Float::units_bounded(margin); }
         let extent = extent + margin_units;
-        let wanted = crate::units::scale(estimate, frac);
+        let wanted = A::Float::scale(estimate, frac);
         let minimum = intrinsic_bound(access, slot, child, Kind::Min, #[cfg(verus_keep_ghost)] cursor);
         let maximum = intrinsic_bound(access, slot, child, Kind::Max, #[cfg(verus_keep_ghost)] cursor);
         let allowed = clamp::<A::Float>(wanted, minimum, maximum);
-        if A::Float::equal_numbers(allowed, wanted) { (extent, A::Float::add(free_frac, crate::units::from_px(frac)), true) }
+        if A::Float::equal_numbers(allowed, wanted) { (extent, A::Float::add(free_frac, A::Float::length(frac)), true) }
         else {
             let allowed_units = A::Float::to_units(allowed);
             #[cfg(verus_keep_ghost)]

@@ -43,7 +43,7 @@ impl Edit {
         &&& forall |k:int| #[trigger] self.shell(k) ==> ({
             &&& (a.edges)(k) == (b.edges)(k)
             &&& (a.provisional)(k) == (b.provisional)(k)
-            &&& forall |args:Seq<Seq<u32>>| #[trigger] (a.eval)(k,args) == (b.eval)(k,args)
+            &&& forall |args:Seq<Seq<crate::units::Word>>| #[trigger] (a.eval)(k,args) == (b.eval)(k,args)
         })
     }
 

@@ -383,7 +383,7 @@ impl State {
         let row = frame.indices.get(&key)?;
         let stack = crate::arrangement::stack(&frame.params[row].children_layout)?;
         let vertical = stack.axis == Axis::Y;
-        let child = frame.stack_sums.child_at(row, vertical, RustFloat::to_units(offset), RustFloat::to_units(stack.spacing))?;
+        let child = frame.stack_sums.child_at(row, vertical, RustFloat::to_units(offset), RustFloat::to_units(crate::units::from_px(stack.spacing)))?;
         frame.nodes.get(child).copied().flatten().map(|node| node.key)
     }
 

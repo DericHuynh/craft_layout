@@ -359,7 +359,8 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
             _ => Num::ZERO,
         };
         let row = if row.is_finite() && row >= Num::ZERO { row.whole() as u32 } else { 0 };
-        Some(crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row))
+        let (tracks, gap) = crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row);
+        Some((tracks, crate::units::from_px(gap)))
     }
 
     fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, Num) {
@@ -369,7 +370,8 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         // Its column along the parent's main axis: its lane in a parent
         // that chains its items, as sizing read it.
         let column = crate::solve::Solve::item_column(self.tree, grid);
-        crate::sizing_finish::subgrid_of(params, parent.as_ref(), column)
+        let (tracks, gap) = crate::sizing_finish::subgrid_of(params, parent.as_ref(), column);
+        (tracks, crate::units::from_px(gap))
     }
 
     #[inline(always)]
@@ -447,7 +449,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn parent_style(&self, id: T::NodeId) -> placement_modes::ParentStyle {
-        let mut style = crate::placement_adapter::parent_style(self.tree.node_layout_params(id));
+        let mut style = crate::placement_adapter::parent_style::<RustFloat>(self.tree.node_layout_params(id));
         // Its children sit in its content region: inset by its outline when
         // it keeps them off its corners (`geometry::insets`).
         let params = self.tree.node_layout_params(id);

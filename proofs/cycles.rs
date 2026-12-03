@@ -23,7 +23,7 @@ proof fn distinct_slot_indices(
 /// expose these bits after the production erase helper and before recursing.
 pub proof fn production_slot_defaults_and_order(is_max:bool, regular:int, min:int, max:int)
     ensures
-        kernel::provisional_bits(is_max) == if is_max {0x7f80_0000u32} else {0u32},
+        kernel::provisional_bits(is_max) == if is_max {crate::units::WORD_INFINITY} else {0u64},
         kernel::declaration_order(regular,min,max)@ == seq![regular,min,max],
 {}
 
@@ -32,8 +32,8 @@ pub proof fn production_slot_defaults_and_order(is_max:bool, regular:int, min:in
 /// supplies its only dynamic measurement input. Always test the state before
 /// trusting its bits, since an in-progress slot holds a provisional value.
 pub proof fn matching_constraint_reuses_exact_intrinsic(
-    local: Seq<int>, old_bits: u32, new_bits: u32, state: u32,
-    eval: spec_fn(Seq<int>, u32) -> u32,
+    local: Seq<int>, old_bits: crate::units::Word, new_bits: crate::units::Word, state: u32,
+    eval: spec_fn(Seq<int>, crate::units::Word) -> crate::units::Word,
 )
     ensures
         kernel::same_intrinsic_constraint(state,new_bits,old_bits)
@@ -101,11 +101,11 @@ pub proof fn canonical_replay_matches_full(events:Seq<Event>, a:Storage, b:Stora
 pub proof fn changing_cycle_entry_can_change_results()
 {
     let initial:Storage = Map::empty();
-    let a = Event::Begin { key:0, provisional:seq![0u32] };
-    let b = Event::Begin { key:1, provisional:seq![0u32] };
+    let a = Event::Begin { key:0, provisional:seq![0u64] };
+    let b = Event::Begin { key:1, provisional:seq![0u64] };
     let fa = Event::Finish { key:0, reads:seq![1int] };
     let fb = Event::Finish { key:1, reads:seq![0int] };
-    let eval:Compute = |k:int, args:Seq<Seq<u32>>| seq![if args[0][0] == 0 { 1u32 } else { 2u32 }];
+    let eval:Compute = |k:int, args:Seq<Seq<crate::units::Word>>| seq![if args[0][0] == 0 { 1u64 } else { 2u64 }];
     let ab = seq![a,b,fb,fa];
     let ba = seq![b,a,fa,fb];
     reveal_with_fuel(replay,5);

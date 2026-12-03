@@ -469,7 +469,7 @@ verus! {
 pub(crate) open spec fn cleared_wrap(record: crate::node_data::NodeLayoutData) -> crate::node_data::NodeLayoutData {
     crate::node_data::NodeLayoutData {
         flags: NodeFlags(record.flags.0 & !NodeFlags::WRAP_LINE_START),
-        parent_flow: [0u32, 0u32],
+        parent_flow: [0u64, 0u64],
         ..record
     }
 }
@@ -661,7 +661,7 @@ fn clear_line(data: &mut crate::node_data::NodeLayoutData) {
     use crate::wrap_metrics::kernel as wrap_metrics;
     wrap_metrics::clear_parent_line(&mut data.flags.0, NodeFlags::WRAP_LINE_START, &mut data.parent_flow);
     #[cfg(verus_keep_ghost)]
-    proof! { assert(data.parent_flow =~= [0u32, 0u32]); }
+    proof! { assert(data.parent_flow =~= [0u64, 0u64]); }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -949,7 +949,7 @@ pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory>(
 #[cfg(verus_keep_ghost)]
 verus! {
 
-fn observe_parent_flow<T: RecordModel + ?Sized>(tree: &T, root: T::Id) -> (record: Ghost<[u32; 2]>)
+fn observe_parent_flow<T: RecordModel + ?Sized>(tree: &T, root: T::Id) -> (record: Ghost<[crate::units::Word; 2]>)
     ensures record@ == tree.layout_record(root).parent_flow, no_unwind
 {
     Ghost(tree.layout_record(root).parent_flow)

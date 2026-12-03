@@ -76,7 +76,7 @@ pub struct Iteration {
     pub event:Option<Event>,
 }
 
-pub open spec fn step(s:Search, edges:Edges, initial:spec_fn(int)->Seq<u32>, restrict:Option<Region>) -> Iteration {
+pub open spec fn step(s:Search, edges:Edges, initial:spec_fn(int)->Seq<crate::units::Word>, restrict:Option<Region>) -> Iteration {
     let t = s.todo.first();
     let k = t.key();
     let rest = s.todo.drop_first();
@@ -104,7 +104,7 @@ pub open spec fn step(s:Search, edges:Edges, initial:spec_fn(int)->Seq<u32>, res
 
 /// The Boolean indicates exhaustion of the work list. Fuel also describes every
 /// finite prefix, including graphs supplied by a host that do not terminate.
-pub open spec fn drive(s:Search, edges:Edges, initial:spec_fn(int)->Seq<u32>, restrict:Option<Region>,
+pub open spec fn drive(s:Search, edges:Edges, initial:spec_fn(int)->Seq<crate::units::Word>, restrict:Option<Region>,
     observe:Region, fuel:nat) -> (Seq<Event>,bool)
     decreases fuel,
 {
@@ -135,7 +135,7 @@ pub open spec fn isolated(full:Search, edges:Edges, inside:Region) -> bool {
 }
 
 pub proof fn restricted_dfs_generates_canonical_events(full:Search, partial:Search, edges:Edges,
-    initial:spec_fn(int)->Seq<u32>, inside:Region, gas:nat, partial_gas:nat)
+    initial:spec_fn(int)->Seq<crate::units::Word>, inside:Region, gas:nat, partial_gas:nat)
     requires
         aligned(full,partial,inside), isolated(full,edges,inside), gas <= partial_gas,
         drive(full,edges,initial,None,inside,gas).1,
@@ -231,7 +231,7 @@ proof fn project_keeps_visit(keys: Seq<int>, inside: Region, key: int)
     }
 }
 
-pub(crate) proof fn step_keeps_reads_scheduled(s: Search, edges: Edges, initial: spec_fn(int) -> Seq<u32>,
+pub(crate) proof fn step_keeps_reads_scheduled(s: Search, edges: Edges, initial: spec_fn(int) -> Seq<crate::units::Word>,
     restrict: Option<Region>)
     requires s.todo.len() > 0, reads_scheduled(s, edges), ready_exterior(s, restrict),
     ensures reads_available(s, edges),
@@ -314,7 +314,7 @@ proof fn projected_requests_are_visits(keys: Seq<int>, inside: Region, i: int)
     }
 }
 
-pub open spec fn available_through(s: Search, edges: Edges, initial: spec_fn(int) -> Seq<u32>,
+pub open spec fn available_through(s: Search, edges: Edges, initial: spec_fn(int) -> Seq<crate::units::Word>,
     restrict: Option<Region>, steps: nat) -> bool
     decreases steps,
 {
@@ -326,7 +326,7 @@ pub open spec fn available_through(s: Search, edges: Edges, initial: spec_fn(int
 /// The full traversal and a restricted traversal with an already ready
 /// exterior both reach every scheduled read after its dependency was entered.
 pub proof fn dfs_roots_read_available_slots(roots: Seq<int>, state: spec_fn(int) -> u32,
-    edges: Edges, initial: spec_fn(int) -> Seq<u32>, restrict: Option<Region>, steps: nat)
+    edges: Edges, initial: spec_fn(int) -> Seq<crate::units::Word>, restrict: Option<Region>, steps: nat)
     requires ready_exterior(Search { todo: requests(roots), state }, restrict),
     ensures available_through(Search { todo: requests(roots), state }, edges, initial, restrict, steps),
 {
@@ -335,7 +335,7 @@ pub proof fn dfs_roots_read_available_slots(roots: Seq<int>, state: spec_fn(int)
     dfs_reads_available_slots(s, edges, initial, restrict, steps);
 }
 
-proof fn dfs_reads_available_slots(s: Search, edges: Edges, initial: spec_fn(int) -> Seq<u32>,
+proof fn dfs_reads_available_slots(s: Search, edges: Edges, initial: spec_fn(int) -> Seq<crate::units::Word>,
     restrict: Option<Region>, steps: nat)
     requires reads_scheduled(s, edges), ready_exterior(s, restrict),
     ensures available_through(s, edges, initial, restrict, steps),
@@ -378,7 +378,7 @@ pub open spec fn pending_or_solved(s: Search, k: int) -> bool {
 }
 
 pub(crate) proof fn full_step_preserves_goal(s: Search, edges: Edges,
-    initial: spec_fn(int) -> Seq<u32>, goal: int)
+    initial: spec_fn(int) -> Seq<crate::units::Word>, goal: int)
     requires s.todo.len() > 0, pending_or_solved(s, goal),
     ensures pending_or_solved(step(s, edges, initial, None).next, goal),
 {
@@ -394,7 +394,7 @@ pub(crate) proof fn full_step_preserves_goal(s: Search, edges: Edges,
 }
 
 pub(crate) proof fn full_step_preserves_driver_invariants(s: Search, edges: Edges,
-    initial: spec_fn(int) -> Seq<u32>, n: nat)
+    initial: spec_fn(int) -> Seq<crate::units::Word>, n: nat)
     requires s.todo.len() > 0, bounded(s, edges, n), active_finishes(s),
     ensures ({
         let next = step(s, edges, initial, None).next;
@@ -456,7 +456,7 @@ proof fn budget_change(a:Search, b:Search, edges:Edges,n:nat, key:int)
     if n > 0 { budget_change(a,b,edges,(n-1) as nat,key); }
 }
 
-pub proof fn finite_full_dfs_finishes(s:Search,edges:Edges,initial:spec_fn(int)->Seq<u32>,inside:Region,n:nat,gas:nat)
+pub proof fn finite_full_dfs_finishes(s:Search,edges:Edges,initial:spec_fn(int)->Seq<crate::units::Word>,inside:Region,n:nat,gas:nat)
     requires bounded(s,edges,n), s.todo.len()+budget(s,edges,n) <= gas,
         // A finish token is emitted only after its node has been entered.
         forall|j:int| 0 <= j < s.todo.len() && (#[trigger] s.todo[j]) is Finish ==> !fresh(s,s.todo[j].key()),
@@ -495,7 +495,7 @@ pub proof fn finite_full_dfs_finishes(s:Search,edges:Edges,initial:spec_fn(int)-
 /// Starting with ordered root *requests* removes even the full-run termination
 /// premise. The region may contain disjoint cycles and cached slots on either side.
 pub proof fn finite_region_from_roots(roots:Seq<int>, inside:Region, edges:Edges, n:nat,
-    full_state:spec_fn(int)->u32, partial_state:spec_fn(int)->u32, initial:spec_fn(int)->Seq<u32>)
+    full_state:spec_fn(int)->u32, partial_state:spec_fn(int)->u32, initial:spec_fn(int)->Seq<crate::units::Word>)
     requires ({
         let s=Search {todo:requests(roots),state:full_state};
         &&& bounded(s,edges,n)
@@ -521,7 +521,7 @@ pub proof fn finite_region_from_roots(roots:Seq<int>, inside:Region, edges:Edges
 /// A slot already seeded as solved can be reached from either side of a
 /// region. Calls into it emit no Begin or Finish, even if it appears in many
 /// adjacency lists. Excluding such crossings leaves the same transcript.
-pub proof fn ready_boundaries_emit_no_events(s:Search, edges:Edges, initial:spec_fn(int)->Seq<u32>,
+pub proof fn ready_boundaries_emit_no_events(s:Search, edges:Edges, initial:spec_fn(int)->Seq<crate::units::Word>,
     restrict:Option<Region>, inside:Region, ready:Region, gas:nat)
     requires
         forall|k:int| #[trigger] ready(k) ==> kernel::enter((s.state)(k)) is Reuse,
@@ -585,7 +585,7 @@ pub open spec fn visible(events:Seq<Event>, inside:Region) -> Seq<Event>
     }
 }
 
-pub(crate) proof fn visibility_is_event_filter(s:Search, edges:Edges, initial:spec_fn(int)->Seq<u32>,
+pub(crate) proof fn visibility_is_event_filter(s:Search, edges:Edges, initial:spec_fn(int)->Seq<crate::units::Word>,
     inside:Region, gas:nat)
     ensures visible(drive(s,edges,initial,None,|_:int|true,gas).0,inside)
         == drive(s,edges,initial,None,inside,gas).0,
@@ -695,7 +695,7 @@ pub proof fn replay_projection(events:Seq<Event>, a:Storage,b:Storage,inside:Reg
 }
 
 pub proof fn finite_region_rebuilds_full_values(roots:Seq<int>,inside:Region,edges:Edges,n:nat,
-    full_state:spec_fn(int)->u32, partial_state:spec_fn(int)->u32, initial:spec_fn(int)->Seq<u32>,
+    full_state:spec_fn(int)->u32, partial_state:spec_fn(int)->u32, initial:spec_fn(int)->Seq<crate::units::Word>,
     a:Storage,b:Storage,eval:Compute,k:int)
     requires
         inside(k),

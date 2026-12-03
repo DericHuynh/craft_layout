@@ -327,7 +327,8 @@ mod slider {
             _ => None,
         });
         let thumb = thumb.expect("a thumb");
-        assert_eq!(thumb.x + thumb.width / 2.0, slider.x + slider.width * 0.4, "centered on the fill's end: {thumb:?} in {slider:?}");
+        // Layout units place it to 1/65536 px; the expectation is computed in f32.
+        assert!((thumb.x + thumb.width / 2.0 - (slider.x + slider.width * 0.4)).abs() < 1e-4, "centered on the fill's end: {thumb:?} in {slider:?}");
         assert_eq!(thumb.y + thumb.height / 2.0, slider.y + slider.height / 2.0, "on the track's middle");
     }
 

@@ -40,7 +40,7 @@ impl<I> PreparedStackLeaf<I> {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(row =>
         ensures row == (Self { id, size, advance: F::sum(if horizontal { size[0] } else { size[1] }, gap),
-            main_leading: if first_on_line { 1.0 } else { 0.0 },
+            main_leading: if first_on_line { Num::ONE } else { Num::ZERO },
             cross_leading: line_height }),
         no_unwind
     ))]

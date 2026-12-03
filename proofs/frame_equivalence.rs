@@ -13,7 +13,7 @@ pub(crate) type NativeWrite<I> = (I, NativeEdges, NativeEdges);
 
 pub(crate) open spec fn edge_words<F: crate::prepare_frame::FrameFloat>(edges: NativeEdges) -> RectBits {
     let [[left, right], [top, bottom]] = edges;
-    (F::word(left), F::word(right), F::word(top), F::word(bottom))
+    (F::declared_word(left), F::declared_word(right), F::declared_word(top), F::declared_word(bottom))
 }
 
 pub(crate) open spec fn callback_words<F: crate::prepare_frame::FrameFloat>(edges: (NativeEdges, NativeEdges)) -> Geometry {

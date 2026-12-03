@@ -107,6 +107,22 @@ pub(crate) trait FrameWords {
 
     spec fn count_value(count: u32) -> Num;
     spec fn margin_value(value: Margin) -> Num;
+    /// A declared `f32` length in layout units (rounded half to even).
+    spec fn length_value(value: f32) -> Num;
+    /// A length times a declared `f32` factor (a fraction or ratio).
+    spec fn scaled(value: Num, factor: f32) -> Num;
+    /// A length over a declared `f32` divisor (a ratio).
+    spec fn divided(value: Num, divisor: f32) -> Num;
+    /// A declared `f32`'s bit pattern, and back.
+    spec fn declared_word(value: f32) -> u32;
+    spec fn declared_decode(word: u32) -> f32;
+    /// A length as the API publishes it (`f32` pixels), as measurement
+    /// requests and published rectangles carry it.
+    spec fn published(value: Num) -> f32;
+
+    // `f32::to_bits` and `f32::from_bits` are inverse on every value.
+    proof fn declared_roundtrip(value: f32)
+        ensures Self::declared_decode(Self::declared_word(value)) == value;
 
     spec fn sum(left: Num, right: Num) -> Num;
     spec fn difference(left: Num, right: Num) -> Num;
@@ -129,6 +145,14 @@ pub(crate) trait FrameWords {
         ensures -0x4000_0000_0000_0000 <= Self::units(value) <= 0x4000_0000_0000_0000;
 }
 
+pub(crate) proof fn same_declared_word<F: FrameWords>(left: f32, right: f32)
+    requires F::declared_word(left) == F::declared_word(right),
+    ensures left == right,
+{
+    F::declared_roundtrip(left);
+    F::declared_roundtrip(right);
+}
+
 pub(crate) proof fn same_float_word<F: FrameWords>(left: Num, right: Num)
     requires F::word(left) == F::word(right),
     ensures left == right,
@@ -148,6 +172,18 @@ impl<T> FrameWords for T {}
 pub(crate) trait FrameFloat: FloatBounds + FrameWords + crate::geometry::ShapeFloat {
     #[cfg_attr(verus_keep_ghost, verus_spec(pixels => ensures pixels == Self::margin_value(value), no_unwind))]
     fn margin(value: Margin) -> Num;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::length_value(value), no_unwind))]
+    fn length(value: f32) -> Num;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::scaled(value, factor), no_unwind))]
+    fn scale(value: Num, factor: f32) -> Num;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::divided(value, divisor), no_unwind))]
+    fn divide_by(value: Num, divisor: f32) -> Num;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(word => ensures word == Self::declared_word(value), no_unwind))]
+    fn declared_bits(value: f32) -> u32;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::sum(left, right), no_unwind))]
     fn add(left: Num, right: Num) -> Num;
@@ -210,6 +246,18 @@ pub(crate) const UNIT_LIMIT: i128 = 1 << 62;
 impl FrameFloat for RustFloat {
     #[inline(always)]
     fn margin(value: Margin) -> Num { crate::units::from_px(value.pixels()) }
+
+    #[inline(always)]
+    fn length(value: f32) -> Num { crate::units::from_px(value) }
+
+    #[inline(always)]
+    fn scale(value: Num, factor: f32) -> Num { crate::units::scale(value, factor) }
+
+    #[inline(always)]
+    fn divide_by(value: Num, divisor: f32) -> Num { crate::units::divide_by(value, divisor) }
+
+    #[inline(always)]
+    fn declared_bits(value: f32) -> u32 { value.to_bits() }
 
     #[inline(always)]
     fn add(left: Num, right: Num) -> Num { left.add(right) }
@@ -329,7 +377,7 @@ impl<I> PrepareFrame<I> {
             if !params.disabled && !params.free_placement {
                 let extent = if params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none() {
                     match *params.size.component(axis) {
-                        Size::Pixels(size) => Some((crate::units::from_px(size), 0)),
+                        Size::Pixels(size) => Some((F::length(size), 0)),
                         Size::FitContent => fit_child,
                         _ => None,
                     }
@@ -337,10 +385,10 @@ impl<I> PrepareFrame<I> {
                 match extent {
                     Some((size, _level)) => {
                         let [start, end] = *params.margin.component(axis);
-                        let margin = F::margin(start) + F::margin(end);
-                        let child_extent = if margin == Num::ZERO { size } else { size + margin };
+                        let margin = F::margin(start).add(F::margin(end));
+                        let child_extent = if margin.0 == 0 { size } else { size.add(margin) };
                         self.extent = match self.stack_axis {
-                            Some(main) if main.index() == axis.index() => self.extent + child_extent,
+                            Some(main) if main.index() == axis.index() => self.extent.add(child_extent),
                             _ => F::max(self.extent, child_extent),
                         };
                         { self.fit_level = dependency_rules::include_level(self.fit_level, _level); }
@@ -384,9 +432,9 @@ pub(crate) fn summarize_child(params: &LayoutParams, n_placed: &mut u32, flags: 
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn pixel_decl(params: LayoutParams, axis: Axis) -> Option<Num> {
+pub(crate) open spec fn pixel_decl<F: FrameWords>(params: LayoutParams, axis: Axis) -> Option<Num> {
     match if axis is X { params.size.x } else { params.size.y } {
-        Size::Pixels(pixels) => Some(crate::units::of_px(pixels)),
+        Size::Pixels(pixels) => Some(F::length_value(pixels)),
         _ => None,
     }
 }
@@ -394,7 +442,7 @@ pub(crate) open spec fn pixel_decl(params: LayoutParams, axis: Axis) -> Option<N
 pub(crate) open spec fn pixel_final<F: FrameFloat>(
     params: LayoutParams, axis: Axis, width_grid_axis: Option<Axis>,
 ) -> bool {
-    let declaration = pixel_decl(params, axis);
+    let declaration = pixel_decl::<F>(params, axis);
     declaration.is_some() && cycle_rules::ready_pixel_finals(
         F::finite_word(declaration.unwrap()),
         (if axis is X { params.min_size.x } else { params.min_size.y }).is_some(),
@@ -404,7 +452,7 @@ pub(crate) open spec fn pixel_final<F: FrameFloat>(
     )
 }
 
-pub(crate) open spec fn pixel_slots<F: FrameFloat>(values: [Num; N_SLOTS], axis: Axis) -> (u32, u32) {
+pub(crate) open spec fn pixel_slots<F: FrameFloat>(values: [Num; N_SLOTS], axis: Axis) -> (crate::units::Word, crate::units::Word) {
     (F::word(values[cycle_rules::slot_index(axis.index(), Kind::Regular) as int]),
      F::word(values[cycle_rules::slot_index(axis.index(), Kind::Final) as int]))
 }
@@ -426,7 +474,7 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
         ({
             let reg = cycle_rules::slot_index(axis.index(), Kind::Regular) as int;
             let fin = cycle_rules::slot_index(axis.index(), Kind::Final) as int;
-            let value = pixel_decl(*params, axis);
+            let value = pixel_decl::<F>(*params, axis);
             let regular = if value.is_some() { old(values)@.update(reg, value.unwrap()) } else { old(values)@ };
             &&& final(values)@ == if ready { regular.update(fin, value.unwrap()) } else { regular }
             &&& *final(flags) & !0xffu32 == *old(flags) & !0xffu32
@@ -442,7 +490,7 @@ fn seed_axis<F: FrameFloat>(
     flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
-    let pixels = crate::units::from_px(pixels);
+    let pixels = F::length(pixels);
     let regular = slot_index(axis, Kind::Regular);
     #[cfg(verus_keep_ghost)]
     let before = *flags;
@@ -474,8 +522,8 @@ fn seed_axis<F: FrameFloat>(
     ensures ready == (pixel_final::<F>(*params, X, width_grid_axis)
                        && pixel_final::<F>(*params, Y, width_grid_axis)),
         ready ==> ({
-            let x = F::word(pixel_decl(*params, X).unwrap());
-            let y = F::word(pixel_decl(*params, Y).unwrap());
+            let x = F::word(pixel_decl::<F>(*params, X).unwrap());
+            let y = F::word(pixel_decl::<F>(*params, Y).unwrap());
             &&& pixel_slots::<F>(*final(values), X) == (x, x)
             &&& pixel_slots::<F>(*final(values), Y) == (y, y)
             &&& *final(flags) == (*old(flags) & !0xffu32) | 0xaau32
@@ -536,8 +584,8 @@ pub(crate) fn stack_cross_pixels<F: FrameFloat>(
     let ChildrenLayout::Sequence { axis, lines: None, arrange: _, spacing: _ } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
-        Size::Pixels(size) if F::finite(crate::units::from_px(size)) && params.min_size.component(cross).is_none()
-            && params.max_size.component(cross).is_none() => Some((cross, crate::units::from_px(size))),
+        Size::Pixels(size) if F::finite(F::length(size)) && params.min_size.component(cross).is_none()
+            && params.max_size.component(cross).is_none() => Some((cross, F::length(size))),
         _ => None,
     }
 }
@@ -567,7 +615,7 @@ pub(crate) fn publish_fit<F: FrameFloat>(
     axis: Axis, child_extent: Num, image: Option<Xy<f32>>, stack_axis: Option<Axis>,
     spacing: Num, count: u32, padding: Num, flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) {
-    let own = match image { Some(extent) => F::max(Num::ZERO, crate::units::from_px(*extent.component(axis))), None => Num::ZERO };
+    let own = match image { Some(extent) => F::max(Num::ZERO, F::length(*extent.component(axis))), None => Num::ZERO };
     let gaps = match stack_axis {
         Some(main) if main.index() == axis.index() => F::multiply(spacing, F::max(F::subtract(F::from_count(count), Num::ONE), Num::ZERO)),
         _ => Num::ZERO,

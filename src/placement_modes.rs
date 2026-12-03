@@ -659,7 +659,7 @@ pub(crate) open spec fn forward_step<M: StackMath>(
     let (main, cross): (int, int) = if x { (0, 1) } else { (1, 0) };
     let across = adjusted::<M>(cross_start, margin[cross][0]);
     let other = [across, M::sum(across, size[cross])];
-    let (along, next) = axis_step::<M>(cursor, false, [0.0, 0.0], size[main], margin[main], gap);
+    let (along, next) = axis_step::<M>(cursor, false, [Num::ZERO, Num::ZERO], size[main], margin[main], gap);
     (if x { [along, other] } else { [other, along] }, next)
 }
 
@@ -705,14 +705,14 @@ pub(crate) proof fn packed_wrap_matches_forward<I, M: StackMath>(
     row: PreparedStackLeaf<I>, state: (Num, Num, Num), main_start: Num,
     line_start: bool, line_height: Num, spacing: Num, line_spacing: Num, x: bool,
 )
-    requires crate::units::word_zero(M::word(0.0)),
+    requires crate::units::word_zero(M::word(Num::ZERO)),
         line_start == (!crate::units::word_zero(M::word(row.main_leading))),
         line_start ==> row.cross_leading == line_height,
         row.advance == M::sum(if x { row.size[0] } else { row.size[1] }, spacing),
     ensures ({
         let (cursor, cross_position, prior_cross) = state;
-        let (cross_edges, after_cross) = axis_step::<M>(cross_position, false, [0.0, 0.0], line_height,
-            [0.0, 0.0], line_spacing);
+        let (cross_edges, after_cross) = axis_step::<M>(cross_position, false, [Num::ZERO, Num::ZERO], line_height,
+            [Num::ZERO, Num::ZERO], line_spacing);
         let main = if line_start { main_start } else { cursor };
         let cross = if line_start { M::sum(cross_edges[0], Num::ZERO) } else { prior_cross };
         let (rect, after_main) = start_step::<M>(main, cross, x, row.size, spacing);
@@ -742,7 +742,7 @@ spec fn packed_rects<I, T: ParentTarget<I>, M: StackMath>(
             let position = M::sum(branch.rect[main][0], style.padding[main][0]);
             let cross_start = M::sum(branch.rect[cross][0], style.padding[cross][0]);
             draw_rows::<I, T, _, _>(tree.rectangles(), rows, (position, cross_start, Num::ZERO), branch.origin,
-                packed_wrap_step::<I, M>(position, line_spacing, x)).0
+                packed_wrap_step::<I, M>(position, M::length_value(line_spacing), x)).0
         },
         _ => tree.rectangles(),
     }
@@ -757,7 +757,7 @@ pub(crate) closed spec fn uniform_rects<I, T: ParentTarget<I>, M: StackMath>(
         let (main, cross): (int, int) = if x { (0, 1) } else { (1, 0) };
         let position = M::sum(branch.rect[main][0], style.padding[main][0]);
         let cross_start = M::sum(branch.rect[cross][0], style.padding[cross][0]);
-        draw_rows::<I, T, _, _>(tree.rectangles(), ids, position, branch.origin, uniform_step::<I, M>(cross_start, x, size, spacing)).0
+        draw_rows::<I, T, _, _>(tree.rectangles(), ids, position, branch.origin, uniform_step::<I, M>(cross_start, x, size, M::length_value(spacing))).0
     } else { tree.rectangles() }
 }
 
@@ -801,12 +801,11 @@ proof fn uniform_fold_uses_solved_sizes<I, T: node::NodeModel<I>, M: StackMath>(
 pub(crate) proof fn uniform_matches_paired_recipe<I, T: ParentTarget<I>, M: StackMath>(
     source: &T, branch: &Branch<I>, ids: Seq<I>, size: [Num; 2], x: bool, spacing: Num,
 )
-    requires source.parent_layout(branch.parent).layout == (ChildrenLayout::Sequence {
-            axis: if x { Axis::X } else { Axis::Y },
-            arrange: Arrange::Start,
-            spacing,
-            lines: None,
-        }),
+    requires match source.parent_layout(branch.parent).layout {
+            ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: declared, lines: None } =>
+                axis == (if x { Axis::X } else { Axis::Y }) && M::length_value(declared) == spacing,
+            _ => false,
+        },
         forall|i: int| 0 <= i < ids.len() ==> {
             let resolved = source.solved_size(#[trigger] ids[i]);
             &&& M::word(resolved[0]) == M::word(size[0])
@@ -2305,7 +2304,7 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
         }
         return None;
     };
-    let mut batch = if BATCH && tree.snapping() { Some(batch::empty_buffer(first, [Num::ZERO; 4])) } else { None };
+    let mut batch = if BATCH && tree.snapping() { Some(batch::empty_buffer(first, [Num::ZERO, Num::ZERO, Num::ZERO, Num::ZERO])) } else { None };
     positioned_siblings!(tree, next, id, PARTIAL;
         [true, batch.is_none() || (BATCH && !PARTIAL),
             batch.is_none() || batch.unwrap().pending.len < batch::CAPACITY && clean_tail(batch.unwrap().pending)]
@@ -2452,7 +2451,7 @@ fn wrap_cross<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds>(tree: &T, i
     let max = wrap_bound(tree, id, x, Kind::Max);
     let size = if let Some(max) = max { M::min(initial, max) } else { initial };
     let size = if let Some(min) = min { M::max(size, min) } else { size };
-    M::with_margin(size, start + end)
+    M::with_margin(size, start.add(end))
 }
 
 /// Placement replays the saved line starts against the resolved sizes. The
@@ -2481,8 +2480,8 @@ fn scan_placed_line<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds>(
             if count != 0 && tree.wrap_marked(id) { break; }
             let size = tree.wrap_slot(id, x, Kind::Final);
             let [start, end] = tree.margins(id, x);
-            let extent = M::with_margin(size, start + end);
-            main = if count == 0 { extent } else { main + spacing + extent };
+            let extent = M::with_margin(size, start.add(end));
+            main = if count == 0 { extent } else { main.add(spacing).add(extent) };
             cross = M::max(cross, wrap_cross::<_, _, M>(tree, id, !x));
             count = count.saturating_add(1);
         }
@@ -2593,7 +2592,7 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
     ];
     let [left, _] = geometry::inner_range::<M>(frame.edges[0], frame.padding[0]);
     let [top, _] = geometry::inner_range::<M>(frame.edges[1], frame.padding[1]);
-    let step = [cell[0] + spacing[0], cell[1] + spacing[1]];
+    let step = [cell[0].add(spacing[0]), cell[1].add(spacing[1])];
     // Template tracks: the unit share on their axis, once for the siblings.
     let tracks = [
         template_sizing::<M>(templates[0], size[0], frame.padding[0], spacing[0]),
@@ -2615,7 +2614,7 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
                 let GridStyle { align: style, span } = tree.grid_style(id);
                 if style.free { None } else {
                     let cross = 1 - main;
-                    let extent = tree.size(id)[cross] + style.margin[cross][0] + style.margin[cross][1];
+                    let extent = tree.size(id)[cross].add(style.margin[cross][0]).add(style.margin[cross][1]);
                     Some({ let (lane, top) = lane_state.place(crate::length::fl(extent), span[main], crate::length::fl(spacing[cross])); (lane, top.0) })
                 }
             }
@@ -2647,15 +2646,15 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
                     // Lanes: across them, the item starts where its lanes end.
                     if let (Some(main), Some((_, at))) = (lane_axis, landed) { if main < 2 {
                         let cross = 1 - main;
-                        let length = size[cross] + style.margin[cross][0] + style.margin[cross][1];
+                        let length = size[cross].add(style.margin[cross][0]).add(style.margin[cross][1]);
                         let [start, end] = frame.edges[cross];
                         let [pad_start, pad_end] = frame.padding[cross];
                         edges[cross] = if !frame.flipped[cross] {
-                            let from = start + pad_start + at;
-                            [from, from + length]
+                            let from = start.add(pad_start).add(at);
+                            [from, from.add(length)]
                         } else {
-                            let to = end - pad_end - at;
-                            [to - length, to]
+                            let to = end.sub(pad_end).sub(at);
+                            [to.sub(length), to]
                         };
                     } }
                     // Cell by cell: toward the box sides it is on, past its cell.
@@ -2702,7 +2701,7 @@ fn template_sizing<M: StackMath + FloatBounds>(
     template: Option<crate::declarations::GridTracks>, size: Num, padding: [Num; 2], spacing: Num,
 ) -> Option<(crate::declarations::GridTracks, Num, Option<Num>, Num)> {
     let Some(tracks) = template else { return None };
-    let inner = M::max(size - padding[0] - padding[1], Num::ZERO);
+    let inner = M::max(size.sub(padding[0]).sub(padding[1]), Num::ZERO);
     let (unit, scale) = crate::grid_template::track_sizing::<M>(&tracks, inner, spacing);
     Some((tracks, unit, scale, inner))
 }
@@ -2717,7 +2716,7 @@ fn template_edges<M: StackMath + FloatBounds>(
     edges: [Num; 2], frame: &Frame, axis: usize, tracks: Option<(crate::declarations::GridTracks, Num, Option<Num>, Num)>, cell: Num, span: u16, spacing: Num,
 ) -> [Num; 2] {
     let Some((tracks, unit, scale, inner)) = tracks else { return edges };
-    let track = if cell >= Num::ZERO && cell < Num::px(1024) { cell.whole() as u32 } else { 0 };
+    let track = if cell.0 >= 0 && cell.0 < (Num::px(1024)).0 { cell.whole() as u32 } else { 0 };
     let offset = crate::grid_template::track_offset::<M>(&tracks, unit, scale, spacing, track);
     let length = crate::grid_template::item_extent::<M>(&tracks, inner, spacing, track, span);
     let [start, end] = frame.edges[axis];
@@ -2760,11 +2759,11 @@ fn stack_start<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
             next = tree.next_sibling(id);
             if !tree.disabled(id) && !tree.free_placement(id) {
                 let [start, end] = tree.margins(id, x);
-                widths += M::with_margin(tree.size(id)[main], start + end);
+                widths = widths.add(M::with_margin(tree.size(id)[main], start.add(end)));
                 count = count.saturating_add(1);
             }
         }
-        let total = if count > 0 { widths + spacing * Num::count_wide(between_gaps(count) as u128) } else { widths };
+        let total = if count > 0 { widths.add(spacing.mul(Num::count_wide(between_gaps(count) as u128))) } else { widths };
         (total, count)
     };
     geometry::line_start_and_gap::<M>(arrange, geometry::inner_range::<M>(frame.edges[main], frame.padding[main]), total, count, spacing)
@@ -2788,7 +2787,7 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
         Arranged::Overlay(_) => Chain::Overlay,
         Arranged::Sequence(Sequence { axis, arrange, spacing, lines: None }) => {
             let x = matches!(axis, Axis::X);
-            let (position, gap) = stack_start::<_, _, M>(tree, first, &frame, x, arrange, spacing);
+            let (position, gap) = stack_start::<_, _, M>(tree, first, &frame, x, arrange, M::length(spacing));
             // Contour spacing reads each child's shape after the one before:
             // neither the batch nor the paired leaves.
             let plain = !contour && items.is_none();
@@ -2809,14 +2808,14 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 crate::declarations::LastLine::End => Arrange::End,
             };
             Chain::Wrap(WrapCursor {
-                x, arrange, last_arrange, lined: false, spacing, line_spacing: crate::units::from_px(line_spacing), next_line: Some(first), cross_position,
+                x, arrange, last_arrange, lined: false, spacing: M::length(spacing), line_spacing: M::length(line_spacing), next_line: Some(first), cross_position,
                 ready_cross,
                 ready_start: ready_cross && !flipped[0] && !flipped[1] && tree.ready_wrap_start(parent),
                 cross_edges: [Num::ZERO, Num::ZERO], main_position: Num::ZERO, gap: Num::ZERO,
             })
         }
         Arranged::Grid(Grid { spacing_x, spacing_y, columns, main_axis, lanes, .. }) => {
-            let mut spacing = [spacing_x, spacing_y];
+            let mut spacing = [M::length(spacing_x), M::length(spacing_y)];
             let along = match columns {
                 crate::declarations::MainAxisCellSize::Tracks(tracks) => Some(*tracks),
                 crate::declarations::MainAxisCellSize::Subgrid => {
@@ -3198,8 +3197,8 @@ fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTI
                     let position = M::sum(branch.rect[main][0], style.padding[main][0]);
                     let cross_start = M::sum(branch.rect[cross][0], style.padding[cross][0]);
                     let second = old(tree).links().next(branch.first).unwrap();
-                    let (first_rect, next) = start_step::<M>(position, cross_start, axis is X, old(tree).solved_size(branch.first), spacing);
-                    let (second_rect, _) = start_step::<M>(next, cross_start, axis is X, old(tree).solved_size(second), spacing);
+                    let (first_rect, next) = start_step::<M>(position, cross_start, axis is X, old(tree).solved_size(branch.first), M::length_value(spacing));
+                    let (second_rect, _) = start_step::<M>(next, cross_start, axis is X, old(tree).solved_size(second), M::length_value(spacing));
                     let first = put_rect::<I, T>(old(tree).rectangles(), branch.first, first_rect, branch.origin);
                     final(tree).rectangles() == put_rect::<I, T>(first, second, second_rect, branch.origin)
                 },
@@ -3214,7 +3213,7 @@ fn place_pair<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &
     let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
     let contour = contour || items.is_some();
     let ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing, lines: None } = layout else { return false; };
-    let spacing = crate::units::from_px(spacing);
+    let spacing = M::length(spacing);
     if flipped[0] || flipped[1] || contour { return false; }
     let Some(second) = tree.next_sibling(branch.first) else { return false; };
     let x = matches!(axis, Axis::X);
@@ -3272,7 +3271,7 @@ fn place_packed_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, 
     if contour { return false; }
     let (axis, wrap) = match layout {
         ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: None, .. } => (axis, None),
-        ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => (axis, Some(crate::units::from_px(line_spacing))),
+        ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => (axis, Some(M::length(line_spacing))),
         _ => return false,
     };
     if flipped[0] || flipped[1] { return false; }
@@ -3511,9 +3510,9 @@ fn replay_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(
     if let ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing, lines: None } = layout {
         if !flipped[0] && !flipped[1] && !contour && !rows.is_empty() && tree.same_packed_id(rows[0], branch.first) {
             if matches!(axis, Axis::X) {
-                emit_uniform_leaves::<_, _, M, true>(tree, rows.as_slice(), size, branch, padding, crate::units::from_px(spacing));
+                emit_uniform_leaves::<_, _, M, true>(tree, rows.as_slice(), size, branch, padding, M::length(spacing));
             } else {
-                emit_uniform_leaves::<_, _, M, false>(tree, rows.as_slice(), size, branch, padding, crate::units::from_px(spacing));
+                emit_uniform_leaves::<_, _, M, false>(tree, rows.as_slice(), size, branch, padding, M::length(spacing));
             }
             placed = true;
         }

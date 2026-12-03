@@ -22,21 +22,35 @@ use crate::prepare_frame::FrameFloat;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const FREEZE_ROUNDS: usize = MAX_GRID_TRACKS;
 
+#[cfg(verus_keep_ghost)]
+verus! {
 /// A space-sized track's fixed floor: its lower bound in pixels, zero for a
 /// content bound (resolved before these kernels run).
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns base_of(track), no_unwind))]
-pub(crate) fn base_of(track: Track) -> Num {
-    match track.min { TrackMin::Px(px) => crate::units::from_px(px), _ => Num::ZERO }
+pub(crate) open spec fn base_value<F: FrameFloat>(track: Track) -> Num {
+    match track.min { TrackMin::Px(px) => F::length_value(px), _ => Num::ZERO }
 }
 
-/// A track's weight in the free space: its `fr`, zero when it is not flexible.
+/// A track's weight in the free space: its `fr` (a 16.16 weight), zero when
+/// it is not flexible.
+pub(crate) open spec fn fr_value<F: FrameFloat>(track: Track) -> Num {
+    match track.max { TrackMax::Fr(fr) => F::length_value(fr), _ => Num::ZERO }
+}
+}
+
+/// `base_value`.
 #[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns fr_of(track), no_unwind))]
-pub(crate) fn fr_of(track: Track) -> Num {
-    match track.max { TrackMax::Fr(fr) => crate::units::from_px(fr), _ => Num::ZERO }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == base_value::<F>(track), no_unwind))]
+pub(crate) fn base_of<F: FrameFloat>(track: Track) -> Num {
+    match track.min { TrackMin::Px(px) => F::length(px), _ => Num::ZERO }
+}
+
+/// `fr_value`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == fr_value::<F>(track), no_unwind))]
+pub(crate) fn fr_of<F: FrameFloat>(track: Track) -> Num {
+    match track.max { TrackMax::Fr(fr) => F::length(fr), _ => Num::ZERO }
 }
 
 #[cfg(verus_keep_ghost)]
@@ -61,7 +75,7 @@ pub(crate) open spec fn window_of(t: GridTracks, lo: nat, n: nat) -> GridTracks 
 
 /// `n` equal flexible tracks: a uniform grid's cells, for a subgrid.
 pub(crate) open spec fn uniform(n: nat) -> GridTracks {
-    let flexible = Track { min: TrackMin::Px(Num::ZERO), max: TrackMax::Fr(Num::ONE) };
+    let flexible = Track { min: TrackMin::Px(0.0), max: TrackMax::Fr(1.0) };
     GridTracks { len: n as u8, tracks: [flexible, flexible, flexible, flexible, flexible, flexible, flexible, flexible], shrink: false }
 }
 
@@ -84,7 +98,7 @@ pub(crate) open spec fn below<F: FrameFloat>(left: Num, right: Num) -> bool {
 
 /// Track `k` still shares the free space: it is flexible and not frozen.
 pub(crate) open spec fn movable<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, k: int) -> bool {
-    0 <= k < tracks_len(t) && k < frozen.len() && !frozen[k] && positive::<F>(fr_of(t.tracks[k]))
+    0 <= k < tracks_len(t) && k < frozen.len() && !frozen[k] && positive::<F>(fr_value::<F>(t.tracks[k]))
 }
 
 /// The bases of the tracks that no longer share, and the weight of those
@@ -96,8 +110,8 @@ pub(crate) open spec fn totals<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, 
         let (fixed, weight) = totals::<F>(t, frozen, (i - 1) as nat);
         let k = i - 1;
         if k >= tracks_len(t) { (fixed, weight) }
-        else if movable::<F>(t, frozen, k) { (fixed, F::sum(weight, fr_of(t.tracks[k]))) }
-        else { (F::sum(fixed, base_of(t.tracks[k])), weight) }
+        else if movable::<F>(t, frozen, k) { (fixed, F::sum(weight, fr_value::<F>(t.tracks[k]))) }
+        else { (F::sum(fixed, base_value::<F>(t.tracks[k])), weight) }
     }
 }
 
@@ -108,7 +122,7 @@ pub(crate) open spec fn unit_of<F: FrameFloat>(budget: Num, fixed: Num, weight: 
 
 /// Track `k` shares less than its base at `unit`.
 pub(crate) open spec fn violates<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, unit: Num, k: int) -> bool {
-    movable::<F>(t, frozen, k) && below::<F>(F::product(unit, fr_of(t.tracks[k])), base_of(t.tracks[k]))
+    movable::<F>(t, frozen, k) && below::<F>(F::product(unit, fr_value::<F>(t.tracks[k])), base_value::<F>(t.tracks[k]))
 }
 
 pub(crate) open spec fn frozen_after<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, unit: Num) -> Seq<bool> {
@@ -148,7 +162,7 @@ pub(crate) open spec fn base_total<F: FrameFloat>(t: GridTracks, i: nat) -> Num
 {
     if i == 0 { Num::ZERO } else {
         let before = base_total::<F>(t, (i - 1) as nat);
-        if i - 1 < tracks_len(t) { F::sum(before, base_of(t.tracks[i - 1])) } else { before }
+        if i - 1 < tracks_len(t) { F::sum(before, base_value::<F>(t.tracks[i - 1])) } else { before }
     }
 }
 
@@ -163,8 +177,8 @@ pub(crate) open spec fn scale_of<F: FrameFloat>(t: GridTracks, space: Num) -> Op
 /// its scaled base when the bases overflow.
 pub(crate) open spec fn track_size<F: FrameFloat>(track: Track, unit: Num, scale: Option<Num>) -> Num {
     match scale {
-        Some(factor) => F::product(base_of(track), factor),
-        None => if positive::<F>(fr_of(track)) { F::maximum(base_of(track), F::product(unit, fr_of(track))) } else { base_of(track) },
+        Some(factor) => F::product(base_value::<F>(track), factor),
+        None => if positive::<F>(fr_value::<F>(track)) { F::maximum(base_value::<F>(track), F::product(unit, fr_value::<F>(track))) } else { base_value::<F>(track) },
     }
 }
 
@@ -200,7 +214,7 @@ pub(crate) open spec fn content_extent<F: FrameFloat>(t: GridTracks, cell: Num, 
 }
 
 proof fn base_step<F: FrameFloat>(t: GridTracks, i: nat)
-    ensures base_total::<F>(t, i + 1) == if i < tracks_len(t) { F::sum(base_total::<F>(t, i), base_of(t.tracks[i as int])) }
+    ensures base_total::<F>(t, i + 1) == if i < tracks_len(t) { F::sum(base_total::<F>(t, i), base_value::<F>(t.tracks[i as int])) }
         else { base_total::<F>(t, i) },
 {
     reveal_with_fuel(base_total, 2);
@@ -210,8 +224,8 @@ proof fn totals_step<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, i: nat)
     ensures totals::<F>(t, frozen, i + 1) == {
         let (fixed, weight) = totals::<F>(t, frozen, i);
         if i >= tracks_len(t) { (fixed, weight) }
-        else if movable::<F>(t, frozen, i as int) { (fixed, F::sum(weight, fr_of(t.tracks[i as int]))) }
-        else { (F::sum(fixed, base_of(t.tracks[i as int])), weight) }
+        else if movable::<F>(t, frozen, i as int) { (fixed, F::sum(weight, fr_value::<F>(t.tracks[i as int]))) }
+        else { (F::sum(fixed, base_value::<F>(t.tracks[i as int])), weight) }
     },
 {
     reveal_with_fuel(totals, 2);
@@ -265,10 +279,10 @@ fn sum_tracks<F: FrameFloat>(t: &GridTracks, frozen: &[bool; MAX_GRID_TRACKS]) -
         proof! { totals_step::<F>(*t, frozen@, k as nat); }
         if k < len {
             let track = t.tracks[k];
-            if !frozen[k] && is_positive::<F>(fr_of(track)) {
-                weight = F::add(weight, fr_of(track));
+            if !frozen[k] && is_positive::<F>(fr_of::<F>(track)) {
+                weight = F::add(weight, fr_of::<F>(track));
             } else {
-                fixed = F::add(fixed, base_of(track));
+                fixed = F::add(fixed, base_of::<F>(track));
             }
         }
         k += 1;
@@ -312,7 +326,7 @@ fn freeze<F: FrameFloat>(t: &GridTracks, frozen: &mut [bool; MAX_GRID_TRACKS], u
         proof! { assert(frozen@[k as int] == before@[k as int]); }
         let hit = if k < len {
             let track = t.tracks[k];
-            !frozen[k] && is_positive::<F>(fr_of(track)) && F::less_than(F::multiply(unit, fr_of(track)), base_of(track))
+            !frozen[k] && is_positive::<F>(fr_of::<F>(track)) && F::less_than(F::multiply(unit, fr_of::<F>(track)), base_of::<F>(track))
         } else { false };
         #[cfg(verus_keep_ghost)]
         proof! { assert(hit == violates::<F>(*t, before@, unit, k as int)); }
@@ -482,8 +496,8 @@ pub(crate) fn track_unit<F: FrameFloat>(t: &GridTracks, inner: Num, spacing: Num
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == track_size::<F>(track, unit, scale), no_unwind))]
 fn size_of<F: FrameFloat>(track: Track, unit: Num, scale: Option<Num>) -> Num {
     match scale {
-        Some(factor) => F::multiply(base_of(track), factor),
-        None => if is_positive::<F>(fr_of(track)) { F::max(base_of(track), F::multiply(unit, fr_of(track))) } else { base_of(track) },
+        Some(factor) => F::multiply(base_of::<F>(track), factor),
+        None => if is_positive::<F>(fr_of::<F>(track)) { F::max(base_of::<F>(track), F::multiply(unit, fr_of::<F>(track))) } else { base_of::<F>(track) },
     }
 }
 
@@ -502,7 +516,7 @@ fn bases_scale<F: FrameFloat>(t: &GridTracks, space: Num) -> Option<Num> {
     while k < MAX_GRID_TRACKS {
         #[cfg(verus_keep_ghost)]
         proof! { base_step::<F>(*t, k as nat); }
-        if k < len { total = F::add(total, base_of(t.tracks[k])); }
+        if k < len { total = F::add(total, base_of::<F>(t.tracks[k])); }
         k += 1;
     }
     if t.shrink && F::less_than(space, total) { Some(F::divide(space, total)) } else { None }
