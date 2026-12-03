@@ -1,0 +1,261 @@
+//! Solid 2.0's newer primitives on craft_ui: an action with optimistic
+//! values, a row's index, `repeat`, the `errored` boundary and
+//! `on_settled`.
+
+use crate::ui::t;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+use craft_ui::components::{IconName, Size};
+use craft_ui::prelude::*;
+use craft_ui::rx;
+use craft_ui::tasks::sleep;
+
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+pub enum Rx {
+    Draft,
+    Add,
+    Fails,
+    Shuffle,
+    Star(usize),
+    More,
+    Fewer,
+    Break,
+    Retry,
+    Measured,
+}
+
+impl craft_ui::name::IdKey for Rx {}
+
+craft_ui::messages! {
+/// What the Reactivity page says.
+pub enum ReactiveMsg in reactive_msg_views {
+    Title => "Reactivity",
+    Subtitle => "Solid 2.0's newer primitives: actions with optimistic values, a row's index, repeat, error boundaries and on_settled.",
+    ActionTitle => "Action + optimistic",
+    ActionNote => "Added items show at once, dimmed until the server has them. They stay through the save and the reload that follows, then give way to the server's list in one step, with no flash back to the old one. With the server failing, the item rolls back.",
+    Saving => "Saving…",
+    Synced => "Synced",
+    NewItem => "New item",
+    WhatToAdd => "Something to buy",
+    Add => "Add",
+    ServerFails => "Server fails",
+    Rejected(String) => "Rolled back: {0}",
+    Refused => "the server refused it",
+    IndexTitle => "Row index",
+    IndexNote => "Each row's rank is a cell that follows its place, as Solid's For index: a row re-renders its rank only when its own place changes.",
+    Shuffle => "Shuffle scores",
+    Points(u32) => "{0} pts",
+    RepeatTitle => "Repeat",
+    RepeatNote => "Rows by position, with no keys or diffing: a rating and a skeleton list.",
+    Rating(usize) => "{0} of 5",
+    More => "More",
+    Fewer => "Fewer",
+    ErroredTitle => "Errored boundary",
+    ErroredNote => "Errors are values: the boundary shows the failure with a retry, and the content again once a retry succeeds.",
+    BreakServer => "Break the server",
+    Fetching => "Fetching…",
+    Profile(u32) => "Profile loaded (attempt {0})",
+    Unavailable => "503: profile service unavailable",
+    Retry => "Retry",
+    SettledTitle => "On settled",
+    SettledNote => "Runs once, after the layout that placed the card: it reads the box's width then. Resize the window: the live width moves, the measured one does not.",
+    MeasuredAt(u32) => "Measured after first layout: {0} px",
+    NotYet => "Not measured yet",
+    LiveWidth(u32) => "Width now: {0} px",
+}
+}
+
+use ReactiveMsg as M;
+
+/// Simulated network latency, in milliseconds.
+const LATENCY: f64 = 900.0;
+
+pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::heading;
+    let action = optimistic_list(cx);
+    let index = leaderboard(cx);
+    let repeat = repeat_card(cx);
+    let errored = errored_card(cx);
+    let settled = settled_card(cx);
+    let column = |a: rx::Element<'b>, b: rx::Element<'b>| rx::div().gap_4().child(a).child(b);
+    rx::div()
+        .gap_6()
+        .child(heading(M::Title, M::Subtitle))
+        .child(rx::row().gap_4().items_start().flex_wrap()
+            .item(column(action, repeat), |it| it.flex_1().flex_basis(px(340.0)))
+            .item(column(index, errored).child(settled), |it| it.flex_1().flex_basis(px(340.0))))
+        .into()
+}
+
+/// A shopping list on a slow server: `Ui::action` with `Ui::optimistic`.
+fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, Switch, spinner};
+    use rx::text_input::TextInput;
+    // The server's copy, and the resource that reads it.
+    let server: &'b RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![String::from("Milk"), String::from("Bread")]));
+    let list = cx.resource(|_| (), move |()| async move { sleep(LATENCY / 2.0).await; server.borrow().clone() });
+    // What shows: the server's list, or an action's optimistic one.
+    let shown = cx.optimistic(move |cx| cx[list.value].clone().unwrap_or_default());
+    // A flag the action co-writes: true while it runs, back by itself after.
+    let saving = cx.optimistic(|_| false);
+    let draft = cx.input(String::new());
+    let fails = cx.input(false);
+    let rejected = cx.input(None::<String>);
+    let add = move |cx: &mut rx::Ui<'b>| {
+        let text = cx[draft].trim().to_string();
+        if text.is_empty() { return; }
+        cx[draft] = String::new();
+        cx[rejected] = None;
+        let failing = cx[fails];
+        cx.action(move |cx| {
+            let mut next = cx.cx()[shown].clone();
+            next.push(text.clone());
+            cx.set_optimistic(shown, next);
+            cx.set_optimistic(saving, true);
+            async move {
+                sleep(LATENCY).await;
+                if failing { return Err(t(M::Refused)); }
+                server.borrow_mut().push(text);
+                Ok(())
+            }
+        }, move |cx, saved: Result<(), String>| match saved {
+            // The action waits for the reload: the list goes straight from
+            // the optimistic one to the server's.
+            Ok(()) => list.reload(cx.ctx()),
+            Err(why) => cx[rejected] = Some(why),
+        });
+    };
+    let rows = rx::div().gap_1().child(rx::each(move |cx| cx[shown].clone(), |item: &String| item.clone(), move |rx::Row { item, .. }| {
+        // Not on the server yet: dimmed.
+        let on_server = move |cx: &rx::Ctx| cx[list.value].as_ref().is_some_and(|items| items.contains(&cx[item]));
+        rx::row().items_center().gap_2().py_1()
+            .style_with(move |cx, s| s.opacity(if on_server(cx) { 1.0 } else { 0.5 }))
+            .child(rx::icon(IconName::Check).size(px(14.0)).style_with(move |cx, s| if on_server(cx) { s.text_color(rgb(0x16a34a)) } else { s.text_color(colors().muted_foreground) }))
+            .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone())))
+            .into()
+    }));
+    card()
+        .child(card_title(M::ActionTitle, rx::row().items_center().gap_2()
+            .child(rx::show(move |cx| cx[saving], |_| spinner().size(px(14.0)).into()))
+            .child(caption(rx::text(move |cx| t(if cx[saving] { M::Saving } else { M::Synced }))))))
+        .child(rows)
+        .child(rx::row().items_end().gap_2()
+            .item(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(&t(M::WhatToAdd)).label(&t(M::NewItem)).on_submit(move |cx| add(cx))), |it| it.flex_1())
+            .child(Button::message(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
+        .child(Switch::new(fails).id(Rx::Fails).message(M::ServerFails))
+        .child(rx::show(move |cx| cx[rejected].is_some(), move |_| rx::row().items_center().gap_2()
+            .child(rx::icon(IconName::CircleAlert).size(px(14.0)).text_color(rgb(0xdc2626)))
+            .child(rx::div().text_sm().child(rx::text(move |cx| t(M::Rejected(cx[rejected].clone().unwrap_or_default())))))
+            .into()))
+        .child(caption(rx::msg(M::ActionNote)))
+}
+
+/// A leaderboard sorted by score: each row's rank is its `Row::index`.
+fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Avatar, Button};
+    let players = cx.input(vec![("Ada", 920u32), ("Grace", 870), ("Alan", 810), ("Edsger", 760), ("Barbara", 700)]);
+    let shuffle = move |cx: &mut rx::Ui<'b>| {
+        // Each score moves to the player above: a new leader every time.
+        let mut scores: Vec<u32> = cx[players].iter().map(|p| p.1).collect();
+        scores.rotate_left(1);
+        for (player, score) in cx[players].iter_mut().zip(scores) { player.1 = score; }
+    };
+    let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
+    let rows = rx::div().gap_1().child(rx::each(ranked, |p: &(&'static str, u32)| p.0, move |rx::Row { cx, item, index }| {
+        let name = cx.ctx().untracked(item).0;
+        rx::row().items_center().gap_3().py_1()
+            .child(rx::div().w(px(28.0)).text_sm().font_bold()
+                .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
+                .child(rx::text(move |cx| alloc::format!("#{}", cx[index] + 1))))
+            .child(Avatar::new().name(name).with_size(Size::Small))
+            .item(rx::div().text_sm().font_medium().child(rx::label(name)), |it| it.flex_1())
+            .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| t(M::Points(cx[item].1)))))
+            .into()
+    }));
+    card()
+        .child(card_title(M::IndexTitle, Button::message(M::Shuffle).id(Rx::Shuffle).outline().with_size(Size::Small).on_click(shuffle)))
+        .child(rows)
+        .child(caption(rx::msg(M::IndexNote)))
+}
+
+/// A star rating and a skeleton list, both `repeat`.
+fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, skeleton};
+    let rating = cx.input(3usize);
+    let bars = cx.input(3usize);
+    let stars = rx::row().items_center().gap_1().child(rx::repeat(|_| 5, move |_, i| {
+        rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
+            .aria_label(&t(M::Rating(i + 1)))
+            .on_click(move |cx| cx[rating] = i + 1)
+            .child(rx::icon(IconName::Star).size(px(22.0))
+                .style_with(move |cx, s| if i < cx[rating] { s.text_color(rgb(0xf59e0b)) } else { s.text_color(colors().border) }))
+            .into()
+    }));
+    let skeletons = rx::div().gap_2().child(rx::repeat(move |cx| cx[bars], |_, i| {
+        // Each a little shorter than the one above.
+        skeleton().h_3().w(relative(1.0 - (i % 4) as f32 * 0.15)).into()
+    }));
+    card()
+        .child(card_title(M::RepeatTitle, rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| t(M::Rating(cx[rating]))))))
+        .child(stars)
+        .child(skeletons)
+        .child(rx::row().gap_2()
+            .child(Button::message(M::Fewer).id(Rx::Fewer).outline().with_size(Size::Small).disabled(move |cx| cx[bars] == 0).on_click(move |cx| cx[bars] = cx[bars].saturating_sub(1)))
+            .child(Button::message(M::More).id(Rx::More).outline().with_size(Size::Small).disabled(move |cx| cx[bars] >= 8).on_click(move |cx| cx[bars] += 1)))
+        .child(caption(rx::msg(M::RepeatNote)))
+}
+
+/// A profile fetch behind `errored`, which a switch can break.
+fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, Switch, spinner};
+    let broken = cx.input(true);
+    let attempt = cx.input(1u32);
+    let profile = cx.resource(move |cx| (cx[attempt], cx[broken]), |(attempt, broken)| async move {
+        sleep(LATENCY).await;
+        if broken { Err(t(M::Unavailable)) } else { Ok(t(M::Profile(attempt))) }
+    });
+    let pending = profile.pending;
+    let body = rx::errored(
+        move |cx| cx[profile.value].clone().unwrap_or_else(|| Ok(t(M::Fetching))),
+        |rx::Row { item, .. }| rx::row().items_center().gap_2()
+            .child(rx::icon(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a)))
+            .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone())))
+            .into(),
+        move |rx::Row { item, .. }| rx::div().gap_2()
+            .child(rx::row().items_center().gap_2()
+                .child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626)))
+                .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone()))))
+            .child(Button::message(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1))
+            .into(),
+    );
+    card()
+        .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending], |_| spinner().size(px(14.0)).into())))
+        .child(body)
+        .child(Switch::new(broken).id(Rx::Break).message(M::BreakServer))
+        .child(caption(rx::msg(M::ErroredNote)))
+}
+
+/// A box measured once, after the layout that placed it.
+fn settled_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    let bounds = cx.bounds_cell();
+    let measured = cx.input(None::<f32>);
+    cx.on_settled(move |cx| { let width = cx.cx()[bounds].width; cx[measured] = Some(width); });
+    card()
+        .child(card_title(M::SettledTitle, rx::div()))
+        .child(rx::div().id(Rx::Measured).h(px(36.0)).rounded_md().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0xec4899))).bounds(bounds))
+        .child(rx::div().text_sm().font_medium().child(rx::text(move |cx| match cx[measured] {
+            Some(width) => t(M::MeasuredAt(width.round() as u32)),
+            None => t(M::NotYet),
+        })))
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| t(M::LiveWidth(cx[bounds].width.round() as u32)))))
+        .child(caption(rx::msg(M::SettledNote)))
+}

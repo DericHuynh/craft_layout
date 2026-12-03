@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod data;
 pub mod lists;
 pub mod overlays;
+pub mod reactive;
 pub mod tasks;
 
 pub use tasks::Task;

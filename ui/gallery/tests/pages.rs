@@ -174,3 +174,48 @@ fn the_gallery_mirrors_right_to_left_with_no_overlap() {
     craft_ui::strings::set_locale(craft_ui::strings::Locale::Translated);
     assert!(problems.is_empty(), "{} overlaps right to left:\n{}", problems.len(), problems.join("\n"));
 }
+
+#[test]
+fn reactivity_shows_optimistic_items_ranks_ratings_failures_and_a_measure() {
+    let mut app = app();
+    app.harness().click("#Page::Reactive");
+    step(&mut app, 500.0);
+    assert!(app.harness().exists("Milk") && app.harness().exists("Bread"));
+    // An action: the item shows at once, through the save and the reload.
+    app.harness().click("#Rx::Draft");
+    app.harness().type_text("Eggs");
+    app.harness().click("#Rx::Add");
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("Eggs") && app.harness().exists("Saving…"), "optimistic");
+    step(&mut app, 900.0);
+    assert!(app.harness().exists("Eggs"), "held while the reload is in flight");
+    step(&mut app, 500.0);
+    assert!(app.harness().exists("Eggs") && app.harness().exists("Synced"), "the server's list");
+    // With the server failing, the item rolls back.
+    app.harness().click("#Rx::Fails");
+    app.harness().click("#Rx::Draft");
+    app.harness().type_text("Jam");
+    app.harness().click("#Rx::Add");
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("Jam"));
+    step(&mut app, 950.0);
+    assert!(!app.harness().exists("Jam"), "rolled back");
+    assert!(app.harness().exists("Rolled back: the server refused it"));
+    // Ranks follow places.
+    assert!(app.harness().bounds("Ada").y < app.harness().bounds("Barbara").y, "Ada leads");
+    app.harness().click("#Rx::Shuffle");
+    step(&mut app, 16.0);
+    assert!(app.harness().bounds("Barbara").y < app.harness().bounds("Ada").y, "Barbara has Ada's 920 now");
+    // Repeat: a rating, and skeleton rows by count.
+    app.harness().click("#Rx::Star(4)");
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("5 of 5"));
+    // Errored: broken at first, then a retry with the server fixed.
+    step(&mut app, 900.0);
+    assert!(app.harness().exists("503: profile service unavailable"));
+    app.harness().click("#Rx::Break");
+    step(&mut app, 950.0);
+    assert!(app.harness().exists("Profile loaded (attempt 1)"));
+    // On settled: measured once, after layout.
+    assert!(!app.harness().exists("Not measured yet"), "measured after the first layout");
+}
