@@ -152,8 +152,9 @@ fn forced_stack_recompute_uses_the_new_sibling_weight_order() {
     capture_batch(&mut tree, viewport);
     tree.invalidate();
     assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
-    let rect = tree.layout(&second).unwrap();
-    assert!(rect.x[1] - rect.x[0] < 1.0);
+    // Weights sum exactly in layout units, in any sibling order: the share
+    // of 2^24 px over 2^24 + 2 is a whole pixel to the unit.
+    assert_eq!(tree.layout(&second).unwrap().x, [1.0, 2.0]);
 
     tree.move_node(&first, Destination::LastChildOf(&root))
         .unwrap();

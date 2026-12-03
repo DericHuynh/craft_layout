@@ -109,7 +109,7 @@ impl SizingModel for Overlay {
     /// Its largest child, margins aside.
     open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num) {
         let rows = stack_rows(access, slot);
-        (intrinsic::largest_prefix::<A::Float>(rows, true, rows.len()), 0.0f32)
+        (intrinsic::largest_prefix::<A::Float>(rows, true, rows.len()), Num::ZERO)
     }
 
     open spec fn content_warnings<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> Seq<FinishEffect<A::Id>> {
@@ -138,7 +138,7 @@ impl SizingModel for Overlay {
 impl SizingModel for Sequence {
     open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) -> Num {
         if self.lines is None && self.axis.index() == slot.axis().index() {
-            A::Float::maximum(A::Float::difference(inner, declared_gaps(access, parent, slot.axis())), 0.0f32)
+            A::Float::maximum(A::Float::difference(inner, declared_gaps(access, parent, slot.axis())), Num::ZERO)
         } else if middle_item(access, slot, parent) {
             item_extent(access, slot, parent)
         } else {
@@ -174,10 +174,10 @@ impl SizingModel for Sequence {
     open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num) {
         let rows = stack_rows(access, slot);
         if sums(*self, access, slot) {
-            (intrinsic::fit_stack_recipe::<A::Float>(rows, 0.0f32, false, intrinsic::MAX_FIT_STACK_STEPS as nat).0,
+            (intrinsic::fit_stack_recipe::<A::Float>(rows, Num::ZERO, false, intrinsic::MAX_FIT_STACK_STEPS as nat).0,
                 content_gaps(access, slot.node, slot.axis()))
         } else {
-            (intrinsic::largest_prefix::<A::Float>(rows, false, rows.len()), 0.0f32)
+            (intrinsic::largest_prefix::<A::Float>(rows, false, rows.len()), Num::ZERO)
         }
     }
 
@@ -276,8 +276,8 @@ impl<'a> SizingModel for Grid<'a> {
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == slot.axis().index();
         let (tracks, cell) = match *self.columns {
-            MainAxisCellSize::Width(width) if along => (1.0f32, width),
-            MainAxisCellSize::FitWidth(width) if along => (1.0f32, width),
+            MainAxisCellSize::Width(width) if along => (Num::ONE, width),
+            MainAxisCellSize::FitWidth(width) if along => (Num::ONE, width),
             _ => {
                 let tracks = grid_track_word(access, slot);
                 let rows = stack_rows(access, slot);
@@ -302,7 +302,7 @@ impl<'a> SizingModel for Grid<'a> {
             _ if intrinsic::lanes_cross(slot, params.children_layout) => intrinsic::lanes_value(access, slot, spacing),
             _ => intrinsic::grid_extent::<A::Float>(tracks, cell, spacing),
         };
-        (children, 0.0f32)
+        (children, Num::ZERO)
     }
 
     open spec fn content_warnings<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> Seq<FinishEffect<A::Id>> {
@@ -498,7 +498,7 @@ impl Sizing for Overlay {
         proof! {
             assert(access.finish_effects() + Seq::<FinishEffect<A::Id>>::empty() =~= access.finish_effects());
         }
-        (largest, 0.0)
+        (largest, Num::ZERO)
     }
 
     #[inline(always)]
@@ -517,7 +517,7 @@ impl Sizing for Sequence {
         let axis = slot.axis();
         if self.lines.is_none() {
             if self.axis.index() == axis.index() {
-                return A::Float::max(A::Float::subtract(inner, access.stack_gaps(parent, axis)), 0.0);
+                return A::Float::max(A::Float::subtract(inner, access.stack_gaps(parent, axis)), Num::ZERO);
             }
             if matches!(access.params(parent).containment, crate::geometry::Containment::AvoidCornersPerItem)
                 && !access.pulled(parent, self.axis) && !access.edge_item(parent, slot.node)
@@ -553,7 +553,7 @@ impl Sizing for Sequence {
             proof! {
                 assert(access.finish_effects() + Seq::<FinishEffect<A::Id>>::empty() =~= access.finish_effects());
             }
-            (largest, 0.0)
+            (largest, Num::ZERO)
         }
     }
 
@@ -616,8 +616,8 @@ impl<'a> Sizing for Grid<'a> {
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == axis.index();
         let (n, cell) = match self.columns {
-            MainAxisCellSize::Width(width) if along => (1.0, *width),
-            MainAxisCellSize::FitWidth(width) if along => (1.0, *width),
+            MainAxisCellSize::Width(width) if along => (Num::ONE, crate::units::from_px(*width)),
+            MainAxisCellSize::FitWidth(width) if along => (Num::ONE, crate::units::from_px(*width)),
             _ => {
                 let tracks = grid_tracks(&*access, slot);
                 let (cell, _, _) = intrinsic::scan_extent(&*access, slot, intrinsic::Extent::Grid { tracks, spacing });
@@ -640,20 +640,20 @@ impl<'a> Sizing for Grid<'a> {
             // A row template across the main axis: as its columns' template is.
             _ if !along && rows.is_some() => match rows {
                 Some(template) => crate::grid_template::content_size::<A::Float>(&template, cell, spacing),
-                None => 0.0,
+                None => Num::ZERO,
             },
             _ if equal_lanes => intrinsic::scan_lanes(&*access, slot, spacing),
             _ => {
                 let occupied = A::Float::multiply(n, cell);
-                let gaps = A::Float::multiply(spacing, A::Float::subtract(n, 1.0));
-                A::Float::max(A::Float::add(occupied, gaps), 0.0)
+                let gaps = A::Float::multiply(spacing, A::Float::subtract(n, Num::ONE));
+                A::Float::max(A::Float::add(occupied, gaps), Num::ZERO)
             }
         };
         #[cfg(verus_keep_ghost)]
         proof! {
             assert(access.finish_effects() + Seq::<FinishEffect<A::Id>>::empty() =~= access.finish_effects());
         }
-        (children, 0.0)
+        (children, Num::ZERO)
     }
 
     #[inline(always)]
@@ -669,8 +669,8 @@ impl<'a> Sizing for Grid<'a> {
         }
         match self.columns {
             // Width-derived cells consume the just-published Final.
-            MainAxisCellSize::Width(width) if main => access.assign_width_grid(slot, *width, spacing, self.backfill),
-            MainAxisCellSize::FitWidth(width) if main => access.assign_width_grid(slot, *width, spacing, self.backfill),
+            MainAxisCellSize::Width(width) if main => access.assign_width_grid(slot, crate::units::from_px(*width), spacing, self.backfill),
+            MainAxisCellSize::FitWidth(width) if main => access.assign_width_grid(slot, crate::units::from_px(*width), spacing, self.backfill),
             _ => {}
         }
         if sized {

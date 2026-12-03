@@ -47,7 +47,7 @@ impl StackShares {
         let size = record.values[slot_index(axis, Kind::Final)];
         let budget = fill_budget::after_gaps(inner::<RustFloat>(size, plan.padding), plan.gaps);
         let share = match plan.bounds {
-            Bounds::None => fill_budget::share(budget, 0.0, plan.weight),
+            Bounds::None => fill_budget::share(budget, Num::ZERO, plan.weight),
             Bounds::One(bound) => fill::resolve_fill_share_with::<fill::RustFloat>(
                 &mut [bound],
                 budget,
@@ -119,7 +119,7 @@ fn compile_share(
         return None;
     }
     let mut next = nodes[row].and_then(Node::first);
-    let mut weight = 0.0;
+    let mut weight = Num::ZERO;
     let mut max_unconstrained: Option<Num> = None;
     let mut bounds = Bounds::None;
     while let Some(child) = next {
@@ -151,13 +151,14 @@ fn compile_share(
         }
         let pixel = |size| match size {
             None | Some(Size::Fill) => Some(None),
-            Some(Size::Pixels(value)) if value.is_finite() => Some(Some(value)),
+            Some(Size::Pixels(value)) if value.is_finite() => Some(Some(crate::units::from_px(value))),
             _ => None,
         };
         let content = pixel(Some(regular))?;
         let minimum = pixel(min)?;
         let maximum = pixel(max)?;
-        // Keep the collector's binary32 addition in sibling order.
+        // Keep the collector's addition in sibling order.
+        let share_weight = crate::units::from_px(share_weight);
         weight += share_weight;
         if content.is_none() && minimum.is_none() && maximum.is_none() {
             let absolute = share_weight.abs();

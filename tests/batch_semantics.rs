@@ -16,10 +16,10 @@ const WINDOW: Xy<f32> = Xy { x: 800.0, y: 600.0 };
 const CHAR: f32 = 7.2;
 const LINE: f32 = 14.4;
 
-/// `x` in layout units (1/64 px): what a stack's content size sums its
-/// children's extents in (`FRAMEWORK.md` §7).
+/// `x` in layout units (1/65536 px), as the engine computes it
+/// (`FRAMEWORK.md` §7.4).
 fn units(x: f32) -> f32 {
-    ((x as f64 * 64.0).round_ties_even() / 64.0) as f32
+    ((x as f64 * 65536.0).round_ties_even() / 65536.0) as f32
 }
 
 /// Solves with the Batch API until the Batch graph has computed the frame.

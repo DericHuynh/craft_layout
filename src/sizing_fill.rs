@@ -385,7 +385,7 @@ struct LocalChild<I> {
 ))]
 fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Axis) -> Option<LocalChild<A::Id>> {
     let params = tree.params(node);
-    if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(params.fill_weight) || params.custom_size_rule()
+    if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(crate::units::from_px(params.fill_weight)) || params.custom_size_rule()
         || params.containment.avoids_corners()
         || !crate::arrangement::lineless(&params.children_layout)
     {
@@ -418,12 +418,12 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
             if flags.check_state(axis, Kind::Regular) != UNSOLVED { return None; }
             let min = match min {
                 None => None,
-                Some(Size::Pixels(value)) if A::Float::finite(value) => Some(value),
+                Some(Size::Pixels(value)) if A::Float::finite(crate::units::from_px(value)) => Some(crate::units::from_px(value)),
                 _ => return None,
             };
             let max = match max {
                 None => None,
-                Some(Size::Pixels(value)) if A::Float::finite(value) => Some(value),
+                Some(Size::Pixels(value)) if A::Float::finite(crate::units::from_px(value)) => Some(crate::units::from_px(value)),
                 _ => return None,
             };
             if matches!((min, max), (Some(a), Some(b)) if a > b) { return None; }
@@ -431,7 +431,7 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
         }
         _ => return None,
     };
-    Some(LocalChild { node, size, weight: params.fill_weight, margins: margins::<A::Float>(params, axis) })
+    Some(LocalChild { node, size, weight: crate::units::from_px(params.fill_weight), margins: margins::<A::Float>(params, axis) })
 }
 
 #[inline(always)]
@@ -549,7 +549,7 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
     let mut next = first_child(tree, node);
     let own = inner::<A::Float>(value(tree, node, axis, Kind::Final), padding(tree.params(node), axis));
     let mut budget = fill_budget::after_gaps(own, stack_gaps(tree, node, axis));
-    let mut weight = 0.0;
+    let mut weight = Num::ZERO;
     let mut children: [Option<LocalChild<A::Id>>; LOCAL_BOUNDS] = [None, None, None, None];
     let mut count = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -569,8 +569,8 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
     }
     if count == 0 { return false; }
     let budget = fill_budget::nonnegative(budget);
-    let mut share = fill_budget::share(budget, 0.0, weight);
-    let mut results = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)];
+    let mut share = fill_budget::share(budget, Num::ZERO, weight);
+    let mut results = [(Num::ZERO, Num::ZERO); 4];
     let Some(constrained) = local_results::<A>(&children, count, share, &mut results) else { return false; };
     // If every target already fits, every violation in the ordinary fold is
     // positive zero and it returns this exact first share.
@@ -599,10 +599,11 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
 fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
-    let ChildrenLayout::Sequence { axis: main, spacing, arrange: _, lines: _ } = tree.params(node).children_layout else { return 0.0; };
-    if main.index() != axis.index() { return 0.0; }
-    let n = tree.record(node).n_placed_children as Num;
-    spacing * A::Float::max(n - 1.0, 0.0)
+    let ChildrenLayout::Sequence { axis: main, spacing, arrange: _, lines: _ } = tree.params(node).children_layout else { return Num::ZERO; };
+    let spacing = crate::units::from_px(spacing);
+    if main.index() != axis.index() { return Num::ZERO; }
+    let n = Num::count_wide(tree.record(node).n_placed_children as u128);
+    spacing * A::Float::max(n - Num::ONE, Num::ZERO)
 }
 
 #[inline(always)]
@@ -615,6 +616,7 @@ fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
 fn seed_bound<A: Access + ?Sized>(tree: &mut A, node: A::Id, axis: Axis, kind: Kind, bound: Option<Size>) -> bool {
     let Some(bound) = bound else { return true; };
     let Size::Pixels(pixels) = bound else { return false; };
+    let pixels = crate::units::from_px(pixels);
     let data = tree.edit(node);
     let index = slot_index(axis, kind);
     data.publish_slot(index, pixels);
@@ -632,7 +634,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     let first = first_child(tree, node);
     let own = inner::<A::Float>(value(tree, node, axis, Kind::Final), padding(tree.params(node), axis));
     let mut budget = fill_budget::after_gaps(own, stack_gaps(tree, node, axis));
-    let mut total_weight = 0.0;
+    let mut total_weight = Num::ZERO;
     let mut needs_cross = false;
     let cross = axis.other();
     let mut next = first;
@@ -670,12 +672,12 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
         } else {
             let [start, end] = margins::<A::Float>(params, axis);
             budget = fill_budget::charge(budget, start + end);
-            total_weight += params.fill_weight;
+            total_weight += crate::units::from_px(params.fill_weight);
         }
     }
 
     let share = if PIXEL_BOUNDS { tree.bounded_share(axis, budget, first) }
-        else { fill_budget::share(fill_budget::nonnegative(budget), 0.0, total_weight) };
+        else { fill_budget::share(fill_budget::nonnegative(budget), Num::ZERO, total_weight) };
     let share_level = publish_share(tree.edit(node), axis, share);
     let mut next = first;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -749,7 +751,7 @@ pub(crate) fn children<A: Access + ?Sized>(tree: &mut A, node: A::Id) -> bool {
         // Equal rows only: a row template sizes rows apart (the general path).
         ChildrenLayout::Grid { columns: MainAxisCellSize::Count(_), spacing_x, spacing_y, main_axis: _, backfill: _, lanes: _ }
             if tree.params(node).grid_rows.is_none() && !tree.params(node).subgrid_rows => {
-            return grid(tree, node, Xy::new(spacing_x, spacing_y));
+            return grid(tree, node, Xy::new(crate::units::from_px(spacing_x), crate::units::from_px(spacing_y)));
         }
         _ => return false,
     };

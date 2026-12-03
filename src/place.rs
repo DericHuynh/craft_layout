@@ -55,7 +55,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
         if !params.reframed() { return None; }
         let [w, h] = crate::placement_adapter::size(self.tree, id);
         Some(match params.transform {
-            Some(transform) => [false, true].map(|vertical| crate::geometry::footprint(params.outline, transform.linear, [w, h], vertical)),
+            Some(transform) => [false, true].map(|vertical| <RustFloat as crate::geometry::ShapeFloat>::footprint(params.outline, transform.linear, [w, h], vertical)),
             None => [h, w],
         })
     }
@@ -67,7 +67,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     fn turn_insets(&self, id: T::NodeId) -> Option<[Num; 2]> {
         let [sw, sh] = self.slot_of(id)?;
         let [w, h] = crate::placement_adapter::size(self.tree, id);
-        Some([(sw - w) * 0.5, (sh - h) * 0.5])
+        Some([(sw - w) * Num::HALF, (sh - h) * Num::HALF])
     }
 }
 
@@ -108,7 +108,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
     fn snap(&self, [[left, right], [top, bottom]]: placement_node::Edges) -> placement_node::Edges {
         match self.snapper() {
             Some(snapper) => {
-                let [left, right, top, bottom] = snapper.snap([left, right, top, bottom]);
+                let [left, right, top, bottom] = snapper.snap_units([left, right, top, bottom]);
                 [[left, right], [top, bottom]]
             }
             None => [[left, right], [top, bottom]],
@@ -128,6 +128,14 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
             }
             None => (absolute, local),
         };
+        if let Some(snapper) = self.snapper() {
+            let [[left, right], [top, bottom]] = absolute;
+            let [[local_left, local_right], [local_top, local_bottom]] = local;
+            let ([left, right, top, bottom], [local_left, local_right, local_top, local_bottom]) =
+                snapper.publish_pair([left, right, top, bottom], [local_left, local_right, local_top, local_bottom]);
+            self.tree.write_output_rect(node, Xy::new([left, right], [top, bottom]), Xy::new([local_left, local_right], [local_top, local_bottom]));
+            return;
+        }
         crate::placement_adapter::publish(self.tree, node, absolute, local);
     }
 
@@ -205,7 +213,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_ba
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [Num; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline]
     fn snap(&mut self, edges: &mut [[Num; 4]]) {
-        if let Some(snapper) = self.snapper() { snapper.snap_many(edges); }
+        if let Some(snapper) = self.snapper() { snapper.snap_many_units(edges); }
     }
 
     #[inline]
@@ -240,12 +248,13 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<Num>) -> Num {
-        crate::geometry::contour_start_after(previous, previous_rect, outline, rect, x, earlier)
+        let published = |rect: placement_node::Edges| rect.map(|range| range.map(crate::units::to_f32));
+        crate::units::from_px(crate::geometry::contour_start_after(previous, published(previous_rect), outline, published(rect), x, earlier.map(crate::units::to_f32)))
     }
 
     #[inline(always)]
     fn furthest_end(earlier: Option<Num>, rect: placement_node::Edges, x: bool) -> Option<Num> {
-        crate::geometry::furthest_end(earlier, rect, x)
+        crate::geometry::furthest_end(earlier.map(crate::units::to_f32), rect.map(|range| range.map(crate::units::to_f32)), x).map(crate::units::from_px)
     }
 
     #[inline(always)]
@@ -333,7 +342,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         let params = self.tree.node_layout_params(grid);
         if !crate::grid_content::sized_axis_of::<RustFloat>(params, vertical) { return None; }
         let (_, _, tracks) = self.tracks.iter().find(|(node, axis, _)| *node == grid && *axis == vertical)?;
-        let start = if start.is_finite() && start >= 0.0 { start as usize } else { 0 };
+        let start = if start.is_finite() && start >= Num::ZERO { start.whole() as usize } else { 0 };
         Some(tracks.edges(start, span as usize))
     }
 
@@ -347,9 +356,9 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         // The assigned row across the parent's main axis.
         let row = match parent.map(|outer| outer.children_layout) {
             Some(crate::ChildrenLayout::Grid { main_axis, .. }) => cell[1 - main_axis.index()],
-            _ => 0.0,
+            _ => Num::ZERO,
         };
-        let row = if row.is_finite() && row >= 0.0 { row as u32 } else { 0 };
+        let row = if row.is_finite() && row >= Num::ZERO { row.whole() as u32 } else { 0 };
         Some(crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row))
     }
 
@@ -447,7 +456,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
             // as sizing reads them (`geometry::box_insets`); one by one, its
             // middle items' cross insets (`geometry::middle_insets`).
             let size = crate::placement_adapter::size(self.tree, id);
-            style.padding = crate::geometry::box_insets(params, size);
+            style.padding = crate::geometry::box_insets(params, size.map(crate::units::to_f32)).map(crate::units::px_pair);
             // Not when a sibling can be pulled out of the band (`sizing_finish::pulled`).
             let pulled = match params.children_layout {
                 ChildrenLayout::Sequence { axis, .. } => {
@@ -462,7 +471,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
                 }
                 _ => false,
             };
-            style.items = if pulled { None } else { crate::geometry::middle_insets(params, size) };
+            style.items = if pulled { None } else { crate::geometry::middle_insets(params, size.map(crate::units::to_f32)).map(crate::units::px_pair) };
         }
         // A turned node's children are placed in its own box, centred in its
         // slot: the slot inset by `turn_insets`.
@@ -493,12 +502,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn root_id(&self) -> T::NodeId { self.tree.root() }
 
     #[inline(always)]
-    fn pixel_scale(&mut self) -> Option<Num> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
+    fn pixel_scale(&mut self) -> Option<f32> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
 }
 
 impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
-    fn prepare_rounding(&mut self, scale: Option<Num>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
+    fn prepare_rounding(&mut self, scale: Option<f32>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -603,7 +612,7 @@ pub(crate) trait Place: Solve {
     fn place_free_node(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError> {
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
         let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement: false, tracks };
-        let placed = placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [parent_rect.x, parent_rect.y]);
+        let placed = placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [crate::units::px_pair(parent_rect.x), crate::units::px_pair(parent_rect.y)]);
         let tracks = target.tracks;
         self.layout_data().content_tracks = tracks;
         placed
@@ -619,38 +628,10 @@ impl<T: Place + ?Sized> crate::full_layout::Access for T {
 }
 
 #[inline]
-fn grid_start_rect(origin: Xy<Num>, step: Xy<Num>, cell: Xy<Num>, size: Xy<Num>) -> XyRect {
+fn grid_start_rect(origin: Xy<Num>, step: Xy<Num>, cell: Xy<Num>, size: Xy<Num>) -> Xy<[Num; 2]> {
     // Entering the cell's inner range adds its zero padding before sizing.
-    #[cfg(target_arch = "x86_64")]
-    {
-        use core::arch::x86_64::*;
-        /// Both axes in one register: `[left, right, top, bottom]`.
-        #[inline]
-        #[target_feature(enable = "sse2")]
-        fn packed(origin: Xy<Num>, step: Xy<Num>, cell: Xy<Num>, size: Xy<Num>) -> [Num; 4] {
-            let pack = |value: Xy<Num>| _mm_setr_ps(value.x, value.y, 0.0, 0.0);
-            let offset = _mm_mul_ps(pack(cell), pack(step));
-            let start = _mm_add_ps(_mm_add_ps(pack(origin), offset), _mm_setzero_ps());
-            let end = _mm_add_ps(start, pack(size));
-            let edges = _mm_unpacklo_ps(start, end);
-            [
-                _mm_cvtss_f32(edges),
-                _mm_cvtss_f32(_mm_shuffle_ps::<0b01_01_01_01>(edges, edges)),
-                _mm_cvtss_f32(_mm_shuffle_ps::<0b10_10_10_10>(edges, edges)),
-                _mm_cvtss_f32(_mm_shuffle_ps::<0b11_11_11_11>(edges, edges)),
-            ]
-        }
-        // SAFETY: SSE2 is part of the x86-64 baseline.
-        let [left, right, top, bottom] = unsafe { packed(origin, step, cell, size) };
-        Xy::new([left, right], [top, bottom])
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        Xy::new(
-            geometry::grid_start_edges(origin.x, step.x, cell.x, size.x),
-            geometry::grid_start_edges(origin.y, step.y, cell.y, size.y),
-        )
-    }
+    let edges = |origin: Num, step: Num, cell: Num, size: Num| { let start = origin + cell * step; [start, start + size] };
+    Xy::new(edges(origin.x, step.x, cell.x, size.x), edges(origin.y, step.y, cell.y, size.y))
 }
 
 #[cfg(test)]
@@ -673,69 +654,29 @@ mod placement_depth_tests;
 mod tests {
     use super::*;
 
-    #[test]
-    fn grid_start_rect_preserves_scalar_coordinates() {
-        #[inline(never)]
-        fn reference(origin: Num, step: Num, cell: Num, size: Num) -> [Num; 2] {
-            geometry::grid_start_edges(origin, step, cell, size)
-        }
-
-        let coordinates = [
-            0.0, -0.0, Num::from_bits(1), -Num::from_bits(1), 0.25, -8.75,
-            16_777_216.0, Num::MAX, Num::MIN, Num::INFINITY, Num::NEG_INFINITY, Num::NAN,
-        ];
-        for origin in coordinates {
-            for step in coordinates {
-                for size in coordinates {
-                    let actual = grid_start_rect(Xy::new(origin, step), Xy::new(step, origin),
-                        Xy::new(-0.0, 3.0), Xy::new(size, -size));
-                    let expected = Xy::new(reference(origin, step, -0.0, size),
-                        reference(step, origin, 3.0, -size));
-                    for (actual, expected) in actual.x.into_iter().chain(actual.y)
-                        .zip(expected.x.into_iter().chain(expected.y))
-                    {
-                        if expected.is_nan() { assert!(actual.is_nan()); }
-                        else { assert_eq!(actual.to_bits(), expected.to_bits()); }
-                    }
-                }
-            }
-        }
-    }
     use rand::{Rng, SeedableRng};
 
     #[test]
     fn evenly_spaced_lines_use_the_full_gap_count() {
-        // The integer denominator is exact before conversion to Num, including
-        // counts that would round down if converted before adding the extra gap.
+        // The gap count is exact, including counts past `u32` once the
+        // extra gap is added.
         for count in [16_777_217, u32::MAX - 1, u32::MAX] {
-            let expected = 4_294_967_296.0 / (u64::from(count) + 1) as Num;
+            let free = Num::count_wide(1 << 32);
+            let expected = free / Num::count_wide(u64::from(count) as u128 + 1);
             let (start, gap) = geometry::line_start_and_gap::<RustFloat>(
-                Arrange::SpaceEvenly, [0.0, 4_294_967_296.0], 0.0, count, 0.0,
+                Arrange::SpaceEvenly, [Num::ZERO, free], Num::ZERO, count, Num::ZERO,
             );
             assert_eq!((start, gap), (expected, expected));
         }
     }
 
     #[test]
-    fn resuming_a_stack_preserves_cursor_rounding() {
-        // The first rectangle's end rounds down to its start. Its size and trailing
-        // gap still advance the cursor together by one representable coordinate.
-        let start = (1_u32 << 24) as Num;
-        let range = [start, start + 8.0];
-        let mut cursor = start;
-        let first = stack_line::place(&mut cursor, false, range, 1.0, [0.0; 2], 1.0);
-        assert_eq!(first, [start; 2]);
-        assert_eq!(cursor, start + 2.0);
-        assert_eq!(stack_line::after_item(first[0], 1.0, 0.0, 1.0), cursor);
-    }
-
-    #[test]
     fn packed_snapping_matches_scalar_rounding() {
-        let check = |edges: [Num; 4], scale: Num| {
+        let check = |edges: [f32; 4], scale: f32| {
             let snapped = snap_rect(Xy::new([edges[0], edges[1]], [edges[2], edges[3]]), &Snapper::new(scale));
             let actual = [snapped.x[0], snapped.x[1], snapped.y[0], snapped.y[1]];
             for (edge, actual) in edges.into_iter().zip(actual) {
-                let expected = ((f64::from(edge) * f64::from(scale)).round() / f64::from(scale)) as Num;
+                let expected = ((f64::from(edge) * f64::from(scale)).round() / f64::from(scale)) as f32;
                 if expected.is_nan() {
                     assert!(actual.is_nan());
                 } else {
@@ -744,19 +685,19 @@ mod tests {
             }
         };
 
-        for scale in [0.125, 0.75, 1.0, 1.5, 2.0, Num::MIN_POSITIVE, Num::MAX] {
+        for scale in [0.125, 0.75, 1.0, 1.5, 2.0, f32::MIN_POSITIVE, f32::MAX] {
             for half_pixel in [0.5, 1.5, 2.5, 127.5, 4095.5, 8_388_607.5] {
-                let edge = (half_pixel / f64::from(scale)) as Num;
+                let edge = (half_pixel / f64::from(scale)) as f32;
                 check([edge.next_down(), edge, edge.next_up(), -edge], scale);
             }
-            check([-0.0, Num::from_bits(1), Num::INFINITY, Num::NEG_INFINITY], scale);
-            check([Num::MAX, -Num::MAX, (1_u64 << 47) as Num, Num::NAN], scale);
+            check([-0.0, f32::from_bits(1), f32::INFINITY, f32::NEG_INFINITY], scale);
+            check([f32::MAX, -f32::MAX, (1_u64 << 47) as f32, f32::NAN], scale);
         }
 
         let mut rng = rand::rngs::StdRng::seed_from_u64(0x52_47);
         for _ in 0..10_000 {
-            let scale = Num::from_bits(rng.random_range(1..=Num::MAX.to_bits()));
-            check(core::array::from_fn(|_| Num::from_bits(rng.random())), scale);
+            let scale = f32::from_bits(rng.random_range(1..=f32::MAX.to_bits()));
+            check(core::array::from_fn(|_| f32::from_bits(rng.random())), scale);
         }
     }
 }

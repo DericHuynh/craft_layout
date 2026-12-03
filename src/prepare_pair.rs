@@ -58,7 +58,9 @@ struct BoundedLeaf {
 fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf> {
     let cross = axis.other();
     let Size::Pixels(main) = *params.size.component(axis) else { return None; };
+    let main = crate::units::from_px(main);
     let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
+    let cross_size = crate::units::from_px(cross_size);
     let bound = match (*params.min_size.component(axis), *params.max_size.component(axis)) {
         (Some(Size::Fill), None) => Kind::Min,
         (None, Some(Size::Fill)) => Kind::Max,
@@ -67,7 +69,7 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
     if params.disabled || params.free_placement || params.reframed()
         || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.fill_weight) || params.custom_size_rule()
+        || !F::finite(main) || !F::finite(cross_size) || !F::finite(crate::units::from_px(params.fill_weight)) || params.custom_size_rule()
     {
         return None;
     }
@@ -75,9 +77,9 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
     let [cross_start, cross_end] = *params.margin.component(cross);
     let margins = F::margin(main_start) + F::margin(main_end);
     let cross_margins = F::margin(cross_start) + F::margin(cross_end);
-    let outer_cross = if cross_margins == 0.0 { cross_size } else { cross_size + cross_margins };
+    let outer_cross = if cross_margins == Num::ZERO { cross_size } else { cross_size + cross_margins };
     Some(BoundedLeaf {
-        main, cross: cross_size, margins, outer_cross, weight: params.fill_weight, bound,
+        main, cross: cross_size, margins, outer_cross, weight: crate::units::from_px(params.fill_weight), bound,
         spans: crate::declarations::grid_searched(params),
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
@@ -127,6 +129,7 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: Num,
 pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, Num)> {
     let params = tree.params(node);
     let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
+    let spacing = crate::units::from_px(spacing);
     match axis {
         Axis::X => ready_on_axis::<T, true>(tree, node, spacing),
         Axis::Y => ready_on_axis::<T, false>(tree, node, spacing),
@@ -148,6 +151,7 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     let cross = axis.other();
     let params = tree.params(node);
     let Size::Pixels(main) = *params.size.component(axis) else { return None; };
+    let main = crate::units::from_px(main);
     if !matches!(*params.size.component(cross), Size::FitContent)
         || params.disabled || !matches!(params.text, TextContent::None)
         || !matches!(params.content_measure, ContentMeasure::None)
@@ -176,14 +180,14 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     if !T::Float::finite(main_padding) || !T::Float::finite(cross_padding) { return None; }
     let available = fill_budget::after_gaps(inner::<T::Float>(main, main_padding), spacing);
     let available = fill_budget::charge(fill_budget::charge(available, a.margins), b.margins);
-    let weight = (0.0 + a.weight) + b.weight;
-    let share = fill_budget::share(fill_budget::nonnegative(available), 0.0, weight);
+    let weight = T::Float::add(T::Float::add(Num::ZERO, a.weight), b.weight);
+    let share = fill_budget::share(fill_budget::nonnegative(available), Num::ZERO, weight);
     if !T::Float::finite(share) { return None; }
     // If neither tentative target crosses its opposite pixel limit,
     // the ordered Fill resolver returns this first share unchanged.
     let (a_bound, a_size) = target::<T::Float>(&a, share)?;
     let (b_bound, b_size) = target::<T::Float>(&b, share)?;
-    let max_cross = T::Float::max(T::Float::max(0.0, a.outer_cross), b.outer_cross);
+    let max_cross = T::Float::max(T::Float::max(Num::ZERO, a.outer_cross), b.outer_cross);
     let flags = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };
     #[allow(unused_mut)]
     let mut data = publish_parent::<T>(params, axis, main, spacing, cross_padding, max_cross, flags, share)?;
@@ -238,7 +242,7 @@ struct FillLeaf {
 fn pixel_bound<F: FrameFloat>(size: Option<Size>) -> Option<Option<Num>> {
     match size {
         None => Some(None),
-        Some(Size::Pixels(value)) if F::finite(value) => Some(Some(value)),
+        Some(Size::Pixels(value)) if F::finite(crate::units::from_px(value)) => Some(Some(crate::units::from_px(value))),
         _ => None,
     }
 }
@@ -250,10 +254,11 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     let cross = axis.other();
     if !matches!(*params.size.component(axis), Size::Fill) { return None; }
     let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
+    let cross_size = crate::units::from_px(cross_size);
     if params.disabled || params.free_placement || params.reframed()
         || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(cross_size) || !F::finite(params.fill_weight)
+        || !F::finite(cross_size) || !F::finite(crate::units::from_px(params.fill_weight))
     {
         return None;
     }
@@ -264,9 +269,9 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     let [cross_start, cross_end] = *params.margin.component(cross);
     let margins = F::margin(main_start) + F::margin(main_end);
     let cross_margins = F::margin(cross_start) + F::margin(cross_end);
-    let outer_cross = if cross_margins == 0.0 { cross_size } else { cross_size + cross_margins };
+    let outer_cross = if cross_margins == Num::ZERO { cross_size } else { cross_size + cross_margins };
     Some(FillLeaf {
-        min, max, cross: cross_size, margins, outer_cross, weight: params.fill_weight,
+        min, max, cross: cross_size, margins, outer_cross, weight: crate::units::from_px(params.fill_weight),
         spans: crate::declarations::grid_searched(params),
         start: matches!(*params.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
@@ -313,23 +318,23 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
     if !T::Float::finite(main_padding) || !T::Float::finite(cross_padding) { return None; }
     let available = fill_budget::after_gaps(inner::<T::Float>(main, main_padding), spacing);
     let available = fill_budget::nonnegative(fill_budget::charge(fill_budget::charge(available, a.margins), b.margins));
-    let weight = (0.0 + a.weight) + b.weight;
+    let weight = T::Float::add(T::Float::add(Num::ZERO, a.weight), b.weight);
     let share = match (a_bound, b_bound) {
         (true, true) => return None,
-        (false, false) => fill_budget::share(available, 0.0, weight),
+        (false, false) => fill_budget::share(available, Num::ZERO, weight),
         _ => {
             let (bounded, other) = if a_bound { (&a, &b) } else { (&b, &a) };
             let terms = fill::FillChild::new_with::<T::BoundFloat>(None, bounded.min, bounded.max, false, bounded.weight);
             let share = fill::single_constraint_share::<T::BoundFloat>(terms, available, weight, Some(T::BoundFloat::abs(other.weight)))?;
             // As the general resolver: a floor that overflows leaves the other nothing.
-            if T::BoundFloat::below(share, 0.0) { 0.0 } else { share }
+            if T::BoundFloat::below(share, Num::ZERO) { Num::ZERO } else { share }
         }
     };
 
     let a_size = share * a.weight;
     let b_size = share * b.weight;
     if !T::Float::finite(a_size) || !T::Float::finite(b_size) { return None; }
-    let max_cross = T::Float::max(T::Float::max(0.0, a.outer_cross), b.outer_cross);
+    let max_cross = T::Float::max(T::Float::max(Num::ZERO, a.outer_cross), b.outer_cross);
     let spans = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };
     #[allow(unused_mut)]
     let mut data = publish_parent::<T>(params, axis, main, spacing, cross_padding, max_cross, spans | NodeFlags::flex_child(axis), share)?;
@@ -432,7 +437,7 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
         fn node_layout_data_mut(&mut self, node: usize) -> &mut NodeLayoutData { &mut self.records[node] }
         fn layout_data(&mut self) -> &mut LayoutData<usize> { &mut self.layout }
         fn write_output_rect(&mut self, node: usize, rect: XyRect, local: XyRect) {
-            let bits = |rect: XyRect| Xy::new(rect.x.map(Num::to_bits), rect.y.map(Num::to_bits));
+            let bits = |rect: XyRect| Xy::new(rect.x.map(f32::to_bits), rect.y.map(f32::to_bits));
             self.writes.push((node, bits(rect), bits(local)));
         }
     }

@@ -36,7 +36,9 @@ fn no_bounds(params: &LayoutParams) -> bool {
 pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
     let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
+    let spacing = crate::units::from_px(spacing);
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
+    let (width, height) = (crate::units::from_px(width), crate::units::from_px(height));
     if !no_bounds(params) || !T::Float::finite(width) || !T::Float::finite(height) { return None; }
     let first = tree.first(parent)?;
     let available = match axis {
@@ -65,8 +67,8 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
     let main = if VERTICAL { Y } else { X };
     let cross = main.other();
     let mut record = T::empty_record();
-    record.publish_axis(main, 0.0, 0.0, 4);
-    record.publish_axis(cross, 0.0, 0.0, 2);
+    record.publish_axis(main, Num::ZERO, Num::ZERO, 4);
+    record.publish_axis(cross, Num::ZERO, Num::ZERO, 2);
     let main_regular = slot_index(main, Kind::Regular);
     let main_final = slot_index(main, Kind::Final);
     let cross_regular = slot_index(cross, Kind::Regular);
@@ -92,7 +94,7 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         let unsupported = params.disabled | params.free_placement | params.reframed() | !no_bounds(params)
             | !crate::arrangement::lineless(&params.children_layout);
         if unsupported || tree.first(child).is_some() { return None; }
-        let cross_size = T::Float::multiply(available, fraction);
+        let cross_size = crate::units::scale(available, fraction);
         let main_size = aspect_size::<T::Float>(main, cross_size, ratio);
         if !T::Float::finite(cross_size) | !T::Float::finite(main_size) { return None; }
         if crate::declarations::grid_searched(params) { flags |= NodeFlags::GRID_SPANS; }
@@ -104,7 +106,7 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
             let [leading, trailing] = *params.margin.component(main);
             let [cross_leading, _] = *params.margin.component(cross);
             let trailing = T::Float::margin(trailing);
-            let footprint = if trailing == 0.0 { main_size } else { main_size + trailing };
+            let footprint = if trailing == Num::ZERO { main_size } else { main_size + trailing };
             Some(PreparedStackLeaf {
                 id: child,
                 size: if VERTICAL { [cross_size, main_size] } else { [main_size, cross_size] },

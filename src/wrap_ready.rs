@@ -129,7 +129,7 @@ fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Num {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn with_margin(size: Num, margin: Num) -> Num { if margin == 0.0 { size } else { size + margin } }
+fn with_margin(size: Num, margin: Num) -> Num { if margin == Num::ZERO { size } else { size + margin } }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -173,7 +173,7 @@ fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::I
             let params = tree.params(child);
             if matches!(params.size.component(cross), Size::Fill) {
                 let margin = margin::<T::Float>(params, cross);
-                Some(if margin == 0.0 { extent } else { T::Float::max(extent - margin, 0.0) })
+                Some(if margin == Num::ZERO { extent } else { T::Float::max(extent - margin, Num::ZERO) })
             } else { None }
         } else { None };
         let data = tree.edit(child);
@@ -202,6 +202,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     if data.n_placed_children < 4 || data.n_placed_children == u32::MAX { return; }
     let params = tree.params(parent);
     let ChildrenLayout::Sequence { axis, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } = params.children_layout else { return; };
+    let (spacing, line_spacing) = (crate::units::from_px(spacing), crate::units::from_px(line_spacing));
     let cross = axis.other();
     if !matches!(params.size.component(cross), Size::FitContent)
         || !matches!(params.size.component(axis), Size::Pixels(_))
@@ -211,10 +212,10 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     {
         return;
     }
-    let [pad_start, pad_end] = *params.padding.component(axis);
+    let [pad_start, pad_end] = crate::units::px_pair(*params.padding.component(axis));
     let main_final = slot_index(axis, Kind::Final);
     let cross_regular = slot_index(cross, Kind::Regular);
-    let limit = T::Float::max(data.values[main_final] - (pad_start + pad_end), 0.0);
+    let limit = T::Float::max(data.values[main_final] - (pad_start + pad_end), Num::ZERO);
     if !T::Float::finite(limit) { return; }
     let head = first(tree, parent);
     let mut next = head;
@@ -270,7 +271,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         has_fills |= fill;
         { direct_start &= starts_on_cross(params, cross); }
         let base = with_margin(record.values[main_final], margin::<T::Float>(params, axis));
-        let preferred = if fill { 0.0 } else { record.values[cross_regular] };
+        let preferred = if fill { Num::ZERO } else { record.values[cross_regular] };
         let rise = with_margin(preferred, margin::<T::Float>(params, cross));
         if !T::Float::finite(base) || !T::Float::finite(rise) { return; }
         children = children.saturating_add(1);
@@ -293,9 +294,9 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     let mut head_of_line = head;
     let mut next = head;
     let mut count = 0u32;
-    let mut width = 0.0;
-    let mut height = 0.0;
-    let mut total = 0.0;
+    let mut width = Num::ZERO;
+    let mut height = Num::ZERO;
+    let mut total = Num::ZERO;
     let mut all_ready = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant tree.order() == old(tree).order(), tree.order().ordered(),
@@ -309,7 +310,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         let params = tree.params(child);
         let record = tree.record(child);
         let base = with_margin(record.values[main_final], margin::<T::Float>(params, axis));
-        let preferred = if matches!(params.size.component(cross), Size::Fill) { 0.0 } else { record.values[cross_regular] };
+        let preferred = if matches!(params.size.component(cross), Size::Fill) { Num::ZERO } else { record.values[cross_regular] };
         let rise = with_margin(preferred, margin::<T::Float>(params, cross));
         let combined = if count == 0 { base } else { wrap_lines::extend_main(width, spacing, base) };
         if count != 0 && wrap_lines::beyond_limit(combined, limit) {
@@ -322,7 +323,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
             total += height;
             total += line_spacing;
             width = base;
-            height = T::Float::max(0.0, rise);
+            height = T::Float::max(Num::ZERO, rise);
             count = 1;
         } else {
             width = combined;
@@ -341,7 +342,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
             if direct_start { data.prepared_placement |= NodeLayoutData::PREPARED_WRAP_START; }
         }
     }
-    data.publish_slot(slot_index(axis, Kind::EvenShare), 0.0);
+    data.publish_slot(slot_index(axis, Kind::EvenShare), Num::ZERO);
     data.publish_slot(slot_index(cross, Kind::Flow), total);
     {
         // (dependency levels are no longer stored)
@@ -551,6 +552,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
 ) -> Option<u32> {
     let params = tree.params(parent);
     let ChildrenLayout::Sequence { spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } = params.children_layout else { return None; };
+    let (spacing, line_spacing) = (crate::units::from_px(spacing), crate::units::from_px(line_spacing));
     let axis = if HORIZONTAL { Axis::X } else { Axis::Y };
     let cross = axis.other();
     if !matches!(params.size.component(cross), Size::FitContent)
@@ -558,9 +560,10 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         || !T::Float::finite(spacing) || !T::Float::finite(line_spacing)
     { return None; }
     let Size::Pixels(parent_size) = *params.size.component(axis) else { return None; };
+    let parent_size = crate::units::from_px(parent_size);
     if !T::Float::finite(parent_size) { return None; }
-    let [pad_start, pad_end] = *params.padding.component(axis);
-    let limit = T::Float::max(parent_size - (pad_start + pad_end), 0.0);
+    let [pad_start, pad_end] = crate::units::px_pair(*params.padding.component(axis));
+    let limit = T::Float::max(parent_size - (pad_start + pad_end), Num::ZERO);
     if !T::Float::finite(limit) { return None; }
     let mut parent_data = T::empty_record();
     crate::prepare_nodes::seed_pixels::<T::Float>(&mut parent_data, params, None);
@@ -580,9 +583,9 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     let mut later_line = false;
     let mut count = 0u32;
     let mut population = 0u32;
-    let mut width = 0.0;
-    let mut height = 0.0;
-    let mut total = 0.0;
+    let mut width = Num::ZERO;
+    let mut height = Num::ZERO;
+    let mut total = Num::ZERO;
     let mut has_spans = false;
     let mut has_fills = false;
     // A run of zero margins can publish its cross Fill sizes without rereading them.
@@ -605,9 +608,10 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         next = following(tree, parent, child);
         let p = tree.params(child);
         let Size::Pixels(main) = *p.size.component(axis) else { return None; };
+        let main = crate::units::from_px(main);
         let other = match *p.size.component(cross) {
-            Size::Pixels(other) => other,
-            Size::Fill => { has_fills = true; 0.0 },
+            Size::Pixels(other) => crate::units::from_px(other),
+            Size::Fill => { has_fills = true; Num::ZERO },
             _ => return None,
         };
         if p.disabled || p.free_placement || !independent(p, axis) || !independent(p, cross)
@@ -679,7 +683,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
             total += height;
             total += line_spacing;
             width = base;
-            height = T::Float::max(0.0, rise);
+            height = T::Float::max(Num::ZERO, rise);
             count = 1;
             line_zero_margins = zero_margins;
         } else {
@@ -721,7 +725,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     if has_spans { parent_data.flags.0 |= NodeFlags::GRID_SPANS; }
     if has_fills { parent_data.flags.0 |= NodeFlags::flex_child(cross); }
     parent_data.n_placed_children = population;
-    parent_data.publish_slot(slot_index(axis, Kind::EvenShare), 0.0);
+    parent_data.publish_slot(slot_index(axis, Kind::EvenShare), Num::ZERO);
     parent_data.publish_slot(slot_index(cross, Kind::Flow), total);
     {
         // (dependency levels are no longer stored)
@@ -789,14 +793,14 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         }
         let params = tree.params(child);
         let (x, y, fill) = match (params.size.x, params.size.y) {
-            (Size::Pixels(x), Size::Pixels(y)) => (x, y, false),
+            (Size::Pixels(x), Size::Pixels(y)) => (crate::units::from_px(x), crate::units::from_px(y), false),
             (Size::Pixels(x), Size::Fill) if matches!(cross_axis, Y) => {
-                let margin = if zero_margins { 0.0 } else { margin::<T::Float>(params, Y) };
-                (x, if margin == 0.0 { cross } else { T::Float::max(cross - margin, 0.0) }, true)
+                let margin = if zero_margins { Num::ZERO } else { margin::<T::Float>(params, Y) };
+                (crate::units::from_px(x), if T::Float::is_zero(margin) { cross } else { T::Float::max(T::Float::subtract(cross, margin), Num::ZERO) }, true)
             }
             (Size::Fill, Size::Pixels(y)) if matches!(cross_axis, X) => {
-                let margin = if zero_margins { 0.0 } else { margin::<T::Float>(params, X) };
-                (if margin == 0.0 { cross } else { T::Float::max(cross - margin, 0.0) }, y, true)
+                let margin = if zero_margins { Num::ZERO } else { margin::<T::Float>(params, X) };
+                (if T::Float::is_zero(margin) { cross } else { T::Float::max(T::Float::subtract(cross, margin), Num::ZERO) }, crate::units::from_px(y), true)
             }
             _ => return false,
         };

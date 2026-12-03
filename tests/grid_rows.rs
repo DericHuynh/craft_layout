@@ -3,6 +3,12 @@
 
 use craft_layout::*;
 
+/// `x` rounded to layout units (1/65536 px), as the engine computes it.
+fn lu(x: f32) -> f32 {
+    ((x as f64 * 65536.0).round_ties_even() / 65536.0) as f32
+}
+
+
 fn grid(rows: &[Track], height: Size) -> LayoutParams {
     LayoutParams {
         size: Xy::new(Size::Pixels(200.0), height),
@@ -189,7 +195,7 @@ fn subgrid_rows_follow_edits() {
     // Its own rows instead: three equal rows of its 200 less its own gaps.
     tree.update_node_params(&first, LayoutParams { subgrid_rows: false, ..card(3) }).unwrap();
     solved(&mut tree);
-    assert_eq!(ys(&tree, &parts)[0], [0.0, (200.0 - 2.0 * 99.0) / 3.0]);
+    assert_eq!(ys(&tree, &parts)[0], [0.0, lu((200.0 - 2.0 * 99.0) / 3.0)]);
     tree.update_node_params(&first, card(3)).unwrap();
     solved(&mut tree);
     assert_eq!(ys(&tree, &parts), [[0.0, 30.0], [40.0, 90.0], [100.0, 200.0]]);

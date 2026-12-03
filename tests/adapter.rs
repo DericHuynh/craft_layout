@@ -556,7 +556,8 @@ fn a_signed_zero_viewport_change_reaches_the_root() {
     let incremental = tree.output[0].unwrap().0.x.map(f32::to_bits);
     tree.solve_layout(window);
     assert_eq!(incremental, tree.output[0].unwrap().0.x.map(f32::to_bits));
-    assert_eq!(incremental[1], (-0.0f32).to_bits());
+    // Layout units have one zero: the root publishes +0 either way.
+    assert_eq!(incremental[1], 0.0f32.to_bits());
 }
 
 #[test]

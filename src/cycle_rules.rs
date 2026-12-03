@@ -315,7 +315,7 @@ pub fn write_state(word: u32, index: u32, state: u32) -> u32 {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns same_intrinsic_constraint(opposite_state, resolved_bits, saved_bits), no_unwind))]
-pub fn same_intrinsic_constraint(opposite_state: u32, resolved_bits: u32, saved_bits: u32) -> bool {
+pub fn same_intrinsic_constraint(opposite_state: u32, resolved_bits: crate::units::Word, saved_bits: crate::units::Word) -> bool {
     opposite_state == SOLVED && resolved_bits == saved_bits
 }
 

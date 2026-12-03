@@ -388,7 +388,8 @@ fn flow_replay_publishes_the_same_nan_edges_as_full_layout() {
     };
     let incremental = view(&tree);
     assert_eq!(incremental, view(&full));
-    assert!(incremental.iter().flatten().flatten().any(|&word| word == 0x7fc0_0000));
+    // Layout units have no NaN, so no edge publishes one.
+    assert!(!incremental.iter().flatten().flatten().any(|&word| word == 0x7fc0_0000));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //!
 //! - `footprint`: the extent a node's outline occupies along one of its
 //!   parent's axes once its linear layout transform maps it, rounded outward
-//!   to `Num`, so the stored box contains the transformed shape (§2.4).
+//!   to `f32`, so the stored box contains the transformed shape (§2.4).
 //! - `max_area`: the largest-area local box whose transformed bounds fit a
 //!   budget (WPF's `FindMaximalAreaLocalSpaceRect`, §2.3).
 //!
@@ -11,13 +11,14 @@
 //! the parent's sizing, its placement and the published rectangles read the
 //! same values. The ideal-arithmetic facts behind them (the footprint holds
 //! every point of the transformed shape; the chosen box's bounds fit the
-//! budget) are proved in `proofs/geometry.rs`. The exact `Num` rounding is
+//! budget) are proved in `proofs/geometry.rs`. The exact `f32` rounding is
 //! checked by `tests/geometry.rs`, and `fit_budget` checks the fit at run
 //! time, so its result fits by construction.
 #![allow(unexpected_cfgs)]
-
-#[allow(unused_imports)]
 use crate::units::Num;
+#[cfg(not(verus_keep_ghost))]
+use crate::units::{from_px, from_px_down, from_px_up, to_f32};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 use crate::declarations::LayoutParams;
@@ -31,13 +32,13 @@ use crate::declarations::LayoutParams;
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub struct Linear {
     /// How far a local x step moves along the parent's x (`M11`).
-    pub a: Num,
+    pub a: f32,
     /// How far a local x step moves along the parent's y (`M12`).
-    pub b: Num,
+    pub b: f32,
     /// How far a local y step moves along the parent's x (`M21`).
-    pub c: Num,
+    pub c: f32,
     /// How far a local y step moves along the parent's y (`M22`).
-    pub d: Num,
+    pub d: f32,
 }
 
 impl Linear {
@@ -47,20 +48,20 @@ impl Linear {
     /// Rotation by `degrees`, clockwise (CSS `rotate` on a y-down screen).
     /// Multiples of 90° are exact.
     #[cfg(not(verus_keep_ghost))]
-    pub fn rotation(degrees: Num) -> Linear {
+    pub fn rotation(degrees: f32) -> Linear {
         let (sin, cos) = sin_cos_degrees(degrees);
         Linear { a: cos, b: sin, c: -sin, d: cos }
     }
 
     /// Scale by `x` and `y`.
-    pub const fn scale(x: Num, y: Num) -> Linear {
+    pub const fn scale(x: f32, y: f32) -> Linear {
         Linear { a: x, b: 0.0, c: 0.0, d: y }
     }
 
     /// Skew by angles from the y axis (`x_degrees`) and the x axis
     /// (`y_degrees`), as CSS `skew`.
     #[cfg(not(verus_keep_ghost))]
-    pub fn skew(x_degrees: Num, y_degrees: Num) -> Linear {
+    pub fn skew(x_degrees: f32, y_degrees: f32) -> Linear {
         Linear { a: 1.0, b: libm::tanf(y_degrees.to_radians()), c: libm::tanf(x_degrees.to_radians()), d: 1.0 }
     }
 
@@ -78,7 +79,7 @@ impl Linear {
 
 /// `sin` and `cos` of `degrees`, exact at multiples of 90°.
 #[cfg(not(verus_keep_ghost))]
-pub fn sin_cos_degrees(degrees: Num) -> (Num, Num) {
+pub fn sin_cos_degrees(degrees: f32) -> (f32, f32) {
     let quarter = degrees / 90.0;
     if quarter == libm::roundf(quarter) {
         match (libm::roundf(quarter) as i64).rem_euclid(4) {
@@ -117,7 +118,7 @@ pub enum Fit {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns aspect_of(params), no_unwind))]
-pub(crate) fn aspect_of(params: &crate::declarations::LayoutParams) -> Num {
+pub(crate) fn aspect_of(params: &crate::declarations::LayoutParams) -> f32 {
     match (params.size.x, params.size.y) {
         (_, crate::declarations::Size::AspectRatio(ratio)) => ratio,
         (crate::declarations::Size::AspectRatio(ratio), _) => ratio,
@@ -211,7 +212,7 @@ pub enum Outline {
     /// right, bottom right, bottom left, each at most half the box's shorter
     /// side, as craft_ui draws and hit-tests them (`paint::corner_radii`,
     /// the canvas's `roundRect` with its radii clamped).
-    Rounded([Num; 4]),
+    Rounded([f32; 4]),
     /// Its box with semicircular ends: radius half its shorter side.
     Capsule,
     /// Its box with superellipse corners (CSS `corner-shape:
@@ -221,7 +222,7 @@ pub enum Outline {
     /// square). Below 1 concave (CSS `K < 0`): the convex curve of exponent
     /// `1/n` mirrored about the box's corner (½ a scoop), 0 a notch;
     /// footprints hold its hull, whose corners are bevels.
-    Superellipse([Num; 4], Num),
+    Superellipse([f32; 4], f32),
     /// The ellipse inscribed in its box.
     Ellipse,
 }
@@ -236,7 +237,7 @@ verus! {
 /// (edit seeding's field-level read model, `LAYOUT.md`).
 pub struct ShapeFields {
     pub outline: Outline,
-    pub padding: crate::declarations::Xy<[Num; 2]>,
+    pub padding: crate::declarations::Xy<[f32; 2]>,
     pub size: crate::declarations::Xy<crate::declarations::Size>,
     pub size_rule: crate::declarations::Xy<crate::declarations::SizeRule>,
     pub min_size: crate::declarations::Xy<Option<crate::declarations::Size>>,
@@ -246,7 +247,7 @@ pub struct ShapeFields {
     pub children_origin_flipped: crate::declarations::Xy<bool>,
     pub grid_rows: Option<crate::declarations::GridTracks>,
     pub contour_spacing: bool,
-    pub children_clearance: crate::declarations::Xy<[Num; 2]>,
+    pub children_clearance: crate::declarations::Xy<[f32; 2]>,
 }
 
 pub open spec fn shape_fields(p: LayoutParams) -> ShapeFields {
@@ -304,7 +305,7 @@ pub open spec fn child_shapes(children: Seq<Option<LayoutParams>>) -> Seq<Option
 pub trait ShapeModel {
     spec fn footprint_value(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num;
     spec fn max_area_value(linear: Linear, budget: [Num; 2]) -> [Num; 2];
-    spec fn aspect_area_value(linear: Linear, ratio: Num, budget: [Num; 2]) -> [Num; 2];
+    spec fn aspect_area_value(linear: Linear, ratio: f32, budget: [Num; 2]) -> [Num; 2];
     /// A contained node's content extent along `vertical` at a box of
     /// extent `outer` there (`region`, with its declared bound across).
     spec fn region_value(params: ShapeFields, outer: Num, vertical: bool) -> Num;
@@ -353,7 +354,7 @@ pub(crate) trait ShapeFloat: ShapeModel {
         ensures size == Self::aspect_area_value(linear, ratio, budget),
         no_unwind
     ))]
-    fn aspect_area(linear: Linear, ratio: Num, budget: [Num; 2]) -> [Num; 2];
+    fn aspect_area(linear: Linear, ratio: f32, budget: [Num; 2]) -> [Num; 2];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         ensures extent == Self::region_value(shape_fields(*params), outer, vertical),
@@ -389,72 +390,72 @@ pub(crate) trait ShapeFloat: ShapeModel {
 #[cfg(not(verus_keep_ghost))]
 impl ShapeFloat for crate::fill_compaction::RustFloat {
     #[inline]
-    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_region(params, outer, vertical) }
+    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { from_px_down(node_region(params, to_f32(outer), vertical)) }
 
     #[inline]
-    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num { node_contain(params, content, vertical) }
+    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num { from_px_up(node_contain(params, to_f32(content), vertical)) }
 
     #[inline]
-    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_item_region(params, outer, vertical) }
+    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { from_px_down(node_item_region(params, to_f32(outer), vertical)) }
 
     #[inline]
-    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num { declared_bound(params, axis) }
+    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num { from_px_up(declared_bound(params, axis)) }
 
     #[inline]
     fn cell_extension(params: &LayoutParams, outer: Num, vertical: bool, cell: GridCell) -> Num {
-        let [start, end] = cell_extensions(params, outer, vertical, cell);
-        start + end
+        let [start, end] = cell_extensions(params, to_f32(outer), vertical, cell);
+        from_px_up(start + end)
     }
 
     #[inline]
     fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num {
-        footprint(outline, linear, size, vertical)
+        from_px_up(footprint(outline, linear, size.map(to_f32), vertical))
     }
 
     #[inline]
-    fn aspect_area(linear: Linear, ratio: Num, budget: [Num; 2]) -> [Num; 2] {
-        aspect_area(linear, ratio, budget)
+    fn aspect_area(linear: Linear, ratio: f32, budget: [Num; 2]) -> [Num; 2] {
+        aspect_area(linear, ratio, budget.map(to_f32)).map(from_px_down)
     }
 
     #[inline]
     fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2] {
-        max_area(linear, budget)
+        max_area(linear, budget.map(to_f32)).map(from_px_down)
     }
 }
 
 #[cfg(not(verus_keep_ghost))]
 impl ShapeFloat for crate::placement_geometry::RustFloat {
     #[inline]
-    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_region(params, outer, vertical) }
+    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { from_px_down(node_region(params, to_f32(outer), vertical)) }
 
     #[inline]
-    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num { node_contain(params, content, vertical) }
+    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num { from_px_up(node_contain(params, to_f32(content), vertical)) }
 
     #[inline]
-    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_item_region(params, outer, vertical) }
+    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { from_px_down(node_item_region(params, to_f32(outer), vertical)) }
 
     #[inline]
-    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num { declared_bound(params, axis) }
+    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num { from_px_up(declared_bound(params, axis)) }
 
     #[inline]
     fn cell_extension(params: &LayoutParams, outer: Num, vertical: bool, cell: GridCell) -> Num {
-        let [start, end] = cell_extensions(params, outer, vertical, cell);
-        start + end
+        let [start, end] = cell_extensions(params, to_f32(outer), vertical, cell);
+        from_px_up(start + end)
     }
 
     #[inline]
     fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num {
-        footprint(outline, linear, size, vertical)
+        from_px_up(footprint(outline, linear, size.map(to_f32), vertical))
     }
 
     #[inline]
-    fn aspect_area(linear: Linear, ratio: Num, budget: [Num; 2]) -> [Num; 2] {
-        aspect_area(linear, ratio, budget)
+    fn aspect_area(linear: Linear, ratio: f32, budget: [Num; 2]) -> [Num; 2] {
+        aspect_area(linear, ratio, budget.map(to_f32)).map(from_px_down)
     }
 
     #[inline]
     fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2] {
-        max_area(linear, budget)
+        max_area(linear, budget.map(to_f32)).map(from_px_down)
     }
 }
 
@@ -468,7 +469,7 @@ pub(crate) open spec fn fits<F: crate::prepare_frame::FrameFloat>(outline: Outli
 }
 
 /// The box `fit` chooses for `budget`, before its footprint is checked.
-pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform: LayoutTransform, ratio: Num, budget: [Num; 2]) -> [Num; 2] {
+pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform: LayoutTransform, ratio: f32, budget: [Num; 2]) -> [Num; 2] {
     match transform.fit {
         Fit::Scale => F::aspect_area_value(transform.linear, ratio, budget),
         _ => F::max_area_value(transform.linear, budget),
@@ -477,9 +478,9 @@ pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform
 
 /// What `fit_budget` gives: the fit's candidate when its footprint fits,
 /// otherwise the empty box.
-pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Num, budget: [Num; 2]) -> [Num; 2] {
+pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: f32, budget: [Num; 2]) -> [Num; 2] {
     let candidate = candidate::<F>(transform, ratio, budget);
-    if fits::<F>(outline, transform.linear, candidate, budget) { candidate } else { [0.0f32, 0.0f32] }
+    if fits::<F>(outline, transform.linear, candidate, budget) { candidate } else { [Num::ZERO, Num::ZERO] }
 }
 
 }
@@ -491,10 +492,10 @@ pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Out
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(size =>
     ensures size == fitted::<F>(outline, transform, ratio, budget),
-        size == [0.0f32, 0.0f32] || fits::<F>(outline, transform.linear, size, budget),
+        size == [Num::ZERO, Num::ZERO] || fits::<F>(outline, transform.linear, size, budget),
     no_unwind
 ))]
-pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Num, budget: [Num; 2]) -> [Num; 2] {
+pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: f32, budget: [Num; 2]) -> [Num; 2] {
     let linear = transform.linear;
     let candidate = match transform.fit {
         Fit::Scale => F::aspect_area(linear, ratio, budget),
@@ -502,16 +503,16 @@ pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, 
     };
     let x = F::footprint(outline, linear, candidate, false);
     let y = F::footprint(outline, linear, candidate, true);
-    if F::less_or_equal(x, budget[0]) && F::less_or_equal(y, budget[1]) { candidate } else { [0.0, 0.0] }
+    if F::less_or_equal(x, budget[0]) && F::less_or_equal(y, budget[1]) { candidate } else { [Num::ZERO, Num::ZERO] }
 }
 
 // --- Native arithmetic -----------------------------------------------------
 
-/// Round `value` up to the next `Num` at or above it.
+/// Round `value` up to the next `f32` at or above it.
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn round_up(value: f64) -> Num {
-    let nearest = value as Num;
+fn round_up(value: f64) -> f32 {
+    let nearest = value as f32;
     if (nearest as f64) < value { nearest.next_up() } else { nearest }
 }
 
@@ -526,14 +527,14 @@ const HEADROOM: f64 = 1.0 + 1.0 / (1u64 << 48) as f64;
 /// the smallest, each clamped to half the shorter side as drawn. A smaller
 /// radius is a larger shape, so the footprint still holds every corner.
 #[cfg(not(verus_keep_ghost))]
-fn least_radius(radii: [Num; 4], width: f64, height: f64) -> f64 {
+fn least_radius(radii: [f32; 4], width: f64, height: f64) -> f64 {
     let half = (width.min(height) * 0.5).max(0.0);
     radii.map(|r| if r.is_finite() && r > 0.0 { (r as f64).min(half) } else { 0.0 }).into_iter().fold(f64::INFINITY, f64::min)
 }
 
 /// The extent `outline` on a `size` box occupies along the parent's x axis
 /// (`vertical` false) or y axis once `linear` maps it: the support function
-/// in the directions `±(a, c)` or `±(b, d)`, summed. Rounded up to `Num`.
+/// in the directions `±(a, c)` or `±(b, d)`, summed. Rounded up to `f32`.
 ///
 /// - `Rect`: `|p|·w + |q|·h`.
 /// - Rounded by `r`: `|p|·(w − 2r) + |q|·(h − 2r) + 2r·‖(p, q)‖`.
@@ -541,12 +542,12 @@ fn least_radius(radii: [Num; 4], width: f64, height: f64) -> f64 {
 ///
 /// A negative or non-finite size is taken as zero or kept infinite.
 #[cfg(not(verus_keep_ghost))]
-pub fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num {
+pub fn footprint(outline: Outline, linear: Linear, size: [f32; 2], vertical: bool) -> f32 {
     let (p, q) = if vertical { (linear.b, linear.d) } else { (linear.a, linear.c) };
     let (p, q) = ((p as f64).abs(), (q as f64).abs());
     let [w, h] = size.map(|s| if s > 0.0 { s as f64 } else if s.is_nan() { 0.0 } else { s.max(0.0) as f64 });
     if !w.is_finite() || !h.is_finite() || !p.is_finite() || !q.is_finite() {
-        return (p * w + q * h) as Num;
+        return (p * w + q * h) as f32;
     }
     let extent = match outline {
         // Each product of binary32 values is exact in binary64; the sum is
@@ -580,7 +581,7 @@ pub fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: boo
 /// A superellipse's exponent as layout reads it: at least 1 (convex), 2 when
 /// not a number.
 #[cfg(not(verus_keep_ghost))]
-fn exponent(n: Num) -> f64 {
+fn exponent(n: f32) -> f64 {
     if n.is_nan() { 2.0 } else { (n as f64).clamp(1.0, 1.0e4) }
 }
 
@@ -616,10 +617,10 @@ fn rounded_extent(p: f64, q: f64, w: f64, h: f64, r: f64) -> f64 {
 /// there. An unbounded budget on one axis is the other's, as WPF assumes
 /// a square.
 #[cfg(not(verus_keep_ghost))]
-pub fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2] {
+pub fn max_area(linear: Linear, budget: [f32; 2]) -> [f32; 2] {
     let [mut bw, mut bh] = budget.map(|b| if b.is_nan() || b < 0.0 { 0.0 } else { b as f64 });
     match (bw.is_finite(), bh.is_finite()) {
-        (false, false) => return [Num::INFINITY; 2],
+        (false, false) => return [f32::INFINITY; 2],
         (false, true) => bw = bh,
         (true, false) => bh = bw,
         _ => {}
@@ -679,32 +680,32 @@ pub fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2] {
 /// steps widen, so the widest width that fits is on the widest step whose
 /// narrowest width is within its bound: steps are taken from the widest
 /// (one line, at `max_width`) down, each step's narrowest width found by
-/// bisection over the `Num` values. Below `min_width` (the longest word)
+/// bisection over the `f32` values. Below `min_width` (the longest word)
 /// nothing narrower is tried: it is returned when nothing fits.
 #[cfg(not(verus_keep_ghost))]
-pub fn reflow_width(linear: Linear, budget: [Num; 2], min_width: Num, max_width: Num, mut height: impl FnMut(Num) -> Num) -> Num {
+pub fn reflow_width(linear: Linear, budget: [f32; 2], min_width: f32, max_width: f32, mut height: impl FnMut(f32) -> f32) -> f32 {
     let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| (v as f64).abs());
     let [bw, bh] = budget.map(|v| if v.is_nan() { 0.0 } else { v as f64 });
     let min_width = if min_width.is_finite() { min_width.max(0.0) } else { 0.0 };
     let max_width = if max_width.is_finite() { max_width.max(min_width) } else { min_width };
     let limit = |k: f64, free: f64, h: f64, along: f64| if k > 0.0 { (free - along * h) / k } else if along * h <= free { f64::INFINITY } else { f64::NEG_INFINITY };
     let bound = |h: f64| limit(a, bw, h, c).min(limit(b, bh, h, d));
-    let fits = |w: Num, h: Num| (w as f64) <= bound(h as f64);
+    let fits = |w: f32, h: f32| (w as f64) <= bound(h as f64);
     // The narrowest width in `[lo, hi]` whose height is at most `h`, given
-    // that `hi`'s is: bisection over the ordered `Num` values.
-    let narrowest = |lo: Num, hi: Num, h: Num, height: &mut dyn FnMut(Num) -> Num| -> Num {
+    // that `hi`'s is: bisection over the ordered `f32` values.
+    let narrowest = |lo: f32, hi: f32, h: f32, height: &mut dyn FnMut(f32) -> f32| -> f32 {
         if height(lo) <= h { return lo; }
         let (mut lo, mut hi) = (lo.to_bits(), hi.to_bits());
         while hi - lo > 1 {
             let mid = lo + (hi - lo) / 2;
-            if height(Num::from_bits(mid)) <= h { hi = mid } else { lo = mid }
+            if height(f32::from_bits(mid)) <= h { hi = mid } else { lo = mid }
         }
-        Num::from_bits(hi)
+        f32::from_bits(hi)
     };
     // A hair past the text's width: one line there whatever the host's
     // rounding of that width (bisection finds the step's narrowest width).
     let mut w = max_width + max_width * 1.0e-4 + 1.0;
-    let mut upper = Num::INFINITY;
+    let mut upper = f32::INFINITY;
     for _ in 0..100_000 {
         let h = height(w);
         let low = narrowest(min_width, w, h, &mut height);
@@ -729,12 +730,12 @@ pub fn reflow_width(linear: Linear, budget: [Num; 2], min_width: Num, max_width:
 /// non-positive or non-finite ratio, or a singular map, gives the empty
 /// box; an unbounded budget is the other's, as `max_area` takes it.
 #[cfg(not(verus_keep_ghost))]
-pub fn aspect_area(linear: Linear, ratio: Num, budget: [Num; 2]) -> [Num; 2] {
+pub fn aspect_area(linear: Linear, ratio: f32, budget: [f32; 2]) -> [f32; 2] {
     let ratio = ratio as f64;
     if !(ratio.is_finite() && ratio > 0.0) { return [0.0, 0.0]; }
     let [mut bw, mut bh] = budget.map(|b| if b.is_nan() || b < 0.0 { 0.0 } else { b as f64 });
     match (bw.is_finite(), bh.is_finite()) {
-        (false, false) => return [Num::INFINITY; 2],
+        (false, false) => return [f32::INFINITY; 2],
         (false, true) => bw = bh,
         (true, false) => bh = bw,
         _ => {}
@@ -865,30 +866,30 @@ const Y_SIDES: [[(usize, usize); 2]; 2] = [[(0, 0), (1, 1)], [(3, 0), (2, 1)]];
 
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn pad(p: Num) -> f64 { (p as f64).max(0.0) }
+fn pad(p: f32) -> f64 { (p as f64).max(0.0) }
 
 /// An upper bound across, infinite when unknown.
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn bound(across: Num) -> f64 { if across.is_nan() { f64::INFINITY } else { across as f64 } }
+fn bound(across: f32) -> f64 { if across.is_nan() { f64::INFINITY } else { across as f64 } }
 
 /// The insets along one axis at a box of extent `outer` there and at most
 /// `across` on the other: each side's padding, or what its corners ask
 /// (`corner_reach`), in `f64`.
 #[cfg(not(verus_keep_ghost))]
-fn side_insets(outline: Outline, padding: [[Num; 2]; 2], outer: f64, across: f64, vertical: bool) -> [f64; 2] {
+fn side_insets(outline: Outline, padding: [[f32; 2]; 2], outer: f64, across: f64, vertical: bool) -> [f64; 2] {
     side_insets_clear(outline, padding, NO_CLEARANCE, outer, across, vertical)
 }
 
 /// No clearance of the children's own: their boxes keep off the curve.
 #[cfg(not(verus_keep_ghost))]
-const NO_CLEARANCE: [[Num; 2]; 2] = [[0.0; 2]; 2];
+const NO_CLEARANCE: [[f32; 2]; 2] = [[0.0; 2]; 2];
 
 /// A child's own clearance on a side (`LayoutParams::children_clearance`):
 /// at least zero, infinite for a picture.
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn clear(c: Num) -> f64 { if c > 0.0 { c as f64 } else { 0.0 } }
+fn clear(c: f32) -> f64 { if c > 0.0 { c as f64 } else { 0.0 } }
 
 /// `side_insets` with the children's own clearance `clear` (`[x, y]`, each
 /// `[start, end]`): their content sits that much further in than their
@@ -898,7 +899,7 @@ fn clear(c: Num) -> f64 { if c > 0.0 { c as f64 } else { 0.0 } }
 /// or past the curve as `corner_reach` says, as each child's padding is at
 /// least the clearance; with no clearance, `side_insets`.
 #[cfg(not(verus_keep_ghost))]
-fn side_insets_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2], outer: f64, across: f64, vertical: bool) -> [f64; 2] {
+fn side_insets_clear(outline: Outline, padding: [[f32; 2]; 2], clearance: [[f32; 2]; 2], outer: f64, across: f64, vertical: bool) -> [f64; 2] {
     let curve = curve(outline);
     let corners = corners(outline, outer, across);
     let (this, other) = if vertical { (padding[1], padding[0]) } else { (padding[0], padding[1]) };
@@ -915,7 +916,7 @@ fn side_insets_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num;
 /// padding (`carries`): this axis alone keeps the content corner off the
 /// curve.
 #[cfg(not(verus_keep_ghost))]
-const LEFT: Num = Num::NEG_INFINITY;
+const LEFT: f32 = f32::NEG_INFINITY;
 
 /// What a corner asks of its side when the other side insets only `depth`
 /// (`carries`): the curve's clearance at that depth, not the diagonal
@@ -939,13 +940,13 @@ fn reach_alone(curve: Curve, along: f64, across: f64, depth: f64) -> f64 {
 /// on the diagonal, or, where the padding across is deeper than that, at
 /// the curve's clearance there.
 #[cfg(not(verus_keep_ghost))]
-pub fn insets(outline: Outline, padding: [[Num; 2]; 2], outer: Num, across: Num, vertical: bool) -> [Num; 2] {
+pub fn insets(outline: Outline, padding: [[f32; 2]; 2], outer: f32, across: f32, vertical: bool) -> [f32; 2] {
     side_insets(outline, padding, outer as f64, bound(across), vertical).map(round_up)
 }
 
 /// `insets` with the children's own clearance (`side_insets_clear`).
 #[cfg(not(verus_keep_ghost))]
-pub fn insets_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2], outer: Num, across: Num, vertical: bool) -> [Num; 2] {
+pub fn insets_clear(outline: Outline, padding: [[f32; 2]; 2], clearance: [[f32; 2]; 2], outer: f32, across: f32, vertical: bool) -> [f32; 2] {
     side_insets_clear(outline, padding, clearance, outer as f64, bound(across), vertical).map(round_up)
 }
 
@@ -953,13 +954,13 @@ pub fn insets_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 
 /// of extent `outer` (`insets`): the box less both insets, rounded down, at
 /// least zero.
 #[cfg(not(verus_keep_ghost))]
-pub fn region(outline: Outline, padding: [[Num; 2]; 2], outer: Num, across: Num, vertical: bool) -> Num {
+pub fn region(outline: Outline, padding: [[f32; 2]; 2], outer: f32, across: f32, vertical: bool) -> f32 {
     region_clear(outline, padding, NO_CLEARANCE, outer, across, vertical)
 }
 
 /// `region` with the children's own clearance (`side_insets_clear`).
 #[cfg(not(verus_keep_ghost))]
-pub fn region_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2], outer: Num, across: Num, vertical: bool) -> Num {
+pub fn region_clear(outline: Outline, padding: [[f32; 2]; 2], clearance: [[f32; 2]; 2], outer: f32, across: f32, vertical: bool) -> f32 {
     if !outer.is_finite() { return outer.max(0.0); }
     let [start, end] = side_insets_clear(outline, padding, clearance, outer as f64, bound(across), vertical);
     round_down((outer as f64 - start - end).max(0.0))
@@ -968,11 +969,11 @@ pub fn region_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 
 /// The least extent whose content region (`region`) holds `content`. The
 /// region grows with the extent: each side's inset grows at most half as
 /// fast (a corner's extent at most half the box's, and its reach at most
-/// its extent's rate), so the least `Num` that holds it is found by
+/// its extent's rate), so the least `f32` that holds it is found by
 /// bisection, after doubling from the content with its paddings and radii
 /// until one does.
 #[cfg(not(verus_keep_ghost))]
-pub fn contain(outline: Outline, padding: [[Num; 2]; 2], content: Num, across: Num, vertical: bool) -> Num {
+pub fn contain(outline: Outline, padding: [[f32; 2]; 2], content: f32, across: f32, vertical: bool) -> f32 {
     contain_clear(outline, padding, NO_CLEARANCE, content, across, vertical)
 }
 
@@ -980,30 +981,30 @@ pub fn contain(outline: Outline, padding: [[Num; 2]; 2], content: Num, across: N
 /// region grows with the extent as `region`'s does, each side's inset the
 /// larger of its padding and a corner's reach less a constant.
 #[cfg(not(verus_keep_ghost))]
-pub fn contain_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2], content: Num, across: Num, vertical: bool) -> Num {
+pub fn contain_clear(outline: Outline, padding: [[f32; 2]; 2], clearance: [[f32; 2]; 2], content: f32, across: f32, vertical: bool) -> f32 {
     if !content.is_finite() { return content.max(0.0); }
     let c = if content > 0.0 { content } else { 0.0 };
-    let holds = |e: Num| region_clear(outline, padding, clearance, e, across, vertical) >= c;
+    let holds = |e: f32| region_clear(outline, padding, clearance, e, across, vertical) >= c;
     if holds(c) { return c; }
     let this = if vertical { padding[1] } else { padding[0] };
     let radius = match outline {
         Outline::Rounded(r) | Outline::Superellipse(r, _) => r.iter().fold(0.0f32, |m, &r| if r > m && r.is_finite() { r } else { m }),
         _ => 0.0,
     };
-    let mut high = (c + pad(this[0]) as Num + pad(this[1]) as Num + 2.0 * radius).max(1.0);
+    let mut high = (c + pad(this[0]) as f32 + pad(this[1]) as f32 + 2.0 * radius).max(1.0);
     let mut doublings = 0;
     while !holds(high) {
-        if !high.is_finite() || doublings > 160 { return Num::INFINITY; }
+        if !high.is_finite() || doublings > 160 { return f32::INFINITY; }
         high *= 2.0;
         doublings += 1;
     }
-    // Non-negative `Num`s order as their bits: the least that holds `c`.
+    // Non-negative `f32`s order as their bits: the least that holds `c`.
     let (mut low, mut high) = (c.to_bits(), high.to_bits());
     while high - low > 1 {
         let mid = low + (high - low) / 2;
-        if holds(Num::from_bits(mid)) { high = mid } else { low = mid }
+        if holds(f32::from_bits(mid)) { high = mid } else { low = mid }
     }
-    Num::from_bits(high)
+    f32::from_bits(high)
 }
 
 /// The cross-axis insets of a sequence's middle items under
@@ -1018,27 +1019,27 @@ pub fn contain_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num;
 /// The cross axis is `y` when `cross_vertical`. With a negative gap, the
 /// full insets. Never more than the full insets.
 #[cfg(not(verus_keep_ghost))]
-pub fn item_insets(outline: Outline, padding: [[Num; 2]; 2], gap: Num, cross: Num, main: Num, cross_vertical: bool) -> [Num; 2] {
+pub fn item_insets(outline: Outline, padding: [[f32; 2]; 2], gap: f32, cross: f32, main: f32, cross_vertical: bool) -> [f32; 2] {
     item_sides(outline, padding, NO_CLEARANCE, gap, cross as f64, bound(main), cross_vertical).map(round_up)
 }
 
 /// A middle item's extent across its sequence (`item_insets`): the box less
 /// both item insets, rounded down, at least zero.
 #[cfg(not(verus_keep_ghost))]
-pub fn item_region(outline: Outline, padding: [[Num; 2]; 2], gap: Num, cross: Num, main: Num, cross_vertical: bool) -> Num {
+pub fn item_region(outline: Outline, padding: [[f32; 2]; 2], gap: f32, cross: f32, main: f32, cross_vertical: bool) -> f32 {
     item_region_clear(outline, padding, NO_CLEARANCE, gap, cross, main, cross_vertical)
 }
 
 /// `item_region` with the children's own clearance (`side_insets_clear`).
 #[cfg(not(verus_keep_ghost))]
-fn item_region_clear(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2], gap: Num, cross: Num, main: Num, cross_vertical: bool) -> Num {
+fn item_region_clear(outline: Outline, padding: [[f32; 2]; 2], clearance: [[f32; 2]; 2], gap: f32, cross: f32, main: f32, cross_vertical: bool) -> f32 {
     if !cross.is_finite() { return cross.max(0.0); }
     let [start, end] = item_sides(outline, padding, clearance, gap, cross as f64, bound(main), cross_vertical);
     round_down((cross as f64 - start - end).max(0.0))
 }
 
 #[cfg(not(verus_keep_ghost))]
-fn item_sides(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2], gap: Num, cross: f64, main: f64, cross_vertical: bool) -> [f64; 2] {
+fn item_sides(outline: Outline, padding: [[f32; 2]; 2], clearance: [[f32; 2]; 2], gap: f32, cross: f64, main: f64, cross_vertical: bool) -> [f64; 2] {
     if !(gap >= 0.0) { return side_insets_clear(outline, padding, clearance, cross, main, cross_vertical); }
     item_sides_gaps(outline, padding, clearance, [gap as f64; 2], cross, main, cross_vertical)
 }
@@ -1046,7 +1047,7 @@ fn item_sides(outline: Outline, padding: [[Num; 2]; 2], clearance: [[Num; 2]; 2]
 /// `item_sides` with its own gap past each end along the main axis:
 /// `gaps[0]` for the corners at the main axis's start, `gaps[1]` at its end.
 #[cfg(not(verus_keep_ghost))]
-fn item_sides_gaps(outline: Outline, padding: [[Num; 2]; 2], own: [[Num; 2]; 2], gaps: [f64; 2], cross: f64, main: f64, cross_vertical: bool) -> [f64; 2] {
+fn item_sides_gaps(outline: Outline, padding: [[f32; 2]; 2], own: [[f32; 2]; 2], gaps: [f64; 2], cross: f64, main: f64, cross_vertical: bool) -> [f64; 2] {
     let full = side_insets_clear(outline, padding, own, cross, main, cross_vertical);
     if !(gaps[0] >= 0.0 && gaps[1] >= 0.0) { return full; }
     let curve = curve(outline);
@@ -1094,7 +1095,7 @@ fn static_tracks(params: &LayoutParams, axis: crate::Axis) -> Option<u32> {
 /// per corner (`item_insets`); the extension is the whole-box inset less
 /// it, rounded down.
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn cell_extensions(params: &LayoutParams, outer: Num, vertical: bool, cell: GridCell) -> [Num; 2] {
+pub(crate) fn cell_extensions(params: &LayoutParams, outer: f32, vertical: bool, cell: GridCell) -> [f32; 2] {
     let crate::ChildrenLayout::Grid { spacing_x, spacing_y, .. } = params.children_layout else { return [0.0; 2] };
     if !params.per_cell_grid() || !outer.is_finite() { return [0.0; 2]; }
     let axis = if vertical { crate::Axis::Y } else { crate::Axis::X };
@@ -1111,7 +1112,7 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Num, vertical: bool,
     let full = side_insets(params.outline, pads, outer as f64, bound, vertical);
     let relieved = item_sides_gaps(params.outline, pads, NO_CLEARANCE, [before, after], outer as f64, bound, vertical);
     let first = cell.along == 0;
-    let last = matches!(cell.count, Some(count) if count.is_finite() && (cell.along as u64 + cell.span.max(1) as u64) as Num >= count);
+    let last = matches!(cell.count, Some(count) if count.is_finite() && Num::count_wide((cell.along as u64 + cell.span.max(1) as u64) as u128) >= count);
     let reach = |s: usize| round_down((full[s] - relieved[s]).max(0.0));
     [if first { reach(0) } else { 0.0 }, if last { reach(1) } else { 0.0 }]
 }
@@ -1123,25 +1124,25 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Num, vertical: bool,
 /// size them or a parent's tracks do).
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Num; 2], cell: [Num; 2], span: [u16; 2], lines: [Num; 2]) -> [[Num; 2]; 2] {
-    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.children_layout else { return [[0.0; 2]; 2] };
-    if !params.per_cell_grid() { return [[0.0; 2]; 2]; }
-    let index = |v: Num| if v.is_finite() && v >= 0.0 { v as u32 } else { 0 };
+    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.children_layout else { return [[Num::ZERO; 2]; 2] };
+    if !params.per_cell_grid() { return [[Num::ZERO; 2]; 2]; }
+    let index = |v: Num| if v.is_finite() && v >= Num::ZERO { v.whole() as u32 } else { 0 };
     [0usize, 1].map(|a| {
         let vertical = a == 1;
         let main = matches!(main_axis, crate::Axis::Y) == vertical;
         // As `sizing_finish::parent_extent`'s grid branches.
         let count = if crate::grid_content::sized_axis_of::<crate::placement_geometry::RustFloat>(params, vertical) {
-            return [0.0; 2];
+            return [Num::ZERO; 2];
         } else if main && matches!(columns, crate::MainAxisCellSize::Tracks(_)) {
             None
         } else if main && matches!(columns, crate::MainAxisCellSize::Subgrid) {
-            return [0.0; 2];
+            return [Num::ZERO; 2];
         } else if !main && params.grid_rows.is_some() {
             None
         } else {
             Some(lines[a])
         };
-        cell_extensions(params, size[a], vertical, GridCell { along: index(cell[a]), span: span[a], count, across: index(cell[1 - a]), span_across: span[1 - a] })
+        cell_extensions(params, to_f32(size[a]), vertical, GridCell { along: index(cell[a]), span: span[a], count, across: index(cell[1 - a]), span_across: span[1 - a] }).map(from_px)
     })
 }
 
@@ -1156,31 +1157,31 @@ pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Num; 2], cell: 
 /// `max-height`. So a pill sized by its label with `max_h` bounds its ends'
 /// radii as one with a fixed height does, stretched in its row or not.
 #[cfg(not(verus_keep_ghost))]
-pub fn declared_bound(params: &LayoutParams, axis: crate::Axis) -> Num {
+pub fn declared_bound(params: &LayoutParams, axis: crate::Axis) -> f32 {
     use crate::declarations::{Size, SizeBase};
-    if !matches!(params.size_rule.component(axis).base, SizeBase::Regular) { return Num::INFINITY; }
+    if !matches!(params.size_rule.component(axis).base, SizeBase::Regular) { return f32::INFINITY; }
     let pixels = |size: Option<Size>| match size { Some(Size::Pixels(v)) if v.is_finite() => Some(v), _ => None };
     let upper = match (pixels(Some(*params.size.component(axis))), pixels(*params.max_size.component(axis))) {
         (Some(size), Some(max)) => size.min(max),
         (Some(bound), None) | (None, Some(bound)) => bound,
-        (None, None) => return Num::INFINITY,
+        (None, None) => return f32::INFINITY,
     };
     match *params.min_size.component(axis) {
         None => upper,
         Some(Size::Pixels(min)) if min.is_finite() => upper.max(min),
         Some(Size::Fill) if pixels(*params.max_size.component(axis)).is_some() => upper,
-        _ => Num::INFINITY,
+        _ => f32::INFINITY,
     }
 }
 
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn paddings(params: &LayoutParams) -> [[Num; 2]; 2] { [params.padding.x, params.padding.y] }
+fn paddings(params: &LayoutParams) -> [[f32; 2]; 2] { [params.padding.x, params.padding.y] }
 
 /// Its children's own clearance, `[x, y]` (`LayoutParams::children_clearance`).
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn clearances(params: &LayoutParams) -> [[Num; 2]; 2] { [params.children_clearance.x, params.children_clearance.y] }
+fn clearances(params: &LayoutParams) -> [[f32; 2]; 2] { [params.children_clearance.x, params.children_clearance.y] }
 
 /// Its children's clearance as its insets along `vertical` read it: with
 /// that axis's own sides infinite where the other axis alone keeps its
@@ -1189,10 +1190,10 @@ fn clearances(params: &LayoutParams) -> [[Num; 2]; 2] { [params.children_clearan
 /// alone, so its corners ask their full curve at the other's padding.
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn clearances_on(params: &LayoutParams, vertical: bool) -> [[Num; 2]; 2] {
+fn clearances_on(params: &LayoutParams, vertical: bool) -> [[f32; 2]; 2] {
     let mut clearance = clearances(params);
     if !carries(params, vertical) {
-        clearance[vertical as usize] = [Num::INFINITY; 2];
+        clearance[vertical as usize] = [f32::INFINITY; 2];
     } else if !carries(params, !vertical) {
         clearance[!vertical as usize] = [LEFT; 2];
     }
@@ -1238,20 +1239,20 @@ fn across_of(vertical: bool) -> crate::Axis { if vertical { crate::Axis::X } els
 /// A contained node's content region along `vertical` at a box of extent
 /// `outer` there, with its declared bound across (`region`).
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn node_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num {
+pub(crate) fn node_region(params: &LayoutParams, outer: f32, vertical: bool) -> f32 {
     region_clear(params.outline, paddings(params), clearances_on(params, vertical), outer, declared_bound(params, across_of(vertical)), vertical)
 }
 
 /// The least extent along `vertical` whose region holds `content` (`contain`).
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn node_contain(params: &LayoutParams, content: Num, vertical: bool) -> Num {
+pub(crate) fn node_contain(params: &LayoutParams, content: f32, vertical: bool) -> f32 {
     contain_clear(params.outline, paddings(params), clearances_on(params, vertical), content, declared_bound(params, across_of(vertical)), vertical)
 }
 
 /// A per-item sequence's middle items' extent across it, `vertical` the
 /// cross axis, at a box of extent `outer` there (`item_region`).
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn node_item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num {
+pub(crate) fn node_item_region(params: &LayoutParams, outer: f32, vertical: bool) -> f32 {
     let spacing = match params.children_layout { crate::ChildrenLayout::Sequence { spacing, .. } => spacing, _ => 0.0 };
     item_region_clear(params.outline, paddings(params), clearances_on(params, vertical), spacing, outer, declared_bound(params, across_of(vertical)), vertical)
 }
@@ -1260,7 +1261,7 @@ pub(crate) fn node_item_region(params: &LayoutParams, outer: Num, vertical: bool
 /// each axis with its declared bound across): what placement frames its
 /// children by, so it agrees with sizing's `node_region`.
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn box_insets(params: &LayoutParams, size: [Num; 2]) -> [[Num; 2]; 2] {
+pub(crate) fn box_insets(params: &LayoutParams, size: [f32; 2]) -> [[f32; 2]; 2] {
     let pads = paddings(params);
     [
         insets_clear(params.outline, pads, clearances_on(params, false), size[0], declared_bound(params, crate::Axis::Y), false),
@@ -1271,7 +1272,7 @@ pub(crate) fn box_insets(params: &LayoutParams, size: [Num; 2]) -> [[Num; 2]; 2]
 /// A per-item sequence's middle items' cross insets on a `size` box
 /// (`item_insets`); `None` for any other node.
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn middle_insets(params: &LayoutParams, size: [Num; 2]) -> Option<[Num; 2]> {
+pub(crate) fn middle_insets(params: &LayoutParams, size: [f32; 2]) -> Option<[f32; 2]> {
     let crate::ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.children_layout else { return None };
     if params.containment != Containment::AvoidCornersPerItem { return None; }
     let cross_vertical = matches!(axis, crate::Axis::X);
@@ -1311,7 +1312,7 @@ fn drawn_radii(outline: Outline, w: f64, h: f64) -> Option<[f64; 4]> {
 /// eroded by `|d|` (its box shrunk, its radii less `|d|`, none below zero),
 /// so two circles overlap by at most `|d|`.
 #[cfg(not(verus_keep_ghost))]
-pub fn contour_start(previous: Outline, previous_rect: [[Num; 2]; 2], outline: Outline, rect: [[Num; 2]; 2], x: bool) -> Num {
+pub fn contour_start(previous: Outline, previous_rect: [[f32; 2]; 2], outline: Outline, rect: [[f32; 2]; 2], x: bool) -> f32 {
     contour_start_after(previous, previous_rect, outline, rect, x, None)
 }
 
@@ -1323,7 +1324,7 @@ pub fn contour_start(previous: Outline, previous_rect: [[Num; 2]; 2], outline: O
 /// box position after a nestled `previous`, but never after where box
 /// spacing puts it, so a sequence sized by its boxes still holds it.
 #[cfg(not(verus_keep_ghost))]
-pub fn contour_start_after(previous: Outline, previous_rect: [[Num; 2]; 2], outline: Outline, rect: [[Num; 2]; 2], x: bool, earlier: Option<Num>) -> Num {
+pub fn contour_start_after(previous: Outline, previous_rect: [[f32; 2]; 2], outline: Outline, rect: [[f32; 2]; 2], x: bool, earlier: Option<f32>) -> f32 {
     let start = nestled_start(previous, previous_rect, outline, rect, x);
     let m = if x { 0 } else { 1 };
     let d = rect[m][0] as f64 - previous_rect[m][1] as f64;
@@ -1335,7 +1336,7 @@ pub fn contour_start_after(previous: Outline, previous_rect: [[Num; 2]; 2], outl
 
 /// The furthest end along the axis (`x` or `y`) of `earlier` and `rect`.
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn furthest_end(earlier: Option<Num>, rect: [[Num; 2]; 2], x: bool) -> Option<Num> {
+pub(crate) fn furthest_end(earlier: Option<f32>, rect: [[f32; 2]; 2], x: bool) -> Option<f32> {
     let end = rect[if x { 0 } else { 1 }][1];
     Some(match earlier { Some(e) if e >= end => e, _ => end })
 }
@@ -1344,7 +1345,7 @@ pub(crate) fn furthest_end(earlier: Option<Num>, rect: [[Num; 2]; 2], x: bool) -
 /// size clamped by `Pixels` bounds (as `final_size` clamps: the maximum,
 /// then the minimum), and no stretched base; `None` otherwise.
 #[cfg(not(verus_keep_ghost))]
-fn exact_extent(params: &LayoutParams, axis: crate::Axis) -> Option<Num> {
+fn exact_extent(params: &LayoutParams, axis: crate::Axis) -> Option<f32> {
     use crate::declarations::{Size, SizeBase};
     let Size::Pixels(size) = *params.size.component(axis) else { return None };
     if !size.is_finite() || !matches!(params.size_rule.component(axis).base, SizeBase::Regular) { return None; }
@@ -1365,7 +1366,7 @@ fn exact_extent(params: &LayoutParams, axis: crate::Axis) -> Option<Num> {
 /// nothing, and box spacing's extent holds the children, since contour
 /// spacing never places one later than box spacing would.
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, children: impl Iterator<Item = &'a LayoutParams>) -> Num {
+pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, children: impl Iterator<Item = &'a LayoutParams>) -> f32 {
     let crate::ChildrenLayout::Sequence { axis: main, spacing: gap, lines: None, .. } = parent.children_layout else { return 0.0 };
     if !parent.contour_spacing || main != axis || parent.children_origin_flipped.x || parent.children_origin_flipped.y
         || parent.containment == Containment::AvoidCornersPerItem || !gap.is_finite() {
@@ -1376,14 +1377,14 @@ pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, child
     let cross = axis.other();
     // Placement's walk, from the content box's start.
     let mut cursor = 0.0f32;
-    let mut previous: Option<(Outline, [[Num; 2]; 2])> = None;
-    let mut earlier: Option<Num> = None;
+    let mut previous: Option<(Outline, [[f32; 2]; 2])> = None;
+    let mut earlier: Option<f32> = None;
     let (mut boxed, mut end, mut count) = (0.0f64, f64::NEG_INFINITY, 0u32);
     for child in children {
         if child.turned || child.transform.is_some() || !matches!(child.position.component(cross), crate::Pos::Start) { return 0.0; }
         let (Some(size), Some(thickness)) = (exact_extent(child, axis), exact_extent(child, cross)) else { return 0.0 };
-        let [m0, m1] = crate::flow::margins(child, axis);
-        let c0 = crate::flow::margins(child, cross)[0];
+        let [m0, m1] = crate::flow::margins(child, axis).map(to_f32);
+        let c0 = to_f32(crate::flow::margins(child, cross)[0]);
         if !(m0.is_finite() && m1.is_finite() && c0.is_finite()) { return 0.0; }
         let start = if m0 == 0.0 { cursor } else { cursor + m0 };
         let mut rect = [[0.0; 2]; 2];
@@ -1410,15 +1411,15 @@ pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, child
 
 /// Where a child may start after `previous` alone (`contour_start`).
 #[cfg(not(verus_keep_ghost))]
-fn nestled_start(previous: Outline, previous_rect: [[Num; 2]; 2], outline: Outline, rect: [[Num; 2]; 2], x: bool) -> Num {
+fn nestled_start(previous: Outline, previous_rect: [[f32; 2]; 2], outline: Outline, rect: [[f32; 2]; 2], x: bool) -> f32 {
     let (m, c) = if x { (0, 1) } else { (1, 0) };
-    let at = |r: [[Num; 2]; 2], axis: usize, edge: usize| r[axis][edge] as f64;
+    let at = |r: [[f32; 2]; 2], axis: usize, edge: usize| r[axis][edge] as f64;
     let box_start = rect[m][0];
     let (a0, a1, ac0, ac1) = (at(previous_rect, m, 0), at(previous_rect, m, 1), at(previous_rect, c, 0), at(previous_rect, c, 1));
     let (b0, b1, bc0, bc1) = (at(rect, m, 0), at(rect, m, 1), at(rect, c, 0), at(rect, c, 1));
     let d = b0 - a1;
     if !d.is_finite() || ![a0, a1, ac0, ac1, b0, b1, bc0, bc1].iter().all(|v| v.is_finite()) { return box_start; }
-    let floor = a0 as Num;
+    let floor = a0 as f32;
     // A negative gap is an overlap: the previous shape eroded by it, its box
     // shrunk and its radii less it (none below zero); none left, no limit.
     if a1 + d < a0 - d.min(0.0) { return floor.min(box_start).max(floor); }
@@ -1478,7 +1479,7 @@ fn nestled_start(previous: Outline, previous_rect: [[Num; 2]; 2], outline: Outli
 /// a band each side is furthest in at an end of it, convex corners or
 /// concave. Rounded inward.
 #[cfg(not(verus_keep_ghost))]
-pub fn band_span(outline: Outline, w: Num, h: Num, y0: Num, y1: Num) -> Option<[Num; 2]> {
+pub fn band_span(outline: Outline, w: f32, h: f32, y0: f32, y1: f32) -> Option<[f32; 2]> {
     let (w, h, y0, y1) = (w as f64, h as f64, y0 as f64, y1 as f64);
     if !(w > 0.0 && h > 0.0 && 0.0 <= y0 && y0 <= y1 && y1 <= h) { return None; }
     let curve = curve(outline);
@@ -1497,7 +1498,7 @@ pub fn band_span(outline: Outline, w: Num, h: Num, y0: Num, y1: Num) -> Option<[
 
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn round_down(value: f64) -> Num {
-    let nearest = value as Num;
+fn round_down(value: f64) -> f32 {
+    let nearest = value as f32;
     if (nearest as f64) > value { nearest.next_down() } else { nearest }
 }

@@ -34,13 +34,13 @@ pub proof fn locate<I>(run:Seq<(I,bool)>, stop:Option<I>, i:nat, id:I)
     assert(cursor(run,stop,j) == cursor(run,stop,i as int));
 }
 
-pub type Words = (u32, u32);
+pub type Words = (crate::units::Word, crate::units::Word);
 
-pub open spec fn read_word(words: Words, metric: Metric) -> u32 {
+pub open spec fn read_word(words: Words, metric: Metric) -> crate::units::Word {
     match metric { Metric::Share => words.0, Metric::Cross => words.1 }
 }
 
-pub open spec fn replace_word(words: Words, metric: Metric, bits: u32) -> Words {
+pub open spec fn replace_word(words: Words, metric: Metric, bits: crate::units::Word) -> Words {
     match metric { Metric::Share => (bits,words.1), Metric::Cross => (words.0,bits) }
 }
 
@@ -55,11 +55,11 @@ pub proof fn metric_words_are_distinct()
 /// These are the exact machine words. Exponents, signs and NaN payloads have
 /// no effect on which field is visible or on the other field's round trip.
 pub fn physical_word_update(
-    mut words:[u32;2], channel:Metric, bits:u32, producer_solved:bool,
-) -> (out:(u32,[u32;2]))
+    mut words:[crate::units::Word;2], channel:Metric, bits:crate::units::Word, producer_solved:bool,
+) -> (out:(crate::units::Word,[crate::units::Word;2]))
     ensures ({
         let next=replace_word((words[0],words[1]),channel,bits);
-        &&& out.0 == if producer_solved {bits} else {0u32}
+        &&& out.0 == if producer_solved {bits} else {0}
         &&& out.1[0]==next.0 && out.1[1]==next.1
     }),
 {
@@ -72,7 +72,7 @@ pub fn physical_word_update(
     (read,words)
 }
 
-pub open spec fn stamp<I>(run:Seq<(I,bool)>, n:nat, cache:Map<I,Words>, metric:Metric, bits:u32) -> Map<I,Words>
+pub open spec fn stamp<I>(run:Seq<(I,bool)>, n:nat, cache:Map<I,Words>, metric:Metric, bits:crate::units::Word) -> Map<I,Words>
     decreases n,
 {
     if n == 0 { cache } else {
@@ -87,7 +87,7 @@ pub open spec fn receives<I>(run:Seq<(I,bool)>, n:nat, id:I) -> bool {
 }
 
 pub proof fn stamp_preserves_other_words<I>(
-    run: Seq<(I,bool)>, n:nat, cache: Map<I,Words>, metric:Metric, bits:u32, id:I,
+    run: Seq<(I,bool)>, n:nat, cache: Map<I,Words>, metric:Metric, bits:crate::units::Word, id:I,
 )
     requires n <= run.len(),
         forall |i:int| 0 <= i < run.len() ==> cache.contains_key((#[trigger] run[i]).0),
@@ -116,7 +116,7 @@ pub proof fn stamp_preserves_other_words<I>(
 /// producers preserve the other channel even when the provisional and final
 /// calculations use different line membership.
 pub proof fn two_pass_metric<I>(
-    main_run:Seq<(I,bool)>, cross_run:Seq<(I,bool)>, cache:Map<I,Words>, share:u32, extent:u32, id:I,
+    main_run:Seq<(I,bool)>, cross_run:Seq<(I,bool)>, cache:Map<I,Words>, share:crate::units::Word, extent:crate::units::Word, id:I,
 )
     requires cache.contains_key(id),
         forall |i:int| 0 <= i < main_run.len() ==> cache.contains_key((#[trigger] main_run[i]).0),

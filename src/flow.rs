@@ -4,7 +4,7 @@ use crate::*;
 
 #[inline]
 pub(crate) fn margins(params: &LayoutParams, axis: Axis) -> [Num; 2] {
-    params.margin[axis].map(Margin::pixels)
+    params.margin[axis].map(|margin| crate::units::from_px(margin.pixels()))
 }
 
 pub(crate) use crate::place::stack_line::with_margin;
@@ -77,7 +77,7 @@ impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T
     }
 
     #[inline]
-    fn empty_extent(&self) -> Num { 0.0 }
+    fn empty_extent(&self) -> Num { Num::ZERO }
 
     #[inline]
     fn append_extent(&self, main: Num, extent: Num) -> Num { wrap_lines::extend_main(main, self.spacing, extent) }
@@ -110,7 +110,7 @@ impl<T: Kernel + ?Sized> wrap_metrics::LineCache for WrapRecords<'_, T> {
     }
 
     #[inline]
-    fn set_line_bits(&mut self, child: Self::Id, metric: wrap_metrics::Metric, bits: u32) {
+    fn set_line_bits(&mut self, child: Self::Id, metric: wrap_metrics::Metric, bits: crate::units::Word) {
         self.tree.node_layout_data_mut(child).set_wrap_metric(metric, bits);
     }
 }

@@ -213,7 +213,7 @@ pub(crate) fn open_slot<A: PhaseAccess + ?Sized, const CHECK: bool>(
     let data = host.edit_record(slot.node);
     let index = slot_index(slot.axis(), slot.kind);
     // Cycle reads observe the provisional word while the former constraint is checked.
-    let previous = cycle_rules::open_packed_slot(&mut data.flags.0, &mut data.values, A::initial_values(), index, CHECK, 0.0);
+    let previous = cycle_rules::open_packed_slot(&mut data.flags.0, &mut data.values, A::initial_values(), index, CHECK, Num::ZERO);
     #[cfg(verus_keep_ghost)]
     proof! {
         assert forall |req: Request<A::Id>| #[trigger] phase(host, req) ==

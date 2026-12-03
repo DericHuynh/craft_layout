@@ -1177,7 +1177,7 @@ impl GridRows {
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     pub(crate) fn as_float(self) -> Num {
-        match self { Self::Narrow(rows) => rows as Num, Self::Wide(rows) => rows as Num }
+        match self { Self::Narrow(rows) => Num::count_wide(rows as u128), Self::Wide(rows) => Num::count_wide(rows) }
     }
 }
 

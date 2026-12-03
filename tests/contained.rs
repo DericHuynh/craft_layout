@@ -5,6 +5,13 @@
 
 use craft_layout::*;
 
+/// `x` rounded up to layout units (1/65536 px): a containing extent holds
+/// its content.
+fn lu_up(x: f32) -> f32 {
+    ((x as f64 * 65536.0).ceil() / 65536.0) as f32
+}
+
+
 const WINDOW: Xy<f32> = Xy::new(640.0, 480.0);
 
 fn fixed(w: f32, h: f32) -> LayoutParams {
@@ -65,8 +72,8 @@ fn a_content_sized_card_is_the_least_that_holds_its_content() {
     let (w, h) = (x1 - x0, y1 - y0);
     // Content-sized on both axes: no bound across.
     let pads = [[2.0; 2]; 2];
-    assert_eq!(w, contain(outline, pads, 100.0, f32::INFINITY, false));
-    assert_eq!(h, contain(outline, pads, 40.0, f32::INFINITY, true));
+    assert_eq!(w, lu_up(contain(outline, pads, 100.0, f32::INFINITY, false)));
+    assert_eq!(h, lu_up(contain(outline, pads, 40.0, f32::INFINITY, true)));
     assert!(region(outline, pads, w, f32::INFINITY, false) >= 100.0 && region(outline, pads, h, f32::INFINITY, true) >= 40.0);
     let [cx0, cx1, cy0, cy1] = rect(&tree, &child);
     assert!(cx0 >= x0 + insets(outline, pads, w, f32::INFINITY, false)[0] - 1e-3 && cx1 <= x1 && cy0 >= y0 && cy1 <= y1, "the child sits in the region");

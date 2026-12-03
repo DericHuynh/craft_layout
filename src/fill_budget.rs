@@ -9,15 +9,15 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub fn charge(space: Num, cost: Num) -> Num {
-    space - cost
+    space.sub(cost)
 }
 
-/// A fully consumed budget has a canonical positive-zero representation.
+/// A fully consumed budget is zero.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub fn nonnegative(space: Num) -> Num {
-    if space > 0.0 { space } else { 0.0 }
+    if space.0 > 0 { space } else { Num::ZERO }
 }
 
 #[inline(always)]
@@ -31,5 +31,5 @@ pub fn after_gaps(inner: Num, gaps: Num) -> Num {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub fn share(budget: Num, frozen: Num, weight: Num) -> Num {
-    if weight > 0.0 { (budget - frozen) / weight } else { 0.0 }
+    if weight.0 > 0 { budget.sub(frozen).div(weight) } else { Num::ZERO }
 }

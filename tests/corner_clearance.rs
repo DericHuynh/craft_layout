@@ -6,6 +6,12 @@
 
 use craft_layout::*;
 
+/// `x` rounded to layout units (1/65536 px), as the engine computes it.
+fn lu(x: f32) -> f32 {
+    ((x as f64 * 65536.0).round_ties_even() / 65536.0) as f32
+}
+
+
 const WINDOW: Xy<f32> = Xy::new(640.0, 480.0);
 
 fn fixed(w: f32, h: f32) -> LayoutParams {
@@ -173,5 +179,5 @@ fn empty_bands_bleed_and_dots_stay_clear() {
     let dot = tree.add_node(&card_id, fixed(8.0, 8.0)).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let full = insets(Outline::Rounded([24.0; 4]), [[0.0; 2]; 2], 120.0, f32::NAN, false);
-    assert_eq!(rect(&tree, &dot)[0], full[0], "a dot keeps off the curve, and so then does every child");
+    assert_eq!(rect(&tree, &dot)[0], lu(full[0]), "a dot keeps off the curve, and so then does every child");
 }

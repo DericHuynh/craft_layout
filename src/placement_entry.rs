@@ -27,7 +27,7 @@ pub(crate) trait RootPlacementTarget<I>: ParentTarget<I> + RootTarget<I> {
             forall|id: I| #[trigger] final(self).mark(id) == old(self).mark(id),
         no_unwind
     ))]
-    fn prepare_rounding(&mut self, scale: Option<Num>);
+    fn prepare_rounding(&mut self, scale: Option<f32>);
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -47,7 +47,7 @@ pub(crate) struct RootStart<I> {
     pub root: I,
     pub ordinary: bool,
     pub size: [Num; 2],
-    pub scale: Option<Num>,
+    pub scale: Option<f32>,
     pub writes: Seq<I>,
     pub rectangles: Map<I, (Edges, Edges)>,
 }
@@ -57,7 +57,7 @@ pub(crate) struct RootEvidence<I> {
     pub start: RootStart<I>,
     pub links: node::PlacementLinks<I>,
     pub partial: bool,
-    pub frame: Option<(I, Edges, Option<Num>)>,
+    pub frame: Option<(I, Edges, Option<f32>)>,
     pub writes: Seq<I>,
     pub rectangles: Map<I, (Edges, Edges)>,
 }
@@ -68,7 +68,7 @@ impl<I> RootEvidence<I> {
         &&& self.links.finite() && self.links.cost(Some(self.start.root)) > 0
         &&& self.frame == if (self.start.inputs.hidden)(self.start.root) { None } else {
             let [width, height] = self.start.size;
-            Some((self.start.root, [[0.0f32, width], [0.0f32, height]], self.start.scale))
+            Some((self.start.root, [[Num::ZERO, width], [Num::ZERO, height]], self.start.scale))
         }
         &&& (self.start.ordinary || !self.partial) ==> self.writes == self.start.writes
             + modes::subtree_writes(self.start.inputs, self.start.root, self.partial)
@@ -299,13 +299,13 @@ fn save_root<I, T: RootPlacementTarget<I>>(tree: &T) -> (start: Ghost<RootStart<
     ensures start@ == start_at(tree), no_unwind
 { Ghost(start_at(tree)) }
 
-fn save_root_plan<I: Copy>(plan: Option<(I, Edges, Option<Num>)>)
-    -> (evidence: Ghost<Option<(I, Edges, Option<Num>)>>)
+fn save_root_plan<I: Copy>(plan: Option<(I, Edges, Option<f32>)>)
+    -> (evidence: Ghost<Option<(I, Edges, Option<f32>)>>)
     ensures evidence@ == plan, no_unwind
 { Ghost(plan) }
 
 fn placed_root<I, T: RootPlacementTarget<I>, const PARTIAL: bool>(
-    tree: &T, start: Ghost<RootStart<I>>, frame: Ghost<Option<(I, Edges, Option<Num>)>>,
+    tree: &T, start: Ghost<RootStart<I>>, frame: Ghost<Option<(I, Edges, Option<f32>)>>,
 ) -> (evidence: Ghost<RootEvidence<I>>)
     ensures evidence@ == (RootEvidence { start: start@, links: tree.links(), partial: PARTIAL,
         frame: frame@, writes: tree.written(), rectangles: tree.rectangles() }),
@@ -363,7 +363,7 @@ pub(crate) fn root<
             modes::subtrees_keep_unvisited_marks(before, after, root, PARTIAL);
         }
     }
-    modes::place_subtree::<_, _, M, V, N, PARTIAL>(tree, root, rect, [0.0, 0.0]);
+    modes::place_subtree::<_, _, M, V, N, PARTIAL>(tree, root, rect, [Num::ZERO, Num::ZERO]);
     placement(#[cfg(verus_keep_ghost)] placed_root::<_, _, PARTIAL>(tree, start, planned))
 }
 

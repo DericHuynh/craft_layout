@@ -88,7 +88,7 @@ pub struct NodeLayoutData {
     /// The value of every slot. Mapped by `slot_index()`.
     pub(crate) values: [Num; N_SLOTS],
     /// A grid item's two cell coordinates, or a wrap item's line metric.
-    pub(crate) parent_flow: [u32; 2],
+    pub(crate) parent_flow: [crate::units::Word; 2],
     /// In-flow child count.
     pub(crate) n_placed_children: u32,
     // Identifies this record in a custom adapter's last solved topology.
@@ -231,7 +231,7 @@ impl NodeLayoutData {
             final(self).parent_flow[1 - kind.word() as int] == old(self).parent_flow[1 - kind.word() as int],
         no_unwind
     ))]
-    pub(crate) fn set_wrap_metric(&mut self, kind: wrap_metrics::Metric, bits: u32) {
+    pub(crate) fn set_wrap_metric(&mut self, kind: wrap_metrics::Metric, bits: crate::units::Word) {
         wrap_metrics::store_metric(&mut self.parent_flow, kind, bits);
     }
 

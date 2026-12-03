@@ -34,7 +34,7 @@ struct Recipe {
 
 #[derive(Debug, Clone, Copy)]
 struct Input {
-    operand: u32,
+    operand: u64,
     margin: Num,
     words: u8,
 }
@@ -63,7 +63,7 @@ impl StackFit {
             if recipe.sum {
                 RustFloat::from_units(RustFloat::to_units(value) * count as i128)
             } else {
-                value * count as Num
+                value * Num::count_wide(count as u128)
             }
         } else {
             let input = &self.inputs[recipe.lo as usize..recipe.hi as usize];
@@ -76,12 +76,12 @@ impl StackFit {
             if recipe.sum {
                 RustFloat::from_units(values.map(RustFloat::to_units).sum::<i128>())
             } else {
-                values.fold(0.0, Num::max)
+                values.fold(Num::ZERO, Num::max)
             }
         };
         Some(sizing_finish::intrinsic_extent::<RustFloat>(
             children,
-            0.0,
+            Num::ZERO,
             recipe.gaps,
             recipe.padding,
         ))
@@ -135,7 +135,7 @@ impl StackFit {
     ) -> Result<Option<Recipe>, BatchLayoutError> {
         // An overlay or a stack: the recipe's specializations.
         let (sum, gaps, free) = if matches!(params.children_layout, ChildrenLayout::Free) {
-            (false, 0.0, true)
+            (false, Num::ZERO, true)
         } else if let Some(stack) = crate::arrangement::stack(&params.children_layout) {
             let gaps = if stack.axis == axis {
                 sizing_finish::stack_gap_total::<RustFloat>(
@@ -143,7 +143,7 @@ impl StackFit {
                     frame.records[row].n_placed_children,
                 )
             } else {
-                0.0
+                Num::ZERO
             };
             (stack.axis == axis, gaps, false)
         } else {
@@ -164,15 +164,15 @@ impl StackFit {
             }
             let input = Input::new(child, child_params, axis, free)?;
             // One value from a run of identical positive literals gives
-            // the same binary32 maximum.
+            // the same maximum.
             if !sum
                 && input.words == LITERAL
-                && input.margin == 0.0
-                && Num::from_bits(input.operand) > 0.0
+                && input.margin == Num::ZERO
+                && Num::from_bits(input.operand) > Num::ZERO
                 && self.inputs.len() > lo as usize
                 && self.inputs.last().is_some_and(|previous| {
                     previous.words == LITERAL
-                        && previous.margin == 0.0
+                        && previous.margin == Num::ZERO
                         && previous.operand == input.operand
                 })
             {
@@ -206,16 +206,13 @@ fn repeat_sum(input: &[Input]) -> Option<(Num, u32)> {
     }
     let literal = input[0].operand;
     let value = Num::from_bits(literal);
-    // Binary32 represents every integer through 2^24 exactly. Scaling
-    // each of those partial sums by a normal power of two stays exact
-    // whenever the final product is finite.
-    if !value.is_normal()
-        || !value.is_sign_positive()
-        || literal & 0x7f_ffff != 0
-        || !(value * count as Num).is_finite()
+    // Sums of units are exact, so a run of one positive literal sums to
+    // the literal times the count while that is finite.
+    if value <= Num::ZERO
+        || !(value * Num::count_wide(count as u128)).is_finite()
         || !input
             .iter()
-            .all(|row| row.words == LITERAL && row.margin == 0.0 && row.operand == literal)
+            .all(|row| row.words == LITERAL && row.margin == Num::ZERO && row.operand == literal)
     {
         return None;
     }
@@ -242,17 +239,17 @@ impl Input {
             words |= MAX;
         }
         let margin = if free {
-            0.0
+            Num::ZERO
         } else {
             let [start, end] = crate::flow::margins(params, axis);
             start + end
         };
-        let mut operand = index32(row)?;
+        let mut operand = u64::from(index32(row)?);
         if words == REGULAR {
             if let Size::Pixels(value) = params.size[axis]
                 && value.is_finite()
             {
-                operand = value.to_bits();
+                operand = crate::units::from_px(value).to_bits();
                 words = LITERAL;
             }
         }
@@ -267,21 +264,21 @@ impl Input {
     fn extent(self, records: &[NodeLayoutData], regular: usize, min: usize, max: usize) -> Num {
         let size = match self.words {
             LITERAL => Num::from_bits(self.operand),
-            0 => 0.0,
+            0 => Num::ZERO,
             REGULAR => records[self.operand as usize].values[regular],
             words => {
                 let values = &records[self.operand as usize].values;
                 let size = if words & REGULAR != 0 {
                     values[regular]
                 } else {
-                    0.0
+                    Num::ZERO
                 };
                 let min = (words & MIN != 0).then(|| values[min]);
                 let max = (words & MAX != 0).then(|| values[max]);
                 sizing_finish::clamp::<RustFloat>(size, min, max)
             }
         };
-        if self.margin == 0.0 {
+        if self.margin == Num::ZERO {
             size
         } else {
             size + self.margin

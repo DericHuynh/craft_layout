@@ -31,11 +31,11 @@ pub(crate) trait OutputModel<I, W> {
 
 pub(crate) open spec fn stable_rectangle<F: FrameFloat>(input: Edges<Num>, output: Edges<Num>) -> bool {
     forall|axis: int, edge: int| 0 <= axis < 2 && 0 <= edge < 2 ==>
-        #[trigger] F::word(output@[axis]@[edge]) == crate::input_words::layout_word(F::word(input@[axis]@[edge]))
+        #[trigger] F::word(output@[axis]@[edge]) == F::word(input@[axis]@[edge])
 }
 
 pub(crate) open spec fn stable_value<F: FrameFloat>(value: Num) -> Num {
-    F::decode(crate::input_words::layout_word(F::word(value)))
+    F::decode(F::word(value))
 }
 
 pub(crate) open spec fn stable_rectangle_value<F: FrameFloat>(edges: Edges<Num>) -> Edges<Num> {
@@ -87,7 +87,8 @@ impl<T: crate::Kernel + ?Sized> OutputModel<T::NodeId, Num> for T {}
 impl<T: crate::Kernel + ?Sized> Output<T::NodeId, Num> for T {
     #[inline(always)]
     fn write_output(&mut self, id: T::NodeId, absolute: Xy<[Num; 2]>, local: Xy<[Num; 2]>) {
-        self.write_output_rect(id, absolute, local);
+        let published = |rect: Xy<[Num; 2]>| Xy::new(rect.x.map(crate::units::to_f32), rect.y.map(crate::units::to_f32));
+        self.write_output_rect(id, published(absolute), published(local));
     }
 }
 
@@ -138,11 +139,11 @@ pub(crate) fn stable_edges<F: FrameFloat>(edges: Edges<Num>) -> Edges<Num> {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures F::word(out) == crate::input_words::layout_word(F::word(value)), out == stable_value::<F>(value),
+    ensures F::word(out) == F::word(value), out == stable_value::<F>(value),
     no_unwind
 ))]
 fn stable_edge<F: FrameFloat>(value: Num) -> Num {
-    F::from_word(crate::input_words::stable_word(F::bits(value)))
+    F::from_word(F::bits(value))
 }
 
 #[inline(always)]
@@ -261,14 +262,15 @@ pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(style =>
-    ensures style.layout == params.children_layout, style.padding == [params.padding.x, params.padding.y],
+    ensures style.layout == params.children_layout,
+        style.padding == [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)],
         style.flipped == [params.children_origin_flipped.x, params.children_origin_flipped.y],
         style.contour == params.contour_spacing, style.items is None,
     no_unwind
 ))]
 pub(crate) fn parent_style(params: &LayoutParams) -> ParentStyle {
     ParentStyle {
-        layout: params.children_layout, padding: [params.padding.x, params.padding.y],
+        layout: params.children_layout, padding: [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)],
         flipped: [params.children_origin_flipped.x, params.children_origin_flipped.y],
         contour: params.contour_spacing,
         items: None,
@@ -303,8 +305,8 @@ pub(crate) fn clear_work<T: Records + ?Sized>(tree: &mut T, id: T::Id) {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<Num>) -> Option<u32> {
-    match scale { Some(value) => Some(F::word(value)), None => None }
+pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<u32> {
+    match scale { Some(value) => Some(crate::units::f32_word(value)), None => None }
 }
 }
 
@@ -316,9 +318,9 @@ pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<Num>) -> Option<
         *final(dirty) == update_scale_dirty(*old(dirty), scale_word::<F>(*old(current)) != scale_word::<F>(next)),
     no_unwind
 ))]
-pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<Num>, dirty: &mut bool, next: Option<Num>) {
+pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<f32>, dirty: &mut bool, next: Option<f32>) {
     let changed = match (*current, next) {
-        (Some(current), Some(next)) => F::bits(current) != F::bits(next),
+        (Some(current), Some(next)) => crate::units::f32_bits(current) != crate::units::f32_bits(next),
         (None, None) => false,
         _ => true,
     };

@@ -108,7 +108,7 @@ pub(crate) open spec fn automatic_floor(parent: LayoutParams, vertical: bool, co
 pub(crate) open spec fn fixed_limit<F: FrameFloat>(params: LayoutParams, vertical: bool, start: nat, n: nat, gap: Num) -> Option<Num>
     decreases n,
 {
-    if n == 0 { Some(0.0f32) } else {
+    if n == 0 { Some(Num::ZERO) } else {
         match fixed_limit::<F>(params, vertical, start, (n - 1) as nat, gap) {
             Some(before) => match track_at(params, vertical, (start + n - 1) as nat) {
                 Some(track) => match track.max {
@@ -214,8 +214,8 @@ pub(crate) fn automatic_cap_of<F: FrameFloat>(parent: &LayoutParams, vertical: b
     let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = parent.children_layout else { return None; };
     let start = if matches!(main_axis, Axis::Y) == vertical { column } else { row };
     let n: u32 = if span == 0 { 1 } else { span as u32 };
-    let gap = if vertical { spacing_y } else { spacing_x };
-    let mut limit: Option<Num> = Some(0.0f32);
+    let gap = crate::units::from_px(if vertical { spacing_y } else { spacing_x });
+    let mut limit: Option<Num> = Some(Num::ZERO);
     let mut i = 0u32;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= n, n >= 1, n <= u16::MAX as u32,
@@ -228,7 +228,7 @@ pub(crate) fn automatic_cap_of<F: FrameFloat>(parent: &LayoutParams, vertical: b
         limit = match limit {
             Some(before) => match track_of(parent, vertical, start as u64 + i as u64) {
                 Some(track) => match track.max {
-                    TrackMax::Px(px) => Some(if i == 0 { F::add(before, px) } else { F::add(F::add(before, gap), px) }),
+                    TrackMax::Px(px) => Some(if i == 0 { F::add(before, crate::units::from_px(px)) } else { F::add(F::add(before, gap), crate::units::from_px(px)) }),
                     _ => None,
                 },
                 None => None,
@@ -271,7 +271,7 @@ fn len_of(t: &GridTracks) -> usize {
 fn space_sized<F: FrameFloat>(track: Track) -> bool {
     match track.min {
         TrackMin::Px(low) => match track.max {
-            TrackMax::Px(high) => F::equal_numbers(low, high),
+            TrackMax::Px(high) => F::equal_numbers(crate::units::from_px(low), crate::units::from_px(high)),
             TrackMax::Fr(_) => true,
             _ => false,
         },

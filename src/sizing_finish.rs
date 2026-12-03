@@ -249,7 +249,7 @@ pub(crate) open spec fn line_extent<A: FinishModel + ?Sized>(
     if phase == cycle_rules::SOLVED {
         let (share, cross) = access.wrap_words()[child];
         A::Float::decode(if metric is Share { share } else { cross })
-    } else { 0.0f32 }
+    } else { Num::ZERO }
 }
 
 pub(crate) open spec fn producer_phase<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> u32 {
@@ -263,15 +263,15 @@ pub(crate) open spec fn grid_track_word<A: FinishModel + ?Sized>(access: &A, slo
 }
 
 pub(crate) open spec fn grid_track<F: FrameFloat>(inner: Num, tracks: Num, spacing: Num) -> GridTrack {
-    let count = F::maximum(tracks, 1.0f32);
-    let gaps = F::product(spacing, F::difference(tracks, 1.0f32));
-    let cell = F::maximum(F::quotient(F::difference(inner, gaps), count), 0.0f32);
+    let count = F::maximum(tracks, Num::ONE);
+    let gaps = F::product(spacing, F::difference(tracks, Num::ONE));
+    let cell = F::maximum(F::quotient(F::difference(inner, gaps), count), Num::ZERO);
     GridTrack { count, cell, spacing }
 }
 
 pub(crate) open spec fn grid_span<F: FrameFloat>(grid: GridTrack, span: u16) -> Num {
     let span = F::minimum(F::count_value(if span == 0 { 1u32 } else { span as u32 }), grid.count);
-    F::sum(F::product(span, grid.cell), F::product(F::difference(span, 1.0f32), grid.spacing))
+    F::sum(F::product(span, grid.cell), F::product(F::difference(span, Num::ONE), grid.spacing))
 }
 
 /// A subgrid's columns along its main axis, from its parameters, its
@@ -300,7 +300,7 @@ pub(crate) open spec fn subgrid_from(params: LayoutParams, parent: Option<Layout
                 None => (crate::grid_template::uniform(n), own),
             }
         },
-        _ => (crate::grid_template::uniform(1), 0.0f32),
+        _ => (crate::grid_template::uniform(1), Num::ZERO),
     }
 }
 
@@ -338,7 +338,7 @@ pub(crate) open spec fn subgrid_rows_from(params: LayoutParams, parent: Option<L
                 None => (crate::grid_template::uniform(n), own),
             }
         },
-        _ => (crate::grid_template::uniform(1), 0.0f32),
+        _ => (crate::grid_template::uniform(1), Num::ZERO),
     }
 }
 
@@ -666,7 +666,7 @@ pub(crate) trait FinishAccess: FinishModel {
         ensures (words[0], words[1]) == self.wrap_words()[node],
         no_unwind
     ))]
-    fn line_words(&self, node: Self::Id) -> &[u32; 2];
+    fn line_words(&self, node: Self::Id) -> &[crate::units::Word; 2];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(parent =>
         ensures parent == (self.topology().parent)(node),
@@ -727,10 +727,10 @@ pub(crate) trait FinishAccess: FinishModel {
     fn stack_gaps(&self, node: Self::Id, axis: Axis) -> Num {
         let layout = self.params(node).children_layout;
         let ChildrenLayout::Sequence { axis: main, spacing, .. } = layout else {
-            return 0.0;
+            return Num::ZERO;
         };
-        if main.index() != axis.index() { return 0.0; }
-        stack_gap_total::<Self::Float>(spacing, self.placed_child_count(node))
+        if main.index() != axis.index() { return Num::ZERO; }
+        stack_gap_total::<Self::Float>(crate::units::from_px(spacing), self.placed_child_count(node))
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == margin_pair::<Self::Float>(*params, axis), no_unwind))]
@@ -779,15 +779,15 @@ pub(crate) open spec fn margin_pair<F: FrameFloat>(params: LayoutParams, axis: A
 }
 
 pub(crate) open spec fn gap_extent<F: FrameFloat>(spacing: Num, count: u32) -> Num {
-    F::product(spacing, F::maximum(F::difference(F::count_value(count), 1.0f32), 0.0f32))
+    F::product(spacing, F::maximum(F::difference(F::count_value(count), Num::ONE), Num::ZERO))
 }
 
 pub(crate) open spec fn declared_gaps<A: FinishModel + ?Sized>(access: &A, node: A::Id, axis: Axis) -> Num {
     match access.finish_layout(node).children_layout {
         ChildrenLayout::Sequence { axis: main, spacing, .. } =>
             if main.index() == axis.index() { gap_extent::<A::Float>(spacing, access.finish_child_count(node)) }
-            else { 0.0f32 },
-        _ => 0.0f32,
+            else { Num::ZERO },
+        _ => Num::ZERO,
     }
 }
 
@@ -818,7 +818,7 @@ pub(crate) open spec fn pad_extent<F: FrameFloat>(params: LayoutParams, axis: Ax
 
 pub(crate) open spec fn inner_extent<F: FrameFloat>(size: Num, padding: Num) -> Num {
     let extent = F::difference(size, padding);
-    if crate::units::word_positive(F::word(extent)) { extent } else { 0.0f32 }
+    if crate::units::word_positive(F::word(extent)) { extent } else { Num::ZERO }
 }
 
 pub(crate) open spec fn inherent_extent<F: FrameFloat>(children: Num, own: Num, gaps: Num, padding: Num) -> Num {
@@ -862,7 +862,7 @@ pub(crate) fn padding(params: &LayoutParams, axis: Axis) -> Num {
     #[cfg(verus_keep_ghost)]
     {
         let [start, end] = *params.padding.component(axis);
-        start + end
+        crate::units::from_px(start).add(crate::units::from_px(end))
     }
 }
 
@@ -871,14 +871,14 @@ pub(crate) fn padding(params: &LayoutParams, axis: Axis) -> Num {
 #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == pad_extent::<F>(*params, axis), no_unwind))]
 pub(crate) fn padding_for<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Num {
     let [start, end] = *params.padding.component(axis);
-    F::add(start, end)
+    F::add(crate::units::from_px(start), crate::units::from_px(end))
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(gaps => ensures gaps == gap_extent::<F>(spacing, count), no_unwind))]
 pub(crate) fn stack_gap_total<F: FrameFloat>(spacing: Num, count: u32) -> Num {
-    let gap_count = F::max(F::subtract(F::from_count(count), 1.0), 0.0);
+    let gap_count = F::max(F::subtract(F::from_count(count), Num::ONE), Num::ZERO);
     F::multiply(spacing, gap_count)
 }
 
@@ -887,7 +887,7 @@ pub(crate) fn stack_gap_total<F: FrameFloat>(spacing: Num, count: u32) -> Num {
 #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == inner_extent::<F>(size, padding), no_unwind))]
 pub(crate) fn inner<F: FrameFloat>(size: Num, padding: Num) -> Num {
     let extent = F::subtract(size, padding);
-    if F::positive(extent) { extent } else { 0.0 }
+    if F::positive(extent) { extent } else { Num::ZERO }
 }
 
 #[inline(always)]
@@ -951,9 +951,9 @@ impl GridTrack {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_spec(grid => ensures grid == grid_track::<F>(inner, n, spacing), no_unwind))]
     pub(crate) fn new<F: FrameFloat>(inner: Num, n: Num, spacing: Num) -> Self {
-        let count = F::max(n, 1.0);
-        let gaps = F::multiply(spacing, F::subtract(n, 1.0));
-        let cell = F::max(F::divide(F::subtract(inner, gaps), count), 0.0);
+        let count = F::max(n, Num::ONE);
+        let gaps = F::multiply(spacing, F::subtract(n, Num::ONE));
+        let cell = F::max(F::divide(F::subtract(inner, gaps), count), Num::ZERO);
         Self { count, cell, spacing }
     }
 
@@ -961,7 +961,7 @@ impl GridTrack {
     #[cfg_attr(verus_keep_ghost, verus_spec(extent => ensures extent == grid_span::<F>(*self, span), no_unwind))]
     pub(crate) fn extent<F: FrameFloat>(&self, span: u16) -> Num {
         let span = F::min(F::from_count(if span == 0 { 1 } else { span as u32 }), self.count);
-        F::add(F::multiply(span, self.cell), F::multiply(F::subtract(span, 1.0), self.spacing))
+        F::add(F::multiply(span, self.cell), F::multiply(F::subtract(span, Num::ONE), self.spacing))
     }
 }
 
@@ -971,7 +971,7 @@ impl GridTrack {
 fn line_metric<A: FinishAccess>(access: &A, child: A::Id, phase: u32, metric: wrap_metrics::Metric) -> Num {
     match wrap_metrics::ready_metric(phase == cycle_rules::SOLVED, metric) {
         Some(metric) => A::Float::from_word(wrap_metrics::read_metric(access.line_words(child), metric)),
-        None => 0.0,
+        None => Num::ZERO,
     }
 }
 
@@ -1148,9 +1148,9 @@ pub(crate) fn subgrid_columns<A: FinishAccess + ?Sized>(access: &A, grid: A::Id)
 ))]
 pub(crate) fn subgrid_of(params: &LayoutParams, parent: Option<&LayoutParams>, column: u32) -> (GridTracks, Num) {
     let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = params.children_layout else {
-        return (crate::grid_template::uniform_tracks(1), 0.0);
+        return (crate::grid_template::uniform_tracks(1), Num::ZERO);
     };
-    let own = if matches!(main_axis, Axis::Y) { spacing_y } else { spacing_x };
+    let own = crate::units::from_px(if matches!(main_axis, Axis::Y) { spacing_y } else { spacing_x });
     let span = *params.grid_span.component(main_axis);
     let n = if span == 0 { 1 } else if span as usize > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { span as usize };
     let Some(outer) = parent else { return (crate::grid_template::uniform_tracks(n), own) };
@@ -1162,11 +1162,11 @@ pub(crate) fn subgrid_of(params: &LayoutParams, parent: Option<&LayoutParams>, c
             let start = column as usize;
             let count = if start >= len { 0 } else if start + span > len { len - start } else { span };
             let start = if start >= len { 0 } else { start };
-            (crate::grid_template::window(&template, start, count), if matches!(main_axis, Axis::Y) { gy } else { gx })
+            (crate::grid_template::window(&template, start, count), crate::units::from_px(if matches!(main_axis, Axis::Y) { gy } else { gx }))
         }
         ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, .. } => (crate::grid_template::uniform_tracks(n), own),
         ChildrenLayout::Grid { main_axis: axis, spacing_x: gx, spacing_y: gy, .. } if axis.index() == main_axis.index() =>
-            (crate::grid_template::uniform_tracks(n), if matches!(main_axis, Axis::Y) { gy } else { gx }),
+            (crate::grid_template::uniform_tracks(n), crate::units::from_px(if matches!(main_axis, Axis::Y) { gy } else { gx })),
         _ => (crate::grid_template::uniform_tracks(n), own),
     }
 }
@@ -1190,9 +1190,9 @@ pub(crate) fn subgrid_rows<A: FinishAccess + ?Sized>(access: &A, grid: A::Id) ->
 ))]
 pub(crate) fn subgrid_rows_of(params: &LayoutParams, parent: Option<&LayoutParams>, row: u32) -> (GridTracks, Num) {
     let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = params.children_layout else {
-        return (crate::grid_template::uniform_tracks(1), 0.0);
+        return (crate::grid_template::uniform_tracks(1), Num::ZERO);
     };
-    let own = if matches!(main_axis, Axis::Y) { spacing_x } else { spacing_y };
+    let own = crate::units::from_px(if matches!(main_axis, Axis::Y) { spacing_x } else { spacing_y });
     let span = if matches!(main_axis, Axis::Y) { params.grid_span.x } else { params.grid_span.y };
     let n = if span == 0 { 1 } else if span as usize > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { span as usize };
     let Some(outer) = parent else { return (crate::grid_template::uniform_tracks(n), own) };
@@ -1204,7 +1204,7 @@ pub(crate) fn subgrid_rows_of(params: &LayoutParams, parent: Option<&LayoutParam
             let start = row as usize;
             let count = if start >= len { 0 } else if start + span > len { len - start } else { span };
             let start = if start >= len { 0 } else { start };
-            (crate::grid_template::window(&template, start, count), if matches!(main_axis, Axis::Y) { gx } else { gy })
+            (crate::grid_template::window(&template, start, count), crate::units::from_px(if matches!(main_axis, Axis::Y) { gx } else { gy }))
         }
         _ => (crate::grid_template::uniform_tracks(n), own),
     }
@@ -1496,7 +1496,7 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Num {
         },
         (slot.kind is Min || slot.kind is Max) && scalar_declaration(old(access), slot) is None ==>
             value == A::Float::decode(cycle_rules::provisional_bits(slot.kind is Max)),
-        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Other ==> value == 0.0f32,
+        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Other ==> value == Num::ZERO,
         free_intrinsic(old(access), slot) ==> {
             &&& value == free_intrinsic_value(old(access), slot)
             &&& intrinsic_effects_stable(old(access), final(access))
@@ -1537,7 +1537,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
         Kind::Flow => measure_flow(access, slot),
         _ => match access.declaration(slot) {
             None => A::Float::from_word(cycle_rules::provisional_bits(matches!(slot.kind, Kind::Max))),
-            Some(Size::Pixels(pixels)) => pixels,
+            Some(Size::Pixels(pixels)) => crate::units::from_px(pixels),
             Some(Size::AspectRatio(ratio)) => {
                 let opposite = target(slot.node, !slot.vertical, Kind::Final);
                 #[cfg(verus_keep_ghost)]
@@ -1550,7 +1550,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                 let size = read(access, opposite);
                 aspect_size::<A::Float>(slot.axis(), size, ratio)
             }
-            Some(Size::Frac(fraction)) => A::Float::multiply(parent_size(access, slot, false), fraction),
+            Some(Size::Frac(fraction)) => crate::units::scale(parent_size(access, slot, false), fraction),
             Some(Size::FitContent | Size::MinContent | Size::Automatic) => fit_content(access, slot),
             Some(Size::Fill) => {
                 // A transformed node fills its budget, never a share.
@@ -1570,7 +1570,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                     } else {
                         line_metric(access, slot.node, flags.check_state(slot.axis(), Kind::EvenShare), wrap_metrics::Metric::Share)
                     };
-                    A::Float::multiply(value, access.params(slot.node).fill_weight)
+                    A::Float::multiply(value, crate::units::from_px(access.params(slot.node).fill_weight))
                 } else {
                     parent_size(access, slot, true)
                 }
@@ -1678,7 +1678,7 @@ pub(crate) fn store_size<I: Copy>(record: &mut crate::node_data::NodeLayoutData,
         (slot.kind is Min || slot.kind is Max) && scalar_declaration(old(access), slot) is None ==>
             stored.value == A::Float::decode(cycle_rules::provisional_bits(slot.kind is Max)),
         local_slot(old(access), slot) ==> stored.value == local_value(old(access), slot),
-        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Other ==> stored.value == 0.0f32,
+        slot.kind is Flow && (old(access).topology().flow_mode)(slot.node) is Other ==> stored.value == Num::ZERO,
         declared_scalar(old(access), slot).is_some() ==> {
             &&& stored.value == declared_scalar(old(access), slot).unwrap()
             &&& final(access).finish_effects() == old(access).finish_effects().push(FinishEffect::Publish(slot, stored.value))
@@ -2930,7 +2930,7 @@ proof fn child_listed<I: Copy>(t: sizing_requests::Topology<I>, slot: Request<I>
 /// (`SizingModel::content_value`).
 pub(crate) open spec fn intrinsic_children<A: FinishModel + ?Sized>(a: &A, slot: Request<A::Id>) -> (Num, Num) {
     let layout = a.finish_layout(slot.node).children_layout;
-    if layout_reads(layout, Phase::Intrinsic, slot.vertical).line { (intrinsic::intrinsic_flow_word(a, slot), 0.0f32) }
+    if layout_reads(layout, Phase::Intrinsic, slot.vertical).line { (intrinsic::intrinsic_flow_word(a, slot), Num::ZERO) }
     else { arranged(&layout).content_value(a, slot) }
 }
 
@@ -3099,7 +3099,7 @@ pub(crate) open spec fn local_slot<A: FinishModel>(a: &A, slot: Request<A::Id>) 
 /// What `finish_size` publishes for such a slot.
 pub(crate) open spec fn local_value<A: FlowAccess>(a: &A, slot: Request<A::Id>) -> Num {
     if slot.kind is Final { final_extent(a, slot) }
-    else if slot.kind is Flow { 0.0f32 }
+    else if slot.kind is Flow { Num::ZERO }
     else if slot.kind is EvenShare { flow::even_share_value(a, slot) }
     else if declared_scalar(a, slot).is_some() { declared_scalar(a, slot).unwrap() }
     else if scalar_declaration(a, slot) is None { A::Float::decode(cycle_rules::provisional_bits(slot.kind is Max)) }

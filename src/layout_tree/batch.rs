@@ -400,7 +400,7 @@ impl State {
         source: &mut A,
         population: usize,
         window: Xy<Num>,
-        scale: Option<Num>,
+        scale: Option<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let local_repair = match self.apply_splices(source) {
             Some(repaired) => Some(repaired),
@@ -2307,7 +2307,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
                 metric,
             ))
         } else {
-            0.0
+            Num::ZERO
         }
     }
 
@@ -2345,7 +2345,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
             let track = sizing_finish::GridTrack::new::<RustFloat>(
                 inner,
                 record.grid_lines()[axis],
-                spacing,
+                crate::units::from_px(spacing),
             );
             let unit_extent = track.extent::<RustFloat>(1);
             *cached = Some(GridFillTrack {
@@ -2440,7 +2440,7 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     fn layout_data(&mut self) -> &mut LayoutData<usize> {
         self.data
     }
-    fn measure_text_width(&mut self, id: usize) -> Num {
+    fn measure_text_width(&mut self, id: usize) -> f32 {
         let Some(node) = self.node(id) else {
             return 0.0;
         };
@@ -2449,18 +2449,18 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
                 widths[id] = self.source.measure_text_width(node.key).to_bits();
             }
             **cached = true;
-            return Num::from_bits(widths[id]);
+            return f32::from_bits(widths[id]);
         }
         self.source.measure_text_width(node.key)
     }
-    fn measure_text_min_width(&mut self, id: usize) -> Num {
+    fn measure_text_min_width(&mut self, id: usize) -> f32 {
         self.node(id).map_or(0.0, |node| self.source.measure_text_min_width(node.key))
     }
-    fn measure_text_height(&mut self, id: usize, width: Option<Num>) -> Num {
+    fn measure_text_height(&mut self, id: usize, width: Option<f32>) -> f32 {
         self.node(id)
             .map_or(0.0, |node| self.source.measure_text_height(node.key, width))
     }
-    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Num> {
+    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<f32> {
         self.node(id).map_or(Xy::new_symm(0.0), |node| {
             self.source.measure_content(node.key, input)
         })
@@ -2492,7 +2492,7 @@ fn assign_count_grids<A: Kernel<NodeId = NodeKey>>(host: &mut Host<'_, A>, count
         if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
             && let Some(count) = host.node_layout_params(node).grid_fixed_count()
         {
-            host.assign_grid_cells(node, count as usize, count as Num, main_axis, backfill);
+            host.assign_grid_cells(node, count as usize, Num::count_wide(count as u128), main_axis, backfill);
         }
     }
 }

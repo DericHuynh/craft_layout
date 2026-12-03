@@ -6,6 +6,7 @@ mod ratio;
 mod runs;
 pub(super) use runs::Runs;
 
+use crate::units::Num;
 use super::stack_fit::StackFit;
 use super::stack_shares::StackShares;
 use super::wrap_leaves;
@@ -274,7 +275,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
             }
             DirectSize::StackShare => shares.resolve(node, axis, &host.records[node]),
             DirectSize::Pixels => match scalar_declaration(&host.params[node], axis, slot.kind) {
-                Some(Size::Pixels(value)) => Some(value),
+                Some(Size::Pixels(value)) => Some(crate::units::from_px(value)),
                 _ => None,
             },
             DirectSize::Ratio => match scalar_declaration(&host.params[node], axis, slot.kind) {
@@ -294,11 +295,11 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                             DirectSize::ViewportFrac => host.data.window_size[axis],
                             DirectSize::ParentFrac => host.parent_inner(parent, axis),
                             _ => {
-                                let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(0.0, |stack| stack.spacing);
+                                let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(Num::ZERO, |stack| stack.spacing);
                                 let count = host.records[parent].n_placed_children;
                                 let gaps =
                                     sizing_finish::stack_gap_total::<RustFloat>(spacing, count);
-                                RustFloat::max(host.parent_inner(parent, axis) - gaps, 0.0)
+                                RustFloat::max(host.parent_inner(parent, axis) - gaps, Num::ZERO)
                             }
                         };
                         Some(extent * fraction)

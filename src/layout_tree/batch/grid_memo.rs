@@ -9,7 +9,7 @@ use crate::{ChildrenLayout, MainAxisCellSize, NodeLayoutData, SameInput, Kernel,
 const MAX_FRAMES: usize = 8;
 const MAX_BYTES: usize = 768 * 1024;
 
-type SizeKey = [u32; 3];
+type SizeKey = [crate::units::Word; 3];
 
 #[derive(Debug, Default)]
 struct Snapshot {
@@ -240,7 +240,7 @@ impl GridMemo {
     pub(super) fn prepare_output(
         &mut self,
         window: Xy<Num>,
-        scale: Option<Num>,
+        scale: Option<f32>,
     ) -> Option<GridOutput<'_>> {
         let index = self.output_index.take()?;
         if scale.is_some() || !window.x.is_finite() || !window.y.is_finite() {
@@ -367,5 +367,5 @@ fn finite(rectangle: XyRect) -> bool {
     [rectangle.x, rectangle.y]
         .into_iter()
         .flatten()
-        .all(Num::is_finite)
+        .all(f32::is_finite)
 }

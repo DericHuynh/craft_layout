@@ -1,5 +1,3 @@
-#[allow(unused_imports)]
-use crate::units::Num;
 use crate::{Anchor, ChildrenLayout, LayoutParams, MainAxisCellSize, Pos, Size, Xy};
 
 /// Cache keys must preserve the sign of zero. For example, an aspect-ratio
@@ -8,19 +6,25 @@ pub(crate) trait SameInput {
     fn same_input(&self, other: &Self) -> bool;
 }
 
-impl SameInput for Num {
+impl SameInput for f32 {
     fn same_input(&self, other: &Self) -> bool {
         self.to_bits() == other.to_bits()
     }
 }
 
-impl SameInput for [Num; 2] {
+impl SameInput for crate::units::Lu {
     fn same_input(&self, other: &Self) -> bool {
-        self.map(Num::to_bits) == other.map(Num::to_bits)
+        self == other
     }
 }
 
-impl SameInput for [Num; 4] {
+impl SameInput for [f32; 2] {
+    fn same_input(&self, other: &Self) -> bool {
+        self.map(f32::to_bits) == other.map(f32::to_bits)
+    }
+}
+
+impl SameInput for [f32; 4] {
     fn same_input(&self, other: &Self) -> bool {
         self.iter().zip(other).all(|(a, b)| a.to_bits() == b.to_bits())
     }
@@ -124,7 +128,7 @@ impl SameInput for ChildrenLayout {
 }
 
 /// Two implicit track lists (`LayoutParams::implicit_tracks`) are the same
-/// input when each axis has none on both or the same track (`Num` by bits).
+/// input when each axis has none on both or the same track (`f32` by bits).
 pub(crate) fn same_implicit(a: &crate::Xy<Option<crate::Track>>, b: &crate::Xy<Option<crate::Track>>) -> bool {
     let same = |a: &Option<crate::Track>, b: &Option<crate::Track>| match (a, b) {
         (None, None) => true,
@@ -135,7 +139,7 @@ pub(crate) fn same_implicit(a: &crate::Xy<Option<crate::Track>>, b: &crate::Xy<O
 }
 
 /// Two row templates (`LayoutParams::grid_rows`) are the same input when both
-/// are none or their tracks are (`Num` by bits).
+/// are none or their tracks are (`f32` by bits).
 pub(crate) fn same_rows(a: &Option<crate::GridTracks>, b: &Option<crate::GridTracks>) -> bool {
     match (a, b) {
         (None, None) => true,
@@ -145,7 +149,7 @@ pub(crate) fn same_rows(a: &Option<crate::GridTracks>, b: &Option<crate::GridTra
 }
 
 impl crate::GridTracks {
-    /// The same tracks, `Num` by bits.
+    /// The same tracks, `f32` by bits.
     pub(crate) fn same_tracks(&self, other: &Self) -> bool {
         self.len == other.len && self.shrink == other.shrink
             && self.tracks.iter().zip(&other.tracks).all(|(x, y)| x.same_track(y))
@@ -153,7 +157,7 @@ impl crate::GridTracks {
 }
 
 impl crate::Track {
-    /// The same bounds, `Num` by bits.
+    /// The same bounds, `f32` by bits.
     fn same_track(&self, other: &Self) -> bool {
         use crate::{TrackMax, TrackMin};
         let min = match (self.min, other.min) {
@@ -171,7 +175,7 @@ impl crate::Track {
 }
 
 impl SameInput for LayoutParams {
-    /// Every field, `Num` by bits, in an order that finds a difference
+    /// Every field, `f32` by bits, in an order that finds a difference
     /// early: interning compares many unequal records, which mostly differ
     /// in their sizes. `Parts::differing` says in which parts two records
     /// differ; this is whether they do at all.

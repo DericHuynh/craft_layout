@@ -58,7 +58,7 @@ impl StackMargins {
     }
 
     fn applies(self) -> bool {
-        self.leading != 0.0 || self.trailing != 0.0 || self.cross != 0.0
+        self.leading != Num::ZERO || self.trailing != Num::ZERO || self.cross != Num::ZERO
     }
 }
 
@@ -108,9 +108,9 @@ impl Cursor {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SizeInput {
-    Constant(u32),
+    Constant(crate::units::Word),
     StackShare { parent: u32, weight: u32 },
-    ParentFillMargins { parent: u32, margins: [u32; 2] },
+    ParentFillMargins { parent: u32, margins: [crate::units::Word; 2] },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -158,18 +158,18 @@ fn get_style(frame: &Frame, row: usize) -> Option<Style> {
         return None;
     }
     let (flow, spacing) = match params.children_layout {
-        ChildrenLayout::Free => (Flow::Free, 0.0),
+        ChildrenLayout::Free => (Flow::Free, Num::ZERO),
         ChildrenLayout::Sequence {
             axis,
             arrange: Arrange::Start,
             spacing,
             lines: None,
-        } => (if axis == Axis::X { Flow::X } else { Flow::Y }, spacing),
+        } => (if axis == Axis::X { Flow::X } else { Flow::Y }, crate::units::from_px(spacing)),
         _ => return None,
     };
     Some(Style {
         flow,
-        padding: [params.padding.x[0], params.padding.y[0]],
+        padding: [crate::units::from_px(params.padding.x[0]), crate::units::from_px(params.padding.y[0])],
         spacing,
     })
 }
@@ -244,8 +244,8 @@ impl FullPlan {
             .map(|_| get_style(frame, frame.root))
             .unwrap_or(Some(Style {
                 flow: Flow::Free,
-                padding: [0.0; 2],
-                spacing: 0.0,
+                padding: [Num::ZERO; 2],
+                spacing: Num::ZERO,
             }))?;
         self.root = Some((root.key, root_style));
         if let Some(first) = root.first() {
@@ -340,7 +340,7 @@ impl FullPlan {
         let count = (height as usize).checked_add(1)?;
         self.cursors.try_reserve_exact(count).ok()?;
         self.cursors
-            .resize(count, Cursor::at(root_style, [[0.0; 2]; 2]));
+            .resize(count, Cursor::at(root_style, [[Num::ZERO; 2]; 2]));
         Some(())
     }
 
@@ -393,8 +393,8 @@ impl FullPlan {
         };
         let root = &mut frame.records[frame.root];
         let [width, height] = size(root);
-        let edges = [[0.0, width], [0.0, height]];
-        emit(source, key, root, edges, [0.0; 2]);
+        let edges = [[Num::ZERO, width], [Num::ZERO, height]];
+        emit(source, key, root, edges, [Num::ZERO; 2]);
         self.cursors[0] = Cursor::at(style, edges);
         for &step in &self.steps {
             match step {
@@ -607,7 +607,7 @@ fn emit_edges<A: Kernel<NodeId = NodeKey>>(
         raw[0].map(|value| value - left),
         raw[1].map(|value| value - top),
     ]);
-    source.write_output_rect(key, Xy::new(x, y), Xy::new(local_x, local_y));
+    source.write_output_rect(key, Xy::new(x.map(crate::units::to_f32), y.map(crate::units::to_f32)), Xy::new(local_x.map(crate::units::to_f32), local_y.map(crate::units::to_f32)));
 }
 
 impl Frame {

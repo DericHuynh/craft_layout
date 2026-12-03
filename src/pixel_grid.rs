@@ -40,6 +40,38 @@ impl Snapper {
     pub(crate) fn snap_many(&self, rects: &mut [[f32; 4]]) {
         self.selected.snap_many(&NativeRenderer, rects, self.scale);
     }
+
+    /// `snap` for edges in layout units: snapped as `f32` logical pixels,
+    /// the representation the device grid is defined in.
+    #[inline]
+    pub(crate) fn snap_units(&self, edges: [crate::units::Lu; 4]) -> [crate::units::Lu; 4] {
+        self.snap(edges.map(crate::units::to_f32)).map(crate::units::from_px)
+    }
+
+    /// Snapped edges as the API publishes them: snapped again in `f32`,
+    /// where the device grid's logical positions (such as 0.3 px at a
+    /// scale of 10) are representable and layout units are not.
+    #[inline]
+    pub(crate) fn publish(&self, edges: [crate::units::Lu; 4]) -> [f32; 4] {
+        self.snap(edges.map(crate::units::to_f32))
+    }
+
+    /// A snapped rectangle and its parent-local form as the API publishes
+    /// them: both from `publish`, the local one relative to the parent's
+    /// snapped origin (`absolute − local` in units).
+    #[inline]
+    pub(crate) fn publish_pair(&self, absolute: [crate::units::Lu; 4], local: [crate::units::Lu; 4]) -> ([f32; 4], [f32; 4]) {
+        let published = self.publish(absolute);
+        let [origin_x, _, origin_y, _] = self.publish([absolute[0] - local[0], absolute[0] - local[0], absolute[2] - local[2], absolute[2] - local[2]]);
+        let [left, right, top, bottom] = published;
+        (published, [left - origin_x, right - origin_x, top - origin_y, bottom - origin_y])
+    }
+
+    /// `snap_many` for edges in layout units.
+    #[inline]
+    pub(crate) fn snap_many_units(&self, rects: &mut [[crate::units::Lu; 4]]) {
+        for rect in rects.iter_mut() { *rect = self.snap_units(*rect); }
+    }
 }
 
 #[inline]

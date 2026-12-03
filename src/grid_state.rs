@@ -263,7 +263,7 @@ pub fn published_tracks<T: Copy, const N: usize>(slots: &[T; N], x: usize, y: us
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(cell => ensures cell==(words[0],words[1]), no_unwind))]
-pub fn published_cell(words: [u32; 2]) -> (u32, u32) {
+pub fn published_cell(words: [crate::units::Word; 2]) -> (crate::units::Word, crate::units::Word) {
     (words[0], words[1])
 }
 
@@ -287,8 +287,9 @@ pub(crate) struct RustWidthRounding;
 impl WidthRounding for RustWidthRounding {
     #[inline(always)]
     fn floor_columns(quotient: Num) -> WidthKey {
-        let tracks = crate::float::floor_f32(quotient).max(1.0).min(usize::MAX as Num);
-        WidthKey { tracks, columns: tracks as usize }
+        let whole = if quotient.is_finite() { quotient.0.div_euclid(crate::units::PER_PX) } else if quotient.0 > 0 { i64::MAX } else { 0 };
+        let columns = (whole.max(1) as u128).min(usize::MAX as u128) as usize;
+        WidthKey { tracks: Num::count_wide(columns as u128), columns }
     }
 }
 
@@ -300,8 +301,8 @@ impl WidthRounding for RustWidthRounding {
 #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures key.columns > 0, no_unwind))]
 pub(crate) fn width_key<M: WidthRounding>(inner: Num, width: Num, gap: Num) -> WidthKey {
     let step = width + gap;
-    if step == 0.0 {
-        WidthKey { tracks: 1.0, columns: 1 }
+    if step == Num::ZERO {
+        WidthKey { tracks: Num::ONE, columns: 1 }
     } else {
         M::floor_columns((inner + gap) / step)
     }
@@ -311,6 +312,6 @@ pub(crate) fn width_key<M: WidthRounding>(inner: Num, width: Num, gap: Num) -> W
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns reuse_width_cells(retained, key), no_unwind))]
-pub fn reuse_width_cells(retained: Option<u32>, key: u32) -> bool {
+pub fn reuse_width_cells(retained: Option<crate::units::Word>, key: crate::units::Word) -> bool {
     match retained { Some(previous) => previous == key, None => false }
 }

@@ -39,7 +39,7 @@ impl Scalar for Num {
     #[inline(always)]
     fn sub(self, other: Self) -> Self { self - other }
     #[inline(always)]
-    fn is_zero(self) -> bool { self == 0.0 }
+    fn is_zero(self) -> bool { self == Num::ZERO }
 }
 
 #[inline(always)]

@@ -1,5 +1,11 @@
 use craft_layout::*;
 
+/// `x` rounded to layout units (1/65536 px), as the engine computes it.
+fn lu(x: f32) -> f32 {
+    ((x as f64 * 65536.0).round_ties_even() / 65536.0) as f32
+}
+
+
 fn px(x: f32, y: f32) -> Xy<Size> {
     Xy::new(Size::Pixels(x), Size::Pixels(y))
 }
@@ -298,7 +304,7 @@ fn pixel_rounding_tiles_nested_fractional_rectangles_and_can_be_disabled() {
     assert_eq!(third.x, [7.0, 10.5]);
     tree.set_pixel_scale(None);
     assert!(matches!(tree.solve_layout(Xy::new_symm(100.0)), Ok(BatchLayoutStats { computed: 0, .. })));
-    assert_eq!(tree.layout(&row).unwrap().x, [0.3, 10.3]);
+    assert_eq!(tree.layout(&row).unwrap().x, [lu(0.3), lu(10.3)]);
 }
 
 #[test]

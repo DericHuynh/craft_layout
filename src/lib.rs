@@ -520,7 +520,7 @@ pub struct LayoutData<I> {
     pub(crate) chain_previous: Vec<u32>,
     pub(crate) occupied_scratch: Vec<u64>,
     /// The `window_size` of the last solve.
-    pub(crate) window_size: Xy<f32>,
+    pub(crate) window_size: Xy<crate::units::Num>,
     pub(crate) pixel_scale: Option<f32>,
     pub(crate) placement_scale_changed: bool,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
@@ -553,7 +553,7 @@ impl<I> LayoutData<I> {
             lane_memos: Vec::new(),
             chain_previous: Vec::new(),
             occupied_scratch: Vec::new(),
-            window_size: Xy::new(0.0, 0.0),
+            window_size: Xy::new(crate::units::Num::ZERO, crate::units::Num::ZERO),
             pixel_scale: None,
             placement_scale_changed: false,
             prepare_stack: Vec::new(),

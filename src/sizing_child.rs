@@ -162,7 +162,7 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
 /// for the items frozen before it.
 pub(crate) open spec fn content_weight<F: fill::FloatModel>(by_content: bool, content: Option<Num>, weight: Num) -> Num {
     match content {
-        Some(size) if by_content && F::less(0.0f32, size) => F::product(weight, size),
+        Some(size) if by_content && F::less(Num::ZERO, size) => F::product(weight, size),
         _ => weight,
     }
 }
@@ -264,7 +264,7 @@ pub(crate) fn any_fill<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: 
 #[cfg_attr(verus_keep_ghost, verus_spec(returns before_growth::<A, F>(tree, node, vertical, fractions), no_unwind))]
 pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, fractions: bool) -> Num {
     let declared = declared_size(tree, node, vertical, Kind::Regular);
-    let size = if skips(declared, fractions) { 0.0 } else { read::<A, F>(tree, node, vertical, Kind::Regular) };
+    let size = if skips(declared, fractions) { Num::ZERO } else { read::<A, F>(tree, node, vertical, Kind::Regular) };
     let min = read_bound::<A, F>(tree, node, vertical, Kind::Min, fractions);
     let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, fractions);
     let size = match max { Some(max) => F::min(size, max), None => size };
@@ -284,7 +284,7 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
             let capped = content.is_some() && skips(declared_size(tree, node, vertical, Kind::Max), false);
             let weight = match content {
                 Some(size) if matches!(tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
-                    && F::below(0.0, size) => F::multiply(weight, size),
+                    && F::below(Num::ZERO, size) => F::multiply(weight, size),
                 _ => weight,
             };
             Terms::Constrained(FillNumber::new(weight), FillChild::new_with::<F>(content, min, max, capped, weight))

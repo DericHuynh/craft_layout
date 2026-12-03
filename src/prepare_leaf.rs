@@ -107,7 +107,7 @@ fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Nu
             let [start, end] = *params.margin.component(cross);
             inside_margins::<F>(inner, [F::margin(start), F::margin(end)])
         }
-        Size::Frac(fraction) => F::multiply(inner, fraction),
+        Size::Frac(fraction) => crate::units::scale(inner, fraction),
         _ => return None,
     };
     if F::finite(size) { Some(size) } else { None }
@@ -116,8 +116,8 @@ fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Nu
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == aspect::<F>(main, cross, ratio), no_unwind))]
-pub(crate) fn aspect_size<F: FrameFloat>(main: Axis, cross: Num, ratio: Num) -> Num {
-    if matches!(main, X) { F::multiply(cross, ratio) } else { F::divide(cross, ratio) }
+pub(crate) fn aspect_size<F: FrameFloat>(main: Axis, cross: Num, ratio: f32) -> Num {
+    if matches!(main, X) { crate::units::scale(cross, ratio) } else { crate::units::divide_by(cross, ratio) }
 }
 
 impl NodeLayoutData {
@@ -160,7 +160,7 @@ impl NodeLayoutData {
         }
         let cross_size = stack_leaf_cross::<F>(params, cross, inner_cross)?;
         let (size, level, pixel) = match main_size {
-            Size::Pixels(size) => (size, 0, true),
+            Size::Pixels(size) => (crate::units::from_px(size), 0, true),
             Size::AspectRatio(ratio) => {
                 let size = aspect_size::<F>(main, cross_size, ratio);
                 (size, 4, false)
@@ -231,12 +231,12 @@ mod tests {
 
                 let mut expected = NodeLayoutData::new();
                 assert!(!seed_pixels::<RustFloat>(&mut expected, &params, None));
-                assert!(expected.seed_stack_leaf::<RustFloat>(&params, cross, 3.0));
+                assert!(expected.seed_stack_leaf::<RustFloat>(&params, cross, Num::px(3)));
 
                 let mut actual = NodeLayoutData::new();
-                let (pixels, independent) = actual.seed_ready_stack_leaf::<RustFloat>(&params, cross, 3.0).unwrap();
+                let (pixels, independent) = actual.seed_ready_stack_leaf::<RustFloat>(&params, cross, Num::px(3)).unwrap();
                 assert!(independent);
-                assert_eq!(pixels.to_bits(), (-0.0f32).to_bits());
+                assert_eq!(pixels.to_bits(), (-Num::ZERO).to_bits());
                 assert_eq!(actual.flags, expected.flags);
                 assert_eq!(actual.values.map(Num::to_bits), expected.values.map(Num::to_bits));
                 

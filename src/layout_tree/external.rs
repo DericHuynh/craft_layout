@@ -445,7 +445,7 @@ fn full_solve<A: TreeAdapter>(
         next = following(tree, id);
     }
     let mut recorder = Recorder { tree: &mut *tree, events: Vec::new(), view };
-    crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(&mut recorder, window);
+    crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(&mut recorder, Xy::new(crate::units::from_px(window.x), crate::units::from_px(window.y)));
     let events = recorder.events;
     let mut next = Some(tree.root());
     for &ticket in &tickets {
@@ -511,7 +511,7 @@ fn solve_batch<A: TreeAdapter>(
         scratch: NodeLayoutData::new(),
         capture: view,
     };
-    let result = state.batch.solve(&mut bridge, state.population, window, scale);
+    let result = state.batch.solve(&mut bridge, state.population, Xy::new(crate::units::from_px(window.x), crate::units::from_px(window.y)), scale);
     if result.is_ok() {
         state.phase = Phase::Batch;
     }

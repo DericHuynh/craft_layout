@@ -316,12 +316,12 @@ mod tests {
         }
     }
 
-    fn capture_batch(tree: &mut LayoutTree, viewport: Xy<Num>) {
+    fn capture_batch(tree: &mut LayoutTree, viewport: Xy<f32>) {
         // The first solve captures the scheduler's graph.
         assert!(tree.solve_layout(viewport).unwrap().rebuilt_graph);
     }
 
-    fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<Num>) {
+    fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<f32>) {
         let mut fresh = tree.clone();
         fresh.invalidate();
         fresh.solve_layout(viewport).unwrap();
@@ -332,7 +332,7 @@ mod tests {
                 output.push(
                     tree.layout(&node)
                         .ok()
-                        .map(|rect| [rect.x.map(Num::to_bits), rect.y.map(Num::to_bits)]),
+                        .map(|rect| [rect.x.map(f32::to_bits), rect.y.map(f32::to_bits)]),
                 );
                 let first = pending.len();
                 pending.extend(tree.children(&node).unwrap().map(crate::NodeId::from));
@@ -705,7 +705,8 @@ mod tests {
             tree.move_node(&node, Destination::Before(&large)).unwrap();
         }
         assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
-        assert_ne!(tree.layout(&fill).unwrap(), before);
+        // Sums are exact in layout units, so the new order gives the same share.
+        assert_eq!(tree.layout(&fill).unwrap(), before);
         assert_fresh_bits(&tree, viewport);
     }
 }

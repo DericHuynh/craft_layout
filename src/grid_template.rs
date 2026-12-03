@@ -28,7 +28,7 @@ pub(crate) const FREEZE_ROUNDS: usize = MAX_GRID_TRACKS;
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns base_of(track), no_unwind))]
 pub(crate) fn base_of(track: Track) -> Num {
-    match track.min { TrackMin::Px(px) => px, _ => 0.0 }
+    match track.min { TrackMin::Px(px) => crate::units::from_px(px), _ => Num::ZERO }
 }
 
 /// A track's weight in the free space: its `fr`, zero when it is not flexible.
@@ -36,7 +36,7 @@ pub(crate) fn base_of(track: Track) -> Num {
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns fr_of(track), no_unwind))]
 pub(crate) fn fr_of(track: Track) -> Num {
-    match track.max { TrackMax::Fr(fr) => fr, _ => 0.0 }
+    match track.max { TrackMax::Fr(fr) => crate::units::from_px(fr), _ => Num::ZERO }
 }
 
 #[cfg(verus_keep_ghost)]
@@ -61,7 +61,7 @@ pub(crate) open spec fn window_of(t: GridTracks, lo: nat, n: nat) -> GridTracks 
 
 /// `n` equal flexible tracks: a uniform grid's cells, for a subgrid.
 pub(crate) open spec fn uniform(n: nat) -> GridTracks {
-    let flexible = Track { min: TrackMin::Px(0.0f32), max: TrackMax::Fr(1.0f32) };
+    let flexible = Track { min: TrackMin::Px(Num::ZERO), max: TrackMax::Fr(Num::ONE) };
     GridTracks { len: n as u8, tracks: [flexible, flexible, flexible, flexible, flexible, flexible, flexible, flexible], shrink: false }
 }
 
@@ -75,7 +75,7 @@ pub(crate) open spec fn gap_count(t: GridTracks) -> u32 {
 }
 
 pub(crate) open spec fn positive<F: FrameFloat>(value: Num) -> bool {
-    F::at_most(0.0f32, value) && !F::number_eq(0.0f32, value)
+    F::at_most(Num::ZERO, value) && !F::number_eq(Num::ZERO, value)
 }
 
 pub(crate) open spec fn below<F: FrameFloat>(left: Num, right: Num) -> bool {
@@ -92,7 +92,7 @@ pub(crate) open spec fn movable<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>,
 pub(crate) open spec fn totals<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, i: nat) -> (Num, Num)
     decreases i,
 {
-    if i == 0 { (0.0f32, 0.0f32) } else {
+    if i == 0 { (Num::ZERO, Num::ZERO) } else {
         let (fixed, weight) = totals::<F>(t, frozen, (i - 1) as nat);
         let k = i - 1;
         if k >= tracks_len(t) { (fixed, weight) }
@@ -103,7 +103,7 @@ pub(crate) open spec fn totals<F: FrameFloat>(t: GridTracks, frozen: Seq<bool>, 
 
 /// The free space per unit of weight, never below zero.
 pub(crate) open spec fn unit_of<F: FrameFloat>(budget: Num, fixed: Num, weight: Num) -> Num {
-    if positive::<F>(weight) { F::maximum(F::quotient(F::difference(budget, fixed), weight), 0.0f32) } else { 0.0f32 }
+    if positive::<F>(weight) { F::maximum(F::quotient(F::difference(budget, fixed), weight), Num::ZERO) } else { Num::ZERO }
 }
 
 /// Track `k` shares less than its base at `unit`.
@@ -135,7 +135,7 @@ pub(crate) open spec fn no_frozen() -> Seq<bool> {
 
 /// The space the tracks share: the inner size less the gaps between them.
 pub(crate) open spec fn shared_space<F: FrameFloat>(t: GridTracks, inner: Num, spacing: Num) -> Num {
-    F::maximum(F::difference(inner, F::product(spacing, F::count_value(gap_count(t)))), 0.0f32)
+    F::maximum(F::difference(inner, F::product(spacing, F::count_value(gap_count(t)))), Num::ZERO)
 }
 
 pub(crate) open spec fn unit<F: FrameFloat>(t: GridTracks, inner: Num, spacing: Num) -> Num {
@@ -146,7 +146,7 @@ pub(crate) open spec fn unit<F: FrameFloat>(t: GridTracks, inner: Num, spacing: 
 pub(crate) open spec fn base_total<F: FrameFloat>(t: GridTracks, i: nat) -> Num
     decreases i,
 {
-    if i == 0 { 0.0f32 } else {
+    if i == 0 { Num::ZERO } else {
         let before = base_total::<F>(t, (i - 1) as nat);
         if i - 1 < tracks_len(t) { F::sum(before, base_of(t.tracks[i - 1])) } else { before }
     }
@@ -172,7 +172,7 @@ pub(crate) open spec fn track_size<F: FrameFloat>(track: Track, unit: Num, scale
 pub(crate) open spec fn span_sum<F: FrameFloat>(t: GridTracks, unit: Num, scale: Option<Num>, spacing: Num, start: nat, count: nat) -> Num
     decreases count,
 {
-    if count == 0 { 0.0f32 } else {
+    if count == 0 { Num::ZERO } else {
         let before = span_sum::<F>(t, unit, scale, spacing, start, (count - 1) as nat);
         let size = track_size::<F>(t.tracks[start + count - 1], unit, scale);
         if count == 1 { F::sum(before, size) } else { F::sum(F::sum(before, spacing), size) }
@@ -240,7 +240,7 @@ fn len_of(t: &GridTracks) -> usize {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == positive::<F>(value), no_unwind))]
 fn is_positive<F: FrameFloat>(value: Num) -> bool {
-    F::less_than(0.0, value)
+    F::less_than(Num::ZERO, value)
 }
 
 #[inline(always)]
@@ -252,8 +252,8 @@ fn is_positive<F: FrameFloat>(value: Num) -> bool {
 ))]
 fn sum_tracks<F: FrameFloat>(t: &GridTracks, frozen: &[bool; MAX_GRID_TRACKS]) -> (Num, Num) {
     let len = len_of(t);
-    let mut fixed = 0.0f32;
-    let mut weight = 0.0f32;
+    let mut fixed = Num::ZERO;
+    let mut weight = Num::ZERO;
     let mut k = 0usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant k <= MAX_GRID_TRACKS, frozen@.len() == MAX_GRID_TRACKS, len as nat == tracks_len(*t),
@@ -280,7 +280,7 @@ fn sum_tracks<F: FrameFloat>(t: &GridTracks, frozen: &[bool; MAX_GRID_TRACKS]) -
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == unit_of::<F>(budget, fixed, weight), no_unwind))]
 fn unit_from<F: FrameFloat>(budget: Num, fixed: Num, weight: Num) -> Num {
-    if is_positive::<F>(weight) { F::max(F::divide(F::subtract(budget, fixed), weight), 0.0) } else { 0.0 }
+    if is_positive::<F>(weight) { F::max(F::divide(F::subtract(budget, fixed), weight), Num::ZERO) } else { Num::ZERO }
 }
 
 /// Freeze the tracks that share less than their base at `unit`; whether any did.
@@ -374,7 +374,7 @@ fn space_of<F: FrameFloat>(t: &GridTracks, inner: Num, spacing: Num) -> Num {
     let gaps = if len > 0 { len as u32 - 1 } else { 0 };
     #[cfg(verus_keep_ghost)]
     proof! { assert(gaps == gap_count(*t)); }
-    F::max(F::subtract(inner, F::multiply(spacing, F::from_count(gaps))), 0.0)
+    F::max(F::subtract(inner, F::multiply(spacing, F::from_count(gaps))), Num::ZERO)
 }
 
 /// How `t` sizes its tracks in a grid `inner` wide: the unit per `fr`, and
@@ -493,7 +493,7 @@ fn size_of<F: FrameFloat>(track: Track, unit: Num, scale: Option<Num>) -> Num {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == scale_of::<F>(*t, space), no_unwind))]
 fn bases_scale<F: FrameFloat>(t: &GridTracks, space: Num) -> Option<Num> {
     let len = len_of(t);
-    let mut total = 0.0f32;
+    let mut total = Num::ZERO;
     let mut k = 0usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant k <= MAX_GRID_TRACKS, len as nat == tracks_len(*t), total == base_total::<F>(*t, k as nat),
@@ -517,7 +517,7 @@ fn bases_scale<F: FrameFloat>(t: &GridTracks, space: Num) -> Option<Num> {
     no_unwind
 ))]
 fn sum_span<F: FrameFloat>(t: &GridTracks, unit: Num, scale: Option<Num>, spacing: Num, start: usize, count: usize) -> Num {
-    let mut total = 0.0f32;
+    let mut total = Num::ZERO;
     let mut i = 0usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= count, start + count <= tracks_len(*t), tracks_len(*t) <= MAX_GRID_TRACKS,
@@ -572,7 +572,7 @@ pub(crate) fn content_size<F: FrameFloat>(t: &GridTracks, cell: Num, spacing: Nu
 pub(crate) fn track_offset<F: FrameFloat>(t: &GridTracks, unit: Num, scale: Option<Num>, spacing: Num, column: u32) -> Num {
     let len = len_of(t);
     let end = if (column as usize) < len { column as usize } else { len };
-    let mut offset = 0.0f32;
+    let mut offset = Num::ZERO;
     let mut i = 0usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= end, end <= len, len <= MAX_GRID_TRACKS, decreases end - i))]
     while i < end {
@@ -593,10 +593,10 @@ mod tests {
     fn fixed_and_flexible_tracks_share_the_rest() {
         let t = tracks(&[Track::px(100.0), Track::fr(1.0), Track::fr(3.0)]);
         // 500 inner, two 10 gaps: 380 to share after 100, 1:3.
-        let extents: [Num; 3] = core::array::from_fn(|c| item_extent::<RustFloat>(&t, 500.0, 10.0, c as u32, 1));
+        let extents: [Num; 3] = core::array::from_fn(|c| item_extent::<RustFloat>(&t, Num::px(500), Num::px(10), c as u32, 1));
         assert_eq!(extents, [100.0, 95.0, 285.0]);
-        assert_eq!(item_extent::<RustFloat>(&t, 500.0, 10.0, 1, 2), 390.0, "two tracks and the gap between");
-        assert_eq!(item_extent::<RustFloat>(&t, 500.0, 10.0, 2, 5), 285.0, "a span past the end stops at the last track");
+        assert_eq!(item_extent::<RustFloat>(&t, Num::px(500), Num::px(10), 1, 2), Num::px(390), "two tracks and the gap between");
+        assert_eq!(item_extent::<RustFloat>(&t, Num::px(500), Num::px(10), 2, 5), Num::px(285), "a span past the end stops at the last track");
     }
 
     #[test]
@@ -604,29 +604,29 @@ mod tests {
         let t = tracks(&[Track::minmax(150.0, 1.0), Track::fr(1.0)]);
         // 200 to share: 100 each would put the first below 150, so it
         // freezes there and the other gets 50.
-        assert_eq!([item_extent::<RustFloat>(&t, 200.0, 0.0, 0, 1), item_extent::<RustFloat>(&t, 200.0, 0.0, 1, 1)], [150.0, 50.0]);
+        assert_eq!([item_extent::<RustFloat>(&t, Num::px(200), Num::ZERO, 0, 1), item_extent::<RustFloat>(&t, Num::px(200), Num::ZERO, 1, 1)], [150.0, 50.0]);
         // With room, both share evenly.
-        assert_eq!([item_extent::<RustFloat>(&t, 400.0, 0.0, 0, 1), item_extent::<RustFloat>(&t, 400.0, 0.0, 1, 1)], [200.0, 200.0]);
+        assert_eq!([item_extent::<RustFloat>(&t, Num::px(400), Num::ZERO, 0, 1), item_extent::<RustFloat>(&t, Num::px(400), Num::ZERO, 1, 1)], [200.0, 200.0]);
     }
 
     #[test]
     fn content_size_fits_the_widest_item_per_fr() {
         let t = tracks(&[Track::px(50.0), Track::fr(1.0), Track::fr(2.0)]);
-        assert_eq!(content_size::<RustFloat>(&t, 30.0, 4.0), 50.0 + 4.0 + 30.0 + 4.0 + 60.0);
-        assert_eq!(track_offset::<RustFloat>(&t, 30.0, None, 4.0, 2), 50.0 + 4.0 + 30.0 + 4.0);
+        assert_eq!(content_size::<RustFloat>(&t, Num::px(30), Num::px(4)), 50.0 + 4.0 + 30.0 + 4.0 + 60.0);
+        assert_eq!(track_offset::<RustFloat>(&t, Num::px(30), None, Num::px(4), 2), 50.0 + 4.0 + 30.0 + 4.0);
     }
 
     #[test]
     fn overflowing_bases_overflow_unless_the_template_shrinks_them() {
         let t = tracks(&[Track::px(200.0), Track::minmax(100.0, 1.0)]);
         // 150 for 300 of bases: they overflow.
-        assert_eq!([item_extent::<RustFloat>(&t, 150.0, 0.0, 0, 1), item_extent::<RustFloat>(&t, 150.0, 0.0, 1, 1)], [200.0, 100.0]);
+        assert_eq!([item_extent::<RustFloat>(&t, Num::px(150), Num::ZERO, 0, 1), item_extent::<RustFloat>(&t, Num::px(150), Num::ZERO, 1, 1)], [200.0, 100.0]);
         // Shrunk in proportion: half each.
         let t = t.shrink_bases();
-        assert_eq!([item_extent::<RustFloat>(&t, 150.0, 0.0, 0, 1), item_extent::<RustFloat>(&t, 150.0, 0.0, 1, 1)], [100.0, 50.0]);
-        let (unit, scale) = track_sizing::<RustFloat>(&t, 150.0, 0.0);
-        assert_eq!(track_offset::<RustFloat>(&t, unit, scale, 0.0, 1), 100.0);
+        assert_eq!([item_extent::<RustFloat>(&t, Num::px(150), Num::ZERO, 0, 1), item_extent::<RustFloat>(&t, Num::px(150), Num::ZERO, 1, 1)], [100.0, 50.0]);
+        let (unit, scale) = track_sizing::<RustFloat>(&t, Num::px(150), Num::ZERO);
+        assert_eq!(track_offset::<RustFloat>(&t, unit, scale, Num::ZERO, 1), Num::px(100));
         // With room, a shrinking template sizes as any other.
-        assert_eq!([item_extent::<RustFloat>(&t, 400.0, 0.0, 0, 1), item_extent::<RustFloat>(&t, 400.0, 0.0, 1, 1)], [200.0, 200.0]);
+        assert_eq!([item_extent::<RustFloat>(&t, Num::px(400), Num::ZERO, 0, 1), item_extent::<RustFloat>(&t, Num::px(400), Num::ZERO, 1, 1)], [200.0, 200.0]);
     }
 }

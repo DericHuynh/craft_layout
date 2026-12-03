@@ -18,7 +18,7 @@ pub(in crate::layout_tree) trait MemoSource:
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Input {
     window: Xy<Num>,
-    scale: Option<Num>,
+    scale: Option<f32>,
     style: Option<LayoutParams>,
 }
 
@@ -64,7 +64,7 @@ impl ViewportMemo {
         &self,
         frame: &Frame,
         window: Xy<Num>,
-        scale: Option<Num>,
+        scale: Option<f32>,
     ) -> Option<Input> {
         // The records for Stack, Free and Grid include all published sizing
         // words. Flow graphs also have live margin and line state.

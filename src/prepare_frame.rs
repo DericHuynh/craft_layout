@@ -107,6 +107,7 @@ pub(crate) trait FrameWords {
 
     spec fn count_value(count: u32) -> Num;
     spec fn margin_value(value: Margin) -> Num;
+
     spec fn sum(left: Num, right: Num) -> Num;
     spec fn difference(left: Num, right: Num) -> Num;
     spec fn product(left: Num, right: Num) -> Num;
@@ -202,33 +203,31 @@ pub(crate) trait FrameFloat: FloatBounds + FrameWords + crate::geometry::ShapeFl
     fn from_units(units: i128) -> Num;
 }
 
-/// Layout units per pixel (`FRAMEWORK.md` §7, D1).
-pub(crate) const UNITS_PER_PIXEL: f64 = 64.0;
-/// Where units saturate.
+/// Where units saturate in exact sums.
 pub(crate) const UNIT_LIMIT: i128 = 1 << 62;
 
 #[cfg(not(verus_keep_ghost))]
 impl FrameFloat for RustFloat {
     #[inline(always)]
-    fn margin(value: Margin) -> Num { value.pixels() }
+    fn margin(value: Margin) -> Num { crate::units::from_px(value.pixels()) }
 
     #[inline(always)]
-    fn add(left: Num, right: Num) -> Num { left + right }
+    fn add(left: Num, right: Num) -> Num { left.add(right) }
 
     #[inline(always)]
-    fn subtract(left: Num, right: Num) -> Num { left - right }
+    fn subtract(left: Num, right: Num) -> Num { left.sub(right) }
 
     #[inline(always)]
-    fn multiply(left: Num, right: Num) -> Num { left * right }
+    fn multiply(left: Num, right: Num) -> Num { left.mul(right) }
 
     #[inline(always)]
-    fn divide(left: Num, right: Num) -> Num { left / right }
+    fn divide(left: Num, right: Num) -> Num { left.div(right) }
 
     #[inline(always)]
-    fn is_zero(value: Num) -> bool { value == 0.0 }
+    fn is_zero(value: Num) -> bool { value.0 == 0 }
 
     #[inline(always)]
-    fn positive(value: Num) -> bool { value > 0.0 }
+    fn positive(value: Num) -> bool { value.0 > 0 }
 
     #[inline(always)]
     fn finite(value: Num) -> bool { value.is_finite() }
@@ -240,7 +239,7 @@ impl FrameFloat for RustFloat {
     fn from_word(word: crate::units::Word) -> Num { Num::from_bits(word) }
 
     #[inline(always)]
-    fn from_count(count: u32) -> Num { count as Num }
+    fn from_count(count: u32) -> Num { Num::count(count) }
 
     #[inline(always)]
     fn equal_numbers(left: Num, right: Num) -> bool { left == right }
@@ -255,21 +254,13 @@ impl FrameFloat for RustFloat {
     fn absolute(value: Num) -> Num { value.abs() }
 
     #[inline(always)]
-    fn to_units(value: Num) -> i128 {
-        if value.is_nan() { return 0; }
-        let scaled = value as f64 * UNITS_PER_PIXEL;
-        // Below 2^51, adding and taking away 1.5·2^52 rounds to the nearest
-        // integer, ties to even, in IEEE double arithmetic (as `rint`).
-        const MAGIC: f64 = 6_755_399_441_055_744.0;
-        let rounded = if scaled.abs() < 2_251_799_813_685_248.0 { (scaled + MAGIC) - MAGIC } else { scaled };
-        if rounded >= UNIT_LIMIT as f64 { UNIT_LIMIT } else if rounded <= -(UNIT_LIMIT as f64) { -UNIT_LIMIT } else { rounded as i128 }
-    }
+    fn to_units(value: Num) -> i128 { (value.0 as i128).clamp(-UNIT_LIMIT, UNIT_LIMIT) }
 
     #[inline(always)]
     fn from_units(units: i128) -> Num {
         if units >= UNIT_LIMIT { Num::INFINITY }
         else if units <= -UNIT_LIMIT { Num::NEG_INFINITY }
-        else { (units as f64 / UNITS_PER_PIXEL) as Num }
+        else { crate::units::Lu(units as i64) }
     }
 }
 
@@ -338,7 +329,7 @@ impl<I> PrepareFrame<I> {
             if !params.disabled && !params.free_placement {
                 let extent = if params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none() {
                     match *params.size.component(axis) {
-                        Size::Pixels(size) => Some((size, 0)),
+                        Size::Pixels(size) => Some((crate::units::from_px(size), 0)),
                         Size::FitContent => fit_child,
                         _ => None,
                     }
@@ -347,7 +338,7 @@ impl<I> PrepareFrame<I> {
                     Some((size, _level)) => {
                         let [start, end] = *params.margin.component(axis);
                         let margin = F::margin(start) + F::margin(end);
-                        let child_extent = if margin == 0.0 { size } else { size + margin };
+                        let child_extent = if margin == Num::ZERO { size } else { size + margin };
                         self.extent = match self.stack_axis {
                             Some(main) if main.index() == axis.index() => self.extent + child_extent,
                             _ => F::max(self.extent, child_extent),
@@ -395,7 +386,7 @@ pub(crate) fn summarize_child(params: &LayoutParams, n_placed: &mut u32, flags: 
 verus! {
 pub(crate) open spec fn pixel_decl(params: LayoutParams, axis: Axis) -> Option<Num> {
     match if axis is X { params.size.x } else { params.size.y } {
-        Size::Pixels(pixels) => Some(pixels),
+        Size::Pixels(pixels) => Some(crate::units::of_px(pixels)),
         _ => None,
     }
 }
@@ -451,6 +442,7 @@ fn seed_axis<F: FrameFloat>(
     flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
+    let pixels = crate::units::from_px(pixels);
     let regular = slot_index(axis, Kind::Regular);
     #[cfg(verus_keep_ghost)]
     let before = *flags;
@@ -544,8 +536,8 @@ pub(crate) fn stack_cross_pixels<F: FrameFloat>(
     let ChildrenLayout::Sequence { axis, lines: None, arrange: _, spacing: _ } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
-        Size::Pixels(size) if F::finite(size) && params.min_size.component(cross).is_none()
-            && params.max_size.component(cross).is_none() => Some((cross, size)),
+        Size::Pixels(size) if F::finite(crate::units::from_px(size)) && params.min_size.component(cross).is_none()
+            && params.max_size.component(cross).is_none() => Some((cross, crate::units::from_px(size))),
         _ => None,
     }
 }
@@ -572,43 +564,15 @@ impl<I> PrepareFrame<I> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn publish_fit<F: FrameFloat>(
-    axis: Axis, child_extent: Num, image: Option<Xy<Num>>, stack_axis: Option<Axis>,
+    axis: Axis, child_extent: Num, image: Option<Xy<f32>>, stack_axis: Option<Axis>,
     spacing: Num, count: u32, padding: Num, flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) {
-    let own = match image { Some(extent) => F::max(0.0, *extent.component(axis)), None => 0.0 };
+    let own = match image { Some(extent) => F::max(Num::ZERO, crate::units::from_px(*extent.component(axis))), None => Num::ZERO };
     let gaps = match stack_axis {
-        Some(main) if main.index() == axis.index() => spacing * F::max(count as Num - 1.0, 0.0),
-        _ => 0.0,
+        Some(main) if main.index() == axis.index() => F::multiply(spacing, F::max(F::subtract(F::from_count(count), Num::ONE), Num::ZERO)),
+        _ => Num::ZERO,
     };
     let index = slot_index(axis, Kind::Regular);
-    cycle_rules::publish_finished_slot(flags, values, index, F::max(child_extent, own) + gaps + padding);
+    cycle_rules::publish_finished_slot(flags, values, index, F::add(F::add(F::max(child_extent, own), gaps), padding));
 }
 
-#[cfg(all(test, not(verus_keep_ghost)))]
-mod unit_tests {
-    use super::*;
-    use crate::placement_geometry::RustFloat;
-
-    /// The fast rounding is `rint` (half to even) on every value tried.
-    #[test]
-    fn to_units_rounds_half_to_even() {
-        let mut x = 0x1234_5678u64;
-        for i in 0..200_000u32 {
-            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-            let v = match i % 4 {
-                0 => Num::from_bits(x as u32),
-                1 => (x % 100_000) as Num / 128.0,
-                2 => -((x % 1_000_000) as Num) / 64.0 - 1.0 / 128.0,
-                _ => (x % 10_000_000) as Num * 0.37,
-            };
-            if !v.is_finite() { continue; }
-            let want = libm::rint(v as f64 * 64.0);
-            let want = if want >= UNIT_LIMIT as f64 { UNIT_LIMIT } else if want <= -(UNIT_LIMIT as f64) { -UNIT_LIMIT } else { want as i128 };
-            assert_eq!(RustFloat::to_units(v), want, "{v}");
-        }
-        assert_eq!(RustFloat::to_units(0.5 / 64.0), 0);
-        assert_eq!(RustFloat::to_units(1.5 / 64.0), 2);
-        assert_eq!(RustFloat::to_units(-2.5 / 64.0), -2);
-        assert_eq!(RustFloat::from_units(RustFloat::to_units(28.8)), 28.796875);
-    }
-}

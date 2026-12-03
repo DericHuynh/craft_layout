@@ -4,6 +4,12 @@
 
 use craft_layout::*;
 
+/// `x` rounded to layout units (1/65536 px), as the engine computes it.
+fn lu(x: f32) -> f32 {
+    ((x as f64 * 65536.0).round_ties_even() / 65536.0) as f32
+}
+
+
 const WINDOW: Xy<f32> = Xy::new(640.0, 480.0);
 
 fn circle(d: f32) -> LayoutParams {
@@ -46,7 +52,9 @@ fn a_small_circle_nestles_into_a_big_ones_curve() {
     let expected = contour_start(Outline::Capsule, rect(&tree, &big2), Outline::Capsule, [[90.0, 110.0], [0.0, 20.0]], true);
     assert!(expected < 90.0, "the small circle fits into the curve: {expected}");
     let [x, y] = rect(&tree, &small2);
-    assert_eq!(x, [expected, expected + 20.0]);
+    // Positions are exact in layout units: the start rounded, then whole offsets.
+    let at = |offset: f32| (lu(expected) as f64 + offset as f64) as f32;
+    assert_eq!(x, [at(0.0), at(20.0)]);
     assert_eq!(y, [0.0, 20.0]);
     // Their shapes keep the 10 px gap: centres at least 40 + 10 + 10 apart.
     let (c1, c2) = ((40.0f32, 40.0f32), (expected + 10.0, 10.0));
@@ -54,7 +62,7 @@ fn a_small_circle_nestles_into_a_big_ones_curve() {
     assert!(distance >= 60.0 - 1e-3, "{distance}");
     // The next follows the moved one: two equal circles side by side keep
     // the box gap.
-    assert_eq!(rect(&tree, &last2)[0], [expected + 30.0, expected + 50.0]);
+    assert_eq!(rect(&tree, &last2)[0], [at(30.0), at(50.0)]);
     let _ = last;
 }
 

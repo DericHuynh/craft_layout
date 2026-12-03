@@ -194,7 +194,8 @@ impl<T> LayoutTree<T> {
     pub(crate) fn published_window(&self) -> Xy<f32> {
         match &self.published {
             Published::Nothing => Xy::new_symm(0.0),
-            Published::Batch => self.batch.first().and_then(batch::State::published_window).unwrap_or(Xy::new_symm(0.0)),
+            Published::Batch => self.batch.first().and_then(batch::State::published_window)
+                .map_or(Xy::new_symm(0.0), |window| Xy::new(crate::units::to_f32(window.x), crate::units::to_f32(window.y))),
             Published::Snapshot(snapshot) => snapshot.window,
         }
     }
@@ -203,7 +204,8 @@ impl<T> LayoutTree<T> {
     pub(crate) fn published_size(&self, key: NodeKey) -> Xy<f32> {
         match &self.published {
             Published::Nothing => None,
-            Published::Batch => self.batch.first().and_then(|batch| batch.published_size(key)),
+            Published::Batch => self.batch.first().and_then(|batch| batch.published_size(key))
+                .map(|size| Xy::new(crate::units::to_f32(size.x), crate::units::to_f32(size.y))),
             Published::Snapshot(snapshot) => snapshot.sizes.get(&key).copied(),
         }
         .unwrap_or(Xy::new_symm(0.0))
@@ -602,7 +604,7 @@ impl<T> LayoutTree<T> {
     /// child, or ends before the offset.
     pub fn stack_child_at(&self, stack: &NodeId, offset: f32) -> Result<Option<NodeId>, TreeError> {
         let key = self.resolve_node(stack).map(|_| stack.key())?;
-        Ok(self.batch.first().and_then(|state| state.stack_child_at(key, offset)).map(|child| self.node_id(child)))
+        Ok(self.batch.first().and_then(|state| state.stack_child_at(key, crate::units::from_px(offset))).map(|child| self.node_id(child)))
     }
 
     /// Whether `node` is a relayout boundary (`FRAMEWORK.md` §12.2): neither
@@ -726,6 +728,7 @@ impl<T> LayoutTree<T> {
             Some(measure) => Some(&mut **measure),
             None => None,
         };
+        let window = Xy::new(crate::units::from_px(window.x), crate::units::from_px(window.y));
         let result = batch[0].solve(&mut adapter, population, window, scale);
         self.batch = batch;
         if result.is_ok() {
@@ -1510,7 +1513,7 @@ mod tests {
         assert_eq!(adapter.next_sibling(key), None);
         assert!(adapter.node_layout_params(key).disabled);
         let root_layout = adapter.node_layout_data(root.key()).size();
-        adapter.node_layout_data_mut(key).values[slot_index(Axis::X, Kind::Final)] = 10.0;
+        adapter.node_layout_data_mut(key).values[slot_index(Axis::X, Kind::Final)] = crate::units::Num::px(10);
         assert_eq!(adapter.node_layout_data(root.key()).size(), root_layout);
         assert_eq!(adapter.measure_text_width(key), 0.0);
         assert_eq!(adapter.measure_text_height(key, Some(10.0)), 0.0);

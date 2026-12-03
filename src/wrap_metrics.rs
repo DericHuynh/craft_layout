@@ -1,7 +1,7 @@
 //! A wrap child stores its line's Fill share and cross extent independently.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::{Num, Word};
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -27,7 +27,7 @@ impl Metric {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const INITIAL_WORDS: [u32; 2] = [0, 0];
+pub const INITIAL_WORDS: [Word; 2] = [0, 0];
 
 /// A dependency can return to a consumer before the wrap producer finishes.
 /// The provisional metric for that channel is zero.
@@ -41,7 +41,7 @@ pub fn ready_metric(producer_solved: bool, metric: Metric) -> Option<Metric> {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(word => ensures word == words[metric.word() as int], no_unwind))]
-pub fn read_metric(words: &[u32; 2], metric: Metric) -> u32 {
+pub fn read_metric(words: &[Word; 2], metric: Metric) -> Word {
     words[metric.word()]
 }
 
@@ -52,7 +52,7 @@ pub fn read_metric(words: &[u32; 2], metric: Metric) -> u32 {
         final(words)[1 - metric.word() as int] == old(words)[1 - metric.word() as int],
     no_unwind
 ))]
-pub fn store_metric(words: &mut [u32; 2], metric: Metric, bits: u32) {
+pub fn store_metric(words: &mut [Word; 2], metric: Metric, bits: Word) {
     words[metric.word()] = bits;
 }
 
@@ -85,7 +85,7 @@ pub fn is_start(flags: u32, mask: u32) -> bool {
         final(words)[0] == 0, final(words)[1] == 0,
     no_unwind
 ))]
-pub(crate) fn clear_parent_line(flags: &mut u32, mask: u32, words: &mut [u32; 2]) {
+pub(crate) fn clear_parent_line(flags: &mut u32, mask: u32, words: &mut [Word; 2]) {
     *flags &= !mask;
     *words = INITIAL_WORDS;
 }
@@ -96,9 +96,9 @@ pub trait CacheModel {
     type Id: Copy + Eq;
     spec fn run(&self) -> Seq<(Self::Id, bool)>;
     spec fn stop(&self) -> Option<Self::Id>;
-    spec fn cache(&self) -> Map<Self::Id, (u32, u32)>;
+    spec fn cache(&self) -> Map<Self::Id, (Word, Word)>;
     #[verifier::prophetic]
-    spec fn returned_cache(&self) -> Map<Self::Id, (u32, u32)>;
+    spec fn returned_cache(&self) -> Map<Self::Id, (Word, Word)>;
 }
 }
 
@@ -127,7 +127,7 @@ pub trait LineCache: CacheModel {
             final(self).returned_cache() == old(self).returned_cache(),
         no_unwind
     ))]
-    fn set_line_bits(&mut self, id: Self::Id, metric: Metric, bits: u32);
+    fn set_line_bits(&mut self, id: Self::Id, metric: Metric, bits: Word);
 }
 
 /// A line's ordered record borrow ends once its selected word is written.
@@ -156,7 +156,7 @@ pub(crate) fn publish_metrics<S: LineCache + ?Sized>(
     mut next: Option<S::Id>,
     stop: Option<S::Id>,
     metric: Metric,
-    bits: u32,
+    bits: Word,
 ) {
     #[cfg(verus_keep_ghost)]
     let mut consumed = wrap_lines::start_scan();
@@ -195,7 +195,7 @@ pub(crate) fn publish_metrics<S: LineCache + ?Sized>(
     }
 }
 
-/// Convert the line extent once, then publish the exact binary32 word on
+/// Convert the line extent once, then publish its exact word on
 /// the planned sibling run in its own channel.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -220,20 +220,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pending_wrap_metrics_hide_stale_nonfinite_bits() {
+    fn pending_wrap_metrics_read_zero() {
         let mut words = INITIAL_WORDS;
-        let nan = 0x7fc0_1234;
+        let share = Num::px(12).to_bits();
         let infinity = Num::NEG_INFINITY.to_bits();
-        store_metric(&mut words, Metric::Share, nan);
+        store_metric(&mut words, Metric::Share, share);
         store_metric(&mut words, Metric::Cross, infinity);
 
-        for (metric, bits) in [(Metric::Share, nan), (Metric::Cross, infinity)] {
+        for (metric, bits) in [(Metric::Share, share), (Metric::Cross, infinity)] {
             let read = |producer_solved| {
-                ready_metric(producer_solved, metric).map_or(0.0, |ready| {
+                ready_metric(producer_solved, metric).map_or(Num::ZERO, |ready| {
                     Num::from_bits(read_metric(&words, ready))
                 })
             };
-            assert_eq!(read(false).to_bits(), 0.0_f32.to_bits());
+            assert_eq!(read(false), Num::ZERO);
             assert_eq!(read(true).to_bits(), bits);
         }
     }

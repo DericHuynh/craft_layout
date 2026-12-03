@@ -17,7 +17,7 @@ impl DeepTree {
         for axis in [X, Y] {
             for kind in [Kind::Regular, Kind::Final] {
                 data.flags.set_state(axis, kind, SOLVED);
-                data.values[slot_index(axis, kind)] = 8.0;
+                data.values[slot_index(axis, kind)] = Num::px(8);
             }
         }
         data.n_placed_children = 2;

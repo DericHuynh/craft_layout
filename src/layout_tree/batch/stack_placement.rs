@@ -80,12 +80,12 @@ impl Frame {
             return true;
         }
         let [width, height] = size(&self.records[self.root]);
-        let root_rect = [[0.0, width], [0.0, height]];
+        let root_rect = [[Num::ZERO, width], [Num::ZERO, height]];
         if let Some(branch) = publish(
             source,
             self.root,
             root_rect,
-            [0.0; 2],
+            [Num::ZERO; 2],
             partial,
             &self.nodes,
             &mut self.records,
@@ -107,7 +107,7 @@ impl Frame {
             let main = usize::from(!x);
             let cross = usize::from(x);
             let origin = [edges[0][0], edges[1][0]];
-            let padding = [params.padding.x, params.padding.y];
+            let padding = [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)];
             let frame = ParentFrame {
                 edges,
                 origin,
@@ -192,7 +192,7 @@ fn publish<A: Kernel<NodeId = NodeKey>>(
             edges[0].map(|edge| edge - origin[0]),
             edges[1].map(|edge| edge - origin[1]),
         ]);
-        source.write_output_rect(node.key, Xy::new(x, y), Xy::new(local_x, local_y));
+        source.write_output_rect(node.key, Xy::new(x.map(crate::units::to_f32), y.map(crate::units::to_f32)), Xy::new(local_x.map(crate::units::to_f32), local_y.map(crate::units::to_f32)));
     }
     node.first().map(|_| Branch {
         row,
@@ -204,7 +204,7 @@ impl Frame {
     fn place_snapped_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
-        scale: Num,
+        scale: f32,
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
@@ -235,7 +235,7 @@ impl Frame {
         }
         let [width, height] = size(&self.records[self.root]);
         rows.push((self.root, usize::MAX));
-        edges.push([0.0, width, 0.0, height]);
+        edges.push([Num::ZERO, width, Num::ZERO, height]);
         let mut at = 0;
         while let Some(&(row, _)) = rows.get(at) {
             let parent = at;
@@ -253,18 +253,19 @@ impl Frame {
             else {
                 return false;
             };
+            let spacing = crate::units::from_px(spacing);
             let x = axis == Axis::X;
             let main = usize::from(!x);
             let cross = usize::from(x);
             let [left, right, top, bottom] = edges[parent];
             let raw = [[left, right], [top, bottom]];
-            let padding = [params.padding.x, params.padding.y];
+            let padding = [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)];
             let main_range = inner_range::<RustFloat>(raw[main], padding[main]);
             let cross_range = inner_range::<RustFloat>(raw[cross], padding[cross]);
             let (mut cursor, gap) = if matches!(arrangement, Arrange::Start) {
                 (main_range[0], spacing)
             } else {
-                let mut total = 0.0;
+                let mut total = Num::ZERO;
                 let mut count = 0u32;
                 let mut next = Some(child);
                 while let Some(row) = next {
@@ -278,7 +279,7 @@ impl Frame {
                     }
                 }
                 if count > 0 {
-                    total += spacing * crate::place::stack_line::between_gaps(count) as Num;
+                    total += spacing * Num::count_wide(crate::place::stack_line::between_gaps(count) as u128);
                 }
                 crate::placement_geometry::line_start_and_gap::<RustFloat>(
                     arrangement,
@@ -319,7 +320,7 @@ impl Frame {
                                 false,
                                 main_range,
                                 child_size[main],
-                                [0.0; 2],
+                                [Num::ZERO; 2],
                                 gap,
                             );
                             if x {
@@ -349,13 +350,14 @@ impl Frame {
             }
         }
 
-        crate::place::Snapper::new(scale).snap_many(edges);
+        let snapper = crate::place::Snapper::new(scale);
+        snapper.snap_many_units(edges);
         for (index, &(row, parent)) in rows.iter().enumerate() {
             let [left, right, top, bottom] = edges[index];
             let origin = if let Some(&[left, _, top, _]) = edges.get(parent) {
                 [left, top]
             } else {
-                [0.0; 2]
+                [Num::ZERO; 2]
             };
             let [abs_x, abs_y] = stable_edges::<RustFloat>([[left, right], [top, bottom]]);
             let [local_x, local_y] = stable_edges::<RustFloat>([
@@ -364,10 +366,12 @@ impl Frame {
             ]);
             if let Some(node) = self.nodes[row] {
                 self.records[row].placement = PlacementWork::Clean;
+                let ([left, right, top, bottom], [local_left, local_right, local_top, local_bottom]) = snapper.publish_pair(
+                    [abs_x[0], abs_x[1], abs_y[0], abs_y[1]], [local_x[0], local_x[1], local_y[0], local_y[1]]);
                 source.write_output_rect(
                     node.key,
-                    Xy::new(abs_x, abs_y),
-                    Xy::new(local_x, local_y),
+                    Xy::new([left, right], [top, bottom]),
+                    Xy::new([local_left, local_right], [local_top, local_bottom]),
                 );
             }
         }

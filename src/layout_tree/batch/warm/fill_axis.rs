@@ -64,7 +64,7 @@ impl FillAxis {
         let value = match self.input {
             Input::Parent(margin) => {
                 let inner = host.parent_inner(self.parent, self.axis);
-                if margin == 0.0 {
+                if margin == Num::ZERO {
                     inner
                 } else {
                     sizing_finish::inner::<RustFloat>(inner, margin)
@@ -107,12 +107,12 @@ fn pair_input(
         return None;
     }
     match regular.op {
-        DirectSize::ParentFill => Some(Input::Parent(0.0)),
+        DirectSize::ParentFill => Some(Input::Parent(Num::ZERO)),
         DirectSize::ParentFillMargins => {
             let [before, after] = crate::flow::margins(&params[regular.row as usize], first.axis);
             Some(Input::Parent(before + after))
         }
-        DirectSize::StackFill => Some(Input::Share(params[regular.row as usize].fill_weight)),
+        DirectSize::StackFill => Some(Input::Share(crate::units::from_px(params[regular.row as usize].fill_weight))),
         _ => None,
     }
 }

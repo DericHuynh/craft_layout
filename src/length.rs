@@ -18,7 +18,7 @@
 //! operation's spec.
 #![allow(unexpected_cfgs)]
 
-use crate::units::Lu;
+use crate::units::{Lu, Num};
 use crate::prepare_frame::FrameFloat;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -153,10 +153,11 @@ impl Length for Lu {
     }
 }
 
-/// Today's arithmetic: an `f32` computed with the `FrameFloat` `F`.
+/// The engine's length computed through the `FrameFloat` `F`, whose
+/// specs the unported callers' proofs are stated in.
 #[repr(transparent)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) struct Fl<F>(pub(crate) f32, pub(crate) core::marker::PhantomData<F>);
+pub(crate) struct Fl<F>(pub(crate) Num, pub(crate) core::marker::PhantomData<F>);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<F> Clone for Fl<F> {
@@ -168,7 +169,7 @@ impl<F> Copy for Fl<F> {}
 
 #[cfg(not(verus_keep_ghost))]
 impl<F> PartialEq for Fl<F> {
-    fn eq(&self, other: &Self) -> bool { self.0.to_bits() == other.0.to_bits() }
+    fn eq(&self, other: &Self) -> bool { self.0 == other.0 }
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -176,23 +177,23 @@ impl<F> core::fmt::Debug for Fl<F> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { self.0.fmt(f) }
 }
 
-/// An `f32` as an `Fl`.
+/// A length as an `Fl`.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == value, no_unwind))]
-pub(crate) fn fl<F>(value: f32) -> Fl<F> {
+pub(crate) fn fl<F>(value: Num) -> Fl<F> {
     Fl(value, core::marker::PhantomData)
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
 
-pub(crate) open spec fn fl_spec<F>(value: f32) -> Fl<F> {
+pub(crate) open spec fn fl_spec<F>(value: Num) -> Fl<F> {
     Fl(value, core::marker::PhantomData)
 }
 
 impl<F: FrameFloat> LengthSpec for Fl<F> {
-    open spec fn zero_spec() -> Fl<F> { fl_spec(0.0f32) }
+    open spec fn zero_spec() -> Fl<F> { fl_spec(Num::ZERO) }
     open spec fn infinity_spec() -> Fl<F> { fl_spec(F::decode(crate::units::WORD_INFINITY)) }
     open spec fn sum(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::sum(a.0, b.0)) }
     open spec fn difference(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::difference(a.0, b.0)) }
@@ -211,7 +212,7 @@ impl<F: FrameFloat> LengthSpec for Fl<F> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<F: FrameFloat> Length for Fl<F> {
     #[inline(always)]
-    fn zero() -> Fl<F> { fl(0.0f32) }
+    fn zero() -> Fl<F> { fl(Num::ZERO) }
     #[inline(always)]
     fn infinity() -> Fl<F> { fl(F::from_word(crate::units::WORD_INFINITY)) }
     #[inline(always)]
@@ -234,10 +235,10 @@ impl<F: FrameFloat> Length for Fl<F> {
     }
     #[cfg(not(verus_keep_ghost))]
     #[inline(always)]
-    fn from_px(px: f32) -> Fl<F> { fl(px) }
+    fn from_px(px: f32) -> Fl<F> { fl(crate::units::from_px(px)) }
     #[cfg(not(verus_keep_ghost))]
     #[inline(always)]
-    fn to_px(a: Fl<F>) -> f32 { a.0 }
+    fn to_px(a: Fl<F>) -> f32 { crate::units::to_f32(a.0) }
 }
 
 #[cfg(test)]
@@ -267,25 +268,25 @@ mod tests {
 }
 
 /// `values` as `Fl`s: where a ported kernel takes what an unported one
-/// gathered as `f32`.
+/// gathered.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures out@ == values@.map_values(|x: f32| fl_spec::<F>(x)),
+    ensures out@ == values@.map_values(|x: Num| fl_spec::<F>(x)),
     no_unwind
 ))]
-pub(crate) fn fls<F, M: crate::vec_memory::VecMemory>(values: &alloc::vec::Vec<f32>) -> alloc::vec::Vec<Fl<F>> {
+pub(crate) fn fls<F, M: crate::vec_memory::VecMemory>(values: &alloc::vec::Vec<Num>) -> alloc::vec::Vec<Fl<F>> {
     let mut out: alloc::vec::Vec<Fl<F>> = M::empty();
     let mut i = 0usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= values@.len(), out@ == values@.take(i as int).map_values(|x: f32| fl_spec::<F>(x)),
+        invariant i <= values@.len(), out@ == values@.take(i as int).map_values(|x: Num| fl_spec::<F>(x)),
         decreases values@.len() - i,
     ))]
     while i < values.len() {
         M::append(&mut out, fl(values[i]));
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(values@.take(i as int + 1).map_values(|x: f32| fl_spec::<F>(x))
-                =~= values@.take(i as int).map_values(|x: f32| fl_spec::<F>(x)).push(fl_spec::<F>(values@[i as int])));
+            assert(values@.take(i as int + 1).map_values(|x: Num| fl_spec::<F>(x))
+                =~= values@.take(i as int).map_values(|x: Num| fl_spec::<F>(x)).push(fl_spec::<F>(values@[i as int])));
         }
         i += 1;
     }

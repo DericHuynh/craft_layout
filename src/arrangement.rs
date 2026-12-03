@@ -142,9 +142,9 @@ pub(crate) fn arranged_with(layout: &ChildrenLayout, sized_x: bool, sized_y: boo
     match layout {
         ChildrenLayout::Free => Arranged::Overlay(Overlay),
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } =>
-            Arranged::Sequence(Sequence { axis: *axis, arrange: *arrange, spacing: *spacing, lines: *lines }),
+            Arranged::Sequence(Sequence { axis: *axis, arrange: *arrange, spacing: crate::units::from_px(*spacing), lines: *lines }),
         ChildrenLayout::Grid { columns, main_axis, spacing_x, spacing_y, backfill, lanes } =>
-            Arranged::Grid(Grid { columns, main_axis: *main_axis, spacing_x: *spacing_x, spacing_y: *spacing_y, backfill: *backfill, lanes: *lanes, sized_x, sized_y }),
+            Arranged::Grid(Grid { columns, main_axis: *main_axis, spacing_x: crate::units::from_px(*spacing_x), spacing_y: crate::units::from_px(*spacing_y), backfill: *backfill, lanes: *lanes, sized_x, sized_y }),
     }
 }
 
@@ -531,7 +531,7 @@ pub(crate) fn stack(layout: &ChildrenLayout) -> Option<Stack> {
     match *layout {
         ChildrenLayout::Free => None,
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } => match lines {
-            None => Some(Stack { axis, arrange, spacing }),
+            None => Some(Stack { axis, arrange, spacing: crate::units::from_px(spacing) }),
             Some(_) => None,
         },
         ChildrenLayout::Grid { columns: _, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ } => None,
@@ -547,7 +547,7 @@ pub(crate) fn wrap(layout: &ChildrenLayout) -> Option<Wrap> {
     match *layout {
         ChildrenLayout::Free => None,
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } => match lines {
-            Some(lines) => Some(Wrap { axis, arrange, spacing, lines }),
+            Some(lines) => Some(Wrap { axis, arrange, spacing: crate::units::from_px(spacing), lines }),
             None => None,
         },
         ChildrenLayout::Grid { columns: _, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ } => None,

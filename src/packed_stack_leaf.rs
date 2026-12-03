@@ -49,7 +49,7 @@ impl<I> PreparedStackLeaf<I> {
     ) -> Self {
         // The Wrap row shares the Stack row's storage and is decoded by the parent mode.
         let advance = F::add(if horizontal { size[0] } else { size[1] }, gap);
-        Self { id, size, advance, main_leading: if first_on_line { 1.0 } else { 0.0 }, cross_leading: line_height }
+        Self { id, size, advance, main_leading: if first_on_line { Num::ONE } else { Num::ZERO }, cross_leading: line_height }
     }
 
     #[inline(always)]

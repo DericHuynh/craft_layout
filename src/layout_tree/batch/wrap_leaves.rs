@@ -108,7 +108,7 @@ impl Program {
         if !crate::arrangement::greedy(&wrap.lines) {
             return None;
         }
-        let (axis, spacing, line_spacing) = (wrap.axis, wrap.spacing, wrap.lines.gap);
+        let (axis, spacing, line_spacing) = (wrap.axis, wrap.spacing, crate::units::from_px(wrap.lines.gap));
         let cross = axis.other();
         let share = operation(frame, parent, axis, Kind::EvenShare)?;
         let flow = operation(frame, parent, cross, Kind::Flow)?;
@@ -132,15 +132,16 @@ impl Program {
             let Size::Pixels(main) = params.size[axis] else {
                 return None;
             };
+            let main = crate::units::from_px(main);
             if !constant(frame, row, axis, Kind::Final, main) {
                 return None;
             }
             let rise = match params.size[cross] {
                 Size::Pixels(rise)
-                    if constant(frame, row, cross, Kind::Regular, rise)
-                        && constant(frame, row, cross, Kind::Final, rise) =>
+                    if constant(frame, row, cross, Kind::Regular, crate::units::from_px(rise))
+                        && constant(frame, row, cross, Kind::Final, crate::units::from_px(rise)) =>
                 {
-                    rise
+                    crate::units::from_px(rise)
                 }
                 Size::Fill => {
                     let regular = operation(frame, row, cross, Kind::Regular)?;
@@ -151,7 +152,7 @@ impl Program {
                     edits.try_reserve(2).ok()?;
                     edits.push((regular, Edit::Covered));
                     edits.push((final_rank, Edit::Covered));
-                    -1.0
+                    Num::px(-1)
                 }
                 _ => return None,
             };
@@ -203,9 +204,9 @@ impl Program {
                 .checked_add(leaves.len())
                 .is_some_and(|end| end <= u32::MAX as usize);
         let mut start = 0;
-        let mut width = 0.0;
-        let mut cross = 0.0_f32;
-        let mut total = 0.0;
+        let mut width = Num::ZERO;
+        let mut cross = Num::ZERO;
+        let mut total = Num::ZERO;
         for (index, leaf) in leaves.iter().enumerate() {
             let extended = if index == start {
                 leaf.main
@@ -225,7 +226,7 @@ impl Program {
                 total += run.line_spacing;
                 start = index;
                 width = leaf.main;
-                cross = 0.0;
+                cross = Num::ZERO;
             } else {
                 width = extended;
             }
@@ -247,7 +248,7 @@ impl Program {
             });
         }
         let parent = &mut host.records[run.parent];
-        parent.publish_slot(main_slot, 0.0);
+        parent.publish_slot(main_slot, Num::ZERO);
         parent.publish_slot(flow_slot, total);
         parent.prepared_placement |= NodeLayoutData::PREPARED_WRAP;
     }
@@ -274,7 +275,7 @@ impl Run {
                 record.mark_wrap_start();
             }
             record.parent_flow = [0, cross.to_bits()];
-            let rise = if leaf.cross < 0.0 {
+            let rise = if leaf.cross < Num::ZERO {
                 record.publish_slot(regular, cross);
                 record.publish_slot(final_slot, cross);
                 cross

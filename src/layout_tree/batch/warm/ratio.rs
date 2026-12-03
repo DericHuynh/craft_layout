@@ -19,7 +19,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures ({
-        let cross = F::product(available, fraction);
+        let cross = crate::units::scaled_by(available, fraction);
         let main = aspect::<F>(other_axis(axis), cross, ratio);
         out == if F::finite_word(cross) && F::finite_word(main) {
             Some(if axis is X { [cross, main] } else { [main, cross] })
@@ -30,10 +30,10 @@ use vstd::prelude::*;
 pub(crate) fn finite_sizes<F: FrameFloat>(
     axis: Axis,
     available: Num,
-    fraction: Num,
-    ratio: Num,
+    fraction: f32,
+    ratio: f32,
 ) -> Option<[Num; 2]> {
-    let cross = F::multiply(available, fraction);
+    let cross = crate::units::scale(available, fraction);
     let main = aspect_size::<F>(axis.other(), cross, ratio);
     if !F::finite(cross) || !F::finite(main) {
         return None;
@@ -105,8 +105,8 @@ pub(super) struct RatioRun {
     rows: Range<usize>,
     parent: usize,
     axis: Axis,
-    fraction: Num,
-    ratio: Num,
+    fraction: f32,
+    ratio: f32,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -162,7 +162,7 @@ impl RatioRun {
 }
 
 #[cfg(not(verus_keep_ghost))]
-fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, Num, Num)> {
+fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, f32, f32)> {
     let [f, cross, r, main, ..] = slots else {
         return None;
     };

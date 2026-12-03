@@ -41,7 +41,7 @@ pub trait Numeric: NumericModel {
 impl Numeric for Num {
     #[inline(always)]
     fn zero() -> Self {
-        0.0
+        Num::ZERO
     }
     #[inline(always)]
     fn add(self, other: Self) -> Self {
@@ -57,11 +57,7 @@ impl Numeric for Num {
     }
     #[inline(always)]
     fn unconstrained(old: Option<Self>, weight: Self) -> Self {
-        let abs_weight = if weight.is_nan() {
-            Num::INFINITY
-        } else {
-            weight.abs()
-        };
+        let abs_weight = weight.abs();
         old.map_or(abs_weight, |current| current.max(abs_weight))
     }
 }

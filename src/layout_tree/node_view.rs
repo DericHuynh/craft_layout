@@ -129,10 +129,12 @@ impl<'a, T> NodeView<'a, T> {
         use crate::{Axis, ChildrenLayout, MainAxisCellSize};
         let params = self.params();
         let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, .. } = params.children_layout else { return None };
+        use crate::units::{Num, from_px, px_pair, to_f32};
         let rect = self.layout().ok()?;
+        let rect = crate::Xy::new(px_pair(rect.x), px_pair(rect.y));
         let record = self.tree.solved_record(self.key)?;
         let lines = record.grid_lines();
-        let mut spacing = [spacing_x, spacing_y];
+        let mut spacing = [from_px(spacing_x), from_px(spacing_y)];
         let main = if matches!(main_axis, Axis::X) { 0 } else { 1 };
         let template = match columns {
             MainAxisCellSize::Tracks(tracks) => Some(tracks),
@@ -149,15 +151,15 @@ impl<'a, T> NodeView<'a, T> {
         let mut edges = [alloc::vec::Vec::new(), alloc::vec::Vec::new()];
         for axis in 0..2 {
             let range = if axis == 0 { rect.x } else { rect.y };
-            let pad = if axis == 0 { params.padding.x } else { params.padding.y };
+            let pad = px_pair(if axis == 0 { params.padding.x } else { params.padding.y });
             let flipped = if axis == 0 { params.children_origin_flipped.x } else { params.children_origin_flipped.y };
-            let inner = (range[1] - range[0] - pad[0] - pad[1]).max(0.0);
-            let along = |offset: f32, length: f32| if flipped {
+            let inner = (range[1] - range[0] - pad[0] - pad[1]).max(Num::ZERO);
+            let along = |offset: Num, length: Num| if flipped {
                 let end = range[1] - pad[1] - offset;
-                [end - length, end]
+                [end - length, end].map(to_f32)
             } else {
                 let start = range[0] + pad[0] + offset;
-                [start, start + length]
+                [start, start + length].map(to_f32)
             };
             // Across its main axis: its own rows, or the parent's it spans.
             let template = if axis == main {
@@ -193,10 +195,10 @@ impl<'a, T> NodeView<'a, T> {
                 }
                 None => {
                     let n = if axis == 0 { lines.x } else { lines.y };
-                    let count = if n.is_finite() && n >= 1.0 { n as usize } else { 1 };
-                    let cell = grid_track_size::<RustFloat>(range[1] - range[0], pad, spacing[axis], count as f32);
+                    let count = if n.is_finite() && n >= Num::ONE { n.whole() as usize } else { 1 };
+                    let cell = grid_track_size::<RustFloat>(range[1] - range[0], pad, spacing[axis], Num::count_wide(count as u128));
                     for index in 0..count {
-                        edges[axis].push(along(index as f32 * (cell + spacing[axis]), cell));
+                        edges[axis].push(along(Num::count_wide(index as u128) * (cell + spacing[axis]), cell));
                     }
                 }
             }
@@ -208,7 +210,7 @@ impl<'a, T> NodeView<'a, T> {
     /// A subgrid's window of its parent's tracks as the parent sized them
     /// from its items (`solve::resolved_subgrid_window`): its columns, or
     /// (`rows`) its rows.
-    fn resolved_window(&self, rows: bool) -> Option<(crate::GridTracks, f32)> {
+    fn resolved_window(&self, rows: bool) -> Option<(crate::GridTracks, crate::units::Num)> {
         use crate::{Axis, ChildrenLayout};
         let params = self.params();
         let parent = self.parent()?;
@@ -223,7 +225,7 @@ impl<'a, T> NodeView<'a, T> {
         let start = self.grid_cell()?[usize::from(rows)] as usize;
         let span = (*params.grid_span.component(axis)).max(1) as usize;
         let window = sized.sizes.get(start..(start + span).min(sized.sizes.len()))?;
-        let fixed: alloc::vec::Vec<crate::Track> = window.iter().map(|&size| crate::Track::px(size)).collect();
+        let fixed: alloc::vec::Vec<crate::Track> = window.iter().map(|&size| crate::Track::px(crate::units::to_f32(size))).collect();
         Some((crate::GridTracks::new(&fixed)?, sized.gap))
     }
 
@@ -236,7 +238,7 @@ impl<'a, T> NodeView<'a, T> {
         let record = self.tree.solved_record(self.key)?;
         let cell = record.grid_cell::<crate::placement_geometry::RustFloat>();
         let (main, cross) = if matches!(main_axis, Axis::X) { (cell.x, cell.y) } else { (cell.y, cell.x) };
-        let index = |v: f32| if v.is_finite() && v >= 0.0 { v as u32 } else { 0 };
+        let index = |v: crate::units::Num| if v.is_finite() && v >= crate::units::Num::ZERO { v.whole() as u32 } else { 0 };
         Some([index(main), index(cross)])
     }
 
@@ -252,11 +254,12 @@ impl<'a, T> NodeView<'a, T> {
         let rect = self.layout()?;
         let params = self.params();
         let mut facts = crate::LayoutFacts::default();
-        let kids: Vec<[[f32; 2]; 2]> = self.children().filter(in_flow).filter_map(|kid| kid.layout().ok()).map(|r| [r.x, r.y]).collect();
-        for (axis, inner) in [rect.x, rect.y].into_iter().enumerate() {
-            let pad = if axis == 0 { params.padding.x } else { params.padding.y };
+        use crate::units::{Num, px_pair};
+        let kids: Vec<[[Num; 2]; 2]> = self.children().filter(in_flow).filter_map(|kid| kid.layout().ok()).map(|r| [px_pair(r.x), px_pair(r.y)]).collect();
+        for (axis, inner) in [px_pair(rect.x), px_pair(rect.y)].into_iter().enumerate() {
+            let pad = px_pair(if axis == 0 { params.padding.x } else { params.padding.y });
             let inner = [inner[0] + pad[0], inner[1] - pad[1]];
-            let ranges: Vec<[f32; 2]> = kids.iter().map(|k| k[axis]).collect();
+            let ranges: Vec<[Num; 2]> = kids.iter().map(|k| k[axis]).collect();
             facts.overflowing[axis] = overflows::<RustFloat>(inner, &ranges);
         }
         if let Some(parent) = self.parent()
@@ -265,15 +268,15 @@ impl<'a, T> NodeView<'a, T> {
         {
             let main = |r: XyRect| if matches!(axis, Axis::X) { r.x } else { r.y };
             let flipped = if matches!(axis, Axis::X) { parent.params().children_origin_flipped.x } else { parent.params().children_origin_flipped.y };
-            let items: Vec<(NodeKey, [f32; 2])> = parent
+            let items: Vec<(NodeKey, [Num; 2])> = parent
                 .children()
                 .filter(in_flow)
-                .filter_map(|kid| kid.layout().ok().map(|r| (kid.key, main(r))))
+                .filter_map(|kid| kid.layout().ok().map(|r| (kid.key, px_pair(main(r)))))
                 // A flipped axis runs the other way: mirrored, it runs forward.
                 .map(|(key, [a, b])| (key, if flipped { [-b, -a] } else { [a, b] }))
                 .collect();
-            let starts: Vec<f32> = items.iter().map(|(_, r)| r[0]).collect();
-            let ends: Vec<f32> = items.iter().map(|(_, r)| r[1]).collect();
+            let starts: Vec<Num> = items.iter().map(|(_, r)| r[0]).collect();
+            let ends: Vec<Num> = items.iter().map(|(_, r)| r[1]).collect();
             let mut lines = alloc::vec![0u32; starts.len()];
             wrap_lines::<RustFloat>(&starts, &ends, &mut lines);
             if let Some(at) = items.iter().position(|(key, _)| *key == self.key) {
