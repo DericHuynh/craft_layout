@@ -24,7 +24,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
         .child(row().items_center()
             .item(label("Projects").text_xl().font_bold(), |it| it.flex_1())
             .child(Button::new("New project").primary().id(Ids::NewProject).on_click(move |cx| cx[creating] = true)))
-        .each_of(store.projects, move |EntryRow { cx, item }| {
+        .each_of(store.projects, move |EntryRow { cx, item, .. }| {
             let project = *item.key();
             let open = cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| i.project == project && i.status != Status::Done).count());
             row().id(Ids::ProjectRow(project)).gap_4().p_4().rounded_lg().border_1().border_color(ColorToken::Border)

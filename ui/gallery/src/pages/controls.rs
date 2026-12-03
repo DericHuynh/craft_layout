@@ -167,7 +167,7 @@ const NOTIFY: [ControlsMsg; 3] = [M::Mentions, M::DirectMessages, M::WeeklyDiges
 pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> rx::View<'b> {
     use crate::ui::rx::heading;
     let lanes = rx::grid()
-        .grid_cols(GridTemplate::auto_fill(420.0))
+        .grid_cols(GridTemplate::auto_fill(Lu::px(420)))
         .grid_lanes()
         .gap_4()
         .child(choices(cx))

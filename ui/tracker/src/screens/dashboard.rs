@@ -49,7 +49,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 .child(Button::new("Retry").ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
             .child(show(move |cx| activity.loading(cx), |_| label("Loading…").text_sm().text_color(ColorToken::MutedForeground).into()))
             .child(text(move |cx| match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() }).text_sm().text_color(ColorToken::Danger))
-            .each(move |cx| match activity.loaded(cx) { Some(Ok(lines)) => lines.clone(), _ => Vec::new() }, |line| line.clone(), |Row { cx, item }| label(cx[item].clone()).text_sm().into()))
+            .each(move |cx| match activity.loaded(cx) { Some(Ok(lines)) => lines.clone(), _ => Vec::new() }, |line| line.clone(), |Row { cx, item, .. }| label(cx[item].clone()).text_sm().into()))
         .child(grid().grid_cols(4).gap_4()
             .child(stat(0, "Open", open))
             .child(stat(1, "In progress", doing))
@@ -58,7 +58,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
         .child(grid().grid_cols(2).gap_6()
             .child(column().refine_style(card()).gap_3()
                 .child(label("Projects").font_semibold())
-                .each_of(store.projects, move |EntryRow { cx, item }| {
+                .each_of(store.projects, move |EntryRow { cx, item, .. }| {
                     let project = *item.key();
                     let progress = cx.derive(move |cx| {
                         let (all, finished) = cx.iter(store.issues).filter(|(_, i)| i.project == project).fold((0, 0), |(a, d), (_, i)| (a + 1, d + (i.status == Status::Done) as u32));
@@ -72,7 +72,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 }))
             .child(column().refine_style(card()).gap_2()
                 .child(label("My open issues").font_semibold())
-                .each_of(mine, move |EntryRow { cx, item }| {
+                .each_of(mine, move |EntryRow { cx, item, .. }| {
                     let id = *item.key();
                     row().id(Ids::MyIssue(id)).gap_2().items_center().px_2().py_1().rounded_md()
                         .hover(|s| s.bg(ColorToken::Accent))
@@ -83,7 +83,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 })))
         .child(column().refine_style(card()).gap_2()
             .child(label("Recently updated").font_semibold())
-            .each_of(recent, move |EntryRow { cx: _, item }| {
+            .each_of(recent, move |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
                 row().id(Ids::Recent(id)).gap_2().on_click(move |cx| go(cx, store, Route::Issue(id)))
                     .child(text(move |cx| cx[item].title.clone()).text_sm())

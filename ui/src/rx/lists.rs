@@ -12,7 +12,7 @@
 //! ```ignore
 //! let tasks = cx.keyed::<u32, Task>();
 //! let open = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
-//! column().each_of(open, |EntryRow { cx, item }| {
+//! column().each_of(open, |EntryRow { cx, item, .. }| {
 //!     row()
 //!         .child(text(move |cx| cx[item].title.clone()))
 //!         .child(Button::new("Done").on_click(move |cx| cx[item].done = true))
@@ -34,6 +34,8 @@ pub type Entry<'b, K, V> = craft_reactive::Entry<'b, 'static, K, V>;
 pub struct EntryRow<'a, 'c, 'b, K, V> {
     pub cx: &'a mut Sub<'c, 'b>,
     pub item: &'c Entry<'b, K, V>,
+    /// Where the row stands among those shown, from 0 ([`Row::index`]).
+    pub index: &'c Input<'static, usize>,
 }
 
 /// Which entries of a collection to show, in what order ([`Ui::filter`],
@@ -81,10 +83,10 @@ pub fn each_of<'b, K: Ord + Clone + 'static, V: 'static>(
     row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b,
 ) -> View<'b> {
     let source = shown.source();
-    each(move |cx| shown.keys(cx), |k| k.clone(), move |Row { cx, item }| {
+    each(move |cx| shown.keys(cx), |k| k.clone(), move |Row { cx, item, index }| {
         let key = cx.ctx().untracked(item).clone();
         let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
-        row(EntryRow { cx, item: entry })
+        row(EntryRow { cx, item: entry, index })
     })
 }
 

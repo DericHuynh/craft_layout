@@ -65,7 +65,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
                 let me = store.me;
                 for id in &ids { if let Some(i) = cx.ctx().get_mut(store.issues, id) { i.assignee = Some(me); } }
             })))
-        .child(column().gap_1().each_of(shown, move |EntryRow { cx, item }| issue_row(cx, store, item, picked)))
+        .child(column().gap_1().each_of(shown, move |EntryRow { cx, item, .. }| issue_row(cx, store, item, picked)))
         .into()
 }
 

@@ -19,7 +19,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 .rounded_lg()
                 .bg(ColorToken::Muted)
                 .child(row().child(label(status.to_string()).font_semibold()).item(div(), |it| it.flex_1()).child(text(move |cx| cx[count].to_string()).text_sm()))
-                .each_of(cards, move |EntryRow { cx: _, item }| {
+                .each_of(cards, move |EntryRow { cx: _, item, .. }| {
                     let id = *item.key();
                     column()
                         .id(Ids::Card(id))

@@ -55,7 +55,7 @@ fn a_branch_keeps_its_state_while_shown_and_loses_it_when_hidden() {
 fn list<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let items = cx.input(vec![1u32, 2, 3]);
     div().id(Ids::List)
-        .child(each(|cx| cx[items].clone(), |id| *id, move |Row { cx, item }| {
+        .child(each(|cx| cx[items].clone(), |id| *id, move |Row { cx, item, .. }| {
             let id = cx[item];
             div().id(Ids::Row(id))
                 .child(label(&format!("item {id}")))
@@ -126,7 +126,7 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let loaded = cx.input(String::new());
     div()
         .child(rx::button().child("open 7").id(Route::Open(7)).on_click(|cx| cx[screen] = Screen::Item(7)))
-        .child(when(|cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }, move |Row { cx: _, item: id }| {
+        .child(when(|cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }, move |Row { cx: _, item: id, .. }| {
             div().id(Route::Detail)
                 .child(text(move |cx| format!("item {}", cx[id])))
                 .child(rx::button().child("back").id(Route::Back).on_click(move |cx| cx[screen] = Screen::List))

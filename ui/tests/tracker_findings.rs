@@ -107,7 +107,7 @@ fn selections_follow_cells_and_inputs_bind_to_records() {
         column()
             .child(TextInput::new(query).id(Ids::Query))
             .child(text(move |cx| cx.iter(tasks).filter(|(_, t)| t.title.contains(cx[query].as_str())).count().to_string()).id(Ids::Shown))
-            .each_of(shown, |EntryRow { cx: _, item }| {
+            .each_of(shown, |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
                 text(move |cx| cx[item].title.clone()).id(Ids::Name(id)).into()
             })
@@ -142,7 +142,7 @@ fn windows_share_a_collection() {
     fn window(tasks: Shared<u32, Task>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> { move |cx| {
         let shared = cx.shared(&tasks);
         let open = cx.filter(shared, |_, t| !t.done);
-        column().each_of(open, |EntryRow { cx: _, item }| {
+        column().each_of(open, |EntryRow { cx: _, item, .. }| {
             let id = *item.key();
             row().child(text(move |cx| cx[item].title.clone()).id(Ids::Name(id)))
                 .child(Button::new("Done").id(Ids::Done(id)).on_click(move |cx| cx[item].done = true))
@@ -201,7 +201,7 @@ fn the_smaller_conveniences() {
         let fetch = cx.resource(|_| (), |_| async { craft_ui::tasks::sleep(100.0).await; 42 });
         column()
             .child(Select::labeled(chosen, move |cx, id| cx.get(people, id).map(|p| p.name.to_string()).unwrap_or_default()).items([1, 2, 3]).id(More::Pick))
-            .each_of(first_two, |EntryRow { cx: _, item }| { let id = *item.key(); text(move |cx| cx[item].name.to_string()).id(More::Recent(id)).into() })
+            .each_of(first_two, |EntryRow { cx: _, item, .. }| { let id = *item.key(); text(move |cx| cx[item].name.to_string()).id(More::Recent(id)).into() })
             .child(div().id(More::Bar).w(px(200.0)).child(craft_ui::rx::components::Progress::fraction(|_| Some(0.5))))
             .child(text(move |cx| match fetch.loaded(cx) { Some(n) => n.to_string(), None => "loading".into() }).id(More::Load))
             .child(div().bg(ColorToken::Card).border_color(ColorToken::Destructive))

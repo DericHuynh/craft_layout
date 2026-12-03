@@ -35,6 +35,9 @@ pub fn settle() {
         layout();
         let ran = ran | outputs();
         if !ran && !crate::rx::due() && graph::installed() && !graph::with(|graph| graph.needs_layout()).unwrap_or(false) {
+            // Settled: components that asked are told once (`Ui::on_settled`),
+            // and what they do is settled in turn.
+            if crate::rx::run_settled() { continue; }
             return;
         }
     }

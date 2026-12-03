@@ -202,7 +202,7 @@ pub mod prelude {
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
     pub use craft_layout::Axis;
     pub use crate::motion::{Motion, Props};
-    pub use craft_layout::{GridTemplate, LastLine, Track};
+    pub use craft_layout::{GridTemplate, LastLine, Lu, Track};
     pub use crate::theme::{Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
     pub use crate::view::{ElementRef, FluentBuilder, IntoText, Span, Text, TextSource, msg, msg_part, span};
     pub use crate::view::arrange::{Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};

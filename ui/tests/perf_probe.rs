@@ -74,9 +74,9 @@ fn list_scenario(scen: &str, n: usize, rows: u32) {
             .child(button().id(Go::Write).w_8().h_8().on_click(move |cx| { let k = cx[next]; cx[next] += 1; if let Some(t) = cx.ctx().get_mut(tasks, &(rows - 1 - k)) { t.rank = 0; } }))
             .child(button().id(Go::Add).w_8().h_8().on_click(move |cx| { cx[count] += 1; let id = cx[count]; cx.ctx().insert(tasks, id, Task { title: format!("Task {id}"), rank: id, done: false }); }));
         let list = if kind.starts_with("rows_each") {
-            column().each(move |cx| 0..cx[count], |i| *i, |Row { cx, item }| label(format!("Row {}", cx[item])).into())
+            column().each(move |cx| 0..cx[count], |i| *i, |Row { cx, item, .. }| label(format!("Row {}", cx[item])).into())
         } else {
-            column().each_of(sorted, |EntryRow { cx: _, item }| text(move |cx| cx[item].title.clone()).into())
+            column().each_of(sorted, |EntryRow { cx: _, item, .. }| text(move |cx| cx[item].title.clone()).into())
         };
         column().child(controls).child(list).into()
     });

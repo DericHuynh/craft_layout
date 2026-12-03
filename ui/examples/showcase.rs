@@ -113,9 +113,9 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
         )
         .child(text(move |cx| format!("{} done", cx[finished])).id(Ids::Count))
         // A row per open task; the row's item is the task itself.
-        .each_of(open, |EntryRow { cx, item }| task_row(cx, item))
+        .each_of(open, |EntryRow { cx, item, .. }| task_row(cx, item))
         // A computed list: a tick per finished task.
-        .child(row().gap_1().each(move |cx| 0..cx[finished], |i| *i, |Row { cx, item }| label("✓").id(Ids::Tick(cx[item])).text_color(ColorToken::Primary).into()))
+        .child(row().gap_1().each(move |cx| 0..cx[finished], |i| *i, |Row { cx, item, .. }| label("✓").id(Ids::Tick(cx[item])).text_color(ColorToken::Primary).into()))
         .into()
 }
 

@@ -18,8 +18,10 @@
 //!
 //! Built on those: [`Cx::writable`] (a derive you may also write, reset
 //! when its sources change), [`Cx::on_cleanup`] (undo what an effect's
-//! `apply` started), and [`Cx::resource`] (the latest output of a future
-//! restarted when its source changes, with [`Cx::is_pending`]).
+//! `apply` started), [`Cx::resource`] (the latest output of a future
+//! restarted when its source changes, with [`Cx::is_pending`]), and
+//! [`Cx::action`] with [`Cx::optimistic`] (a mutation whose optimistic
+//! writes show until it and the reloads it asked for have landed).
 //!
 //! [`root`] runs a graph once; [`App`] keeps one across events. [`model!`]
 //! gives each field of a struct its own change tracking, so
@@ -350,6 +352,18 @@ pub struct Effect<'s> {
     _brand: Invariant<'s>,
 }
 
+/// Async work that keeps an action open ([`Cx::join_action`]): plain data,
+/// to hand back to [`Cx::leave_action`] once.
+#[derive(Debug)]
+pub struct Joined(u32);
+
+/// An action started by [`Cx::action`], to stop with [`Cx::cancel_action`].
+#[derive(Clone, Copy)]
+pub struct Action<'s> {
+    task: Task<'s>,
+    group: u32,
+}
+
 /// Work started by [`Cx::task`], to stop with [`Cx::cancel`].
 #[derive(Clone, Copy)]
 pub struct Task<'s> {
@@ -507,8 +521,39 @@ pub struct Cx<'s, 'env: 's> {
     /// Handlers ([`Scoped::handler`]): slots by index, the free ones.
     handlers: Vec<scope::HandlerSlot<'s, 'env>>,
     free_handlers: Vec<u32>,
+    /// The hold of the action whose `start` or `done` is running (0: none):
+    /// optimistic writes and reloads made there join it ([`Cx::action`]).
+    action: u32,
+    /// Optimistic writes, each undone when its action's hold commits: the
+    /// hold, the cell's node, and the undo.
+    overlays: Vec<(u32, u32, Revert<'s, 'env>)>,
+    /// Optimistic writes made outside any action: undone when their
+    /// transaction ends.
+    reverts: Vec<(u32, Revert<'s, 'env>)>,
     _brand: Invariant<'s>,
     _env: PhantomData<&'env ()>,
+}
+
+/// Undoes one optimistic write.
+type Revert<'s, 'env> = Box<dyn FnOnce(&mut Cx<'s, 'env>) + 's>;
+
+/// A cell that shows its source, or what an action wrote to it while the
+/// action runs, as Solid 2.0's `createOptimistic` ([`Cx::optimistic`]).
+/// Handed out as `&'s Optimistic<T>`; read it like any cell, write it with
+/// [`Cx::set_optimistic`].
+pub struct Optimistic<'s, T> {
+    overlay: &'s Input<'s, Option<T>>,
+    view: &'s Derived<'s, T>,
+    /// The action whose write it shows (0 for one made outside actions):
+    /// only that action's end undoes it.
+    by: core::cell::Cell<u32>,
+}
+
+impl<'s, T> Read<'s> for Optimistic<'s, T> {
+    type Value = T;
+    fn node(&self) -> u32 { self.view.id }
+    fn value_ptr(&self) -> *const T { self.view.value.get() }
+    fn held_ptr(&self, held: *const u8) -> *const T { held as *const T }
 }
 
 /// A cell you write. Handed out as `&'s Input<T>`.
@@ -1520,6 +1565,9 @@ impl<'s, 'env> Cx<'s, 'env> {
             building: Vec::new(),
             handlers: Vec::new(),
             free_handlers: Vec::new(),
+            action: 0,
+            overlays: Vec::new(),
+            reverts: Vec::new(),
             _brand: PhantomData,
             _env: PhantomData,
         }
@@ -1731,7 +1779,15 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Asks a resource's question again, quietly, as Solid's `refresh`.
-    pub fn reload<T>(&mut self, res: &'s Resource<'s, T>) {
+    /// Inside an action ([`Cx::action`]) it is not quiet: the resource is
+    /// pending in the action's hold, and its answer reveals with the
+    /// action's end, as Solid's `refresh` of a target the action `affects`.
+    pub fn reload<T>(&mut self, res: &Resource<'s, T>) {
+        if self.action != 0 {
+            let graph = self.graph.get_mut();
+            let group = graph.union(res.group.get(), self.action);
+            res.group.set(group);
+        }
         self[res.reloads] += 1;
     }
 
@@ -1893,6 +1949,134 @@ impl<'s, 'env> Cx<'s, 'env> {
             stack.extend(graph.nodes[id as usize].sources.iter().map(|s| s.0));
         }
         self.transaction(|cx| for reloads in found { cx[reloads] += 1; });
+    }
+
+    /// A cell showing `source`, which an action may override until it ends,
+    /// as Solid 2.0's `createOptimistic`: a list showing an item the user
+    /// just added before the server has it.
+    ///
+    /// [`Cx::set_optimistic`] writes it. A write made inside an action
+    /// ([`Cx::action`]) shows until the action's hold commits: its future has
+    /// finished, and every resource reloaded in it has landed. It is undone
+    /// in the same round as those answers reveal, so the cell goes straight
+    /// from the optimistic value to the server's, never back to the old one.
+    /// A write made outside any action is undone when its transaction ends.
+    pub fn optimistic<T: PartialEq + Clone + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Optimistic<'s, T> {
+        let overlay = self.input(None::<T>);
+        let view = self.derive(move |cx| match &cx[overlay] { Some(value) => value.clone(), None => source(cx) });
+        let ptr = self.alloc(Optimistic { overlay, view, by: core::cell::Cell::new(0) });
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// Shows `value` in `cell` until the running action ends, or, outside
+    /// actions, until this transaction ends ([`Cx::optimistic`]).
+    pub fn set_optimistic<T: PartialEq + 's>(&mut self, cell: &Optimistic<'s, T>, value: T) {
+        let action = self.action;
+        cell.by.set(action);
+        // SAFETY: a cell of the root lives as long as the context; a scope's
+        // cell drops its pending undos when the scope ends
+        // (`Scoped::optimistic`), so no undo outlives its cell.
+        let cell: &'s Optimistic<'s, T> = unsafe { &*(cell as *const Optimistic<'s, T>) };
+        // Undone only if no later write has taken it over.
+        let revert: Revert<'s, 'env> = Box::new(move |cx: &mut Cx<'s, 'env>| if cell.by.get() == action { cell.by.set(0); cx.set(cell.overlay, None); });
+        let node = cell.view.id;
+        if action == 0 { self.reverts.push((node, revert)); } else { self.overlays.push((action, node, revert)); }
+        self.transaction(|cx| cx.set(cell.overlay, Some(value)));
+    }
+
+    /// Drops the pending undos of an optimistic cell whose scope ended.
+    pub(crate) fn forget_optimistic(&mut self, node: u32) {
+        self.overlays.retain(|o| o.1 != node);
+        self.reverts.retain(|r| r.0 != node);
+    }
+
+    /// Keeps the running action open while other async work it started
+    /// runs, as Solid's `affects`: a fetch a host library starts in an
+    /// action (its own resource type) joins it here, and leaves with
+    /// [`Cx::leave_action`] when it lands or is dropped. Outside actions,
+    /// `None`.
+    pub fn join_action(&mut self) -> Option<Joined> {
+        if self.action == 0 { return None; }
+        let graph = self.graph.get_mut();
+        let root = graph.find(self.action);
+        if graph.groups[root as usize].done { return None; }
+        graph.groups[root as usize].in_flight += 1;
+        Some(Joined(self.action))
+    }
+
+    /// Work that joined an action ([`Cx::join_action`]) is over.
+    pub fn leave_action(&mut self, joined: Joined) {
+        self.transaction(|cx| cx.end_action(joined.0));
+    }
+
+    /// A mutation, as Solid 2.0's `action`: `start` runs now, in a
+    /// transaction, and returns the future that does the work (a request to
+    /// the server); `done` runs with its output. Optimistic writes made in
+    /// `start` or `done` show until the action ends, and resources reloaded
+    /// there ([`Cx::reload`]) are pending in its hold. The action ends when
+    /// its future has finished and every one of those resources has landed:
+    /// then the answers reveal and the optimistic writes are undone, in one
+    /// round.
+    ///
+    /// ```
+    /// use std::future::ready;
+    /// craft_reactive::root(|cx| {
+    ///     let saved = cx.input(vec!["milk"]);
+    ///     let shown = cx.optimistic(|cx| cx[saved].clone());
+    ///     cx.action(|cx| {
+    ///         let mut next = cx[shown].clone();
+    ///         next.push("eggs");
+    ///         cx.set_optimistic(shown, next);
+    ///         assert_eq!(cx[shown], ["milk", "eggs"]);
+    ///         ready(())
+    ///     }, |cx, ()| cx[saved].push("eggs"));
+    ///     cx.poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+    ///     assert_eq!(cx[shown], ["milk", "eggs"]);
+    /// });
+    /// ```
+    pub fn action<T: 's, Fut: Future<Output = T> + 's>(&mut self, start: impl FnOnce(&mut Cx<'s, 'env>) -> Fut, done: impl FnOnce(&mut Cx<'s, 'env>, T) + 's) -> Action<'s> {
+        let group = self.open_action();
+        let outer = core::mem::replace(&mut self.action, group);
+        let future = self.transaction(start);
+        self.action = outer;
+        let task = self.task(future, move |cx, output| {
+            let outer = core::mem::replace(&mut cx.action, group);
+            cx.transaction(|cx| done(cx, output));
+            cx.action = outer;
+            cx.end_action(group);
+        });
+        Action { task, group }
+    }
+
+    /// Stops an action: its future is dropped and `done` does not run; its
+    /// optimistic writes are undone, and what it reloaded reveals when it
+    /// lands. An action that already ended is left alone.
+    pub fn cancel_action(&mut self, action: Action<'s>) {
+        if self.generations[action.task.index] != action.task.generation || self.tasks.get_mut().get(action.task.index).is_none_or(|t| t.is_none()) { return; }
+        self.cancel(action.task);
+        self.transaction(|cx| cx.end_action(action.group));
+    }
+
+    /// A new hold for an action, open while its future runs.
+    pub(crate) fn open_action(&mut self) -> u32 {
+        let graph = self.graph.get_mut();
+        let group = graph.new_group();
+        graph.groups[group as usize].in_flight = 1;
+        group
+    }
+
+    /// The action's own work is over: its hold commits once nothing else in
+    /// it is in flight.
+    pub(crate) fn end_action(&mut self, group: u32) {
+        let graph = self.graph.get_mut();
+        let root = graph.find(group);
+        let entry = &mut graph.groups[root as usize];
+        if entry.done { return; }
+        entry.in_flight -= 1;
+        if entry.in_flight == 0 { graph.ready.push(root); }
+        // Committed at the end of the surrounding transaction's flush.
+        self.transaction(|_| {});
     }
 
     /// A side effect: `compute` reads cells like a derive, and `apply`
@@ -2494,8 +2678,21 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.depth += 1;
         let out = f(self);
         self.depth -= 1;
-        if self.depth == 0 { self.flush(); self.free_ended(); }
+        if self.depth == 0 { self.flush(); self.free_ended(); self.revert_outside_actions(); }
         out
+    }
+
+    /// Undoes the optimistic writes made outside actions, once their
+    /// transaction has flushed: there is no action whose end they wait for.
+    fn revert_outside_actions(&mut self) {
+        while !self.reverts.is_empty() {
+            let reverts = core::mem::take(&mut self.reverts);
+            self.depth += 1;
+            for (_, revert) in reverts { revert(self); }
+            self.depth -= 1;
+            self.flush();
+            self.free_ended();
+        }
     }
 
     /// Writes `value` unless it equals the current one.
@@ -2753,6 +2950,14 @@ impl<'s, 'env> Cx<'s, 'env> {
             for signal in resources { graph.write(signal, ALL); }
             any = true;
         }
+        // Optimistic writes whose action committed are undone in the same
+        // round as its answers reveal.
+        let mut due = Vec::new();
+        let mut i = 0;
+        while i < self.overlays.len() {
+            if graph.open(self.overlays[i].0) { i += 1; } else { due.push(self.overlays.swap_remove(i).2); }
+        }
+        for revert in due { revert(self); }
         any
     }
 

@@ -62,6 +62,8 @@ pub(super) fn mount_view<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
 pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: &mut Vec<Work<'b>>) {
     match view.0 {
         Inner::Empty => {}
+        // The work is a stack: pushed last to first, mounted first to last.
+        Inner::Many(views) => for view in views.into_iter().rev() { work.push(Work::Mount(view, parent)) },
         Inner::Message(key, text) => {
             let Some(el) = create(NodeKind::Text, parent) else { return };
             graph::send(Command::Text(el, ElementText::Owned(text)));

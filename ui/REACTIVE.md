@@ -616,6 +616,37 @@ once per frame); reactive style, state styles and transitions are rules in
 the element's scope whose result goes to `set_style`, under the context
 they were built in. The engines stay as they are. See below.
 
+## Solid 2.0's newer primitives (2026-12-03)
+
+Checked against Solid 2.0's migration guide and cheatsheet:
+
+- **Shared props are cells.** A component that reads a prop in several
+  places makes it a cell of its scope once (`cx.derive`), and its closures
+  capture the `Copy` handle; an unset yes-or-no prop makes no cell
+  (`components::Flag`). Solid's advice: share a derivation through a memo.
+  (A prop trait taking a constant, a cell or a closure was tried and
+  dropped: a closure passed to it loses its argument type's inference.)
+- **`Row::index`** (and `EntryRow::index`): where a row stands, a cell that
+  moves with it, as `For`'s index. Rows re-run what reads it only when
+  their own place changes.
+- **`repeat(count, row)`**: rows by position, no keys or diffing (`Repeat`).
+- **`errored(f, ok, failed)`**: a view boundary over a `Result` (`Errored`,
+  errors as values); `Ui::catch` and `Ui::loading` are the value forms.
+  Views side by side with no element of their own are `Inner::Many`.
+- **`Ui::on_settled(f)`**: once, after the settle that laid the component
+  out (`onSettled`), from `pipeline::settle` when it has nothing left to do.
+- **`Ui::action(start, done)` and `Ui::optimistic(source)`** (`action`,
+  `createOptimistic`), on the engine's (`reactive/DESIGN_LOG.md` 41): an
+  optimistic write shows until the action's future has finished and every
+  resource reloaded in it has landed, then gives way to the server's value
+  in one step. `Resource::reload` inside an action joins it
+  (`Cx::join_action`).
+
+craft_ui's `Resource` keeps its own model (a value and a pending flag,
+the value shown while the next loads) rather than the engine's held
+resource: its tests and pages read "refreshing" from the same rule that
+shows the value, which Solid's rules would hold instead.
+
 ## Layout and style engines
 
 Both keep per-element state that comes and goes with views, today through

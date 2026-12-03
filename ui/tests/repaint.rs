@@ -857,7 +857,7 @@ fn moved_rows_repaint_exactly() {
         let order = rx::HostCell::new(core::iter::once(1000u32).chain(0..30).collect::<Vec<_>>());
         let o = order.clone();
         let mut app = WebApp::rx(360.0, 640.0, move |_| {
-            column().gap(px(3.0)).p(px(5.5)).each(move |cx| o.get(cx), |id: &u32| *id, |rx::Row { cx, item }| {
+            column().gap(px(3.0)).p(px(5.5)).each(move |cx| o.get(cx), |id: &u32| *id, |rx::Row { cx, item, .. }| {
                 let id = cx[item];
                 if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
                 rx::row().h(px(17.0 + (id % 3) as f32)).px(px(4.0)).bg(rgb(0x306090 + id * 0x050000)).rounded(px(3.0))
@@ -888,7 +888,7 @@ fn far_rows_paint_when_they_come_near() {
     for scale in [1.0f32, 1.5, 2.25] {
         let mut app = WebApp::rx(300.0, 400.0, |_| {
             column().id(Ids::List).w(px(280.0)).h(px(400.0)).overflow_y_scroll()
-                .each(|_| 0..300u32, |i| *i, |rx::Row { cx, item }| {
+                .each(|_| 0..300u32, |i| *i, |rx::Row { cx, item, .. }| {
                     let i = cx[item];
                     rx::row().h(px(20.0)).bg(rgb(0x204060 + i * 0x000101)).child(label(format!("Row {i}"))).into()
                 })
@@ -924,7 +924,7 @@ fn rows_moved_by_whole_pixels_keep_their_segments() {
         let (o, t) = (order.clone(), tall.clone());
         let mut app = WebApp::rx(360.0, 640.0, move |cx| {
             let tall = cx.derive(move |cx| t.get(cx));
-            column().gap(px(3.0)).p(px(4.0)).each(move |cx| o.get(cx), |id: &u32| *id, move |rx::Row { cx, item }| {
+            column().gap(px(3.0)).p(px(4.0)).each(move |cx| o.get(cx), |id: &u32| *id, move |rx::Row { cx, item, .. }| {
                 let id = cx[item];
                 if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
                 rx::row().id(Ids::Row(id)).style_with(move |cx, s| if cx[tall] == Some(id) { s.h(px(30.0)) } else { s.h(px(18.0)) }).px(px(4.0)).bg(rgb(0x306090)).rounded(px(3.0))

@@ -81,7 +81,8 @@ pub fn virtual_list<'b>(
                 if heights[index] != h { heights[index] = h; }
             }
         });
-        let view = row(Row { cx: &mut *r.cx, item: r.item });
+        // The item is its index in the whole list.
+        let view = row(Row { cx: &mut *r.cx, item: r.item, index: r.item });
         div().bounds(size).child(view).into()
     });
     let container = div().scroll_offset(offset).bounds(viewport)
@@ -223,7 +224,12 @@ pub fn virtual_list_by<'b, K: Ord + Clone + 'static>(
         r.cx.effect(move |cx| cx[size].height, move |cx, h| {
             if h > 0.0 && cx[heights].get(&k1) != Some(&h) { cx[heights].insert(k1.clone(), h); }
         });
-        let view = row(Row { cx: &mut *r.cx, item: r.item });
+        // Its place in the whole list, not the window: kept by the row
+        // (only the window's rows exist).
+        let index = r.cx.input(0usize);
+        let k0 = key.clone();
+        r.cx.effect(move |cx| cx[keys].iter().position(|k| *k == k0).unwrap_or(0), move |cx, at| cx.ctx().set(index, at));
+        let view = row(Row { cx: &mut *r.cx, item: r.item, index });
         let (k2, k3, k4) = (key.clone(), key.clone(), key);
         let slot = r.cx.node_ref();
         r.cx.effect(move |cx| cx[want].as_ref() == Some(&k4) && cx[slot].is_some(), move |cx, go| {

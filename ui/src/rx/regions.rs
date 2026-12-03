@@ -19,14 +19,15 @@ pub fn id_scope<'b>(key: impl crate::name::IdKey, view: impl IntoView<'b>) -> Vi
     View(Inner::IdScope(crate::name::intern(&key), Box::new(view.into_view())))
 }
 
-/// A row's context: its scope (`cx`) and its item (`item`), one argument.
+/// A row's context: its scope (`cx`), its item (`item`) and where it stands
+/// in the list (`index`), one argument.
 ///
 /// `item` is the row's own cell, which the region sets from the list each
 /// time the list changes. Writing it changes only the row's copy (the next
 /// change to the list puts the list's value back): to edit an item, write
 /// the list it came from (`cx[tasks][i].done = true`).
 /// Destructure it to read the item as any cell:
-/// `keyed(items, |Row { cx, item }| label(&cx[item].name).into())`; a rule
+/// `keyed(items, |Row { cx, item, .. }| label(&cx[item].name).into())`; a rule
 /// that should follow the item's changes reads it the same way
 /// (`text(move |cx| cx[item].name.clone())`).
 /// (One argument, not two: a closure taking the context and the item
@@ -36,6 +37,10 @@ pub fn id_scope<'b>(key: impl crate::name::IdKey, view: impl IntoView<'b>) -> Vi
 pub struct Row<'a, 'c, 'b, T: 'static> {
     pub cx: &'a mut Sub<'c, 'b>,
     pub item: &'c Input<'static, T>,
+    /// Where the row stands, from 0, as Solid's `For` index: it follows the
+    /// list as rows move, and its readers re-run only when this row's place
+    /// changes (`text(move |cx| format!("{}.", cx[index] + 1))`).
+    pub index: &'c Input<'static, usize>,
 }
 
 /// The one region primitive: a row per `(key, item)`, each its own scope,
@@ -83,6 +88,8 @@ fn in_order(standing: &[usize]) -> Vec<bool> {
 struct RowState<V> {
     child: Child<'static>,
     set: craft_reactive::HandlerId<V>,
+    /// Moves the row's index cell.
+    place: craft_reactive::HandlerId<usize>,
     tops: Vec<El>,
     value: V,
     at: usize,
@@ -124,15 +131,17 @@ fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
                     let (was_at, changed) = (row.at, row.value != *value);
                     row.at = at;
                     if changed { row.value = value.clone(); }
-                    (row.set, was_at, changed)
+                    (row.set, row.place, was_at, changed)
                 });
                 match existing {
-                    Some((set, was_at, changed)) => {
+                    Some((set, place, was_at, changed)) => {
                         standing.push(was_at);
                         if new_seen || was_at < last_at { moved = true; }
                         last_at = was_at;
-                        // Only a row whose item changed hears of it.
+                        // Only a row whose item changed hears of it, and
+                        // only one whose place changed, of that.
                         if changed { cx.call(set, value); }
+                        if was_at != at { cx.call(place, &at); }
                     }
                     None => {
                         new_seen = true;
@@ -142,16 +151,18 @@ fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
                         // elements will be what comes between it and the
                         // anchor.
                         let before = graph::with(|g| g.prev_sibling(anchor)).flatten();
-                        let (child, set) = cx.scope_in(this, |scoped| {
+                        let (child, (set, place)) = cx.scope_in(this, |scoped| {
                             let item = scoped.input(value.clone());
+                            let index = scoped.input(at);
                             let set = scoped.handler(move |cx, v: &V| if cx[item] != *v { cx[item] = v.clone() });
+                            let place = scoped.handler(move |cx, at: &usize| cx.set(index, *at));
                             // SAFETY: as in `Sub::deref`.
                             let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
                             with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
-                                let view = row(Row { cx: &mut *sub, item });
+                                let view = row(Row { cx: &mut *sub, item, index });
                                 with_insert(Some((parent, anchor)), || mount_view(sub, view, parent));
                             })));
-                            set
+                            (set, place)
                         });
                         // The row's top elements: the run it mounted just
                         // before the anchor, walked back from it (as long as
@@ -166,7 +177,7 @@ fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
                             tops.reverse();
                             tops
                         }).unwrap_or_default();
-                        rows.borrow_mut().insert(key.clone(), RowState { child, set, tops, value: value.clone(), at, seen: now });
+                        rows.borrow_mut().insert(key.clone(), RowState { child, set, place, tops, value: value.clone(), at, seen: now });
                     }
                 }
             }
@@ -233,6 +244,44 @@ pub fn presence<'b>(when: impl Fn(&Ctx) -> bool + 'b, motion: crate::motion::Mot
     })
 }
 
+/// An error boundary (Solid's `Errored`, with errors as values): `ok`'s view
+/// while `f` gives `Ok`, `failed`'s while it gives `Err`, each with the
+/// value as its row's item. Switching branch builds the other afresh, as a
+/// retry shows the content again; a new value within a branch updates its
+/// item. Rules pass an error up with `?`.
+///
+/// ```ignore
+/// errored(move |cx| cx[profile.value].clone().unwrap_or(Ok(Profile::default())),
+///     |Row { cx, item, .. }| text(move |cx| cx[item].name.clone()).into(),
+///     |Row { cx, item, .. }| row().child(text(move |cx| cx[item].to_string()))
+///         .child(Button::new("Retry").on_click(move |cx| profile.reload(cx.ctx()))).into())
+/// ```
+pub fn errored<'b, T: PartialEq + Clone + 'static, E: PartialEq + Clone + 'static>(
+    f: impl Fn(&Ctx) -> Result<T, E> + 'b,
+    ok: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b,
+    failed: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, E>) -> View<'c> + 'b,
+) -> View<'b> {
+    view(move |cx| {
+        // Computed once, read by both branches.
+        let result = cx.derive(f);
+        View(Inner::Many(alloc::vec![
+            when(move |cx| cx[result].clone().ok(), ok),
+            when(move |cx| cx[result].clone().err(), failed),
+        ]))
+    })
+}
+
+/// `count` rows, the `i`-th built by `row(cx, i)` (Solid 2.0's `Repeat`):
+/// rows are by position, with no keys or diffing; a smaller count drops
+/// the last rows, a larger one adds rows after them (a skeleton list, a
+/// row of stars).
+pub fn repeat<'b>(count: impl Fn(&Ctx) -> usize + 'b, row: impl for<'c> Fn(&mut Sub<'c, 'b>, usize) -> View<'c> + 'b) -> View<'b> {
+    keyed(move |cx| (0..count(cx)).map(|i| (i, i)), move |Row { cx, item, .. }| {
+        let i = *cx.ctx().untracked(item);
+        row(cx, i)
+    })
+}
+
 /// `then` while `when` holds; its state goes when it hides.
 pub fn show<'b>(when_: impl Fn(&Ctx) -> bool + 'b, then: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> View<'b> {
     when(move |cx| when_(cx).then_some(()), move |row| then(row.cx))
@@ -244,7 +293,7 @@ pub fn show<'b>(when_: impl Fn(&Ctx) -> bool + 'b, then: impl for<'c> Fn(&mut Su
 /// the item.
 ///
 /// ```ignore
-/// column().each(move |cx| cx[tasks].clone(), |t| t.id, |Row { cx, item }| {
+/// column().each(move |cx| cx[tasks].clone(), |t| t.id, |Row { cx, item, .. }| {
 ///     text(move |cx| cx[item].title.clone()).into()
 /// })
 /// ```

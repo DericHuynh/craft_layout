@@ -39,6 +39,21 @@ pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
     Some(out)
 }
 
+// Handlers to call once, after the settle that mounted their component
+// (`Ui::on_settled`), in the order asked.
+crate::local::window_local! {
+    pub(super) static SETTLED: RefCell<Vec<craft_reactive::HandlerId<()>>> = RefCell::new(Vec::new());
+}
+
+/// Calls the `on_settled` handlers queued so far, now that a settle has
+/// nothing left to do. Whether any ran (they may have more work for it).
+pub(crate) fn run_settled() -> bool {
+    let due = SETTLED.with(|s| core::mem::take(&mut *s.borrow_mut()));
+    if due.is_empty() { return false; }
+    with_root(|cx| cx.transaction(|cx| for id in due { cx.call(id, &()); }));
+    true
+}
+
 // A task was started or woken since the root's tasks were last polled.
 crate::local::window_local! {
     pub(super) static DUE: core::cell::Cell<bool> = core::cell::Cell::new(false);

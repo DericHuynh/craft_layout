@@ -55,7 +55,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
             ).items(people).placeholder("Unassigned").id(Ids::DetailAssignee))))
         .child(text(move |cx| cx[entry].description.clone()).text_color(ColorToken::MutedForeground))
         .child(label("Comments").font_semibold())
-        .each(move |cx| 0..cx[entry].comments.len(), |i| *i, move |Row { cx, item }| {
+        .each(move |cx| 0..cx[entry].comments.len(), |i| *i, move |Row { cx, item, .. }| {
             let at = cx[item];
             let comment = move |cx: &Ctx| cx[entry].comments.get(at).cloned();
             let author = move |cx: &Ctx| comment(cx).and_then(|c| cx.get(store.people, &c.author).map(|p| p.name.clone())).unwrap_or_default();

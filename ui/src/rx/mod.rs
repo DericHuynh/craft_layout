@@ -67,13 +67,13 @@ pub mod prelude {
     pub use crate::style::palette::tw;
     pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb};
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
-    pub use craft_layout::{Axis, GridTemplate, LastLine, Track};
+    pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
     pub use crate::motion::Motion;
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
     pub use crate::view::arrange::{AnyItem, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
     pub use super::switch::{SwitchItem, switch};
     pub use crate::view::FluentBuilder;
-    pub use super::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, lens, Ui, View, column, div, each, grid, id_scope, keyed, label, msg, msg_part, msg_text, out_of_flow, presence, Presence, portal, row, show, text, text_spans, view, when, with_theme, with_design, look, provide, provide_with, context, with_layout, with_theme_edits, with_strings, with_strings_as, with_region, with_icons, with_icons_as};
+    pub use super::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, lens, Ui, View, column, div, each, errored, grid, repeat, id_scope, keyed, label, msg, msg_part, msg_text, out_of_flow, presence, Presence, portal, row, show, text, text_spans, view, when, with_theme, with_design, look, provide, provide_with, context, with_layout, with_theme_edits, with_strings, with_strings_as, with_region, with_icons, with_icons_as};
     pub use crate::view::span;
 }
 pub use virtual_list::{Align, KeyedVirtualList, ListHandle, virtual_list, virtual_list_by};
@@ -182,17 +182,75 @@ impl<'b> Ui<'b> {
         let reloads = self.input(0u64);
         let this = self.this();
         let running: &'b core::cell::Cell<Option<Child<'static>>> = self.alloc(core::cell::Cell::new(None));
+        let joined: &'b core::cell::Cell<Option<craft_reactive::Joined>> = self.alloc(core::cell::Cell::new(None));
         self.effect(move |cx| (key(cx), cx[reloads]), move |cx, (k, _)| {
             cx[pending] = true;
             let ctx = cx.ctx();
             if let Some(old) = running.take() { ctx.dispose_scope(old); }
             let future = fetch(k);
             let (child, ()) = ctx.scope_in(this, move |scoped| {
-                ui(scoped).task(future, move |cx, v| { cx[value] = Some(v); cx[pending] = false; });
+                ui(scoped).task(future, move |cx, v| {
+                    cx[value] = Some(v);
+                    cx[pending] = false;
+                    // An action that reloaded it may end now.
+                    if let Some(j) = joined.take() { cx.ctx().leave_action(j); }
+                });
             });
             running.set(Some(child));
         });
-        self.alloc(Resource { value, pending, reloads })
+        // Gone with its fetch in flight: the action that waits on it ends.
+        self.on_cleanup(move |cx| if let Some(j) = joined.take() { cx.leave_action(j); });
+        self.alloc(Resource { value, pending, reloads, joined })
+    }
+    /// Runs `f` once, after the settle that mounted this component: its
+    /// elements are laid out, so it may read their bounds or focus one
+    /// (Solid 2.0's `onSettled`). Not if the component goes first. Undo
+    /// what it starts with [`on_cleanup`](Self::on_cleanup).
+    pub fn on_settled(&mut self, f: impl FnOnce(&mut Ui<'b>) + 'b) {
+        let once = core::cell::Cell::new(Some(f));
+        let id = self.handler(move |cx, _: &()| if let Some(f) = once.take() { f(cx) });
+        SETTLED.with(|s| s.borrow_mut().push(id));
+    }
+    /// A value that shows `source`, or what an action wrote to it while the
+    /// action runs (Solid 2.0's `createOptimistic`): a list showing an item
+    /// the user just added before the server has it. Write it with
+    /// [`set_optimistic`](Self::set_optimistic) inside [`action`](Self::action).
+    pub fn optimistic<T: PartialEq + Clone + 'static>(&mut self, source: impl Fn(&Ctx) -> T + 'b) -> &'b craft_reactive::Optimistic<'static, T> { self.0.optimistic(rule(source)) }
+    /// Shows `value` in `cell` until the running action ends (outside
+    /// actions, until this transaction ends).
+    pub fn set_optimistic<T: PartialEq + 'static>(&mut self, cell: &craft_reactive::Optimistic<'static, T>, value: T) { self.0.set_optimistic(cell, value) }
+    /// A mutation (Solid 2.0's `action`): `start` runs now and returns the
+    /// future that does the work; `done` runs with its output. Optimistic
+    /// writes made in either show until the action ends: its future has
+    /// finished, and every resource reloaded in it (`Resource::reload`) has
+    /// landed. Then the answers show and the optimistic writes are undone in
+    /// one step, so nothing flashes back to the old value. It stops when this
+    /// component goes.
+    ///
+    /// ```ignore
+    /// let shown = cx.optimistic(move |cx| cx[todos.value].clone().unwrap_or_default());
+    /// Button::new("Add").on_click(move |cx| cx.action(|cx| {
+    ///     let mut next = cx[shown].clone();
+    ///     next.push(draft.clone());
+    ///     cx.set_optimistic(shown, next);
+    ///     api.add(draft)
+    /// }, move |cx, _| todos.reload(cx.ctx())))
+    /// ```
+    pub fn action<T: 'static, F: core::future::Future<Output = T> + 'b>(&mut self, start: impl FnOnce(&mut Ui<'b>) -> F, done: impl FnOnce(&mut Ui<'b>, T) + 'b) {
+        let this = self.0.this();
+        let contexts = captured();
+        self.0.action(move |scoped| start(ui(scoped)), move |cx, output| { with_contexts(contexts, || { enter(cx, this, |cx| done(cx, output)); }); });
+        DUE.with(|due| due.set(true));
+    }
+    /// A loading boundary over a value (Solid 2.0's `Loading`): `fallback`
+    /// while something `content` reads has no first answer yet, then
+    /// `content`, kept (pending) through later reloads.
+    pub fn loading<T: PartialEq + 'b>(&mut self, content: impl Fn(&Ctx) -> T + 'b, fallback: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.loading(rule(content), rule(fallback)) }
+    /// An error boundary over a value (Solid's `Errored`, with errors as
+    /// values): `content`'s value, or `fallback`'s for its error. Rules pass
+    /// an error up with `?`. For views, [`errored`].
+    pub fn catch<T: PartialEq + 'b, E: 'b>(&mut self, content: impl Fn(&Ctx) -> Result<T, E> + 'b, fallback: impl Fn(&Ctx, &E) -> T + 'b) -> &'b Derived<'static, T> {
+        self.0.catch(rule(content), move |cx, e| fallback(cx, e))
     }
     /// A future this component owns: cancelled when it goes.
     pub fn task<T: 'static>(&mut self, future: impl core::future::Future<Output = T> + 'b, done: impl FnOnce(&mut Ui<'b>, T) + 'b) {

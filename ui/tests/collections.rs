@@ -19,7 +19,7 @@ fn a_range_gives_a_row_per_number() {
         let n = cx.input(2u32);
         column()
             .child(Button::new("More").id(Ids::More).on_click(move |cx| cx[n] += 1))
-            .each(move |cx| 0..cx[n], |i| *i, |Row { cx, item }| label(&format!("row {}", cx[item])).id(Ids::Row(cx[item])).into())
+            .each(move |cx| 0..cx[n], |i| *i, |Row { cx, item, .. }| label(&format!("row {}", cx[item])).id(Ids::Row(cx[item])).into())
             .into()
     });
     assert!(app.exists(Ids::Row(1)) && !app.exists(Ids::Row(2)));
@@ -40,7 +40,7 @@ fn rows_keep_their_state_and_edits_go_to_the_list() {
             .each(
                 move |cx| cx[tasks].iter().filter(|t| !t.done).cloned().collect::<Vec<_>>(),
                 |t| t.id,
-                move |Row { cx, item }| {
+                move |Row { cx, item, .. }| {
                     let id = cx[item].id;
                     // The row's own state: kept while its key is listed.
                     let clicks = cx.input(0u32);

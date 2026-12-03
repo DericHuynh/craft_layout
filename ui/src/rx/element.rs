@@ -47,6 +47,9 @@ pub(crate) enum Inner<'b> {
     Contexts(Contexts, Box<View<'b>>),
     /// A view with a value provided ([`provide`]).
     Provided(core::any::TypeId, Rc<dyn core::any::Any>, Box<View<'b>>),
+    /// Views side by side where this one stands, with no element of their
+    /// own: what a boundary with two branches returns.
+    Many(Vec<View<'b>>),
 }
 
 impl<'b> View<'b> {
@@ -245,11 +248,18 @@ pub struct Resource<'b, T: 'static> {
     /// Whether a fetch is in flight.
     pub pending: &'b Input<'static, bool>,
     pub(crate) reloads: &'b Input<'static, u64>,
+    /// The action a reload made inside one keeps open until the fetch lands.
+    pub(crate) joined: &'b core::cell::Cell<Option<craft_reactive::Joined>>,
 }
 
 impl<T: 'static> Resource<'_, T> {
-    /// Fetches again with the same key.
-    pub fn reload(&self, cx: &mut Ctx) { cx[self.reloads] += 1; }
+    /// Fetches again with the same key. Inside an action ([`Ui::action`])
+    /// the action waits for the answer: its optimistic writes stay until
+    /// the new value shows.
+    pub fn reload(&self, cx: &mut Ctx) {
+        if let Some(joined) = cx.join_action() && let Some(older) = self.joined.replace(Some(joined)) { cx.leave_action(older); }
+        cx[self.reloads] += 1;
+    }
     /// The value, once a fetch has landed and none is in flight (tracked):
     /// `None` while loading. With a `Result` value, `Some(Err(..))` is the
     /// failed state.

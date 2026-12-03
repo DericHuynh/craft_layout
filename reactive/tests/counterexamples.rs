@@ -79,3 +79,30 @@ fn a_derived_count_rescans_everything() {
     });
     assert_eq!(visited.get(), N * (N + 1) / 2, "quadratic in total: every insert rescans");
 }
+
+/// Action vs input + reload: an optimistic value kept in an input and
+/// cleared in the transaction that reloads the server's copy shows the old
+/// value while the reload is in flight (a reload is quiet, and the cleared
+/// input is not held with it). An action holds the clear until the reload
+/// lands (`tests/actions.rs`).
+#[test]
+fn an_optimistic_input_flashes_back_while_its_reload_is_in_flight() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::task::{Context, Waker};
+    let answer: Rc<RefCell<Option<&'static str>>> = Rc::new(RefCell::new(Some("ada")));
+    root(|cx| {
+        let a = answer.clone();
+        let name = cx.resource(|_| (), move |()| {
+            let a = a.clone();
+            std::future::poll_fn(move |_| match a.borrow_mut().take() { Some(v) => std::task::Poll::Ready(v), None => std::task::Poll::Pending })
+        });
+        let overlay = cx.input(None::<&str>);
+        let shown = cx.derive(move |cx| cx[overlay].or(cx[name]));
+        cx.poll(&mut Context::from_waker(Waker::noop()));
+        cx[overlay] = Some("grace");
+        assert_eq!(cx[shown], Some("grace"));
+        cx.transaction(|cx| { cx.reload(name); cx[overlay] = None; });
+        assert_eq!(cx[shown], Some("ada"), "flashes back to the old value");
+    });
+}

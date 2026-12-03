@@ -573,6 +573,65 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &*res }
     }
 
+    /// An optimistic cell owned by this scope ([`Cx::optimistic`]).
+    pub fn optimistic<T: PartialEq + Clone + 'b>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b crate::Optimistic<'s, T> {
+        let overlay = self.input(None::<T>);
+        let view = self.derive(move |cx| match &cx[overlay] { Some(value) => value.clone(), None => source(cx) });
+        // SAFETY: the scope's cells, given the root's lifetime for the
+        // optimistic cell's fields; it goes with the scope, which first drops
+        // its pending undos (the cleanup below).
+        let (overlay, view): (&'s Input<'s, Option<T>>, &'s Derived<'s, T>) = unsafe { (&*(overlay as *const _), &*(view as *const _)) };
+        let node = view.id;
+        self.on_cleanup(move |cx| cx.forget_optimistic(node));
+        self.alloc(crate::Optimistic { overlay, view, by: core::cell::Cell::new(0) })
+    }
+
+    /// An action owned by this scope ([`Cx::action`]): `start` runs in this
+    /// scope, and when the scope ends the action stops, its optimistic
+    /// writes undone.
+    pub fn action<T: 's, Fut: Future<Output = T> + 'b>(&mut self, start: impl FnOnce(&mut Scoped<'b, 'b, 's, 'env>) -> Fut, done: impl FnOnce(&mut Cx<'s, 'env>, T) + 'b) -> crate::Action<'s> {
+        let group = self.cx.open_action();
+        let outer = core::mem::replace(&mut self.cx.action, group);
+        let future = self.cx.transaction(|cx| start(cx.scoped()));
+        self.cx.action = outer;
+        let finished = self.alloc(core::cell::Cell::new(false));
+        let task = self.task(future, move |cx, output| {
+            finished.set(true);
+            let outer = core::mem::replace(&mut cx.action, group);
+            cx.transaction(|cx| done(cx, output));
+            cx.action = outer;
+            cx.end_action(group);
+        });
+        self.on_cleanup(move |cx| if !finished.replace(true) { cx.end_action(group) });
+        crate::Action { task, group }
+    }
+
+    /// A loading boundary owned by this scope ([`Cx::loading`]).
+    pub fn loading<T: PartialEq + 'b>(&mut self, content: impl Fn(&Cx<'s, 'env>) -> T + 'b, fallback: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Derived<'s, T> {
+        let armed = core::cell::Cell::new(true);
+        self.derive(move |cx: &Cx<'s, 'env>| -> T {
+            let new = content(cx);
+            if !armed.get() { return new; }
+            let (hold, group) = cx.take_hold();
+            if hold & crate::Hold::LOADING != 0 { return fallback(cx); }
+            armed.set(false);
+            cx.mark(hold, group);
+            new
+        })
+    }
+
+    /// An error boundary owned by this scope ([`Cx::catch`]).
+    pub fn catch<T: PartialEq + 'b, E: 'b>(&mut self, content: impl Fn(&Cx<'s, 'env>) -> Result<T, E> + 'b, fallback: impl Fn(&Cx<'s, 'env>, &E) -> T + 'b) -> &'b Derived<'s, T> {
+        self.derive(move |cx| match content(cx) {
+            Ok(value) => value,
+            Err(error) => fallback(cx, &error),
+        })
+    }
+
+    /// Shows `value` in an optimistic cell ([`Cx::set_optimistic`]).
+    pub fn set_optimistic<T: PartialEq + 's>(&mut self, cell: &crate::Optimistic<'s, T>, value: T) { self.cx.set_optimistic(cell, value) }
+    /// Asks a resource's question again ([`Cx::reload`]).
+    pub fn reload<T>(&mut self, res: &crate::Resource<'s, T>) { self.cx.reload(res) }
     /// Writes `value` unless it equals the current one ([`Cx::set`]).
     pub fn set<H: Write<'s, Value = T> + ?Sized, T: PartialEq>(&mut self, place: &H, value: T) { self.cx.set(place, value) }
     /// Inserts or replaces a key's value ([`Cx::insert`]).
