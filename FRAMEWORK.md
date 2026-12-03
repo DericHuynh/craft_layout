@@ -460,7 +460,8 @@ An **island** is the subtree under an irregular node `r`, a wrapping sequence or
   - **The solver is not at fault.** `tests/dfs_grids.rs` shows the depth-first full solve (`TreeAdapter::solve_layout`) agrees with the scheduler on random width grids with fill items. The prototype misused it: it demanded the fill items' slots one by one, while the full solve reaches them through their parent's fill pass.
   - **A second prototype** evaluated each island after the pass with the full solve's own sizing pass from its root (`sizing_pass::solve_subtree`). It failed the same way, with the same zero-height fill item, so demand order is not the cause either.
   - The difference is in the grid state the batch host keeps for the scheduler's grid-fill path (`direct_fill` with `GridFillTrack`, the grid memos), which a `TreeAdapter` full solve does not use.
-  - **So the first build step** is to find which of that state a grid fill reads in the batch host, and keep it right when the depth-first search runs there. Reverted; both prototypes are kept outside the tree.
+  - **So the first build step** is to find which of that state a grid fill reads in the batch host, and keep it right when the depth-first search runs there.
+  - **Lead (2026-12-02):** `sizing_fill::children` resolves fills only for grids by column count. A width grid's fill items take the general track path, which reads the content tracks the search keeps in `LayoutData::content_tracks`. The batch host clears these on a rebuild and otherwise serves grids from its grid memos (`grid_memo`, `GridFillTrack`). Check those tracks first. Reverted; both prototypes are kept outside the tree.
   - The prototype is kept outside the tree.
 - **Steps:**
   1. Capture one island's graph inside an ordered frame, and compute its closure. With the depth-first evaluator instead: mark an island's slots unsolved on an edit, and demand its outputs from the sweep.
