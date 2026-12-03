@@ -1,6 +1,8 @@
 //! Shared data and arithmetic for the production postorder preparation.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, MainAxisCellSize, Margin, Size, TextContent, Xy, X, Y};
 use crate::node_flags::{NodeFlags, slot_index};
 #[cfg(not(verus_keep_ghost))]
@@ -95,38 +97,38 @@ pub(crate) open spec fn remaining<I>(frame: PrepareFrame<I>) -> nat {
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) trait FrameWords {
-    spec fn word(value: f32) -> u32;
-    spec fn decode(word: u32) -> f32;
+    spec fn word(value: Num) -> crate::units::Word;
+    spec fn decode(word: crate::units::Word) -> Num;
 
     // RustFloat's bitcasts satisfy this law for every binary32 representation.
     // proofs/frame_float_native.py checks the concrete native implementation.
-    proof fn word_roundtrip(value: f32)
+    proof fn word_roundtrip(value: Num)
         ensures Self::decode(Self::word(value)) == value;
 
-    spec fn count_value(count: u32) -> f32;
-    spec fn margin_value(value: Margin) -> f32;
-    spec fn sum(left: f32, right: f32) -> f32;
-    spec fn difference(left: f32, right: f32) -> f32;
-    spec fn product(left: f32, right: f32) -> f32;
-    spec fn quotient(left: f32, right: f32) -> f32;
-    spec fn number_eq(left: f32, right: f32) -> bool;
-    spec fn at_most(left: f32, right: f32) -> bool;
-    spec fn magnitude(value: f32) -> f32;
+    spec fn count_value(count: u32) -> Num;
+    spec fn margin_value(value: Margin) -> Num;
+    spec fn sum(left: Num, right: Num) -> Num;
+    spec fn difference(left: Num, right: Num) -> Num;
+    spec fn product(left: Num, right: Num) -> Num;
+    spec fn quotient(left: Num, right: Num) -> Num;
+    spec fn number_eq(left: Num, right: Num) -> bool;
+    spec fn at_most(left: Num, right: Num) -> bool;
+    spec fn magnitude(value: Num) -> Num;
 
     /// `value` in layout units (`FRAMEWORK.md` §7): 1/64 px, rounded half to
     /// even, saturating at ±2^62 (non-finite values at the limits, NaN at
     /// 0). Sums of units are exact and associative.
-    spec fn units(value: f32) -> int;
+    spec fn units(value: Num) -> int;
     /// A sum of units in pixels (±infinity at or past the limits).
-    spec fn of_units(units: int) -> f32;
+    spec fn of_units(units: int) -> Num;
 
     // RustFloat's conversion saturates; proofs/frame_float_native.py-style
     // checks cover the native code.
-    proof fn units_bounded(value: f32)
+    proof fn units_bounded(value: Num)
         ensures -0x4000_0000_0000_0000 <= Self::units(value) <= 0x4000_0000_0000_0000;
 }
 
-pub(crate) proof fn same_float_word<F: FrameWords>(left: f32, right: f32)
+pub(crate) proof fn same_float_word<F: FrameWords>(left: Num, right: Num)
     requires F::word(left) == F::word(right),
     ensures left == right,
 {
@@ -144,60 +146,60 @@ impl<T> FrameWords for T {}
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FrameFloat: FloatBounds + FrameWords + crate::geometry::ShapeFloat {
     #[cfg_attr(verus_keep_ghost, verus_spec(pixels => ensures pixels == Self::margin_value(value), no_unwind))]
-    fn margin(value: Margin) -> f32;
+    fn margin(value: Margin) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::sum(left, right), no_unwind))]
-    fn add(left: f32, right: f32) -> f32;
+    fn add(left: Num, right: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::difference(left, right), no_unwind))]
-    fn subtract(left: f32, right: f32) -> f32;
+    fn subtract(left: Num, right: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::product(left, right), no_unwind))]
-    fn multiply(left: f32, right: f32) -> f32;
+    fn multiply(left: Num, right: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::quotient(left, right), no_unwind))]
-    fn divide(left: f32, right: f32) -> f32;
+    fn divide(left: Num, right: Num) -> Num;
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(zero => ensures zero == (Self::word(value) & 0x7fff_ffffu32 == 0), no_unwind))]
-    fn is_zero(value: f32) -> bool;
+    #[cfg_attr(verus_keep_ghost, verus_spec(zero => ensures zero == (crate::units::word_zero(Self::word(value))), no_unwind))]
+    fn is_zero(value: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(nonzero =>
-        ensures nonzero == (0u32 < Self::word(value) <= 0x7f80_0000u32), no_unwind))]
-    fn positive(value: f32) -> bool;
+        ensures nonzero == (crate::units::word_positive(Self::word(value))), no_unwind))]
+    fn positive(value: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(finite => ensures finite == Self::finite_word(value), no_unwind))]
-    fn finite(value: f32) -> bool;
+    fn finite(value: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(bits => ensures bits == Self::word(value), no_unwind))]
-    fn bits(value: f32) -> u32;
+    fn bits(value: Num) -> crate::units::Word;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value =>
         ensures Self::word(value) == word, value == Self::decode(word), no_unwind
     ))]
-    fn from_word(word: u32) -> f32;
+    fn from_word(word: crate::units::Word) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == Self::count_value(count), no_unwind))]
-    fn from_count(count: u32) -> f32;
+    fn from_count(count: u32) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures equal == Self::number_eq(left, right), no_unwind))]
-    fn equal_numbers(left: f32, right: f32) -> bool;
+    fn equal_numbers(left: Num, right: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(within => ensures within == Self::at_most(left, right), no_unwind))]
-    fn less_or_equal(left: f32, right: f32) -> bool;
+    fn less_or_equal(left: Num, right: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(before =>
         ensures before == (Self::at_most(left, right) && !Self::number_eq(left, right)), no_unwind
     ))]
-    fn less_than(left: f32, right: f32) -> bool;
+    fn less_than(left: Num, right: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(abs => ensures abs == Self::magnitude(value), no_unwind))]
-    fn absolute(value: f32) -> f32;
+    fn absolute(value: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(units => ensures units as int == Self::units(value), no_unwind))]
-    fn to_units(value: f32) -> i128;
+    fn to_units(value: Num) -> i128;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == Self::of_units(units as int), no_unwind))]
-    fn from_units(units: i128) -> f32;
+    fn from_units(units: i128) -> Num;
 }
 
 /// Layout units per pixel (`FRAMEWORK.md` §7, D1).
@@ -208,52 +210,52 @@ pub(crate) const UNIT_LIMIT: i128 = 1 << 62;
 #[cfg(not(verus_keep_ghost))]
 impl FrameFloat for RustFloat {
     #[inline(always)]
-    fn margin(value: Margin) -> f32 { value.pixels() }
+    fn margin(value: Margin) -> Num { value.pixels() }
 
     #[inline(always)]
-    fn add(left: f32, right: f32) -> f32 { left + right }
+    fn add(left: Num, right: Num) -> Num { left + right }
 
     #[inline(always)]
-    fn subtract(left: f32, right: f32) -> f32 { left - right }
+    fn subtract(left: Num, right: Num) -> Num { left - right }
 
     #[inline(always)]
-    fn multiply(left: f32, right: f32) -> f32 { left * right }
+    fn multiply(left: Num, right: Num) -> Num { left * right }
 
     #[inline(always)]
-    fn divide(left: f32, right: f32) -> f32 { left / right }
+    fn divide(left: Num, right: Num) -> Num { left / right }
 
     #[inline(always)]
-    fn is_zero(value: f32) -> bool { value == 0.0 }
+    fn is_zero(value: Num) -> bool { value == 0.0 }
 
     #[inline(always)]
-    fn positive(value: f32) -> bool { value > 0.0 }
+    fn positive(value: Num) -> bool { value > 0.0 }
 
     #[inline(always)]
-    fn finite(value: f32) -> bool { value.is_finite() }
+    fn finite(value: Num) -> bool { value.is_finite() }
 
     #[inline(always)]
-    fn bits(value: f32) -> u32 { value.to_bits() }
+    fn bits(value: Num) -> crate::units::Word { value.to_bits() }
 
     #[inline(always)]
-    fn from_word(word: u32) -> f32 { f32::from_bits(word) }
+    fn from_word(word: crate::units::Word) -> Num { Num::from_bits(word) }
 
     #[inline(always)]
-    fn from_count(count: u32) -> f32 { count as f32 }
+    fn from_count(count: u32) -> Num { count as Num }
 
     #[inline(always)]
-    fn equal_numbers(left: f32, right: f32) -> bool { left == right }
+    fn equal_numbers(left: Num, right: Num) -> bool { left == right }
 
     #[inline(always)]
-    fn less_or_equal(left: f32, right: f32) -> bool { left <= right }
+    fn less_or_equal(left: Num, right: Num) -> bool { left <= right }
 
     #[inline(always)]
-    fn less_than(left: f32, right: f32) -> bool { left < right }
+    fn less_than(left: Num, right: Num) -> bool { left < right }
 
     #[inline(always)]
-    fn absolute(value: f32) -> f32 { value.abs() }
+    fn absolute(value: Num) -> Num { value.abs() }
 
     #[inline(always)]
-    fn to_units(value: f32) -> i128 {
+    fn to_units(value: Num) -> i128 {
         if value.is_nan() { return 0; }
         let scaled = value as f64 * UNITS_PER_PIXEL;
         // Below 2^51, adding and taking away 1.5·2^52 rounds to the nearest
@@ -264,10 +266,10 @@ impl FrameFloat for RustFloat {
     }
 
     #[inline(always)]
-    fn from_units(units: i128) -> f32 {
-        if units >= UNIT_LIMIT { f32::INFINITY }
-        else if units <= -UNIT_LIMIT { f32::NEG_INFINITY }
-        else { (units as f64 / UNITS_PER_PIXEL) as f32 }
+    fn from_units(units: i128) -> Num {
+        if units >= UNIT_LIMIT { Num::INFINITY }
+        else if units <= -UNIT_LIMIT { Num::NEG_INFINITY }
+        else { (units as f64 / UNITS_PER_PIXEL) as Num }
     }
 }
 
@@ -277,7 +279,7 @@ impl FrameFloat for RustFloat {
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct KnownAxis {
     pub axis: Axis,
-    pub size: f32,
+    pub size: Num,
     // Dependency rank of the Regular slot.
     pub rank: u16,
 }
@@ -289,7 +291,7 @@ pub(crate) struct KnownAxis {
 pub(crate) struct KnownStack {
     pub own: KnownAxis,
     // The main-axis Fill share or the available cross-axis extent.
-    pub child_space: Option<f32>,
+    pub child_space: Option<Num>,
 }
 
 #[derive(Clone, Copy)]
@@ -301,11 +303,11 @@ pub(crate) struct PrepareFrame<I> {
     pub(crate) node: I,
     pub(crate) next: Option<I>,
     pub(crate) stack_axis: Option<Axis>,
-    pub(crate) spacing: f32,
+    pub(crate) spacing: Num,
     pub(crate) pixel_fit_axis: Option<Axis>,
-    pub(crate) extent: f32,
+    pub(crate) extent: Num,
     pub(crate) fit_level: u16,
-    pub(crate) fixed_cross: Option<(Axis, f32)>,
+    pub(crate) fixed_cross: Option<(Axis, Num)>,
     pub(crate) known: Option<KnownStack>,
     pub(crate) n_placed_children: u32,
     pub(crate) n_nodes: u32,
@@ -326,7 +328,7 @@ impl<I> PrepareFrame<I> {
         no_unwind
     ))]
     pub(crate) fn include_child<F: FrameFloat>(&mut self, params: &LayoutParams, child_nodes: u32, needs_solve: bool,
-        fit_child: Option<(f32, u16)>,
+        fit_child: Option<(Num, u16)>,
     ) {
         self.n_nodes = cycle_rules::add_count(self.n_nodes, child_nodes);
         if needs_solve {
@@ -391,7 +393,7 @@ pub(crate) fn summarize_child(params: &LayoutParams, n_placed: &mut u32, flags: 
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn pixel_decl(params: LayoutParams, axis: Axis) -> Option<f32> {
+pub(crate) open spec fn pixel_decl(params: LayoutParams, axis: Axis) -> Option<Num> {
     match if axis is X { params.size.x } else { params.size.y } {
         Size::Pixels(pixels) => Some(pixels),
         _ => None,
@@ -411,7 +413,7 @@ pub(crate) open spec fn pixel_final<F: FrameFloat>(
     )
 }
 
-pub(crate) open spec fn pixel_slots<F: FrameFloat>(values: [f32; N_SLOTS], axis: Axis) -> (u32, u32) {
+pub(crate) open spec fn pixel_slots<F: FrameFloat>(values: [Num; N_SLOTS], axis: Axis) -> (u32, u32) {
     (F::word(values[cycle_rules::slot_index(axis.index(), Kind::Regular) as int]),
      F::word(values[cycle_rules::slot_index(axis.index(), Kind::Final) as int]))
 }
@@ -446,7 +448,7 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
 ))]
 fn seed_axis<F: FrameFloat>(
     params: &LayoutParams, axis: Axis, width_grid_axis: Option<Axis>,
-    flags: &mut u32, values: &mut [f32; N_SLOTS],
+    flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
     let regular = slot_index(axis, Kind::Regular);
@@ -490,7 +492,7 @@ fn seed_axis<F: FrameFloat>(
 ))]
 pub(crate) fn seed_pixels<F: FrameFloat>(
     params: &LayoutParams, width_grid_axis: Option<Axis>,
-    flags: &mut u32, values: &mut [f32; N_SLOTS],
+    flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) -> bool {
     let x = seed_axis::<F>(params, X, width_grid_axis, flags, values);
     let y = seed_axis::<F>(params, Y, width_grid_axis, flags, values);
@@ -538,7 +540,7 @@ pub(crate) fn pixel_fit(params: &LayoutParams, stack_axis: Option<Axis>) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn stack_cross_pixels<F: FrameFloat>(
     params: &LayoutParams, mode: ChildrenLayout,
-) -> Option<(Axis, f32)> {
+) -> Option<(Axis, Num)> {
     let ChildrenLayout::Sequence { axis, lines: None, arrange: _, spacing: _ } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
@@ -570,12 +572,12 @@ impl<I> PrepareFrame<I> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn publish_fit<F: FrameFloat>(
-    axis: Axis, child_extent: f32, image: Option<Xy<f32>>, stack_axis: Option<Axis>,
-    spacing: f32, count: u32, padding: f32, flags: &mut u32, values: &mut [f32; N_SLOTS],
+    axis: Axis, child_extent: Num, image: Option<Xy<Num>>, stack_axis: Option<Axis>,
+    spacing: Num, count: u32, padding: Num, flags: &mut u32, values: &mut [Num; N_SLOTS],
 ) {
     let own = match image { Some(extent) => F::max(0.0, *extent.component(axis)), None => 0.0 };
     let gaps = match stack_axis {
-        Some(main) if main.index() == axis.index() => spacing * F::max(count as f32 - 1.0, 0.0),
+        Some(main) if main.index() == axis.index() => spacing * F::max(count as Num - 1.0, 0.0),
         _ => 0.0,
     };
     let index = slot_index(axis, Kind::Regular);
@@ -594,10 +596,10 @@ mod unit_tests {
         for i in 0..200_000u32 {
             x ^= x << 13; x ^= x >> 7; x ^= x << 17;
             let v = match i % 4 {
-                0 => f32::from_bits(x as u32),
-                1 => (x % 100_000) as f32 / 128.0,
-                2 => -((x % 1_000_000) as f32) / 64.0 - 1.0 / 128.0,
-                _ => (x % 10_000_000) as f32 * 0.37,
+                0 => Num::from_bits(x as u32),
+                1 => (x % 100_000) as Num / 128.0,
+                2 => -((x % 1_000_000) as Num) / 64.0 - 1.0 / 128.0,
+                _ => (x % 10_000_000) as Num * 0.37,
             };
             if !v.is_finite() { continue; }
             let want = libm::rint(v as f64 * 64.0);

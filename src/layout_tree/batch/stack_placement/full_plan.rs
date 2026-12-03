@@ -2,6 +2,8 @@
 //! Consume physical leaves in preorder and keep only live ancestor cursors.
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{
     Axis, ChildrenLayout, Edges, Frame, NodeKey, NodeLayoutData, PlacementWork, Pos, RustFloat,
@@ -21,23 +23,23 @@ enum Flow {
 #[derive(Clone, Copy, Debug)]
 struct Style {
     flow: Flow,
-    padding: [f32; 2],
-    spacing: f32,
+    padding: [Num; 2],
+    spacing: Num,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Cursor {
     flow: Flow,
-    start: [f32; 2],
-    origin: [f32; 2],
-    spacing: f32,
+    start: [Num; 2],
+    origin: [Num; 2],
+    spacing: Num,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct StackMargins {
-    leading: f32,
-    trailing: f32,
-    cross: f32,
+    leading: Num,
+    trailing: Num,
+    cross: Num,
 }
 
 impl StackMargins {
@@ -73,7 +75,7 @@ impl Cursor {
     }
 
     #[inline(always)]
-    fn next(&mut self, [width, height]: [f32; 2]) -> Edges {
+    fn next(&mut self, [width, height]: [Num; 2]) -> Edges {
         let [left, top] = self.start;
         match self.flow {
             Flow::Free => {}
@@ -84,7 +86,7 @@ impl Cursor {
     }
 
     #[inline(always)]
-    fn next_with_margin<const X: bool>(&mut self, size: [f32; 2], margin: StackMargins) -> Edges {
+    fn next_with_margin<const X: bool>(&mut self, size: [Num; 2], margin: StackMargins) -> Edges {
         let (main, cross) = if X { (0, 1) } else { (1, 0) };
         let leading = with_margin(self.start[main], margin.leading);
         let side_start = with_margin(self.start[cross], margin.cross);
@@ -95,7 +97,7 @@ impl Cursor {
     }
 
     #[inline(always)]
-    fn next_with_flow_margin(&mut self, size: [f32; 2], margin: StackMargins) -> Edges {
+    fn next_with_flow_margin(&mut self, size: [Num; 2], margin: StackMargins) -> Edges {
         match self.flow {
             Flow::Free => self.next(size),
             Flow::X => self.next_with_margin::<true>(size, margin),
@@ -114,7 +116,7 @@ enum SizeInput {
 #[derive(Clone, Copy, Debug)]
 enum RunSize {
     Varying,
-    Constant([f32; 2]),
+    Constant([Num; 2]),
     Shared,
 }
 
@@ -204,7 +206,7 @@ fn size_input(frame: &Frame, row: usize, axis: Axis) -> Option<SizeInput> {
         }),
         DirectSize::ParentFillMargins => Some(SizeInput::ParentFillMargins {
             parent,
-            margins: margins(params, axis).map(f32::to_bits),
+            margins: margins(params, axis).map(Num::to_bits),
         }),
         _ => None,
     }
@@ -314,7 +316,7 @@ impl FullPlan {
             let len = u32::try_from(count).ok()?;
             let size = match inputs {
                 Some([SizeInput::Constant(x), SizeInput::Constant(y)]) => {
-                    RunSize::Constant([f32::from_bits(x), f32::from_bits(y)])
+                    RunSize::Constant([Num::from_bits(x), Num::from_bits(y)])
                 }
                 Some(_) => RunSize::Shared,
                 None => RunSize::Varying,
@@ -516,7 +518,7 @@ fn margin_run<A: Kernel<NodeId = NodeKey>, const X: bool, const CLEAN: bool>(
     records: &mut [NodeLayoutData],
     cursor: &mut Cursor,
     margins: &[StackMargins],
-    uniform: Option<[f32; 2]>,
+    uniform: Option<[Num; 2]>,
 ) {
     if let Some(size) = uniform {
         fixed_run::<A, X, CLEAN, true>(source, keys, records, cursor, size, margins[0]);
@@ -543,7 +545,7 @@ fn fixed_run<
     keys: &[NodeKey],
     records: &mut [NodeLayoutData],
     cursor: &mut Cursor,
-    size: [f32; 2],
+    size: [Num; 2],
     margin: StackMargins,
 ) {
     let (main, cross) = if X { (0, 1) } else { (1, 0) };
@@ -585,7 +587,7 @@ fn emit<A: Kernel<NodeId = NodeKey>>(
     key: NodeKey,
     record: &mut NodeLayoutData,
     raw: Edges,
-    origin: [f32; 2],
+    origin: [Num; 2],
 ) {
     if record.placement != PlacementWork::Clean {
         record.placement = PlacementWork::Clean;
@@ -598,7 +600,7 @@ fn emit_edges<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     key: NodeKey,
     raw: Edges,
-    [left, top]: [f32; 2],
+    [left, top]: [Num; 2],
 ) {
     let [x, y] = stable_edges::<RustFloat>(raw);
     let [local_x, local_y] = stable_edges::<RustFloat>([

@@ -1,6 +1,8 @@
 //! Packed slot state and rank changes during one sizing visit.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::{cycle_rules, store_size, Request, StoredSize};
 use crate::declarations::Axis;
 use crate::node_data::NodeLayoutData;
@@ -22,7 +24,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct OpenSlot<I> {
     pub(crate) slot: Request<I>,
-    previous: f32,
+    previous: Num,
     outer_level: u16,
 }
 
@@ -30,13 +32,13 @@ pub(crate) struct OpenSlot<I> {
 verus! {
 impl<I> OpenSlot<I> {
     pub(crate) closed spec fn requested(self) -> Request<I> { self.slot }
-    pub(crate) closed spec fn saved_value(self) -> f32 { self.previous }
+    pub(crate) closed spec fn saved_value(self) -> Num { self.previous }
     pub(crate) closed spec fn saved_level(self) -> u16 { self.outer_level }
 }
 
 pub(crate) trait PhaseModel<I> {
     spec fn phase_records(&self) -> spec_fn(I) -> NodeLayoutData;
-    spec fn provisional() -> [f32; N_SLOTS];
+    spec fn provisional() -> [Num; N_SLOTS];
     spec fn dependency_level(&self) -> u16;
 }
 
@@ -98,7 +100,7 @@ pub(crate) trait PhaseAccess: PhaseModel<Self::Id> {
     fn edit_record(&mut self, node: Self::Id) -> &mut NodeLayoutData;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(values => ensures *values == Self::provisional(), no_unwind))]
-    fn initial_values() -> &'static [f32; N_SLOTS];
+    fn initial_values() -> &'static [Num; N_SLOTS];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(level =>
         ensures *level == old(self).dependency_level(), final(self).dependency_level() == *final(level),

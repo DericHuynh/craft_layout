@@ -2,6 +2,8 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size, X, Y};
 use crate::fill_budget;
@@ -45,11 +47,11 @@ pub(crate) open spec fn exact_pair<I>(order: Order<I>, parent: I) -> bool {
     crate::placement::node::PlacementLinks::from_order(order).leaf_pair(parent).is_some()
 }
 
-pub(crate) open spec fn uniform_size(axis: Axis, width: f32, height: f32, share: f32) -> [f32; 2] {
+pub(crate) open spec fn uniform_size(axis: Axis, width: Num, height: Num, share: Num) -> [Num; 2] {
     if axis is X { [share, height] } else { [width, share] }
 }
 
-pub(crate) open spec fn size_words<F: FrameWords>(size: [f32; 2]) -> [u32; 2] {
+pub(crate) open spec fn size_words<F: FrameWords>(size: [Num; 2]) -> [u32; 2] {
     [F::word(size[0]), F::word(size[1])]
 }
 
@@ -188,7 +190,7 @@ fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) 
     no_unwind
 ))]
 fn finish_parent<T: Records + ?Sized>(
-    tree: &mut T, parent: T::Id, axis: Axis, width: f32, height: f32, share: f32, count: u32,
+    tree: &mut T, parent: T::Id, axis: Axis, width: Num, height: Num, share: Num, count: u32,
     pair: bool,
 ) -> Summary {
     let mut data = T::empty_record();
@@ -241,11 +243,11 @@ fn finish_parent<T: Records + ?Sized>(
     no_unwind
 ))]
 fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
-    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: f32, height: f32, expected: u32,
+    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Num, height: Num, expected: u32,
     ids: &mut Vec<T::Id>,
 ) -> Option<Summary> {
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
-    let share = fill_budget::share(main, 0.0, expected as f32);
+    let share = fill_budget::share(main, 0.0, expected as Num);
     if !T::Float::finite(share) { return None; }
     let mut data = T::empty_record();
     data.publish_axis(axis.other(), cross, cross, 2);
@@ -364,7 +366,7 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
     no_unwind
 ))]
 fn prepare_unit_queue<T: StartActions + ?Sized>(
-    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: f32, height: f32, expected: u32,
+    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Num, height: Num, expected: u32,
 ) -> Option<Summary> {
     let mut ids = T::LeafMemory::take(&mut tree.packed_stack_leaves().uniform_ids);
     T::LeafMemory::clear(&mut ids);
@@ -405,7 +407,7 @@ fn prepare_unit_queue<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn return_uniform_ids<T: StartActions + ?Sized>(
-    tree: &mut T, parent: T::Id, mut ids: Vec<T::Id>, size: Option<[f32; 2]>,
+    tree: &mut T, parent: T::Id, mut ids: Vec<T::Id>, size: Option<[Num; 2]>,
 ) {
     if let Some(size) = size {
         tree.packed_stack_leaves().uniform_run = Some((parent, size));
@@ -426,7 +428,7 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
     },
     no_unwind
 ))]
-fn fixed_size(params: &LayoutParams, cross: Axis) -> Option<[f32; 2]> {
+fn fixed_size(params: &LayoutParams, cross: Axis) -> Option<[Num; 2]> {
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     if params.disabled || params.free_placement || params.reframed() || !no_bounds(params) || !zero_margins(params)
         || !crate::arrangement::lineless(&params.children_layout)
@@ -593,7 +595,7 @@ fn prepare_fixed_queue<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_two<T: Records + ?Sized>(
-    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: f32, height: f32,
+    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Num, height: Num,
 ) -> Option<Summary> {
     let second = next_child(tree, parent, first)?;
     if next_child(tree, parent, second).is_some() { return None; }
@@ -801,7 +803,7 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
     }
 
     fn words(rect: XyRect) -> [u32; 4] {
-        [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(f32::to_bits)
+        [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(Num::to_bits)
     }
 
     impl Kernel for Fixture {

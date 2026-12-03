@@ -1,5 +1,7 @@
 //! A wrap child stores its line's Fill share and cross extent independently.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -208,7 +210,7 @@ pub(crate) fn publish_metrics<S: LineCache + ?Sized>(
     no_unwind
 ))]
 pub(crate) fn publish_line<S: LineCache + ?Sized, F: FrameFloat>(
-    cache: &mut S, first: Option<S::Id>, stop: Option<S::Id>, metric: Metric, value: f32,
+    cache: &mut S, first: Option<S::Id>, stop: Option<S::Id>, metric: Metric, value: Num,
 ) {
     publish_metrics(cache, first, stop, metric, F::bits(value));
 }
@@ -221,14 +223,14 @@ mod tests {
     fn pending_wrap_metrics_hide_stale_nonfinite_bits() {
         let mut words = INITIAL_WORDS;
         let nan = 0x7fc0_1234;
-        let infinity = f32::NEG_INFINITY.to_bits();
+        let infinity = Num::NEG_INFINITY.to_bits();
         store_metric(&mut words, Metric::Share, nan);
         store_metric(&mut words, Metric::Cross, infinity);
 
         for (metric, bits) in [(Metric::Share, nan), (Metric::Cross, infinity)] {
             let read = |producer_solved| {
                 ready_metric(producer_solved, metric).map_or(0.0, |ready| {
-                    f32::from_bits(read_metric(&words, ready))
+                    Num::from_bits(read_metric(&words, ready))
                 })
             };
             assert_eq!(read(false).to_bits(), 0.0_f32.to_bits());

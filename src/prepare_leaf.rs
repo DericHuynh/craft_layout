@@ -1,6 +1,8 @@
 //! Preparation of leaf slots that need no further read from the solver.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{Axis, LayoutParams, Size, X, Y};
 use crate::node_data::NodeLayoutData;
 use crate::prepare_frame::FrameFloat;
@@ -31,11 +33,11 @@ pub(crate) open spec fn other_axis(axis: Axis) -> Axis {
     if axis is X { Y } else { X }
 }
 
-pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: f32, ratio: f32) -> f32 {
+pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: Num, ratio: Num) -> Num {
     if main is X { F::product(cross, ratio) } else { F::quotient(cross, ratio) }
 }
 
-pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross: Axis, inner: f32) -> Option<f32> {
+pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross: Axis, inner: Num) -> Option<Num> {
     // A turned leaf reads its stack on its other axis: no shortcut.
     if params.reframed() { None } else {
     match on_axis(params.size, cross) {
@@ -46,7 +48,7 @@ pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross
     }
 }
 
-pub(crate) open spec fn stack_regular<F: FrameFloat>(params: LayoutParams, main: Axis, cross: f32) -> Option<(f32, bool)> {
+pub(crate) open spec fn stack_regular<F: FrameFloat>(params: LayoutParams, main: Axis, cross: Num) -> Option<(Num, bool)> {
     match on_axis(params.size, main) {
         Size::Pixels(size) => Some((size, true)),
         Size::AspectRatio(ratio) => Some((aspect::<F>(main, cross, ratio), false)),
@@ -54,7 +56,7 @@ pub(crate) open spec fn stack_regular<F: FrameFloat>(params: LayoutParams, main:
     }
 }
 
-pub(crate) open spec fn solved_axis_pair(data: NodeLayoutData, axis: Axis, size: f32, level: u16) -> bool {
+pub(crate) open spec fn solved_axis_pair(data: NodeLayoutData, axis: Axis, size: Num, level: u16) -> bool {
     let regular = cycle_rules::slot_index(axis.index(), Kind::Regular) as int;
     let resolved = cycle_rules::slot_index(axis.index(), Kind::Final) as int;
     &&& data.values@[regular] == size && data.values@[resolved] == size
@@ -96,7 +98,7 @@ pub(crate) open spec fn solved_axis_bits(axis: Axis) -> u32 {
     },
     no_unwind
 ))]
-fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: f32) -> Option<f32> {
+fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Num) -> Option<Num> {
     if params.reframed() { return None; }
     let size = match *params.size.component(cross) {
         // In or out of the flow, a Fill is the parent's box less its
@@ -114,7 +116,7 @@ fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: f3
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == aspect::<F>(main, cross, ratio), no_unwind))]
-pub(crate) fn aspect_size<F: FrameFloat>(main: Axis, cross: f32, ratio: f32) -> f32 {
+pub(crate) fn aspect_size<F: FrameFloat>(main: Axis, cross: Num, ratio: Num) -> Num {
     if matches!(main, X) { F::multiply(cross, ratio) } else { F::divide(cross, ratio) }
 }
 
@@ -146,8 +148,8 @@ impl NodeLayoutData {
         no_unwind
     ))]
     pub(crate) fn seed_ready_stack_leaf<F: FrameFloat>(
-        &mut self, params: &LayoutParams, cross: Axis, inner_cross: f32,
-    ) -> Option<(f32, bool)> {
+        &mut self, params: &LayoutParams, cross: Axis, inner_cross: Num,
+    ) -> Option<(Num, bool)> {
         let main = cross.other();
         let main_size = *params.size.component(main);
         if !matches!(main_size, Size::Pixels(_) | Size::AspectRatio(_))
@@ -190,7 +192,7 @@ impl NodeLayoutData {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-    pub(crate) fn seed_stack_leaf<F: FrameFloat>(&mut self, params: &LayoutParams, cross: Axis, inner_cross: f32) -> bool {
+    pub(crate) fn seed_stack_leaf<F: FrameFloat>(&mut self, params: &LayoutParams, cross: Axis, inner_cross: Num) -> bool {
         if params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some() { return false; }
         let Some(cross_size) = stack_leaf_cross::<F>(params, cross, inner_cross) else { return false; };
         // The parent's pixel Regular and Final have levels zero and one.
@@ -236,7 +238,7 @@ mod tests {
                 assert!(independent);
                 assert_eq!(pixels.to_bits(), (-0.0f32).to_bits());
                 assert_eq!(actual.flags, expected.flags);
-                assert_eq!(actual.values.map(f32::to_bits), expected.values.map(f32::to_bits));
+                assert_eq!(actual.values.map(Num::to_bits), expected.values.map(Num::to_bits));
                 
             }
         }

@@ -1,4 +1,6 @@
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Frame, Node, NodeKey};
 use crate::place::placement_modes::{Frame as ParentFrame, StackMath, stack_item, zero_margins};
@@ -8,7 +10,7 @@ use crate::placement_work::PlacementWork;
 use crate::solve::{Kind, slot_index};
 use crate::{Arrange, Axis, ChildrenLayout, NodeLayoutData, Pos, Kernel, Xy};
 
-type Edges = [[f32; 2]; 2];
+type Edges = [[Num; 2]; 2];
 
 mod full_plan;
 
@@ -26,7 +28,7 @@ pub(super) struct StackPlacement {
     snapped_eligible: Option<bool>,
     full_plan: full_plan::FullPlan,
     rows: Vec<(usize, usize)>,
-    edges: Vec<[f32; 4]>,
+    edges: Vec<[Num; 4]>,
 }
 
 impl StackPlacement {
@@ -160,7 +162,7 @@ impl Frame {
 }
 
 #[inline(always)]
-fn size(record: &NodeLayoutData) -> [f32; 2] {
+fn size(record: &NodeLayoutData) -> [Num; 2] {
     [
         record.values[slot_index(Axis::X, Kind::Final)],
         record.values[slot_index(Axis::Y, Kind::Final)],
@@ -172,7 +174,7 @@ fn publish<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     row: usize,
     edges: Edges,
-    origin: [f32; 2],
+    origin: [Num; 2],
     partial: bool,
     nodes: &[Option<Node>],
     records: &mut [NodeLayoutData],
@@ -202,7 +204,7 @@ impl Frame {
     fn place_snapped_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
-        scale: f32,
+        scale: Num,
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
@@ -276,7 +278,7 @@ impl Frame {
                     }
                 }
                 if count > 0 {
-                    total += spacing * crate::place::stack_line::between_gaps(count) as f32;
+                    total += spacing * crate::place::stack_line::between_gaps(count) as Num;
                 }
                 crate::placement_geometry::line_start_and_gap::<RustFloat>(
                     arrangement,

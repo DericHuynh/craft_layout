@@ -1,6 +1,8 @@
 //! The exact size words for one percentage and aspect-ratio run.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{Axis, X};
 use crate::node_data::NodeLayoutData;
 use crate::prepare_frame::FrameFloat;
@@ -27,10 +29,10 @@ use vstd::prelude::*;
 ))]
 pub(crate) fn finite_sizes<F: FrameFloat>(
     axis: Axis,
-    available: f32,
-    fraction: f32,
-    ratio: f32,
-) -> Option<[f32; 2]> {
+    available: Num,
+    fraction: Num,
+    ratio: Num,
+) -> Option<[Num; 2]> {
     let cross = F::multiply(available, fraction);
     let main = aspect_size::<F>(axis.other(), cross, ratio);
     if !F::finite(cross) || !F::finite(main) {
@@ -45,7 +47,7 @@ pub(crate) fn finite_sizes<F: FrameFloat>(
 
 #[cfg(verus_keep_ghost)]
 verus! {
-    pub(crate) open spec fn written(record: NodeLayoutData, size: [f32; 2], after: NodeLayoutData) -> bool {
+    pub(crate) open spec fn written(record: NodeLayoutData, size: [Num; 2], after: NodeLayoutData) -> bool {
         let phase = cycle_rules::SOLVED;
         let f0 = cycle_rules::phase_word(record.flags.0, 0, phase);
         let f1 = cycle_rules::phase_word(f0, 1, phase);
@@ -63,7 +65,7 @@ verus! {
     ensures written(*old(record), size, *final(record)),
     no_unwind
 ))]
-fn publish(record: &mut NodeLayoutData, size: [f32; 2]) {
+fn publish(record: &mut NodeLayoutData, size: [Num; 2]) {
     record.publish_slot(0, size[0]);
     record.publish_slot(1, size[1]);
     record.publish_slot(2, size[0]);
@@ -77,7 +79,7 @@ fn publish(record: &mut NodeLayoutData, size: [f32; 2]) {
         forall |index: int| 0 <= index < final(records)@.len() ==> written(old(records)@[index], size, #[trigger] final(records)@[index]),
     no_unwind
 ))]
-pub(crate) fn publish_run(records: &mut [NodeLayoutData], size: [f32; 2]) {
+pub(crate) fn publish_run(records: &mut [NodeLayoutData], size: [Num; 2]) {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant records@.len() == old(records)@.len(), index <= records@.len(),
@@ -103,8 +105,8 @@ pub(super) struct RatioRun {
     rows: Range<usize>,
     parent: usize,
     axis: Axis,
-    fraction: f32,
-    ratio: f32,
+    fraction: Num,
+    ratio: Num,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -160,7 +162,7 @@ impl RatioRun {
 }
 
 #[cfg(not(verus_keep_ghost))]
-fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, f32, f32)> {
+fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, Num, Num)> {
     let [f, cross, r, main, ..] = slots else {
         return None;
     };

@@ -1,4 +1,6 @@
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 
@@ -48,7 +50,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     /// transform (`geometry::footprint`); `None` for any other node, whose
     /// slot is its box.
     #[inline(always)]
-    fn slot_of(&self, id: T::NodeId) -> Option<[f32; 2]> {
+    fn slot_of(&self, id: T::NodeId) -> Option<[Num; 2]> {
         let params = self.tree.node_layout_params(id);
         if !params.reframed() { return None; }
         let [w, h] = crate::placement_adapter::size(self.tree, id);
@@ -62,7 +64,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     /// insets from the slot to that box, `(slot − own) / 2` on each axis
     /// (negative where its box reaches past the slot).
     #[inline(always)]
-    fn turn_insets(&self, id: T::NodeId) -> Option<[f32; 2]> {
+    fn turn_insets(&self, id: T::NodeId) -> Option<[Num; 2]> {
         let [sw, sh] = self.slot_of(id)?;
         let [w, h] = crate::placement_adapter::size(self.tree, id);
         Some([(sw - w) * 0.5, (sh - h) * 0.5])
@@ -73,7 +75,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
 /// (swapped for a turned child) and whether it still needs writing.
 #[derive(Clone, Copy)]
 pub(crate) struct StackView {
-    size: [f32; 2],
+    size: [Num; 2],
     dirty: bool,
 }
 
@@ -81,7 +83,7 @@ impl placement_modes::StackDataModel for StackView {}
 
 impl placement_modes::StackData for StackView {
     #[inline(always)]
-    fn stack_size(&self) -> [f32; 2] { self.size }
+    fn stack_size(&self) -> [Num; 2] { self.size }
 
     #[inline(always)]
     fn dirty(&self) -> bool { self.dirty }
@@ -114,7 +116,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
     }
 
     #[inline(always)]
-    fn subtract_edges(left: f32, right: f32) -> f32 { left - right }
+    fn subtract_edges(left: Num, right: Num) -> Num { left - right }
 
     #[inline(always)]
     fn write(&mut self, node: T::NodeId, absolute: placement_node::Edges, local: placement_node::Edges) {
@@ -146,7 +148,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn disabled(&self, id: T::NodeId) -> bool { self.tree.node_layout_params(id).disabled }
 
     #[inline(always)]
-    fn size(&self, id: T::NodeId) -> [f32; 2] {
+    fn size(&self, id: T::NodeId) -> [Num; 2] {
         // A reframed node's slot (`slot_of`).
         match self.slot_of(id) { Some(slot) => slot, None => crate::placement_adapter::size(self.tree, id) }
     }
@@ -162,7 +164,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn margins(&self, id: T::NodeId, x: bool) -> [f32; 2] {
+    fn margins(&self, id: T::NodeId, x: bool) -> [Num; 2] {
         margins(self.tree.node_layout_params(id), if x { X } else { Y })
     }
 
@@ -178,7 +180,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn window_size(&mut self, x: bool) -> f32 {
+    fn window_size(&mut self, x: bool) -> Num {
         crate::placement_adapter::window_axis(&self.tree.layout_data().window_size, x)
     }
 }
@@ -187,7 +189,7 @@ impl placement_modes::StackDataModel for NodeLayoutData {}
 
 impl placement_modes::StackData for NodeLayoutData {
     #[inline(always)]
-    fn stack_size(&self) -> [f32; 2] {
+    fn stack_size(&self) -> [Num; 2] {
         let size = self.size();
         [size.x, size.y]
     }
@@ -198,16 +200,16 @@ impl placement_modes::StackData for NodeLayoutData {
     }
 }
 
-impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::OutputModel<T::NodeId, [f32; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {}
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::OutputModel<T::NodeId, [Num; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {}
 
-impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [f32; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [Num; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline]
-    fn snap(&mut self, edges: &mut [[f32; 4]]) {
+    fn snap(&mut self, edges: &mut [[Num; 4]]) {
         if let Some(snapper) = self.snapper() { snapper.snap_many(edges); }
     }
 
     #[inline]
-    fn write(&mut self, node: T::NodeId, [left, right, top, bottom]: [f32; 4], dirty: bool, origin: [f32; 2]) {
+    fn write(&mut self, node: T::NodeId, [left, right, top, bottom]: [Num; 4], dirty: bool, origin: [Num; 2]) {
         placement_node::write_snapped(self, node, [[left, right], [top, bottom]], origin, dirty);
     }
 }
@@ -237,12 +239,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<f32>) -> f32 {
+    fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<Num>) -> Num {
         crate::geometry::contour_start_after(previous, previous_rect, outline, rect, x, earlier)
     }
 
     #[inline(always)]
-    fn furthest_end(earlier: Option<f32>, rect: placement_node::Edges, x: bool) -> Option<f32> {
+    fn furthest_end(earlier: Option<Num>, rect: placement_node::Edges, x: bool) -> Option<Num> {
         crate::geometry::furthest_end(earlier, rect, x)
     }
 
@@ -278,8 +280,8 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn wrap_line_height(&self, id: T::NodeId) -> f32 {
-        f32::from_bits(self.tree.node_layout_data(id).parent_flow[1])
+    fn wrap_line_height(&self, id: T::NodeId) -> Num {
+        Num::from_bits(self.tree.node_layout_data(id).parent_flow[1])
     }
 
     #[inline(always)]
@@ -295,7 +297,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn wrap_marked(&self, id: T::NodeId) -> bool { self.tree.node_layout_data(id).flags.starts_wrap_line() }
 
     #[inline(always)]
-    fn wrap_slot(&self, id: T::NodeId, x: bool, kind: Kind) -> f32 {
+    fn wrap_slot(&self, id: T::NodeId, x: bool, kind: Kind) -> Num {
         // On the child's own axis (`Solve::child_axis`), or its footprint.
         let axis = if x { X } else { Y };
         if self.tree.node_layout_params(id).transform.is_some() && matches!(kind, Kind::Regular | Kind::Final) {
@@ -309,12 +311,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::GridTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
-    fn grid_lines(&self, id: T::NodeId) -> [f32; 2] {
+    fn grid_lines(&self, id: T::NodeId) -> [Num; 2] {
         crate::placement_adapter::grid_lines(self.tree, id)
     }
 
     #[inline(always)]
-    fn grid_cell(&self, id: T::NodeId) -> [f32; 2] {
+    fn grid_cell(&self, id: T::NodeId) -> [Num; 2] {
         crate::placement_adapter::grid_cell(self.tree, id)
     }
 
@@ -327,7 +329,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         self.tree.node_layout_params(grid).grid_rows
     }
 
-    fn track_edges(&self, grid: T::NodeId, vertical: bool, start: f32, span: u16) -> Option<(f32, f32)> {
+    fn track_edges(&self, grid: T::NodeId, vertical: bool, start: Num, span: u16) -> Option<(Num, Num)> {
         let params = self.tree.node_layout_params(grid);
         if !crate::grid_content::sized_axis_of::<RustFloat>(params, vertical) { return None; }
         let (_, _, tracks) = self.tracks.iter().find(|(node, axis, _)| *node == grid && *axis == vertical)?;
@@ -335,7 +337,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         Some(tracks.edges(start, span as usize))
     }
 
-    fn subgrid_rows(&self, grid: T::NodeId) -> Option<(crate::declarations::GridTracks, f32)> {
+    fn subgrid_rows(&self, grid: T::NodeId) -> Option<(crate::declarations::GridTracks, Num)> {
         let params = self.tree.node_layout_params(grid);
         if !params.subgrid_rows { return None; }
         // The parent's rows as it sized them from its items, where it does.
@@ -351,7 +353,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         Some(crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row))
     }
 
-    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, f32) {
+    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, Num) {
         if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, false, &self.tracks) { return window; }
         let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
         let params = self.tree.node_layout_params(grid);
@@ -364,14 +366,14 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     #[inline(always)]
     fn per_cell(&self, parent: T::NodeId) -> bool { self.tree.node_layout_params(parent).per_cell_grid() }
 
-    fn extend_cell(&self, parent: T::NodeId, cell: [f32; 2], span: [u16; 2], lines: [f32; 2], edges: placement_node::Edges) -> placement_node::Edges {
+    fn extend_cell(&self, parent: T::NodeId, cell: [Num; 2], span: [u16; 2], lines: [Num; 2], edges: placement_node::Edges) -> placement_node::Edges {
         let size = crate::placement_adapter::size(self.tree, parent);
         let reach = crate::geometry::grid_cell_extensions(self.tree.node_layout_params(parent), size, cell, span, lines);
         [0, 1].map(|a| [edges[a][0] - reach[a][0], edges[a][1] + reach[a][1]])
     }
 
     #[inline(always)]
-    fn grid_start([x, y]: [f32; 2], [dx, dy]: [f32; 2], [cx, cy]: [f32; 2], [w, h]: [f32; 2]) -> placement_node::Edges {
+    fn grid_start([x, y]: [Num; 2], [dx, dy]: [Num; 2], [cx, cy]: [Num; 2], [w, h]: [Num; 2]) -> placement_node::Edges {
         let rect = grid_start_rect(Xy::new(x, y), Xy::new(dx, dy), Xy::new(cx, cy), Xy::new(w, h));
         [rect.x, rect.y]
     }
@@ -400,7 +402,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn take_uniform_leaves(&mut self, id: T::NodeId) -> Option<([f32; 2], Vec<T::NodeId>)> {
+    fn take_uniform_leaves(&mut self, id: T::NodeId) -> Option<([Num; 2], Vec<T::NodeId>)> {
         if self.fresh_placement && UNSNAPPED
             && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_UNIFORM_LEAVES != 0
         {
@@ -491,12 +493,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn root_id(&self) -> T::NodeId { self.tree.root() }
 
     #[inline(always)]
-    fn pixel_scale(&mut self) -> Option<f32> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
+    fn pixel_scale(&mut self) -> Option<Num> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
 }
 
 impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
-    fn prepare_rounding(&mut self, scale: Option<f32>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
+    fn prepare_rounding(&mut self, scale: Option<Num>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -508,18 +510,18 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_en
 
 impl placement_modes::StackMath for RustFloat {
     #[inline(always)]
-    fn negate(value: f32) -> f32 { -value }
+    fn negate(value: Num) -> Num { -value }
 
     #[inline(always)]
-    fn with_margin(x: f32, margin: f32) -> f32 { stack_line::with_margin(x, margin) }
+    fn with_margin(x: Num, margin: Num) -> Num { stack_line::with_margin(x, margin) }
 
     #[inline(always)]
-    fn place(cursor: &mut f32, flipped: bool, range: [f32; 2], size: f32, margin: [f32; 2], gap: f32) -> [f32; 2] {
+    fn place(cursor: &mut Num, flipped: bool, range: [Num; 2], size: Num, margin: [Num; 2], gap: Num) -> [Num; 2] {
         stack_line::place(cursor, flipped, range, size, margin, gap)
     }
 
     #[inline(always)]
-    fn place_start(cursor: &mut f32, cross_start: f32, x: bool, size: [f32; 2], gap: f32) -> placement_node::Edges {
+    fn place_start(cursor: &mut Num, cross_start: Num, x: bool, size: [Num; 2], gap: Num) -> placement_node::Edges {
         stack_line::place_start(cursor, cross_start, x, size, gap)
     }
 }
@@ -617,7 +619,7 @@ impl<T: Place + ?Sized> crate::full_layout::Access for T {
 }
 
 #[inline]
-fn grid_start_rect(origin: Xy<f32>, step: Xy<f32>, cell: Xy<f32>, size: Xy<f32>) -> XyRect {
+fn grid_start_rect(origin: Xy<Num>, step: Xy<Num>, cell: Xy<Num>, size: Xy<Num>) -> XyRect {
     // Entering the cell's inner range adds its zero padding before sizing.
     #[cfg(target_arch = "x86_64")]
     {
@@ -625,8 +627,8 @@ fn grid_start_rect(origin: Xy<f32>, step: Xy<f32>, cell: Xy<f32>, size: Xy<f32>)
         /// Both axes in one register: `[left, right, top, bottom]`.
         #[inline]
         #[target_feature(enable = "sse2")]
-        fn packed(origin: Xy<f32>, step: Xy<f32>, cell: Xy<f32>, size: Xy<f32>) -> [f32; 4] {
-            let pack = |value: Xy<f32>| _mm_setr_ps(value.x, value.y, 0.0, 0.0);
+        fn packed(origin: Xy<Num>, step: Xy<Num>, cell: Xy<Num>, size: Xy<Num>) -> [Num; 4] {
+            let pack = |value: Xy<Num>| _mm_setr_ps(value.x, value.y, 0.0, 0.0);
             let offset = _mm_mul_ps(pack(cell), pack(step));
             let start = _mm_add_ps(_mm_add_ps(pack(origin), offset), _mm_setzero_ps());
             let end = _mm_add_ps(start, pack(size));
@@ -674,13 +676,13 @@ mod tests {
     #[test]
     fn grid_start_rect_preserves_scalar_coordinates() {
         #[inline(never)]
-        fn reference(origin: f32, step: f32, cell: f32, size: f32) -> [f32; 2] {
+        fn reference(origin: Num, step: Num, cell: Num, size: Num) -> [Num; 2] {
             geometry::grid_start_edges(origin, step, cell, size)
         }
 
         let coordinates = [
-            0.0, -0.0, f32::from_bits(1), -f32::from_bits(1), 0.25, -8.75,
-            16_777_216.0, f32::MAX, f32::MIN, f32::INFINITY, f32::NEG_INFINITY, f32::NAN,
+            0.0, -0.0, Num::from_bits(1), -Num::from_bits(1), 0.25, -8.75,
+            16_777_216.0, Num::MAX, Num::MIN, Num::INFINITY, Num::NEG_INFINITY, Num::NAN,
         ];
         for origin in coordinates {
             for step in coordinates {
@@ -703,10 +705,10 @@ mod tests {
 
     #[test]
     fn evenly_spaced_lines_use_the_full_gap_count() {
-        // The integer denominator is exact before conversion to f32, including
+        // The integer denominator is exact before conversion to Num, including
         // counts that would round down if converted before adding the extra gap.
         for count in [16_777_217, u32::MAX - 1, u32::MAX] {
-            let expected = 4_294_967_296.0 / (u64::from(count) + 1) as f32;
+            let expected = 4_294_967_296.0 / (u64::from(count) + 1) as Num;
             let (start, gap) = geometry::line_start_and_gap::<RustFloat>(
                 Arrange::SpaceEvenly, [0.0, 4_294_967_296.0], 0.0, count, 0.0,
             );
@@ -718,7 +720,7 @@ mod tests {
     fn resuming_a_stack_preserves_cursor_rounding() {
         // The first rectangle's end rounds down to its start. Its size and trailing
         // gap still advance the cursor together by one representable coordinate.
-        let start = (1_u32 << 24) as f32;
+        let start = (1_u32 << 24) as Num;
         let range = [start, start + 8.0];
         let mut cursor = start;
         let first = stack_line::place(&mut cursor, false, range, 1.0, [0.0; 2], 1.0);
@@ -729,11 +731,11 @@ mod tests {
 
     #[test]
     fn packed_snapping_matches_scalar_rounding() {
-        let check = |edges: [f32; 4], scale: f32| {
+        let check = |edges: [Num; 4], scale: Num| {
             let snapped = snap_rect(Xy::new([edges[0], edges[1]], [edges[2], edges[3]]), &Snapper::new(scale));
             let actual = [snapped.x[0], snapped.x[1], snapped.y[0], snapped.y[1]];
             for (edge, actual) in edges.into_iter().zip(actual) {
-                let expected = ((f64::from(edge) * f64::from(scale)).round() / f64::from(scale)) as f32;
+                let expected = ((f64::from(edge) * f64::from(scale)).round() / f64::from(scale)) as Num;
                 if expected.is_nan() {
                     assert!(actual.is_nan());
                 } else {
@@ -742,19 +744,19 @@ mod tests {
             }
         };
 
-        for scale in [0.125, 0.75, 1.0, 1.5, 2.0, f32::MIN_POSITIVE, f32::MAX] {
+        for scale in [0.125, 0.75, 1.0, 1.5, 2.0, Num::MIN_POSITIVE, Num::MAX] {
             for half_pixel in [0.5, 1.5, 2.5, 127.5, 4095.5, 8_388_607.5] {
-                let edge = (half_pixel / f64::from(scale)) as f32;
+                let edge = (half_pixel / f64::from(scale)) as Num;
                 check([edge.next_down(), edge, edge.next_up(), -edge], scale);
             }
-            check([-0.0, f32::from_bits(1), f32::INFINITY, f32::NEG_INFINITY], scale);
-            check([f32::MAX, -f32::MAX, (1_u64 << 47) as f32, f32::NAN], scale);
+            check([-0.0, Num::from_bits(1), Num::INFINITY, Num::NEG_INFINITY], scale);
+            check([Num::MAX, -Num::MAX, (1_u64 << 47) as Num, Num::NAN], scale);
         }
 
         let mut rng = rand::rngs::StdRng::seed_from_u64(0x52_47);
         for _ in 0..10_000 {
-            let scale = f32::from_bits(rng.random_range(1..=f32::MAX.to_bits()));
-            check(core::array::from_fn(|_| f32::from_bits(rng.random())), scale);
+            let scale = Num::from_bits(rng.random_range(1..=Num::MAX.to_bits()));
+            check(core::array::from_fn(|_| Num::from_bits(rng.random())), scale);
         }
     }
 }

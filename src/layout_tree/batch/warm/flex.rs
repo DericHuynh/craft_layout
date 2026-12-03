@@ -1,5 +1,7 @@
 //! Recompute a run of consecutive two-axis Fill sizing boxes.
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::{DirectSize, Host, Kind, NodeKey, UNSOLVED, WarmSlot, sizing_finish, sizing_requests};
 use crate::placement_geometry::RustFloat;
 use crate::solve::{Solve, slot_index};
@@ -151,10 +153,10 @@ fn finish<A: Kernel<NodeId = NodeKey>, const VERTICAL: bool>(
 #[inline(always)]
 fn dimensions<const VERTICAL: bool>(
     style: &LayoutParams,
-    share: f32,
-    available: f32,
+    share: Num,
+    available: Num,
     cross: Axis,
-) -> (f32, f32) {
+) -> (Num, Num) {
     let along = share * style.fill_weight;
     let across =
         sizing_finish::inside_margins::<RustFloat>(available, crate::flow::margins(style, cross));
@@ -166,7 +168,7 @@ fn dimensions<const VERTICAL: bool>(
 }
 
 #[inline(always)]
-fn publish_box(record: &mut NodeLayoutData, x: f32, y: f32) {
+fn publish_box(record: &mut NodeLayoutData, x: Num, y: Num) {
     record.publish_slot(slot_index(Axis::X, Kind::Regular), x);
     record.publish_slot(slot_index(Axis::Y, Kind::Regular), y);
     record.publish_slot(slot_index(Axis::X, Kind::Final), x);

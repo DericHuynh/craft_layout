@@ -27,8 +27,29 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+/// The engine's internal length type during the integer migration
+/// (`FRAMEWORK.md` §7.4): `f32` until the switch to [`Lu`].
+pub(crate) type Num = f32;
+
+/// A length's bit word, for exact comparison and packing: `f32` bits until
+/// the switch to [`Lu`], whose word is its unit count.
+pub(crate) type Word = u32;
+
+#[cfg(verus_keep_ghost)]
+verus! {
+/// The word of a zero length (either sign, for floats).
+pub(crate) open spec fn word_zero(word: Word) -> bool { word & 0x7fff_ffffu32 == 0 }
+/// The word of a positive length, infinity included.
+pub(crate) open spec fn word_positive(word: Word) -> bool { 0u32 < word <= 0x7f80_0000u32 }
+}
+
+/// The word of +∞.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const WORD_INFINITY: Word = 0x7f80_0000;
+
 /// Units per CSS pixel: the one place the scale is named. 2^16 (48.16
 /// fixed point): 16 bits of sub-pixel precision, conversions by shifts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const PER_PX: i64 = 65536;
 
 /// A length in units of `1/PER_PX` px.
@@ -311,12 +332,172 @@ impl Lu {
         let product = self.0 as i128 * num as i128;
         Lu(clamp_finite_i128(round_div_i128(product, den as i128)))
     }
+
+    /// One pixel.
+    pub(crate) const ONE: Lu = Lu(PER_PX);
+    /// Half a pixel.
+    pub(crate) const HALF: Lu = Lu(PER_PX / 2);
+    /// The largest finite length.
+    pub(crate) const MAX: Lu = Lu(i64::MAX - 1);
+
+    /// `n` whole pixels.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == n as int * PER_PX as int, no_unwind))]
+    pub(crate) const fn px(n: i32) -> Lu {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x8000_0000_0000 <= (n as int) * 65536 <= 0x8000_0000_0000) by (nonlinear_arith)
+                requires -0x8000_0000 <= n <= 0x7fff_ffff;
+        }
+        Lu(n as i64 * PER_PX)
+    }
+
+    /// A count of whole pixels (as a count of items, lines or gaps).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == n as int * PER_PX as int, no_unwind))]
+    pub(crate) const fn count(n: u32) -> Lu {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(0 <= (n as int) * 65536 <= 0x1_0000_0000_0000) by (nonlinear_arith)
+                requires 0 <= n <= 0xffff_ffff;
+        }
+        Lu(n as i64 * PER_PX)
+    }
+
+    /// Whether it is neither infinity.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == !is_inf(self), no_unwind))]
+    pub(crate) const fn is_finite(self) -> bool {
+        self.0 != i64::MAX && self.0 != i64::MIN
+    }
+
+    /// The magnitude (−∞ becomes +∞).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures value(r) == if value(self) < 0 { if self.0 == i64::MIN { i64::MAX as int } else { -value(self) } } else { value(self) },
+        no_unwind
+    ))]
+    pub(crate) const fn abs(self) -> Lu {
+        if self.0 == i64::MIN { Lu::INFINITY } else if self.0 < 0 { Lu(-self.0) } else { self }
+    }
+
+    /// The fixed-point product `self · other / PER_PX`, rounded half to
+    /// even and saturated short of the infinities. An infinity times a
+    /// nonzero value is the infinity of the product's sign; times zero, zero.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            !is_inf(self) && !is_inf(other) ==> value(r) == clamp_finite(round_div(value(self) * value(other), PER_PX as int)),
+            (is_inf(self) || is_inf(other)) && (self.0 == 0 || other.0 == 0) ==> r.0 == 0,
+            (is_inf(self) || is_inf(other)) && self.0 != 0 && other.0 != 0 ==> is_inf(r) && ((r.0 > 0) == ((self.0 > 0) == (other.0 > 0))),
+        no_unwind
+    ))]
+    pub(crate) fn mul(self, other: Lu) -> Lu {
+        if !self.is_finite() || !other.is_finite() {
+            return if self.0 == 0 || other.0 == 0 { Lu::ZERO }
+                else if (self.0 > 0) == (other.0 > 0) { Lu::INFINITY } else { Lu::NEG_INFINITY };
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x4000_0000_0000_0000_0000_0000_0000_0000 <= (self.0 as int) * (other.0 as int) <= 0x4000_0000_0000_0000_0000_0000_0000_0000) by (nonlinear_arith)
+                requires -0x7fff_ffff_ffff_ffff <= self.0 <= 0x7fff_ffff_ffff_ffff, -0x7fff_ffff_ffff_ffff <= other.0 <= 0x7fff_ffff_ffff_ffff;
+        }
+        let product = self.0 as i128 * other.0 as i128;
+        Lu(clamp_finite_i128(round_div_i128(product, PER_PX as i128)))
+    }
+
+    /// The fixed-point quotient `self · PER_PX / other`, rounded half to
+    /// even and saturated short of the infinities. A nonzero value over zero
+    /// is the infinity of its sign, and zero over zero is zero. An infinity
+    /// over a nonzero value is the infinity of the quotient's sign, and a
+    /// finite value over an infinity is zero.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            !is_inf(self) && !is_inf(other) && other.0 > 0 ==> value(r) == clamp_finite(round_div(value(self) * PER_PX as int, value(other))),
+            !is_inf(self) && !is_inf(other) && other.0 < 0 ==> value(r) == clamp_finite(round_div(-value(self) * PER_PX as int, -value(other))),
+            other.0 == 0 ==> (self.0 == 0 ==> r.0 == 0) && (self.0 > 0 ==> r == Lu::INFINITY) && (self.0 < 0 ==> r == Lu::NEG_INFINITY),
+            !is_inf(self) && is_inf(other) ==> r.0 == 0,
+        no_unwind
+    ))]
+    pub(crate) fn div(self, other: Lu) -> Lu {
+        if other.0 == 0 {
+            return if self.0 == 0 { Lu::ZERO } else if self.0 > 0 { Lu::INFINITY } else { Lu::NEG_INFINITY };
+        }
+        if !self.is_finite() {
+            return if (self.0 > 0) == (other.0 > 0) { Lu::INFINITY } else { Lu::NEG_INFINITY };
+        }
+        if !other.is_finite() {
+            return Lu::ZERO;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x8000_0000_0000_0000_0000 <= (self.0 as int) * 65536 <= 0x8000_0000_0000_0000_0000) by (nonlinear_arith)
+                requires -0x8000_0000_0000_0000 <= self.0 <= 0x7fff_ffff_ffff_ffff;
+        }
+        let (n, d) = if other.0 > 0 { (self.0 as i128 * PER_PX as i128, other.0 as i128) }
+            else { (-(self.0 as i128) * PER_PX as i128, -(other.0 as i128)) };
+        Lu(clamp_finite_i128(round_div_i128(n, d)))
+    }
+
+    /// The raw unit count as a word, for exact comparison and packing.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == self.0 as u64, no_unwind))]
+    pub(crate) const fn to_bits(self) -> u64 {
+        self.0 as u64
+    }
+
+    /// The inverse of [`Lu::to_bits`].
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == word as i64, no_unwind))]
+    pub(crate) const fn from_bits(word: u64) -> Lu {
+        Lu(word as i64)
+    }
 }
 
-/// `n / d` rounded half to even (`0 < d <= u32::MAX`).
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Add for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn add(self, other: Lu) -> Lu { Lu::add(self, other) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Sub for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn sub(self, other: Lu) -> Lu { Lu::sub(self, other) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Mul for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn mul(self, other: Lu) -> Lu { Lu::mul(self, other) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Div for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn div(self, other: Lu) -> Lu { Lu::div(self, other) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Neg for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn neg(self) -> Lu { Lu::ZERO.sub(self) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::AddAssign for Lu {
+    #[inline(always)]
+    fn add_assign(&mut self, other: Lu) { *self = Lu::add(*self, other); }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::SubAssign for Lu {
+    #[inline(always)]
+    fn sub_assign(&mut self, other: Lu) { *self = Lu::sub(*self, other); }
+}
+
+/// `n / d` rounded half to even (`0 < d < 2^63`, `|n| <= 2^126`).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires 0 < d <= u32::MAX as i128, -0x8000_0000_0000_0000_0000_0000 <= n <= 0x8000_0000_0000_0000_0000_0000,
+    requires 0 < d <= 0x7fff_ffff_ffff_ffff, -0x4000_0000_0000_0000_0000_0000_0000_0000 <= n <= 0x4000_0000_0000_0000_0000_0000_0000_0000,
     ensures r as int == round_div(n as int, d as int),
     no_unwind
 ))]
@@ -529,10 +710,17 @@ pub(crate) fn split<M: crate::vec_memory::VecMemory>(budget: Lu, weights: &[u32]
 /// saturated, and zero for NaN.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn from_px(px: f32) -> Lu {
+    from_f64(px as f64)
+}
+
+/// From `f64` pixels: rounded half to even, NaN to zero, and values past
+/// the `i64` range (the infinities included) to the infinities.
+#[cfg(not(verus_keep_ghost))]
+pub(crate) fn from_f64(px: f64) -> Lu {
     if px.is_nan() {
         return Lu::ZERO;
     }
-    let scaled = px as f64 * PER_PX as f64;
+    let scaled = px * PER_PX as f64;
     // Below 2^51, adding and taking away 1.5·2^52 rounds to the nearest
     // integer, ties to even (as `rint`).
     const MAGIC: f64 = 6_755_399_441_055_744.0;
@@ -540,10 +728,17 @@ pub(crate) fn from_px(px: f32) -> Lu {
     if rounded >= i64::MAX as f64 { Lu(i64::MAX) } else if rounded <= i64::MIN as f64 { Lu(i64::MIN) } else { Lu(rounded as i64) }
 }
 
-/// To pixels at the engine's edge, exact below 2^53 units.
+/// To pixels at the engine's edge, exact below 2^53 units; the infinities
+/// to the float infinities.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn to_px(l: Lu) -> f64 {
-    l.0 as f64 / PER_PX as f64
+    if l.0 == i64::MAX { f64::INFINITY } else if l.0 == i64::MIN { f64::NEG_INFINITY } else { l.0 as f64 / PER_PX as f64 }
+}
+
+/// To `f32` pixels at the engine's edge (the API's published values).
+#[cfg(not(verus_keep_ghost))]
+pub(crate) fn to_f32(l: Lu) -> f32 {
+    to_px(l) as f32
 }
 
 #[cfg(test)]

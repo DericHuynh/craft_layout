@@ -2,6 +2,8 @@
 //! the pilot captures the current graph and takes over with batch Pearce–Kelly.
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::NodeKey;
 use crate::params_table::ParamsColumn;
@@ -207,12 +209,12 @@ impl State {
     }
 
     /// The window of the last frame this scheduler solved.
-    pub(super) fn published_window(&self) -> Option<Xy<f32>> {
+    pub(super) fn published_window(&self) -> Option<Xy<Num>> {
         self.frame.as_ref().map(|frame| frame.data.window_size)
     }
 
     /// The unsnapped final size this scheduler last computed for `key`.
-    pub(super) fn published_size(&self, key: NodeKey) -> Option<Xy<f32>> {
+    pub(super) fn published_size(&self, key: NodeKey) -> Option<Xy<Num>> {
         let frame = self.frame.as_ref()?;
         let index = frame.indices.get(&key)?;
         frame.nodes.get(index)?.as_ref().filter(|node| node.key == key)?;
@@ -375,7 +377,7 @@ impl State {
     /// start of its first child (`stack_sums::StackSums::child_at`): `None`
     /// when the stack is not summed, has a fraction among its children, or
     /// ends before the offset.
-    pub(super) fn stack_child_at(&self, key: NodeKey, offset: f32) -> Option<NodeKey> {
+    pub(super) fn stack_child_at(&self, key: NodeKey, offset: Num) -> Option<NodeKey> {
         use crate::prepare_frame::FrameFloat;
         let frame = self.frame.as_ref()?;
         let row = frame.indices.get(&key)?;
@@ -397,8 +399,8 @@ impl State {
         &mut self,
         source: &mut A,
         population: usize,
-        window: Xy<f32>,
-        scale: Option<f32>,
+        window: Xy<Num>,
+        scale: Option<Num>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let local_repair = match self.apply_splices(source) {
             Some(repaired) => Some(repaired),
@@ -2170,7 +2172,7 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
 struct GridFillTrack {
     parent: usize,
     track: sizing_finish::GridTrack,
-    unit_extent: f32,
+    unit_extent: Num,
 }
 
 impl<'a, A> Host<'a, A> {
@@ -2216,17 +2218,17 @@ impl<'a, A> Host<'a, A> {
 
 impl<A, const GRID_OUTPUT: bool> crate::cycle_cut::SlotValues for Host<'_, A, GRID_OUTPUT> {
     #[inline]
-    fn value(&self, slot: usize) -> f32 {
+    fn value(&self, slot: usize) -> Num {
         self.records[slot / N_SLOTS].values[slot % N_SLOTS]
     }
 
     #[inline]
-    fn set_value(&mut self, slot: usize, value: f32) {
+    fn set_value(&mut self, slot: usize, value: Num) {
         self.records[slot / N_SLOTS].values[slot % N_SLOTS] = value;
     }
 
     #[inline]
-    fn provisional(&self, slot: usize) -> f32 {
+    fn provisional(&self, slot: usize) -> Num {
         crate::node_data::EMPTY_VALUES[slot % N_SLOTS]
     }
 }
@@ -2245,7 +2247,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         parent: usize,
         axis: Axis,
         grid_track: &mut Option<GridFillTrack>,
-    ) -> Option<f32> {
+    ) -> Option<Num> {
         match direct {
             DirectSize::ViewportFill => Some(self.data.window_size[axis]),
             DirectSize::ParentFill => Some(self.parent_inner(parent, axis)),
@@ -2298,9 +2300,9 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         axis: Axis,
         producer: Kind,
         metric: crate::flow::wrap_metrics::Metric,
-    ) -> f32 {
+    ) -> Num {
         if self.records[parent].flags.check_state(axis, producer) == SOLVED {
-            f32::from_bits(crate::flow::wrap_metrics::read_metric(
+            Num::from_bits(crate::flow::wrap_metrics::read_metric(
                 &self.records[child].parent_flow,
                 metric,
             ))
@@ -2310,7 +2312,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
     }
 
     #[inline(always)]
-    fn parent_inner(&self, parent: usize, axis: Axis) -> f32 {
+    fn parent_inner(&self, parent: usize, axis: Axis) -> Num {
         let size = self.records[parent].values[slot_index(axis, Kind::Final)];
         sizing_finish::content_of::<RustFloat>(&self.params[parent], axis, size)
     }
@@ -2322,7 +2324,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         parent: usize,
         axis: Axis,
         cached: &mut Option<GridFillTrack>,
-    ) -> Option<f32> {
+    ) -> Option<Num> {
         if cached.as_ref().is_none_or(|entry| entry.parent != parent) {
             let params = &self.params[parent];
             let ChildrenLayout::Grid {
@@ -2438,7 +2440,7 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     fn layout_data(&mut self) -> &mut LayoutData<usize> {
         self.data
     }
-    fn measure_text_width(&mut self, id: usize) -> f32 {
+    fn measure_text_width(&mut self, id: usize) -> Num {
         let Some(node) = self.node(id) else {
             return 0.0;
         };
@@ -2447,18 +2449,18 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
                 widths[id] = self.source.measure_text_width(node.key).to_bits();
             }
             **cached = true;
-            return f32::from_bits(widths[id]);
+            return Num::from_bits(widths[id]);
         }
         self.source.measure_text_width(node.key)
     }
-    fn measure_text_min_width(&mut self, id: usize) -> f32 {
+    fn measure_text_min_width(&mut self, id: usize) -> Num {
         self.node(id).map_or(0.0, |node| self.source.measure_text_min_width(node.key))
     }
-    fn measure_text_height(&mut self, id: usize, width: Option<f32>) -> f32 {
+    fn measure_text_height(&mut self, id: usize, width: Option<Num>) -> Num {
         self.node(id)
             .map_or(0.0, |node| self.source.measure_text_height(node.key, width))
     }
-    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<f32> {
+    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Num> {
         self.node(id).map_or(Xy::new_symm(0.0), |node| {
             self.source.measure_content(node.key, input)
         })
@@ -2490,7 +2492,7 @@ fn assign_count_grids<A: Kernel<NodeId = NodeKey>>(host: &mut Host<'_, A>, count
         if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
             && let Some(count) = host.node_layout_params(node).grid_fixed_count()
         {
-            host.assign_grid_cells(node, count as usize, count as f32, main_axis, backfill);
+            host.assign_grid_cells(node, count as usize, count as Num, main_axis, backfill);
         }
     }
 }

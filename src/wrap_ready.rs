@@ -2,6 +2,8 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size};
 use crate::node_data::NodeLayoutData;
@@ -119,7 +121,7 @@ fn following<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opti
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> f32 {
+fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Num {
     let [start, end] = *params.margin.component(axis);
     F::margin(start) + F::margin(end)
 }
@@ -127,7 +129,7 @@ fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> f32 {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn with_margin(size: f32, margin: f32) -> f32 { if margin == 0.0 { size } else { size + margin } }
+fn with_margin(size: Num, margin: Num) -> Num { if margin == 0.0 { size } else { size + margin } }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -154,7 +156,7 @@ fn starts_on_cross(params: &LayoutParams, cross: Axis) -> bool {
         forall |id: T::Id| #[trigger] final(tree).layout_params(id) == old(tree).layout_params(id),
     no_unwind
 ))]
-fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32, cross: Axis, extent: f32, level: u16, has_fills: bool) -> bool {
+fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32, cross: Axis, extent: Num, level: u16, has_fills: bool) -> bool {
     let bits = T::Float::bits(extent);
     let mut ready = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -750,9 +752,9 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
 ))]
 fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32,
-    cross: f32, mut line_start: bool, zero_margins: bool,
+    cross: Num, mut line_start: bool, zero_margins: bool,
     run: &mut Option<PackedRun<T::Id>>,
-    spacing: f32,
+    spacing: Num,
 ) -> bool {
     let mut first = true;
     #[cfg(verus_keep_ghost)]

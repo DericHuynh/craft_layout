@@ -1,6 +1,8 @@
 // In-place Fill compaction. Verus checks this same code against a scalar pass.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 #[cfg(verus_keep_ghost)]
@@ -33,18 +35,18 @@ verus! {
     }
 
     pub trait FloatModel: Copy + crate::geometry::ShapeModel {
-        spec fn sum(a: f32, b: f32) -> f32;
-        spec fn difference(a: f32, b: f32) -> f32;
-        spec fn product(a: f32, b: f32) -> f32;
-        spec fn less(a: f32, b: f32) -> bool;
-        spec fn magnitude(value: f32) -> f32;
-        spec fn is_finite(value: f32) -> bool;
-        spec fn invalid() -> f32;
-        spec fn positive_infinity() -> f32;
-        spec fn available_share(budget: f32, frozen: f32, weight: f32) -> f32;
-        spec fn unordered(value: f32) -> bool;
-        spec fn minimum(a: f32, b: f32) -> f32;
-        spec fn maximum(a: f32, b: f32) -> f32;
+        spec fn sum(a: Num, b: Num) -> Num;
+        spec fn difference(a: Num, b: Num) -> Num;
+        spec fn product(a: Num, b: Num) -> Num;
+        spec fn less(a: Num, b: Num) -> bool;
+        spec fn magnitude(value: Num) -> Num;
+        spec fn is_finite(value: Num) -> bool;
+        spec fn invalid() -> Num;
+        spec fn positive_infinity() -> Num;
+        spec fn available_share(budget: Num, frozen: Num, weight: Num) -> Num;
+        spec fn unordered(value: Num) -> bool;
+        spec fn minimum(a: Num, b: Num) -> Num;
+        spec fn maximum(a: Num, b: Num) -> Num;
     }
 }
 
@@ -72,40 +74,40 @@ pub trait Account<D, S>: AccountModel<D, S> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FloatOps: FloatModel {
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::sum(a, b), no_unwind))]
-    fn add(a: f32, b: f32) -> f32;
+    fn add(a: Num, b: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::difference(a, b), no_unwind))]
-    fn subtract(a: f32, b: f32) -> f32;
+    fn subtract(a: Num, b: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::product(a, b), no_unwind))]
-    fn multiply(a: f32, b: f32) -> f32;
+    fn multiply(a: Num, b: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::less(a, b), no_unwind))]
-    fn below(a: f32, b: f32) -> bool;
+    fn below(a: Num, b: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::magnitude(value), no_unwind))]
-    fn abs(value: f32) -> f32;
+    fn abs(value: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::is_finite(value), no_unwind))]
-    fn finite(value: f32) -> bool;
+    fn finite(value: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::invalid(), no_unwind))]
-    fn nan() -> f32;
+    fn nan() -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::positive_infinity(), no_unwind))]
-    fn infinity() -> f32;
+    fn infinity() -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::available_share(budget, frozen, weight), no_unwind))]
-    fn share(budget: f32, frozen: f32, weight: f32) -> f32;
+    fn share(budget: Num, frozen: Num, weight: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::unordered(value), no_unwind))]
-    fn is_nan(value: f32) -> bool;
+    fn is_nan(value: Num) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::minimum(a, b), no_unwind))]
-    fn min(a: f32, b: f32) -> f32;
+    fn min(a: Num, b: Num) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::maximum(a, b), no_unwind))]
-    fn max(a: f32, b: f32) -> f32;
+    fn max(a: Num, b: Num) -> Num;
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -118,29 +120,29 @@ impl FloatModel for RustFloat {}
 #[cfg(not(verus_keep_ghost))]
 impl FloatOps for RustFloat {
     #[inline(always)]
-    fn share(budget: f32, frozen: f32, weight: f32) -> f32 { budget_share(budget, frozen, weight) }
+    fn share(budget: Num, frozen: Num, weight: Num) -> Num { budget_share(budget, frozen, weight) }
     #[inline(always)]
-    fn add(a: f32, b: f32) -> f32 { a + b }
+    fn add(a: Num, b: Num) -> Num { a + b }
     #[inline(always)]
-    fn subtract(a: f32, b: f32) -> f32 { a - b }
+    fn subtract(a: Num, b: Num) -> Num { a - b }
     #[inline(always)]
-    fn multiply(a: f32, b: f32) -> f32 { a * b }
+    fn multiply(a: Num, b: Num) -> Num { a * b }
     #[inline(always)]
-    fn below(a: f32, b: f32) -> bool { a < b }
+    fn below(a: Num, b: Num) -> bool { a < b }
     #[inline(always)]
-    fn abs(value: f32) -> f32 { value.abs() }
+    fn abs(value: Num) -> Num { value.abs() }
     #[inline(always)]
-    fn finite(value: f32) -> bool { value.is_finite() }
+    fn finite(value: Num) -> bool { value.is_finite() }
     #[inline(always)]
-    fn nan() -> f32 { f32::NAN }
+    fn nan() -> Num { Num::NAN }
     #[inline(always)]
-    fn infinity() -> f32 { f32::INFINITY }
+    fn infinity() -> Num { Num::INFINITY }
     #[inline(always)]
-    fn is_nan(value: f32) -> bool { value.is_nan() }
+    fn is_nan(value: Num) -> bool { value.is_nan() }
     #[inline(always)]
-    fn min(a: f32, b: f32) -> f32 { a.min(b) }
+    fn min(a: Num, b: Num) -> Num { a.min(b) }
     #[inline(always)]
-    fn max(a: f32, b: f32) -> f32 { a.max(b) }
+    fn max(a: Num, b: Num) -> Num { a.max(b) }
 }
 
 /// The collected budget and the resolver use one binary32 arithmetic model.
@@ -149,7 +151,7 @@ impl FloatOps for RustFloat {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct FillNumber<F: FloatModel> {
-    value: f32,
+    value: Num,
     float: PhantomData<F>,
 }
 
@@ -157,7 +159,7 @@ impl<F: FloatModel> FillNumber<F> {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::new(value), no_unwind))]
-    pub(crate) fn new(value: f32) -> Self {
+    pub(crate) fn new(value: Num) -> Self {
         Self { value, float: PhantomData }
     }
 }
@@ -211,15 +213,15 @@ impl<F: FloatOps> Numeric for FillNumber<F> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const EVEN_SHARE_EPSILON: f32 = 1e-3;
+const EVEN_SHARE_EPSILON: Num = 1e-3;
 
 /// The resolved bounds and weight of a Fill child.
 #[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct FillChild {
-    min: f32,
-    max: f32,
-    pub weight: f32,
+    min: Num,
+    max: Num,
+    pub weight: Num,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -237,7 +239,7 @@ impl FillChild {
     #[cfg(all(test, not(verus_keep_ghost)))]
     #[inline]
     pub(crate) fn new(
-        content: Option<f32>, min: Option<f32>, max: Option<f32>, capped_by_content: bool, weight: f32,
+        content: Option<Num>, min: Option<Num>, max: Option<Num>, capped_by_content: bool, weight: Num,
     ) -> Self {
         Self::new_with::<RustFloat>(content, min, max, capped_by_content, weight)
     }
@@ -249,9 +251,9 @@ impl FillChild {
         no_unwind
     ))]
     pub(crate) fn new_with<F: FloatOps>(
-        content: Option<f32>, min: Option<f32>, max: Option<f32>, capped_by_content: bool, weight: f32,
+        content: Option<Num>, min: Option<Num>, max: Option<Num>, capped_by_content: bool, weight: Num,
     ) -> Self {
-        // f32::min/max ignore a NaN bound. Fold the intrinsic constraint into
+        // Num::min/max ignore a NaN bound. Fold the intrinsic constraint into
         // the interval once, preserving the minimum's precedence.
         let mut min = if let Some(min) = min { min } else { F::nan() };
         let mut max = if let Some(max) = max { max } else { F::nan() };
@@ -265,14 +267,14 @@ impl FillChild {
     }
 
     #[cfg(all(test, not(verus_keep_ghost)))]
-    pub(crate) fn size(&self, target: f32) -> f32 {
+    pub(crate) fn size(&self, target: Num) -> Num {
         self.clamp::<RustFloat>(target)
     }
 
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.clamped::<F>(target), no_unwind))]
-    fn clamp<F: FloatOps>(&self, target: f32) -> f32 {
+    fn clamp<F: FloatOps>(&self, target: Num) -> Num {
         // An absent bound is NaN, so its comparison is false. A NaN target
         // produces a NaN violation and never freezes.
         let capped = if F::below(self.max, target) { self.max } else { target };
@@ -282,7 +284,7 @@ impl FillChild {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.resolved::<F>(share), no_unwind))]
-    fn resolve<F: FloatOps>(self, share: f32) -> (f32, f32) {
+    fn resolve<F: FloatOps>(self, share: Num) -> (Num, Num) {
         let target = F::multiply(share, self.weight);
         let size = self.clamp::<F>(target);
         (size, F::subtract(size, target))
@@ -293,7 +295,7 @@ impl FillChild {
 verus! {
     impl FillChild {
         pub(crate) closed spec fn bounds<F: FloatModel>(
-            content: Option<f32>, min: Option<f32>, max: Option<f32>, capped: bool, weight: f32,
+            content: Option<Num>, min: Option<Num>, max: Option<Num>, capped: bool, weight: Num,
         ) -> FillChild {
             let min = match min { Some(value) => value, None => F::invalid() };
             let max = match max { Some(value) => value, None => F::invalid() };
@@ -309,12 +311,12 @@ verus! {
             }
         }
 
-        closed spec fn clamped<F: FloatModel>(&self, target: f32) -> f32 {
+        closed spec fn clamped<F: FloatModel>(&self, target: Num) -> Num {
             let capped = if F::less(self.max, target) { self.max } else { target };
             if F::less(capped, self.min) { self.min } else { capped }
         }
 
-        closed spec fn resolved<F: FloatModel>(&self, share: f32) -> (f32, f32) {
+        closed spec fn resolved<F: FloatModel>(&self, share: Num) -> (Num, Num) {
             let target = F::product(share, self.weight);
             let size = self.clamped::<F>(target);
             (size, F::difference(size, target))
@@ -548,8 +550,8 @@ pub(crate) trait Children: ChildrenModel {
 
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn distribute<I: Children<Number = FillNumber<RustFloat>>>(
-    source: &mut I, first: Option<I::Child>, end: Option<I::Child>, budget: f32,
-) -> f32 {
+    source: &mut I, first: Option<I::Child>, end: Option<I::Child>, budget: Num,
+) -> Num {
     distribute_with::<I, RustFloat, VecSpill, RustVec>(source, first, end, budget)
 }
 
@@ -632,7 +634,7 @@ fn collect_with<I: Children, S: SpillMemory, V: CapacityMemory>(source: &mut I, 
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) closed spec fn share_for_rows<F: FloatOps>(rows: Seq<Option<ChildTerms<FillNumber<F>>>>, budget: f32) -> f32 {
+pub(crate) closed spec fn share_for_rows<F: FloatOps>(rows: Seq<Option<ChildTerms<FillNumber<F>>>>, budget: Num) -> Num {
     let gathered = collect_rows(rows, fresh(FillNumber::<F>::new(budget)), Seq::empty());
     let (budget, weight, worst) = finish(gathered.0);
     resolved_share::<F>(gathered.1, budget.value, weight.value,
@@ -649,7 +651,7 @@ pub(crate) closed spec fn share_for_rows<F: FloatOps>(rows: Seq<Option<ChildTerm
         share == share_for_rows::<F>(old(source).ordered_rows(first, end), budget),
     no_unwind
 ))]
-pub(crate) fn distribute_with<I, F, S, V>(source: &mut I, first: Option<I::Child>, end: Option<I::Child>, budget: f32) -> f32
+pub(crate) fn distribute_with<I, F, S, V>(source: &mut I, first: Option<I::Child>, end: Option<I::Child>, budget: Num) -> Num
 where
     I: Children<Number = FillNumber<F>>,
     F: FloatOps,
@@ -932,7 +934,7 @@ pub(crate) fn retain_after_freeze<T>(active: &mut [T], remaining: usize) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 struct ViolationPass<F> {
-    share: f32,
+    share: Num,
     _float: PhantomData<F>,
 }
 
@@ -940,21 +942,21 @@ struct ViolationPass<F> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 struct FreezePass<F> {
-    share: f32,
+    share: Num,
     positive: bool,
     _float: PhantomData<F>,
 }
 
-type Totals = (f32, f32);
+type Totals = (Num, Num);
 
 #[cfg(verus_keep_ghost)]
 verus! {
-    impl<F: FloatModel> ProjectModel<FillChild, f32> for ViolationPass<F> {
-        closed spec fn projected(self, child: FillChild) -> f32 { child.resolved::<F>(self.share).1 }
+    impl<F: FloatModel> ProjectModel<FillChild, Num> for ViolationPass<F> {
+        closed spec fn projected(self, child: FillChild) -> Num { child.resolved::<F>(self.share).1 }
     }
 
-    impl<F: FloatModel> AccountModel<f32, f32> for ViolationPass<F> {
-        closed spec fn accounted(self, total: f32, violation: f32) -> f32 { F::sum(total, violation) }
+    impl<F: FloatModel> AccountModel<Num, Num> for ViolationPass<F> {
+        closed spec fn accounted(self, total: Num, violation: Num) -> Num { F::sum(total, violation) }
     }
 
     impl<F: FloatModel> ProjectModel<FillChild, (bool, Totals)> for FreezePass<F> {
@@ -974,24 +976,24 @@ verus! {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<F: FloatModel> ProjectModel<FillChild, f32> for ViolationPass<F> {}
+impl<F: FloatModel> ProjectModel<FillChild, Num> for ViolationPass<F> {}
 #[cfg(not(verus_keep_ghost))]
-impl<F: FloatModel> AccountModel<f32, f32> for ViolationPass<F> {}
+impl<F: FloatModel> AccountModel<Num, Num> for ViolationPass<F> {}
 #[cfg(not(verus_keep_ghost))]
 impl<F: FloatModel> ProjectModel<FillChild, (bool, Totals)> for FreezePass<F> {}
 #[cfg(not(verus_keep_ghost))]
 impl<F: FloatModel> AccountModel<Totals, Totals> for FreezePass<F> {}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-impl<F: FloatOps> Project<FillChild, f32> for ViolationPass<F> {
+impl<F: FloatOps> Project<FillChild, Num> for ViolationPass<F> {
     #[inline(always)]
-    fn project(&self, child: FillChild) -> f32 { child.resolve::<F>(self.share).1 }
+    fn project(&self, child: FillChild) -> Num { child.resolve::<F>(self.share).1 }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-impl<F: FloatOps> Account<f32, f32> for ViolationPass<F> {
+impl<F: FloatOps> Account<Num, Num> for ViolationPass<F> {
     #[inline(always)]
-    fn account(&self, total: f32, violation: f32) -> f32 { F::add(total, violation) }
+    fn account(&self, total: Num, violation: Num) -> Num { F::add(total, violation) }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1014,7 +1016,7 @@ impl<F: FloatOps> Account<Totals, Totals> for FreezePass<F> {
 }
 
 #[cfg(all(test, not(verus_keep_ghost)))]
-pub(crate) fn resolve_fill_share(fills: &mut [FillChild], budget: f32, weight: f32, worst: Option<f32>) -> f32 {
+pub(crate) fn resolve_fill_share(fills: &mut [FillChild], budget: Num, weight: Num, worst: Option<Num>) -> Num {
     resolve_fill_share_with::<RustFloat>(fills, budget, weight, worst)
 }
 
@@ -1022,8 +1024,8 @@ pub(crate) fn resolve_fill_share(fills: &mut [FillChild], budget: f32, weight: f
 verus! {
 
 pub(crate) closed spec fn single_share<F: FloatOps>(
-    child: FillChild, budget: f32, weight: f32, worst: Option<f32>,
-) -> Option<f32> {
+    child: FillChild, budget: Num, weight: Num, worst: Option<Num>,
+) -> Option<Num> {
     let share = F::available_share(budget, 0.0, weight);
     match worst {
         None => Some(share),
@@ -1041,8 +1043,8 @@ pub(crate) closed spec fn single_share<F: FloatOps>(
 /// The scalar passes consume the original ordered constraints. Every
 /// recursive step freezes at least one and never changes survivor order.
 pub(crate) closed spec fn ordered_share<F: FloatOps>(
-    active: Seq<FillChild>, budget: f32, totals: Totals, worst: Option<f32>, previous: f32,
-) -> f32
+    active: Seq<FillChild>, budget: Num, totals: Totals, worst: Option<Num>, previous: Num,
+) -> Num
     decreases active.len(),
 {
     if active.len() == 0 && worst.is_none() {
@@ -1076,15 +1078,15 @@ pub(crate) closed spec fn ordered_share<F: FloatOps>(
 /// children frozen at their floors already overflow the budget, the others
 /// get nothing rather than a negative size. A NaN share stays NaN.
 pub(crate) open spec fn resolved_share<F: FloatOps>(
-    active: Seq<FillChild>, budget: f32, weight: f32, worst: Option<f32>,
-) -> f32 {
+    active: Seq<FillChild>, budget: Num, weight: Num, worst: Option<Num>,
+) -> Num {
     let share = frozen_share::<F>(active, budget, weight, worst);
     if F::less(share, 0.0f32) { 0.0f32 } else { share }
 }
 
 pub(crate) open spec fn frozen_share<F: FloatOps>(
-    active: Seq<FillChild>, budget: f32, weight: f32, worst: Option<f32>,
-) -> f32 {
+    active: Seq<FillChild>, budget: Num, weight: Num, worst: Option<Num>,
+) -> Num {
     let short = if active.len() == 1 { single_share::<F>(active[0], budget, weight, worst) } else { None };
     match short {
         Some(share) => share,
@@ -1114,9 +1116,9 @@ fn save_fill_prefix(active: &[FillChild]) -> (before: Ghost<Seq<FillChild>>)
     ensures out == single_share::<F>(child, budget, unfrozen_weight, max_unconstrained_weight),
     no_unwind
 ))]
-pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: f32, unfrozen_weight: f32,
-    max_unconstrained_weight: Option<f32>,
-) -> Option<f32> {
+pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: Num, unfrozen_weight: Num,
+    max_unconstrained_weight: Option<Num>,
+) -> Option<Num> {
     let share = F::share(budget, 0.0, unfrozen_weight);
     let Some(unconstrained) = max_unconstrained_weight else { return Some(share); };
     if !F::finite(F::multiply(share, unconstrained)) { return None; }
@@ -1137,8 +1139,8 @@ pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: f32
     no_unwind
 ))]
 pub(crate) fn resolve_fill_share_with<F: FloatOps>(
-    fills: &mut [FillChild], budget: f32, weight: f32, max_unconstrained_weight: Option<f32>,
-) -> f32 {
+    fills: &mut [FillChild], budget: Num, weight: Num, max_unconstrained_weight: Option<Num>,
+) -> Num {
     let share = freeze_fill_share::<F>(fills, budget, weight, max_unconstrained_weight);
     if F::below(share, 0.0) { 0.0 } else { share }
 }
@@ -1151,8 +1153,8 @@ pub(crate) fn resolve_fill_share_with<F: FloatOps>(
     no_unwind
 ))]
 fn freeze_fill_share<F: FloatOps>(
-    fills: &mut [FillChild], budget: f32, weight: f32, max_unconstrained_weight: Option<f32>,
-) -> f32 {
+    fills: &mut [FillChild], budget: Num, weight: Num, max_unconstrained_weight: Option<Num>,
+) -> Num {
     let mut unfrozen_weight = weight;
     if fills.len() == 1 {
         if let Some(share) = single_constraint_share::<F>(fills[0], budget, unfrozen_weight, max_unconstrained_weight) {

@@ -1,6 +1,8 @@
 //! Fast sizing of unbounded Fill axes and compatible sibling batches.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Size, X, Y, Xy};
 use crate::node_data::NodeLayoutData;
 use crate::node_flags::{NodeFlags, slot_index};
@@ -51,7 +53,7 @@ pub(crate) trait Access: sizing_pass::Access + BoundRecords {
         ensures final(self).order() == old(self).order(),
         no_unwind
     ))]
-    fn bounded_share(&mut self, axis: Axis, budget: f32, first: Option<Self::Id>) -> f32;
+    fn bounded_share(&mut self, axis: Axis, budget: Num, first: Option<Self::Id>) -> Num;
 }
 
 #[inline(always)]
@@ -59,7 +61,7 @@ pub(crate) trait Access: sizing_pass::Access + BoundRecords {
 #[cfg_attr(verus_keep_ghost, verus_spec(pair =>
     ensures pair == sizing_finish::margin_pair::<F>(*params, axis), no_unwind
 ))]
-fn margins<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> [f32; 2] {
+fn margins<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> [Num; 2] {
     let [start, end] = *params.margin.component(axis);
     [F::margin(start), F::margin(end)]
 }
@@ -67,14 +69,14 @@ fn margins<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> [f32; 2] {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
-fn value<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, kind: Kind) -> f32 {
+fn value<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, kind: Kind) -> Num {
     cycle_rules::read_slot(&tree.record(node).values, axis.index(), kind)
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
-fn bound<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, kind: Kind) -> Option<f32> {
+fn bound<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, kind: Kind) -> Option<Num> {
     if tree.declaration(node, axis, kind).is_some() { Some(value(tree, node, axis, kind)) }
     else { None }
 }
@@ -92,7 +94,7 @@ fn dependency_level(_data: &NodeLayoutData, _axis: Axis, _kind: Kind) -> u16 {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn publish_share(data: &mut NodeLayoutData, axis: Axis, share: f32) -> u16 {
+fn publish_share(data: &mut NodeLayoutData, axis: Axis, share: Num) -> u16 {
     let index = slot_index(axis, Kind::EvenShare);
     data.publish_slot(index, share);
     let level = dependency_level(data, axis, Kind::Final);
@@ -110,7 +112,7 @@ pub(crate) struct WrappedFill<I> {
     pub child_flags: NodeFlags,
     pub flow_flags: NodeFlags,
     pub cross_word: u32,
-    pub size: f32,
+    pub size: Num,
     pub level: u16,
 }
 
@@ -299,7 +301,7 @@ fn following<A: Records + ?Sized>(tree: &A, parent: A::Id, child: A::Id) -> Opti
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
-fn track<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, count: f32, spacing: f32) -> GridTrack {
+fn track<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, count: Num, spacing: Num) -> GridTrack {
     let size = value(tree, node, axis, Kind::Final);
     GridTrack::new::<A::Float>(inner::<A::Float>(size, padding(tree.params(node), axis)), count, spacing)
 }
@@ -310,7 +312,7 @@ fn track<A: Access + ?Sized>(tree: &A, node: A::Id, axis: Axis, count: f32, spac
     ensures final(tree).order() == old(tree).order(),
     no_unwind
 ))]
-fn grid<A: Access + ?Sized>(tree: &mut A, node: A::Id, spacing: Xy<f32>) -> bool {
+fn grid<A: Access + ?Sized>(tree: &mut A, node: A::Id, spacing: Xy<Num>) -> bool {
     let parent = tree.record(node);
     let flex = NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y;
     if parent.flags.0 & flex != flex { return false; }
@@ -360,8 +362,8 @@ const LOCAL_BOUNDS: usize = 4;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 enum LocalSize {
-    Pixels { regular: f32, capped: bool },
-    Fill { min: Option<f32>, max: Option<f32> },
+    Pixels { regular: Num, capped: bool },
+    Fill { min: Option<Num>, max: Option<Num> },
 }
 
 #[derive(Clone, Copy)]
@@ -370,8 +372,8 @@ enum LocalSize {
 struct LocalChild<I> {
     node: I,
     size: LocalSize,
-    weight: f32,
-    margins: [f32; 2],
+    weight: Num,
+    margins: [Num; 2],
 }
 
 #[inline(always)]
@@ -435,7 +437,7 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: f32, final_size: f32, share_level: u16) {
+fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: Num, final_size: Num, share_level: u16) {
     let level = dependency_rules::next_level(share_level);
     match size {
         LocalSize::Pixels { capped, .. } => {
@@ -470,8 +472,8 @@ fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: 
     requires count <= LOCAL_BOUNDS,
     no_unwind
 ))]
-fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, share: f32,
-    results: &mut [(f32, f32); LOCAL_BOUNDS],
+fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, share: Num,
+    results: &mut [(Num, Num); LOCAL_BOUNDS],
 ) -> Option<bool> {
     if !A::Float::finite(share) { return None; }
     let mut constrained = false;
@@ -504,9 +506,9 @@ fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOC
 #[cold]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires count <= LOCAL_BOUNDS, no_unwind))]
-fn resolve_local_bounds<A: BoundRecords + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, budget: f32,
-    weight: f32,
-) -> Option<f32> {
+fn resolve_local_bounds<A: BoundRecords + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, budget: Num,
+    weight: Num,
+) -> Option<Num> {
     let empty = fill::empty_fill();
     let mut fills = [empty, empty, empty, empty];
     let mut index = 0;
@@ -596,10 +598,10 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
-fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> f32 {
+fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
     let ChildrenLayout::Sequence { axis: main, spacing, arrange: _, lines: _ } = tree.params(node).children_layout else { return 0.0; };
     if main.index() != axis.index() { return 0.0; }
-    let n = tree.record(node).n_placed_children as f32;
+    let n = tree.record(node).n_placed_children as Num;
     spacing * A::Float::max(n - 1.0, 0.0)
 }
 

@@ -1,5 +1,7 @@
 //! Pending leaf rectangles form a prefix of the eight lanes supplied to the snapper.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -141,7 +143,7 @@ impl Run {
         no_unwind
     ))]
     pub fn publish<I: Copy, E: Copy, S: BatchTarget<I, E>>(
-        self, ids: &[I; CAPACITY], edges: &mut [E; CAPACITY], target: &mut S, origin: [f32; 2],
+        self, ids: &[I; CAPACITY], edges: &mut [E; CAPACITY], target: &mut S, origin: [Num; 2],
     ) {
         let pending_edges = self.edges(edges);
         target.snap(pending_edges);
@@ -201,7 +203,7 @@ impl Run {
 #[cfg(verus_keep_ghost)]
 verus! {
 pub trait OutputModel<I, E>: NodeModel<I> {
-    spec fn output(&self) -> Seq<(I, E, bool, [f32; 2])>;
+    spec fn output(&self) -> Seq<(I, E, bool, [Num; 2])>;
     spec fn snapped(&self, edges: Seq<E>) -> Seq<E>;
 }
 
@@ -238,7 +240,7 @@ pub trait BatchTarget<I, E>: OutputModel<I, E> {
             forall|other: I| other != id ==> #[trigger] final(self).mark(other) == old(self).mark(other),
         no_unwind
     ))]
-    fn write(&mut self, id: I, edges: E, dirty: bool, origin: [f32; 2]);
+    fn write(&mut self, id: I, edges: E, dirty: bool, origin: [Num; 2]);
 }
 
 #[inline]

@@ -1,6 +1,8 @@
 //! Complete small stacks with ready pixel and Fill leaves.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, Size, TextContent};
 #[cfg(not(verus_keep_ghost))]
 use crate::fill_budget;
@@ -40,11 +42,11 @@ pub(crate) open spec fn pair_marker<T: Records + ?Sized>(tree: &T, parent: T::Id
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 struct BoundedLeaf {
-    main: f32,
-    cross: f32,
-    margins: f32,
-    outer_cross: f32,
-    weight: f32,
+    main: Num,
+    cross: Num,
+    margins: Num,
+    outer_cross: Num,
+    weight: Num,
     bound: Kind,
     spans: bool,
     start: bool,
@@ -85,7 +87,7 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: f32) -> Option<(f32, f32)> {
+fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: Num) -> Option<(Num, Num)> {
     let bound = share * leaf.weight;
     if !F::finite(bound) { return None; }
     let final_size = match leaf.bound {
@@ -102,7 +104,7 @@ fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: f32) -> Option<(f32, f32)> {
     ensures data.placement == crate::placement::kernel::PlacementWork::Clean,
     no_unwind
 ))]
-fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: f32, size: f32) -> NodeLayoutData {
+fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: Num, size: Num) -> NodeLayoutData {
     let mut data = T::empty_record();
     let bound_index = slot_index(axis, leaf.bound);
     data.publish_axis(axis, leaf.main, size, 0);
@@ -122,7 +124,7 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: f32,
         result.is_some() && pair_marker(final(tree), node) ==> ready_pair_records(final(tree), node),
     no_unwind
 ))]
-pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, f32)> {
+pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, Num)> {
     let params = tree.params(node);
     let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
     match axis {
@@ -140,8 +142,8 @@ pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Opti
     no_unwind
 ))]
 fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
-    tree: &mut T, node: T::Id, spacing: f32,
-) -> Option<(Axis, f32)> {
+    tree: &mut T, node: T::Id, spacing: Num,
+) -> Option<(Axis, Num)> {
     let axis = if HORIZONTAL { Axis::X } else { Axis::Y };
     let cross = axis.other();
     let params = tree.params(node);
@@ -200,8 +202,8 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     ensures result.is_some() ==> result.unwrap().prepared_placement == 0,
     no_unwind
 ))]
-fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: f32, spacing: f32,
-    cross_padding: f32, max_cross: f32, flags: u32, share: f32,
+fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: Num, spacing: Num,
+    cross_padding: Num, max_cross: Num, flags: u32, share: Num,
 ) -> Option<NodeLayoutData> {
     let cross = axis.other();
     let mut data = T::empty_record();
@@ -221,19 +223,19 @@ fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: 
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 struct FillLeaf {
-    min: Option<f32>,
-    max: Option<f32>,
-    cross: f32,
-    margins: f32,
-    outer_cross: f32,
-    weight: f32,
+    min: Option<Num>,
+    max: Option<Num>,
+    cross: Num,
+    margins: Num,
+    outer_cross: Num,
+    weight: Num,
     spans: bool,
     start: bool,
 }
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn pixel_bound<F: FrameFloat>(size: Option<Size>) -> Option<Option<f32>> {
+fn pixel_bound<F: FrameFloat>(size: Option<Size>) -> Option<Option<Num>> {
     match size {
         None => Some(None),
         Some(Size::Pixels(value)) if F::finite(value) => Some(Some(value)),
@@ -277,7 +279,7 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     ensures data.placement == crate::placement::kernel::PlacementWork::Clean,
     no_unwind
 ))]
-fn filled_leaf<T: Records + ?Sized>(axis: Axis, leaf: &FillLeaf, regular: f32) -> NodeLayoutData {
+fn filled_leaf<T: Records + ?Sized>(axis: Axis, leaf: &FillLeaf, regular: Num) -> NodeLayoutData {
     let mut data = T::empty_record();
     if let Some(min) = leaf.min { data.publish_slot(slot_index(axis, Kind::Min), min); }
     if let Some(max) = leaf.max { data.publish_slot(slot_index(axis, Kind::Max), max); }
@@ -296,7 +298,7 @@ fn filled_leaf<T: Records + ?Sized>(axis: Axis, leaf: &FillLeaf, regular: f32) -
         result.is_some() && pair_marker(final(tree), node) ==> ready_pair_records(final(tree), node),
     no_unwind
 ))]
-fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::Id, axis: Axis, spacing: f32, main: f32) -> Option<(Axis, f32)> {
+fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::Id, axis: Axis, spacing: Num, main: Num) -> Option<(Axis, Num)> {
     let second = tree.sibling(first)?;
     if tree.sibling(second).is_some() || tree.first(first).is_some() || tree.first(second).is_some() {
         return None;
@@ -397,7 +399,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
             for (actual, expected) in tree.records.iter().zip(&ordinary.records) {
                 // The pair has already finished its children.
                 assert_eq!(actual.flags.0, expected.flags.0 & !NodeFlags::DESCENDANTS_NEED_SOLVE);
-                assert_eq!(actual.values.map(f32::to_bits), expected.values.map(f32::to_bits));
+                assert_eq!(actual.values.map(Num::to_bits), expected.values.map(Num::to_bits));
                 
             }
         }
@@ -430,7 +432,7 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
         fn node_layout_data_mut(&mut self, node: usize) -> &mut NodeLayoutData { &mut self.records[node] }
         fn layout_data(&mut self) -> &mut LayoutData<usize> { &mut self.layout }
         fn write_output_rect(&mut self, node: usize, rect: XyRect, local: XyRect) {
-            let bits = |rect: XyRect| Xy::new(rect.x.map(f32::to_bits), rect.y.map(f32::to_bits));
+            let bits = |rect: XyRect| Xy::new(rect.x.map(Num::to_bits), rect.y.map(Num::to_bits));
             self.writes.push((node, bits(rect), bits(local)));
         }
     }

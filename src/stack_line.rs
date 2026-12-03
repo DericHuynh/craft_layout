@@ -1,6 +1,8 @@
 //! Cursor and edge operations for an in-flow stack or wrap item.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -18,7 +20,7 @@ pub trait ScalarModel: Copy {
 #[cfg(not(verus_keep_ghost))]
 pub trait ScalarModel: Copy {}
 #[cfg(not(verus_keep_ghost))]
-impl ScalarModel for f32 {}
+impl ScalarModel for Num {}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub trait Scalar: ScalarModel {
@@ -31,7 +33,7 @@ pub trait Scalar: ScalarModel {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl Scalar for f32 {
+impl Scalar for Num {
     #[inline(always)]
     fn add(self, other: Self) -> Self { self + other }
     #[inline(always)]

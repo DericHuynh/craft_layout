@@ -193,7 +193,7 @@ pub(crate) open spec fn fl_spec<F>(value: f32) -> Fl<F> {
 
 impl<F: FrameFloat> LengthSpec for Fl<F> {
     open spec fn zero_spec() -> Fl<F> { fl_spec(0.0f32) }
-    open spec fn infinity_spec() -> Fl<F> { fl_spec(F::decode(0x7f80_0000u32)) }
+    open spec fn infinity_spec() -> Fl<F> { fl_spec(F::decode(crate::units::WORD_INFINITY)) }
     open spec fn sum(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::sum(a.0, b.0)) }
     open spec fn difference(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::difference(a.0, b.0)) }
     open spec fn larger(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::maximum(a.0, b.0)) }
@@ -213,7 +213,7 @@ impl<F: FrameFloat> Length for Fl<F> {
     #[inline(always)]
     fn zero() -> Fl<F> { fl(0.0f32) }
     #[inline(always)]
-    fn infinity() -> Fl<F> { fl(F::from_word(0x7f80_0000u32)) }
+    fn infinity() -> Fl<F> { fl(F::from_word(crate::units::WORD_INFINITY)) }
     #[inline(always)]
     fn add(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl(F::add(a.0, b.0)) }
     #[inline(always)]

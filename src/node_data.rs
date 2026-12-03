@@ -1,6 +1,8 @@
 //! Initialized per-node state and typed reads of packed sizing slots.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{Axis, X, Y, Xy};
 use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::FrameFloat;
@@ -20,10 +22,10 @@ use cycle_rules::{Kind, N_SLOTS};
 use vstd::prelude::*;
 
 #[cfg(not(verus_keep_ghost))]
-pub(crate) const EMPTY_VALUES: [f32; N_SLOTS] = {
-    let mut values = [f32::from_bits(cycle_rules::provisional_bits(false)); N_SLOTS];
-    values[slot_index(X, Kind::Max)] = f32::from_bits(cycle_rules::provisional_bits(true));
-    values[slot_index(Y, Kind::Max)] = f32::from_bits(cycle_rules::provisional_bits(true));
+pub(crate) const EMPTY_VALUES: [Num; N_SLOTS] = {
+    let mut values = [Num::from_bits(cycle_rules::provisional_bits(false)); N_SLOTS];
+    values[slot_index(X, Kind::Max)] = Num::from_bits(cycle_rules::provisional_bits(true));
+    values[slot_index(Y, Kind::Max)] = Num::from_bits(cycle_rules::provisional_bits(true));
     values
 };
 
@@ -84,7 +86,7 @@ pub struct NodeLayoutData {
     /// Placement inputs produced from the ready slots of a fresh full solve.
     pub(crate) prepared_placement: u8,
     /// The value of every slot. Mapped by `slot_index()`.
-    pub(crate) values: [f32; N_SLOTS],
+    pub(crate) values: [Num; N_SLOTS],
     /// A grid item's two cell coordinates, or a wrap item's line metric.
     pub(crate) parent_flow: [u32; 2],
     /// In-flow child count.
@@ -135,7 +137,7 @@ impl NodeLayoutData {
         no_unwind
     ))]
     pub(crate) const fn with_initial_words(
-        values: [f32; N_SLOTS],
+        values: [Num; N_SLOTS],
         _levels: [u16; N_SLOTS],
     ) -> Self {
         NodeLayoutData {
@@ -155,7 +157,7 @@ impl NodeLayoutData {
             size.y == self.values@[cycle_rules::slot_index(Y.index(), Kind::Final) as int],
         no_unwind
     ))]
-    pub(crate) fn size(&self) -> Xy<f32> {
+    pub(crate) fn size(&self) -> Xy<Num> {
         let values = &self.values;
         Xy::new(values[slot_index(X, Kind::Final)], values[slot_index(Y, Kind::Final)])
     }
@@ -164,7 +166,7 @@ impl NodeLayoutData {
         ensures F::word(cell.x) == self.parent_flow[0], F::word(cell.y) == self.parent_flow[1],
         no_unwind
     ))]
-    pub(crate) fn grid_cell<F: FrameFloat>(&self) -> Xy<f32> {
+    pub(crate) fn grid_cell<F: FrameFloat>(&self) -> Xy<Num> {
         let (x, y) = grid_state::published_cell(self.parent_flow);
         Xy::new(F::from_word(x), F::from_word(y))
     }
@@ -176,7 +178,7 @@ impl NodeLayoutData {
         }),
         no_unwind
     ))]
-    pub(crate) fn set_grid_cell<F: FrameFloat>(&mut self, main: Axis, position: f32, line: f32) {
+    pub(crate) fn set_grid_cell<F: FrameFloat>(&mut self, main: Axis, position: Num, line: Num) {
         self.parent_flow = grid_state::physical_pair(F::bits(position), F::bits(line), main.index() == 1);
     }
 
@@ -188,7 +190,7 @@ impl NodeLayoutData {
                 .update(cycle_rules::slot_index(1, Kind::Flow) as int, lines.y),
         no_unwind
     ))]
-    pub(crate) fn set_grid_lines(&mut self, lines: Xy<f32>) {
+    pub(crate) fn set_grid_lines(&mut self, lines: Xy<Num>) {
         grid_state::publish_tracks(
             &mut self.values, slot_index(X, Kind::EvenShare), slot_index(Y, Kind::Flow), (lines.x, lines.y),
         );
@@ -205,7 +207,7 @@ impl NodeLayoutData {
             lines.y == self.values[cycle_rules::slot_index(1, Kind::Flow) as int],
         no_unwind
     ))]
-    pub(crate) fn grid_lines(&self) -> Xy<f32> {
+    pub(crate) fn grid_lines(&self) -> Xy<Num> {
         let (x, y) = grid_state::published_tracks(
             &self.values, slot_index(X, Kind::EvenShare), slot_index(Y, Kind::Flow),
         );
@@ -244,7 +246,7 @@ impl NodeLayoutData {
             *final(self) == (NodeLayoutData { flags: final(self).flags, values: final(self).values, ..*old(self) }),
         no_unwind
     ))]
-    pub(crate) fn publish_slot(&mut self, index: usize, value: f32) {
+    pub(crate) fn publish_slot(&mut self, index: usize, value: Num) {
         cycle_rules::publish_finished_slot(&mut self.flags.0, &mut self.values, index, value);
     }
 
@@ -294,7 +296,7 @@ impl NodeLayoutData {
         *final(self) == (NodeLayoutData { flags: final(self).flags, values: final(self).values, ..*old(self) }),
         no_unwind
     ))]
-    pub(crate) fn publish_axis(&mut self, axis: Axis, regular: f32, resolved: f32, _regular_level: u16) {
+    pub(crate) fn publish_axis(&mut self, axis: Axis, regular: Num, resolved: Num, _regular_level: u16) {
         let regular_index = slot_index(axis, Kind::Regular);
         let final_index = slot_index(axis, Kind::Final);
         cycle_rules::publish_finished_pair(

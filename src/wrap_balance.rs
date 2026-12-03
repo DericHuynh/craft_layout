@@ -11,6 +11,8 @@
 //! items, which it is.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
@@ -204,7 +206,7 @@ mod length_tests {
     use crate::units::Lu;
 
     /// The lines and balanced width of items in pixels, on any length type.
-    fn run<L: Length>(items: &[f32], limit: f32, gap: f32) -> (usize, f32) {
+    fn run<L: Length>(items: &[Num], limit: Num, gap: Num) -> (usize, Num) {
         let ext: Vec<L> = items.iter().map(|&x| L::from_px(x)).collect();
         let lines = count_lines(&ext, L::from_px(limit), L::from_px(gap));
         (lines, L::to_px(balanced_limit(&ext, L::from_px(limit), L::from_px(gap))))
@@ -217,7 +219,7 @@ mod length_tests {
             let float = run::<Fl<RustFloat>>(&items, limit, gap);
             let units = run::<Lu>(&items, limit, gap);
             assert_eq!(float.0, units.0, "the same lines at {limit}");
-            assert!((float.1 - units.1).abs() <= 2.0 / crate::units::PER_PX as f32, "{limit}: {float:?} vs {units:?}");
+            assert!((float.1 - units.1).abs() <= 2.0 / crate::units::PER_PX as Num, "{limit}: {float:?} vs {units:?}");
             // Balanced: no more lines than at the full width.
             let ext: Vec<Lu> = items.iter().map(|&x| Lu::from_px(x)).collect();
             assert!(count_lines(&ext, Lu::from_px(units.1), Lu::from_px(gap)) <= units.0);

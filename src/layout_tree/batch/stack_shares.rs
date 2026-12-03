@@ -1,4 +1,6 @@
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Node, ScheduledSlot};
 use crate::fill_budget;
@@ -24,10 +26,10 @@ enum Bounds {
 
 #[derive(Debug, Clone)]
 struct Share {
-    padding: f32,
-    gaps: f32,
-    weight: f32,
-    max_unconstrained: Option<f32>,
+    padding: Num,
+    gaps: Num,
+    weight: Num,
+    max_unconstrained: Option<Num>,
     bounds: Bounds,
 }
 
@@ -39,7 +41,7 @@ impl StackShares {
     }
 
     #[inline(always)]
-    pub(super) fn resolve(&self, row: usize, axis: Axis, record: &NodeLayoutData) -> Option<f32> {
+    pub(super) fn resolve(&self, row: usize, axis: Axis, record: &NodeLayoutData) -> Option<Num> {
         let index = *self.owners.get(row)? as usize;
         let plan = self.plans.get(index)?;
         let size = record.values[slot_index(axis, Kind::Final)];
@@ -118,7 +120,7 @@ fn compile_share(
     }
     let mut next = nodes[row].and_then(Node::first);
     let mut weight = 0.0;
-    let mut max_unconstrained: Option<f32> = None;
+    let mut max_unconstrained: Option<Num> = None;
     let mut bounds = Bounds::None;
     while let Some(child) = next {
         let style = &params[child];

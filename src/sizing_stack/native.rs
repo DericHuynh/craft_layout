@@ -1,6 +1,8 @@
 //! The synchronous, allocation-free sizing path and its bounded spill.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::{sizing_requests, Request, RequestAccess, RequestModel, RequestSource};
 use core::marker::PhantomData;
 #[cfg(not(verus_keep_ghost))]
@@ -28,7 +30,7 @@ pub(crate) trait NativeModel {
     type View: RequestSource<Id = Self::Id> + ?Sized;
     spec fn topology(&self) -> sizing_requests::Topology<Self::Id>;
     spec fn packed_phase(&self, slot: Request<Self::Id>) -> u32;
-    spec fn packed_value(&self, slot: Request<Self::Id>) -> f32;
+    spec fn packed_value(&self, slot: Request<Self::Id>) -> Num;
     spec fn opened_request(opened: Self::Opened) -> Request<Self::Id>;
 }
 

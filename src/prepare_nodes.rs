@@ -2,6 +2,8 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 #[path = "prepare_fill_stack.rs"]
 mod fill_stack;
@@ -315,8 +317,8 @@ pub(crate) fn install_fixed<F: FrameFloat>(record: &mut NodeLayoutData, mut prep
     no_unwind
 ))]
 fn plain_fill_share<T: Records + ?Sized>(
-    tree: &T, parent: T::Id, first: Option<T::Id>, axis: Axis, inner: f32, spacing: f32,
-) -> Option<f32> {
+    tree: &T, parent: T::Id, first: Option<T::Id>, axis: Axis, inner: Num, spacing: Num,
+) -> Option<Num> {
     let _ = parent;
     let mut next = first;
     let mut count = 0u32;
@@ -342,7 +344,7 @@ fn plain_fill_share<T: Records + ?Sized>(
         count = cycle_rules::add_count(count, 1);
         weight += params.fill_weight;
     }
-    let gaps = spacing * T::Float::max(count as f32 - 1.0, 0.0);
+    let gaps = spacing * T::Float::max(count as Num - 1.0, 0.0);
     let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), 0.0, weight);
     if count > 0 && T::Float::finite(weight) && T::Float::finite(share) { Some(share) } else { None }
 }
@@ -358,7 +360,7 @@ fn plain_fill_share<T: Records + ?Sized>(
     no_unwind
 ))]
 fn prepare_fill_leaf_line<T: StartActions + ?Sized>(
-    tree: &mut T, frame: PrepareFrame<T::Id>, own: KnownAxis, inner: f32,
+    tree: &mut T, frame: PrepareFrame<T::Id>, own: KnownAxis, inner: Num,
 ) -> Option<Summary> {
     match own.axis {
         Axis::X => prepare_fill_leaf_line_axis::<T, false>(tree, frame, own, inner),
@@ -444,7 +446,7 @@ fn finish_leaf_rows<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, mut frame: PrepareFrame<T::Id>, own: KnownAxis, inner: f32,
+    tree: &mut T, mut frame: PrepareFrame<T::Id>, own: KnownAxis, inner: Num,
 ) -> Option<Summary> {
     let parent = frame.node;
     let expected = tree.stack_leaf_count_hint(parent);
@@ -454,8 +456,8 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     let mut next = frame.next;
     let axis = if VERTICAL { Axis::Y } else { Axis::X };
     let cross = axis.other();
-    let gaps = frame.spacing * T::Float::max(expected as f32 - 1.0, 0.0);
-    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), 0.0, expected as f32);
+    let gaps = frame.spacing * T::Float::max(expected as Num - 1.0, 0.0);
+    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), 0.0, expected as Num);
     if !T::Float::finite(size) { return None; }
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
@@ -572,7 +574,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     no_unwind
 ))]
 fn prepare_cross_fill_line<T: StartActions + ?Sized>(
-    tree: &mut T, frame: PrepareFrame<T::Id>, cross: Axis, inner: f32,
+    tree: &mut T, frame: PrepareFrame<T::Id>, cross: Axis, inner: Num,
 ) -> Option<Summary> {
     match cross {
         Axis::X => prepare_cross_fill_line_axis::<T, false>(tree, frame, inner),
@@ -590,7 +592,7 @@ fn prepare_cross_fill_line<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, mut frame: PrepareFrame<T::Id>, inner: f32,
+    tree: &mut T, mut frame: PrepareFrame<T::Id>, inner: Num,
 ) -> Option<Summary> {
     if !T::Float::finite(inner) { return None; }
     #[cfg(verus_keep_ghost)]
@@ -876,7 +878,7 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     no_unwind
 ))]
 pub(crate) fn leaf<T: Records + ?Sized>(
-    tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, f32)>,
+    tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, Num)>,
 ) -> bool {
     let params = tree.params(child);
     let mut data = T::empty_record();

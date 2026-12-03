@@ -1,6 +1,8 @@
 //! Compact input lists for intrinsic sizing in settled Free and Stack graphs.
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::{ChildrenLayout, ContentMeasure, LayoutParams, NodeLayoutData, Size, TextContent};
 
@@ -24,16 +26,16 @@ pub(super) struct StackFit {
 struct Recipe {
     lo: u32,
     hi: u32,
-    padding: f32,
-    gaps: f32,
+    padding: Num,
+    gaps: Num,
     sum: bool,
-    repeated: Option<(f32, u32)>,
+    repeated: Option<(Num, u32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Input {
     operand: u32,
-    margin: f32,
+    margin: Num,
     words: u8,
 }
 
@@ -49,7 +51,7 @@ impl StackFit {
         records: &[NodeLayoutData],
         node: usize,
         axis: Axis,
-    ) -> Option<f32> {
+    ) -> Option<Num> {
         let index = *self.by_axis.get(2 * node + axis.index())? as usize;
         if index == 0 {
             return None;
@@ -61,7 +63,7 @@ impl StackFit {
             if recipe.sum {
                 RustFloat::from_units(RustFloat::to_units(value) * count as i128)
             } else {
-                value * count as f32
+                value * count as Num
             }
         } else {
             let input = &self.inputs[recipe.lo as usize..recipe.hi as usize];
@@ -74,7 +76,7 @@ impl StackFit {
             if recipe.sum {
                 RustFloat::from_units(values.map(RustFloat::to_units).sum::<i128>())
             } else {
-                values.fold(0.0, f32::max)
+                values.fold(0.0, Num::max)
             }
         };
         Some(sizing_finish::intrinsic_extent::<RustFloat>(
@@ -166,7 +168,7 @@ impl StackFit {
             if !sum
                 && input.words == LITERAL
                 && input.margin == 0.0
-                && f32::from_bits(input.operand) > 0.0
+                && Num::from_bits(input.operand) > 0.0
                 && self.inputs.len() > lo as usize
                 && self.inputs.last().is_some_and(|previous| {
                     previous.words == LITERAL
@@ -197,20 +199,20 @@ impl StackFit {
     }
 }
 
-fn repeat_sum(input: &[Input]) -> Option<(f32, u32)> {
+fn repeat_sum(input: &[Input]) -> Option<(Num, u32)> {
     let count = u32::try_from(input.len()).ok()?;
     if !(8..=(1 << 24)).contains(&count) {
         return None;
     }
     let literal = input[0].operand;
-    let value = f32::from_bits(literal);
+    let value = Num::from_bits(literal);
     // Binary32 represents every integer through 2^24 exactly. Scaling
     // each of those partial sums by a normal power of two stays exact
     // whenever the final product is finite.
     if !value.is_normal()
         || !value.is_sign_positive()
         || literal & 0x7f_ffff != 0
-        || !(value * count as f32).is_finite()
+        || !(value * count as Num).is_finite()
         || !input
             .iter()
             .all(|row| row.words == LITERAL && row.margin == 0.0 && row.operand == literal)
@@ -262,9 +264,9 @@ impl Input {
     }
 
     #[inline(always)]
-    fn extent(self, records: &[NodeLayoutData], regular: usize, min: usize, max: usize) -> f32 {
+    fn extent(self, records: &[NodeLayoutData], regular: usize, min: usize, max: usize) -> Num {
         let size = match self.words {
-            LITERAL => f32::from_bits(self.operand),
+            LITERAL => Num::from_bits(self.operand),
             0 => 0.0,
             REGULAR => records[self.operand as usize].values[regular],
             words => {

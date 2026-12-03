@@ -28,6 +28,8 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -1913,19 +1915,19 @@ pub open spec fn kept(es: Seq<(usize, usize)>, cut: Seq<(usize, usize)>) -> Seq<
 
 /// The slot values a back edge's reader sees: the producer of each of its
 /// back edges holds its provisional value.
-pub open spec fn cut_view(values: Seq<f32>, cut: Seq<(usize, usize)>, reader: int, provisional: spec_fn(int) -> f32) -> Seq<f32> {
+pub open spec fn cut_view(values: Seq<Num>, cut: Seq<(usize, usize)>, reader: int, provisional: spec_fn(int) -> Num) -> Seq<Num> {
     Seq::new(values.len(), |k: int| if cut_by(cut)(reader, k) { provisional(k) } else { values[k] })
 }
 
 /// The slot values after the reader finished: the producers of its back
 /// edges other than itself hold their values from before it started.
-pub open spec fn restored(after: Seq<f32>, original: Seq<f32>, cut: Seq<(usize, usize)>, reader: int) -> Seq<f32> {
+pub open spec fn restored(after: Seq<Num>, original: Seq<Num>, cut: Seq<(usize, usize)>, reader: int) -> Seq<Num> {
     Seq::new(after.len(), |k: int| if k != reader && cut_by(cut)(reader, k) { original[k] } else { after[k] })
 }
 
 /// `saved[j]` holds the value from before of the producer of `cut[from + j]`
 /// wherever that pair is the producer's first in the run.
-pub open spec fn saved_firsts(saved: Seq<f32>, cut: Seq<(usize, usize)>, from: int, to: int, original: Seq<f32>) -> bool {
+pub open spec fn saved_firsts(saved: Seq<Num>, cut: Seq<(usize, usize)>, from: int, to: int, original: Seq<Num>) -> bool {
     &&& saved.len() == to - from
     &&& forall|j: int| 0 <= j < saved.len() && !produces(cut, from, from + j, cut[from + j].0 as int)
         ==> #[trigger] saved[j] == original[cut[from + j].0 as int]
@@ -1933,21 +1935,21 @@ pub open spec fn saved_firsts(saved: Seq<f32>, cut: Seq<(usize, usize)>, from: i
 
 /// Slot values the cut reads go through.
 pub trait SlotValues {
-    spec fn values(&self) -> Seq<f32>;
+    spec fn values(&self) -> Seq<Num>;
 
-    spec fn provisionals(&self) -> spec_fn(int) -> f32;
+    spec fn provisionals(&self) -> spec_fn(int) -> Num;
 
-    fn value(&self, slot: usize) -> (value: f32)
+    fn value(&self, slot: usize) -> (value: Num)
         requires slot < self.values().len(),
         ensures value == self.values()[slot as int];
 
-    fn set_value(&mut self, slot: usize, value: f32)
+    fn set_value(&mut self, slot: usize, value: Num)
         requires slot < old(self).values().len(),
         ensures
             final(self).values() == old(self).values().update(slot as int, value),
             final(self).provisionals() == old(self).provisionals();
 
-    fn provisional(&self, slot: usize) -> (value: f32)
+    fn provisional(&self, slot: usize) -> (value: Num)
         ensures value == (self.provisionals())(slot as int);
 }
 
@@ -2001,7 +2003,7 @@ proof fn run_contains(cut: Seq<(usize, usize)>, reader: int, start: int, end: in
 /// Restoring `cut[at..end]`: each producer there other than the reader holds
 /// the value saved for its first position at or after `at`, and every other
 /// slot holds its value `after` the reader finished.
-pub open spec fn restoring(now: Seq<f32>, after: Seq<f32>, saved: Seq<f32>, cut: Seq<(usize, usize)>, reader: int,
+pub open spec fn restoring(now: Seq<Num>, after: Seq<Num>, saved: Seq<Num>, cut: Seq<(usize, usize)>, reader: int,
     start: int, at: int, end: int) -> bool
 {
     &&& now.len() == after.len()
@@ -2011,11 +2013,11 @@ pub open spec fn restoring(now: Seq<f32>, after: Seq<f32>, saved: Seq<f32>, cut:
         now[k] == after[k]
 }
 
-proof fn restore_begin(after: Seq<f32>, saved: Seq<f32>, cut: Seq<(usize, usize)>, reader: int, start: int, end: int)
+proof fn restore_begin(after: Seq<Num>, saved: Seq<Num>, cut: Seq<(usize, usize)>, reader: int, start: int, end: int)
     ensures restoring(after, after, saved, cut, reader, start, end, end),
 {}
 
-proof fn restore_step(before: Seq<f32>, now: Seq<f32>, after: Seq<f32>, saved: Seq<f32>, cut: Seq<(usize, usize)>,
+proof fn restore_step(before: Seq<Num>, now: Seq<Num>, after: Seq<Num>, saved: Seq<Num>, cut: Seq<(usize, usize)>,
     reader: int, start: int, at: int, end: int)
     requires
         restoring(before, after, saved, cut, reader, start, at + 1, end), 0 <= start <= at < end <= cut.len(),
@@ -2067,7 +2069,7 @@ proof fn restore_step(before: Seq<f32>, now: Seq<f32>, after: Seq<f32>, saved: S
     assert(now.len() == after.len());
 }
 
-proof fn restore_done(now: Seq<f32>, after: Seq<f32>, original: Seq<f32>, saved: Seq<f32>, cut: Seq<(usize, usize)>,
+proof fn restore_done(now: Seq<Num>, after: Seq<Num>, original: Seq<Num>, saved: Seq<Num>, cut: Seq<(usize, usize)>,
     reader: int, start: int, end: int)
     requires
         restoring(now, after, saved, cut, reader, start, start, end), is_run(cut, reader, start, end),
@@ -2410,7 +2412,7 @@ pub(crate) fn inject<S: SlotValues>(
     cut: &[(usize, usize)],
     start: usize,
     end: usize,
-    saved: &mut Vec<f32>,
+    saved: &mut Vec<Num>,
     #[cfg(verus_keep_ghost)] reader: Ghost<usize>,
 ) {
     saved.clear();
@@ -2490,8 +2492,8 @@ pub(crate) fn restore<S: SlotValues>(
     reader: usize,
     start: usize,
     end: usize,
-    saved: &[f32],
-    #[cfg(verus_keep_ghost)] original: Ghost<Seq<f32>>,
+    saved: &[Num],
+    #[cfg(verus_keep_ghost)] original: Ghost<Seq<Num>>,
 ) {
     #[cfg(verus_keep_ghost)]
     proof_decl! {
@@ -2531,9 +2533,9 @@ pub(crate) fn restore<S: SlotValues>(
 /// Slot values the cut reads go through.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) trait SlotValues {
-    fn value(&self, slot: usize) -> f32;
-    fn set_value(&mut self, slot: usize, value: f32);
-    fn provisional(&self, slot: usize) -> f32;
+    fn value(&self, slot: usize) -> Num;
+    fn set_value(&mut self, slot: usize, value: Num);
+    fn provisional(&self, slot: usize) -> Num;
 }
 
 #[cfg(not(verus_keep_ghost))]

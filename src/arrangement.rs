@@ -23,6 +23,8 @@
 //! `intrinsic_links`) and the edit seeds' contexts (`incremental::readers`)
 //! are all computed from `layout_reads`, not written per mode.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 use crate::Arrange;
@@ -89,7 +91,7 @@ pub(crate) struct Overlay;
 pub(crate) struct Sequence {
     pub axis: Axis,
     pub arrange: Arrange,
-    pub spacing: f32,
+    pub spacing: Num,
     pub lines: Option<Lines>,
 }
 
@@ -104,8 +106,8 @@ pub(crate) struct Sequence {
 pub(crate) struct Grid<'a> {
     pub columns: &'a MainAxisCellSize,
     pub main_axis: Axis,
-    pub spacing_x: f32,
-    pub spacing_y: f32,
+    pub spacing_x: Num,
+    pub spacing_y: Num,
     pub backfill: bool,
     pub lanes: bool,
     pub sized_x: bool,
@@ -505,7 +507,7 @@ pub(crate) fn counted_axis_of(layout: &ChildrenLayout) -> Option<Axis> {
 pub(crate) struct Stack {
     pub(crate) axis: Axis,
     pub(crate) arrange: Arrange,
-    pub(crate) spacing: f32,
+    pub(crate) spacing: Num,
 }
 
 /// A wrapping sequence's policies (`wrap`).
@@ -515,7 +517,7 @@ pub(crate) struct Stack {
 pub(crate) struct Wrap {
     pub(crate) axis: Axis,
     pub(crate) arrange: Arrange,
-    pub(crate) spacing: f32,
+    pub(crate) spacing: Num,
     pub(crate) lines: Lines,
 }
 

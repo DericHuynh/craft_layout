@@ -1,5 +1,7 @@
 //! Shared greedy sizing and marked replay of a wrapping line.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -12,7 +14,7 @@ use vstd::prelude::*;
 use alloc::vec::Vec;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct WrapLine<I, M = f32> {
+pub struct WrapLine<I, M = Num> {
     pub next: Option<I>,
     pub count: u32,
     // The line summary proof also records the accumulated main extent.
@@ -103,14 +105,14 @@ pub trait LineSource: LineModel {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn extend_main(main: f32, spacing: f32, extent: f32) -> f32 {
+pub(crate) fn extend_main(main: Num, spacing: Num, extent: Num) -> Num {
     main + spacing + extent
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn beyond_limit(main: f32, limit: f32) -> bool { main > limit }
+pub(crate) fn beyond_limit(main: Num, limit: Num) -> bool { main > limit }
 
 /// Fresh sizing tests the margin-inclusive, pre-Fill main extent. Replay
 /// ignores the fitting limit and uses the marked starts and resolved main sizes.

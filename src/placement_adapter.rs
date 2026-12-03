@@ -1,6 +1,8 @@
 //! Project placement work and rectangle writes onto the host adapter.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{LayoutParams, Xy};
 use crate::prepare_frame::FrameFloat;
 use crate::prepare_nodes::Records;
@@ -27,22 +29,22 @@ pub(crate) trait OutputModel<I, W> {
     spec fn rectangles(&self) -> Map<I, (Edges<W>, Edges<W>)>;
 }
 
-pub(crate) open spec fn stable_rectangle<F: FrameFloat>(input: Edges<f32>, output: Edges<f32>) -> bool {
+pub(crate) open spec fn stable_rectangle<F: FrameFloat>(input: Edges<Num>, output: Edges<Num>) -> bool {
     forall|axis: int, edge: int| 0 <= axis < 2 && 0 <= edge < 2 ==>
         #[trigger] F::word(output@[axis]@[edge]) == crate::input_words::layout_word(F::word(input@[axis]@[edge]))
 }
 
-pub(crate) open spec fn stable_value<F: FrameFloat>(value: f32) -> f32 {
+pub(crate) open spec fn stable_value<F: FrameFloat>(value: Num) -> Num {
     F::decode(crate::input_words::layout_word(F::word(value)))
 }
 
-pub(crate) open spec fn stable_rectangle_value<F: FrameFloat>(edges: Edges<f32>) -> Edges<f32> {
+pub(crate) open spec fn stable_rectangle_value<F: FrameFloat>(edges: Edges<Num>) -> Edges<Num> {
     let [[left, right], [top, bottom]] = edges;
     [[stable_value::<F>(left), stable_value::<F>(right)], [stable_value::<F>(top), stable_value::<F>(bottom)]]
 }
 
 pub(crate) proof fn same_published_edges<F: FrameFloat>(
-    left: Edges<f32>, right: Edges<f32>, left_output: Edges<f32>, right_output: Edges<f32>,
+    left: Edges<Num>, right: Edges<Num>, left_output: Edges<Num>, right_output: Edges<Num>,
 )
     requires stable_rectangle::<F>(left, left_output), stable_rectangle::<F>(right, right_output),
         forall|axis: int, edge: int| 0 <= axis < 2 && 0 <= edge < 2 ==> {
@@ -79,12 +81,12 @@ pub(crate) trait Output<I, W>: OutputModel<I, W> {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::Kernel + ?Sized> OutputModel<T::NodeId, f32> for T {}
+impl<T: crate::Kernel + ?Sized> OutputModel<T::NodeId, Num> for T {}
 
 #[cfg(not(verus_keep_ghost))]
-impl<T: crate::Kernel + ?Sized> Output<T::NodeId, f32> for T {
+impl<T: crate::Kernel + ?Sized> Output<T::NodeId, Num> for T {
     #[inline(always)]
-    fn write_output(&mut self, id: T::NodeId, absolute: Xy<[f32; 2]>, local: Xy<[f32; 2]>) {
+    fn write_output(&mut self, id: T::NodeId, absolute: Xy<[Num; 2]>, local: Xy<[Num; 2]>) {
         self.write_output_rect(id, absolute, local);
     }
 }
@@ -118,7 +120,7 @@ pub(crate) fn publish<I, W: Copy, T: Output<I, W> + ?Sized>(
     ensures stable_rectangle::<F>(edges, out), out == stable_rectangle_value::<F>(edges),
     no_unwind
 ))]
-pub(crate) fn stable_edges<F: FrameFloat>(edges: Edges<f32>) -> Edges<f32> {
+pub(crate) fn stable_edges<F: FrameFloat>(edges: Edges<Num>) -> Edges<Num> {
     let [[left, right], [top, bottom]] = edges;
     let out = [
         [stable_edge::<F>(left), stable_edge::<F>(right)],
@@ -139,7 +141,7 @@ pub(crate) fn stable_edges<F: FrameFloat>(edges: Edges<f32>) -> Edges<f32> {
     ensures F::word(out) == crate::input_words::layout_word(F::word(value)), out == stable_value::<F>(value),
     no_unwind
 ))]
-fn stable_edge<F: FrameFloat>(value: f32) -> f32 {
+fn stable_edge<F: FrameFloat>(value: Num) -> Num {
     F::from_word(crate::input_words::stable_word(F::bits(value)))
 }
 
@@ -153,7 +155,7 @@ fn stable_edge<F: FrameFloat>(value: f32) -> f32 {
             1, crate::cycles::kernel::Kind::Final) as int],
     no_unwind
 ))]
-pub(crate) fn size<T: Records + ?Sized>(tree: &T, id: T::Id) -> [f32; 2] {
+pub(crate) fn size<T: Records + ?Sized>(tree: &T, id: T::Id) -> [Num; 2] {
     let size = tree.record(id).size();
     [size.x, size.y]
 }
@@ -168,7 +170,7 @@ pub(crate) fn size<T: Records + ?Sized>(tree: &T, id: T::Id) -> [f32; 2] {
             1, crate::cycles::kernel::Kind::Flow) as int],
     no_unwind
 ))]
-pub(crate) fn grid_lines<T: Records + ?Sized>(tree: &T, id: T::Id) -> [f32; 2] {
+pub(crate) fn grid_lines<T: Records + ?Sized>(tree: &T, id: T::Id) -> [Num; 2] {
     let lines = tree.record(id).grid_lines();
     [lines.x, lines.y]
 }
@@ -181,7 +183,7 @@ pub(crate) fn grid_lines<T: Records + ?Sized>(tree: &T, id: T::Id) -> [f32; 2] {
         T::Float::word(cell@[1]) == tree.layout_record(id).parent_flow@[1],
     no_unwind
 ))]
-pub(crate) fn grid_cell<T: Records + ?Sized>(tree: &T, id: T::Id) -> [f32; 2] {
+pub(crate) fn grid_cell<T: Records + ?Sized>(tree: &T, id: T::Id) -> [Num; 2] {
     let cell = tree.record(id).grid_cell::<T::Float>();
     [cell.x, cell.y]
 }
@@ -216,7 +218,7 @@ pub(crate) fn free_style(params: &LayoutParams) -> FreeStyle {
 #[cfg_attr(verus_keep_ghost, verus_spec(edge =>
     ensures edge == if horizontal { window.x } else { window.y }, no_unwind
 ))]
-pub(crate) fn window_axis(window: &Xy<f32>, horizontal: bool) -> f32 {
+pub(crate) fn window_axis(window: &Xy<Num>, horizontal: bool) -> Num {
     if horizontal { window.x } else { window.y }
 }
 
@@ -301,7 +303,7 @@ pub(crate) fn clear_work<T: Records + ?Sized>(tree: &mut T, id: T::Id) {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<u32> {
+pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<Num>) -> Option<u32> {
     match scale { Some(value) => Some(F::word(value)), None => None }
 }
 }
@@ -314,7 +316,7 @@ pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<
         *final(dirty) == update_scale_dirty(*old(dirty), scale_word::<F>(*old(current)) != scale_word::<F>(next)),
     no_unwind
 ))]
-pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<f32>, dirty: &mut bool, next: Option<f32>) {
+pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<Num>, dirty: &mut bool, next: Option<Num>) {
     let changed = match (*current, next) {
         (Some(current), Some(next)) => F::bits(current) != F::bits(next),
         (None, None) => false,

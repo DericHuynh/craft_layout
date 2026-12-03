@@ -1,5 +1,7 @@
 //! Grid side state read by sizing and placement.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -267,7 +269,7 @@ pub fn published_cell(words: [u32; 2]) -> (u32, u32) {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct WidthKey {
-    pub(crate) tracks: f32,
+    pub(crate) tracks: Num,
     pub(crate) columns: usize,
 }
 
@@ -275,7 +277,7 @@ pub(crate) struct WidthKey {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait WidthRounding {
     #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures key.columns > 0, no_unwind))]
-    fn floor_columns(quotient: f32) -> WidthKey;
+    fn floor_columns(quotient: Num) -> WidthKey;
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -284,8 +286,8 @@ pub(crate) struct RustWidthRounding;
 #[cfg(not(verus_keep_ghost))]
 impl WidthRounding for RustWidthRounding {
     #[inline(always)]
-    fn floor_columns(quotient: f32) -> WidthKey {
-        let tracks = crate::float::floor_f32(quotient).max(1.0).min(usize::MAX as f32);
+    fn floor_columns(quotient: Num) -> WidthKey {
+        let tracks = crate::float::floor_f32(quotient).max(1.0).min(usize::MAX as Num);
         WidthKey { tracks, columns: tracks as usize }
     }
 }
@@ -296,7 +298,7 @@ impl WidthRounding for RustWidthRounding {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures key.columns > 0, no_unwind))]
-pub(crate) fn width_key<M: WidthRounding>(inner: f32, width: f32, gap: f32) -> WidthKey {
+pub(crate) fn width_key<M: WidthRounding>(inner: Num, width: Num, gap: Num) -> WidthKey {
     let step = width + gap;
     if step == 0.0 {
         WidthKey { tracks: 1.0, columns: 1 }

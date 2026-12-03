@@ -1,6 +1,8 @@
 //! Intrinsic child geometry and the text and custom measurement inputs.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::*;
 use crate::declarations::{ContentMeasure, TextContent, X, Xy, Y};
 use crate::length::{Fl, fl};
@@ -13,12 +15,12 @@ use crate::{measurement_contract::{Axis as MeasureAxis, Request as MeasureReques
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) trait IntrinsicOracle<I> {
-    spec fn measurement(&self) -> spec_fn(I, MeasureRequest) -> f32;
+    spec fn measurement(&self) -> spec_fn(I, MeasureRequest) -> Num;
     /// Requests at the measurement boundary, including hits in the host's cache.
     spec fn measurement_requests(&self) -> Seq<(I, MeasureRequest)>;
 }
 
-pub(crate) open spec fn known_limit<F: FrameFloat>(params: LayoutParams, axis: Axis) -> Option<f32> {
+pub(crate) open spec fn known_limit<F: FrameFloat>(params: LayoutParams, axis: Axis) -> Option<Num> {
     match on_axis(params.max_size, axis) {
         Some(Size::Pixels(value)) => Some(content_extent::<F>(params, axis, value)),
         _ => None,
@@ -29,11 +31,11 @@ pub(crate) open spec fn measure_axis(axis: Axis) -> MeasureAxis {
     if axis is X { MeasureAxis::X } else { MeasureAxis::Y }
 }
 
-pub(crate) open spec fn measure_word<F: FrameFloat>(number: Option<f32>) -> Option<u32> {
+pub(crate) open spec fn measure_word<F: FrameFloat>(number: Option<Num>) -> Option<u32> {
     match number { Some(value) => Some(F::word(value)), None => None }
 }
 
-pub(crate) open spec fn content_request<F: FrameFloat>(axis: Axis, known: Xy<Option<f32>>, max: Xy<Option<f32>>) -> MeasureRequest {
+pub(crate) open spec fn content_request<F: FrameFloat>(axis: Axis, known: Xy<Option<Num>>, max: Xy<Option<Num>>) -> MeasureRequest {
     MeasureRequest::Content {
         axis: measure_axis(axis),
         known_dimensions: [measure_word::<F>(known.x), measure_word::<F>(known.y)],
@@ -41,7 +43,7 @@ pub(crate) open spec fn content_request<F: FrameFloat>(axis: Axis, known: Xy<Opt
     }
 }
 
-pub(crate) open spec fn opposite_content<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn opposite_content<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     let opposite = target(slot.node, !slot.vertical, Kind::Final);
     content_extent::<A::Float>(access.finish_layout(slot.node), opposite.axis(), access.finish_values(slot.node)[key(opposite).1 as int])
 }
@@ -89,7 +91,7 @@ pub(crate) open spec fn measurement_requests_for<A: FinishModel + ?Sized>(access
     else { text.push((slot.node, canonical_request(access, slot))) }
 }
 
-pub(crate) open spec fn own_extent<A: FinishModel + IntrinsicOracle<A::Id> + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn own_extent<A: FinishModel + IntrinsicOracle<A::Id> + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     let params = access.finish_layout(slot.node);
     let text = match text_request(access, slot) {
         Some(req) => (access.measurement())(slot.node, req), None => 0.0f32,
@@ -112,7 +114,7 @@ pub(crate) open spec fn free_intrinsic<A: FinishModel + ?Sized>(access: &A, slot
     &&& no_in_flow_children(access, slot.node)
 }
 
-pub(crate) open spec fn free_intrinsic_value<A: FinishModel + IntrinsicOracle<A::Id> + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn free_intrinsic_value<A: FinishModel + IntrinsicOracle<A::Id> + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     inherent_outer::<A::Float>(access.finish_layout(slot.node), slot.axis(), 0.0f32, own_extent(access, slot), 0.0f32)
 }
 
@@ -121,7 +123,7 @@ pub(crate) open spec fn child_declaration<A: FinishModel + ?Sized>(access: &A, c
     sizing_requests::resolved_size(access.finish_layout(child.node), child.vertical, child.kind)
 }
 
-pub(crate) open spec fn pre_grow_bound<A: FinishModel + ?Sized>(access: &A, child: Request<A::Id>) -> Option<f32> {
+pub(crate) open spec fn pre_grow_bound<A: FinishModel + ?Sized>(access: &A, child: Request<A::Id>) -> Option<Num> {
     match child_declaration(access, child) {
         Some(size) if !size.is_flex() => Some(access.finish_values(child.node)[key(child).1 as int]),
         _ => None,
@@ -129,7 +131,7 @@ pub(crate) open spec fn pre_grow_bound<A: FinishModel + ?Sized>(access: &A, chil
 }
 
 /// The word and bounds read before assigning any remaining space to Fill.
-pub(crate) open spec fn pre_grow_input<A: FinishModel + ?Sized>(access: &A, regular: Request<A::Id>) -> f32 {
+pub(crate) open spec fn pre_grow_input<A: FinishModel + ?Sized>(access: &A, regular: Request<A::Id>) -> Num {
     match child_declaration(access, regular) {
         Some(Size::Fill | Size::Frac(_)) => 0.0f32,
         _ => access.finish_values(regular.node)[key(regular).1 as int],
@@ -140,7 +142,7 @@ pub(crate) open spec fn pre_grow_input<A: FinishModel + ?Sized>(access: &A, regu
 /// parent's `vertical` (`GEOMETRY.md` §2.3): the footprint of its local
 /// Final box; nothing when its own sizes read the parent, which would read
 /// this content back.
-pub(crate) open spec fn transformed_row<A: FinishModel + ?Sized>(access: &A, child: A::Id, vertical: bool) -> f32 {
+pub(crate) open spec fn transformed_row<A: FinishModel + ?Sized>(access: &A, child: A::Id, vertical: bool) -> Num {
     if sizing_requests::local_reads_parent(access.topology(), child) { 0.0f32 } else {
         let params = access.finish_layout(child);
         let values = access.finish_values(child);
@@ -153,7 +155,7 @@ pub(crate) open spec fn transformed_row<A: FinishModel + ?Sized>(access: &A, chi
 /// What a child contributes before growth to an intrinsic `slot` of its
 /// parent: its min-content (its `MinContent` minimum) when both measure
 /// min-content, otherwise its pre-growth size.
-pub(crate) open spec fn row_input<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, child: A::Id) -> f32 {
+pub(crate) open spec fn row_input<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, child: A::Id) -> Num {
     if (access.topology().transformed)(child) { transformed_row(access, child, slot.vertical) } else {
     let v = child_vertical(access, slot.vertical, child);
     let min = target(child, v, Kind::Min);
@@ -165,7 +167,7 @@ pub(crate) open spec fn row_input<A: FinishModel + ?Sized>(access: &A, slot: Req
     }
 }
 
-pub(crate) open spec fn row_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, child: A::Id) -> f32 {
+pub(crate) open spec fn row_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, child: A::Id) -> Num {
     if (access.topology().transformed)(child) { transformed_row(access, child, slot.vertical) } else {
     clamp_extent::<A::Float>(row_input(access, slot, child),
         pre_grow_bound(access, target(child, child_vertical(access, slot.vertical, child), Kind::Min)),
@@ -173,18 +175,18 @@ pub(crate) open spec fn row_extent<A: FinishModel + ?Sized>(access: &A, slot: Re
     }
 }
 
-pub(crate) open spec fn pre_grow_extent<A: FinishModel + ?Sized>(access: &A, regular: Request<A::Id>) -> f32 {
+pub(crate) open spec fn pre_grow_extent<A: FinishModel + ?Sized>(access: &A, regular: Request<A::Id>) -> Num {
     clamp_extent::<A::Float>(pre_grow_input(access, regular),
         pre_grow_bound(access, target(regular.node, regular.vertical, Kind::Min)),
         pre_grow_bound(access, target(regular.node, regular.vertical, Kind::Max)))
 }
 
 pub(crate) struct StackRow {
-    pub(crate) regular: f32,
-    pub(crate) minimum: Option<f32>,
-    pub(crate) maximum: Option<f32>,
-    pub(crate) margins: [f32; 2],
-    pub(crate) fraction: Option<f32>,
+    pub(crate) regular: Num,
+    pub(crate) minimum: Option<Num>,
+    pub(crate) maximum: Option<Num>,
+    pub(crate) margins: [Num; 2],
+    pub(crate) fraction: Option<Num>,
     pub(crate) span: u16,
     /// The span on the other axis: the lanes a lanes grid's item covers.
     pub(crate) other_span: u16,
@@ -239,11 +241,11 @@ proof fn stack_row_at<A: FinishModel>(access: &A, slot: Request<A::Id>, index: n
     reveal(stack_rows);
 }
 
-pub(crate) open spec fn with_stack_margin<F: FrameFloat>(size: f32, margin: f32) -> f32 {
-    if F::word(margin) & 0x7fff_ffffu32 == 0 { size } else { F::sum(size, margin) }
+pub(crate) open spec fn with_stack_margin<F: FrameFloat>(size: Num, margin: Num) -> Num {
+    if crate::units::word_zero(F::word(margin)) { size } else { F::sum(size, margin) }
 }
 
-pub(crate) open spec fn stack_row_extent<F: FrameFloat>(row: StackRow) -> f32 {
+pub(crate) open spec fn stack_row_extent<F: FrameFloat>(row: StackRow) -> Num {
     with_stack_margin::<F>(clamp_extent::<F>(row.regular, row.minimum, row.maximum),
         F::sum(row.margins[0], row.margins[1]))
 }
@@ -253,8 +255,8 @@ pub(crate) open spec fn stack_row_extent<F: FrameFloat>(row: StackRow) -> f32 {
 /// The fixed extent is a sum of layout units (`FRAMEWORK.md` §7): exact and
 /// associative, so any grouping of the children (a sum tree) gives it.
 pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
-    row: StackRow, estimate: f32, current: (int, f32, bool),
-) -> (int, f32, bool) {
+    row: StackRow, estimate: Num, current: (int, Num, bool),
+) -> (int, Num, bool) {
     let (extent, free_frac, has_frac) = current;
     let margin = F::sum(row.margins[0], row.margins[1]);
     match row.fraction {
@@ -272,8 +274,8 @@ pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
 /// The stack's scan over its rows: the fixed extent in units, the free
 /// fraction (in the rows' order), and whether a row is a fraction.
 pub(crate) closed spec fn stack_prefix<F: FrameFloat>(
-    rows: Seq<Option<StackRow>>, estimate: f32, end: nat,
-) -> (int, f32, bool)
+    rows: Seq<Option<StackRow>>, estimate: Num, end: nat,
+) -> (int, Num, bool)
     decreases end,
 {
     if end == 0 { (0int, 0.0f32, false) } else {
@@ -284,7 +286,7 @@ pub(crate) closed spec fn stack_prefix<F: FrameFloat>(
     }
 }
 
-proof fn stack_step<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: f32, end: nat)
+proof fn stack_step<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: Num, end: nat)
     requires end < rows.len(),
     ensures stack_prefix::<F>(rows, estimate, end + 1) == match rows[end as int] {
         Some(row) => stack_row_progress::<F>(row, estimate, stack_prefix::<F>(rows, estimate, end)),
@@ -303,7 +305,7 @@ pub(crate) open spec fn stack_intrinsic<A: FinishModel + ?Sized>(access: &A, slo
     }
 }
 
-pub(crate) open spec fn stack_intrinsic_value<A: FinishModel + IntrinsicOracle<A::Id> + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn stack_intrinsic_value<A: FinishModel + IntrinsicOracle<A::Id> + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     let result = fit_stack_recipe::<A::Float>(stack_rows(access, slot), 0.0f32, false, MAX_FIT_STACK_STEPS as nat);
     inherent_outer::<A::Float>(access.finish_layout(slot.node), slot.axis(), result.0, own_extent(access, slot), content_gaps(access, slot.node, slot.axis()))
 }
@@ -318,22 +320,22 @@ pub(crate) open spec fn flow_intrinsic<A: FinishModel + ?Sized>(access: &A, slot
     is_intrinsic(access, slot) && intrinsic_uses_flow(slot, access.finish_layout(slot.node).children_layout)
 }
 
-pub(crate) open spec fn intrinsic_flow_word<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn intrinsic_flow_word<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     access.finish_values(slot.node)[key(target(slot.node, slot.vertical, Kind::Flow)).1 as int]
 }
 
-pub(crate) open spec fn flow_intrinsic_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn flow_intrinsic_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     inherent_outer::<A::Float>(access.finish_layout(slot.node), slot.axis(), intrinsic_flow_word(access, slot), own_extent(access, slot), 0.0f32)
 }
 
-pub(crate) open spec fn largest_row_extent<F: FrameFloat>(row: StackRow, free: bool) -> f32 {
+pub(crate) open spec fn largest_row_extent<F: FrameFloat>(row: StackRow, free: bool) -> Num {
     let size = clamp_extent::<F>(row.regular, row.minimum, row.maximum);
     if free { size } else { with_stack_margin::<F>(size, F::sum(row.margins[0], row.margins[1])) }
 }
 
 /// Free layout ignores margins. A cross-axis Stack uses the same scan with
 /// each in-flow child's margin included.
-pub(crate) closed spec fn largest_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, free: bool, end: nat) -> f32
+pub(crate) closed spec fn largest_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, free: bool, end: nat) -> Num
     decreases end,
 {
     if end == 0 { 0.0f32 } else {
@@ -383,13 +385,13 @@ pub(crate) open spec fn largest_intrinsic<A: FinishModel + ?Sized>(access: &A, s
     }
 }
 
-pub(crate) open spec fn largest_intrinsic_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn largest_intrinsic_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     let rows = stack_rows(access, slot);
     let layout = access.finish_layout(slot.node).children_layout;
     inherent_outer::<A::Float>(access.finish_layout(slot.node), slot.axis(), largest_prefix::<A::Float>(rows, layout is Free, rows.len()), own_extent(access, slot), 0.0f32)
 }
 
-pub(crate) open spec fn grid_cell_extent<F: FrameFloat>(row: StackRow, tracks: f32, spacing: f32) -> f32 {
+pub(crate) open spec fn grid_cell_extent<F: FrameFloat>(row: StackRow, tracks: Num, spacing: Num) -> Num {
     let span = F::count_value(if row.span == 0 { 1u32 } else { row.span as u32 });
     let span = F::minimum(span, F::maximum(tracks, 1.0f32));
     let footprint = largest_row_extent::<F>(row, false);
@@ -398,7 +400,7 @@ pub(crate) open spec fn grid_cell_extent<F: FrameFloat>(row: StackRow, tracks: f
 
 /// The lanes after the first `end` rows of a lanes grid, each in-flow row
 /// placed at its extent with its margins, across its span on the main axis.
-pub(crate) closed spec fn lanes_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32, end: nat) -> (Seq<Fl<F>>, bool)
+pub(crate) closed spec fn lanes_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: Num, end: nat) -> (Seq<Fl<F>>, bool)
     decreases end,
 {
     if end == 0 { (crate::lanes::zero_tops::<Fl<F>>(), false) } else {
@@ -410,7 +412,7 @@ pub(crate) closed spec fn lanes_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>
     }
 }
 
-proof fn lanes_step_lemma<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32, end: nat)
+proof fn lanes_step_lemma<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: Num, end: nat)
     requires end < rows.len(),
     ensures lanes_prefix::<F>(rows, count, spacing, end + 1) == match rows[end as int] {
         Some(row) => (crate::lanes::lane_step::<Fl<F>>(lanes_prefix::<F>(rows, count, spacing, end).0, count, fl_spec(largest_row_extent::<F>(row, false)), row.other_span, fl_spec(spacing)).0, true),
@@ -424,13 +426,13 @@ proof fn lanes_step_lemma<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat
 /// each row inherits the lanes the rows before it leave (`inh`), synthesizes
 /// its extent (`syn`, here its own, not read from the lanes), and passes on
 /// the lanes after it lands; a row that is not in flow passes them on as is.
-pub(crate) open spec fn lanes_rules<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32)
-    -> crate::attribute_grammar::Rules<(Seq<Fl<F>>, bool), f32>
+pub(crate) open spec fn lanes_rules<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: Num)
+    -> crate::attribute_grammar::Rules<(Seq<Fl<F>>, bool), Num>
 {
     crate::attribute_grammar::Rules {
         init: (crate::lanes::zero_tops::<Fl<F>>(), false),
         local: |i: int, _lanes: (Seq<Fl<F>>, bool)| match rows[i] { Some(row) => largest_row_extent::<F>(row, false), None => 0.0f32 },
-        step: |i: int, lanes: (Seq<Fl<F>>, bool), extent: f32| match rows[i] {
+        step: |i: int, lanes: (Seq<Fl<F>>, bool), extent: Num| match rows[i] {
             Some(row) => (crate::lanes::lane_step::<Fl<F>>(lanes.0, count, fl_spec(extent), row.other_span, fl_spec(spacing)).0, true),
             None => lanes,
         },
@@ -440,7 +442,7 @@ pub(crate) open spec fn lanes_rules<F: FrameFloat>(rows: Seq<Option<StackRow>>, 
 /// The fold sizing runs is the grammar's left-to-right evaluation, so the
 /// grammar's theorems (unique solution, edits keep the prefix, early cutoff)
 /// hold for it.
-pub(crate) proof fn lanes_are_evaluation<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32, k: nat)
+pub(crate) proof fn lanes_are_evaluation<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: Num, k: nat)
     requires k <= rows.len(),
     ensures lanes_prefix::<F>(rows, count, spacing, k) == crate::attribute_grammar::inherited(lanes_rules::<F>(rows, count, spacing), k),
     decreases k,
@@ -463,14 +465,14 @@ pub(crate) open spec fn lanes_cross<I>(slot: Request<I>, layout: ChildrenLayout)
 }
 
 /// A lanes grid's cross extent: its tallest lane.
-pub(crate) open spec fn lanes_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, spacing: f32) -> f32 {
+pub(crate) open spec fn lanes_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, spacing: Num) -> Num {
     let count = crate::lanes::lane_count::<A::Float>(grid_track_word(access, target(slot.node, !slot.vertical, Kind::Final)));
     let rows = stack_rows(access, slot);
     let (tops, placed) = lanes_prefix::<A::Float>(rows, count, spacing, rows.len());
     crate::lanes::lanes_height::<Fl<A::Float>>(tops, count, placed, fl_spec(spacing)).0
 }
 
-pub(crate) closed spec fn grid_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, tracks: f32, spacing: f32, end: nat) -> f32
+pub(crate) closed spec fn grid_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, tracks: Num, spacing: Num, end: nat) -> Num
     decreases end,
 {
     if end == 0 { 0.0f32 } else {
@@ -482,7 +484,7 @@ pub(crate) closed spec fn grid_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>
     }
 }
 
-proof fn grid_step<F: FrameFloat>(rows: Seq<Option<StackRow>>, tracks: f32, spacing: f32, end: nat)
+proof fn grid_step<F: FrameFloat>(rows: Seq<Option<StackRow>>, tracks: Num, spacing: Num, end: nat)
     requires end < rows.len(),
     ensures grid_prefix::<F>(rows, tracks, spacing, end + 1) == match rows[end as int] {
         Some(row) => F::maximum(grid_prefix::<F>(rows, tracks, spacing, end), grid_cell_extent::<F>(row, tracks, spacing)),
@@ -496,11 +498,11 @@ pub(crate) open spec fn grid_intrinsic<A: FinishModel + ?Sized>(access: &A, slot
     is_intrinsic(access, slot) && access.finish_layout(slot.node).children_layout is Grid
 }
 
-pub(crate) open spec fn grid_extent<F: FrameFloat>(tracks: f32, cell: f32, spacing: f32) -> f32 {
+pub(crate) open spec fn grid_extent<F: FrameFloat>(tracks: Num, cell: Num, spacing: Num) -> Num {
     F::maximum(F::sum(F::product(tracks, cell), F::product(spacing, F::difference(tracks, 1.0f32))), 0.0f32)
 }
 
-pub(crate) open spec fn grid_intrinsic_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> f32 {
+pub(crate) open spec fn grid_intrinsic_value<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
     match access.finish_layout(slot.node).children_layout {
         ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, lanes, .. } => {
             let spacing = if slot.vertical { spacing_y } else { spacing_x };
@@ -580,7 +582,7 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
             final(self).measurement_requests() == old(self).measurement_requests().push((node, MeasureRequest::TextWidth)),
         no_unwind
     ))]
-    fn text_width(&mut self, node: Self::Id) -> f32;
+    fn text_width(&mut self, node: Self::Id) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value =>
         ensures final(self).topology() == old(self).topology(), final(self).ready() == old(self).ready(),
@@ -590,7 +592,7 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
             final(self).measurement_requests() == old(self).measurement_requests().push((node, MeasureRequest::TextMinWidth)),
         no_unwind
     ))]
-    fn text_min_width(&mut self, node: Self::Id) -> f32;
+    fn text_min_width(&mut self, node: Self::Id) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value =>
         ensures final(self).topology() == old(self).topology(), final(self).ready() == old(self).ready(),
@@ -600,7 +602,7 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
             final(self).measurement_requests() == old(self).measurement_requests().push((node, MeasureRequest::TextHeight { wrap_width: measure_word::<Self::Float>(width) })),
         no_unwind
     ))]
-    fn text_height(&mut self, node: Self::Id, width: Option<f32>) -> f32;
+    fn text_height(&mut self, node: Self::Id, width: Option<Num>) -> Num;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value =>
         ensures final(self).topology() == old(self).topology(), final(self).ready() == old(self).ready(),
@@ -611,8 +613,8 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
         no_unwind
     ))]
     fn content_size(
-        &mut self, node: Self::Id, axis: Axis, known: Xy<Option<f32>>, maximum: Xy<Option<f32>>,
-    ) -> f32;
+        &mut self, node: Self::Id, axis: Axis, known: Xy<Option<Num>>, maximum: Xy<Option<Num>>,
+    ) -> Num;
 }
 
 #[inline(always)]
@@ -622,7 +624,7 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
     ensures result == known_limit::<A::Float>(*params, axis),
     no_unwind
 ))]
-fn pixel_max<A: IntrinsicContent>(access: &A, node: A::Id, params: &LayoutParams, axis: Axis) -> Option<f32> {
+fn pixel_max<A: IntrinsicContent>(access: &A, node: A::Id, params: &LayoutParams, axis: Axis) -> Option<Num> {
     match *params.max_size.component(axis) {
         Some(Size::Pixels(pixels)) => Some(content_of::<A::Float>(access.params(node), axis, pixels)),
         _ => None,
@@ -640,7 +642,7 @@ fn pixel_max<A: IntrinsicContent>(access: &A, node: A::Id, params: &LayoutParams
         final(access).measurement_requests() == old(access).measurement_requests().push((slot.node, canonical_request(old(access), slot))),
     no_unwind
 ))]
-fn custom_content<A: IntrinsicContent>(access: &mut A, slot: Request<A::Id>) -> f32 {
+fn custom_content<A: IntrinsicContent>(access: &mut A, slot: Request<A::Id>) -> Num {
     access.track_content();
     let params = access.params(slot.node);
     let known = if access.content_needs_constraint(slot, params) {
@@ -667,7 +669,7 @@ fn custom_content<A: IntrinsicContent>(access: &mut A, slot: Request<A::Id>) -> 
         value == inherent_outer::<A::Float>(old(access).finish_layout(slot.node), slot.axis(), children, own_extent(old(access), slot), gaps),
     no_unwind
 ))]
-pub(crate) fn intrinsic_content<A: IntrinsicContent>(access: &mut A, slot: Request<A::Id>, children: f32, gaps: f32) -> f32 {
+pub(crate) fn intrinsic_content<A: IntrinsicContent>(access: &mut A, slot: Request<A::Id>, children: Num, gaps: Num) -> Num {
     let axis = slot.axis();
     let mut own = match access.params(slot.node).text {
         TextContent::None => 0.0,
@@ -920,7 +922,7 @@ pub(crate) fn scanned_units<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) 
 ))]
 fn intrinsic_bound<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id, kind: Kind,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> Option<f32> {
+) -> Option<Num> {
     let input = target(child, sizing_requests::across(slot.vertical, access.turned(child)), kind);
     let Some(size) = access.declaration(input) else { return None; };
     if size.is_flex() { return None; }
@@ -940,7 +942,7 @@ fn intrinsic_bound<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A:
 ))]
 fn pre_grow<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> f32 {
+) -> Num {
     if access.transformed(child) {
         return transformed_contribution(access, slot, child, #[cfg(verus_keep_ghost)] cursor);
     }
@@ -980,7 +982,7 @@ fn pre_grow<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id,
 ))]
 fn transformed_contribution<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> f32 {
+) -> Num {
     if !access.transformed(child) || declares_flex(access, child) { return 0.0; }
     let x = target(child, false, Kind::Final);
     let y = target(child, true, Kind::Final);
@@ -1032,7 +1034,7 @@ fn flex_at<A: FinishAccess>(access: &A, slot: Request<A::Id>) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) enum Extent {
     Largest { free: bool },
-    Grid { tracks: f32, spacing: f32 },
+    Grid { tracks: Num, spacing: Num },
 }
 
 #[cfg(verus_keep_ghost)]
@@ -1041,7 +1043,7 @@ pub(super) open spec fn free_scan(measure: Extent) -> bool {
     match measure { Extent::Largest { free } => free, _ => false }
 }
 
-pub(super) open spec fn grid_scan(measure: Extent) -> (f32, f32) {
+pub(super) open spec fn grid_scan(measure: Extent) -> (Num, Num) {
     match measure { Extent::Grid { tracks, spacing } => (tracks, spacing), _ => (0.0f32, 0.0f32) }
 }
 }
@@ -1049,7 +1051,7 @@ pub(super) open spec fn grid_scan(measure: Extent) -> (f32, f32) {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == with_stack_margin::<F>(size, margin), no_unwind))]
-fn add_margin<F: FrameFloat>(size: f32, margin: f32) -> f32 {
+fn add_margin<F: FrameFloat>(size: Num, margin: Num) -> Num {
     if F::is_zero(margin) { size } else { F::add(size, margin) }
 }
 
@@ -1066,9 +1068,9 @@ fn add_margin<F: FrameFloat>(size: f32, margin: f32) -> f32 {
     no_unwind
 ))]
 fn scan_stack_child<A: IntrinsicRows>(
-    access: &A, slot: Request<A::Id>, child: A::Id, estimate: f32, current: (i128, f32, bool),
+    access: &A, slot: Request<A::Id>, child: A::Id, estimate: Num, current: (i128, Num, bool),
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> (i128, f32, bool) {
+) -> (i128, Num, bool) {
     let (extent, free_frac, has_frac) = current;
     // A transformed child is an inflexible item (`stack_row`).
     let declaration = if access.transformed(child) { None }
@@ -1115,9 +1117,9 @@ fn scan_stack_child<A: IntrinsicRows>(
     no_unwind
 ))]
 fn scan_largest_child<A: IntrinsicRows>(
-    access: &A, slot: Request<A::Id>, child: A::Id, free: bool, extent: f32,
+    access: &A, slot: Request<A::Id>, child: A::Id, free: bool, extent: Num,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> f32 {
+) -> Num {
     let size = pre_grow(access, slot, child, #[cfg(verus_keep_ghost)] cursor);
     let size = if free { size } else {
         let [start, end] = A::margins(access.params(child), slot.axis());
@@ -1139,9 +1141,9 @@ fn scan_largest_child<A: IntrinsicRows>(
     no_unwind
 ))]
 fn scan_grid_child<A: IntrinsicRows>(
-    access: &A, slot: Request<A::Id>, child: A::Id, tracks: f32, spacing: f32, extent: f32,
+    access: &A, slot: Request<A::Id>, child: A::Id, tracks: Num, spacing: Num, extent: Num,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> f32 {
+) -> Num {
     let axis = slot.axis();
     let span = *access.params(child).grid_span.component(axis);
     let span = A::Float::from_count(if span == 0 { 1 } else { span as u32 });
@@ -1173,7 +1175,7 @@ fn scan_grid_child<A: IntrinsicRows>(
         },
     no_unwind
 ))]
-pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, measure: Extent) -> (f32, f32, bool) {
+pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, measure: Extent) -> (Num, Num, bool) {
     let mut next = access.first_child(slot.node);
     let mut extent = 0.0f32;
     let free_frac = 0.0f32;
@@ -1265,7 +1267,7 @@ pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, me
         no_in_flow_children(access, slot.node) ==> scan == (0i128, 0.0f32, false),
     no_unwind
 ))]
-pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, estimate: f32) -> (i128, f32, bool) {
+pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, estimate: Num) -> (i128, Num, bool) {
     let mut next = access.first_child(slot.node);
     let mut extent = 0i128;
     let mut free_frac = 0.0f32;
@@ -1340,7 +1342,7 @@ pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, est
 fn lane_child<A: IntrinsicRows>(
     access: &A, slot: Request<A::Id>, child: A::Id,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> (f32, u16) {
+) -> (Num, u16) {
     let axis = slot.axis();
     let span = *access.params(child).grid_span.component(axis.other());
     let [start, end] = A::margins(access.params(child), axis);
@@ -1359,7 +1361,7 @@ fn lane_child<A: IntrinsicRows>(
     ensures height == lanes_value(access, slot, spacing),
     no_unwind
 ))]
-pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spacing: f32) -> f32 {
+pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spacing: Num) -> Num {
     let tracks = grid_tracks(access, target(slot.node, !slot.vertical, Kind::Final));
     let mut lanes = crate::lanes::lanes_for::<A::Float, Fl<A::Float>>(tracks);
     let mut next = access.first_child(slot.node);
@@ -1410,18 +1412,18 @@ pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spa
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const MAX_FIT_STACK_FRAC: f32 = 0.999;
+const MAX_FIT_STACK_FRAC: Num = 0.999;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const MAX_FIT_STACK_STEPS: usize = 64;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const FIT_STACK_EPSILON: f32 = 1e-6;
+const FIT_STACK_EPSILON: Num = 1e-6;
 
 #[cfg(verus_keep_ghost)]
 verus! {
 
 spec fn fit_iteration<F: FrameFloat>(
-    scan: (int, f32, bool), estimate: f32, overflow: bool,
-) -> ((f32, bool), bool) {
+    scan: (int, Num, bool), estimate: Num, overflow: bool,
+) -> ((Num, bool), bool) {
     let (units, free_frac, has_frac) = scan;
     let fixed = F::of_units(units);
     if !has_frac { ((fixed, false), true) } else {
@@ -1435,8 +1437,8 @@ spec fn fit_iteration<F: FrameFloat>(
 
 #[verifier::opaque]
 pub(crate) closed spec fn fit_stack_recipe<F: FrameFloat>(
-    rows: Seq<Option<StackRow>>, estimate: f32, overflow: bool, remaining: nat,
-) -> (f32, bool)
+    rows: Seq<Option<StackRow>>, estimate: Num, overflow: bool, remaining: nat,
+) -> (Num, bool)
     decreases remaining,
 {
     if remaining == 0 {
@@ -1449,12 +1451,12 @@ pub(crate) closed spec fn fit_stack_recipe<F: FrameFloat>(
     }
 }
 
-proof fn fit_done<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: f32, overflow: bool)
+proof fn fit_done<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: Num, overflow: bool)
     ensures fit_stack_recipe::<F>(rows, estimate, overflow, 0) == (estimate, overflow),
 { reveal(fit_stack_recipe); }
 
 proof fn fit_next<F: FrameFloat>(
-    rows: Seq<Option<StackRow>>, estimate: f32, overflow: bool, remaining: nat, scan: (int, f32, bool),
+    rows: Seq<Option<StackRow>>, estimate: Num, overflow: bool, remaining: nat, scan: (int, Num, bool),
 )
     requires remaining > 0, scan == stack_prefix::<F>(rows, estimate, rows.len()),
     ensures fit_stack_recipe::<F>(rows, estimate, overflow, remaining) == {
@@ -1464,7 +1466,7 @@ proof fn fit_next<F: FrameFloat>(
     },
 { reveal(fit_stack_recipe); }
 
-fn initial_stack_fit<A: FinishModel>(access: &A, slot: Request<A::Id>) -> (program: Ghost<(f32, bool)>)
+fn initial_stack_fit<A: FinishModel>(access: &A, slot: Request<A::Id>) -> (program: Ghost<(Num, bool)>)
     ensures program@ == fit_stack_recipe::<A::Float>(stack_rows(access, slot), 0.0f32, false, MAX_FIT_STACK_STEPS as nat),
     no_unwind
 {
@@ -1491,7 +1493,7 @@ fn initial_stack_fit<A: FinishModel>(access: &A, slot: Request<A::Id>) -> (progr
         }),
     no_unwind
 ))]
-pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) -> f32 {
+pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) -> Num {
     // A summed stack without fractions: its fixed extent is the fit.
     if let Some(units) = access.stack_units(slot) {
         #[cfg(verus_keep_ghost)]
@@ -1588,7 +1590,7 @@ pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) 
         },
     no_unwind
 ))]
-pub(super) fn fit_content<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) -> f32 {
+pub(super) fn fit_content<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) -> Num {
     let layout = access.intrinsic_layout(slot);
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1623,7 +1625,7 @@ pub(super) fn fit_content<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>
     ensures value == intrinsic_flow_word(access, slot),
     no_unwind
 ))]
-fn read_own_flow<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) -> f32 {
+fn read_own_flow<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) -> Num {
     let flow = target(slot.node, slot.vertical, Kind::Flow);
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -1737,7 +1739,7 @@ pub(crate) open spec fn stack_contributions<F: FrameFloat>(rows: Seq<Option<Stac
 }
 
 /// What the first `end` rows contribute to a largest-extent scan, in order.
-pub(crate) open spec fn largest_contributions<F: FrameFloat>(rows: Seq<Option<StackRow>>, free: bool, end: nat) -> Seq<f32>
+pub(crate) open spec fn largest_contributions<F: FrameFloat>(rows: Seq<Option<StackRow>>, free: bool, end: nat) -> Seq<Num>
     decreases end,
 {
     if end == 0 { Seq::empty() } else {
@@ -1760,12 +1762,12 @@ pub(crate) proof fn units_add_is_monoid()
     ensures crate::attribute_grammar::is_monoid(sum_fold()),
 {}
 
-pub(crate) open spec fn max_fold<F: FrameFloat>() -> crate::attribute_grammar::Monoid<f32> {
-    crate::attribute_grammar::Monoid { zero: 0.0f32, op: |a: f32, b: f32| F::maximum(a, b) }
+pub(crate) open spec fn max_fold<F: FrameFloat>() -> crate::attribute_grammar::Monoid<Num> {
+    crate::attribute_grammar::Monoid { zero: 0.0f32, op: |a: Num, b: Num| F::maximum(a, b) }
 }
 
 /// A stack without fractions sums its children's extents in units.
-pub(crate) proof fn stack_prefix_is_sum_fold<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: f32, end: nat)
+pub(crate) proof fn stack_prefix_is_sum_fold<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: Num, end: nat)
     requires end <= rows.len(), no_fractions(rows, end),
     ensures stack_prefix::<F>(rows, estimate, end).0 == crate::attribute_grammar::fold(sum_fold(), stack_contributions::<F>(rows, end)),
     decreases end,

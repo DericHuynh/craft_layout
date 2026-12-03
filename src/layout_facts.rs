@@ -9,15 +9,17 @@
 //! `number_eq`, so the specs hold for the arithmetic the placement emits.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 /// Where a grid's tracks are (`NodeView::grid_geometry`): each column's
 /// and row's `[start, end]`.
 #[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridGeometry {
     /// The tracks along X.
-    pub columns: alloc::vec::Vec<[f32; 2]>,
+    pub columns: alloc::vec::Vec<[Num; 2]>,
     /// The tracks along Y.
-    pub rows: alloc::vec::Vec<[f32; 2]>,
+    pub rows: alloc::vec::Vec<[Num; 2]>,
     /// The axis the grid fills first (its `main_axis`).
     pub main_axis: crate::Axis,
 }
@@ -32,20 +34,20 @@ verus! {
 /// Item `i` of a wrap container's in-flow items starts a new line: it
 /// begins before the previous item ends along the main axis (it went back
 /// to the start of a line).
-pub(crate) open spec fn breaks<F: FrameFloat>(starts: Seq<f32>, ends: Seq<f32>, i: int) -> bool {
+pub(crate) open spec fn breaks<F: FrameFloat>(starts: Seq<Num>, ends: Seq<Num>, i: int) -> bool {
     0 < i < starts.len() && i - 1 < ends.len()
         && F::at_most(starts[i], ends[i - 1]) && !F::number_eq(starts[i], ends[i - 1])
 }
 
 /// The line item `i` lies on: the breaks up to it.
-pub(crate) open spec fn line_of<F: FrameFloat>(starts: Seq<f32>, ends: Seq<f32>, i: int) -> nat
+pub(crate) open spec fn line_of<F: FrameFloat>(starts: Seq<Num>, ends: Seq<Num>, i: int) -> nat
     decreases i,
 {
     if i <= 0 { 0 } else { line_of::<F>(starts, ends, i - 1) + if breaks::<F>(starts, ends, i) { 1nat } else { 0nat } }
 }
 
 /// The range `r` reaches outside `inner`.
-pub(crate) open spec fn escapes<F: FrameFloat>(inner: [f32; 2], r: [f32; 2]) -> bool {
+pub(crate) open spec fn escapes<F: FrameFloat>(inner: [Num; 2], r: [Num; 2]) -> bool {
     (F::at_most(r[0], inner[0]) && !F::number_eq(r[0], inner[0]))
         || (F::at_most(inner[1], r[1]) && !F::number_eq(inner[1], r[1]))
 }
@@ -62,7 +64,7 @@ pub(crate) open spec fn escapes<F: FrameFloat>(inner: [f32; 2], r: [f32; 2]) -> 
         forall|i: int| 0 <= i < starts@.len() ==> final(lines)@[i] as nat == #[trigger] line_of::<F>(starts@, ends@, i),
     no_unwind
 ))]
-pub(crate) fn wrap_lines<F: FrameFloat>(starts: &[f32], ends: &[f32], lines: &mut [u32]) {
+pub(crate) fn wrap_lines<F: FrameFloat>(starts: &[Num], ends: &[Num], lines: &mut [u32]) {
     let mut line: u32 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -86,7 +88,7 @@ pub(crate) fn wrap_lines<F: FrameFloat>(starts: &[f32], ends: &[f32], lines: &mu
     ensures out == exists|i: int| 0 <= i < ranges@.len() && #[trigger] escapes::<F>(inner, ranges@[i]),
     no_unwind
 ))]
-pub(crate) fn overflows<F: FrameFloat>(inner: [f32; 2], ranges: &[[f32; 2]]) -> bool {
+pub(crate) fn overflows<F: FrameFloat>(inner: [Num; 2], ranges: &[[Num; 2]]) -> bool {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= ranges.len(), forall|k: int| 0 <= k < i ==> !#[trigger] escapes::<F>(inner, ranges@[k]),

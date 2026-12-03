@@ -1,5 +1,7 @@
 // Ordered arithmetic while collecting the inputs to a Fill distribution.
 #![allow(unexpected_cfgs)]
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -19,7 +21,7 @@ pub trait NumericModel: Copy {
 #[cfg(not(verus_keep_ghost))]
 pub trait NumericModel: Copy {}
 #[cfg(not(verus_keep_ghost))]
-impl NumericModel for f32 {}
+impl NumericModel for Num {}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub trait Numeric: NumericModel {
@@ -36,7 +38,7 @@ pub trait Numeric: NumericModel {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl Numeric for f32 {
+impl Numeric for Num {
     #[inline(always)]
     fn zero() -> Self {
         0.0
@@ -56,7 +58,7 @@ impl Numeric for f32 {
     #[inline(always)]
     fn unconstrained(old: Option<Self>, weight: Self) -> Self {
         let abs_weight = if weight.is_nan() {
-            f32::INFINITY
+            Num::INFINITY
         } else {
             weight.abs()
         };
@@ -65,7 +67,7 @@ impl Numeric for f32 {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct FillCollection<F: Copy = f32> {
+pub struct FillCollection<F: Copy = Num> {
     pub budget: F,
     pub weight: F,
     pub worst: Option<F>,

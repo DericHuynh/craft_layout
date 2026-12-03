@@ -1,6 +1,8 @@
 //! A forced warm sweep can compute an independent Wrap leaf roster together.
 
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Axis, DirectSize, Frame, Host, Kind, LayoutData, Node, NodeFlags, NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot};
 use crate::flow::wrap_lines;
@@ -19,8 +21,8 @@ pub(super) struct Program {
 struct Run {
     parent: usize,
     axis: Axis,
-    spacing: f32,
-    line_spacing: f32,
+    spacing: Num,
+    line_spacing: Num,
     start: usize,
     end: usize,
 }
@@ -28,9 +30,9 @@ struct Run {
 #[derive(Debug, Clone)]
 struct Leaf {
     row: u32,
-    main: f32,
+    main: Num,
     // The other inputs are nonnegative finite pixel declarations.
-    cross: f32,
+    cross: Num,
 }
 
 #[derive(Clone, Copy)]
@@ -257,7 +259,7 @@ impl Run {
         records: &mut [NodeLayoutData],
         workspace: &mut PackedStackLeaves<usize>,
         leaves: &[Leaf],
-        cross: f32,
+        cross: Num,
         later_line: bool,
         pack: bool,
     ) {
@@ -311,7 +313,7 @@ fn rank(frame: &Frame, row: usize, axis: Axis, kind: Kind) -> Option<usize> {
     (slot.vertex == vertex).then_some(rank)
 }
 
-fn constant(frame: &Frame, row: usize, axis: Axis, kind: Kind, value: f32) -> bool {
+fn constant(frame: &Frame, row: usize, axis: Axis, kind: Kind, value: Num) -> bool {
     let index = slot_index(axis, kind);
     frame.vertices.of(row, index).is_some_and(|vertex| frame.ready[vertex])
         && frame.records[row].values[index].to_bits() == value.to_bits()

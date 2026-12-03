@@ -1,6 +1,8 @@
 //! Prepare runs of percentage and aspect-ratio leaves under fixed stacks.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::{ChildrenLayout, LayoutParams, Size, X, Y};
 use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::FrameFloat;
@@ -58,7 +60,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
     no_unwind
 ))]
 fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, parent: T::Id, first: T::Id, width: f32, height: f32, available: f32, _spacing: f32,
+    tree: &mut T, parent: T::Id, first: T::Id, width: Num, height: Num, available: Num, _spacing: Num,
 ) -> Option<Summary> {
     let main = if VERTICAL { Y } else { X };
     let cross = main.other();

@@ -1,4 +1,6 @@
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Adjacency, Frame, Host, Node, NodeKey, mark_dirty};
 use crate::solve::{Kind, slot_index};
@@ -237,8 +239,8 @@ impl GridMemo {
 
     pub(super) fn prepare_output(
         &mut self,
-        window: Xy<f32>,
-        scale: Option<f32>,
+        window: Xy<Num>,
+        scale: Option<Num>,
     ) -> Option<GridOutput<'_>> {
         let index = self.output_index.take()?;
         if scale.is_some() || !window.x.is_finite() || !window.y.is_finite() {
@@ -284,7 +286,7 @@ struct Rectangle {
 
 #[derive(Clone, Copy, Debug)]
 struct GeometryInput {
-    window: Xy<f32>,
+    window: Xy<Num>,
     absolute: XyRect,
     local: XyRect,
 }
@@ -301,7 +303,7 @@ pub(super) struct GridOutput<'a> {
     pub(super) parent: usize,
     pub(super) replayed: bool,
     captured: bool,
-    window: Xy<f32>,
+    window: Xy<Num>,
     members: &'a [bool],
     geometry: &'a mut Geometry,
     expected: usize,
@@ -365,5 +367,5 @@ fn finite(rectangle: XyRect) -> bool {
     [rectangle.x, rectangle.y]
         .into_iter()
         .flatten()
-        .all(f32::is_finite)
+        .all(Num::is_finite)
 }

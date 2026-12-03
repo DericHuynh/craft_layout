@@ -59,6 +59,8 @@ pub mod warm_replay;
 pub mod cycle_model;
 #[path = "../src/capture_order.rs"]
 pub mod capture_order;
+#[path = "../src/units.rs"]
+pub mod units;
 #[path = "../src/cycle_cut.rs"]
 pub mod cycle_cut;
 #[path = "../src/measurement.rs"]

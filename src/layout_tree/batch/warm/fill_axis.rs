@@ -1,5 +1,7 @@
 //! Consecutive unbounded Fill pairs with the same parent and sizing input.
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::{Axis, DirectSize, Host, Kernel, Kind, NodeKey, RustFloat, WarmSlot, sizing_finish, slot_index};
 
 const MIN_RUN: usize = 4;
@@ -15,8 +17,8 @@ pub(super) struct FillAxis {
 
 #[derive(Debug, Clone, Copy)]
 enum Input {
-    Parent(f32),
-    Share(f32),
+    Parent(Num),
+    Share(Num),
 }
 
 impl Input {

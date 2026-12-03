@@ -22,13 +22,15 @@
 //! gap, so an item's spanned range includes the gaps it crosses.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use alloc::vec::Vec;
 use crate::declarations::{Track, TrackMax, TrackMin};
 
 /// The space a grid's tracks are sized in along one axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Space {
-    Definite(f32),
+    Definite(Num),
     MinContent,
     MaxContent,
 }
@@ -42,16 +44,16 @@ pub(crate) struct SizingItem {
     /// The first track it spans, and how many.
     pub start: usize,
     pub span: usize,
-    pub minimum: f32,
+    pub minimum: Num,
     pub auto_minimum: bool,
-    pub min_content: f32,
-    pub max_content: f32,
+    pub min_content: Num,
+    pub max_content: Num,
     /// A scroll container: its automatic minimum is zero and its
     /// contributions are not raised to its min-content.
     pub scroll: bool,
     /// Its padding on the axis: a content-based minimum clamped by fixed
     /// tracks never goes below it.
-    pub padding: f32,
+    pub padding: Num,
 }
 
 /// The grid's axis: its tracks, the gap between them, the space it sizes
@@ -60,11 +62,11 @@ pub(crate) struct SizingItem {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Axis<'a> {
     pub tracks: &'a [Track],
-    pub gap: f32,
+    pub gap: Num,
     pub available: Space,
-    pub inner: Option<f32>,
-    pub min_size: Option<f32>,
-    pub max_size: Option<f32>,
+    pub inner: Option<Num>,
+    pub min_size: Option<Num>,
+    pub max_size: Option<Num>,
     pub stretch: bool,
     /// The inline axis (columns): sized under a min-content constraint,
     /// its flexible tracks do not expand.
@@ -75,44 +77,44 @@ pub(crate) struct Axis<'a> {
 struct State {
     min: TrackMin,
     max: TrackMax,
-    base: f32,
-    limit: f32,
-    fit_limit: f32,
-    planned_base: f32,
-    planned_limit: f32,
-    incurred: f32,
+    base: Num,
+    limit: Num,
+    fit_limit: Num,
+    planned_base: Num,
+    planned_limit: Num,
+    incurred: Num,
     infinitely_growable: bool,
 }
 
 impl State {
     fn new(min: TrackMin, max: TrackMax) -> Self {
-        State { min, max, base: 0.0, limit: 0.0, fit_limit: f32::INFINITY, planned_base: 0.0, planned_limit: 0.0, incurred: 0.0, infinitely_growable: false }
+        State { min, max, base: 0.0, limit: 0.0, fit_limit: Num::INFINITY, planned_base: 0.0, planned_limit: 0.0, incurred: 0.0, infinitely_growable: false }
     }
-    fn gutter(size: f32) -> Self {
+    fn gutter(size: Num) -> Self {
         let mut gutter = State::new(TrackMin::Px(size), TrackMax::Px(size));
         gutter.base = size;
         gutter.limit = size;
         gutter
     }
     fn flexible(&self) -> bool { matches!(self.max, TrackMax::Fr(_)) }
-    fn flex_factor(&self) -> f32 { match self.max { TrackMax::Fr(fr) => fr, _ => 0.0 } }
-    fn min_fixed(&self) -> Option<f32> { match self.min { TrackMin::Px(px) => Some(px), _ => None } }
-    fn max_fixed(&self) -> Option<f32> { match self.max { TrackMax::Px(px) => Some(px), _ => None } }
+    fn flex_factor(&self) -> Num { match self.max { TrackMax::Fr(fr) => fr, _ => 0.0 } }
+    fn min_fixed(&self) -> Option<Num> { match self.min { TrackMin::Px(px) => Some(px), _ => None } }
+    fn max_fixed(&self) -> Option<Num> { match self.max { TrackMax::Px(px) => Some(px), _ => None } }
     /// A fixed upper bound or a `fit-content()` argument.
-    fn max_limit(&self) -> Option<f32> { match self.max { TrackMax::Px(px) | TrackMax::FitContent(px) => Some(px), _ => None } }
+    fn max_limit(&self) -> Option<Num> { match self.max { TrackMax::Px(px) | TrackMax::FitContent(px) => Some(px), _ => None } }
     fn min_intrinsic(&self) -> bool { !matches!(self.min, TrackMin::Px(_)) }
     fn max_intrinsic(&self) -> bool { matches!(self.max, TrackMax::Auto | TrackMax::MinContent | TrackMax::MaxContent | TrackMax::FitContent(_)) }
     fn intrinsic(&self) -> bool { self.min_intrinsic() || self.max_intrinsic() }
     fn max_content_alike(&self) -> bool { matches!(self.max, TrackMax::Auto | TrackMax::MaxContent | TrackMax::FitContent(_)) }
     fn max_or_fit_content(&self) -> bool { matches!(self.max, TrackMax::MaxContent | TrackMax::FitContent(_)) }
-    fn fit_limited(&self) -> f32 { self.limit.min(self.fit_limit) }
+    fn fit_limited(&self) -> Num { self.limit.min(self.fit_limit) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Contribution { Minimum, Maximum }
 
-const SPACE_THRESHOLD: f32 = 0.01;
-const ITEM_THRESHOLD: f32 = 0.000001;
+const SPACE_THRESHOLD: Num = 0.01;
+const ITEM_THRESHOLD: Num = 0.000001;
 
 /// The internal index range of the tracks (and the gutters between them)
 /// an item spans.
@@ -127,19 +129,19 @@ fn crosses_intrinsic(tracks: &[State], item: &SizingItem) -> bool { tracks[range
 
 /// The sum of the fixed upper bounds (and `fit-content()` arguments) of the
 /// spanned tracks, when they all have one.
-fn spanned_limit(tracks: &[State], item: &SizingItem) -> Option<f32> {
+fn spanned_limit(tracks: &[State], item: &SizingItem) -> Option<Num> {
     tracks[range(item)].iter().map(State::max_limit).sum()
 }
 
 /// The sum of the fixed upper bounds of the spanned tracks, when they all have one.
-fn spanned_fixed_limit(tracks: &[State], item: &SizingItem) -> Option<f32> {
+fn spanned_fixed_limit(tracks: &[State], item: &SizingItem) -> Option<Num> {
     tracks[range(item)].iter().map(State::max_fixed).sum()
 }
 
 /// CSS's minimum contribution: an automatic minimum is the content-based
 /// minimum when the item spans an `auto`-minimum track and, spanning
 /// several, no flexible one; clamped by the spanned fixed upper bounds.
-fn minimum_contribution(tracks: &[State], item: &SizingItem) -> f32 {
+fn minimum_contribution(tracks: &[State], item: &SizingItem) -> Num {
     if !item.auto_minimum { return item.minimum; }
     if item.scroll { return 0.0; }
     let spanned = &tracks[range(item)];
@@ -154,7 +156,7 @@ fn minimum_contribution(tracks: &[State], item: &SizingItem) -> f32 {
 }
 
 /// The tracks' sizes along the axis.
-pub(crate) fn size_tracks(axis: Axis<'_>, items: &[SizingItem]) -> Vec<f32> {
+pub(crate) fn size_tracks(axis: Axis<'_>, items: &[SizingItem]) -> Vec<Num> {
     let count = axis.tracks.len();
     let mut tracks: Vec<State> = Vec::with_capacity(2 * count + 1);
     tracks.push(State::gutter(0.0));
@@ -167,14 +169,14 @@ pub(crate) fn size_tracks(axis: Axis<'_>, items: &[SizingItem]) -> Vec<f32> {
         };
         let max = match track.max {
             TrackMax::Percent(fraction) => match axis.inner { Some(inner) => TrackMax::Px(fraction * inner), None => TrackMax::Auto },
-            TrackMax::FitContentPercent(fraction) => TrackMax::FitContent(match axis.inner { Some(inner) => fraction * inner, None => f32::INFINITY }),
+            TrackMax::FitContentPercent(fraction) => TrackMax::FitContent(match axis.inner { Some(inner) => fraction * inner, None => Num::INFINITY }),
             other => other,
         };
         let track = &Track { min, max };
         let mut state = State::new(track.min, track.max);
         // 11.4: fixed bounds, else a zero base and an infinite growth limit.
         state.base = state.min_fixed().unwrap_or(0.0);
-        state.limit = state.max_fixed().unwrap_or(f32::INFINITY);
+        state.limit = state.max_fixed().unwrap_or(Num::INFINITY);
         if state.limit < state.base { state.limit = state.base; }
         if let TrackMax::FitContent(cap) = track.max { state.fit_limit = cap; }
         tracks.push(state);
@@ -223,7 +225,7 @@ fn resolve_intrinsic(tracks: &mut [State], items: &[SizingItem], available: Spac
     }
     // Step 5: an infinite growth limit becomes the base size.
     for track in tracks.iter_mut() {
-        if track.limit == f32::INFINITY { track.limit = track.base; }
+        if track.limit == Num::INFINITY { track.limit = track.base; }
     }
 }
 
@@ -270,7 +272,7 @@ fn single_span(tracks: &mut [State], batch: &[&SizingItem], available: Space) {
     }
     for track in tracks.iter_mut() {
         if track.planned_limit > 0.0 {
-            track.limit = if track.limit == f32::INFINITY { track.planned_limit } else { track.limit.max(track.planned_limit) };
+            track.limit = if track.limit == Num::INFINITY { track.planned_limit } else { track.limit.max(track.planned_limit) };
         }
         track.infinitely_growable = false;
         track.planned_limit = 0.0;
@@ -278,13 +280,13 @@ fn single_span(tracks: &mut [State], batch: &[&SizingItem], available: Space) {
     }
 }
 
-fn flex_sum(tracks: &[State]) -> f32 { tracks.iter().filter(|track| track.flexible()).map(State::flex_factor).sum() }
+fn flex_sum(tracks: &[State]) -> Num { tracks.iter().filter(|track| track.flexible()).map(State::flex_factor).sum() }
 
 /// For an item crossing flexible tracks: its contribution beyond the
 /// spanned inflexible tracks, scaled by the crossed `fr` sum clamped at one.
-fn flex_scaled(tracks: &[State], item: &SizingItem, space: f32) -> f32 {
+fn flex_scaled(tracks: &[State], item: &SizingItem, space: Num) -> Num {
     let spanned = &tracks[range(item)];
-    let inflexible: f32 = spanned.iter().filter(|track| !track.flexible()).map(|track| track.base).sum();
+    let inflexible: Num = spanned.iter().filter(|track| !track.flexible()).map(|track| track.base).sum();
     let scale = flex_sum(spanned).min(1.0);
     inflexible + (space - inflexible).max(0.0) * scale
 }
@@ -328,7 +330,7 @@ fn spanning(tracks: &mut [State], batch: &[&SizingItem], flex: bool, available: 
             if flex { space = flex_scaled(tracks, item, space); }
             if space > 0.0 {
                 if tracks[range(item)].iter().any(max_content_min) {
-                    to_base(flex, space, &mut tracks[range(item)], &max_content_min, &|_: &State| f32::INFINITY, Contribution::Maximum);
+                    to_base(flex, space, &mut tracks[range(item)], &max_content_min, &|_: &State| Num::INFINITY, Contribution::Maximum);
                 } else {
                     to_base(flex, space, &mut tracks[range(item)], &auto_min, &|track: &State| track.fit_limited(), Contribution::Maximum);
                 }
@@ -379,7 +381,7 @@ fn flush_base(tracks: &mut [State]) {
 fn flush_limit(tracks: &mut [State], infinitely_growable: bool) {
     for track in tracks.iter_mut() {
         if track.planned_limit > 0.0 {
-            track.limit = if track.limit == f32::INFINITY { track.base + track.planned_limit } else { track.limit + track.planned_limit };
+            track.limit = if track.limit == Num::INFINITY { track.base + track.planned_limit } else { track.limit + track.planned_limit };
             track.infinitely_growable = infinitely_growable;
         } else {
             track.infinitely_growable = false;
@@ -390,12 +392,12 @@ fn flush_limit(tracks: &mut [State], infinitely_growable: bool) {
 
 /// 11.5.1: distribute an item's `space` beyond the spanned tracks to the
 /// base sizes of the `affected` ones.
-fn to_base(flex: bool, space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> bool,
-    limit: &dyn Fn(&State) -> f32, contribution: Contribution,
+fn to_base(flex: bool, space: Num, tracks: &mut [State], affected: &dyn Fn(&State) -> bool,
+    limit: &dyn Fn(&State) -> Num, contribution: Contribution,
 ) {
     if flex {
         let filter = |track: &State| track.flexible() && affected(track);
-        let sum: f32 = tracks.iter().filter(|track| filter(track)).map(State::flex_factor).sum();
+        let sum: Num = tracks.iter().filter(|track| filter(track)).map(State::flex_factor).sum();
         if sum > 0.0 {
             to_base_by(space, tracks, &filter, &|track: &State| track.flex_factor(), limit, contribution);
         } else {
@@ -406,11 +408,11 @@ fn to_base(flex: bool, space: f32, tracks: &mut [State], affected: &dyn Fn(&Stat
     }
 }
 
-fn to_base_by(space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> f32,
-    limit: &dyn Fn(&State) -> f32, contribution: Contribution,
+fn to_base_by(space: Num, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> Num,
+    limit: &dyn Fn(&State) -> Num, contribution: Contribution,
 ) {
     if space == 0.0 || !tracks.iter().any(|track| affected(track)) { return; }
-    let sizes: f32 = tracks.iter().map(|track| track.base).sum();
+    let sizes: Num = tracks.iter().map(|track| track.base).sum();
     let extra = (space - sizes).max(0.0);
     let base = |track: &State| track.base;
     let extra = up_to_limits(extra, tracks, affected, share, &base, limit);
@@ -432,12 +434,12 @@ fn to_base_by(space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> boo
 }
 
 /// 11.5.1 for growth limits.
-fn to_limit(space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> bool) {
+fn to_limit(space: Num, tracks: &mut [State], affected: &dyn Fn(&State) -> bool) {
     if space == 0.0 || !tracks.iter().any(|track| affected(track)) { return; }
-    let sized = |track: &State| if track.limit == f32::INFINITY { track.base } else { track.limit };
-    let sizes: f32 = tracks.iter().map(sized).sum();
+    let sized = |track: &State| if track.limit == Num::INFINITY { track.base } else { track.limit };
+    let sizes: Num = tracks.iter().map(sized).sum();
     let extra = (space - sizes).max(0.0);
-    let growable = |track: &State| affected(track) && (track.infinitely_growable || track.limit == f32::INFINITY);
+    let growable = |track: &State| affected(track) && (track.infinitely_growable || track.limit == Num::INFINITY);
     let extra = up_to_limits(extra, tracks, &growable, &|_: &State| 1.0, &sized, &|track: &State| track.fit_limit);
     if extra > 0.0 {
         up_to_limits(extra, tracks, affected, &|_: &State| 1.0, &sized, &|track: &State| track.fit_limit);
@@ -450,18 +452,18 @@ fn to_limit(space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> bool)
 
 /// Share `space` among the affected tracks (in proportion to `share`),
 /// each up to `limit` on its `size`; what could not be placed.
-fn up_to_limits(space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> f32,
-    size: &dyn Fn(&State) -> f32, limit: &dyn Fn(&State) -> f32,
-) -> f32 {
+fn up_to_limits(space: Num, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> Num,
+    size: &dyn Fn(&State) -> Num, limit: &dyn Fn(&State) -> Num,
+) -> Num {
     let mut space = space;
     for _ in 0..tracks.len() + 1 {
         if space <= SPACE_THRESHOLD { break; }
         let open = |track: &State| affected(track) && size(track) + track.incurred < limit(track);
-        let sum: f32 = tracks.iter().filter(|track| open(track)).map(share).sum();
+        let sum: Num = tracks.iter().filter(|track| open(track)).map(share).sum();
         if sum == 0.0 { break; }
         let step = tracks.iter().filter(|track| open(track))
             .map(|track| (limit(track) - size(track) - track.incurred) / share(track))
-            .fold(f32::INFINITY, f32::min)
+            .fold(Num::INFINITY, Num::min)
             .min(space / sum);
         for track in tracks.iter_mut().filter(|track| affected(track)) {
             let increase = step * share(track);
@@ -476,13 +478,13 @@ fn up_to_limits(space: f32, tracks: &mut [State], affected: &dyn Fn(&State) -> b
 
 /// 11.6: grow the base sizes into the free space, up to the growth limits.
 fn maximise(tracks: &mut [State], available: Space) {
-    let used: f32 = tracks.iter().map(|track| track.base).sum();
+    let used: Num = tracks.iter().map(|track| track.base).sum();
     let free = match available {
         Space::Definite(space) => space - used,
         Space::MinContent => 0.0,
-        Space::MaxContent => f32::INFINITY,
+        Space::MaxContent => Num::INFINITY,
     };
-    if free == f32::INFINITY {
+    if free == Num::INFINITY {
         for track in tracks.iter_mut() { track.base = track.limit; }
     } else if free > 0.0 {
         let base = |track: &State| track.base;
@@ -495,9 +497,9 @@ fn maximise(tracks: &mut [State], available: Space) {
 }
 
 /// 11.7.1: the largest `fr` size that keeps the tracks within `space`.
-fn size_of_fr(tracks: &[State], space: f32) -> f32 {
+fn size_of_fr(tracks: &[State], space: Num) -> Num {
     if space == 0.0 { return 0.0; }
-    let mut size = f32::INFINITY;
+    let mut size = Num::INFINITY;
     for _ in 0..tracks.len() + 1 {
         let mut used = 0.0;
         let mut factors = 0.0;
@@ -506,7 +508,7 @@ fn size_of_fr(tracks: &[State], space: f32) -> f32 {
             else { used += track.base; }
         }
         let previous = size;
-        size = (space - used) / f32::max(factors, 1.0);
+        size = (space - used) / Num::max(factors, 1.0);
         let valid = tracks.iter().all(|track| !track.flexible()
             || track.flex_factor() * size >= track.base || track.flex_factor() * previous < track.base);
         if valid { break; }
@@ -515,26 +517,26 @@ fn size_of_fr(tracks: &[State], space: f32) -> f32 {
 }
 
 /// 11.7: expand the flexible tracks.
-fn expand_flexible(tracks: &mut [State], items: &[SizingItem], min_size: Option<f32>, max_size: Option<f32>, space: Space) {
+fn expand_flexible(tracks: &mut [State], items: &[SizingItem], min_size: Option<Num>, max_size: Option<Num>, space: Space) {
     let fraction = match space {
         Space::Definite(space) => {
-            let used: f32 = tracks.iter().map(|track| track.base).sum();
+            let used: Num = tracks.iter().map(|track| track.base).sum();
             if space - used <= 0.0 { 0.0 } else { size_of_fr(tracks, space) }
         }
         Space::MinContent => 0.0,
         Space::MaxContent => {
             let by_tracks = tracks.iter().filter(|track| track.flexible())
                 .map(|track| if track.flex_factor() > 1.0 { track.base / track.flex_factor() } else { track.base })
-                .fold(0.0f32, f32::max);
+                .fold(0.0f32, Num::max);
             let by_items = items.iter().filter(|item| crosses_flexible(tracks, item))
                 .map(|item| size_of_fr(&tracks[range(item)], item.max_content))
-                .fold(0.0f32, f32::max);
+                .fold(0.0f32, Num::max);
             let fraction = by_tracks.max(by_items);
-            let size: f32 = tracks.iter()
+            let size: Num = tracks.iter()
                 .map(|track| if track.flexible() { track.base.max(track.flex_factor() * fraction) } else { track.base })
                 .sum();
             if size < min_size.unwrap_or(0.0) { size_of_fr(tracks, min_size.unwrap_or(0.0)) }
-            else if size > max_size.unwrap_or(f32::INFINITY) { size_of_fr(tracks, max_size.unwrap_or(f32::INFINITY)) }
+            else if size > max_size.unwrap_or(Num::INFINITY) { size_of_fr(tracks, max_size.unwrap_or(Num::INFINITY)) }
             else { fraction }
         }
     };
@@ -544,16 +546,16 @@ fn expand_flexible(tracks: &mut [State], items: &[SizingItem], min_size: Option<
 }
 
 /// 11.8: share what is still free equally among the `auto` tracks.
-fn stretch_auto(tracks: &mut [State], min_size: Option<f32>, space: Space) {
+fn stretch_auto(tracks: &mut [State], min_size: Option<Num>, space: Space) {
     let count = tracks.iter().filter(|track| matches!(track.max, TrackMax::Auto)).count();
     if count == 0 { return; }
-    let used: f32 = tracks.iter().map(|track| track.base).sum();
+    let used: Num = tracks.iter().map(|track| track.base).sum();
     let free = match space {
         Space::Definite(space) => space - used,
         _ => match min_size { Some(size) => size - used, None => 0.0 },
     };
     if free > 0.0 {
-        let share = free / count as f32;
+        let share = free / count as Num;
         for track in tracks.iter_mut().filter(|track| matches!(track.max, TrackMax::Auto)) { track.base += share; }
     }
 }
@@ -562,19 +564,19 @@ fn stretch_auto(tracks: &mut [State], min_size: Option<f32>, space: Space) {
 /// in the inner size and the gap between tracks, after content alignment.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SizedTracks {
-    pub sizes: Vec<f32>,
-    pub lead: f32,
-    pub gap: f32,
+    pub sizes: Vec<Num>,
+    pub lead: Num,
+    pub gap: Num,
 }
 
 impl SizedTracks {
     /// Place `sizes` in `inner` with `align` (CSS content distribution and
     /// its fallbacks: without room, or with one track, distributed alignment
     /// falls back to the start or the center).
-    pub(crate) fn aligned(sizes: Vec<f32>, gap: f32, inner: Option<f32>, align: Option<crate::placement_geometry::Arrange>) -> Self {
+    pub(crate) fn aligned(sizes: Vec<Num>, gap: Num, inner: Option<Num>, align: Option<crate::placement_geometry::Arrange>) -> Self {
         use crate::placement_geometry::Arrange;
         let count = sizes.len();
-        let used: f32 = sizes.iter().sum::<f32>() + gap * count.saturating_sub(1) as f32;
+        let used: Num = sizes.iter().sum::<Num>() + gap * count.saturating_sub(1) as Num;
         let (Some(inner), Some(align)) = (inner, align) else { return SizedTracks { sizes, lead: 0.0, gap } };
         let free = inner - used;
         let align = if count <= 1 || free <= 0.0 {
@@ -589,29 +591,29 @@ impl SizedTracks {
             Arrange::Start => (0.0, 0.0),
             Arrange::End => (free, 0.0),
             Arrange::Center => (free / 2.0, 0.0),
-            Arrange::SpaceBetween => (0.0, free / (count - 1) as f32),
-            Arrange::SpaceAround => (free / count as f32 / 2.0, free / count as f32),
-            Arrange::SpaceEvenly => (free / (count + 1) as f32, free / (count + 1) as f32),
+            Arrange::SpaceBetween => (0.0, free / (count - 1) as Num),
+            Arrange::SpaceAround => (free / count as Num / 2.0, free / count as Num),
+            Arrange::SpaceEvenly => (free / (count + 1) as Num, free / (count + 1) as Num),
         };
         SizedTracks { sizes, lead, gap: gap + extra }
     }
 
     /// The offset (from the inner start) and extent of `span` tracks from `start`.
-    pub(crate) fn edges(&self, start: usize, span: usize) -> (f32, f32) {
+    pub(crate) fn edges(&self, start: usize, span: usize) -> (Num, Num) {
         (self.lead + track_offset(&self.sizes, self.gap, start), span_extent(&self.sizes, self.gap, start, span))
     }
 }
 
 /// The extent of `span` tracks from `start` and the gaps between them.
-pub(crate) fn span_extent(sizes: &[f32], gap: f32, start: usize, span: usize) -> f32 {
+pub(crate) fn span_extent(sizes: &[Num], gap: Num, start: usize, span: usize) -> Num {
     let span = span.max(1);
     if start >= sizes.len() { return 0.0; }
     let end = (start + span).min(sizes.len());
-    sizes[start..end].iter().sum::<f32>() + gap * (end - start - 1) as f32
+    sizes[start..end].iter().sum::<Num>() + gap * (end - start - 1) as Num
 }
 
 /// Where track `index` starts: the tracks before it and a gap after each.
-pub(crate) fn track_offset(sizes: &[f32], gap: f32, index: usize) -> f32 {
+pub(crate) fn track_offset(sizes: &[Num], gap: Num, index: usize) -> Num {
     let end = index.min(sizes.len());
     sizes[..end].iter().map(|size| size + gap).sum()
 }
@@ -620,11 +622,11 @@ pub(crate) fn track_offset(sizes: &[f32], gap: f32, index: usize) -> f32 {
 mod tests {
     use super::*;
 
-    fn item(start: usize, span: usize, size: f32) -> SizingItem {
+    fn item(start: usize, span: usize, size: Num) -> SizingItem {
         SizingItem { start, span, minimum: size, auto_minimum: false, min_content: size, max_content: size, scroll: false, padding: 0.0 }
     }
 
-    fn axis<'a>(tracks: &'a [Track], inner: Option<f32>) -> Axis<'a> {
+    fn axis<'a>(tracks: &'a [Track], inner: Option<Num>) -> Axis<'a> {
         Axis { tracks, gap: 0.0, available: inner.map_or(Space::MaxContent, Space::Definite), inner, min_size: None, max_size: None, stretch: true, inline: true }
     }
 

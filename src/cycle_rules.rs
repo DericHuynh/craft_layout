@@ -164,9 +164,9 @@ pub fn ready_pixel_finals(finite: bool, has_min: bool, has_max: bool, width_grid
 /// Every fresh slot reads as zero on a back edge, except Max, which starts at infinity.
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns provisional_bits(is_max), no_unwind))]
-pub const fn provisional_bits(is_max: bool) -> u32 {
+pub const fn provisional_bits(is_max: bool) -> crate::units::Word {
     // IEEE binary32 positive infinity and positive zero.
-    if is_max { 0x7f80_0000 } else { 0 }
+    if is_max { crate::units::WORD_INFINITY } else { 0 }
 }
 
 /// A cached intrinsic slot must expose its fresh provisional value before DFS

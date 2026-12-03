@@ -8,6 +8,8 @@
 //! the lane count reads a track count, which stays a `FrameFloat` number.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 use crate::prepare_frame::FrameFloat;
@@ -69,7 +71,7 @@ pub(crate) open spec fn lanes_height<L: LengthSpec>(tops: Seq<L>, count: nat, pl
 }
 
 /// The lanes a grid of `tracks` columns has: one per whole track, from 1 to `MAX_LANES`.
-pub(crate) open spec fn counted<F: FrameFloat>(tracks: f32, k: nat) -> nat
+pub(crate) open spec fn counted<F: FrameFloat>(tracks: Num, k: nat) -> nat
     decreases k,
 {
     if k <= 1 { 1 } else {
@@ -78,11 +80,11 @@ pub(crate) open spec fn counted<F: FrameFloat>(tracks: f32, k: nat) -> nat
     }
 }
 
-pub(crate) open spec fn lane_count<F: FrameFloat>(tracks: f32) -> nat {
+pub(crate) open spec fn lane_count<F: FrameFloat>(tracks: Num) -> nat {
     counted::<F>(tracks, MAX_LANES as nat)
 }
 
-proof fn counted_bounds<F: FrameFloat>(tracks: f32, k: nat)
+proof fn counted_bounds<F: FrameFloat>(tracks: Num, k: nat)
     requires k >= 1,
     ensures 1 <= counted::<F>(tracks, k) <= k,
     decreases k,
@@ -117,7 +119,7 @@ pub(crate) struct Lanes<L> {
         made.tops@ == zero_tops::<L>(),
     no_unwind
 ))]
-pub(crate) fn lanes_for<F: FrameFloat, L: Length>(tracks: f32) -> Lanes<L> {
+pub(crate) fn lanes_for<F: FrameFloat, L: Length>(tracks: Num) -> Lanes<L> {
     let mut count = 1usize;
     let mut k = 2usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -260,7 +262,7 @@ mod tests {
     /// The lanes after placing items of `heights` (one lane each, `gap`
     /// between), on any length type: each item's lane and top, and the
     /// height, in pixels.
-    fn run<L: Length>(heights: &[f32], gap: f32) -> (alloc::vec::Vec<(usize, f32)>, f32) {
+    fn run<L: Length>(heights: &[Num], gap: Num) -> (alloc::vec::Vec<(usize, Num)>, Num) {
         let mut lanes = lanes_for::<RustFloat, L>(3.0);
         let placed = heights.iter().map(|&h| { let (lane, top) = lanes.place(L::from_px(h), 1, L::from_px(gap)); (lane, L::to_px(top)) }).collect();
         (placed, L::to_px(lanes.height(L::from_px(gap))))
@@ -277,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_spanning_item_takes_the_window_that_ends_highest() {
-        fn spans<L: Length>() -> ((usize, f32), (usize, f32)) {
+        fn spans<L: Length>() -> ((usize, Num), (usize, Num)) {
             let mut lanes = lanes_for::<RustFloat, L>(3.0);
             for h in [100.0, 10.0, 30.0] { lanes.place(L::from_px(h), 1, L::zero()); }
             // Windows of two: [0,1] ends at 100, [1,2] at 30.

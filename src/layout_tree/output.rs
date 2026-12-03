@@ -1,6 +1,8 @@
 //! The owned arena publishes an absolute rectangle for a live incarnation.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::XyRect;
 #[cfg(not(verus_keep_ghost))]
 use super::structural_guard::{HandleLookup, HandleModel, TreeError, publish_rect, rectangle_available, resolve_record};
@@ -193,7 +195,7 @@ pub(crate) proof fn placement_observation<I>(before: Map<I, Record>, events: Seq
 
 /// Map the owned public view to the absolute words of the shared frame model.
 /// The latter also carries local rectangles for custom adapters.
-pub(crate) open spec fn absolute_words(rect: XyRect, word: spec_fn(f32) -> u32) -> crate::RectBits {
+pub(crate) open spec fn absolute_words(rect: XyRect, word: spec_fn(Num) -> u32) -> crate::RectBits {
     (word(rect.x@[0]), word(rect.x@[1]), word(rect.y@[0]), word(rect.y@[1]))
 }
 
@@ -248,7 +250,7 @@ pub(crate) proof fn owned_callback_incarnations<I, F: crate::prepare_frame::Fram
     crate::frame_equivalence::native_callbacks_project_to_frame_commit::<I, F>(previous, rows, visible, id, key);
 }
 
-pub(crate) open spec fn observed_words(record: Record, word: spec_fn(f32) -> u32) -> Option<(u64, crate::RectBits)> {
+pub(crate) open spec fn observed_words(record: Record, word: spec_fn(Num) -> u32) -> Option<(u64, crate::RectBits)> {
     match observed(record) {
         Some((identity, rectangle)) => Some((identity, absolute_words(rectangle, word))),
         None => None,
@@ -256,7 +258,7 @@ pub(crate) open spec fn observed_words(record: Record, word: spec_fn(f32) -> u32
 }
 
 pub(crate) open spec fn visible_view<I>(
-    records: Map<I, Record>, preorder: Seq<I>, word: spec_fn(f32) -> u32,
+    records: Map<I, Record>, preorder: Seq<I>, word: spec_fn(Num) -> u32,
 ) -> Seq<(u64, crate::RectBits)>
     decreases preorder.len(),
 {
@@ -274,7 +276,7 @@ pub(crate) open spec fn visible_view<I>(
 /// Matching public reads on the same physical preorder imply matching
 /// visible documents. Inactive and detached backing records are omitted.
 pub(crate) proof fn equal_owned_views<I>(
-    left: Map<I, Record>, right: Map<I, Record>, preorder: Seq<I>, word: spec_fn(f32) -> u32,
+    left: Map<I, Record>, right: Map<I, Record>, preorder: Seq<I>, word: spec_fn(Num) -> u32,
 )
     requires
         forall |id: I| #[trigger] preorder.contains(id) ==> left.contains_key(id) == right.contains_key(id),
@@ -296,7 +298,7 @@ pub(crate) proof fn equal_owned_views<I>(
 }
 
 pub(crate) open spec fn absolute_event<I>(
-    events: Seq<Placement<I>>, id: I, word: spec_fn(f32) -> u32,
+    events: Seq<Placement<I>>, id: I, word: spec_fn(Num) -> u32,
 ) -> Option<crate::RectBits> {
     match latest(events, id) {
         Some(rect) => Some(absolute_words(rect, word)),
@@ -313,7 +315,7 @@ pub(crate) open spec fn fresh_storage<I>(records: Map<I, Record>) -> Map<I, Reco
 /// Retained storage supplies a word only when the retained stream skipped it.
 pub(crate) proof fn retained_owned_projection<I>(
     records: Map<I, Record>, preorder: Seq<I>,
-    retained: Seq<Placement<I>>, fresh: Seq<Placement<I>>, word: spec_fn(f32) -> u32,
+    retained: Seq<Placement<I>>, fresh: Seq<Placement<I>>, word: spec_fn(Num) -> u32,
 )
     requires
         forall |id: I| #[trigger] preorder.contains(id) && records.contains_key(id) && !records[id].disabled

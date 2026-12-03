@@ -5,6 +5,8 @@
 //! check `solve_layout_incremental_checked`.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use crate::declarations::Xy;
 use crate::sizing_pass;
 use crate::vec_memory::VecMemory;
@@ -34,7 +36,7 @@ pub(crate) trait Access: sizing_pass::Access {
     ensures final(tree).order() == old(tree).order(),
     no_unwind
 ))]
-pub(crate) fn run_owned<T: Access + ?Sized, M: VecMemory>(tree: &mut T, window: Xy<f32>) {
+pub(crate) fn run_owned<T: Access + ?Sized, M: VecMemory>(tree: &mut T, window: Xy<Num>) {
     tree.packed_stack_leaves().clear::<M>();
     sizing_pass::measure_full::<T, M>(tree, window);
     tree.place_full();

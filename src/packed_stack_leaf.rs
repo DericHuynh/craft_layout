@@ -1,6 +1,8 @@
 //! Transient placement inputs for freshly sized Stack and Wrap leaves.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
+use crate::units::Num;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -11,10 +13,10 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct PreparedStackLeaf<I> {
     pub id: I,
-    pub size: [f32; 2],
-    pub main_leading: f32,
-    pub advance: f32,
-    pub cross_leading: f32,
+    pub size: [Num; 2],
+    pub main_leading: Num,
+    pub advance: Num,
+    pub cross_leading: Num,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -28,7 +30,7 @@ impl<I> PreparedStackLeaf<I> {
         no_unwind
     ))]
     pub(crate) fn stack<F: crate::prepare_frame::FrameFloat>(
-        id: I, size: [f32; 2], horizontal: bool, margin: [f32; 2], cross_leading: f32, gap: f32,
+        id: I, size: [Num; 2], horizontal: bool, margin: [Num; 2], cross_leading: Num, gap: Num,
     ) -> Self {
         let main = if horizontal { size[0] } else { size[1] };
         let footprint = if F::is_zero(margin[1]) { main } else { F::add(main, margin[1]) };
@@ -43,7 +45,7 @@ impl<I> PreparedStackLeaf<I> {
         no_unwind
     ))]
     pub(crate) fn wrapped<F: crate::prepare_frame::FrameFloat>(
-        id: I, size: [f32; 2], horizontal: bool, gap: f32, first_on_line: bool, line_height: f32,
+        id: I, size: [Num; 2], horizontal: bool, gap: Num, first_on_line: bool, line_height: Num,
     ) -> Self {
         // The Wrap row shares the Stack row's storage and is decoded by the parent mode.
         let advance = F::add(if horizontal { size[0] } else { size[1] }, gap);
@@ -52,10 +54,10 @@ impl<I> PreparedStackLeaf<I> {
 
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(height =>
-        ensures height == if F::word(self.main_leading) & 0x7fff_ffffu32 == 0 { None } else { Some(self.cross_leading) },
+        ensures height == if crate::units::word_zero(F::word(self.main_leading)) { None } else { Some(self.cross_leading) },
         no_unwind
     ))]
-    pub(crate) fn line_height<F: crate::prepare_frame::FrameFloat>(&self) -> Option<f32> {
+    pub(crate) fn line_height<F: crate::prepare_frame::FrameFloat>(&self) -> Option<Num> {
         if F::is_zero(self.main_leading) { None } else { Some(self.cross_leading) }
     }
 }
@@ -78,7 +80,7 @@ pub(crate) struct PackedStackLeaves<I> {
     pub groups: Vec<StackLeafGroup<I>>,
     pub cursor: usize,
     pub uniform_ids: Vec<I>,
-    pub uniform_run: Option<(I, [f32; 2])>,
+    pub uniform_run: Option<(I, [Num; 2])>,
     pub uniform_capture_open: bool,
 }
 

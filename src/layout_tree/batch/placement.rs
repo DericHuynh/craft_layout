@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::super::LayoutNode;
 use super::{Frame, Host, Node, NodeKey, State};
 use crate::placement_work::PlacementWork;
@@ -314,12 +316,12 @@ mod tests {
         }
     }
 
-    fn capture_batch(tree: &mut LayoutTree, viewport: Xy<f32>) {
+    fn capture_batch(tree: &mut LayoutTree, viewport: Xy<Num>) {
         // The first solve captures the scheduler's graph.
         assert!(tree.solve_layout(viewport).unwrap().rebuilt_graph);
     }
 
-    fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<f32>) {
+    fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<Num>) {
         let mut fresh = tree.clone();
         fresh.invalidate();
         fresh.solve_layout(viewport).unwrap();
@@ -330,7 +332,7 @@ mod tests {
                 output.push(
                     tree.layout(&node)
                         .ok()
-                        .map(|rect| [rect.x.map(f32::to_bits), rect.y.map(f32::to_bits)]),
+                        .map(|rect| [rect.x.map(Num::to_bits), rect.y.map(Num::to_bits)]),
                 );
                 let first = pending.len();
                 pending.extend(tree.children(&node).unwrap().map(crate::NodeId::from));

@@ -8,6 +8,8 @@
 //! interface, with the obligation each arrangement discharges here.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::units::Num;
 use super::*;
 use crate::arrangement::{Arranged, Arrangement, Grid, Overlay, Sequence};
 #[cfg(verus_keep_ghost)]
@@ -20,14 +22,14 @@ verus! {
 pub(crate) trait SizingModel: ArrangementModel {
     /// An in-flow child's budget along `slot`'s axis, the slot on its
     /// parent's axis, from the parent's content extent there, `inner`.
-    spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) -> f32;
+    spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) -> Num;
 
     /// What the budget reads besides the two nodes' parameters and the
     /// parent's Final along the axis: state the parent's producers wrote.
     spec fn same_budget_reads<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id) -> bool;
 
     /// The arrangement's obligation: its budget reads nothing else.
-    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: f32)
+    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: Num)
         requires
             super::scalar_fields(a.finish_layout(slot.node)) == super::scalar_fields(b.finish_layout(slot.node)),
             super::same_fields(a.finish_layout(parent), b.finish_layout(parent)),
@@ -49,7 +51,7 @@ pub(crate) trait SizingModel: ArrangementModel {
 
     /// Intrinsic: the extent the node's children give along `slot`'s axis
     /// from their contributions (`stack_rows`), and the gaps to add.
-    spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (f32, f32);
+    spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num);
 
     /// The warnings the phase raises.
     spec fn content_warnings<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> Seq<FinishEffect<A::Id>>;
@@ -90,7 +92,7 @@ pub(crate) open spec fn sums<A: FinishModel + ?Sized>(sequence: Sequence, access
 
 /// An overlay's child has the whole content box.
 impl SizingModel for Overlay {
-    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) -> f32 {
+    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) -> Num {
         inner
     }
 
@@ -98,14 +100,14 @@ impl SizingModel for Overlay {
         true
     }
 
-    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) {
+    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) {
     }
 
     proof fn budget_reads_tracked<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id) {
     }
 
     /// Its largest child, margins aside.
-    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (f32, f32) {
+    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num) {
         let rows = stack_rows(access, slot);
         (intrinsic::largest_prefix::<A::Float>(rows, true, rows.len()), 0.0f32)
     }
@@ -134,7 +136,7 @@ impl SizingModel for Overlay {
 /// corner avoidance (`middle_item`). A wrapping sequence's child takes its
 /// line's extent across, which the driver reads (`Reads::line`).
 impl SizingModel for Sequence {
-    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) -> f32 {
+    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) -> Num {
         if self.lines is None && self.axis.index() == slot.axis().index() {
             A::Float::maximum(A::Float::difference(inner, declared_gaps(access, parent, slot.axis())), 0.0f32)
         } else if middle_item(access, slot, parent) {
@@ -151,7 +153,7 @@ impl SizingModel for Sequence {
         &&& a.finish_child_count(parent) == b.finish_child_count(parent)
     }
 
-    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) {
+    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) {
         assert(declared_gaps(a, parent, slot.axis()) == declared_gaps(b, parent, slot.axis()));
     }
 
@@ -169,7 +171,7 @@ impl SizingModel for Sequence {
     /// Along its axis, its items' sum with fractions resolved
     /// (`fit_stack_recipe`) and the gaps between them; otherwise its largest
     /// item with its margins.
-    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (f32, f32) {
+    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num) {
         let rows = stack_rows(access, slot);
         if sums(*self, access, slot) {
             (intrinsic::fit_stack_recipe::<A::Float>(rows, 0.0f32, false, intrinsic::MAX_FIT_STACK_STEPS as nat).0,
@@ -206,7 +208,7 @@ impl SizingModel for Sequence {
 /// template, or equal tracks), extended toward the box sides in a per-cell
 /// grid (`extended`).
 impl<'a> SizingModel for Grid<'a> {
-    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) -> f32 {
+    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) -> Num {
         let params = access.finish_layout(slot.node);
         let span = if slot.vertical { params.grid_span.y } else { params.grid_span.x };
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
@@ -256,7 +258,7 @@ impl<'a> SizingModel for Grid<'a> {
         &&& subgrid_rows_tracks(a, parent) == subgrid_rows_tracks(b, parent)
     }
 
-    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) {
+    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) {
     }
 
     proof fn budget_reads_tracked<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id) {
@@ -269,7 +271,7 @@ impl<'a> SizingModel for Grid<'a> {
 
     /// Its tracks' extent: as its items size them, a template's content
     /// size, its tallest lane, or its equal cells and the gaps between.
-    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (f32, f32) {
+    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num) {
         let params = access.finish_layout(slot.node);
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == slot.axis().index();
@@ -312,7 +314,7 @@ impl<'a> SizingModel for Grid<'a> {
         // The track counts its Finals wrote, and its item-sized tracks.
         &&& grid_track_word(a, slot) == grid_track_word(b, slot)
         &&& grid_track_word(a, across) == grid_track_word(b, across)
-        &&& forall|cell: f32| #[trigger] a.finish_content_extent(slot.node, slot.vertical, cell) == b.finish_content_extent(slot.node, slot.vertical, cell)
+        &&& forall|cell: Num| #[trigger] a.finish_content_extent(slot.node, slot.vertical, cell) == b.finish_content_extent(slot.node, slot.vertical, cell)
     }
 
     proof fn content_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>) {
@@ -341,7 +343,7 @@ impl<'a> SizingModel for Grid<'a> {
 
 /// The driver's one match.
 impl<'a> SizingModel for Arranged<'a> {
-    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) -> f32 {
+    open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) -> Num {
         match *self {
             Arranged::Overlay(overlay) => overlay.budget_value(access, slot, parent, inner),
             Arranged::Sequence(sequence) => sequence.budget_value(access, slot, parent, inner),
@@ -357,7 +359,7 @@ impl<'a> SizingModel for Arranged<'a> {
         }
     }
 
-    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: f32) {
+    proof fn budget_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>, parent: A::Id, inner: Num) {
         match *self {
             Arranged::Overlay(overlay) => overlay.budget_local(a, b, slot, parent, inner),
             Arranged::Sequence(sequence) => sequence.budget_local(a, b, slot, parent, inner),
@@ -373,7 +375,7 @@ impl<'a> SizingModel for Arranged<'a> {
         }
     }
 
-    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (f32, f32) {
+    open spec fn content_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>) -> (Num, Num) {
         match *self {
             Arranged::Overlay(overlay) => overlay.content_value(access, slot),
             Arranged::Sequence(sequence) => sequence.content_value(access, slot),
@@ -444,7 +446,7 @@ pub(crate) trait Sizing: SizingModel + Arrangement {
         ensures extent == self.budget_value(access, slot, parent, inner),
         no_unwind
     ))]
-    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: f32, inner: f32) -> f32;
+    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: Num, inner: Num) -> Num;
 
     /// Intrinsic: the node's children's extent along `slot`'s axis and the
     /// gaps to add (`content_value`), raising `content_warnings`. Not for an
@@ -463,7 +465,7 @@ pub(crate) trait Sizing: SizingModel + Arrangement {
             final(access).measurement_requests() == old(access).measurement_requests(),
         no_unwind
     ))]
-    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (f32, f32);
+    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (Num, Num);
 
     /// Finish: after the node's Final along `slot`'s axis is published,
     /// write what its children read of it (`finishing`).
@@ -485,12 +487,12 @@ pub(crate) trait Sizing: SizingModel + Arrangement {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Sizing for Overlay {
     #[inline(always)]
-    fn budget<A: FinishAccess>(&self, _access: &A, _slot: Request<A::Id>, _parent: A::Id, _outer: f32, inner: f32) -> f32 {
+    fn budget<A: FinishAccess>(&self, _access: &A, _slot: Request<A::Id>, _parent: A::Id, _outer: Num, inner: Num) -> Num {
         inner
     }
 
     #[inline(always)]
-    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (f32, f32) {
+    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (Num, Num) {
         let (largest, _, _) = intrinsic::scan_extent(&*access, slot, intrinsic::Extent::Largest { free: true });
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -511,7 +513,7 @@ impl Sizing for Overlay {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Sizing for Sequence {
     #[inline(always)]
-    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: f32, inner: f32) -> f32 {
+    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: Num, inner: Num) -> Num {
         let axis = slot.axis();
         if self.lines.is_none() {
             if self.axis.index() == axis.index() {
@@ -528,7 +530,7 @@ impl Sizing for Sequence {
     }
 
     #[inline(always)]
-    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (f32, f32) {
+    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (Num, Num) {
         let axis = slot.axis();
         if self.axis.index() == axis.index()
             && (self.lines.is_none() || !matches!(access.declaration(slot), Some(Size::MinContent | Size::Automatic)))
@@ -567,7 +569,7 @@ impl Sizing for Sequence {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<'a> Sizing for Grid<'a> {
     #[inline(always)]
-    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: f32, inner: f32) -> f32 {
+    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: Num, inner: Num) -> Num {
         let axis = slot.axis();
         let span = *access.params(slot.node).grid_span.component(axis);
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
@@ -609,7 +611,7 @@ impl<'a> Sizing for Grid<'a> {
     }
 
     #[inline(always)]
-    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (f32, f32) {
+    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (Num, Num) {
         let axis = slot.axis();
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == axis.index();
@@ -684,7 +686,7 @@ impl<'a> Sizing for Grid<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<'a> Sizing for Arranged<'a> {
     #[inline(always)]
-    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: f32, inner: f32) -> f32 {
+    fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: Num, inner: Num) -> Num {
         match self {
             Arranged::Overlay(overlay) => overlay.budget(access, slot, parent, outer, inner),
             Arranged::Sequence(sequence) => sequence.budget(access, slot, parent, outer, inner),
@@ -693,7 +695,7 @@ impl<'a> Sizing for Arranged<'a> {
     }
 
     #[inline(always)]
-    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (f32, f32) {
+    fn content<A: intrinsic::IntrinsicRows>(&self, access: &mut A, slot: Request<A::Id>) -> (Num, Num) {
         match self {
             Arranged::Overlay(overlay) => overlay.content(access, slot),
             Arranged::Sequence(sequence) => sequence.content(access, slot),
