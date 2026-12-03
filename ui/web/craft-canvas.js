@@ -498,6 +498,7 @@ export async function run(canvas, source, options = {}) {
   let ime = null;
   let editContext = null;
   let finishComposition = null;
+  let dropComposition = null;
   let editing = false;
   // Follow whether the app edits text now. Called inside input events too,
   // so a tap that puts the caret in a field opens the keyboard within the
@@ -506,6 +507,9 @@ export async function run(canvas, source, options = {}) {
     const now = !!(k.craft_ime && k.craft_ime());
     if (now === editing) return;
     editing = now;
+    // The field left committed what was being composed (as a native field
+    // does): the input method's copy is dropped, not sent to the next one.
+    if (!now && dropComposition) dropComposition();
     if (!editContext) return;
     canvas.editContext = now ? editContext : null;
     if (now) {
@@ -536,6 +540,7 @@ export async function run(canvas, source, options = {}) {
       clear();
     };
     context.addEventListener('compositionend', () => finishComposition());
+    dropComposition = () => { composing = false; clear(); };
     context.addEventListener('textformatupdate', () => {});
     context.addEventListener('characterboundsupdate', () => {
       const rect = caretRect();
@@ -550,8 +555,10 @@ export async function run(canvas, source, options = {}) {
     document.body.appendChild(area);
     area.addEventListener('compositionstart', () => { composing = true; });
     area.addEventListener('compositionupdate', (e) => sendText(e.data || '', k.craft_compose));
-    area.addEventListener('compositionend', (e) => { composing = false; sendText(e.data || '', k.craft_commit); area.value = ''; });
+    // Not after a drop: the field already committed that word.
+    area.addEventListener('compositionend', (e) => { if (!composing) return; composing = false; sendText(e.data || '', k.craft_commit); area.value = ''; });
     finishComposition = () => { composing = false; if (area.value) sendText(area.value, k.craft_commit); area.value = ''; };
+    dropComposition = () => { composing = false; area.value = ''; };
     // Text typed outside a composition (a phone keyboard's insert, an
     // autocorrection, dictation): committed as it comes.
     area.addEventListener('input', (e) => {

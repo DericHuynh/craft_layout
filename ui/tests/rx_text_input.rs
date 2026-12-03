@@ -111,3 +111,80 @@ fn enter_commits_an_open_composition_before_submitting() {
     assert_eq!(value(&mut web), "", "cleared by the submit");
     assert!(!web.harness().texts().iter().any(|t| t.contains("Eggs")), "no composition left behind: {:?}", web.harness().texts());
 }
+
+/// Leaving a field keeps what an input method was still composing, as a
+/// native field does: by Tab or by a click elsewhere.
+#[test]
+fn leaving_a_field_commits_an_open_composition() {
+    let mut web = field("hi ");
+    web.harness().click(Ids::Field);
+    web.key_down(Key::End, none());
+    web.compose("日本");
+    assert_eq!(value(&mut web), "hi ");
+    web.harness().click(Ids::Value);
+    web.frame(16.0);
+    assert_eq!(value(&mut web), "hi 日本", "a click elsewhere keeps the word");
+    web.harness().click(Ids::Field);
+    web.key_down(Key::End, none());
+    web.compose("語");
+    web.key_down(Key::Tab, none());
+    web.frame(32.0);
+    assert_eq!(value(&mut web), "hi 日本語", "so does Tab");
+}
+
+/// An arrow key after an open composition moves past the committed word.
+#[test]
+fn a_key_after_an_open_composition_acts_on_the_committed_text() {
+    let mut web = field("ab");
+    web.harness().click(Ids::Field);
+    web.key_down(Key::End, none());
+    web.compose("cd");
+    web.key_down(Key::Left, none());
+    web.key_down(Key::Char('X'), none());
+    assert_eq!(value(&mut web), "abcXd", "committed, then the caret moved one left");
+}
+
+/// The number field reads a number composed by an input method (a phone
+/// keyboard's digits) when focus leaves.
+#[test]
+fn a_number_field_takes_a_composed_number() {
+    use craft_ui::rx::components::NumberInput;
+    let seen = std::rc::Rc::new(std::cell::Cell::new(None::<f64>));
+    let s = seen.clone();
+    let mut web = WebApp::rx(400.0, 200.0, move |cx| {
+        let amount = cx.input(None::<f64>);
+        let s = s.clone();
+        cx.effect(move |cx| cx[amount], move |_, v| s.set(v));
+        column().p_4().gap_2()
+            .child(NumberInput::new(amount).label("Amount").id(Ids::Field))
+            .child(div().id(Ids::Value).child(text(|_| String::from("elsewhere"))))
+            .into()
+    });
+    web.frame(16.0);
+    web.harness().click(Role::TextInput.labeled("Amount"));
+    web.compose("42");
+    web.key_down(Key::Tab, none());
+    web.frame(32.0);
+    assert_eq!(seen.get(), Some(42.0));
+}
+
+/// A searchable select filters by a composed query, and Enter takes the
+/// first match of it.
+#[test]
+fn a_select_search_takes_a_composed_query() {
+    use craft_ui::rx::components::Select;
+    let mut web = WebApp::rx(500.0, 500.0, move |cx| {
+        let value = cx.input(None::<&'static str>);
+        column().p_4().gap_2()
+            .child(Select::new(value).id(Ids::Field).items(vec!["Apple", "Banana", "Cherry", "Durian", "Elderberry"]).placeholder("Pick a fruit").searchable(true))
+            .child(div().id(Ids::Value).child(text(move |cx| format!("{:?}", cx[value]))))
+            .into()
+    });
+    web.frame(16.0);
+    web.harness().click(Ids::Field);
+    web.frame(32.0);
+    web.compose("cher");
+    web.key_down(Key::Enter, none());
+    web.frame(48.0);
+    assert_eq!(value(&mut web), "Some(\"Cherry\")");
+}

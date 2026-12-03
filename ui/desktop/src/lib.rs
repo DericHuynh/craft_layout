@@ -218,6 +218,9 @@ struct State {
     modifiers: Modifiers,
     script: std::collections::VecDeque<Step>,
     resume_at: Option<Instant>,
+    /// Where the focused field's caret was last told to the input method
+    /// (`None`: no field has the caret, and input methods are off).
+    ime: Option<craft_ui::paint::Bounds>,
 }
 
 impl State {
@@ -273,6 +276,7 @@ impl State {
             modifiers: Modifiers::default(),
             script: script.into(),
             resume_at: None,
+            ime: None,
         };
         state.present();
         Ok(state)
@@ -325,7 +329,20 @@ impl State {
         if self.app.frame(now).is_some() {
             self.present();
         }
+        self.follow_ime();
         self.window.set_cursor(if self.app.pointer_cursor() { winit::window::CursorIcon::Pointer } else { winit::window::CursorIcon::Default });
+    }
+
+    /// Input methods (dead keys, CJK, dictation) are on while a field has
+    /// the caret, with their window placed at it.
+    fn follow_ime(&mut self) {
+        let caret = self.app.ime_rect();
+        if caret == self.ime { return; }
+        if caret.is_some() != self.ime.is_some() { self.window.set_ime_allowed(caret.is_some()); }
+        if let Some(at) = caret {
+            self.window.set_ime_cursor_area(winit::dpi::LogicalPosition::new(at.x, at.y), LogicalSize::new(at.width.max(1.0), at.height));
+        }
+        self.ime = caret;
     }
 
     /// Run script steps until one waits. Whether the script is finished.
@@ -469,6 +486,10 @@ impl ApplicationHandler for Runner {
                 let (x, y) = state.pointer;
                 state.app.wheel(x, y, dx, dy, state.modifiers);
             }
+            // Composed text shows at the caret until the input method
+            // commits it; a commit is typed text.
+            WindowEvent::Ime(winit::event::Ime::Preedit(text, _)) => state.app.compose(&text),
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => state.app.commit(&text),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let key = match &event.logical_key {
                     WinitKey::Named(named) => match named {

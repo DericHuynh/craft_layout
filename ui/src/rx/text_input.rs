@@ -136,6 +136,13 @@ impl<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized> Editor<'
         cx[self.preedit] = String::new();
         self.history.borrow_mut().run = if one { Run::Typing(at) } else { Run::None };
     }
+    /// Text an input method was still composing becomes part of the
+    /// value, at the caret.
+    fn commit_preedit(&self, cx: &mut Ctx) {
+        if cx[self.preedit].is_empty() { return; }
+        let pending = core::mem::take(&mut cx[self.preedit]);
+        self.insert(cx, &pending);
+    }
     fn delete(&self, cx: &mut Ctx, forward: bool) {
         if self.read_only { return; }
         let (start, end) = self.range(cx);
@@ -286,6 +293,11 @@ fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: 
         .overflow_hidden()
         .when(!read_only, |root| root.look(&look(TextInputPart::Field)))
         .on_key_down(move |cx, event| {
+            // As a native field: a key that reaches the field (the input
+            // method has finished with it) first commits text still being
+            // composed, so Enter submits, Tab leaves and an arrow moves past
+            // what the field shows.
+            ed.commit_preedit(cx.ctx());
             let m = event.modifiers;
             let command = m.control || m.platform;
             let word = m.control || m.alt;
@@ -313,14 +325,7 @@ fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: 
                     ed.set_caret(cx.ctx(), to, m.shift);
                     true
                 }
-                Key::Enter if submit.is_some() => {
-                    // As a native field: text still being composed is
-                    // committed before the form submits.
-                    let pending = cx[ed.preedit].clone();
-                    if !pending.is_empty() { ed.insert(cx.ctx(), &pending); }
-                    if let Some(f) = &submit { f(cx) }
-                    true
-                }
+                Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
                 Key::Home => { ed.set_caret(cx.ctx(), 0, m.shift); true }
                 Key::End => { let len = cx[value].len(); ed.set_caret(cx.ctx(), len, m.shift); true }
                 _ => false,
@@ -339,7 +344,9 @@ fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: 
             cx[focused] = on;
             if on { ACTIVE.with(|a| a.set(Some(erased))); }
             else {
-                cx[preedit] = String::new();
+                // Leaving the field keeps what was being composed, as a
+                // native field does (a number field reads its draft now).
+                ed.commit_preedit(cx.ctx());
                 ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) });
             }
         })
