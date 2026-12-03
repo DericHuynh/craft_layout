@@ -652,6 +652,12 @@ impl<'b> Element<'b> {
     /// on a TV or a console. Arrows a control uses (a field's caret, a
     /// slider) stay its own.
     pub fn arrow_navigation(mut self) -> Self { self.arrows = true; self }
+    /// An icon (`icon`) filled in its color rather than outlined: a chosen
+    /// star, a solid heart. Does nothing on an element without an icon.
+    pub fn filled(mut self) -> Self {
+        if let Some(icon) = self.drawing.as_mut().and_then(|d| d.icon.as_mut()) { icon.3 = true; }
+        self
+    }
     /// Shows `image` (`crate::image`) stretched over its content box. Its
     /// size is the image's until set otherwise. An update to the image
     /// repaints this element alone.

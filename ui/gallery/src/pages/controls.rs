@@ -10,6 +10,17 @@ use alloc::string::String;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(dead_code)]
 enum Ids {
+    Bold,
+    Italic,
+    Underline,
+    Undo,
+    Redo,
+    Editor,
+    Stars,
+    Steps,
+    StepBack,
+    StepNext,
+    Code,
     NotifyAll,
     Airplane,
     Locked,
@@ -58,6 +69,31 @@ craft_ui::messages! {
 /// What the Controls page says.
 pub enum ControlsMsg in controls_msg_views {
     Title => "Controls",
+    Editing => "Toolbar & status bar",
+    Formatting => "Formatting",
+    History => "History",
+    Bold => "Bold",
+    Italic => "Italic",
+    Underline => "Underline",
+    Undo => "Undo",
+    Redo => "Redo",
+    Plain => "Plain text",
+    Edits(u32) => "{0} edits",
+    Position(u32, u32) => "Ln {0}, Col {1}",
+    Utf8 => "UTF-8",
+    ArrowsNote => "With a toolbar control focused, Left and Right move along it; Tab leaves it.",
+    Entry => "Rating, steps & codes",
+    RateIt => "Rate this release",
+    StepAccount => "Account",
+    YourDetails => "Your details",
+    StepPlan => "Plan",
+    Payment => "Payment",
+    Confirm => "Confirm",
+    Back => "Back",
+    NextStep => "Next",
+    VerificationCode => "Verification code",
+    CodeHint => "Type or paste the 6-digit code.",
+    CodeDone(String) => "Verified {0}",
     Subtitle => "Checkable controls, ranges, tabs, disclosure, navigation and display — the GPUI-Kit set, keyboard first.",
     Choices => "Choices",
     OnCount(usize) => "{0} of 3 on",
@@ -175,6 +211,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(tabs(cx))
         .child(disclosure(cx))
         .child(navigation(cx))
+        .child(editing(cx))
+        .child(entry(cx))
         .child(display());
     rx::div()
         .gap_6()
@@ -226,6 +264,73 @@ fn ranges<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(Progress::new(move |cx| Some(cx[upload])).label(&t(M::Upload)))
         .child(Slider::new(upload).id(Ids::Upload).step(1.0))
         .child(Alert::new(AlertVariant::Success, &t(M::SavedAsYouChange)).title(&t(M::Saved)))
+}
+
+/// A text editor's toolbar (toggles in a named group, then undo and redo)
+/// above a status bar that follows them.
+fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, Separator, StatusBar, Toggle, Toolbar, ToolbarGroup};
+    let (bold, italic, underline) = (cx.input(true), cx.input(false), cx.input(false));
+    let edits = cx.input(3u32);
+    // The styles on, each its own message (a sentence is never built
+    // from translated words).
+    let mut styles = rx::row().gap_2();
+    for (cell, name) in [(bold, M::Bold), (italic, M::Italic), (underline, M::Underline)] {
+        styles = styles.child(rx::show(move |cx| cx[cell], move |_| rx::msg(name.clone()).into()));
+    }
+    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline], |_| rx::msg(M::Plain).into()));
+    let bar = Toolbar::new().label(&t(M::Formatting)).id(Ids::Editor)
+        .child(ToolbarGroup::new(&t(M::Formatting))
+            .child(Toggle::new(bold).message(M::Bold).id(Ids::Bold))
+            .child(Toggle::new(italic).message(M::Italic).id(Ids::Italic))
+            .child(Toggle::new(underline).message(M::Underline).id(Ids::Underline)))
+        .child(Separator::vertical())
+        .child(ToolbarGroup::new(&t(M::History))
+            .child(Button::message(M::Undo).id(Ids::Undo).ghost().with_size(Size::Small).disabled(move |cx| cx[edits] == 0).on_click(move |cx| cx[edits] = cx[edits].saturating_sub(1)))
+            .child(Button::message(M::Redo).id(Ids::Redo).ghost().with_size(Size::Small).on_click(move |cx| cx[edits] += 1)));
+    card()
+        .child(card_title(M::Editing, rx::div()))
+        .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
+            .child(rx::div().p_1().child(bar))
+            .child(rx::div().h(px(72.0)).border_t_1().border_color(colors().border))
+            .child(StatusBar::new()
+                .left(rx::text(move |cx| t(M::Position(cx[edits] + 1, 12))))
+                .child(styles)
+                .right(rx::text(move |cx| t(M::Edits(cx[edits]))))
+                .right(rx::msg(M::Utf8))))
+        .child(caption(rx::msg(M::ArrowsNote)))
+}
+
+/// A star rating, a checkout's steps, and a one-time code.
+fn entry<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, OtpInput, Rating, Separator, Step, Stepper};
+    let stars = cx.input(4usize);
+    let step = cx.input(1usize);
+    let code = cx.input(String::new());
+    let verified = cx.input(None::<String>);
+    const STEPS: usize = 4;
+    card()
+        .child(card_title(M::Entry, caption(rx::text(move |cx| alloc::format!("{} / 5", cx[stars])))))
+        .child(rx::row().items_center().gap_3().child(caption(rx::msg(M::RateIt))).child(Rating::new(stars).label(&t(M::RateIt)).id(Ids::Stars)))
+        .child(Separator::horizontal())
+        .child(Stepper::new(step).id(Ids::Steps)
+            .step(Step::new(&t(M::StepAccount)).description(&t(M::YourDetails)))
+            .step(Step::new(&t(M::StepPlan)))
+            .step(Step::new(&t(M::Payment)))
+            .step(Step::new(&t(M::Confirm))))
+        .child(rx::row().gap_2().justify_end()
+            .child(Button::message(M::Back).id(Ids::StepBack).outline().with_size(Size::Small).disabled(move |cx| cx[step] == 0).on_click(move |cx| cx[step] = cx[step].saturating_sub(1)))
+            .child(Button::message(M::NextStep).id(Ids::StepNext).with_size(Size::Small).disabled(move |cx| cx[step] + 1 >= STEPS).on_click(move |cx| cx[step] = (cx[step] + 1).min(STEPS - 1))))
+        .child(Separator::horizontal())
+        .child(rx::div().gap_2()
+            .child(rx::div().text_sm().font_medium().child(rx::msg(M::VerificationCode)))
+            .child(OtpInput::new(code).length(6).label(&t(M::VerificationCode)).id(Ids::Code).on_complete(move |cx, c| cx[verified] = Some(String::from(c))))
+            .child(caption(rx::text(move |cx| match (&cx[verified], cx[code].len()) {
+                (Some(c), 6) => t(M::CodeDone(c.clone())),
+                _ => t(M::CodeHint),
+            }))))
 }
 
 /// The settings page's tabs: the app's own enum, matched exhaustively by

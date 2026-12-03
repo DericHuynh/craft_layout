@@ -1455,9 +1455,14 @@ fn shrink_items(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
 
 /// `row_items_keep_content`: a row item that shrinks stops at what its
 /// content cannot give up (its min-content), so nothing it holds spills
-/// over its neighbors.
-fn keep_content(term: &mut Term<'_>, _: &Style, context: &ParamsContext) {
-    if context.defaults.row_items_keep_content && term.axes[0].shrank && term.params.min_size.x.is_none() {
+/// over its neighbors. So does one that grows (`flex_1`): its share of the
+/// line is at least its content, as CSS's `min-width: auto` keeps a
+/// `flex: 1` item, else equal shares from a zero basis can be narrower than
+/// what an item holds and it overlaps the next.
+fn keep_content(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
+    let facts = term.axes[0];
+    let grows = facts.main && style.grow > 0.0 && !term.absolute;
+    if context.defaults.row_items_keep_content && (facts.shrank || grows) && term.params.min_size.x.is_none() {
         term.params.min_size.x = Some(Size::MinContent);
     }
 }

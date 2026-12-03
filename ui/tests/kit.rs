@@ -60,6 +60,9 @@ enum Ids {
     Sync,
     Missing,
     Value,
+    Before,
+    Bar,
+    Third,
 }
 
 impl IdKey for Ids {}
@@ -1747,5 +1750,467 @@ mod focus_within {
         assert!(opacity(&app), "focus inside the row shows it: {}", app.inspect(Within::Reveal));
         app.press(Key::Tab);
         assert!(!opacity(&app), "focus leaving the row hides it again");
+    }
+}
+
+// ---------------------------------------------------------------- toolbar
+
+/// Three buttons in a toolbar (`build` configures it), a button before and
+/// after it, focus on the first item.
+fn toolbar(build: impl for<'b> FnOnce(Toolbar<'b>) -> Toolbar<'b> + 'static) -> Harness {
+    let mut app = Harness::rx(500.0, 300.0, move |_| {
+        column().p_4().gap_2()
+            .child(Button::new("Before").id(Ids::Before))
+            .child(build(Toolbar::new().label("Formatting").id(Ids::Bar)
+                .child(Button::new("First").id(Ids::First))
+                .child(Button::new("Second").id(Ids::Second))
+                .child(Button::new("Third").id(Ids::Third))))
+            .child(Button::new("After").id(Ids::After))
+            .into()
+    });
+    app.click(Ids::First);
+    app
+}
+
+mod toolbar {
+    use super::*;
+
+    // gpui-base: toolbar.rs
+    #[test]
+    fn arrow_keys_rove_focus_across_items() {
+        let mut app = toolbar(|t| t);
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("Second"));
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("Third"));
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("First"), "wrapped");
+        app.press(Key::Left);
+        assert_eq!(focused(&app).as_deref(), Some("Third"), "wrapped back");
+    }
+
+    #[test]
+    fn a_vertical_toolbar_roves_with_up_and_down() {
+        let mut app = toolbar(|t| t.vertical());
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("First"), "Right is not a vertical key");
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Second"));
+        app.press(Key::Down);
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("First"), "wrapped");
+        app.press(Key::Up);
+        assert_eq!(focused(&app).as_deref(), Some("Third"), "wrapped back");
+    }
+
+    /// Stops outside the toolbar are never landed on, however many there
+    /// are, and wrapping stays inside it.
+    #[test]
+    fn arrow_keys_wrap_inside_the_toolbar_among_many_page_stops() {
+        let mut app = Harness::rx(800.0, 600.0, |_| {
+            let mut page = column().gap_1();
+            for _ in 0..60 { page = page.child(Button::new("page")); }
+            page = page.child(Toolbar::new().child(Button::new("First").id(Ids::First)).child(Button::new("Second")));
+            for _ in 0..60 { page = page.child(Button::new("page")); }
+            page.into()
+        });
+        app.click(Ids::First);
+        app.press(Key::Left);
+        assert_eq!(focused(&app).as_deref(), Some("Second"), "Left from the first wraps to the last item");
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("First"));
+    }
+
+    #[test]
+    fn arrow_keys_wrap_across_more_than_a_hundred_items() {
+        let mut app = Harness::rx(800.0, 600.0, |_| {
+            let mut bar = Toolbar::new();
+            for i in 0..120 { bar = bar.child(Button::new(&format!("item {i}"))); }
+            bar.into()
+        });
+        app.click("item 0");
+        app.press(Key::Left);
+        assert_eq!(focused(&app).as_deref(), Some("item 119"));
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("item 0"));
+    }
+
+    /// Controls left out of Tab's order are still reached by the arrows
+    /// (the roving pattern's usual set-up keeps one item a Tab stop).
+    #[test]
+    fn arrow_keys_reach_items_that_are_not_tab_stops() {
+        let mut app = Harness::rx(500.0, 300.0, |_| {
+            Toolbar::new()
+                .child(Button::new("First").id(Ids::First))
+                .child(div().role(Role::Button).aria_label("Quiet").focusable().tab_stop(|_| false).size_4())
+                .child(Button::new("Third"))
+                .into()
+        });
+        app.click(Ids::First);
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("Quiet"));
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("Third"));
+    }
+
+    #[test]
+    fn toolbar_with_a_single_item_keeps_focus_on_it() {
+        let mut app = Harness::rx(500.0, 300.0, |_| Toolbar::new().child(Button::new("Only").id(Ids::First)).into());
+        app.click(Ids::First);
+        for key in [Key::Right, Key::Left, Key::Right] { app.press(key); }
+        assert_eq!(focused(&app).as_deref(), Some("Only"));
+    }
+
+    #[test]
+    fn snapshot_reports_the_toolbar_role_label_and_focus() {
+        let app = toolbar(|t| t);
+        let bar = node(&app, Role::Toolbar);
+        assert_eq!(bar.name, "Formatting");
+        assert_eq!(focused(&app).as_deref(), Some("First"), "focus is on an item, inside the toolbar");
+    }
+
+    #[test]
+    fn group_exposes_group_role_and_accessible_name() {
+        let app = Harness::rx(500.0, 300.0, |_| {
+            Toolbar::new().child(ToolbarGroup::new("History").child(Button::new("Undo")).child(Button::new("Redo"))).into()
+        });
+        let group = node(&app, Role::Group);
+        assert_eq!(group.name, "History");
+    }
+
+    #[test]
+    fn disabled_toolbar_ignores_arrow_keys() {
+        let mut app = toolbar(|t| t.disabled(|_| true));
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("First"));
+    }
+
+    #[test]
+    fn clicking_blank_toolbar_space_keeps_focus_outside() {
+        let mut app = toolbar(|t| t);
+        app.click(Ids::Before);
+        let bar = app.bounds(Ids::Bar);
+        app.click((bar.x + bar.width - 2.0, bar.y + bar.height / 2.0));
+        // As in a browser, a press on something that takes no focus blurs
+        // (GPUI keeps it where it was); what matters is that the toolbar
+        // and its items take none.
+        assert!(!["First", "Second", "Third", "Formatting"].contains(&focused(&app).as_deref().unwrap_or("")), "blank toolbar space takes no focus: {:?}", focused(&app));
+        app.click(Ids::Second);
+        assert_eq!(focused(&app).as_deref(), Some("Second"), "an item takes focus when clicked");
+    }
+
+    /// Tab goes in and out through the items, as in ARIA's toolbar.
+    #[test]
+    fn tab_enters_and_leaves_through_the_items() {
+        let mut app = toolbar(|t| t);
+        app.click(Ids::Before);
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("First"));
+        app.press(Key::Right);
+        app.press(Key::Right);
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("After"));
+    }
+
+    /// A field in a toolbar keeps its arrows for its caret.
+    #[test]
+    fn a_field_keeps_its_arrow_keys() {
+        let mut app = Harness::rx(500.0, 300.0, |cx| {
+            let text = cx.input(String::from("abc"));
+            Toolbar::new().child(Button::new("Bold").id(Ids::First)).child(craft_ui::rx::text_input::TextInput::new(text).label("Find").id(Ids::Field)).into()
+        });
+        app.click(Ids::Field);
+        app.press(Key::Left);
+        assert_eq!(focused(&app).as_deref(), Some("Find"), "the caret moved; focus stayed");
+    }
+
+    /// Toggles in a toolbar are a toggle group (several may be on).
+    #[test]
+    fn toggles_in_a_toolbar_are_a_toggle_group() {
+        let mut app = Harness::rx(500.0, 300.0, |cx| {
+            let (bold, italic) = (cx.input(false), cx.input(true));
+            column()
+                .child(Toolbar::new().label("Text style").child(Toggle::new(bold).label("Bold").id(Ids::A)).child(Toggle::new(italic).label("Italic").id(Ids::B)))
+                .child(text(move |cx| format!("{} {}", cx[bold], cx[italic])).id(Ids::Value))
+                .into()
+        });
+        app.click(Ids::A);
+        assert_eq!(app.text(Ids::Value), "true true");
+        app.press(Key::Right);
+        app.press(Key::Space);
+        assert_eq!(app.text(Ids::Value), "true false");
+    }
+}
+
+// ---------------------------------------------------------------- status bar
+
+mod status_bar {
+    use super::*;
+
+    fn bar(build: impl for<'b> FnOnce(StatusBar<'b>) -> StatusBar<'b> + 'static) -> Harness {
+        Harness::rx(600.0, 200.0, move |_| column().child(build(StatusBar::new().id(Ids::Bar))).into())
+    }
+
+    #[test]
+    fn items_pin_to_each_end() {
+        let app = bar(|b| b.left(label("Ln 1, Col 1").id(Ids::A)).right(label("UTF-8").id(Ids::B)));
+        let (bar, left, right) = (app.bounds(Ids::Bar), app.bounds(Ids::A), app.bounds(Ids::B));
+        assert!(left.x < bar.x + 20.0, "left at the start: {left:?}");
+        assert!((right.right() - bar.right()).abs() < 20.0, "right at the end: {right:?} in {bar:?}");
+    }
+
+    #[test]
+    fn the_center_follows_the_pinned_ends() {
+        let app = bar(|b| b.left(label("L")).right(label("R")).child(label("middle").id(Ids::C)));
+        let (edges, mid) = (app.bounds(Ids::Bar), app.bounds(Ids::C));
+        assert!(((mid.x + mid.width / 2.0) - (edges.x + edges.width / 2.0)).abs() < 12.0, "centered between both ends: {mid:?}");
+        let app = bar(|b| b.left(label("L")).child(label("middle").id(Ids::C)));
+        let (edges, mid) = (app.bounds(Ids::Bar), app.bounds(Ids::C));
+        assert!((mid.right() - edges.right()).abs() < 20.0, "at the end with only a left: {mid:?}");
+        let app = bar(|b| b.child(label("middle").id(Ids::C)));
+        let (edges, mid) = (app.bounds(Ids::Bar), app.bounds(Ids::C));
+        assert!(mid.x < edges.x + 20.0, "at the start alone: {mid:?}");
+    }
+}
+
+// ---------------------------------------------------------------- rating
+
+fn rating(start: usize, build: impl for<'b> FnOnce(Rating<'b>) -> Rating<'b> + 'static) -> Harness {
+    Harness::rx(400.0, 200.0, move |cx| {
+        let value = cx.input(start);
+        column().p_4()
+            .child(build(Rating::new(value).label("Your rating").id(Ids::Volume)))
+            .child(text(move |cx| cx[value].to_string()).id(Ids::Value))
+            .into()
+    })
+}
+
+mod rating {
+    use super::*;
+
+    /// The n-th star's center: stars are 24 px boxes from the start.
+    fn star(app: &Harness, n: usize, _of: usize) -> (f32, f32) {
+        let b = app.bounds(Ids::Volume);
+        (b.x + 24.0 * (n as f32 - 0.5), b.y + b.height / 2.0)
+    }
+
+    #[test]
+    fn a_click_sets_the_value_and_a_click_on_it_takes_one_off() {
+        let mut app = rating(0, |r| r);
+        app.click(star(&app, 4, 5));
+        assert_eq!(shown(&app), "4");
+        app.click(star(&app, 2, 5));
+        assert_eq!(shown(&app), "2");
+        app.click(star(&app, 2, 5));
+        assert_eq!(shown(&app), "1", "the current value's star takes one off");
+        app.click(star(&app, 1, 5));
+        assert_eq!(shown(&app), "0", "down to none");
+    }
+
+    #[test]
+    fn keys_step_it_within_its_range() {
+        let mut app = rating(2, |r| r.max(4));
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Your rating"));
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "3");
+        app.press(Key::End);
+        assert_eq!(shown(&app), "4");
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "4", "stops at the max");
+        app.press(Key::Home);
+        assert_eq!(shown(&app), "0");
+        app.press(Key::Left);
+        assert_eq!(shown(&app), "0", "stops at none");
+    }
+
+    #[test]
+    fn it_reads_as_a_slider_with_its_value_in_words() {
+        let app = rating(3, |r| r);
+        let n = node(&app, Role::Slider);
+        assert_eq!(n.name, "Your rating");
+        assert_eq!(n.value_text.as_deref(), Some("3 of 5"));
+        assert_eq!(n.value, Some([3.0, 0.0, 5.0]));
+    }
+
+    #[test]
+    fn disabled_it_takes_no_clicks_keys_or_focus() {
+        let mut app = rating(2, |r| r.disabled(|_| true));
+        app.click(star(&app, 5, 5));
+        assert_eq!(shown(&app), "2");
+        assert_ne!(focused(&app).as_deref(), Some("Your rating"));
+    }
+
+    #[test]
+    fn values_past_the_max_show_as_the_max() {
+        let app = rating(9, |r| r.max(3));
+        assert_eq!(node(&app, Role::Slider).value_text.as_deref(), Some("3 of 3"));
+    }
+}
+
+// ---------------------------------------------------------------- stepper
+
+fn stepper(build: impl for<'b> FnOnce(Stepper<'b>) -> Stepper<'b> + 'static) -> Harness {
+    Harness::rx(700.0, 300.0, move |cx| {
+        let current = cx.input(1usize);
+        column().p_4()
+            .child(build(Stepper::new(current).id(Ids::Tabs).steps([Step::new("Account").description("Your details"), Step::new("Plan"), Step::new("Pay")])))
+            .child(text(move |cx| cx[current].to_string()).id(Ids::Value))
+            .into()
+    })
+}
+
+mod stepper {
+    use super::*;
+
+    #[test]
+    fn steps_before_the_current_one_are_done_and_the_current_one_selected() {
+        let app = stepper(|s| s);
+        let steps: Vec<_> = nodes(&app, Role::Button).into_iter().filter(|n| ["Account", "Plan", "Pay"].contains(&n.name.as_str())).collect();
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.iter().find(|n| n.selected == Some(true)).map(|n| n.name.as_str()), Some("Plan"));
+        assert!(app.texts().iter().any(|t| t == "3"), "a step to come shows its number: {:?}", app.texts());
+        assert_eq!(app.texts().iter().filter(|t| *t == "1").count(), 1, "a done step shows a check, not its number (the one '1' is the readout): {:?}", app.texts());
+    }
+
+    #[test]
+    fn clicking_a_step_moves_to_it_and_arrows_move_between_steps() {
+        let mut app = stepper(|s| s);
+        app.click("Pay");
+        assert_eq!(shown(&app), "2");
+        app.press(Key::Left);
+        assert_eq!(focused(&app).as_deref(), Some("Plan"));
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "1");
+    }
+
+    #[test]
+    fn a_disabled_step_cannot_be_chosen() {
+        let mut app = Harness::rx(700.0, 300.0, |cx| {
+            let current = cx.input(0usize);
+            column()
+                .child(Stepper::new(current).step(Step::new("One")).step(Step::new("Two").disabled()))
+                .child(text(move |cx| cx[current].to_string()).id(Ids::Value))
+                .into()
+        });
+        app.click("Two");
+        assert_eq!(shown(&app), "0");
+    }
+
+    #[test]
+    fn a_vertical_stepper_runs_down() {
+        let app = stepper(|s| s.vertical());
+        let (a, b) = (app.bounds("Account"), app.bounds("Plan"));
+        assert!(b.y > a.bottom() - 1.0 && (a.x - b.x).abs() < 1.0, "Plan below Account: {a:?} {b:?}");
+    }
+}
+
+// ---------------------------------------------------------------- otp
+
+fn otp(build: impl for<'b> FnOnce(OtpInput<'b>) -> OtpInput<'b> + 'static) -> (Rc<Cell<u32>>, Harness) {
+    let done = counter();
+    let d = done.clone();
+    let app = Harness::rx(500.0, 200.0, move |cx| {
+        let code = cx.input(String::new());
+        let d = d.clone();
+        column().p_4()
+            .child(build(OtpInput::new(code).length(4).label("Code").id(Ids::Field).on_complete(move |_, _| bump(&d))))
+            .child(text(move |cx| cx[code].clone()).id(Ids::Value))
+            .into()
+    });
+    (done, app)
+}
+
+mod otp_input {
+    use super::*;
+
+    // gpui-base: otp_input.rs
+    #[test]
+    fn keyboard_editing_backspaces_and_stops_at_length() {
+        let (done, mut app) = otp(|o| o);
+        app.click(Ids::Field);
+        app.type_text("12");
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), "1");
+        app.type_text("３");
+        assert_eq!(shown(&app), "13", "a full-width digit reads as a digit");
+        app.type_text("x-4");
+        assert_eq!(shown(&app), "134", "what is not a digit is dropped");
+        app.type_text("56");
+        assert_eq!(shown(&app), "1345", "stops at its length");
+        assert_eq!(done.get(), 1, "completed once");
+    }
+
+    /// Unlike the kit, a code the app sets is cleaned too: a code field
+    /// showing letters or more boxes than it has is a bug, not a contract.
+    #[test]
+    fn programmatic_values_are_cleaned_like_typed_ones() {
+        let code = HostCell::new(String::new());
+        let c = code.clone();
+        let app = Harness::rx(500.0, 200.0, move |cx| {
+            let value = cx.input(String::new());
+            cx.effect(move |cx| c.get(cx), move |cx, v| cx[value] = v);
+            column().child(OtpInput::new(value).length(2)).child(text(move |cx| cx[value].clone()).id(Ids::Value)).into()
+        });
+        code.set(String::from("token-98-over-length"));
+        let mut app = app;
+        app.advance(0.0);
+        assert_eq!(shown(&app), "98");
+    }
+
+    /// Pasted, or offered by a phone's keyboard as one composition.
+    #[test]
+    fn a_pasted_or_composed_code_fills_every_box() {
+        for composed in [false, true] {
+            let mut web = craft_ui::web::WebApp::rx(500.0, 200.0, |cx| {
+                let code = cx.input(String::new());
+                column().p_4().child(OtpInput::new(code).length(4).label("Code").id(Ids::Field)).child(text(move |cx| cx[code].clone()).id(Ids::Value)).into()
+            });
+            web.frame(16.0);
+            web.harness().click(Ids::Field);
+            if composed { web.compose("4821"); web.commit("4821"); } else { web.paste("Your code: 4821"); }
+            web.frame(32.0);
+            assert_eq!(web.harness().text(Ids::Value), "4821");
+            let texts = web.harness().texts();
+            assert!(["4", "8", "2", "1"].iter().all(|d| texts.iter().any(|t| t == d)), "a digit per box: {texts:?}");
+        }
+    }
+
+    #[test]
+    fn masked_it_shows_dots() {
+        let (_, mut app) = otp(|o| o.masked());
+        app.click(Ids::Field);
+        app.type_text("12");
+        assert!(!app.texts().iter().any(|t| t == "1" || t == "2"), "{:?}", app.texts());
+        assert_eq!(app.texts().iter().filter(|t| *t == "•").count(), 2);
+    }
+
+    #[test]
+    fn it_is_one_named_text_field() {
+        let (_, app) = otp(|o| o);
+        let fields = nodes(&app, Role::TextInput);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name, "Code");
+    }
+}
+
+mod otp_ring {
+    use super::*;
+
+    /// The box the next digit goes in shows the ring while the field has
+    /// focus, and none shows without it.
+    #[test]
+    fn the_next_box_is_marked_while_focused() {
+        let ring = craft_ui::theme::Theme::light().color(craft_ui::theme::ColorToken::Ring);
+        let marked = |app: &Harness| -> Vec<craft_ui::paint::Bounds> { app.paint().ops.iter().filter_map(|op| match op {
+            craft_ui::paint::PaintOp::Quad { bounds, border_color, border, .. } if border_color[0] == ring && border[0] >= 2.0 => Some(*bounds),
+            _ => None,
+        }).collect() };
+        let (_, mut app) = otp(|o| o);
+        assert!(marked(&app).is_empty(), "no focus, no mark");
+        app.click(Ids::Field);
+        app.type_text("12");
+        let boxes = marked(&app);
+        assert_eq!(boxes.len(), 1, "one box marked: {boxes:?}");
     }
 }

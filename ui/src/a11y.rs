@@ -62,6 +62,8 @@ pub enum Role in role_views {
     Status,
     /// An application's menu bar: its items open menus.
     MenuBar,
+    /// A row of controls the arrow keys move between (`Toolbar`).
+    Toolbar,
 }
 }
 
@@ -78,11 +80,11 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 39] = [
+        const ROLES: [Role; 40] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
-            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar,
+            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -106,6 +108,7 @@ impl Role {
             Role::Alert => "alert",
             Role::Status => "status",
             Role::MenuBar => "menubar",
+            Role::Toolbar => "toolbar",
             Role::Radio => "radio",
             Role::RadioGroup => "radiogroup",
             Role::Slider => "slider",

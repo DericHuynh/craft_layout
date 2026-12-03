@@ -139,6 +139,29 @@ impl Graph {
         best.map(|(_, el)| el)
     }
 
+    /// Where roving focus goes from the focused element, inside
+    /// `container`: the next (or previous) element in it that takes focus,
+    /// in reading order, wrapping at the ends (a toolbar's arrow keys). Tab
+    /// stops and elements left out of Tab's order both count. `None` when
+    /// focus is not inside it or nothing else there takes focus.
+    pub(crate) fn roving_next(&self, container: El, forward: bool) -> Option<El> {
+        let from = self.focus.focused?;
+        let path = self.path(from);
+        if !path.contains(&container) { return None; }
+        let mut items = Vec::new();
+        let mut stack = alloc::vec![container];
+        while let Some(at) = stack.pop() {
+            let Some(data) = self.data(at) else { continue };
+            if !Self::exposed(data) { continue; }
+            if at != container && Self::takes_focus(data) { items.push(at); }
+            stack.extend(self.reading_children(at, &[]).into_iter().rev());
+        }
+        let here = items.iter().position(|el| path.contains(el))?;
+        if items.len() < 2 { return None; }
+        let next = if forward { (here + 1) % items.len() } else { (here + items.len() - 1) % items.len() };
+        Some(items[next])
+    }
+
     /// Scrolls the scroll containers around the element waiting to be
     /// revealed, innermost first, each by the least that shows it
     /// (`block: "nearest"`): an element taller or wider than the container

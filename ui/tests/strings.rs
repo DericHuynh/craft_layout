@@ -49,6 +49,8 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::PageUpKey => "Pg préc".into(),
             exhaustive::KitMessageRef::PageDownKey => "Pg suiv".into(),
             exhaustive::KitMessageRef::MenuKey => "Menu".into(),
+            exhaustive::KitMessageRef::RatingOf(value, max) => format!("{value} sur {max}"),
+            exhaustive::KitMessageRef::OneTimeCode => "Code à usage unique".into(),
         }
     }
 }

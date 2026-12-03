@@ -43,6 +43,16 @@ impl ElementRef {
         if let Some(target) = target { crate::events::focus(Some(target)); }
     }
 
+    /// Move focus from the focused element inside this one to the next
+    /// (or previous) focusable element in it, in reading order, wrapping
+    /// at the ends: roving focus, as a toolbar's arrow keys move it.
+    /// Whether focus moved.
+    pub fn focus_step(&self, forward: bool) -> bool {
+        let target = graph::with(|graph| graph.roving_next(self.0, forward)).flatten();
+        if let Some(target) = target { crate::events::focus(Some(target)); }
+        target.is_some()
+    }
+
     /// Whether the element has focus. Reactive where the element keeps a
     /// state signal (the old API's); else read from the window as it is.
     pub fn is_focused(&self) -> bool {

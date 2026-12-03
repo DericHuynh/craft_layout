@@ -36,14 +36,18 @@ impl<'b> Ui<'b> {
     pub(crate) fn flag(&mut self, rule: Option<Rule<'b, bool>>) -> Flag<'b> { Flag(rule.map(|rule| self.derive(rule))) }
 }
 
+mod bars;
 mod button;
 mod display;
+mod entry;
 mod forms;
 mod layout;
 mod menus;
 mod overlays;
+pub use bars::*;
 pub use button::*;
 pub use display::*;
+pub use entry::*;
 pub use forms::*;
 pub use layout::*;
 pub use menus::*;
@@ -106,4 +110,10 @@ impl<'b> IntoView<'b> for Sheet<'b> { fn into_view(self) -> View<'b> { self.into
 impl<'b> IntoView<'b> for HoverCard<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for AlertDialog<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for NumberInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Toolbar<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for ToolbarGroup<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for StatusBar<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Rating<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Stepper<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for OtpInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for MenuBar<'b> { fn into_view(self) -> View<'b> { self.into() } }

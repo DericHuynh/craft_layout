@@ -831,3 +831,168 @@ impl Recipe<Label> for Kit {
     }
 }
 
+
+/// A [`Toolbar`](crate::rx::components::Toolbar): its row of controls.
+pub struct Toolbar;
+
+impl Styleable for Toolbar {
+    /// `true`: it runs down.
+    type Options = bool;
+}
+
+impl Recipe<Toolbar> for Kit {
+    fn look(&self, vertical: &bool, look: Look) -> Look {
+        if *vertical { look.flex_col().items_stretch().gap_1() } else { look.flex_row().items_center().gap_1() }
+    }
+}
+
+/// A [`StatusBar`](crate::rx::components::StatusBar) along an edge.
+pub struct StatusBar;
+
+impl Styleable for StatusBar {
+    type Options = ();
+}
+
+impl Recipe<StatusBar> for Kit {
+    fn look(&self, _: &(), look: Look) -> Look {
+        let c = colors();
+        look.w_full().items_center().gap_3().px_3().py_1().text_xs().text_color(c.muted_foreground).bg(c.background).border_t_1().border_color(c.border)
+    }
+}
+
+crate::open_enum! {
+/// The parts of a rating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RatingPart in rating_part_views {
+    /// The row of stars (its `disabled` style while disabled).
+    Root,
+    /// The box around a star, which takes the pointer.
+    Cell,
+    /// A star, before the rating's color lights it.
+    Star,
+}
+}
+
+/// A [`Rating`](crate::rx::components::Rating).
+pub struct Rating;
+
+impl Styleable for Rating {
+    type Options = RatingPart;
+}
+
+impl Recipe<Rating> for Kit {
+    fn look(&self, part: &RatingPart, look: Look) -> Look {
+        let c = colors();
+        match part {
+            RatingPart::Root => look.flex_row().items_center().rounded_md().disabled(|s| s.cursor_not_allowed()),
+            RatingPart::Cell => look.p_0p5().cursor_pointer(),
+            RatingPart::Star => look.size_5().text_color(c.muted_foreground),
+        }
+    }
+}
+
+crate::open_enum! {
+/// Where a step stands against the current one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StepPhase in step_phase_views {
+    /// Before the current step.
+    Done,
+    Current,
+    /// After it.
+    Next,
+}
+}
+
+crate::open_enum! {
+/// The parts of a stepper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StepperPart in stepper_part_views {
+    /// A step and the line after it.
+    Item,
+    /// The step's button: its marker and text.
+    Step,
+    /// The circle with its number, icon or check.
+    Marker,
+    Text,
+    Title,
+    Description,
+    /// The line from a step to the next.
+    Line,
+}
+}
+
+/// A [`Stepper`](crate::rx::components::Stepper)'s part, for a step in a
+/// phase, across or down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct StepperOptions {
+    pub part: StepperPart,
+    /// The marker's and line's phase (a line is `Done` once its step is).
+    pub phase: StepPhase,
+    pub vertical: bool,
+}
+
+/// A [`Stepper`](crate::rx::components::Stepper).
+pub struct Stepper;
+
+impl Styleable for Stepper {
+    type Options = StepperOptions;
+}
+
+impl Recipe<Stepper> for Kit {
+    fn look(&self, o: &StepperOptions, look: Look) -> Look {
+        let c = colors();
+        match o.part {
+            StepperPart::Item if o.vertical => look.flex_col().items_start(),
+            StepperPart::Item => look.flex_row().items_center().gap_1p5(),
+            StepperPart::Step => look.flex_row().items_center().gap_2().p_1().rounded_md().hover(|s| s.bg(c.accent)).disabled(|s| s.cursor_not_allowed()),
+            StepperPart::Marker => {
+                let look = look.size_7().rounded_full().flex_row().items_center().justify_center().text_xs().font_semibold().border_1();
+                match o.phase {
+                    StepPhase::Done => look.bg(c.primary).border_color(c.primary).text_color(c.primary_foreground),
+                    StepPhase::Current => look.bg(c.background).border_color(c.primary).text_color(c.primary),
+                    _ => look.bg(c.background).border_color(c.border).text_color(c.muted_foreground),
+                }
+            }
+            // A step's text wraps between words, never inside one; the
+            // lines between steps give first.
+            StepperPart::Text => look.flex_col().min_w_content(),
+            StepperPart::Title => look.text_sm().font_medium().text_color(c.foreground),
+            StepperPart::Description => look.text_xs().text_color(c.muted_foreground),
+            StepperPart::Line => {
+                let look = if o.vertical { look.w(crate::style::px(1.0)).h_6().translate_x(17.5) } else { look.h(crate::style::px(1.0)).min_w(crate::style::px(8.0)) };
+                look.bg(if o.phase == StepPhase::Done { c.primary } else { c.border })
+            }
+        }
+    }
+}
+
+crate::open_enum! {
+/// The parts of a one-time code field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OtpPart in otp_part_views {
+    /// The row of boxes.
+    Root,
+    /// A digit's box (its `selected` style on the box the next digit
+    /// goes in, while it has focus).
+    Cell,
+}
+}
+
+/// An [`OtpInput`](crate::rx::components::OtpInput).
+pub struct Otp;
+
+impl Styleable for Otp {
+    type Options = OtpPart;
+}
+
+impl Recipe<Otp> for Kit {
+    fn look(&self, part: &OtpPart, look: Look) -> Look {
+        let c = colors();
+        match part {
+            OtpPart::Root => look.flex_row().items_center().gap_2().cursor_text(),
+            OtpPart::Cell => look.size_10().flex_row().items_center().justify_center().rounded_md().border_1().border_color(c.input).bg(c.background).text_lg().font_medium().text_color(c.foreground)
+                .selected(|s| s.border_color(c.ring).border_2()),
+        }
+    }
+}

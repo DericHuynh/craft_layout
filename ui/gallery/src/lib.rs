@@ -14,6 +14,8 @@
 //! State lives in scopes and is handed around by reference: nothing is
 //! cloned to be shared, and nothing outlives what it belongs to.
 #![cfg_attr(all(target_arch = "wasm32", not(feature = "gpu")), no_std)]
+// The pages' message enums are long; their macros recurse once per variant.
+#![recursion_limit = "256"]
 
 extern crate alloc;
 

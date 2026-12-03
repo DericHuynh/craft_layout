@@ -859,5 +859,9 @@ pub enum KitMessage in kit_message_views {
     PageUpKey => "PgUp",
     PageDownKey => "PgDn",
     MenuKey => "Menu",
+    /// A rating's value as assistive technology reads it.
+    RatingOf(usize, usize) => "{0} of {1}",
+    /// A one-time code field with no name of its own.
+    OneTimeCode => "One-time code",
 }
 }
