@@ -703,6 +703,62 @@ The `FrameFloat` kernels stay as they are, proved over `f32` words. What is new:
 - integer aggregates, whose laws Verus proves directly from integer arithmetic (`(a + b) + c == a + (b + c)`, with overflow excluded by the range checks);
 - the theorem that a sum tree's root equals the left fold, which holds for any associative operator and is proved once, generically (§15.2).
 
+### 7.4 Integer units throughout (decided 2026-12-02)
+
+**Decision.** The engine computes in integer layout units, `1/64` px, everywhere, not only in aggregates. This supersedes D2. `f32` remains only at the API edge: the app's declarations and measurements come in as `f32` and are rounded once, and published rectangles go out as `f32` (exact, since a unit count below 2^24 converts exactly).
+
+**Why.** Verus does not model floating point: today every `FrameFloat` operation is an uninterpreted function, so proofs about layout values are proofs about symbols. With integers, Verus proves the arithmetic itself, including sizes, sums, clamps, shares and placement, with no trusted float layer. Exactness and associativity everywhere is a further gain.
+
+**The type and the transition plan (decided 2026-12-02).** `Lu`, a newtype over `i64` holding a count of `1/PER_PX` px.
+- **Revised the same day: `PER_PX = 65536` from the start** (48.16 fixed point: 16 bits of sub-pixel precision, ±1.4·10¹⁴ px).
+  - **Why:**
+    - rounding stays invisible under fractional display scales (125 %, 150 %), zoom, scale transforms and slow sub-pixel animation;
+    - damage rectangles can snap outward from exact positions at the paint boundary;
+    - one unit type serves layout, hit testing and damage.
+  - **What it gives up:** bit-for-bit rounding parity with Chrome's 1/64 `LayoutUnit`. Fixture values convert exactly, since every 1/64 value is a whole number of 1/65536 units, but computed values such as centring can differ from Chrome's by up to 1/128 px.
+  - **Ranges:** `i64` sums of lengths never reach the bounds, so addition is exact and associative, which sum trees need. Ratio products fit `i128`.
+  - **The GPU boundary:** shaders take `f32`, which keeps 24 bits of significand, so positions go to the GPU relative to the viewport, subtracted in `i64` first (U5).
+- **What keeps the switch to one line:**
+  - `PER_PX` is named only in `src/units.rs`.
+  - Every float crossing goes through `from_px` and `to_px`; every ratio through `scaled`.
+  - Proofs state bounds in terms of the type, never 64.
+  - Tests and golden files compare pixels.
+  - `to_px` returns `f64`, exact below 2^53 units.
+- The scale stays one constant, so a later change of scale still costs only one golden re-record.
+- **Saturation** is at the `i64` bounds, which layout does not reach. A conversion from `f32` rounds half to even and maps NaN to zero.
+- **Considered:**
+  - `i32`, as Chrome: half the memory, but Chrome's document-length ceiling, and saturation breaks associativity at the edge.
+  - Unsigned: positions, margins and differences are negative.
+  - 1/64 at `i64`, as Chrome rounds: chosen first, then replaced by 1/65536 (above).
+  - 1/65535: not a power of two, so conversions would need true division.
+
+**U0 is done (2026-12-02):** `src/units.rs`, 34 items verified in `proofs/view.rs` (`--verify-module units`).
+- `add`, `sub`, `max` and `min` are proved against `clamp`.
+- `scaled` is proved against `round_div` (half to even).
+- `split` is proved to give non-negative shares that sum to the budget exactly.
+
+**Rounding rules,** each deterministic and proved where it matters:
+- **Addition and subtraction** are exact (saturating).
+- **Fractions and fill shares:** a budget `B` split by weights `w_i` (integers: weights scaled by 2^16) gives each child its floor quotient, and the remainder goes one unit at a time to the first children in order. The shares then sum to `B` exactly. Today's `f32` shares do not.
+- **Centring and other arrange offsets:** `floor(free / 2)` and its like, with remainders placed after.
+- **Ratios** (`AspectRatio`, height-for-width measures): the product computed in `i128`, then divided rounding half to even.
+- **Percentages:** the same as ratios.
+- **Measurements** (text, content): rounded once on entry.
+- **Pixel snapping:** from units to device pixels at output, `round(units · scale / 64)`. Integer when the scale is rational. Today's scales are `f32`, converted once.
+
+**Migration, in stages, each green before the next:**
+1. **U0, the type.** `Lu` with Verus specs and lemmas (saturation, exactness in range, conversion round trips). No callers yet.
+2. **U1, storage.** Slot values in `NodeLayoutData` become units. `FrameFloat` gains an integer implementation behind the same interface (`add`, `subtract`, `multiply`, `divide` and the rest, over unit words). Kernels stay generic, and each kernel's spec is re-proved over `int`.
+3. **U2, kernels,** module by module: sizing finish, intrinsic, fills, grids, wraps, lanes, geometry. Each module's tests and the golden comparisons are run with the integer instance.
+4. **U3, placement.** Cursors in units; the published `f32` rectangle is converted at the edge.
+5. **U4, removal.** Delete the `f32` instance and its uninterpreted specs, and re-record the golden snapshots once, at the end.
+6. **U5, craft_ui.** Paint and hit testing take unit rectangles, so device placement is `units · scale / 64` in one place.
+
+**Costs:**
+- Every proof that mentions `FrameFloat` specs is touched.
+- Conformance fixtures may move by up to 1/128 px, and differences there are judged against the spec, not against Chrome's floats.
+- The public API keeps `f32` so apps are unaffected.
+
 ## 8. The style stratum
 
 ### 8.1 What craft has
