@@ -1085,7 +1085,8 @@ fn line_limit<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis, first
     }
     let source = access.fresh_scan(slot, axis, first, Some(own), spacing);
     let extents = line_kernel::line_extents::<_, A::ShareMemory>(&source, first);
-    crate::wrap_balance::balanced_limit::<A::Float>(&extents, own, spacing)
+    let extents = crate::length::fls::<A::Float, A::ShareMemory>(&extents);
+    crate::wrap_balance::balanced_limit::<crate::length::Fl<A::Float>>(&extents, crate::length::fl(own), crate::length::fl(spacing)).0
 }
 
 #[inline]
@@ -1345,7 +1346,9 @@ pub(crate) open spec fn break_limit<A: FlowShareModel + ?Sized>(access: &A, slot
     first: Option<A::Id>, own: f32, spacing: f32) -> f32
 {
     if access.finish_layout(slot.node).children_layout.balanced() && first.is_some() {
-        crate::wrap_balance::balanced::<A::Float>(wrap_plan::share_extents(suffix_scan_rows(access, slot, axis, first, false)), own, spacing)
+        crate::wrap_balance::balanced::<crate::length::Fl<A::Float>>(
+            wrap_plan::share_extents(suffix_scan_rows(access, slot, axis, first, false)).map_values(|x: f32| crate::length::fl_spec::<A::Float>(x)),
+            crate::length::fl_spec(own), crate::length::fl_spec(spacing)).0
     } else { own }
 }
 

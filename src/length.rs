@@ -35,6 +35,7 @@ pub(crate) trait LengthSpec: Sized {
     spec fn larger(a: Self, b: Self) -> Self;
     spec fn smaller(a: Self, b: Self) -> Self;
     spec fn before(a: Self, b: Self) -> bool;
+    spec fn within(a: Self, b: Self) -> bool;
     spec fn bounded(a: Self) -> bool;
     spec fn ratio(a: Self, num: i64, den: i64) -> Self;
 }
@@ -59,6 +60,8 @@ pub(crate) trait Length: LengthSpec + Copy {
     fn min(a: Self, b: Self) -> Self;
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == Self::before(a, b), no_unwind))]
     fn is_before(a: Self, b: Self) -> bool;
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == Self::within(a, b), no_unwind))]
+    fn at_most(a: Self, b: Self) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == Self::bounded(a), no_unwind))]
     fn is_finite(a: Self) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
@@ -82,6 +85,8 @@ pub(crate) trait Length: Copy + core::fmt::Debug + PartialEq {
     fn min(a: Self, b: Self) -> Self;
     /// `a < b`.
     fn is_before(a: Self, b: Self) -> bool;
+    /// `a <= b`.
+    fn at_most(a: Self, b: Self) -> bool;
     /// Neither infinite nor (for `f32`) NaN.
     fn is_finite(a: Self) -> bool;
     /// `a · num / den` (`0 < den ≤ u32::MAX`, `0 ≤ num ≤ u32::MAX`): ratios,
@@ -104,6 +109,7 @@ impl LengthSpec for Lu {
     open spec fn larger(a: Lu, b: Lu) -> Lu { if a.0 >= b.0 { a } else { b } }
     open spec fn smaller(a: Lu, b: Lu) -> Lu { if a.0 <= b.0 { a } else { b } }
     open spec fn before(a: Lu, b: Lu) -> bool { a.0 < b.0 }
+    open spec fn within(a: Lu, b: Lu) -> bool { a.0 <= b.0 }
     open spec fn bounded(a: Lu) -> bool { !crate::units::is_inf(a) }
     open spec fn ratio(a: Lu, num: i64, den: i64) -> Lu {
         if crate::units::is_inf(a) {
@@ -131,6 +137,8 @@ impl Length for Lu {
     fn min(a: Lu, b: Lu) -> Lu { a.min(b) }
 
     fn is_before(a: Lu, b: Lu) -> bool { a.0 < b.0 }
+
+    fn at_most(a: Lu, b: Lu) -> bool { a.0 <= b.0 }
 
     fn is_finite(a: Lu) -> bool { !a.is_infinite() }
 
@@ -191,6 +199,7 @@ impl<F: FrameFloat> LengthSpec for Fl<F> {
     open spec fn larger(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::maximum(a.0, b.0)) }
     open spec fn smaller(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::minimum(a.0, b.0)) }
     open spec fn before(a: Fl<F>, b: Fl<F>) -> bool { F::at_most(a.0, b.0) && !F::number_eq(a.0, b.0) }
+    open spec fn within(a: Fl<F>, b: Fl<F>) -> bool { F::at_most(a.0, b.0) }
     open spec fn bounded(a: Fl<F>) -> bool { F::finite_word(a.0) }
     open spec fn ratio(a: Fl<F>, num: i64, den: i64) -> Fl<F> {
         fl_spec(F::quotient(F::product(a.0, F::count_value(num as u32)), F::count_value(den as u32)))
@@ -215,6 +224,8 @@ impl<F: FrameFloat> Length for Fl<F> {
     fn min(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl(F::min(a.0, b.0)) }
     #[inline(always)]
     fn is_before(a: Fl<F>, b: Fl<F>) -> bool { F::less_than(a.0, b.0) }
+    #[inline(always)]
+    fn at_most(a: Fl<F>, b: Fl<F>) -> bool { F::less_or_equal(a.0, b.0) }
     #[inline(always)]
     fn is_finite(a: Fl<F>) -> bool { F::finite(a.0) }
     #[inline(always)]
@@ -253,4 +264,32 @@ mod tests {
         assert_eq!(padded::<Lu>(Lu::infinity(), [Lu::zero(); 2], Lu::zero()), Lu::infinity());
         assert_eq!(F32::to_px(padded::<F32>(F32::infinity(), [F32::zero(); 2], F32::zero())), f32::INFINITY);
     }
+}
+
+/// `values` as `Fl`s: where a ported kernel takes what an unported one
+/// gathered as `f32`.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures out@ == values@.map_values(|x: f32| fl_spec::<F>(x)),
+    no_unwind
+))]
+pub(crate) fn fls<F, M: crate::vec_memory::VecMemory>(values: &alloc::vec::Vec<f32>) -> alloc::vec::Vec<Fl<F>> {
+    let mut out: alloc::vec::Vec<Fl<F>> = M::empty();
+    let mut i = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= values@.len(), out@ == values@.take(i as int).map_values(|x: f32| fl_spec::<F>(x)),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        M::append(&mut out, fl(values[i]));
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(values@.take(i as int + 1).map_values(|x: f32| fl_spec::<F>(x))
+                =~= values@.take(i as int).map_values(|x: f32| fl_spec::<F>(x)).push(fl_spec::<F>(values@[i as int])));
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(values@.take(values@.len() as int) =~= values@); }
+    out
 }
