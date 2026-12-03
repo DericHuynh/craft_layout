@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use crate::prepare_frame::FrameFloat;
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_work::PlacementWork;
@@ -11,7 +11,7 @@ use super::PlacementWork;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-pub(crate) type Edges = [[Num; 2]; 2];
+pub(crate) type Edges = [[Lu; 2]; 2];
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -172,9 +172,9 @@ pub proof fn finite_from_preorder<I>(
 #[allow(private_bounds)]
 pub trait NodeModel<I> {
     type PublicationFloat: FrameFloat;
-    spec fn solved_size(&self, node: I) -> [Num; 2];
+    spec fn solved_size(&self, node: I) -> [Lu; 2];
     spec fn start_aligned(&self) -> spec_fn(I, bool) -> bool;
-    spec fn configured_scale(&self) -> Option<Num>;
+    spec fn configured_scale(&self) -> Option<Lu>;
     spec fn mark(&self, node: I) -> Option<PlacementWork>;
     spec fn links(&self) -> PlacementLinks<I>;
     spec fn hidden(&self) -> spec_fn(I) -> bool;
@@ -183,7 +183,7 @@ pub trait NodeModel<I> {
     spec fn written(&self) -> Seq<I>;
     spec fn rectangles(&self) -> Map<I, (Edges, Edges)>;
     spec fn rounding(&self) -> spec_fn(Edges) -> Edges;
-    spec fn edge_difference(left: Num, right: Num) -> Num;
+    spec fn edge_difference(left: Lu, right: Lu) -> Lu;
 }
 }
 
@@ -217,7 +217,7 @@ pub(crate) trait NodeTarget<I>: NodeModel<I> {
     fn snap(&self, rect: Edges) -> Edges;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::edge_difference(left, right), no_unwind))]
-    fn subtract_edges(left: Num, right: Num) -> Num;
+    fn subtract_edges(left: Lu, right: Lu) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).written() == old(self).written().push(node),
@@ -247,20 +247,20 @@ pub open spec fn writes(work: Option<PlacementWork>, partial: bool) -> bool {
     match work { Some(mark) => mark.writes(!partial), None => true }
 }
 
-pub(crate) open spec fn relative_edges<I, T: NodeModel<I>>(rect: Edges, origin: [Num; 2]) -> Edges {
+pub(crate) open spec fn relative_edges<I, T: NodeModel<I>>(rect: Edges, origin: [Lu; 2]) -> Edges {
     let [[left, right], [top, bottom]] = rect;
     let [x, y] = origin;
     [[T::edge_difference(left, x), T::edge_difference(right, x)],
         [T::edge_difference(top, y), T::edge_difference(bottom, y)]]
 }
 
-/// Representation at the host sink. Descent still uses the raw snapped origin.
+/// Representation at the host sink: the edges themselves.
 pub(crate) open spec fn published_edges<I, T: NodeModel<I> + ?Sized>(rect: Edges) -> Edges {
-    crate::placement_adapter::stable_rectangle_value::<T::PublicationFloat>(rect)
+    rect
 }
 
 pub(crate) open spec fn resulting_rectangles<I, T: NodeModel<I>>(
-    target: &T, node: I, rect: Edges, origin: [Num; 2], partial: bool,
+    target: &T, node: I, rect: Edges, origin: [Lu; 2], partial: bool,
 ) -> Map<I, (Edges, Edges)> {
     if writes(target.mark(node), partial) {
         let absolute = (target.rounding())(rect);
@@ -296,7 +296,7 @@ pub(crate) fn skip_clean<I, T: NodeTarget<I>, const PARTIAL: bool>(target: &T, n
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns relative_edges::<I, T>(rect, origin), no_unwind))]
-fn local_edges<I, T: NodeTarget<I>>(rect: Edges, origin: [Num; 2]) -> Edges {
+fn local_edges<I, T: NodeTarget<I>>(rect: Edges, origin: [Lu; 2]) -> Edges {
     let [[left, right], [top, bottom]] = rect;
     let [x, y] = origin;
     [[T::subtract_edges(left, x), T::subtract_edges(right, x)],
@@ -306,7 +306,7 @@ fn local_edges<I, T: NodeTarget<I>>(rect: Edges, origin: [Num; 2]) -> Edges {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns snapped_origin(rect), no_unwind))]
-pub(crate) fn snapped_origin(rect: Edges) -> [Num; 2] {
+pub(crate) fn snapped_origin(rect: Edges) -> [Lu; 2] {
     let [[left, _], [top, _]] = rect;
     [left, top]
 }
@@ -329,13 +329,11 @@ pub(crate) fn snapped_origin(rect: Edges) -> [Num; 2] {
     no_unwind
 ))]
 pub(crate) fn write_snapped<I: Copy, T: NodeTarget<I>>(
-    target: &mut T, node: I, rect: Edges, origin: [Num; 2], reset: bool,
+    target: &mut T, node: I, rect: Edges, origin: [Lu; 2], reset: bool,
 ) {
     if reset { target.clear_work(node); }
     let local = local_edges::<I, T>(rect, origin);
-    let absolute = crate::placement_adapter::stable_edges::<T::PublicationFloat>(rect);
-    let local = crate::placement_adapter::stable_edges::<T::PublicationFloat>(local);
-    target.write(node, absolute, local);
+    target.write(node, rect, local);
 }
 
 #[inline(always)]
@@ -363,8 +361,8 @@ pub(crate) fn write_snapped<I: Copy, T: NodeTarget<I>>(
     no_unwind
 ))]
 pub(crate) fn publish<I: Copy, T: NodeTarget<I>, const PARTIAL: bool>(
-    target: &mut T, node: I, rect: Edges, parent_origin: [Num; 2],
-) -> Option<(I, [Num; 2], bool)> {
+    target: &mut T, node: I, rect: Edges, parent_origin: [Lu; 2],
+) -> Option<(I, [Lu; 2], bool)> {
     let work = target.read_work(node);
     if !visits_work::<PARTIAL>(work) { return None; }
     let write = if let Some(work) = work {

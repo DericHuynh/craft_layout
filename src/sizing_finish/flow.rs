@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::*;
@@ -36,7 +36,7 @@ verus! {
 /// Repeatable Wrap effects at the native line-controller boundary.
 pub(crate) enum LineWrite<I> {
     Start(I),
-    Metric(Option<I>, Option<I>, wrap_metrics::Metric, Num),
+    Metric(Option<I>, Option<I>, wrap_metrics::Metric, Lu),
 }
 
 pub(crate) open spec fn is_share_write<I>(write: LineWrite<I>) -> bool {
@@ -195,12 +195,12 @@ pub(crate) open spec fn segment<I>(rows: Seq<sizing_requests::Child<I>>, first: 
 
 pub(crate) closed spec fn cross_result<A: FlowShareModel + ?Sized>(
     rows: Seq<sizing_requests::Child<A::Id>>, initial: Map<A::Id, (crate::units::Word, crate::units::Word)>,
-    writes: Seq<LineWrite<A::Id>>, spacing: Num,
-) -> (Num, Map<A::Id, (crate::units::Word, crate::units::Word)>)
+    writes: Seq<LineWrite<A::Id>>, spacing: Lu,
+) -> (Lu, Map<A::Id, (crate::units::Word, crate::units::Word)>)
     decreases writes.len(),
 {
     if writes.len() == 0 {
-        (Num::ZERO, initial)
+        (Lu::ZERO, initial)
     } else {
         let (extent, cache) = cross_result::<A>(rows, initial, writes.drop_last(), spacing);
         match writes.last() {
@@ -216,15 +216,15 @@ pub(crate) closed spec fn cross_result<A: FlowShareModel + ?Sized>(
 }
 
 pub(crate) open spec fn cross_extent_and_words<A: FlowShareModel + ?Sized>(
-    before: &A, after: &A, slot: Request<A::Id>, spacing: Num, extent: Num,
+    before: &A, after: &A, slot: Request<A::Id>, spacing: Lu, extent: Lu,
 ) -> bool {
     let writes = after.wrap_effects().skip(before.wrap_effects().len() as int);
     let result = cross_result::<A>(cache_rows(before, slot), before.wrap_words(), writes, spacing);
     result == (extent, after.wrap_words())
 }
 
-proof fn start_cross<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, spacing: Num)
-    ensures cross_extent_and_words(access, access, slot, spacing, Num::ZERO),
+proof fn start_cross<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, spacing: Lu)
+    ensures cross_extent_and_words(access, access, slot, spacing, Lu::ZERO),
 {
     reveal(cross_result);
     let writes = access.wrap_effects();
@@ -232,8 +232,8 @@ proof fn start_cross<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id
 }
 
 proof fn step_cross<A: FlowShareModel + ?Sized>(
-    initial: &A, access: &A, slot: Request<A::Id>, spacing: Num, extent: Num,
-    first: Option<A::Id>, stop: Option<A::Id>, cross: Num,
+    initial: &A, access: &A, slot: Request<A::Id>, spacing: Lu, extent: Lu,
+    first: Option<A::Id>, stop: Option<A::Id>, cross: Lu,
 )
     requires access.topology() == initial.topology(), cross_extent_and_words(initial, access, slot, spacing, extent),
         initial.wrap_effects().len() <= access.wrap_effects().len(),
@@ -269,7 +269,7 @@ pub(crate) open spec fn child_inputs<A: FinishModel + ?Sized>(access: &A, child:
     sizing_child::ChildInputs { layout: access.finish_layout(child), values: access.finish_values(child) }
 }
 
-closed spec fn margin_extent<A: FlowShareModel + ?Sized>(size: Num, params: LayoutParams, vertical: bool) -> Num {
+closed spec fn margin_extent<A: FlowShareModel + ?Sized>(size: Lu, params: LayoutParams, vertical: bool) -> Lu {
     let margins = if vertical { params.margin.y } else { params.margin.x };
     let total = A::ShareFloat::sum(A::MetricFloat::margin_value(margins[0]), A::MetricFloat::margin_value(margins[1]));
     if crate::units::word_zero(A::MetricFloat::word(total)) { size } else { A::ShareFloat::sum(size, total) }
@@ -277,7 +277,7 @@ closed spec fn margin_extent<A: FlowShareModel + ?Sized>(size: Num, params: Layo
 
 pub(crate) closed spec fn suffix_scan_rows<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, axis: Axis,
     first: Option<A::Id>, marked: bool,
-) -> Seq<wrap_plan::Item<A::Id, Num>> {
+) -> Seq<wrap_plan::Item<A::Id, Lu>> {
     let rows = cache_rows(access, slot);
     let count = remaining(rows, first);
     let vertical = axis.index() == 1;
@@ -299,36 +299,36 @@ pub(crate) closed spec fn suffix_scan_rows<A: FlowShareModel + ?Sized>(access: &
 
 /// A Wrap cross scan ends before the next marked in-flow row, after it has
 /// consumed at least one in-flow row. Its extent is the ordered maximum.
-closed spec fn cross_prefix<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, n: nat) -> (bool, Num)
+closed spec fn cross_prefix<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, n: nat) -> (bool, Lu)
     decreases n,
 {
-    if n == 0 { (false, Num::ZERO) } else {
+    if n == 0 { (false, Lu::ZERO) } else {
         let (seen, cross) = cross_prefix::<A>(items, (n - 1) as nat);
         let item = items[n - 1];
         if item.in_flow { (true, A::ShareFloat::maximum(cross, item.cross)) } else { (seen, cross) }
     }
 }
 
-spec fn cross_break<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, index: int) -> bool {
+spec fn cross_break<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, index: int) -> bool {
     items[index].in_flow && items[index].marked && cross_prefix::<A>(items, index as nat).0
 }
 
-spec fn cross_endpoint<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, n: nat) -> bool {
+spec fn cross_endpoint<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, n: nat) -> bool {
     &&& 0 < n <= items.len()
     &&& n == items.len() || cross_break::<A>(items, n as int)
     &&& forall |i: int| 0 <= i < n ==> !#[trigger] cross_break::<A>(items, i)
 }
 
 spec fn exact_cross_line<A: FlowShareModel + ?Sized>(
-    items: Seq<wrap_plan::Item<A::Id, Num>>, next: Option<A::Id>, cross: Num,
+    items: Seq<wrap_plan::Item<A::Id, Lu>>, next: Option<A::Id>, cross: Lu,
 ) -> bool {
     exists |i: nat| #[trigger] cross_endpoint::<A>(items, i)
         && next == wrap_plan::at(items, i as int) && cross == cross_prefix::<A>(items, i).1
 }
 
-proof fn cross_summary<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Num>>(source: &S, n: nat)
-    requires n <= source.items().len(), source.zero() == Num::ZERO,
-        forall |l: Num, r: Num| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
+proof fn cross_summary<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Lu>>(source: &S, n: nat)
+    requires n <= source.items().len(), source.zero() == Lu::ZERO,
+        forall |l: Lu, r: Lu| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
     ensures (wrap_plan::summary(source, None, n).count > 0, wrap_plan::summary(source, None, n).cross)
         == cross_prefix::<A>(source.items(), n),
     decreases n,
@@ -340,13 +340,13 @@ proof fn cross_summary<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Met
     }
 }
 
-proof fn project_cross_scan<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Num>>(
+proof fn project_cross_scan<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Lu>>(
     source: &S, end: nat, line: WrapLine<A::Id>,
 )
     requires 0 < end, wrap_plan::endpoint(source, None, end), line.next == wrap_plan::at(source.items(), end as int),
         line.cross == wrap_plan::summary(source, None, end).cross,
-        source.zero() == Num::ZERO,
-        forall |l: Num, r: Num| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
+        source.zero() == Lu::ZERO,
+        forall |l: Lu, r: Lu| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
     ensures exact_cross_line::<A>(source.items(), line.next, line.cross),
 {
     let items = source.items();
@@ -427,7 +427,7 @@ proof fn start_cross_trace<A: FlowShareModel + ?Sized>(access: &A, slot: Request
 
 proof fn extend_cross_trace<A: FlowShareModel + ?Sized>(
     before: &A, slot: Request<A::Id>, axis: Axis, marked: bool, start: Option<A::Id>,
-    writes: Seq<LineWrite<A::Id>>, first: Option<A::Id>, stop: Option<A::Id>, cross: Num,
+    writes: Seq<LineWrite<A::Id>>, first: Option<A::Id>, stop: Option<A::Id>, cross: Lu,
 )
     requires cross_trace(before, slot, axis, marked, start, writes, first), first.is_some(),
         exact_cross_line::<A>(suffix_scan_rows(before, slot, axis, first, marked), stop, cross),
@@ -462,7 +462,7 @@ proof fn extend_cross_trace<A: FlowShareModel + ?Sized>(
 
 proof fn step_cross_trace<A: FlowShareModel + ?Sized>(
     before: &A, access: &A, slot: Request<A::Id>, axis: Axis, marked: bool,
-    first: Option<A::Id>, stop: Option<A::Id>, cross: Num,
+    first: Option<A::Id>, stop: Option<A::Id>, cross: Lu,
 )
     requires same_scan_fields(before, access), cache_rows(before, slot) == cache_rows(access, slot),
         before.wrap_effects().len() <= access.wrap_effects().len(), marked == uses_wrap_starts(before, slot, axis),
@@ -482,7 +482,7 @@ proof fn step_cross_trace<A: FlowShareModel + ?Sized>(
 }
 
 /// Main-axis and disabled-row words do not affect a cross-only scan.
-pub(crate) open spec fn same_cross_items<I>(left: Seq<wrap_plan::Item<I, Num>>, right: Seq<wrap_plan::Item<I, Num>>) -> bool {
+pub(crate) open spec fn same_cross_items<I>(left: Seq<wrap_plan::Item<I, Lu>>, right: Seq<wrap_plan::Item<I, Lu>>) -> bool {
     &&& left.len() == right.len()
     &&& forall |i: int| 0 <= i < left.len() ==> {
         let l = #[trigger] left[i];
@@ -493,7 +493,7 @@ pub(crate) open spec fn same_cross_items<I>(left: Seq<wrap_plan::Item<I, Num>>, 
 }
 
 proof fn equal_cross_prefix<A: FlowShareModel + ?Sized>(
-    left: Seq<wrap_plan::Item<A::Id, Num>>, right: Seq<wrap_plan::Item<A::Id, Num>>, n: nat,
+    left: Seq<wrap_plan::Item<A::Id, Lu>>, right: Seq<wrap_plan::Item<A::Id, Lu>>, n: nat,
 )
     requires same_cross_items(left, right), n <= left.len(),
     ensures cross_prefix::<A>(left, n) == cross_prefix::<A>(right, n),
@@ -507,7 +507,7 @@ proof fn equal_cross_prefix<A: FlowShareModel + ?Sized>(
 }
 
 proof fn equal_cross_break<A: FlowShareModel + ?Sized>(
-    left: Seq<wrap_plan::Item<A::Id, Num>>, right: Seq<wrap_plan::Item<A::Id, Num>>, i: int,
+    left: Seq<wrap_plan::Item<A::Id, Lu>>, right: Seq<wrap_plan::Item<A::Id, Lu>>, i: int,
 )
     requires same_cross_items(left, right), 0 <= i < left.len(),
     ensures cross_break::<A>(left, i) == cross_break::<A>(right, i),
@@ -517,7 +517,7 @@ proof fn equal_cross_break<A: FlowShareModel + ?Sized>(
 }
 
 proof fn matching_cross_endpoints<A: FlowShareModel + ?Sized>(
-    left: Seq<wrap_plan::Item<A::Id, Num>>, right: Seq<wrap_plan::Item<A::Id, Num>>, l: nat, r: nat,
+    left: Seq<wrap_plan::Item<A::Id, Lu>>, right: Seq<wrap_plan::Item<A::Id, Lu>>, l: nat, r: nat,
 )
     requires same_cross_items(left, right), cross_endpoint::<A>(left, l), cross_endpoint::<A>(right, r),
     ensures l == r,
@@ -535,8 +535,8 @@ proof fn matching_cross_endpoints<A: FlowShareModel + ?Sized>(
 }
 
 proof fn unique_cross_line<A: FlowShareModel + ?Sized>(
-    left_items: Seq<wrap_plan::Item<A::Id, Num>>, right_items: Seq<wrap_plan::Item<A::Id, Num>>,
-    left: (Option<A::Id>, Num), right: (Option<A::Id>, Num),
+    left_items: Seq<wrap_plan::Item<A::Id, Lu>>, right_items: Seq<wrap_plan::Item<A::Id, Lu>>,
+    left: (Option<A::Id>, Lu), right: (Option<A::Id>, Lu),
 )
     requires same_cross_items(left_items, right_items),
         exact_cross_line::<A>(left_items, left.0, left.1), exact_cross_line::<A>(right_items, right.0, right.1),
@@ -568,7 +568,7 @@ pub(crate) open spec fn same_cross_inputs<A: FlowShareModel + ?Sized>(
 
 /// A cross line from a valid cursor stops at a valid cursor.
 proof fn cross_stop_valid<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, axis: Axis, marked: bool,
-    first: Option<A::Id>, stop: Option<A::Id>, cross: Num)
+    first: Option<A::Id>, stop: Option<A::Id>, cross: Lu)
     requires valid_cursor(cache_rows(access, slot), first),
         exact_cross_line::<A>(suffix_scan_rows(access, slot, axis, first, marked), stop, cross),
     ensures valid_cursor(cache_rows(access, slot), stop),
@@ -683,7 +683,7 @@ pub(crate) proof fn cross_inputs_local<A: FlowShareModel + ?Sized>(a: &A, b: &A,
 /// Two Wrap cross scans over agreeing inputs write the same line words and
 /// reach the same extent, whatever words were there before.
 pub(crate) proof fn wrap_flow_local<A: FlowShareModel + ?Sized>(a0: &A, a1: &A, b0: &A, b1: &A, slot: Request<A::Id>,
-    axis: Axis, spacing: Num, ea: Num, eb: Num)
+    axis: Axis, spacing: Lu, ea: Lu, eb: Lu)
     requires
         same_cross_inputs(a0, b0, slot, axis),
         cross_writes_from(a0, a1, slot, axis, None), cross_writes_from(b0, b1, slot, axis, None),
@@ -701,7 +701,7 @@ pub(crate) proof fn wrap_flow_local<A: FlowShareModel + ?Sized>(a0: &A, a1: &A, 
 
 proof fn cross_extent_ignores_old_words<A: FlowShareModel + ?Sized>(
     rows: Seq<sizing_requests::Child<A::Id>>, left: Map<A::Id, (crate::units::Word, crate::units::Word)>, right: Map<A::Id, (crate::units::Word, crate::units::Word)>,
-    writes: Seq<LineWrite<A::Id>>, spacing: Num,
+    writes: Seq<LineWrite<A::Id>>, spacing: Lu,
 )
     ensures cross_result::<A>(rows, left, writes, spacing).0 == cross_result::<A>(rows, right, writes, spacing).0,
     decreases writes.len(),
@@ -714,7 +714,7 @@ proof fn cross_extent_ignores_old_words<A: FlowShareModel + ?Sized>(
 
 pub(crate) proof fn matching_wrap_flow<A: FlowShareModel + ?Sized>(
     numeric: &A, full: &A, numeric_after: &A, full_after: &A,
-    slot: Request<A::Id>, axis: Axis, gap: Num, numeric_extent: Num, full_extent: Num,
+    slot: Request<A::Id>, axis: Axis, gap: Lu, numeric_extent: Lu, full_extent: Lu,
 )
     requires same_cross_inputs(numeric, full, slot, axis),
         cross_writes_from(numeric, numeric_after, slot, axis, None),
@@ -789,11 +789,11 @@ pub(crate) proof fn segment_rows_local<A: FlowShareModel + ?Sized>(a: &A, b: &A,
 
 /// A line's running metrics over scan items, with the share scan's float
 /// operations: `wrap_plan::summary` for a prepared source.
-pub(crate) open spec fn line_summary<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, limit: Option<Num>,
-    spacing: Num, n: nat) -> wrap_plan::Metrics<Num>
+pub(crate) open spec fn line_summary<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, limit: Option<Lu>,
+    spacing: Lu, n: nat) -> wrap_plan::Metrics<Lu>
     decreases n,
 {
-    if n == 0 { wrap_plan::Metrics { count: 0, main: Num::ZERO, cross: Num::ZERO, has_fill: false } }
+    if n == 0 { wrap_plan::Metrics { count: 0, main: Lu::ZERO, cross: Lu::ZERO, has_fill: false } }
     else {
         let prior = line_summary::<A>(items, limit, spacing, (n - 1) as nat);
         let item = items[n - 1];
@@ -811,8 +811,8 @@ pub(crate) open spec fn line_summary<A: FlowShareModel + ?Sized>(items: Seq<wrap
     }
 }
 
-pub(crate) open spec fn line_stop<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, limit: Option<Num>,
-    spacing: Num, j: int) -> bool
+pub(crate) open spec fn line_stop<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, limit: Option<Lu>,
+    spacing: Lu, j: int) -> bool
 {
     let previous = line_summary::<A>(items, limit, spacing, j as nat);
     let item = items[j];
@@ -825,8 +825,8 @@ pub(crate) open spec fn line_stop<A: FlowShareModel + ?Sized>(items: Seq<wrap_pl
     }
 }
 
-pub(crate) open spec fn line_endpoint<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, limit: Option<Num>,
-    spacing: Num, i: nat) -> bool
+pub(crate) open spec fn line_endpoint<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, limit: Option<Lu>,
+    spacing: Lu, i: nat) -> bool
 {
     &&& i <= items.len()
     &&& i == items.len() || line_stop::<A>(items, limit, spacing, i as int)
@@ -835,8 +835,8 @@ pub(crate) open spec fn line_endpoint<A: FlowShareModel + ?Sized>(items: Seq<wra
 
 /// The share scan's line from `items[0]` within `available` ends before
 /// `next`, with `count` in-flow items, holding a Fill when `has_fill`.
-pub(crate) open spec fn exact_share_line<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, available: Num,
-    spacing: Num, next: Option<A::Id>, count: u32, has_fill: bool) -> bool
+pub(crate) open spec fn exact_share_line<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, available: Lu,
+    spacing: Lu, next: Option<A::Id>, count: u32, has_fill: bool) -> bool
 {
     exists |i: nat| #[trigger] line_endpoint::<A>(items, Some(available), spacing, i)
         && next == wrap_plan::at(items, i as int)
@@ -845,8 +845,8 @@ pub(crate) open spec fn exact_share_line<A: FlowShareModel + ?Sized>(items: Seq<
 }
 
 /// A line's endpoint is unique.
-pub(crate) proof fn line_endpoint_unique<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, limit: Option<Num>,
-    spacing: Num, i: nat, j: nat)
+pub(crate) proof fn line_endpoint_unique<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, limit: Option<Lu>,
+    spacing: Lu, i: nat, j: nat)
     requires line_endpoint::<A>(items, limit, spacing, i), line_endpoint::<A>(items, limit, spacing, j),
     ensures i == j,
 {
@@ -855,13 +855,13 @@ pub(crate) proof fn line_endpoint_unique<A: FlowShareModel + ?Sized>(items: Seq<
 }
 
 /// A prepared source's metrics are the share scan's.
-proof fn prepared_line<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Num>>(source: &S, limit: Option<Num>,
-    spacing: Num, end: nat)
+proof fn prepared_line<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Lu>>(source: &S, limit: Option<Lu>,
+    spacing: Lu, end: nat)
     requires
-        source.zero() == Num::ZERO,
-        forall |l: Num, r: Num| #[trigger] source.summed(l, r) == A::ShareFloat::sum(A::ShareFloat::sum(l, spacing), r),
-        forall |l: Num, r: Num| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
-        forall |main: Num, lim: Num| #[trigger] source.overflows(main, lim) == A::ShareFloat::less(lim, main),
+        source.zero() == Lu::ZERO,
+        forall |l: Lu, r: Lu| #[trigger] source.summed(l, r) == A::ShareFloat::sum(A::ShareFloat::sum(l, spacing), r),
+        forall |l: Lu, r: Lu| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
+        forall |main: Lu, lim: Lu| #[trigger] source.overflows(main, lim) == A::ShareFloat::less(lim, main),
         wrap_plan::endpoint(source, limit, end),
     ensures
         forall |n: nat| n <= source.items().len() ==> #[trigger] wrap_plan::summary(source, limit, n) == line_summary::<A>(source.items(), limit, spacing, n),
@@ -880,21 +880,21 @@ proof fn prepared_line<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Met
     if end < items.len() { assert(wrap_plan::stop_at(source, limit, end as int)); }
 }
 
-proof fn summary_matches<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Num>>(source: &S, limit: Option<Num>,
-    spacing: Num, n: nat)
+proof fn summary_matches<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Lu>>(source: &S, limit: Option<Lu>,
+    spacing: Lu, n: nat)
     requires
-        source.zero() == Num::ZERO,
-        forall |l: Num, r: Num| #[trigger] source.summed(l, r) == A::ShareFloat::sum(A::ShareFloat::sum(l, spacing), r),
-        forall |l: Num, r: Num| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
+        source.zero() == Lu::ZERO,
+        forall |l: Lu, r: Lu| #[trigger] source.summed(l, r) == A::ShareFloat::sum(A::ShareFloat::sum(l, spacing), r),
+        forall |l: Lu, r: Lu| #[trigger] source.cross_max(l, r) == A::ShareFloat::maximum(l, r),
     ensures wrap_plan::summary(source, limit, n) == line_summary::<A>(source.items(), limit, spacing, n),
     decreases n,
 {
     if n > 0 { summary_matches::<A, S>(source, limit, spacing, (n - 1) as nat); }
 }
 
-pub(crate) open spec fn prepared_scan<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Num>>(
+pub(crate) open spec fn prepared_scan<A: FlowShareModel + ?Sized, S: LineSource<Id = A::Id, Metric = Lu>>(
     access: &A, slot: Request<A::Id>, axis: Axis, first: Option<A::Id>, marked: bool,
-    available: Option<Num>, spacing: Num, scan: &S,
+    available: Option<Lu>, spacing: Lu, scan: &S,
 ) -> bool {
     let rows = cache_rows(access, slot);
     let items = scan.items();
@@ -908,11 +908,11 @@ pub(crate) open spec fn prepared_scan<A: FlowShareModel + ?Sized, S: LineSource<
         &&& valid_cursor(rows, next) && remaining(rows, next) == items.len() - i
         &&& items[i].id == row.node && items[i].in_flow == row.in_flow
     }
-    &&& scan.zero() == Num::ZERO
-    &&& forall |l: Num, r: Num| #[trigger] scan.summed(l, r)
+    &&& scan.zero() == Lu::ZERO
+    &&& forall |l: Lu, r: Lu| #[trigger] scan.summed(l, r)
         == A::ShareFloat::sum(A::ShareFloat::sum(l, spacing), r)
-    &&& forall |l: Num, r: Num| #[trigger] scan.cross_max(l, r) == A::ShareFloat::maximum(l, r)
-    &&& forall |main: Num, limit: Num| #[trigger] scan.overflows(main, limit) == A::ShareFloat::less(limit, main)
+    &&& forall |l: Lu, r: Lu| #[trigger] scan.cross_max(l, r) == A::ShareFloat::maximum(l, r)
+    &&& forall |main: Lu, limit: Lu| #[trigger] scan.overflows(main, limit) == A::ShareFloat::less(limit, main)
     &&& forall |i: nat| #[trigger] wrap_plan::endpoint(scan, available, i)
         && wrap_plan::summary(scan, available, i).has_fill ==> {
         let stop = wrap_plan::at(items, i as int);
@@ -945,8 +945,8 @@ pub(crate) trait FlowShareModel: FinishModel {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
-    type MarkedScan<'a>: LineSource<Id = Self::Id, Metric = Num> where Self: 'a;
-    type FreshScan<'a>: LineSource<Id = Self::Id, Metric = Num> where Self: 'a;
+    type MarkedScan<'a>: LineSource<Id = Self::Id, Metric = Lu> where Self: 'a;
+    type FreshScan<'a>: LineSource<Id = Self::Id, Metric = Lu> where Self: 'a;
     type LineRecords<'a>: wrap_metrics::LineRecordAccess<Id = Self::Id> where Self: 'a;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(layout =>
@@ -962,7 +962,7 @@ pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
         no_unwind
     ))]
     fn marked_scan<'a>(
-        &'a self, slot: Request<Self::Id>, axis: Axis, first: Option<Self::Id>, available: Option<Num>, spacing: Num,
+        &'a self, slot: Request<Self::Id>, axis: Axis, first: Option<Self::Id>, available: Option<Lu>, spacing: Lu,
     ) -> Self::MarkedScan<'a>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(scan =>
@@ -971,7 +971,7 @@ pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
         no_unwind
     ))]
     fn fresh_scan<'a>(
-        &'a self, slot: Request<Self::Id>, axis: Axis, first: Option<Self::Id>, available: Option<Num>, spacing: Num,
+        &'a self, slot: Request<Self::Id>, axis: Axis, first: Option<Self::Id>, available: Option<Lu>, spacing: Lu,
     ) -> Self::FreshScan<'a>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1004,7 +1004,7 @@ pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
         no_unwind
     ))]
     fn stamp_source<'a>(&'a mut self, slot: Request<Self::Id>, first: Option<Self::Id>, stop: Option<Self::Id>,
-        metric: wrap_metrics::Metric, value: Num,
+        metric: wrap_metrics::Metric, value: Lu,
     ) -> Self::LineRecords<'a>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(first =>
@@ -1054,7 +1054,7 @@ pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
     no_unwind
 ))]
 fn stamp_line<A: FlowAccess>(access: &mut A, slot: Request<A::Id>, first: Option<A::Id>, stop: Option<A::Id>,
-    metric: wrap_metrics::Metric, value: Num,
+    metric: wrap_metrics::Metric, value: Lu,
 ) {
     let mut records = access.stamp_source(slot, first, stop, metric, value);
     wrap_metrics::publish_line::<_, A::MetricFloat>(&mut records, first, stop, metric, value);
@@ -1081,7 +1081,7 @@ fn stamp_line<A: FlowAccess>(access: &mut A, slot: Request<A::Id>, first: Option
     ensures out == break_limit(access, slot, axis, first, own, spacing),
     no_unwind
 ))]
-fn line_limit<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis, first: Option<A::Id>, own: Num, spacing: Num) -> Num {
+fn line_limit<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis, first: Option<A::Id>, own: Lu, spacing: Lu) -> Lu {
     if !access.params(slot.node).children_layout.balanced() || first.is_none() {
         return own;
     }
@@ -1105,7 +1105,7 @@ fn line_limit<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis, first
     no_unwind
 ))]
 fn scan_line<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis,
-    first: Option<A::Id>, available: Option<Num>, spacing: Num, marked: bool,
+    first: Option<A::Id>, available: Option<Lu>, spacing: Lu, marked: bool,
 ) -> WrapLine<A::Id> {
     if marked {
         let source = access.marked_scan(slot, axis, first, available, spacing);
@@ -1129,8 +1129,8 @@ fn scan_line<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis,
             line.next, line.count, line.has_fill),
     no_unwind
 ))]
-fn scan_prepared<A: FlowAccess, S: LineSource<Id = A::Id, Metric = Num>>(_access: &A, _slot: Request<A::Id>,
-    _axis: Axis, first: Option<A::Id>, available: Option<Num>, _spacing: Num, _marked: bool, source: &S,
+fn scan_prepared<A: FlowAccess, S: LineSource<Id = A::Id, Metric = Lu>>(_access: &A, _slot: Request<A::Id>,
+    _axis: Axis, first: Option<A::Id>, available: Option<Lu>, _spacing: Lu, _marked: bool, source: &S,
 ) -> WrapLine<A::Id> {
     let line = line_kernel::scan_line(source, first, available);
     #[cfg(verus_keep_ghost)]
@@ -1166,7 +1166,7 @@ struct FlowFill<'a, A> {
 #[cfg(verus_keep_ghost)]
 verus! {
 type FlowState<I> = (sizing_requests::Topology<I>, Set<(I, usize)>, Seq<LineWrite<I>>, Map<I, (crate::units::Word, crate::units::Word)>,
-    spec_fn(I) -> LayoutParams, spec_fn(I) -> [Num; N_SLOTS], spec_fn(I) -> NodeFlags);
+    spec_fn(I) -> LayoutParams, spec_fn(I) -> [Lu; N_SLOTS], spec_fn(I) -> NodeFlags);
 
 spec fn flow_state<A: FlowAccess>(access: &A) -> FlowState<A::Id> {
     (access.topology(), access.ready(), access.wrap_effects(), access.wrap_words(),
@@ -1252,9 +1252,9 @@ impl<'a, A: FlowAccess> fill::Children for FlowFill<'a, A> {
         same_scan_fields(old(access), final(access)),
     no_unwind
 ))]
-fn resolve_flow_fill<A: FlowAccess>(access: &mut A, axis: Axis, budget: Num,
+fn resolve_flow_fill<A: FlowAccess>(access: &mut A, axis: Axis, budget: Lu,
     first: Option<A::Id>, stop: Option<A::Id>,
-) -> Num {
+) -> Lu {
     let share = {
         let mut input = FlowFill { access: &mut *access, axis };
         let result = fill::distribute_with::<_, A::ShareFloat, A::ShareSpill, A::ShareMemory>(
@@ -1283,14 +1283,14 @@ fn resolve_flow_fill<A: FlowAccess>(access: &mut A, axis: Axis, budget: Num,
 #[cfg(verus_keep_ghost)]
 verus! {
 
-pub(crate) open spec fn share_inner<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
+pub(crate) open spec fn share_inner<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
     let size = access.finish_values(slot.node)[key(target(slot.node, slot.vertical, Kind::Final)).1 as int];
     content_extent::<A::Float>(access.finish_layout(slot.node), slot.axis(), size)
 }
 
-pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Num {
+pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
     if access.finish_layout(slot.node).children_layout.wraps() {
-        Num::ZERO
+        Lu::ZERO
     } else {
         let first = sizing_requests::child_at(cache_rows(access, slot), 0);
         let gaps = declared_gaps(access, slot.node, slot.axis());
@@ -1324,15 +1324,15 @@ pub(crate) open spec fn same_stack_share_inputs<A: FlowShareModel + ?Sized>(
 verus! {
 /// The space a share line divides among its Fill children: the available
 /// extent less the gaps between its `count` items.
-pub(crate) open spec fn line_budget<A: FinishModel + ?Sized>(own: Num, spacing: Num, count: nat) -> Num {
+pub(crate) open spec fn line_budget<A: FinishModel + ?Sized>(own: Lu, spacing: Lu, count: nat) -> Lu {
     A::Float::maximum(A::Float::difference(own,
-        A::Float::product(spacing, A::Float::count_value(if count > 0 { (count - 1) as u32 } else { 0u32 }))), Num::ZERO)
+        A::Float::product(spacing, A::Float::count_value(if count > 0 { (count - 1) as u32 } else { 0u32 }))), Lu::ZERO)
 }
 
 /// What a share line from `first` writes: its next line's start, then its
 /// share if it holds a Fill.
 pub(crate) open spec fn share_line_writes<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis,
-    own: Num, first: Option<A::Id>, next: Option<A::Id>, count: nat, has_fill: bool, spacing: Num) -> Seq<LineWrite<A::Id>>
+    own: Lu, first: Option<A::Id>, next: Option<A::Id>, count: nat, has_fill: bool, spacing: Lu) -> Seq<LineWrite<A::Id>>
 {
     let start = if next.is_some() { seq![LineWrite::Start(next.unwrap())] } else { Seq::empty() };
     if has_fill {
@@ -1345,17 +1345,17 @@ pub(crate) open spec fn share_line_writes<A: FlowShareModel + ?Sized>(before: &A
 /// size `own`, or for a balanced wrap (`Lines::balance`) the balanced
 /// width over its items' extents (`wrap_balance::balanced`).
 pub(crate) open spec fn break_limit<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, axis: Axis,
-    first: Option<A::Id>, own: Num, spacing: Num) -> Num
+    first: Option<A::Id>, own: Lu, spacing: Lu) -> Lu
 {
     if access.finish_layout(slot.node).children_layout.balanced() && first.is_some() {
         crate::wrap_balance::balanced::<crate::length::Fl<A::Float>>(
-            wrap_plan::share_extents(suffix_scan_rows(access, slot, axis, first, false)).map_values(|x: Num| crate::length::fl_spec::<A::Float>(x)),
+            wrap_plan::share_extents(suffix_scan_rows(access, slot, axis, first, false)).map_values(|x: Lu| crate::length::fl_spec::<A::Float>(x)),
             crate::length::fl_spec(own), crate::length::fl_spec(spacing)).0
     } else { own }
 }
 
 /// Items a share scan reads alike have the same extents.
-pub(crate) proof fn share_extents_agree<I>(l: Seq<wrap_plan::Item<I, Num>>, r: Seq<wrap_plan::Item<I, Num>>)
+pub(crate) proof fn share_extents_agree<I>(l: Seq<wrap_plan::Item<I, Lu>>, r: Seq<wrap_plan::Item<I, Lu>>)
     requires same_share_items(l, r),
     ensures wrap_plan::share_extents(l) == wrap_plan::share_extents(r),
     decreases l.len(),
@@ -1370,8 +1370,8 @@ pub(crate) proof fn share_extents_agree<I>(l: Seq<wrap_plan::Item<I, Num>>, r: S
 /// A Wrap share scan from `first` to `next` writes `writes`, line by line,
 /// as the state `before` determines: lines break within `limit`
 /// (`break_limit`), and their Fill items share `own`.
-pub(crate) open spec fn share_trace<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: Num,
-    limit: Num, spacing: Num, first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, next: Option<A::Id>) -> bool
+pub(crate) open spec fn share_trace<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: Lu,
+    limit: Lu, spacing: Lu, first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, next: Option<A::Id>) -> bool
     decreases remaining(cache_rows(before, slot), first),
 {
     if first == next { writes.len() == 0 }
@@ -1391,7 +1391,7 @@ pub(crate) open spec fn share_trace<A: FlowShareModel + ?Sized>(before: &A, slot
 }
 
 /// Extending a share trace by the line from its end.
-proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: Num, limit: Num, spacing: Num,
+proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: Lu, limit: Lu, spacing: Lu,
     first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, f: Option<A::Id>, i: nat)
     requires
         share_trace(before, slot, axis, own, limit, spacing, first, writes, f), f.is_some(),
@@ -1442,7 +1442,7 @@ proof fn share_trace_append<A: FlowShareModel + ?Sized>(before: &A, slot: Reques
 }
 
 /// A trace's end is never before its start.
-proof fn share_trace_advances<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: Num, limit: Num, spacing: Num,
+proof fn share_trace_advances<A: FlowShareModel + ?Sized>(before: &A, slot: Request<A::Id>, axis: Axis, own: Lu, limit: Lu, spacing: Lu,
     first: Option<A::Id>, writes: Seq<LineWrite<A::Id>>, next: Option<A::Id>)
     requires share_trace(before, slot, axis, own, limit, spacing, first, writes, next),
     ensures remaining(cache_rows(before, slot), next) <= remaining(cache_rows(before, slot), first),
@@ -1460,7 +1460,7 @@ proof fn share_trace_advances<A: FlowShareModel + ?Sized>(before: &A, slot: Requ
 
 /// Two scans agree on what a share line reads: each in-flow item's Fill
 /// mark, and its pre-growth extent if it fills, else its main extent.
-pub(crate) open spec fn same_share_items<I>(l: Seq<wrap_plan::Item<I, Num>>, r: Seq<wrap_plan::Item<I, Num>>) -> bool {
+pub(crate) open spec fn same_share_items<I>(l: Seq<wrap_plan::Item<I, Lu>>, r: Seq<wrap_plan::Item<I, Lu>>) -> bool {
     &&& l.len() == r.len()
     &&& forall |i: int| 0 <= i < l.len() ==> {
         let (x, y) = (#[trigger] l[i], r[i]);
@@ -1469,8 +1469,8 @@ pub(crate) open spec fn same_share_items<I>(l: Seq<wrap_plan::Item<I, Num>>, r: 
     }
 }
 
-proof fn share_summaries_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Item<A::Id, Num>>, r: Seq<wrap_plan::Item<A::Id, Num>>,
-    limit: Num, spacing: Num, n: nat)
+proof fn share_summaries_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Item<A::Id, Lu>>, r: Seq<wrap_plan::Item<A::Id, Lu>>,
+    limit: Lu, spacing: Lu, n: nat)
     requires same_share_items(l, r), n <= l.len(),
     ensures line_summary::<A>(l, Some(limit), spacing, n) == line_summary::<A>(r, Some(limit), spacing, n),
     decreases n,
@@ -1478,8 +1478,8 @@ proof fn share_summaries_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Ite
     if n > 0 { share_summaries_agree::<A>(l, r, limit, spacing, (n - 1) as nat); }
 }
 
-proof fn share_endpoints_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Item<A::Id, Num>>, r: Seq<wrap_plan::Item<A::Id, Num>>,
-    limit: Num, spacing: Num, i: nat)
+proof fn share_endpoints_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Item<A::Id, Lu>>, r: Seq<wrap_plan::Item<A::Id, Lu>>,
+    limit: Lu, spacing: Lu, i: nat)
     requires same_share_items(l, r), line_endpoint::<A>(l, Some(limit), spacing, i),
     ensures line_endpoint::<A>(r, Some(limit), spacing, i), wrap_plan::at(l, i as int) == wrap_plan::at(r, i as int),
         line_summary::<A>(l, Some(limit), spacing, i) == line_summary::<A>(r, Some(limit), spacing, i),
@@ -1493,15 +1493,15 @@ proof fn share_endpoints_agree<A: FlowShareModel + ?Sized>(l: Seq<wrap_plan::Ite
 }
 
 /// Every line has an endpoint: its first stop, or the end of the items.
-pub(crate) proof fn line_endpoint_exists<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, limit: Option<Num>,
-    spacing: Num)
+pub(crate) proof fn line_endpoint_exists<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, limit: Option<Lu>,
+    spacing: Lu)
     ensures exists |i: nat| line_endpoint::<A>(items, limit, spacing, i),
 {
     endpoint_search::<A>(items, limit, spacing, 0);
 }
 
-proof fn endpoint_search<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Num>>, limit: Option<Num>,
-    spacing: Num, n: nat)
+proof fn endpoint_search<A: FlowShareModel + ?Sized>(items: Seq<wrap_plan::Item<A::Id, Lu>>, limit: Option<Lu>,
+    spacing: Lu, n: nat)
     requires n <= items.len(), forall |j: int| 0 <= j < n ==> !#[trigger] line_stop::<A>(items, limit, spacing, j),
     ensures exists |i: nat| line_endpoint::<A>(items, limit, spacing, i),
     decreases items.len() - n,
@@ -1582,7 +1582,7 @@ pub(crate) proof fn share_reads_local<A: FlowShareModel + ?Sized>(a: &A, b: &A, 
 
 /// Two share scans over agreeing reads write the same lines.
 pub(crate) proof fn share_traces_agree<A: FlowShareModel + ?Sized>(a: &A, b: &A, slot: Request<A::Id>, axis: Axis,
-    own: Num, limit: Num, spacing: Num, first: Option<A::Id>, wa: Seq<LineWrite<A::Id>>, wb: Seq<LineWrite<A::Id>>)
+    own: Lu, limit: Lu, spacing: Lu, first: Option<A::Id>, wa: Seq<LineWrite<A::Id>>, wb: Seq<LineWrite<A::Id>>)
     requires
         a.topology() == b.topology(), valid_cursor(cache_rows(a, slot), first),
         forall |f: Option<A::Id>| valid_cursor(cache_rows(a, slot), f) ==>
@@ -1671,7 +1671,7 @@ proof fn share_frame_rows<A: FlowShareModel + ?Sized>(before: &A, after: &A, slo
         },
     no_unwind
 ))]
-pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) -> Num {
+pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     let axis = slot.axis();
     let final_slot = target(slot.node, slot.vertical, Kind::Final);
     #[cfg(verus_keep_ghost)]
@@ -1723,7 +1723,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
             }
             if line.has_fill {
                 let gaps = A::Float::multiply(spacing, A::Float::from_count(line.count.saturating_sub(1)));
-                let share = resolve_flow_fill(access, axis, A::Float::max(A::Float::subtract(own, gaps), Num::ZERO), first, line.next);
+                let share = resolve_flow_fill(access, axis, A::Float::max(A::Float::subtract(own, gaps), Lu::ZERO), first, line.next);
                 #[cfg(verus_keep_ghost)]
                 proof! {
                     append_write(old(access).wrap_effects(), access.wrap_effects(), |event| is_share_write(event),
@@ -1754,7 +1754,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
             }
             first = line.next;
         }
-        return Num::ZERO;
+        return Lu::ZERO;
     }
     let budget = inner::<A::Float>(own, access.stack_gaps(slot.node, axis));
     resolve_flow_fill(access, axis, budget, first, None)
@@ -1765,7 +1765,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
     requires slot.kind is Flow, ready_inputs(old(access), slot),
     ensures final(access).topology() == old(access).topology(), final(access).ready() == old(access).ready(),
         writes_extend(old(access).wrap_effects(), final(access).wrap_effects(), |event| is_cross_write(event)),
-        (old(access).topology().flow_mode)(slot.node) is Other ==> extent == Num::ZERO,
+        (old(access).topology().flow_mode)(slot.node) is Other ==> extent == Lu::ZERO,
         (old(access).topology().flow_mode)(slot.node) is Wrap
             || final(access).wrap_effects() == old(access).wrap_effects(),
         match old(access).finish_layout(slot.node).children_layout {
@@ -1778,7 +1778,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
         },
     no_unwind
 ))]
-pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) -> Num {
+pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     #[cfg(verus_keep_ghost)]
     proof! { empty_extension(access.wrap_effects(), |event| is_cross_write(event)); }
     match access.flow_layout(slot.node) {
@@ -1794,7 +1794,7 @@ pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
             // Until a back edge finishes the share, the line marks are provisional.
             let marked = access.flags(slot.node).check_state(axis, Kind::EvenShare) == cycle_rules::SOLVED;
             let mut next = access.first_child(slot.node);
-            let mut extent = Num::ZERO;
+            let mut extent = Lu::ZERO;
             #[cfg(verus_keep_ghost)]
             proof! {
                 start_cross(access, slot, line_spacing);
@@ -1835,6 +1835,6 @@ pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
             }
             extent
         }
-        _ => Num::ZERO,
+        _ => Lu::ZERO,
     }
 }

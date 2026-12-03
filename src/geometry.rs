@@ -3,7 +3,7 @@
 //!
 //! - `footprint`: the extent a node's outline occupies along one of its
 //!   parent's axes once its linear layout transform maps it, rounded outward
-//!   to `f32`, so the stored box contains the transformed shape (§2.4).
+//!   to units, so the stored box contains the transformed shape (§2.4).
 //! - `max_area`: the largest-area local box whose transformed bounds fit a
 //!   budget (WPF's `FindMaximalAreaLocalSpaceRect`, §2.3).
 //!
@@ -11,11 +11,12 @@
 //! the parent's sizing, its placement and the published rectangles read the
 //! same values. The ideal-arithmetic facts behind them (the footprint holds
 //! every point of the transformed shape; the chosen box's bounds fit the
-//! budget) are proved in `proofs/geometry.rs`. The exact `f32` rounding is
-//! checked by `tests/geometry.rs`, and `fit_budget` checks the fit at run
+//! budget) are proved in `proofs/geometry.rs`. The curves are evaluated in
+//! `f64` and rounded to units outward or inward; `tests/geometry.rs` samples
+//! the results, and `fit_budget` checks the fit at run
 //! time, so its result fits by construction.
 #![allow(unexpected_cfgs)]
-use crate::units::{Lu, Num};
+use crate::units::Lu;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -193,7 +194,7 @@ impl Containment {
 pub struct GridCell {
     pub along: u32,
     pub span: u16,
-    pub count: Option<Num>,
+    pub count: Option<Lu>,
     pub across: u32,
     pub span_across: u16,
 }
@@ -302,29 +303,29 @@ pub open spec fn child_shapes(children: Seq<Option<LayoutParams>>) -> Seq<Option
 /// (`footprint` and `max_area` below): functions of their arguments, as
 /// `FrameWords`'s arithmetic is.
 pub trait ShapeModel {
-    spec fn footprint_value(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num;
-    spec fn max_area_value(linear: Linear, budget: [Num; 2]) -> [Num; 2];
-    spec fn aspect_area_value(linear: Linear, ratio: Lu, budget: [Num; 2]) -> [Num; 2];
+    spec fn footprint_value(outline: Outline, linear: Linear, size: [Lu; 2], vertical: bool) -> Lu;
+    spec fn max_area_value(linear: Linear, budget: [Lu; 2]) -> [Lu; 2];
+    spec fn aspect_area_value(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2];
     /// A contained node's content extent along `vertical` at a box of
     /// extent `outer` there (`region`, with its declared bound across).
-    spec fn region_value(params: ShapeFields, outer: Num, vertical: bool) -> Num;
+    spec fn region_value(params: ShapeFields, outer: Lu, vertical: bool) -> Lu;
     /// The least extent along `vertical` whose region holds `content` (`contain`).
-    spec fn contain_value(params: ShapeFields, content: Num, vertical: bool) -> Num;
+    spec fn contain_value(params: ShapeFields, content: Lu, vertical: bool) -> Lu;
     /// A per-item sequence's middle items' extent across it at a box of
     /// extent `outer` there (`item_region`).
-    spec fn item_region_value(params: ShapeFields, outer: Num, vertical: bool) -> Num;
+    spec fn item_region_value(params: ShapeFields, outer: Lu, vertical: bool) -> Lu;
     /// What contour spacing saves a content-sized sequence along `axis`,
     /// from its parameters and its children's in order, `None` for those
     /// out of flow (`contour_saving`).
-    spec fn contour_saving_value(params: ShapeFields, axis: crate::declarations::Axis, children: Seq<Option<ChildShape>>) -> Num;
+    spec fn contour_saving_value(params: ShapeFields, axis: crate::declarations::Axis, children: Seq<Option<ChildShape>>) -> Lu;
     /// An upper bound on a node's Final along `axis` from its declarations
     /// (`declared_bound`): what its insets read across, and what the
     /// finisher caps a corner-avoiding node's Final at.
-    spec fn declared_bound_value(params: ShapeFields, axis: crate::declarations::Axis) -> Num;
+    spec fn declared_bound_value(params: ShapeFields, axis: crate::declarations::Axis) -> Lu;
     /// How far a per-cell grid's item extends past its cell along
     /// `vertical`'s axis at a box of extent `outer` there, both sides
     /// together (`cell_extension`).
-    spec fn cell_extension_value(params: ShapeFields, outer: Num, vertical: bool, cell: GridCell) -> Num;
+    spec fn cell_extension_value(params: ShapeFields, outer: Lu, vertical: bool, cell: GridCell) -> Lu;
 }
 
 }
@@ -341,119 +342,83 @@ pub(crate) trait ShapeFloat: ShapeModel {
         ensures extent == Self::footprint_value(outline, linear, size, vertical),
         no_unwind
     ))]
-    fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num;
+    fn footprint(outline: Outline, linear: Linear, size: [Lu; 2], vertical: bool) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(size =>
         ensures size == Self::max_area_value(linear, budget),
         no_unwind
     ))]
-    fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2];
+    fn max_area(linear: Linear, budget: [Lu; 2]) -> [Lu; 2];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(size =>
         ensures size == Self::aspect_area_value(linear, ratio, budget),
         no_unwind
     ))]
-    fn aspect_area(linear: Linear, ratio: Lu, budget: [Num; 2]) -> [Num; 2];
+    fn aspect_area(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         ensures extent == Self::region_value(shape_fields(*params), outer, vertical),
         no_unwind
     ))]
-    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num;
+    fn region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         ensures extent == Self::contain_value(shape_fields(*params), content, vertical),
         no_unwind
     ))]
-    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num;
+    fn contain(params: &LayoutParams, content: Lu, vertical: bool) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         ensures extent == Self::item_region_value(shape_fields(*params), outer, vertical),
         no_unwind
     ))]
-    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num;
+    fn item_region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(bound =>
         ensures bound == Self::declared_bound_value(shape_fields(*params), axis),
         no_unwind
     ))]
-    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num;
+    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         ensures extent == Self::cell_extension_value(shape_fields(*params), outer, vertical, cell),
         no_unwind
     ))]
-    fn cell_extension(params: &LayoutParams, outer: Num, vertical: bool, cell: GridCell) -> Num;
-}
-
-#[cfg(not(verus_keep_ghost))]
-impl ShapeFloat for crate::fill_compaction::RustFloat {
-    #[inline]
-    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_region(params, outer, vertical) }
-
-    #[inline]
-    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num { node_contain(params, content, vertical) }
-
-    #[inline]
-    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_item_region(params, outer, vertical) }
-
-    #[inline]
-    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num { declared_bound(params, axis) }
-
-    #[inline]
-    fn cell_extension(params: &LayoutParams, outer: Num, vertical: bool, cell: GridCell) -> Num {
-        let [start, end] = cell_extensions(params, outer, vertical, cell);
-        start + end
-    }
-
-    #[inline]
-    fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num {
-        footprint(outline, linear, size, vertical)
-    }
-
-    #[inline]
-    fn aspect_area(linear: Linear, ratio: Lu, budget: [Num; 2]) -> [Num; 2] {
-        aspect_area(linear, ratio, budget)
-    }
-
-    #[inline]
-    fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2] {
-        max_area(linear, budget)
-    }
+    fn cell_extension(params: &LayoutParams, outer: Lu, vertical: bool, cell: GridCell) -> Lu;
 }
 
 #[cfg(not(verus_keep_ghost))]
 impl ShapeFloat for crate::placement_geometry::RustFloat {
     #[inline]
-    fn region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_region(params, outer, vertical) }
+    fn region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu { node_region(params, outer, vertical) }
 
     #[inline]
-    fn contain(params: &LayoutParams, content: Num, vertical: bool) -> Num { node_contain(params, content, vertical) }
+    fn contain(params: &LayoutParams, content: Lu, vertical: bool) -> Lu { node_contain(params, content, vertical) }
 
     #[inline]
-    fn item_region(params: &LayoutParams, outer: Num, vertical: bool) -> Num { node_item_region(params, outer, vertical) }
+    fn item_region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu { node_item_region(params, outer, vertical) }
 
     #[inline]
-    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Num { declared_bound(params, axis) }
+    fn declared_bound(params: &LayoutParams, axis: crate::declarations::Axis) -> Lu { declared_bound(params, axis) }
 
     #[inline]
-    fn cell_extension(params: &LayoutParams, outer: Num, vertical: bool, cell: GridCell) -> Num {
+    fn cell_extension(params: &LayoutParams, outer: Lu, vertical: bool, cell: GridCell) -> Lu {
         let [start, end] = cell_extensions(params, outer, vertical, cell);
         start + end
     }
 
     #[inline]
-    fn footprint(outline: Outline, linear: Linear, size: [Num; 2], vertical: bool) -> Num {
+    fn footprint(outline: Outline, linear: Linear, size: [Lu; 2], vertical: bool) -> Lu {
         footprint(outline, linear, size, vertical)
     }
 
     #[inline]
-    fn aspect_area(linear: Linear, ratio: Lu, budget: [Num; 2]) -> [Num; 2] {
+    fn aspect_area(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
         aspect_area(linear, ratio, budget)
     }
 
     #[inline]
-    fn max_area(linear: Linear, budget: [Num; 2]) -> [Num; 2] {
+    fn max_area(linear: Linear, budget: [Lu; 2]) -> [Lu; 2] {
         max_area(linear, budget)
     }
 }
@@ -462,13 +427,13 @@ impl ShapeFloat for crate::placement_geometry::RustFloat {
 verus! {
 
 /// `size`'s footprint fits `budget` on both axes.
-pub(crate) open spec fn fits<F: crate::prepare_frame::FrameFloat>(outline: Outline, linear: Linear, size: [Num; 2], budget: [Num; 2]) -> bool {
+pub(crate) open spec fn fits<F: crate::prepare_frame::FrameFloat>(outline: Outline, linear: Linear, size: [Lu; 2], budget: [Lu; 2]) -> bool {
     &&& F::at_most(F::footprint_value(outline, linear, size, false), budget[0])
     &&& F::at_most(F::footprint_value(outline, linear, size, true), budget[1])
 }
 
 /// The box `fit` chooses for `budget`, before its footprint is checked.
-pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform: LayoutTransform, ratio: Lu, budget: [Num; 2]) -> [Num; 2] {
+pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform: LayoutTransform, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
     match transform.fit {
         Fit::Scale => F::aspect_area_value(transform.linear, ratio, budget),
         _ => F::max_area_value(transform.linear, budget),
@@ -477,9 +442,9 @@ pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform
 
 /// What `fit_budget` gives: the fit's candidate when its footprint fits,
 /// otherwise the empty box.
-pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Lu, budget: [Num; 2]) -> [Num; 2] {
+pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
     let candidate = candidate::<F>(transform, ratio, budget);
-    if fits::<F>(outline, transform.linear, candidate, budget) { candidate } else { [Num::ZERO, Num::ZERO] }
+    if fits::<F>(outline, transform.linear, candidate, budget) { candidate } else { [Lu::ZERO, Lu::ZERO] }
 }
 
 }
@@ -491,10 +456,10 @@ pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Out
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(size =>
     ensures size == fitted::<F>(outline, transform, ratio, budget),
-        size == [Num::ZERO, Num::ZERO] || fits::<F>(outline, transform.linear, size, budget),
+        size == [Lu::ZERO, Lu::ZERO] || fits::<F>(outline, transform.linear, size, budget),
     no_unwind
 ))]
-pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Lu, budget: [Num; 2]) -> [Num; 2] {
+pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
     let linear = transform.linear;
     let candidate = match transform.fit {
         Fit::Scale => F::aspect_area(linear, ratio, budget),
@@ -502,7 +467,7 @@ pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, 
     };
     let x = F::footprint(outline, linear, candidate, false);
     let y = F::footprint(outline, linear, candidate, true);
-    if F::less_or_equal(x, budget[0]) && F::less_or_equal(y, budget[1]) { candidate } else { [Num::ZERO, Num::ZERO] }
+    if F::less_or_equal(x, budget[0]) && F::less_or_equal(y, budget[1]) { candidate } else { [Lu::ZERO, Lu::ZERO] }
 }
 
 // --- Native arithmetic -----------------------------------------------------
@@ -1125,7 +1090,7 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Lu, vertical: bool, 
     if !params.per_cell_grid() || !outer.is_finite() { return [Lu::ZERO; 2]; }
     let axis = if vertical { crate::Axis::Y } else { crate::Axis::X };
     let gap = if vertical { spacing_x } else { spacing_y };
-    let gap = if gap.is_finite() && gap > Num::ZERO { gap.to_px() } else { 0.0 };
+    let gap = if gap.is_finite() && gap > Lu::ZERO { gap.to_px() } else { 0.0 };
     let (across, span_across) = (cell.across as u64, cell.span_across.max(1) as u64);
     let before = across as f64 * gap;
     let after = match static_tracks(params, axis.other()) {
@@ -1137,7 +1102,7 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Lu, vertical: bool, 
     let full = side_insets(params.outline, pads, outer.to_px(), bound, vertical);
     let relieved = item_sides_gaps(params.outline, pads, NO_CLEARANCE, [before, after], outer.to_px(), bound, vertical);
     let first = cell.along == 0;
-    let last = matches!(cell.count, Some(count) if count.is_finite() && Num::count_wide((cell.along as u64 + cell.span.max(1) as u64) as u128) >= count);
+    let last = matches!(cell.count, Some(count) if count.is_finite() && Lu::count_wide((cell.along as u64 + cell.span.max(1) as u64) as u128) >= count);
     let reach = |s: usize| round_down((full[s] - relieved[s]).max(0.0));
     [if first { reach(0) } else { Lu::ZERO }, if last { reach(1) } else { Lu::ZERO }]
 }
@@ -1148,20 +1113,20 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Lu, vertical: bool, 
 /// them, each axis by the way its tracks are sized (none where its items
 /// size them or a parent's tracks do).
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Num; 2], cell: [Num; 2], span: [u16; 2], lines: [Num; 2]) -> [[Num; 2]; 2] {
-    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.children_layout else { return [[Num::ZERO; 2]; 2] };
-    if !params.per_cell_grid() { return [[Num::ZERO; 2]; 2]; }
-    let index = |v: Num| if v.is_finite() && v >= Num::ZERO { v.whole() as u32 } else { 0 };
+pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Lu; 2], cell: [Lu; 2], span: [u16; 2], lines: [Lu; 2]) -> [[Lu; 2]; 2] {
+    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.children_layout else { return [[Lu::ZERO; 2]; 2] };
+    if !params.per_cell_grid() { return [[Lu::ZERO; 2]; 2]; }
+    let index = |v: Lu| if v.is_finite() && v >= Lu::ZERO { v.whole() as u32 } else { 0 };
     [0usize, 1].map(|a| {
         let vertical = a == 1;
         let main = matches!(main_axis, crate::Axis::Y) == vertical;
         // As `sizing_finish::parent_extent`'s grid branches.
         let count = if crate::grid_content::sized_axis_of::<crate::placement_geometry::RustFloat>(params, vertical) {
-            return [Num::ZERO; 2];
+            return [Lu::ZERO; 2];
         } else if main && matches!(columns, crate::MainAxisCellSize::Tracks(_)) {
             None
         } else if main && matches!(columns, crate::MainAxisCellSize::Subgrid) {
-            return [Num::ZERO; 2];
+            return [Lu::ZERO; 2];
         } else if !main && params.grid_rows.is_some() {
             None
         } else {
@@ -1278,7 +1243,7 @@ pub(crate) fn node_contain(params: &LayoutParams, content: Lu, vertical: bool) -
 /// cross axis, at a box of extent `outer` there (`item_region`).
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn node_item_region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu {
-    let spacing = match params.children_layout { crate::ChildrenLayout::Sequence { spacing, .. } => spacing, _ => Num::ZERO };
+    let spacing = match params.children_layout { crate::ChildrenLayout::Sequence { spacing, .. } => spacing, _ => Lu::ZERO };
     item_region_clear(params.outline, paddings(params), clearances_on(params, vertical), spacing, outer, declared_bound(params, across_of(vertical)), vertical)
 }
 

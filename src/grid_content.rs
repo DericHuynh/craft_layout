@@ -9,7 +9,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 use crate::declarations::{Axis, ChildrenLayout, GridTracks, LayoutParams, MainAxisCellSize, MAX_GRID_TRACKS, Track, TrackMax, TrackMin};
@@ -105,10 +105,10 @@ pub(crate) open spec fn automatic_floor(parent: LayoutParams, vertical: bool, co
 
 /// Over `n` tracks from `start`: their fixed (`px`) maxima and the `gap`s
 /// between them, summed in order, when every one has a fixed maximum.
-pub(crate) open spec fn fixed_limit<F: FrameFloat>(params: LayoutParams, vertical: bool, start: nat, n: nat, gap: Num) -> Option<Num>
+pub(crate) open spec fn fixed_limit<F: FrameFloat>(params: LayoutParams, vertical: bool, start: nat, n: nat, gap: Lu) -> Option<Lu>
     decreases n,
 {
-    if n == 0 { Some(Num::ZERO) } else {
+    if n == 0 { Some(Lu::ZERO) } else {
         match fixed_limit::<F>(params, vertical, start, (n - 1) as nat, gap) {
             Some(before) => match track_at(params, vertical, (start + n - 1) as nat) {
                 Some(track) => match track.max {
@@ -124,7 +124,7 @@ pub(crate) open spec fn fixed_limit<F: FrameFloat>(params: LayoutParams, vertica
 
 /// CSS's cap on an item's automatic minimum in a grid: when every track it
 /// spans across `vertical` has a fixed maximum, their extent (with the gaps).
-pub(crate) open spec fn automatic_cap<F: FrameFloat>(parent: LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> Option<Num> {
+pub(crate) open spec fn automatic_cap<F: FrameFloat>(parent: LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> Option<Lu> {
     match parent.children_layout {
         ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } => {
             let start = if (main_axis is Y) == vertical { column } else { row };
@@ -135,7 +135,7 @@ pub(crate) open spec fn automatic_cap<F: FrameFloat>(parent: LayoutParams, verti
     }
 }
 
-proof fn fixed_step<F: FrameFloat>(params: LayoutParams, vertical: bool, start: nat, n: nat, gap: Num)
+proof fn fixed_step<F: FrameFloat>(params: LayoutParams, vertical: bool, start: nat, n: nat, gap: Lu)
     ensures fixed_limit::<F>(params, vertical, start, n + 1, gap) == match fixed_limit::<F>(params, vertical, start, n, gap) {
         Some(before) => match track_at(params, vertical, start + n) {
             Some(track) => match track.max {
@@ -210,12 +210,12 @@ pub(crate) fn automatic_floor_of(parent: &LayoutParams, vertical: bool, column: 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == automatic_cap::<F>(*parent, vertical, column, row, span), no_unwind))]
-pub(crate) fn automatic_cap_of<F: FrameFloat>(parent: &LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> Option<Num> {
+pub(crate) fn automatic_cap_of<F: FrameFloat>(parent: &LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> Option<Lu> {
     let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = parent.children_layout else { return None; };
     let start = if matches!(main_axis, Axis::Y) == vertical { column } else { row };
     let n: u32 = if span == 0 { 1 } else { span as u32 };
     let gap = if vertical { spacing_y } else { spacing_x };
-    let mut limit: Option<Num> = Some(Num::ZERO);
+    let mut limit: Option<Lu> = Some(Lu::ZERO);
     let mut i = 0u32;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= n, n >= 1, n <= u16::MAX as u32,

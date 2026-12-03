@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 #[path = "prepare_fill_stack.rs"]
@@ -317,12 +317,12 @@ pub(crate) fn install_fixed<F: FrameFloat>(record: &mut NodeLayoutData, mut prep
     no_unwind
 ))]
 fn plain_fill_share<T: Records + ?Sized>(
-    tree: &T, parent: T::Id, first: Option<T::Id>, axis: Axis, inner: Num, spacing: Num,
-) -> Option<Num> {
+    tree: &T, parent: T::Id, first: Option<T::Id>, axis: Axis, inner: Lu, spacing: Lu,
+) -> Option<Lu> {
     let _ = parent;
     let mut next = first;
     let mut count = 0u32;
-    let mut weight = Num::ZERO;
+    let mut weight = Lu::ZERO;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant live(tree, parent), tree.order().ordered(),
             next.is_some() ==> tree.order().child(parent, next.unwrap()),
@@ -344,8 +344,8 @@ fn plain_fill_share<T: Records + ?Sized>(
         count = cycle_rules::add_count(count, 1);
         weight = T::Float::add(weight, params.fill_weight);
     }
-    let gaps = T::Float::multiply(spacing, T::Float::max(T::Float::subtract(Num::count(count), Num::ONE), Num::ZERO));
-    let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), Num::ZERO, weight);
+    let gaps = T::Float::multiply(spacing, T::Float::max(T::Float::subtract(Lu::count(count), Lu::ONE), Lu::ZERO));
+    let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, weight);
     if count > 0 && T::Float::finite(weight) && T::Float::finite(share) { Some(share) } else { None }
 }
 
@@ -360,7 +360,7 @@ fn plain_fill_share<T: Records + ?Sized>(
     no_unwind
 ))]
 fn prepare_fill_leaf_line<T: StartActions + ?Sized>(
-    tree: &mut T, frame: PrepareFrame<T::Id>, own: KnownAxis, inner: Num,
+    tree: &mut T, frame: PrepareFrame<T::Id>, own: KnownAxis, inner: Lu,
 ) -> Option<Summary> {
     match own.axis {
         Axis::X => prepare_fill_leaf_line_axis::<T, false>(tree, frame, own, inner),
@@ -446,23 +446,23 @@ fn finish_leaf_rows<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, mut frame: PrepareFrame<T::Id>, own: KnownAxis, inner: Num,
+    tree: &mut T, mut frame: PrepareFrame<T::Id>, own: KnownAxis, inner: Lu,
 ) -> Option<Summary> {
     let parent = frame.node;
     let expected = tree.stack_leaf_count_hint(parent);
-    // Summing this many unit weights in source order is exact in binary32.
+    // At most 2^24 children, as the prepared fill path takes.
     if expected == 0 || expected > 16_777_216 { return None; }
     let mut count = 0;
     let mut next = frame.next;
     let axis = if VERTICAL { Axis::Y } else { Axis::X };
     let cross = axis.other();
-    let gaps = T::Float::multiply(frame.spacing, T::Float::max(T::Float::subtract(Num::count(expected), Num::ONE), Num::ZERO));
-    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), Num::ZERO, Num::count(expected));
+    let gaps = T::Float::multiply(frame.spacing, T::Float::max(T::Float::subtract(Lu::count(expected), Lu::ONE), Lu::ZERO));
+    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, Lu::count(expected));
     if !T::Float::finite(size) { return None; }
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
     record.publish_axis(axis, size, size, own.rank.saturating_add(3));
-    record.publish_axis(cross, Num::ZERO, Num::ZERO, 0);
+    record.publish_axis(cross, Lu::ZERO, Lu::ZERO, 0);
     let regular = slot_index(cross, Kind::Regular);
     let resolved = slot_index(cross, Kind::Final);
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -497,7 +497,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         }
         let [start, end] = *params.margin.component(cross);
         let (cross_start, extent) = if start.is_zero() & end.is_zero() {
-            (Num::ZERO, pixels)
+            (Lu::ZERO, pixels)
         } else {
             let leading = T::Float::margin(start);
             let margin = T::Float::add(leading, T::Float::margin(end));
@@ -521,7 +521,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             #[cfg(verus_keep_ghost)]
             proof! { assert(tree.order().child(frame.node, child)); }
             let Xy { x, y } = record.size();
-            let row = PreparedStackLeaf::stack::<T::Float>(child, [x, y], !VERTICAL, [Num::ZERO, Num::ZERO], cross_start, frame.spacing);
+            let row = PreparedStackLeaf::stack::<T::Float>(child, [x, y], !VERTICAL, [Lu::ZERO, Lu::ZERO], cross_start, frame.spacing);
             #[cfg(verus_keep_ghost)]
             proof! {
                 let published = tree.layout_record(child).values;
@@ -575,7 +575,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     no_unwind
 ))]
 fn prepare_cross_fill_line<T: StartActions + ?Sized>(
-    tree: &mut T, frame: PrepareFrame<T::Id>, cross: Axis, inner: Num,
+    tree: &mut T, frame: PrepareFrame<T::Id>, cross: Axis, inner: Lu,
 ) -> Option<Summary> {
     match cross {
         Axis::X => prepare_cross_fill_line_axis::<T, false>(tree, frame, inner),
@@ -593,7 +593,7 @@ fn prepare_cross_fill_line<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, mut frame: PrepareFrame<T::Id>, inner: Num,
+    tree: &mut T, mut frame: PrepareFrame<T::Id>, inner: Lu,
 ) -> Option<Summary> {
     if !T::Float::finite(inner) { return None; }
     #[cfg(verus_keep_ghost)]
@@ -606,7 +606,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
     record.publish_axis(cross, inner, inner, 2);
-    record.publish_axis(main, Num::ZERO, Num::ZERO, 0);
+    record.publish_axis(main, Lu::ZERO, Lu::ZERO, 0);
     let cross_regular = slot_index(cross, Kind::Regular);
     let cross_resolved = slot_index(cross, Kind::Final);
     let main_regular = slot_index(main, Kind::Regular);
@@ -642,7 +642,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
 
         let [start, end] = *params.margin.component(cross);
         let (cross_start, width) = if start.is_zero() & end.is_zero() {
-            (Num::ZERO, inner)
+            (Lu::ZERO, inner)
         } else {
             let leading = T::Float::margin(start);
             let available = sizing_finish::inside_margins::<T::Float>(inner, [leading, T::Float::margin(end)]);
@@ -652,7 +652,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
 
         let [start, end] = *params.margin.component(main);
         let (main_margins, extent) = if start.is_zero() & end.is_zero() {
-            ([Num::ZERO, Num::ZERO], pixels)
+            ([Lu::ZERO, Lu::ZERO], pixels)
         } else {
             let margins = [T::Float::margin(start), T::Float::margin(end)];
             let margin = T::Float::add(margins[0], margins[1]);
@@ -781,13 +781,13 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     let params = tree.params(node);
     let (stack_axis, spacing) = match children_layout {
         ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } => (Some(axis), (spacing)),
-        _ => (None, Num::ZERO),
+        _ => (None, Lu::ZERO),
     };
     let pixel_fit_axis = if contained { None } else { prepare_frame::pixel_fit(params, stack_axis) };
     let fixed_cross = match if contained { None } else { prepare_frame::stack_cross_pixels::<T::Float>(params, children_layout) } {
         Some((axis, size)) => {
             let [start, end] = *tree.params(node).padding.component(axis);
-            Some((axis, T::Float::max(T::Float::subtract(size, T::Float::add(start, end)), Num::ZERO)))
+            Some((axis, T::Float::max(T::Float::subtract(size, T::Float::add(start, end)), Lu::ZERO)))
         }
         None => None,
     };
@@ -824,7 +824,7 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
                 if matches!(next, Some(child) if tree.first(child).is_none()) {
                     let frame = PrepareFrame {
                         node, next,
-                        stack_axis, spacing, pixel_fit_axis, extent: Num::ZERO, fixed_cross, known: None,
+                        stack_axis, spacing, pixel_fit_axis, extent: Lu::ZERO, fixed_cross, known: None,
                         fit_level: 0,
                         #[cfg(verus_keep_ghost)] order,
                         n_placed_children: 0, n_nodes: 1, flags: 0,
@@ -840,7 +840,7 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
                 if let (Some((cross, available)), Some(_)) = (fixed_cross, next) {
                     let frame = PrepareFrame {
                         node, next,
-                        stack_axis, spacing, pixel_fit_axis, extent: Num::ZERO, fixed_cross, known: None,
+                        stack_axis, spacing, pixel_fit_axis, extent: Lu::ZERO, fixed_cross, known: None,
                         fit_level: 0,
                         #[cfg(verus_keep_ghost)] order,
                         n_placed_children: 0, n_nodes: 1, flags: 0,
@@ -867,7 +867,7 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     State::Children(PrepareFrame {
         node, next,
         #[cfg(verus_keep_ghost)] order,
-        stack_axis, spacing, pixel_fit_axis, extent: Num::ZERO, fixed_cross, known,
+        stack_axis, spacing, pixel_fit_axis, extent: Lu::ZERO, fixed_cross, known,
         fit_level: 0,
         n_placed_children: 0, n_nodes: 1, flags: 0,
     })
@@ -880,7 +880,7 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     no_unwind
 ))]
 pub(crate) fn leaf<T: Records + ?Sized>(
-    tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, Num)>,
+    tree: &mut T, child: T::Id, fixed_cross: Option<(Axis, Lu)>,
 ) -> bool {
     let params = tree.params(child);
     let mut data = T::empty_record();

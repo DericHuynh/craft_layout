@@ -1,5 +1,5 @@
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Frame, NodeKey};
@@ -17,8 +17,8 @@ pub(in crate::layout_tree) trait MemoSource:
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Input {
-    window: Xy<Num>,
-    scale: Option<Num>,
+    window: Xy<Lu>,
+    scale: Option<Lu>,
     style: Option<LayoutParams>,
 }
 
@@ -63,8 +63,8 @@ impl ViewportMemo {
     pub(super) fn input(
         &self,
         frame: &Frame,
-        window: Xy<Num>,
-        scale: Option<Num>,
+        window: Xy<Lu>,
+        scale: Option<Lu>,
     ) -> Option<Input> {
         // The records for Stack, Free and Grid include all published sizing
         // words. Flow graphs also have live margin and line state.

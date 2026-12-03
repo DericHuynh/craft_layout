@@ -1,5 +1,5 @@
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Node, ScheduledSlot};
@@ -26,10 +26,10 @@ enum Bounds {
 
 #[derive(Debug, Clone)]
 struct Share {
-    padding: Num,
-    gaps: Num,
-    weight: Num,
-    max_unconstrained: Option<Num>,
+    padding: Lu,
+    gaps: Lu,
+    weight: Lu,
+    max_unconstrained: Option<Lu>,
     bounds: Bounds,
 }
 
@@ -41,13 +41,13 @@ impl StackShares {
     }
 
     #[inline(always)]
-    pub(super) fn resolve(&self, row: usize, axis: Axis, record: &NodeLayoutData) -> Option<Num> {
+    pub(super) fn resolve(&self, row: usize, axis: Axis, record: &NodeLayoutData) -> Option<Lu> {
         let index = *self.owners.get(row)? as usize;
         let plan = self.plans.get(index)?;
         let size = record.values[slot_index(axis, Kind::Final)];
         let budget = fill_budget::after_gaps(inner::<RustFloat>(size, plan.padding), plan.gaps);
         let share = match plan.bounds {
-            Bounds::None => fill_budget::share(budget, Num::ZERO, plan.weight),
+            Bounds::None => fill_budget::share(budget, Lu::ZERO, plan.weight),
             Bounds::One(bound) => fill::resolve_fill_share_with::<fill::RustFloat>(
                 &mut [bound],
                 budget,
@@ -119,8 +119,8 @@ fn compile_share(
         return None;
     }
     let mut next = nodes[row].and_then(Node::first);
-    let mut weight = Num::ZERO;
-    let mut max_unconstrained: Option<Num> = None;
+    let mut weight = Lu::ZERO;
+    let mut max_unconstrained: Option<Lu> = None;
     let mut bounds = Bounds::None;
     while let Some(child) = next {
         let style = &params[child];
@@ -133,11 +133,11 @@ fn compile_share(
             return None;
         }
         let [start, end] = style.margin[axis];
-        if start.as_px().unwrap_or(Num::ZERO) != Num::ZERO || end.as_px().unwrap_or(Num::ZERO) != Num::ZERO {
+        if start.as_px().unwrap_or(Lu::ZERO) != Lu::ZERO || end.as_px().unwrap_or(Lu::ZERO) != Lu::ZERO {
             return None;
         }
         let share_weight = style.fill_weight;
-        if !share_weight.is_finite() || share_weight < Num::ZERO {
+        if !share_weight.is_finite() || share_weight < Lu::ZERO {
             return None;
         }
         let regular = style.size[axis];

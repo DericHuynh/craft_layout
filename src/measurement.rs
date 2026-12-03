@@ -14,7 +14,7 @@ pub enum Axis {
     Y,
 }
 
-/// The engine's measurement arguments in exact IEEE 754 binary32 bits.
+/// The engine's measurement arguments as exact length words (`Lu` units).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -84,7 +84,7 @@ fn same_dimensions(a: [Option<u64>; 2], b: [Option<u64>; 2]) -> bool {
     same
 }
 
-/// Measured dimensions in exact IEEE 754 binary32 bits.
+/// Measured dimensions as exact length words (`Lu` units).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SizeBits {

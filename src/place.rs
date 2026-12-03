@@ -1,5 +1,5 @@
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use core::borrow::Borrow;
@@ -50,7 +50,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     /// transform (`geometry::footprint`); `None` for any other node, whose
     /// slot is its box.
     #[inline(always)]
-    fn slot_of(&self, id: T::NodeId) -> Option<[Num; 2]> {
+    fn slot_of(&self, id: T::NodeId) -> Option<[Lu; 2]> {
         let params = self.tree.node_layout_params(id);
         if !params.reframed() { return None; }
         let [w, h] = crate::placement_adapter::size(self.tree, id);
@@ -65,12 +65,12 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     /// start `(slot − own) / 2` and the end the rest, so the box keeps its
     /// size exactly (negative where its box reaches past the slot).
     #[inline(always)]
-    fn turn_insets(&self, id: T::NodeId) -> Option<[[Num; 2]; 2]> {
+    fn turn_insets(&self, id: T::NodeId) -> Option<[[Lu; 2]; 2]> {
         let slot = self.slot_of(id)?;
         let own = crate::placement_adapter::size(self.tree, id);
         Some([0, 1].map(|axis| {
             let spare = slot[axis] - own[axis];
-            let start = spare * Num::HALF;
+            let start = spare * Lu::HALF;
             [start, spare - start]
         }))
     }
@@ -80,7 +80,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
 /// (swapped for a turned child) and whether it still needs writing.
 #[derive(Clone, Copy)]
 pub(crate) struct StackView {
-    size: [Num; 2],
+    size: [Lu; 2],
     dirty: bool,
 }
 
@@ -88,7 +88,7 @@ impl placement_modes::StackDataModel for StackView {}
 
 impl placement_modes::StackData for StackView {
     #[inline(always)]
-    fn stack_size(&self) -> [Num; 2] { self.size }
+    fn stack_size(&self) -> [Lu; 2] { self.size }
 
     #[inline(always)]
     fn dirty(&self) -> bool { self.dirty }
@@ -121,7 +121,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
     }
 
     #[inline(always)]
-    fn subtract_edges(left: Num, right: Num) -> Num { left - right }
+    fn subtract_edges(left: Lu, right: Lu) -> Lu { left - right }
 
     #[inline(always)]
     fn write(&mut self, node: T::NodeId, absolute: placement_node::Edges, local: placement_node::Edges) {
@@ -153,7 +153,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn disabled(&self, id: T::NodeId) -> bool { self.tree.node_layout_params(id).disabled }
 
     #[inline(always)]
-    fn size(&self, id: T::NodeId) -> [Num; 2] {
+    fn size(&self, id: T::NodeId) -> [Lu; 2] {
         // A reframed node's slot (`slot_of`).
         match self.slot_of(id) { Some(slot) => slot, None => crate::placement_adapter::size(self.tree, id) }
     }
@@ -169,7 +169,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn margins(&self, id: T::NodeId, x: bool) -> [Num; 2] {
+    fn margins(&self, id: T::NodeId, x: bool) -> [Lu; 2] {
         margins(self.tree.node_layout_params(id), if x { X } else { Y })
     }
 
@@ -185,7 +185,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn window_size(&mut self, x: bool) -> Num {
+    fn window_size(&mut self, x: bool) -> Lu {
         crate::placement_adapter::window_axis(&self.tree.layout_data().window_size, x)
     }
 }
@@ -194,7 +194,7 @@ impl placement_modes::StackDataModel for NodeLayoutData {}
 
 impl placement_modes::StackData for NodeLayoutData {
     #[inline(always)]
-    fn stack_size(&self) -> [Num; 2] {
+    fn stack_size(&self) -> [Lu; 2] {
         let size = self.size();
         [size.x, size.y]
     }
@@ -205,16 +205,16 @@ impl placement_modes::StackData for NodeLayoutData {
     }
 }
 
-impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::OutputModel<T::NodeId, [Num; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {}
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::OutputModel<T::NodeId, [Lu; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {}
 
-impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [Num; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
+impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [Lu; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline]
-    fn snap(&mut self, edges: &mut [[Num; 4]]) {
+    fn snap(&mut self, edges: &mut [[Lu; 4]]) {
         if let Some(snapper) = self.snapper() { snapper.snap_many(edges); }
     }
 
     #[inline]
-    fn write(&mut self, node: T::NodeId, [left, right, top, bottom]: [Num; 4], dirty: bool, origin: [Num; 2]) {
+    fn write(&mut self, node: T::NodeId, [left, right, top, bottom]: [Lu; 4], dirty: bool, origin: [Lu; 2]) {
         placement_node::write_snapped(self, node, [[left, right], [top, bottom]], origin, dirty);
     }
 }
@@ -244,12 +244,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<Num>) -> Num {
+    fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<Lu>) -> Lu {
         crate::geometry::contour_start_after(previous, previous_rect, outline, rect, x, earlier)
     }
 
     #[inline(always)]
-    fn furthest_end(earlier: Option<Num>, rect: placement_node::Edges, x: bool) -> Option<Num> {
+    fn furthest_end(earlier: Option<Lu>, rect: placement_node::Edges, x: bool) -> Option<Lu> {
         crate::geometry::furthest_end(earlier, rect, x)
     }
 
@@ -285,8 +285,8 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn wrap_line_height(&self, id: T::NodeId) -> Num {
-        Num::from_bits(self.tree.node_layout_data(id).parent_flow[1])
+    fn wrap_line_height(&self, id: T::NodeId) -> Lu {
+        Lu::from_bits(self.tree.node_layout_data(id).parent_flow[1])
     }
 
     #[inline(always)]
@@ -302,7 +302,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn wrap_marked(&self, id: T::NodeId) -> bool { self.tree.node_layout_data(id).flags.starts_wrap_line() }
 
     #[inline(always)]
-    fn wrap_slot(&self, id: T::NodeId, x: bool, kind: Kind) -> Num {
+    fn wrap_slot(&self, id: T::NodeId, x: bool, kind: Kind) -> Lu {
         // On the child's own axis (`Solve::child_axis`), or its footprint.
         let axis = if x { X } else { Y };
         if self.tree.node_layout_params(id).transform.is_some() && matches!(kind, Kind::Regular | Kind::Final) {
@@ -316,12 +316,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::GridTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
-    fn grid_lines(&self, id: T::NodeId) -> [Num; 2] {
+    fn grid_lines(&self, id: T::NodeId) -> [Lu; 2] {
         crate::placement_adapter::grid_lines(self.tree, id)
     }
 
     #[inline(always)]
-    fn grid_cell(&self, id: T::NodeId) -> [Num; 2] {
+    fn grid_cell(&self, id: T::NodeId) -> [Lu; 2] {
         crate::placement_adapter::grid_cell(self.tree, id)
     }
 
@@ -334,15 +334,15 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         self.tree.node_layout_params(grid).grid_rows
     }
 
-    fn track_edges(&self, grid: T::NodeId, vertical: bool, start: Num, span: u16) -> Option<(Num, Num)> {
+    fn track_edges(&self, grid: T::NodeId, vertical: bool, start: Lu, span: u16) -> Option<(Lu, Lu)> {
         let params = self.tree.node_layout_params(grid);
         if !crate::grid_content::sized_axis_of::<RustFloat>(params, vertical) { return None; }
         let (_, _, tracks) = self.tracks.iter().find(|(node, axis, _)| *node == grid && *axis == vertical)?;
-        let start = if start.is_finite() && start >= Num::ZERO { start.whole() as usize } else { 0 };
+        let start = if start.is_finite() && start >= Lu::ZERO { start.whole() as usize } else { 0 };
         Some(tracks.edges(start, span as usize))
     }
 
-    fn subgrid_rows(&self, grid: T::NodeId) -> Option<(crate::declarations::GridTracks, Num)> {
+    fn subgrid_rows(&self, grid: T::NodeId) -> Option<(crate::declarations::GridTracks, Lu)> {
         let params = self.tree.node_layout_params(grid);
         if !params.subgrid_rows { return None; }
         // The parent's rows as it sized them from its items, where it does.
@@ -352,14 +352,14 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         // The assigned row across the parent's main axis.
         let row = match parent.map(|outer| outer.children_layout) {
             Some(crate::ChildrenLayout::Grid { main_axis, .. }) => cell[1 - main_axis.index()],
-            _ => Num::ZERO,
+            _ => Lu::ZERO,
         };
-        let row = if row.is_finite() && row >= Num::ZERO { row.whole() as u32 } else { 0 };
+        let row = if row.is_finite() && row >= Lu::ZERO { row.whole() as u32 } else { 0 };
         let (tracks, gap) = crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row);
         Some((tracks, (gap)))
     }
 
-    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, Num) {
+    fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, Lu) {
         if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, false, &self.tracks) { return window; }
         let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
         let params = self.tree.node_layout_params(grid);
@@ -373,14 +373,14 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     #[inline(always)]
     fn per_cell(&self, parent: T::NodeId) -> bool { self.tree.node_layout_params(parent).per_cell_grid() }
 
-    fn extend_cell(&self, parent: T::NodeId, cell: [Num; 2], span: [u16; 2], lines: [Num; 2], edges: placement_node::Edges) -> placement_node::Edges {
+    fn extend_cell(&self, parent: T::NodeId, cell: [Lu; 2], span: [u16; 2], lines: [Lu; 2], edges: placement_node::Edges) -> placement_node::Edges {
         let size = crate::placement_adapter::size(self.tree, parent);
         let reach = crate::geometry::grid_cell_extensions(self.tree.node_layout_params(parent), size, cell, span, lines);
         [0, 1].map(|a| [edges[a][0] - reach[a][0], edges[a][1] + reach[a][1]])
     }
 
     #[inline(always)]
-    fn grid_start([x, y]: [Num; 2], [dx, dy]: [Num; 2], [cx, cy]: [Num; 2], [w, h]: [Num; 2]) -> placement_node::Edges {
+    fn grid_start([x, y]: [Lu; 2], [dx, dy]: [Lu; 2], [cx, cy]: [Lu; 2], [w, h]: [Lu; 2]) -> placement_node::Edges {
         let rect = grid_start_rect(Xy::new(x, y), Xy::new(dx, dy), Xy::new(cx, cy), Xy::new(w, h));
         [rect.x, rect.y]
     }
@@ -409,7 +409,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn take_uniform_leaves(&mut self, id: T::NodeId) -> Option<([Num; 2], Vec<T::NodeId>)> {
+    fn take_uniform_leaves(&mut self, id: T::NodeId) -> Option<([Lu; 2], Vec<T::NodeId>)> {
         if self.fresh_placement && UNSNAPPED
             && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_UNIFORM_LEAVES != 0
         {
@@ -500,12 +500,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn root_id(&self) -> T::NodeId { self.tree.root() }
 
     #[inline(always)]
-    fn pixel_scale(&mut self) -> Option<Num> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
+    fn pixel_scale(&mut self) -> Option<Lu> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
 }
 
 impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
-    fn prepare_rounding(&mut self, scale: Option<Num>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
+    fn prepare_rounding(&mut self, scale: Option<Lu>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -517,18 +517,18 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_en
 
 impl placement_modes::StackMath for RustFloat {
     #[inline(always)]
-    fn negate(value: Num) -> Num { -value }
+    fn negate(value: Lu) -> Lu { -value }
 
     #[inline(always)]
-    fn with_margin(x: Num, margin: Num) -> Num { stack_line::with_margin(x, margin) }
+    fn with_margin(x: Lu, margin: Lu) -> Lu { stack_line::with_margin(x, margin) }
 
     #[inline(always)]
-    fn place(cursor: &mut Num, flipped: bool, range: [Num; 2], size: Num, margin: [Num; 2], gap: Num) -> [Num; 2] {
+    fn place(cursor: &mut Lu, flipped: bool, range: [Lu; 2], size: Lu, margin: [Lu; 2], gap: Lu) -> [Lu; 2] {
         stack_line::place(cursor, flipped, range, size, margin, gap)
     }
 
     #[inline(always)]
-    fn place_start(cursor: &mut Num, cross_start: Num, x: bool, size: [Num; 2], gap: Num) -> placement_node::Edges {
+    fn place_start(cursor: &mut Lu, cross_start: Lu, x: bool, size: [Lu; 2], gap: Lu) -> placement_node::Edges {
         stack_line::place_start(cursor, cross_start, x, size, gap)
     }
 }
@@ -626,9 +626,9 @@ impl<T: Place + ?Sized> crate::full_layout::Access for T {
 }
 
 #[inline]
-fn grid_start_rect(origin: Xy<Num>, step: Xy<Num>, cell: Xy<Num>, size: Xy<Num>) -> Xy<[Num; 2]> {
+fn grid_start_rect(origin: Xy<Lu>, step: Xy<Lu>, cell: Xy<Lu>, size: Xy<Lu>) -> Xy<[Lu; 2]> {
     // Entering the cell's inner range adds its zero padding before sizing.
-    let edges = |origin: Num, step: Num, cell: Num, size: Num| { let start = origin + cell * step; [start, start + size] };
+    let edges = |origin: Lu, step: Lu, cell: Lu, size: Lu| { let start = origin + cell * step; [start, start + size] };
     Xy::new(edges(origin.x, step.x, cell.x, size.x), edges(origin.y, step.y, cell.y, size.y))
 }
 
@@ -660,10 +660,10 @@ mod tests {
         // The gap count is exact, including counts past `u32` once the
         // extra gap is added.
         for count in [16_777_217, u32::MAX - 1, u32::MAX] {
-            let free = Num::count_wide(1 << 32);
-            let expected = free / Num::count_wide(u64::from(count) as u128 + 1);
+            let free = Lu::count_wide(1 << 32);
+            let expected = free / Lu::count_wide(u64::from(count) as u128 + 1);
             let (start, gap) = geometry::line_start_and_gap::<RustFloat>(
-                Arrange::SpaceEvenly, [Num::ZERO, free], Num::ZERO, count, Num::ZERO,
+                Arrange::SpaceEvenly, [Lu::ZERO, free], Lu::ZERO, count, Lu::ZERO,
             );
             assert_eq!((start, gap), (expected, expected));
         }
@@ -674,7 +674,7 @@ mod tests {
         let mut rng = rand::rngs::StdRng::seed_from_u64(0x52_47);
         for _ in 0..10_000 {
             let scale = Lu::from_units(rng.random_range(Lu::PER_PX / 8..=Lu::PER_PX * 4));
-            let edges: [Num; 4] = core::array::from_fn(|_| Lu::from_units(rng.random_range(-(1i64 << 40)..(1i64 << 40))));
+            let edges: [Lu; 4] = core::array::from_fn(|_| Lu::from_units(rng.random_range(-(1i64 << 40)..(1i64 << 40))));
             let snapped = snap_rect(Xy::new([edges[0], edges[1]], [edges[2], edges[3]]), &Snapper::new(scale));
             // A device pixel in units: `PER_PX` over the scale in pixels.
             let device = i128::from(Lu::PER_PX) * i128::from(Lu::PER_PX) / i128::from(scale.units());
@@ -683,7 +683,7 @@ mod tests {
                 assert!(2 * moved <= device + 2, "edge={edge}, scale={scale}, snapped={actual}");
             }
         }
-        let infinite = snap_rect(Xy::new([Num::NEG_INFINITY, Num::INFINITY], [Num::ZERO, Num::INFINITY]), &Snapper::new(Lu::TWO));
-        assert_eq!(infinite, Xy::new([Num::NEG_INFINITY, Num::INFINITY], [Num::ZERO, Num::INFINITY]));
+        let infinite = snap_rect(Xy::new([Lu::NEG_INFINITY, Lu::INFINITY], [Lu::ZERO, Lu::INFINITY]), &Snapper::new(Lu::TWO));
+        assert_eq!(infinite, Xy::new([Lu::NEG_INFINITY, Lu::INFINITY], [Lu::ZERO, Lu::INFINITY]));
     }
 }

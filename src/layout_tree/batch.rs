@@ -2,7 +2,7 @@
 //! the pilot captures the current graph and takes over with batch Pearce–Kelly.
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::NodeKey;
@@ -209,12 +209,12 @@ impl State {
     }
 
     /// The window of the last frame this scheduler solved.
-    pub(super) fn published_window(&self) -> Option<Xy<Num>> {
+    pub(super) fn published_window(&self) -> Option<Xy<Lu>> {
         self.frame.as_ref().map(|frame| frame.data.window_size)
     }
 
     /// The unsnapped final size this scheduler last computed for `key`.
-    pub(super) fn published_size(&self, key: NodeKey) -> Option<Xy<Num>> {
+    pub(super) fn published_size(&self, key: NodeKey) -> Option<Xy<Lu>> {
         let frame = self.frame.as_ref()?;
         let index = frame.indices.get(&key)?;
         frame.nodes.get(index)?.as_ref().filter(|node| node.key == key)?;
@@ -377,7 +377,7 @@ impl State {
     /// start of its first child (`stack_sums::StackSums::child_at`): `None`
     /// when the stack is not summed, has a fraction among its children, or
     /// ends before the offset.
-    pub(super) fn stack_child_at(&self, key: NodeKey, offset: Num) -> Option<NodeKey> {
+    pub(super) fn stack_child_at(&self, key: NodeKey, offset: Lu) -> Option<NodeKey> {
         use crate::prepare_frame::FrameFloat;
         let frame = self.frame.as_ref()?;
         let row = frame.indices.get(&key)?;
@@ -399,8 +399,8 @@ impl State {
         &mut self,
         source: &mut A,
         population: usize,
-        window: Xy<Num>,
-        scale: Option<Num>,
+        window: Xy<Lu>,
+        scale: Option<Lu>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let local_repair = match self.apply_splices(source) {
             Some(repaired) => Some(repaired),
@@ -2097,9 +2097,9 @@ struct DirtySlots<'a, A> {
 
 const DIRTY_WORD_BITS: usize = u64::BITS as usize;
 
-/// What a row's text width cache holds before a measurement: a NaN pattern.
-/// A measurer that returns exactly this NaN is measured again each time,
-/// which repeatable measurements make harmless.
+/// What a row's text width cache holds before a measurement: the word of a
+/// width one unit below zero. A measurer that returns exactly that is
+/// measured again each time, which repeatable measurements make harmless.
 const UNMEASURED: u64 = u64::MAX;
 
 #[inline]
@@ -2172,7 +2172,7 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
 struct GridFillTrack {
     parent: usize,
     track: sizing_finish::GridTrack,
-    unit_extent: Num,
+    unit_extent: Lu,
 }
 
 impl<'a, A> Host<'a, A> {
@@ -2218,17 +2218,17 @@ impl<'a, A> Host<'a, A> {
 
 impl<A, const GRID_OUTPUT: bool> crate::cycle_cut::SlotValues for Host<'_, A, GRID_OUTPUT> {
     #[inline]
-    fn value(&self, slot: usize) -> Num {
+    fn value(&self, slot: usize) -> Lu {
         self.records[slot / N_SLOTS].values[slot % N_SLOTS]
     }
 
     #[inline]
-    fn set_value(&mut self, slot: usize, value: Num) {
+    fn set_value(&mut self, slot: usize, value: Lu) {
         self.records[slot / N_SLOTS].values[slot % N_SLOTS] = value;
     }
 
     #[inline]
-    fn provisional(&self, slot: usize) -> Num {
+    fn provisional(&self, slot: usize) -> Lu {
         crate::node_data::EMPTY_VALUES[slot % N_SLOTS]
     }
 }
@@ -2247,7 +2247,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         parent: usize,
         axis: Axis,
         grid_track: &mut Option<GridFillTrack>,
-    ) -> Option<Num> {
+    ) -> Option<Lu> {
         match direct {
             DirectSize::ViewportFill => Some(self.data.window_size[axis]),
             DirectSize::ParentFill => Some(self.parent_inner(parent, axis)),
@@ -2300,19 +2300,19 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         axis: Axis,
         producer: Kind,
         metric: crate::flow::wrap_metrics::Metric,
-    ) -> Num {
+    ) -> Lu {
         if self.records[parent].flags.check_state(axis, producer) == SOLVED {
-            Num::from_bits(crate::flow::wrap_metrics::read_metric(
+            Lu::from_bits(crate::flow::wrap_metrics::read_metric(
                 &self.records[child].parent_flow,
                 metric,
             ))
         } else {
-            Num::ZERO
+            Lu::ZERO
         }
     }
 
     #[inline(always)]
-    fn parent_inner(&self, parent: usize, axis: Axis) -> Num {
+    fn parent_inner(&self, parent: usize, axis: Axis) -> Lu {
         let size = self.records[parent].values[slot_index(axis, Kind::Final)];
         sizing_finish::content_of::<RustFloat>(&self.params[parent], axis, size)
     }
@@ -2324,7 +2324,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         parent: usize,
         axis: Axis,
         cached: &mut Option<GridFillTrack>,
-    ) -> Option<Num> {
+    ) -> Option<Lu> {
         if cached.as_ref().is_none_or(|entry| entry.parent != parent) {
             let params = &self.params[parent];
             let ChildrenLayout::Grid {
@@ -2440,28 +2440,28 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     fn layout_data(&mut self) -> &mut LayoutData<usize> {
         self.data
     }
-    fn measure_text_width(&mut self, id: usize) -> Num {
+    fn measure_text_width(&mut self, id: usize) -> Lu {
         let Some(node) = self.node(id) else {
-            return Num::ZERO;
+            return Lu::ZERO;
         };
         if let Some((widths, cached)) = &mut self.text_widths {
             if widths[id] == UNMEASURED {
                 widths[id] = self.source.measure_text_width(node.key).to_bits();
             }
             **cached = true;
-            return Num::from_bits(widths[id]);
+            return Lu::from_bits(widths[id]);
         }
         self.source.measure_text_width(node.key)
     }
-    fn measure_text_min_width(&mut self, id: usize) -> Num {
-        self.node(id).map_or(Num::ZERO, |node| self.source.measure_text_min_width(node.key))
+    fn measure_text_min_width(&mut self, id: usize) -> Lu {
+        self.node(id).map_or(Lu::ZERO, |node| self.source.measure_text_min_width(node.key))
     }
-    fn measure_text_height(&mut self, id: usize, width: Option<Num>) -> Num {
+    fn measure_text_height(&mut self, id: usize, width: Option<Lu>) -> Lu {
         self.node(id)
-            .map_or(Num::ZERO, |node| self.source.measure_text_height(node.key, width))
+            .map_or(Lu::ZERO, |node| self.source.measure_text_height(node.key, width))
     }
-    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Num> {
-        self.node(id).map_or(Xy::new_symm(Num::ZERO), |node| {
+    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Lu> {
+        self.node(id).map_or(Xy::new_symm(Lu::ZERO), |node| {
             self.source.measure_content(node.key, input)
         })
     }
@@ -2492,7 +2492,7 @@ fn assign_count_grids<A: Kernel<NodeId = NodeKey>>(host: &mut Host<'_, A>, count
         if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
             && let Some(count) = host.node_layout_params(node).grid_fixed_count()
         {
-            host.assign_grid_cells(node, count as usize, Num::count_wide(count as u128), main_axis, backfill);
+            host.assign_grid_cells(node, count as usize, Lu::count_wide(count as u128), main_axis, backfill);
         }
     }
 }

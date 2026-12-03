@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use crate::declarations::{ChildrenLayout, LayoutParams, Size, X, Y};
 use crate::node_flags::{NodeFlags, slot_index};
 use crate::prepare_frame::FrameFloat;
@@ -62,13 +62,13 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
     no_unwind
 ))]
 fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
-    tree: &mut T, parent: T::Id, first: T::Id, width: Num, height: Num, available: Num, _spacing: Num,
+    tree: &mut T, parent: T::Id, first: T::Id, width: Lu, height: Lu, available: Lu, _spacing: Lu,
 ) -> Option<Summary> {
     let main = if VERTICAL { Y } else { X };
     let cross = main.other();
     let mut record = T::empty_record();
-    record.publish_axis(main, Num::ZERO, Num::ZERO, 4);
-    record.publish_axis(cross, Num::ZERO, Num::ZERO, 2);
+    record.publish_axis(main, Lu::ZERO, Lu::ZERO, 4);
+    record.publish_axis(cross, Lu::ZERO, Lu::ZERO, 2);
     let main_regular = slot_index(main, Kind::Regular);
     let main_final = slot_index(main, Kind::Final);
     let cross_regular = slot_index(cross, Kind::Regular);

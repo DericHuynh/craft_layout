@@ -18,7 +18,7 @@
 //! operation's spec.
 #![allow(unexpected_cfgs)]
 
-use crate::units::{Lu, Num};
+use crate::units::Lu;
 use crate::prepare_frame::FrameFloat;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -87,7 +87,7 @@ pub(crate) trait Length: Copy + core::fmt::Debug + PartialEq {
     fn is_before(a: Self, b: Self) -> bool;
     /// `a <= b`.
     fn at_most(a: Self, b: Self) -> bool;
-    /// Neither infinite nor (for `Lu`) NaN.
+    /// Not infinite.
     fn is_finite(a: Self) -> bool;
     /// `a · num / den` (`0 < den ≤ u32::MAX`, `0 ≤ num ≤ u32::MAX`): ratios,
     /// percentages, weights as rationals.
@@ -157,7 +157,7 @@ impl Length for Lu {
 /// specs the unported callers' proofs are stated in.
 #[repr(transparent)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) struct Fl<F>(pub(crate) Num, pub(crate) core::marker::PhantomData<F>);
+pub(crate) struct Fl<F>(pub(crate) Lu, pub(crate) core::marker::PhantomData<F>);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<F> Clone for Fl<F> {
@@ -181,19 +181,19 @@ impl<F> core::fmt::Debug for Fl<F> {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == value, no_unwind))]
-pub(crate) fn fl<F>(value: Num) -> Fl<F> {
+pub(crate) fn fl<F>(value: Lu) -> Fl<F> {
     Fl(value, core::marker::PhantomData)
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
 
-pub(crate) open spec fn fl_spec<F>(value: Num) -> Fl<F> {
+pub(crate) open spec fn fl_spec<F>(value: Lu) -> Fl<F> {
     Fl(value, core::marker::PhantomData)
 }
 
 impl<F: FrameFloat> LengthSpec for Fl<F> {
-    open spec fn zero_spec() -> Fl<F> { fl_spec(Num::ZERO) }
+    open spec fn zero_spec() -> Fl<F> { fl_spec(Lu::ZERO) }
     open spec fn infinity_spec() -> Fl<F> { fl_spec(F::decode(crate::units::WORD_INFINITY)) }
     open spec fn sum(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::sum(a.0, b.0)) }
     open spec fn difference(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::difference(a.0, b.0)) }
@@ -212,7 +212,7 @@ impl<F: FrameFloat> LengthSpec for Fl<F> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<F: FrameFloat> Length for Fl<F> {
     #[inline(always)]
-    fn zero() -> Fl<F> { fl(Num::ZERO) }
+    fn zero() -> Fl<F> { fl(Lu::ZERO) }
     #[inline(always)]
     fn infinity() -> Fl<F> { fl(F::from_word(crate::units::WORD_INFINITY)) }
     #[inline(always)]
@@ -271,22 +271,22 @@ mod tests {
 /// gathered.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    ensures out@ == values@.map_values(|x: Num| fl_spec::<F>(x)),
+    ensures out@ == values@.map_values(|x: Lu| fl_spec::<F>(x)),
     no_unwind
 ))]
-pub(crate) fn fls<F, M: crate::vec_memory::VecMemory>(values: &alloc::vec::Vec<Num>) -> alloc::vec::Vec<Fl<F>> {
+pub(crate) fn fls<F, M: crate::vec_memory::VecMemory>(values: &alloc::vec::Vec<Lu>) -> alloc::vec::Vec<Fl<F>> {
     let mut out: alloc::vec::Vec<Fl<F>> = M::empty();
     let mut i = 0usize;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= values@.len(), out@ == values@.take(i as int).map_values(|x: Num| fl_spec::<F>(x)),
+        invariant i <= values@.len(), out@ == values@.take(i as int).map_values(|x: Lu| fl_spec::<F>(x)),
         decreases values@.len() - i,
     ))]
     while i < values.len() {
         M::append(&mut out, fl(values[i]));
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(values@.take(i as int + 1).map_values(|x: Num| fl_spec::<F>(x))
-                =~= values@.take(i as int).map_values(|x: Num| fl_spec::<F>(x)).push(fl_spec::<F>(values@[i as int])));
+            assert(values@.take(i as int + 1).map_values(|x: Lu| fl_spec::<F>(x))
+                =~= values@.take(i as int).map_values(|x: Lu| fl_spec::<F>(x)).push(fl_spec::<F>(values@[i as int])));
         }
         i += 1;
     }

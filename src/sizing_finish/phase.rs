@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use super::{cycle_rules, store_size, Request, StoredSize};
 use crate::declarations::Axis;
 use crate::node_data::NodeLayoutData;
@@ -24,7 +24,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct OpenSlot<I> {
     pub(crate) slot: Request<I>,
-    previous: Num,
+    previous: Lu,
     outer_level: u16,
 }
 
@@ -32,13 +32,13 @@ pub(crate) struct OpenSlot<I> {
 verus! {
 impl<I> OpenSlot<I> {
     pub(crate) closed spec fn requested(self) -> Request<I> { self.slot }
-    pub(crate) closed spec fn saved_value(self) -> Num { self.previous }
+    pub(crate) closed spec fn saved_value(self) -> Lu { self.previous }
     pub(crate) closed spec fn saved_level(self) -> u16 { self.outer_level }
 }
 
 pub(crate) trait PhaseModel<I> {
     spec fn phase_records(&self) -> spec_fn(I) -> NodeLayoutData;
-    spec fn provisional() -> [Num; N_SLOTS];
+    spec fn provisional() -> [Lu; N_SLOTS];
     spec fn dependency_level(&self) -> u16;
 }
 
@@ -100,7 +100,7 @@ pub(crate) trait PhaseAccess: PhaseModel<Self::Id> {
     fn edit_record(&mut self, node: Self::Id) -> &mut NodeLayoutData;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(values => ensures *values == Self::provisional(), no_unwind))]
-    fn initial_values() -> &'static [Num; N_SLOTS];
+    fn initial_values() -> &'static [Lu; N_SLOTS];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(level =>
         ensures *level == old(self).dependency_level(), final(self).dependency_level() == *final(level),
@@ -213,7 +213,7 @@ pub(crate) fn open_slot<A: PhaseAccess + ?Sized, const CHECK: bool>(
     let data = host.edit_record(slot.node);
     let index = slot_index(slot.axis(), slot.kind);
     // Cycle reads observe the provisional word while the former constraint is checked.
-    let previous = cycle_rules::open_packed_slot(&mut data.flags.0, &mut data.values, A::initial_values(), index, CHECK, Num::ZERO);
+    let previous = cycle_rules::open_packed_slot(&mut data.flags.0, &mut data.values, A::initial_values(), index, CHECK, Lu::ZERO);
     #[cfg(verus_keep_ghost)]
     proof! {
         assert forall |req: Request<A::Id>| #[trigger] phase(host, req) ==

@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size, X, Y};
@@ -47,11 +47,11 @@ pub(crate) open spec fn exact_pair<I>(order: Order<I>, parent: I) -> bool {
     crate::placement::node::PlacementLinks::from_order(order).leaf_pair(parent).is_some()
 }
 
-pub(crate) open spec fn uniform_size(axis: Axis, width: Num, height: Num, share: Num) -> [Num; 2] {
+pub(crate) open spec fn uniform_size(axis: Axis, width: Lu, height: Lu, share: Lu) -> [Lu; 2] {
     if axis is X { [share, height] } else { [width, share] }
 }
 
-pub(crate) open spec fn size_words<F: FrameWords>(size: [Num; 2]) -> [crate::units::Word; 2] {
+pub(crate) open spec fn size_words<F: FrameWords>(size: [Lu; 2]) -> [crate::units::Word; 2] {
     [F::word(size[0]), F::word(size[1])]
 }
 
@@ -162,7 +162,7 @@ fn next_child<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opt
 ))]
 fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) -> Option<&LayoutParams> {
     let p = tree.params(child);
-    if UNIT && T::Float::bits(p.fill_weight) != T::Float::bits(Num::ONE) { return None; }
+    if UNIT && T::Float::bits(p.fill_weight) != T::Float::bits(Lu::ONE) { return None; }
     if p.disabled || p.free_placement || p.reframed() || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
         || !no_bounds(p) || !zero_margins(p)
         || !crate::arrangement::lineless(&p.children_layout)
@@ -190,7 +190,7 @@ fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) 
     no_unwind
 ))]
 fn finish_parent<T: Records + ?Sized>(
-    tree: &mut T, parent: T::Id, axis: Axis, width: Num, height: Num, share: Num, count: u32,
+    tree: &mut T, parent: T::Id, axis: Axis, width: Lu, height: Lu, share: Lu, count: u32,
     pair: bool,
 ) -> Summary {
     let mut data = T::empty_record();
@@ -243,11 +243,11 @@ fn finish_parent<T: Records + ?Sized>(
     no_unwind
 ))]
 fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
-    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Num, height: Num, expected: u32,
+    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Lu, height: Lu, expected: u32,
     ids: &mut Vec<T::Id>,
 ) -> Option<Summary> {
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
-    let share = fill_budget::share(main, Num::ZERO, Num::count(expected));
+    let share = fill_budget::share(main, Lu::ZERO, Lu::count(expected));
     if !T::Float::finite(share) { return None; }
     let mut data = T::empty_record();
     data.publish_axis(axis.other(), cross, cross, 2);
@@ -366,7 +366,7 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
     no_unwind
 ))]
 fn prepare_unit_queue<T: StartActions + ?Sized>(
-    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Num, height: Num, expected: u32,
+    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Lu, height: Lu, expected: u32,
 ) -> Option<Summary> {
     let mut ids = T::LeafMemory::take(&mut tree.packed_stack_leaves().uniform_ids);
     T::LeafMemory::clear(&mut ids);
@@ -407,7 +407,7 @@ fn prepare_unit_queue<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn return_uniform_ids<T: StartActions + ?Sized>(
-    tree: &mut T, parent: T::Id, mut ids: Vec<T::Id>, size: Option<[Num; 2]>,
+    tree: &mut T, parent: T::Id, mut ids: Vec<T::Id>, size: Option<[Lu; 2]>,
 ) {
     if let Some(size) = size {
         tree.packed_stack_leaves().uniform_run = Some((parent, size));
@@ -428,7 +428,7 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
     },
     no_unwind
 ))]
-fn fixed_size<F: FrameFloat>(params: &LayoutParams, cross: Axis) -> Option<[Num; 2]> {
+fn fixed_size<F: FrameFloat>(params: &LayoutParams, cross: Axis) -> Option<[Lu; 2]> {
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     let (width, height) = ((width), (height));
     if params.disabled || params.free_placement || params.reframed() || !no_bounds(params) || !zero_margins(params)
@@ -596,7 +596,7 @@ fn prepare_fixed_queue<T: StartActions + ?Sized>(
     no_unwind
 ))]
 fn prepare_two<T: Records + ?Sized>(
-    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Num, height: Num,
+    tree: &mut T, parent: T::Id, first: T::Id, axis: Axis, width: Lu, height: Lu,
 ) -> Option<Summary> {
     let second = next_child(tree, parent, first)?;
     if next_child(tree, parent, second).is_some() { return None; }
@@ -610,9 +610,9 @@ fn prepare_two<T: Records + ?Sized>(
     }
     let aw = a.fill_weight;
     let bw = b.fill_weight;
-    let total = T::Float::add(T::Float::add(Num::ZERO, aw), bw);
+    let total = T::Float::add(T::Float::add(Lu::ZERO, aw), bw);
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
-    let share = fill_budget::share(main, Num::ZERO, total);
+    let share = fill_budget::share(main, Lu::ZERO, total);
     let asize = T::Float::multiply(share, aw);
     let bsize = T::Float::multiply(share, bw);
     if !T::Float::finite(total) || !T::Float::finite(asize) || !T::Float::finite(bsize) { return None; }
@@ -675,7 +675,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
             return Some(summary);
         }
     }
-    // Summing unit weights up to 2^24 is exact in binary32.
+    // The prepared path is for long runs, up to 2^24 children.
     if expected >= 128 && expected <= 16_777_216 {
         let capture = if forward && matches!(eligible_leaf::<T, true>(tree, first),
             Some(leaf) if matches!(*leaf.position.component(axis.other()), Pos::Start))
@@ -688,8 +688,8 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
         if prepared.is_some() { return prepared; }
     }
     let mut next = Some(first);
-    let mut total = Num::ZERO;
-    let mut max_weight = Num::ZERO;
+    let mut total = Lu::ZERO;
+    let mut max_weight = Lu::ZERO;
     let mut count = 0u32;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant tree.order() == old(tree).order(), tree.order().ordered(),
@@ -713,7 +713,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
         next = next_child(tree, parent, child);
     }
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
-    let share = fill_budget::share(main, Num::ZERO, total);
+    let share = fill_budget::share(main, Lu::ZERO, total);
     if !T::Float::finite(total) || !T::Float::finite(T::Float::multiply(share, max_weight)) { return None; }
 
     // The parent starts at levels 0/1. Its EvenShare reads its Final, then
@@ -806,7 +806,7 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
     }
 
     fn words(rect: XyRect) -> [u64; 4] {
-        [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(Num::to_bits)
+        [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(Lu::to_bits)
     }
 
     impl Kernel for Fixture {
@@ -845,11 +845,11 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
             let mut dirty = tree.clone();
             dirty.records[LEAVES].placement = PlacementWork::Subtree;
             dirty.layout.packed_stack_leaves.clear::<RustVec>();
-            sizing_pass::measure_full::<_, RustVec>(&mut dirty, Xy::new(Num::px(190), Num::px(350)));
+            sizing_pass::measure_full::<_, RustVec>(&mut dirty, Xy::new(Lu::px(190), Lu::px(350)));
             assert!(dirty.layout.packed_stack_leaves.uniform_run.is_none());
         }
         tree.layout.packed_stack_leaves.clear::<RustVec>();
-        sizing_pass::measure_full::<_, RustVec>(&mut tree, Xy::new(Num::px(190), Num::px(350)));
+        sizing_pass::measure_full::<_, RustVec>(&mut tree, Xy::new(Lu::px(190), Lu::px(350)));
         assert_eq!(tree.layout.packed_stack_leaves.uniform_ids.len(), LEAVES);
         let mut ordinary = tree.clone();
 

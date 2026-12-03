@@ -187,7 +187,7 @@ pub trait TreeAdapter {
     fn measure_content(&mut self, _i: Self::NodeId, _input: ContentMeasureInput) -> Xy<Lu> { Xy::new_symm(Lu::ZERO) }
     /// Called when the layout solver computes the end result for a node's rectangle.
     /// The output is provided in both absolute coordinates and relative to the parent, in logical pixels.
-    /// NaN edges use the quiet NaN encoding `0x7fc00000`.
+    /// Edges are `Lu`: unbounded edges are `Lu::INFINITY` or `Lu::NEG_INFINITY`.
     fn write_output_rect(&mut self, i: Self::NodeId, rect: XyRect, local_rect: XyRect);
 
     /// Whether the adapter keeps the last written bits of both rectangles for
@@ -360,7 +360,7 @@ pub enum LayoutWarning<Id> {
         /// Which of the node's dimensions the problem was found in.
         axis: Axis
     },
-    /// The node's size is infinite or NaN.
+    /// The node's size is infinite.
     NotFinite {
         /// The id of the problematic node.
         node: Id,
@@ -401,7 +401,7 @@ impl<Id: Debug> core::fmt::Display for LayoutWarning<Id> {
                 "On the {axis:?} axis, the '{node:?}' `FitContent` node couldn't determine consistent sizes for its `Frac` children, because they add up to more than 100%."
             ),
             LayoutWarning::NotFinite { node, axis } => write!(f,
-                "The {axis:?} size of node '{node:?}' is infinite or NaN."
+                "The {axis:?} size of node '{node:?}' is infinite."
             ),
         }
     }
@@ -504,7 +504,7 @@ pub struct LayoutData<I> {
     pub(crate) chain_previous: Vec<u32>,
     pub(crate) occupied_scratch: Vec<u64>,
     /// The `window_size` of the last solve.
-    pub(crate) window_size: Xy<crate::units::Num>,
+    pub(crate) window_size: Xy<crate::units::Lu>,
     pub(crate) pixel_scale: Option<Lu>,
     pub(crate) placement_scale_changed: bool,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,

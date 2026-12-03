@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use super::sizing_requests;
 #[cfg(not(verus_keep_ghost))]
@@ -22,12 +22,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) trait ValueModel: Declarations {
-    spec fn child_words(&self, child: Self::Id) -> [Num; N_SLOTS];
+    spec fn child_words(&self, child: Self::Id) -> [Lu; N_SLOTS];
 }
 
 pub(crate) struct ChildInputs {
     pub layout: crate::declarations::LayoutParams,
-    pub values: [Num; N_SLOTS],
+    pub values: [Lu; N_SLOTS],
 }
 
 spec fn read_inputs<A: ValueModel + ?Sized>(tree: &A, node: A::Id) -> ChildInputs {
@@ -48,7 +48,7 @@ pub(crate) open spec fn transformed(inputs: ChildInputs) -> bool {
 }
 
 /// A transformed child's two local Finals, its footprint's inputs.
-pub(crate) open spec fn finals(inputs: ChildInputs) -> [Num; 2] {
+pub(crate) open spec fn finals(inputs: ChildInputs) -> [Lu; 2] {
     [inputs.values[slots::slot_index(0, Kind::Final) as int], inputs.values[slots::slot_index(1, Kind::Final) as int]]
 }
 
@@ -60,7 +60,7 @@ pub(crate) open spec fn finals_agree(a: ChildInputs, b: ChildInputs) -> bool {
 /// A word of a child as its parent sees it: its footprint along the
 /// parent's `vertical` for a transformed child's content and Final, its
 /// own word (`input_word`) otherwise.
-pub(crate) open spec fn seen_word<F: fill::FloatModel>(inputs: ChildInputs, vertical: bool, kind: Kind) -> Num {
+pub(crate) open spec fn seen_word<F: fill::FloatModel>(inputs: ChildInputs, vertical: bool, kind: Kind) -> Lu {
     if transformed(inputs) && (kind is Regular || kind is Final) {
         F::footprint_value(inputs.layout.outline, inputs.layout.transform.unwrap().linear, finals(inputs), vertical)
     } else { input_word(inputs, vertical, kind) }
@@ -71,11 +71,11 @@ pub(crate) open spec fn declaration(inputs: ChildInputs, vertical: bool, kind: K
     else { sizing_requests::resolved_size(inputs.layout, axis_of(inputs, vertical), kind) }
 }
 
-pub(crate) open spec fn input_word(inputs: ChildInputs, vertical: bool, kind: Kind) -> Num {
+pub(crate) open spec fn input_word(inputs: ChildInputs, vertical: bool, kind: Kind) -> Lu {
     inputs.values[slots::slot_index(axis_of(inputs, vertical) as usize, kind) as int]
 }
 
-spec fn word<A: ValueModel + ?Sized, F: fill::FloatModel>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Num {
+spec fn word<A: ValueModel + ?Sized, F: fill::FloatModel>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Lu {
     seen_word::<F>(read_inputs(tree, node), vertical, kind)
 }
 
@@ -83,7 +83,7 @@ spec fn excluded(size: Option<Size>, fractions: bool) -> bool {
     size is Some && (size.unwrap() is Fill || fractions && size.unwrap() is Frac)
 }
 
-spec fn bound_input(inputs: ChildInputs, vertical: bool, kind: Kind, fractions: bool) -> Option<Num> {
+spec fn bound_input(inputs: ChildInputs, vertical: bool, kind: Kind, fractions: bool) -> Option<Lu> {
     if declaration(inputs, vertical, kind).is_some() && !excluded(declaration(inputs, vertical, kind), fractions) {
         Some(input_word(inputs, vertical, kind))
     } else {
@@ -93,7 +93,7 @@ spec fn bound_input(inputs: ChildInputs, vertical: bool, kind: Kind, fractions: 
 
 spec fn bound<A: ValueModel + ?Sized>(
     tree: &A, node: A::Id, vertical: bool, kind: Kind, fractions: bool,
-) -> Option<Num> {
+) -> Option<Lu> {
     bound_input(read_inputs(tree, node), vertical, kind, fractions)
 }
 
@@ -109,9 +109,9 @@ pub(crate) closed spec fn has_fill<A: ValueModel + ?Sized>(tree: &A, node: A::Id
 
 pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
     inputs: ChildInputs, vertical: bool, fractions: bool,
-) -> Num {
+) -> Lu {
     let size = if excluded(declaration(inputs, vertical, Kind::Regular), fractions) {
-        Num::ZERO
+        Lu::ZERO
     } else {
         seen_word::<F>(inputs, vertical, Kind::Regular)
     };
@@ -127,12 +127,12 @@ pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
 
 pub(crate) closed spec fn before_growth<A: ValueModel + ?Sized, F: fill::FloatModel>(
     tree: &A, node: A::Id, vertical: bool, fractions: bool,
-) -> Num {
+) -> Lu {
     inputs_before_growth::<F>(read_inputs(tree, node), vertical, fractions)
 }
 
 pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
-    inputs: ChildInputs, vertical: bool, weight: Num,
+    inputs: ChildInputs, vertical: bool, weight: Lu,
 ) -> Terms<FillNumber<F>> {
     if inputs_use_fill(inputs, vertical) {
         let content = if excluded(declaration(inputs, vertical, Kind::Regular), false) {
@@ -160,15 +160,15 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
 /// and that content is positive. An empty item keeps its weight: it is
 /// capped at nothing anyway, and a zero weight would leave a share of zero
 /// for the items frozen before it.
-pub(crate) open spec fn content_weight<F: fill::FloatModel>(by_content: bool, content: Option<Num>, weight: Num) -> Num {
+pub(crate) open spec fn content_weight<F: fill::FloatModel>(by_content: bool, content: Option<Lu>, weight: Lu) -> Lu {
     match content {
-        Some(size) if by_content && F::less(Num::ZERO, size) => F::product(weight, size),
+        Some(size) if by_content && F::less(Lu::ZERO, size) => F::product(weight, size),
         _ => weight,
     }
 }
 
 pub(crate) closed spec fn planned_terms<A: ValueModel + ?Sized, F: fill::FloatModel>(
-    tree: &A, node: A::Id, vertical: bool, weight: Num,
+    tree: &A, node: A::Id, vertical: bool, weight: Lu,
 ) -> Terms<FillNumber<F>> {
     inputs_fill_terms::<F>(read_inputs(tree, node), vertical, weight)
 }
@@ -183,13 +183,13 @@ pub(crate) trait Values: ValueModel {
         ensures *words == self.child_words(node),
         no_unwind
     ))]
-    fn words(&self, node: Self::Id) -> &[Num; N_SLOTS];
+    fn words(&self, node: Self::Id) -> &[Lu; N_SLOTS];
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns word::<A, F>(tree, node, vertical, kind), no_unwind))]
-fn read<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Num {
+fn read<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Lu {
     let params = tree.params(node);
     if let Some(transform) = params.transform {
         if matches!(kind, Kind::Regular | Kind::Final) {
@@ -241,7 +241,7 @@ fn skips(size: Option<Size>, fractions: bool) -> bool {
     ensures result == bound(tree, node, vertical, kind, fractions),
     no_unwind
 ))]
-fn read_bound<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind, fractions: bool) -> Option<Num> {
+fn read_bound<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind, fractions: bool) -> Option<Lu> {
     let declared = declared_size(tree, node, vertical, kind);
     if declared.is_some() && !skips(declared, fractions) {
         Some(read::<A, F>(tree, node, vertical, kind))
@@ -262,9 +262,9 @@ pub(crate) fn any_fill<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns before_growth::<A, F>(tree, node, vertical, fractions), no_unwind))]
-pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, fractions: bool) -> Num {
+pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, fractions: bool) -> Lu {
     let declared = declared_size(tree, node, vertical, Kind::Regular);
-    let size = if skips(declared, fractions) { Num::ZERO } else { read::<A, F>(tree, node, vertical, Kind::Regular) };
+    let size = if skips(declared, fractions) { Lu::ZERO } else { read::<A, F>(tree, node, vertical, Kind::Regular) };
     let min = read_bound::<A, F>(tree, node, vertical, Kind::Min, fractions);
     let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, fractions);
     let size = match max { Some(max) => F::min(size, max), None => size };
@@ -274,7 +274,7 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns planned_terms::<A, F>(tree, node, vertical, weight), no_unwind))]
-pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: Num) -> Terms<FillNumber<F>> {
+pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: Lu) -> Terms<FillNumber<F>> {
     if any_fill(tree, node, vertical) {
         let declared = declared_size(tree, node, vertical, Kind::Regular);
         let content = if skips(declared, false) { None } else { Some(read::<A, F>(tree, node, vertical, Kind::Regular)) };
@@ -284,7 +284,7 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
             let capped = content.is_some() && skips(declared_size(tree, node, vertical, Kind::Max), false);
             let weight = match content {
                 Some(size) if matches!(tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
-                    && F::below(Num::ZERO, size) => F::multiply(weight, size),
+                    && F::below(Lu::ZERO, size) => F::multiply(weight, size),
                 _ => weight,
             };
             Terms::Constrained(FillNumber::new(weight), FillChild::new_with::<F>(content, min, max, capped, weight))
@@ -316,7 +316,7 @@ pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Ki
 
 /// A child's fill terms read only its layout, flag bits and `fill_reads`
 /// words.
-pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: Num)
+pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: Lu)
     requires
         super::sizing_finish::same_fields(a.layout, b.layout), transformed(a) ==> finals_agree(a, b),
         forall|kind: Kind| #[trigger] fill_reads(a, vertical, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),

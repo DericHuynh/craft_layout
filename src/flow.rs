@@ -1,9 +1,9 @@
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use crate::*;
 
 #[inline]
-pub(crate) fn margins(params: &LayoutParams, axis: Axis) -> [Num; 2] {
+pub(crate) fn margins(params: &LayoutParams, axis: Axis) -> [Lu; 2] {
     params.margin[axis].map(Margin::length)
 }
 
@@ -18,19 +18,19 @@ pub(crate) mod wrap_metrics;
 pub(crate) struct SolverLine<'a, T: ?Sized, const MARKS_READY: bool> {
     tree: &'a T,
     axis: Axis,
-    spacing: Num,
+    spacing: Lu,
 }
 
 impl<'a, T: ?Sized, const MARKS_READY: bool> SolverLine<'a, T, MARKS_READY> {
     #[inline(always)]
-    pub(crate) fn new(tree: &'a T, axis: Axis, spacing: Num) -> Self {
+    pub(crate) fn new(tree: &'a T, axis: Axis, spacing: Lu) -> Self {
         Self { tree, axis, spacing }
     }
 }
 
 impl<T: Solve + ?Sized, const MARKS_READY: bool> LineModel for SolverLine<'_, T, MARKS_READY> {
     type Id = T::NodeId;
-    type Metric = Num;
+    type Metric = Lu;
 }
 
 impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T, MARKS_READY> {
@@ -57,7 +57,7 @@ impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T
     }
 
     #[inline]
-    fn extent(&self, child: Self::Id, base: bool) -> Num {
+    fn extent(&self, child: Self::Id, base: bool) -> Lu {
         // Its size as the line sees it (its own axis, or its footprint);
         // its margins on the line's.
         let size = if base {
@@ -70,23 +70,23 @@ impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T
     }
 
     #[inline]
-    fn cross_extent(&self, child: Self::Id) -> Num {
+    fn cross_extent(&self, child: Self::Id) -> Lu {
         let axis = self.axis.other();
         let [start, end] = margins(self.tree.node_layout_params(child), axis);
         with_margin(self.tree.pre_grow_size(child, axis), start + end)
     }
 
     #[inline]
-    fn empty_extent(&self) -> Num { Num::ZERO }
+    fn empty_extent(&self) -> Lu { Lu::ZERO }
 
     #[inline]
-    fn append_extent(&self, main: Num, extent: Num) -> Num { wrap_lines::extend_main(main, self.spacing, extent) }
+    fn append_extent(&self, main: Lu, extent: Lu) -> Lu { wrap_lines::extend_main(main, self.spacing, extent) }
 
     #[inline]
-    fn max_cross(&self, cross: Num, extent: Num) -> Num { cross.max(extent) }
+    fn max_cross(&self, cross: Lu, extent: Lu) -> Lu { cross.max(extent) }
 
     #[inline]
-    fn exceeds_limit(&self, main: Num, limit: Num) -> bool { wrap_lines::beyond_limit(main, limit) }
+    fn exceeds_limit(&self, main: Lu, limit: Lu) -> bool { wrap_lines::beyond_limit(main, limit) }
 }
 
 pub(crate) struct WrapRecords<'a, T: ?Sized> {

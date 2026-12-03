@@ -1,7 +1,7 @@
 //! Compact input lists for intrinsic sizing in settled Free and Stack graphs.
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::{ChildrenLayout, ContentMeasure, LayoutParams, NodeLayoutData, Size, TextContent};
@@ -26,16 +26,16 @@ pub(super) struct StackFit {
 struct Recipe {
     lo: u32,
     hi: u32,
-    padding: Num,
-    gaps: Num,
+    padding: Lu,
+    gaps: Lu,
     sum: bool,
-    repeated: Option<(Num, u32)>,
+    repeated: Option<(Lu, u32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Input {
     operand: u64,
-    margin: Num,
+    margin: Lu,
     words: u8,
 }
 
@@ -51,7 +51,7 @@ impl StackFit {
         records: &[NodeLayoutData],
         node: usize,
         axis: Axis,
-    ) -> Option<Num> {
+    ) -> Option<Lu> {
         let index = *self.by_axis.get(2 * node + axis.index())? as usize;
         if index == 0 {
             return None;
@@ -63,7 +63,7 @@ impl StackFit {
             if recipe.sum {
                 RustFloat::from_units(RustFloat::to_units(value) * count as i128)
             } else {
-                value * Num::count_wide(count as u128)
+                value * Lu::count_wide(count as u128)
             }
         } else {
             let input = &self.inputs[recipe.lo as usize..recipe.hi as usize];
@@ -76,12 +76,12 @@ impl StackFit {
             if recipe.sum {
                 RustFloat::from_units(values.map(RustFloat::to_units).sum::<i128>())
             } else {
-                values.fold(Num::ZERO, Num::max)
+                values.fold(Lu::ZERO, Lu::max)
             }
         };
         Some(sizing_finish::intrinsic_extent::<RustFloat>(
             children,
-            Num::ZERO,
+            Lu::ZERO,
             recipe.gaps,
             recipe.padding,
         ))
@@ -135,7 +135,7 @@ impl StackFit {
     ) -> Result<Option<Recipe>, BatchLayoutError> {
         // An overlay or a stack: the recipe's specializations.
         let (sum, gaps, free) = if matches!(params.children_layout, ChildrenLayout::Free) {
-            (false, Num::ZERO, true)
+            (false, Lu::ZERO, true)
         } else if let Some(stack) = crate::arrangement::stack(&params.children_layout) {
             let gaps = if stack.axis == axis {
                 sizing_finish::stack_gap_total::<RustFloat>(
@@ -143,7 +143,7 @@ impl StackFit {
                     frame.records[row].n_placed_children,
                 )
             } else {
-                Num::ZERO
+                Lu::ZERO
             };
             (stack.axis == axis, gaps, false)
         } else {
@@ -167,12 +167,12 @@ impl StackFit {
             // the same maximum.
             if !sum
                 && input.words == LITERAL
-                && input.margin == Num::ZERO
-                && Num::from_bits(input.operand) > Num::ZERO
+                && input.margin == Lu::ZERO
+                && Lu::from_bits(input.operand) > Lu::ZERO
                 && self.inputs.len() > lo as usize
                 && self.inputs.last().is_some_and(|previous| {
                     previous.words == LITERAL
-                        && previous.margin == Num::ZERO
+                        && previous.margin == Lu::ZERO
                         && previous.operand == input.operand
                 })
             {
@@ -199,20 +199,20 @@ impl StackFit {
     }
 }
 
-fn repeat_sum(input: &[Input]) -> Option<(Num, u32)> {
+fn repeat_sum(input: &[Input]) -> Option<(Lu, u32)> {
     let count = u32::try_from(input.len()).ok()?;
     if !(8..=(1 << 24)).contains(&count) {
         return None;
     }
     let literal = input[0].operand;
-    let value = Num::from_bits(literal);
+    let value = Lu::from_bits(literal);
     // Sums of units are exact, so a run of one positive literal sums to
     // the literal times the count while that is finite.
-    if value <= Num::ZERO
-        || !(value * Num::count_wide(count as u128)).is_finite()
+    if value <= Lu::ZERO
+        || !(value * Lu::count_wide(count as u128)).is_finite()
         || !input
             .iter()
-            .all(|row| row.words == LITERAL && row.margin == Num::ZERO && row.operand == literal)
+            .all(|row| row.words == LITERAL && row.margin == Lu::ZERO && row.operand == literal)
     {
         return None;
     }
@@ -239,7 +239,7 @@ impl Input {
             words |= MAX;
         }
         let margin = if free {
-            Num::ZERO
+            Lu::ZERO
         } else {
             let [start, end] = crate::flow::margins(params, axis);
             start + end
@@ -261,24 +261,24 @@ impl Input {
     }
 
     #[inline(always)]
-    fn extent(self, records: &[NodeLayoutData], regular: usize, min: usize, max: usize) -> Num {
+    fn extent(self, records: &[NodeLayoutData], regular: usize, min: usize, max: usize) -> Lu {
         let size = match self.words {
-            LITERAL => Num::from_bits(self.operand),
-            0 => Num::ZERO,
+            LITERAL => Lu::from_bits(self.operand),
+            0 => Lu::ZERO,
             REGULAR => records[self.operand as usize].values[regular],
             words => {
                 let values = &records[self.operand as usize].values;
                 let size = if words & REGULAR != 0 {
                     values[regular]
                 } else {
-                    Num::ZERO
+                    Lu::ZERO
                 };
                 let min = (words & MIN != 0).then(|| values[min]);
                 let max = (words & MAX != 0).then(|| values[max]);
                 sizing_finish::clamp::<RustFloat>(size, min, max)
             }
         };
-        if self.margin == Num::ZERO {
+        if self.margin == Lu::ZERO {
             size
         } else {
             size + self.margin

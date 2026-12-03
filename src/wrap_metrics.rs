@@ -1,7 +1,7 @@
 //! A wrap child stores its line's Fill share and cross extent independently.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::{Num, Word};
+use crate::units::{Lu, Word};
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -210,7 +210,7 @@ pub(crate) fn publish_metrics<S: LineCache + ?Sized>(
     no_unwind
 ))]
 pub(crate) fn publish_line<S: LineCache + ?Sized, F: FrameFloat>(
-    cache: &mut S, first: Option<S::Id>, stop: Option<S::Id>, metric: Metric, value: Num,
+    cache: &mut S, first: Option<S::Id>, stop: Option<S::Id>, metric: Metric, value: Lu,
 ) {
     publish_metrics(cache, first, stop, metric, F::bits(value));
 }
@@ -222,18 +222,18 @@ mod tests {
     #[test]
     fn pending_wrap_metrics_read_zero() {
         let mut words = INITIAL_WORDS;
-        let share = Num::px(12).to_bits();
-        let infinity = Num::NEG_INFINITY.to_bits();
+        let share = Lu::px(12).to_bits();
+        let infinity = Lu::NEG_INFINITY.to_bits();
         store_metric(&mut words, Metric::Share, share);
         store_metric(&mut words, Metric::Cross, infinity);
 
         for (metric, bits) in [(Metric::Share, share), (Metric::Cross, infinity)] {
             let read = |producer_solved| {
-                ready_metric(producer_solved, metric).map_or(Num::ZERO, |ready| {
-                    Num::from_bits(read_metric(&words, ready))
+                ready_metric(producer_solved, metric).map_or(Lu::ZERO, |ready| {
+                    Lu::from_bits(read_metric(&words, ready))
                 })
             };
-            assert_eq!(read(false), Num::ZERO);
+            assert_eq!(read(false), Lu::ZERO);
             assert_eq!(read(true).to_bits(), bits);
         }
     }

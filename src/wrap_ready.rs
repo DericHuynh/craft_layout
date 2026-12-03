@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size};
@@ -121,7 +121,7 @@ fn following<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opti
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Num {
+fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Lu {
     let [start, end] = *params.margin.component(axis);
     F::margin(start).add(F::margin(end))
 }
@@ -129,7 +129,7 @@ fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Num {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn with_margin(size: Num, margin: Num) -> Num { if margin.0 == 0 { size } else { size.add(margin) } }
+fn with_margin(size: Lu, margin: Lu) -> Lu { if margin.0 == 0 { size } else { size.add(margin) } }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -156,7 +156,7 @@ fn starts_on_cross(params: &LayoutParams, cross: Axis) -> bool {
         forall |id: T::Id| #[trigger] final(tree).layout_params(id) == old(tree).layout_params(id),
     no_unwind
 ))]
-fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32, cross: Axis, extent: Num, level: u16, has_fills: bool) -> bool {
+fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32, cross: Axis, extent: Lu, level: u16, has_fills: bool) -> bool {
     let bits = T::Float::bits(extent);
     let mut ready = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -173,7 +173,7 @@ fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::I
             let params = tree.params(child);
             if matches!(params.size.component(cross), Size::Fill) {
                 let margin = margin::<T::Float>(params, cross);
-                Some(if margin.0 == 0 { extent } else { T::Float::max(extent.sub(margin), Num::ZERO) })
+                Some(if margin.0 == 0 { extent } else { T::Float::max(extent.sub(margin), Lu::ZERO) })
             } else { None }
         } else { None };
         let data = tree.edit(child);
@@ -216,7 +216,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     let (pad_start, pad_end) = ((pad_start), (pad_end));
     let main_final = slot_index(axis, Kind::Final);
     let cross_regular = slot_index(cross, Kind::Regular);
-    let limit = T::Float::max(data.values[main_final].sub(pad_start.add(pad_end)), Num::ZERO);
+    let limit = T::Float::max(data.values[main_final].sub(pad_start.add(pad_end)), Lu::ZERO);
     if !T::Float::finite(limit) { return; }
     let head = first(tree, parent);
     let mut next = head;
@@ -272,7 +272,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         has_fills |= fill;
         { direct_start &= starts_on_cross(params, cross); }
         let base = with_margin(record.values[main_final], margin::<T::Float>(params, axis));
-        let preferred = if fill { Num::ZERO } else { record.values[cross_regular] };
+        let preferred = if fill { Lu::ZERO } else { record.values[cross_regular] };
         let rise = with_margin(preferred, margin::<T::Float>(params, cross));
         if !T::Float::finite(base) || !T::Float::finite(rise) { return; }
         children = children.saturating_add(1);
@@ -295,9 +295,9 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     let mut head_of_line = head;
     let mut next = head;
     let mut count = 0u32;
-    let mut width = Num::ZERO;
-    let mut height = Num::ZERO;
-    let mut total = Num::ZERO;
+    let mut width = Lu::ZERO;
+    let mut height = Lu::ZERO;
+    let mut total = Lu::ZERO;
     let mut all_ready = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant tree.order() == old(tree).order(), tree.order().ordered(),
@@ -311,7 +311,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         let params = tree.params(child);
         let record = tree.record(child);
         let base = with_margin(record.values[main_final], margin::<T::Float>(params, axis));
-        let preferred = if matches!(params.size.component(cross), Size::Fill) { Num::ZERO } else { record.values[cross_regular] };
+        let preferred = if matches!(params.size.component(cross), Size::Fill) { Lu::ZERO } else { record.values[cross_regular] };
         let rise = with_margin(preferred, margin::<T::Float>(params, cross));
         let combined = if count == 0 { base } else { wrap_lines::extend_main(width, spacing, base) };
         if count != 0 && wrap_lines::beyond_limit(combined, limit) {
@@ -324,7 +324,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
             total = total.add(height);
             total = total.add(line_spacing);
             width = base;
-            height = T::Float::max(Num::ZERO, rise);
+            height = T::Float::max(Lu::ZERO, rise);
             count = 1;
         } else {
             width = combined;
@@ -343,7 +343,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
             if direct_start { data.prepared_placement |= NodeLayoutData::PREPARED_WRAP_START; }
         }
     }
-    data.publish_slot(slot_index(axis, Kind::EvenShare), Num::ZERO);
+    data.publish_slot(slot_index(axis, Kind::EvenShare), Lu::ZERO);
     data.publish_slot(slot_index(cross, Kind::Flow), total);
     {
         // (dependency levels are no longer stored)
@@ -565,7 +565,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     if !T::Float::finite(parent_size) { return None; }
     let [pad_start, pad_end] = *params.padding.component(axis);
     let (pad_start, pad_end) = ((pad_start), (pad_end));
-    let limit = T::Float::max(parent_size.sub(pad_start.add(pad_end)), Num::ZERO);
+    let limit = T::Float::max(parent_size.sub(pad_start.add(pad_end)), Lu::ZERO);
     if !T::Float::finite(limit) { return None; }
     let mut parent_data = T::empty_record();
     crate::prepare_nodes::seed_pixels::<T::Float>(&mut parent_data, params, None);
@@ -585,9 +585,9 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     let mut later_line = false;
     let mut count = 0u32;
     let mut population = 0u32;
-    let mut width = Num::ZERO;
-    let mut height = Num::ZERO;
-    let mut total = Num::ZERO;
+    let mut width = Lu::ZERO;
+    let mut height = Lu::ZERO;
+    let mut total = Lu::ZERO;
     let mut has_spans = false;
     let mut has_fills = false;
     // A run of zero margins can publish its cross Fill sizes without rereading them.
@@ -613,7 +613,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         let main = main;
         let other = match *p.size.component(cross) {
             Size::Pixels(other) => other,
-            Size::Fill => { has_fills = true; Num::ZERO },
+            Size::Fill => { has_fills = true; Lu::ZERO },
             _ => return None,
         };
         if p.disabled || p.free_placement || !independent(p, axis) || !independent(p, cross)
@@ -685,7 +685,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
             total = total.add(height);
             total = total.add(line_spacing);
             width = base;
-            height = T::Float::max(Num::ZERO, rise);
+            height = T::Float::max(Lu::ZERO, rise);
             count = 1;
             line_zero_margins = zero_margins;
         } else {
@@ -727,7 +727,7 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     if has_spans { parent_data.flags.0 |= NodeFlags::GRID_SPANS; }
     if has_fills { parent_data.flags.0 |= NodeFlags::flex_child(cross); }
     parent_data.n_placed_children = population;
-    parent_data.publish_slot(slot_index(axis, Kind::EvenShare), Num::ZERO);
+    parent_data.publish_slot(slot_index(axis, Kind::EvenShare), Lu::ZERO);
     parent_data.publish_slot(slot_index(cross, Kind::Flow), total);
     {
         // (dependency levels are no longer stored)
@@ -758,9 +758,9 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
 ))]
 fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     tree: &mut T, parent: T::Id, mut next: Option<T::Id>, mut count: u32,
-    cross: Num, mut line_start: bool, zero_margins: bool,
+    cross: Lu, mut line_start: bool, zero_margins: bool,
     run: &mut Option<PackedRun<T::Id>>,
-    spacing: Num,
+    spacing: Lu,
 ) -> bool {
     let mut first = true;
     #[cfg(verus_keep_ghost)]
@@ -797,12 +797,12 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
         let (x, y, fill) = match (params.size.x, params.size.y) {
             (Size::Pixels(x), Size::Pixels(y)) => ((x), (y), false),
             (Size::Pixels(x), Size::Fill) if matches!(cross_axis, Y) => {
-                let margin = if zero_margins { Num::ZERO } else { margin::<T::Float>(params, Y) };
-                ((x), if T::Float::is_zero(margin) { cross } else { T::Float::max(T::Float::subtract(cross, margin), Num::ZERO) }, true)
+                let margin = if zero_margins { Lu::ZERO } else { margin::<T::Float>(params, Y) };
+                ((x), if T::Float::is_zero(margin) { cross } else { T::Float::max(T::Float::subtract(cross, margin), Lu::ZERO) }, true)
             }
             (Size::Fill, Size::Pixels(y)) if matches!(cross_axis, X) => {
-                let margin = if zero_margins { Num::ZERO } else { margin::<T::Float>(params, X) };
-                (if T::Float::is_zero(margin) { cross } else { T::Float::max(T::Float::subtract(cross, margin), Num::ZERO) }, (y), true)
+                let margin = if zero_margins { Lu::ZERO } else { margin::<T::Float>(params, X) };
+                (if T::Float::is_zero(margin) { cross } else { T::Float::max(T::Float::subtract(cross, margin), Lu::ZERO) }, (y), true)
             }
             _ => return false,
         };

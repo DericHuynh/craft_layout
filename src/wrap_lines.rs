@@ -1,7 +1,7 @@
 //! Shared greedy sizing and marked replay of a wrapping line.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -14,7 +14,7 @@ use vstd::prelude::*;
 use alloc::vec::Vec;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct WrapLine<I, M = Num> {
+pub struct WrapLine<I, M = Lu> {
     pub next: Option<I>,
     pub count: u32,
     // The line summary proof also records the accumulated main extent.
@@ -101,18 +101,18 @@ pub trait LineSource: LineModel {
     fn exceeds_limit(&self, main: Self::Metric, limit: Self::Metric) -> bool;
 }
 
-/// Keep the binary32 additions in the same order in both line producers.
+/// The same additions in the same order in both line producers.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn extend_main(main: Num, spacing: Num, extent: Num) -> Num {
+pub(crate) fn extend_main(main: Lu, spacing: Lu, extent: Lu) -> Lu {
     main.add(spacing).add(extent)
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub(crate) fn beyond_limit(main: Num, limit: Num) -> bool { main.0 > limit.0 }
+pub(crate) fn beyond_limit(main: Lu, limit: Lu) -> bool { main.0 > limit.0 }
 
 /// Fresh sizing tests the margin-inclusive, pre-Fill main extent. Replay
 /// ignores the fitting limit and uses the marked starts and resolved main sizes.

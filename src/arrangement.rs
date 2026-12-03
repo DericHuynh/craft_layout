@@ -24,7 +24,7 @@
 //! are all computed from `layout_reads`, not written per mode.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 use crate::Arrange;
@@ -91,7 +91,7 @@ pub(crate) struct Overlay;
 pub(crate) struct Sequence {
     pub axis: Axis,
     pub arrange: Arrange,
-    pub spacing: Num,
+    pub spacing: Lu,
     pub lines: Option<Lines>,
 }
 
@@ -106,8 +106,8 @@ pub(crate) struct Sequence {
 pub(crate) struct Grid<'a> {
     pub columns: &'a MainAxisCellSize,
     pub main_axis: Axis,
-    pub spacing_x: Num,
-    pub spacing_y: Num,
+    pub spacing_x: Lu,
+    pub spacing_y: Lu,
     pub backfill: bool,
     pub lanes: bool,
     pub sized_x: bool,
@@ -507,7 +507,7 @@ pub(crate) fn counted_axis_of(layout: &ChildrenLayout) -> Option<Axis> {
 pub(crate) struct Stack {
     pub(crate) axis: Axis,
     pub(crate) arrange: Arrange,
-    pub(crate) spacing: Num,
+    pub(crate) spacing: Lu,
 }
 
 /// A wrapping sequence's policies (`wrap`).
@@ -517,7 +517,7 @@ pub(crate) struct Stack {
 pub(crate) struct Wrap {
     pub(crate) axis: Axis,
     pub(crate) arrange: Arrange,
-    pub(crate) spacing: Num,
+    pub(crate) spacing: Lu,
     pub(crate) lines: Lines,
 }
 

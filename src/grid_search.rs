@@ -1,7 +1,7 @@
 // The production row-major scanner and its checked loop invariants.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 
@@ -1176,8 +1176,8 @@ impl GridRows {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-    pub(crate) fn as_float(self) -> Num {
-        match self { Self::Narrow(rows) => Num::count_wide(rows as u128), Self::Wide(rows) => Num::count_wide(rows) }
+    pub(crate) fn as_float(self) -> Lu {
+        match self { Self::Narrow(rows) => Lu::count_wide(rows as u128), Self::Wide(rows) => Lu::count_wide(rows) }
     }
 }
 

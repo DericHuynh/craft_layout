@@ -1,7 +1,7 @@
 //! Grid side state read by sizing and placement.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -269,7 +269,7 @@ pub fn published_cell(words: [crate::units::Word; 2]) -> (crate::units::Word, cr
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct WidthKey {
-    pub(crate) tracks: Num,
+    pub(crate) tracks: Lu,
     pub(crate) columns: usize,
 }
 
@@ -277,7 +277,7 @@ pub(crate) struct WidthKey {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait WidthRounding {
     #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures key.columns > 0, no_unwind))]
-    fn floor_columns(quotient: Num) -> WidthKey;
+    fn floor_columns(quotient: Lu) -> WidthKey;
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -286,10 +286,10 @@ pub(crate) struct RustWidthRounding;
 #[cfg(not(verus_keep_ghost))]
 impl WidthRounding for RustWidthRounding {
     #[inline(always)]
-    fn floor_columns(quotient: Num) -> WidthKey {
+    fn floor_columns(quotient: Lu) -> WidthKey {
         let whole = if quotient.is_finite() { quotient.0.div_euclid(crate::units::PER_PX) } else if quotient.0 > 0 { i64::MAX } else { 0 };
         let columns = (whole.max(1) as u128).min(usize::MAX as u128) as usize;
-        WidthKey { tracks: Num::count_wide(columns as u128), columns }
+        WidthKey { tracks: Lu::count_wide(columns as u128), columns }
     }
 }
 
@@ -299,10 +299,10 @@ impl WidthRounding for RustWidthRounding {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures key.columns > 0, no_unwind))]
-pub(crate) fn width_key<M: WidthRounding>(inner: Num, width: Num, gap: Num) -> WidthKey {
+pub(crate) fn width_key<M: WidthRounding>(inner: Lu, width: Lu, gap: Lu) -> WidthKey {
     let step = width.add(gap);
     if step.0 == 0 {
-        WidthKey { tracks: Num::ONE, columns: 1 }
+        WidthKey { tracks: Lu::ONE, columns: 1 }
     } else {
         M::floor_columns((inner.add(gap)).div(step))
     }

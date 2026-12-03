@@ -1,7 +1,7 @@
 //! A forced warm sweep can compute an independent Wrap leaf roster together.
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Axis, DirectSize, Frame, Host, Kind, LayoutData, Node, NodeFlags, NodeKey, NodeLayoutData, Size, Kernel, slot_index, warm::WarmSlot};
@@ -21,8 +21,8 @@ pub(super) struct Program {
 struct Run {
     parent: usize,
     axis: Axis,
-    spacing: Num,
-    line_spacing: Num,
+    spacing: Lu,
+    line_spacing: Lu,
     start: usize,
     end: usize,
 }
@@ -30,9 +30,9 @@ struct Run {
 #[derive(Debug, Clone)]
 struct Leaf {
     row: u32,
-    main: Num,
+    main: Lu,
     // The other inputs are nonnegative finite pixel declarations.
-    cross: Num,
+    cross: Lu,
 }
 
 #[derive(Clone, Copy)]
@@ -152,7 +152,7 @@ impl Program {
                     edits.try_reserve(2).ok()?;
                     edits.push((regular, Edit::Covered));
                     edits.push((final_rank, Edit::Covered));
-                    Num::px(-1)
+                    Lu::px(-1)
                 }
                 _ => return None,
             };
@@ -204,9 +204,9 @@ impl Program {
                 .checked_add(leaves.len())
                 .is_some_and(|end| end <= u32::MAX as usize);
         let mut start = 0;
-        let mut width = Num::ZERO;
-        let mut cross = Num::ZERO;
-        let mut total = Num::ZERO;
+        let mut width = Lu::ZERO;
+        let mut cross = Lu::ZERO;
+        let mut total = Lu::ZERO;
         for (index, leaf) in leaves.iter().enumerate() {
             let extended = if index == start {
                 leaf.main
@@ -226,7 +226,7 @@ impl Program {
                 total += run.line_spacing;
                 start = index;
                 width = leaf.main;
-                cross = Num::ZERO;
+                cross = Lu::ZERO;
             } else {
                 width = extended;
             }
@@ -248,7 +248,7 @@ impl Program {
             });
         }
         let parent = &mut host.records[run.parent];
-        parent.publish_slot(main_slot, Num::ZERO);
+        parent.publish_slot(main_slot, Lu::ZERO);
         parent.publish_slot(flow_slot, total);
         parent.prepared_placement |= NodeLayoutData::PREPARED_WRAP;
     }
@@ -260,7 +260,7 @@ impl Run {
         records: &mut [NodeLayoutData],
         workspace: &mut PackedStackLeaves<usize>,
         leaves: &[Leaf],
-        cross: Num,
+        cross: Lu,
         later_line: bool,
         pack: bool,
     ) {
@@ -275,7 +275,7 @@ impl Run {
                 record.mark_wrap_start();
             }
             record.parent_flow = [0, cross.to_bits()];
-            let rise = if leaf.cross < Num::ZERO {
+            let rise = if leaf.cross < Lu::ZERO {
                 record.publish_slot(regular, cross);
                 record.publish_slot(final_slot, cross);
                 cross
@@ -314,7 +314,7 @@ fn rank(frame: &Frame, row: usize, axis: Axis, kind: Kind) -> Option<usize> {
     (slot.vertex == vertex).then_some(rank)
 }
 
-fn constant(frame: &Frame, row: usize, axis: Axis, kind: Kind, value: Num) -> bool {
+fn constant(frame: &Frame, row: usize, axis: Axis, kind: Kind, value: Lu) -> bool {
     let index = slot_index(axis, kind);
     frame.vertices.of(row, index).is_some_and(|vertex| frame.ready[vertex])
         && frame.records[row].values[index].to_bits() == value.to_bits()

@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use crate::declarations::{Axis, X};
 use crate::node_data::NodeLayoutData;
 use crate::prepare_frame::FrameFloat;
@@ -29,10 +29,10 @@ use vstd::prelude::*;
 ))]
 pub(crate) fn finite_sizes<F: FrameFloat>(
     axis: Axis,
-    available: Num,
-    fraction: Num,
-    ratio: Num,
-) -> Option<[Num; 2]> {
+    available: Lu,
+    fraction: Lu,
+    ratio: Lu,
+) -> Option<[Lu; 2]> {
     let cross = F::multiply(available, fraction);
     let main = aspect_size::<F>(axis.other(), cross, ratio);
     if !F::finite(cross) || !F::finite(main) {
@@ -47,7 +47,7 @@ pub(crate) fn finite_sizes<F: FrameFloat>(
 
 #[cfg(verus_keep_ghost)]
 verus! {
-    pub(crate) open spec fn written(record: NodeLayoutData, size: [Num; 2], after: NodeLayoutData) -> bool {
+    pub(crate) open spec fn written(record: NodeLayoutData, size: [Lu; 2], after: NodeLayoutData) -> bool {
         let phase = cycle_rules::SOLVED;
         let f0 = cycle_rules::phase_word(record.flags.0, 0, phase);
         let f1 = cycle_rules::phase_word(f0, 1, phase);
@@ -65,7 +65,7 @@ verus! {
     ensures written(*old(record), size, *final(record)),
     no_unwind
 ))]
-fn publish(record: &mut NodeLayoutData, size: [Num; 2]) {
+fn publish(record: &mut NodeLayoutData, size: [Lu; 2]) {
     record.publish_slot(0, size[0]);
     record.publish_slot(1, size[1]);
     record.publish_slot(2, size[0]);
@@ -79,7 +79,7 @@ fn publish(record: &mut NodeLayoutData, size: [Num; 2]) {
         forall |index: int| 0 <= index < final(records)@.len() ==> written(old(records)@[index], size, #[trigger] final(records)@[index]),
     no_unwind
 ))]
-pub(crate) fn publish_run(records: &mut [NodeLayoutData], size: [Num; 2]) {
+pub(crate) fn publish_run(records: &mut [NodeLayoutData], size: [Lu; 2]) {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant records@.len() == old(records)@.len(), index <= records@.len(),
@@ -105,15 +105,15 @@ pub(super) struct RatioRun {
     rows: Range<usize>,
     parent: usize,
     axis: Axis,
-    fraction: Num,
-    ratio: Num,
+    fraction: Lu,
+    ratio: Lu,
 }
 
 #[cfg(not(verus_keep_ghost))]
 impl RatioRun {
     /// Keep exactly the original sequence of independent leaf operations.
     /// Every row reads the same already-available parent Final and then its
-    /// own percentage-axis size. Matching bits preserve signed zeros.
+    /// own percentage-axis size.
     #[inline]
     pub(super) fn compile(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(usize, Self)> {
         let (first, fraction, ratio) = recipe(slots, params)?;
@@ -162,7 +162,7 @@ impl RatioRun {
 }
 
 #[cfg(not(verus_keep_ghost))]
-fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, Num, Num)> {
+fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(WarmSlot, Lu, Lu)> {
     let [f, cross, r, main, ..] = slots else {
         return None;
     };

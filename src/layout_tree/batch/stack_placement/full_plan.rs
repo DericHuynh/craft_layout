@@ -2,12 +2,12 @@
 //! Consume physical leaves in preorder and keep only live ancestor cursors.
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{
-    Axis, ChildrenLayout, Edges, Frame, NodeKey, NodeLayoutData, PlacementWork, Pos, RustFloat,
-    Kernel, Xy, size, stable_edges,
+    Axis, ChildrenLayout, Edges, Frame, NodeKey, NodeLayoutData, PlacementWork, Pos,
+    Kernel, Xy, size,
 };
 use crate::flow::margins;
 use crate::place::stack_line::{after_item, with_margin};
@@ -23,23 +23,23 @@ enum Flow {
 #[derive(Clone, Copy, Debug)]
 struct Style {
     flow: Flow,
-    padding: [Num; 2],
-    spacing: Num,
+    padding: [Lu; 2],
+    spacing: Lu,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Cursor {
     flow: Flow,
-    start: [Num; 2],
-    origin: [Num; 2],
-    spacing: Num,
+    start: [Lu; 2],
+    origin: [Lu; 2],
+    spacing: Lu,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct StackMargins {
-    leading: Num,
-    trailing: Num,
-    cross: Num,
+    leading: Lu,
+    trailing: Lu,
+    cross: Lu,
 }
 
 impl StackMargins {
@@ -58,7 +58,7 @@ impl StackMargins {
     }
 
     fn applies(self) -> bool {
-        self.leading != Num::ZERO || self.trailing != Num::ZERO || self.cross != Num::ZERO
+        self.leading != Lu::ZERO || self.trailing != Lu::ZERO || self.cross != Lu::ZERO
     }
 }
 
@@ -75,7 +75,7 @@ impl Cursor {
     }
 
     #[inline(always)]
-    fn next(&mut self, [width, height]: [Num; 2]) -> Edges {
+    fn next(&mut self, [width, height]: [Lu; 2]) -> Edges {
         let [left, top] = self.start;
         match self.flow {
             Flow::Free => {}
@@ -86,7 +86,7 @@ impl Cursor {
     }
 
     #[inline(always)]
-    fn next_with_margin<const X: bool>(&mut self, size: [Num; 2], margin: StackMargins) -> Edges {
+    fn next_with_margin<const X: bool>(&mut self, size: [Lu; 2], margin: StackMargins) -> Edges {
         let (main, cross) = if X { (0, 1) } else { (1, 0) };
         let leading = with_margin(self.start[main], margin.leading);
         let side_start = with_margin(self.start[cross], margin.cross);
@@ -97,7 +97,7 @@ impl Cursor {
     }
 
     #[inline(always)]
-    fn next_with_flow_margin(&mut self, size: [Num; 2], margin: StackMargins) -> Edges {
+    fn next_with_flow_margin(&mut self, size: [Lu; 2], margin: StackMargins) -> Edges {
         match self.flow {
             Flow::Free => self.next(size),
             Flow::X => self.next_with_margin::<true>(size, margin),
@@ -116,7 +116,7 @@ enum SizeInput {
 #[derive(Clone, Copy, Debug)]
 enum RunSize {
     Varying,
-    Constant([Num; 2]),
+    Constant([Lu; 2]),
     Shared,
 }
 
@@ -158,7 +158,7 @@ fn get_style(frame: &Frame, row: usize) -> Option<Style> {
         return None;
     }
     let (flow, spacing) = match params.children_layout {
-        ChildrenLayout::Free => (Flow::Free, Num::ZERO),
+        ChildrenLayout::Free => (Flow::Free, Lu::ZERO),
         ChildrenLayout::Sequence {
             axis,
             arrange: Arrange::Start,
@@ -206,7 +206,7 @@ fn size_input(frame: &Frame, row: usize, axis: Axis) -> Option<SizeInput> {
         }),
         DirectSize::ParentFillMargins => Some(SizeInput::ParentFillMargins {
             parent,
-            margins: margins(params, axis).map(Num::to_bits),
+            margins: margins(params, axis).map(Lu::to_bits),
         }),
         _ => None,
     }
@@ -244,8 +244,8 @@ impl FullPlan {
             .map(|_| get_style(frame, frame.root))
             .unwrap_or(Some(Style {
                 flow: Flow::Free,
-                padding: [Num::ZERO; 2],
-                spacing: Num::ZERO,
+                padding: [Lu::ZERO; 2],
+                spacing: Lu::ZERO,
             }))?;
         self.root = Some((root.key, root_style));
         if let Some(first) = root.first() {
@@ -316,7 +316,7 @@ impl FullPlan {
             let len = u32::try_from(count).ok()?;
             let size = match inputs {
                 Some([SizeInput::Constant(x), SizeInput::Constant(y)]) => {
-                    RunSize::Constant([Num::from_bits(x), Num::from_bits(y)])
+                    RunSize::Constant([Lu::from_bits(x), Lu::from_bits(y)])
                 }
                 Some(_) => RunSize::Shared,
                 None => RunSize::Varying,
@@ -340,7 +340,7 @@ impl FullPlan {
         let count = (height as usize).checked_add(1)?;
         self.cursors.try_reserve_exact(count).ok()?;
         self.cursors
-            .resize(count, Cursor::at(root_style, [[Num::ZERO; 2]; 2]));
+            .resize(count, Cursor::at(root_style, [[Lu::ZERO; 2]; 2]));
         Some(())
     }
 
@@ -393,8 +393,8 @@ impl FullPlan {
         };
         let root = &mut frame.records[frame.root];
         let [width, height] = size(root);
-        let edges = [[Num::ZERO, width], [Num::ZERO, height]];
-        emit(source, key, root, edges, [Num::ZERO; 2]);
+        let edges = [[Lu::ZERO, width], [Lu::ZERO, height]];
+        emit(source, key, root, edges, [Lu::ZERO; 2]);
         self.cursors[0] = Cursor::at(style, edges);
         for &step in &self.steps {
             match step {
@@ -518,7 +518,7 @@ fn margin_run<A: Kernel<NodeId = NodeKey>, const X: bool, const CLEAN: bool>(
     records: &mut [NodeLayoutData],
     cursor: &mut Cursor,
     margins: &[StackMargins],
-    uniform: Option<[Num; 2]>,
+    uniform: Option<[Lu; 2]>,
 ) {
     if let Some(size) = uniform {
         fixed_run::<A, X, CLEAN, true>(source, keys, records, cursor, size, margins[0]);
@@ -545,7 +545,7 @@ fn fixed_run<
     keys: &[NodeKey],
     records: &mut [NodeLayoutData],
     cursor: &mut Cursor,
-    size: [Num; 2],
+    size: [Lu; 2],
     margin: StackMargins,
 ) {
     let (main, cross) = if X { (0, 1) } else { (1, 0) };
@@ -556,7 +556,7 @@ fn fixed_run<
         cursor.start[cross]
     };
     let side = [side_start, side_start + size[cross]];
-    // Keep the binary32 additions ordered as in after_item().
+    // The additions in after_item()'s order.
     let outer_extent = if MARGINS {
         with_margin(size[main], margin.trailing)
     } else {
@@ -587,7 +587,7 @@ fn emit<A: Kernel<NodeId = NodeKey>>(
     key: NodeKey,
     record: &mut NodeLayoutData,
     raw: Edges,
-    origin: [Num; 2],
+    origin: [Lu; 2],
 ) {
     if record.placement != PlacementWork::Clean {
         record.placement = PlacementWork::Clean;
@@ -600,13 +600,13 @@ fn emit_edges<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     key: NodeKey,
     raw: Edges,
-    [left, top]: [Num; 2],
+    [left, top]: [Lu; 2],
 ) {
-    let [x, y] = stable_edges::<RustFloat>(raw);
-    let [local_x, local_y] = stable_edges::<RustFloat>([
+    let [x, y] = raw;
+    let [local_x, local_y] = [
         raw[0].map(|value| value - left),
         raw[1].map(|value| value - top),
-    ]);
+    ];
     source.write_output_rect(key, Xy::new(x, y), Xy::new(local_x, local_y));
 }
 

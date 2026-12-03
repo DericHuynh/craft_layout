@@ -12,7 +12,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
@@ -206,7 +206,7 @@ mod length_tests {
     use crate::units::Lu;
 
     /// The lines and balanced width of items in pixels, on any length type.
-    fn run<L: Length>(items: &[Num], limit: Num, gap: Num) -> (usize, Num) {
+    fn run<L: Length>(items: &[Lu], limit: Lu, gap: Lu) -> (usize, Lu) {
         let ext: Vec<L> = items.iter().map(|&x| L::from_lu(x)).collect();
         let lines = count_lines(&ext, L::from_lu(limit), L::from_lu(gap));
         (lines, L::to_lu(balanced_limit(&ext, L::from_lu(limit), L::from_lu(gap))))

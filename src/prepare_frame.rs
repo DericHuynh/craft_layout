@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use crate::declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, MainAxisCellSize, Margin, Size, TextContent, Xy, X, Y};
 use crate::node_flags::{NodeFlags, slot_index};
 #[cfg(not(verus_keep_ghost))]
@@ -97,37 +97,37 @@ pub(crate) open spec fn remaining<I>(frame: PrepareFrame<I>) -> nat {
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) trait FrameWords {
-    spec fn word(value: Num) -> crate::units::Word;
-    spec fn decode(word: crate::units::Word) -> Num;
+    spec fn word(value: Lu) -> crate::units::Word;
+    spec fn decode(word: crate::units::Word) -> Lu;
 
     // RustFloat's words are `Lu`'s unit counts (`Lu::to_bits`/`from_bits`),
     // inverse on every value.
-    proof fn word_roundtrip(value: Num)
+    proof fn word_roundtrip(value: Lu)
         ensures Self::decode(Self::word(value)) == value;
 
-    spec fn count_value(count: u32) -> Num;
-    spec fn margin_value(value: Margin) -> Num;
+    spec fn count_value(count: u32) -> Lu;
+    spec fn margin_value(value: Margin) -> Lu;
 
-    spec fn sum(left: Num, right: Num) -> Num;
-    spec fn difference(left: Num, right: Num) -> Num;
-    spec fn product(left: Num, right: Num) -> Num;
-    spec fn quotient(left: Num, right: Num) -> Num;
-    spec fn number_eq(left: Num, right: Num) -> bool;
-    spec fn at_most(left: Num, right: Num) -> bool;
-    spec fn magnitude(value: Num) -> Num;
+    spec fn sum(left: Lu, right: Lu) -> Lu;
+    spec fn difference(left: Lu, right: Lu) -> Lu;
+    spec fn product(left: Lu, right: Lu) -> Lu;
+    spec fn quotient(left: Lu, right: Lu) -> Lu;
+    spec fn number_eq(left: Lu, right: Lu) -> bool;
+    spec fn at_most(left: Lu, right: Lu) -> bool;
+    spec fn magnitude(value: Lu) -> Lu;
 
     /// `value`'s unit count, clamped to ±2^62 (the infinities at the
     /// limits). Sums of units are exact and associative.
-    spec fn units(value: Num) -> int;
+    spec fn units(value: Lu) -> int;
     /// A sum of units in pixels (±infinity at or past the limits).
-    spec fn of_units(units: int) -> Num;
+    spec fn of_units(units: int) -> Lu;
 
     // RustFloat's conversion clamps to the limits (`to_units`).
-    proof fn units_bounded(value: Num)
+    proof fn units_bounded(value: Lu)
         ensures -0x4000_0000_0000_0000 <= Self::units(value) <= 0x4000_0000_0000_0000;
 }
 
-pub(crate) proof fn same_float_word<F: FrameWords>(left: Num, right: Num)
+pub(crate) proof fn same_float_word<F: FrameWords>(left: Lu, right: Lu)
     requires F::word(left) == F::word(right),
     ensures left == right,
 {
@@ -145,60 +145,60 @@ impl<T> FrameWords for T {}
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FrameFloat: FloatBounds + FrameWords + crate::geometry::ShapeFloat {
     #[cfg_attr(verus_keep_ghost, verus_spec(pixels => ensures pixels == Self::margin_value(value), no_unwind))]
-    fn margin(value: Margin) -> Num;
+    fn margin(value: Margin) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::sum(left, right), no_unwind))]
-    fn add(left: Num, right: Num) -> Num;
+    fn add(left: Lu, right: Lu) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::difference(left, right), no_unwind))]
-    fn subtract(left: Num, right: Num) -> Num;
+    fn subtract(left: Lu, right: Lu) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::product(left, right), no_unwind))]
-    fn multiply(left: Num, right: Num) -> Num;
+    fn multiply(left: Lu, right: Lu) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == Self::quotient(left, right), no_unwind))]
-    fn divide(left: Num, right: Num) -> Num;
+    fn divide(left: Lu, right: Lu) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(zero => ensures zero == (crate::units::word_zero(Self::word(value))), no_unwind))]
-    fn is_zero(value: Num) -> bool;
+    fn is_zero(value: Lu) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(nonzero =>
         ensures nonzero == (crate::units::word_positive(Self::word(value))), no_unwind))]
-    fn positive(value: Num) -> bool;
+    fn positive(value: Lu) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(finite => ensures finite == Self::finite_word(value), no_unwind))]
-    fn finite(value: Num) -> bool;
+    fn finite(value: Lu) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(bits => ensures bits == Self::word(value), no_unwind))]
-    fn bits(value: Num) -> crate::units::Word;
+    fn bits(value: Lu) -> crate::units::Word;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value =>
         ensures Self::word(value) == word, value == Self::decode(word), no_unwind
     ))]
-    fn from_word(word: crate::units::Word) -> Num;
+    fn from_word(word: crate::units::Word) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == Self::count_value(count), no_unwind))]
-    fn from_count(count: u32) -> Num;
+    fn from_count(count: u32) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures equal == Self::number_eq(left, right), no_unwind))]
-    fn equal_numbers(left: Num, right: Num) -> bool;
+    fn equal_numbers(left: Lu, right: Lu) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(within => ensures within == Self::at_most(left, right), no_unwind))]
-    fn less_or_equal(left: Num, right: Num) -> bool;
+    fn less_or_equal(left: Lu, right: Lu) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(before =>
         ensures before == (Self::at_most(left, right) && !Self::number_eq(left, right)), no_unwind
     ))]
-    fn less_than(left: Num, right: Num) -> bool;
+    fn less_than(left: Lu, right: Lu) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(abs => ensures abs == Self::magnitude(value), no_unwind))]
-    fn absolute(value: Num) -> Num;
+    fn absolute(value: Lu) -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(units => ensures units as int == Self::units(value), no_unwind))]
-    fn to_units(value: Num) -> i128;
+    fn to_units(value: Lu) -> i128;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == Self::of_units(units as int), no_unwind))]
-    fn from_units(units: i128) -> Num;
+    fn from_units(units: i128) -> Lu;
 }
 
 /// Where units saturate in exact sums.
@@ -207,57 +207,57 @@ pub(crate) const UNIT_LIMIT: i128 = 1 << 62;
 #[cfg(not(verus_keep_ghost))]
 impl FrameFloat for RustFloat {
     #[inline(always)]
-    fn margin(value: Margin) -> Num { value.length() }
+    fn margin(value: Margin) -> Lu { value.length() }
 
     #[inline(always)]
-    fn add(left: Num, right: Num) -> Num { left.add(right) }
+    fn add(left: Lu, right: Lu) -> Lu { left.add(right) }
 
     #[inline(always)]
-    fn subtract(left: Num, right: Num) -> Num { left.sub(right) }
+    fn subtract(left: Lu, right: Lu) -> Lu { left.sub(right) }
 
     #[inline(always)]
-    fn multiply(left: Num, right: Num) -> Num { left.mul(right) }
+    fn multiply(left: Lu, right: Lu) -> Lu { left.mul(right) }
 
     #[inline(always)]
-    fn divide(left: Num, right: Num) -> Num { left.div(right) }
+    fn divide(left: Lu, right: Lu) -> Lu { left.div(right) }
 
     #[inline(always)]
-    fn is_zero(value: Num) -> bool { value.0 == 0 }
+    fn is_zero(value: Lu) -> bool { value.0 == 0 }
 
     #[inline(always)]
-    fn positive(value: Num) -> bool { value.0 > 0 }
+    fn positive(value: Lu) -> bool { value.0 > 0 }
 
     #[inline(always)]
-    fn finite(value: Num) -> bool { value.is_finite() }
+    fn finite(value: Lu) -> bool { value.is_finite() }
 
     #[inline(always)]
-    fn bits(value: Num) -> crate::units::Word { value.to_bits() }
+    fn bits(value: Lu) -> crate::units::Word { value.to_bits() }
 
     #[inline(always)]
-    fn from_word(word: crate::units::Word) -> Num { Num::from_bits(word) }
+    fn from_word(word: crate::units::Word) -> Lu { Lu::from_bits(word) }
 
     #[inline(always)]
-    fn from_count(count: u32) -> Num { Num::count(count) }
+    fn from_count(count: u32) -> Lu { Lu::count(count) }
 
     #[inline(always)]
-    fn equal_numbers(left: Num, right: Num) -> bool { left == right }
+    fn equal_numbers(left: Lu, right: Lu) -> bool { left == right }
 
     #[inline(always)]
-    fn less_or_equal(left: Num, right: Num) -> bool { left <= right }
+    fn less_or_equal(left: Lu, right: Lu) -> bool { left <= right }
 
     #[inline(always)]
-    fn less_than(left: Num, right: Num) -> bool { left < right }
+    fn less_than(left: Lu, right: Lu) -> bool { left < right }
 
     #[inline(always)]
-    fn absolute(value: Num) -> Num { value.abs() }
+    fn absolute(value: Lu) -> Lu { value.abs() }
 
     #[inline(always)]
-    fn to_units(value: Num) -> i128 { (value.0 as i128).clamp(-UNIT_LIMIT, UNIT_LIMIT) }
+    fn to_units(value: Lu) -> i128 { (value.0 as i128).clamp(-UNIT_LIMIT, UNIT_LIMIT) }
 
     #[inline(always)]
-    fn from_units(units: i128) -> Num {
-        if units >= UNIT_LIMIT { Num::INFINITY }
-        else if units <= -UNIT_LIMIT { Num::NEG_INFINITY }
+    fn from_units(units: i128) -> Lu {
+        if units >= UNIT_LIMIT { Lu::INFINITY }
+        else if units <= -UNIT_LIMIT { Lu::NEG_INFINITY }
         else { crate::units::Lu(units as i64) }
     }
 }
@@ -268,7 +268,7 @@ impl FrameFloat for RustFloat {
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct KnownAxis {
     pub axis: Axis,
-    pub size: Num,
+    pub size: Lu,
     // Dependency rank of the Regular slot.
     pub rank: u16,
 }
@@ -280,7 +280,7 @@ pub(crate) struct KnownAxis {
 pub(crate) struct KnownStack {
     pub own: KnownAxis,
     // The main-axis Fill share or the available cross-axis extent.
-    pub child_space: Option<Num>,
+    pub child_space: Option<Lu>,
 }
 
 #[derive(Clone, Copy)]
@@ -292,11 +292,11 @@ pub(crate) struct PrepareFrame<I> {
     pub(crate) node: I,
     pub(crate) next: Option<I>,
     pub(crate) stack_axis: Option<Axis>,
-    pub(crate) spacing: Num,
+    pub(crate) spacing: Lu,
     pub(crate) pixel_fit_axis: Option<Axis>,
-    pub(crate) extent: Num,
+    pub(crate) extent: Lu,
     pub(crate) fit_level: u16,
-    pub(crate) fixed_cross: Option<(Axis, Num)>,
+    pub(crate) fixed_cross: Option<(Axis, Lu)>,
     pub(crate) known: Option<KnownStack>,
     pub(crate) n_placed_children: u32,
     pub(crate) n_nodes: u32,
@@ -317,7 +317,7 @@ impl<I> PrepareFrame<I> {
         no_unwind
     ))]
     pub(crate) fn include_child<F: FrameFloat>(&mut self, params: &LayoutParams, child_nodes: u32, needs_solve: bool,
-        fit_child: Option<(Num, u16)>,
+        fit_child: Option<(Lu, u16)>,
     ) {
         self.n_nodes = cycle_rules::add_count(self.n_nodes, child_nodes);
         if needs_solve {
@@ -382,7 +382,7 @@ pub(crate) fn summarize_child(params: &LayoutParams, n_placed: &mut u32, flags: 
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn pixel_decl<F: FrameWords>(params: LayoutParams, axis: Axis) -> Option<Num> {
+pub(crate) open spec fn pixel_decl<F: FrameWords>(params: LayoutParams, axis: Axis) -> Option<Lu> {
     match if axis is X { params.size.x } else { params.size.y } {
         Size::Pixels(pixels) => Some((pixels)),
         _ => None,
@@ -402,7 +402,7 @@ pub(crate) open spec fn pixel_final<F: FrameFloat>(
     )
 }
 
-pub(crate) open spec fn pixel_slots<F: FrameFloat>(values: [Num; N_SLOTS], axis: Axis) -> (crate::units::Word, crate::units::Word) {
+pub(crate) open spec fn pixel_slots<F: FrameFloat>(values: [Lu; N_SLOTS], axis: Axis) -> (crate::units::Word, crate::units::Word) {
     (F::word(values[cycle_rules::slot_index(axis.index(), Kind::Regular) as int]),
      F::word(values[cycle_rules::slot_index(axis.index(), Kind::Final) as int]))
 }
@@ -437,7 +437,7 @@ proof fn pixel_write_preserves_upper(before: u32, after: u32, index: usize)
 ))]
 fn seed_axis<F: FrameFloat>(
     params: &LayoutParams, axis: Axis, width_grid_axis: Option<Axis>,
-    flags: &mut u32, values: &mut [Num; N_SLOTS],
+    flags: &mut u32, values: &mut [Lu; N_SLOTS],
 ) -> bool {
     let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
     let pixels = pixels;
@@ -482,7 +482,7 @@ fn seed_axis<F: FrameFloat>(
 ))]
 pub(crate) fn seed_pixels<F: FrameFloat>(
     params: &LayoutParams, width_grid_axis: Option<Axis>,
-    flags: &mut u32, values: &mut [Num; N_SLOTS],
+    flags: &mut u32, values: &mut [Lu; N_SLOTS],
 ) -> bool {
     let x = seed_axis::<F>(params, X, width_grid_axis, flags, values);
     let y = seed_axis::<F>(params, Y, width_grid_axis, flags, values);
@@ -530,7 +530,7 @@ pub(crate) fn pixel_fit(params: &LayoutParams, stack_axis: Option<Axis>) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn stack_cross_pixels<F: FrameFloat>(
     params: &LayoutParams, mode: ChildrenLayout,
-) -> Option<(Axis, Num)> {
+) -> Option<(Axis, Lu)> {
     let ChildrenLayout::Sequence { axis, lines: None, arrange: _, spacing: _ } = mode else { return None; };
     let cross = axis.other();
     match *params.size.component(cross) {
@@ -562,13 +562,13 @@ impl<I> PrepareFrame<I> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn publish_fit<F: FrameFloat>(
-    axis: Axis, child_extent: Num, image: Option<Xy<Num>>, stack_axis: Option<Axis>,
-    spacing: Num, count: u32, padding: Num, flags: &mut u32, values: &mut [Num; N_SLOTS],
+    axis: Axis, child_extent: Lu, image: Option<Xy<Lu>>, stack_axis: Option<Axis>,
+    spacing: Lu, count: u32, padding: Lu, flags: &mut u32, values: &mut [Lu; N_SLOTS],
 ) {
-    let own = match image { Some(extent) => F::max(Num::ZERO, *extent.component(axis)), None => Num::ZERO };
+    let own = match image { Some(extent) => F::max(Lu::ZERO, *extent.component(axis)), None => Lu::ZERO };
     let gaps = match stack_axis {
-        Some(main) if main.index() == axis.index() => F::multiply(spacing, F::max(F::subtract(F::from_count(count), Num::ONE), Num::ZERO)),
-        _ => Num::ZERO,
+        Some(main) if main.index() == axis.index() => F::multiply(spacing, F::max(F::subtract(F::from_count(count), Lu::ONE), Lu::ZERO)),
+        _ => Lu::ZERO,
     };
     let index = slot_index(axis, Kind::Regular);
     cycle_rules::publish_finished_slot(flags, values, index, F::add(F::add(F::max(child_extent, own), gaps), padding));

@@ -1,16 +1,16 @@
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Frame, Node, NodeKey};
 use crate::place::placement_modes::{Frame as ParentFrame, StackMath, stack_item, zero_margins};
-use crate::placement_adapter::{stable_edges, stack_style};
+use crate::placement_adapter::stack_style;
 use crate::placement_geometry::{RustFloat, inner_range};
 use crate::placement_work::PlacementWork;
 use crate::solve::{Kind, slot_index};
 use crate::{Arrange, Axis, ChildrenLayout, NodeLayoutData, Pos, Kernel, Xy};
 
-type Edges = [[Num; 2]; 2];
+type Edges = [[Lu; 2]; 2];
 
 mod full_plan;
 
@@ -28,7 +28,7 @@ pub(super) struct StackPlacement {
     snapped_eligible: Option<bool>,
     full_plan: full_plan::FullPlan,
     rows: Vec<(usize, usize)>,
-    edges: Vec<[Num; 4]>,
+    edges: Vec<[Lu; 4]>,
 }
 
 impl StackPlacement {
@@ -80,12 +80,12 @@ impl Frame {
             return true;
         }
         let [width, height] = size(&self.records[self.root]);
-        let root_rect = [[Num::ZERO, width], [Num::ZERO, height]];
+        let root_rect = [[Lu::ZERO, width], [Lu::ZERO, height]];
         if let Some(branch) = publish(
             source,
             self.root,
             root_rect,
-            [Num::ZERO; 2],
+            [Lu::ZERO; 2],
             partial,
             &self.nodes,
             &mut self.records,
@@ -162,7 +162,7 @@ impl Frame {
 }
 
 #[inline(always)]
-fn size(record: &NodeLayoutData) -> [Num; 2] {
+fn size(record: &NodeLayoutData) -> [Lu; 2] {
     [
         record.values[slot_index(Axis::X, Kind::Final)],
         record.values[slot_index(Axis::Y, Kind::Final)],
@@ -174,7 +174,7 @@ fn publish<A: Kernel<NodeId = NodeKey>>(
     source: &mut A,
     row: usize,
     edges: Edges,
-    origin: [Num; 2],
+    origin: [Lu; 2],
     partial: bool,
     nodes: &[Option<Node>],
     records: &mut [NodeLayoutData],
@@ -187,11 +187,11 @@ fn publish<A: Kernel<NodeId = NodeKey>>(
     records[row].placement = PlacementWork::Clean;
     let write = work.writes(!partial);
     if write {
-        let [x, y] = stable_edges::<RustFloat>(edges);
-        let [local_x, local_y] = stable_edges::<RustFloat>([
+        let [x, y] = edges;
+        let [local_x, local_y] = [
             edges[0].map(|edge| edge - origin[0]),
             edges[1].map(|edge| edge - origin[1]),
-        ]);
+        ];
         source.write_output_rect(node.key, Xy::new(x, y), Xy::new(local_x, local_y));
     }
     node.first().map(|_| Branch {
@@ -204,7 +204,7 @@ impl Frame {
     fn place_snapped_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
-        scale: Num,
+        scale: Lu,
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
@@ -235,7 +235,7 @@ impl Frame {
         }
         let [width, height] = size(&self.records[self.root]);
         rows.push((self.root, usize::MAX));
-        edges.push([Num::ZERO, width, Num::ZERO, height]);
+        edges.push([Lu::ZERO, width, Lu::ZERO, height]);
         let mut at = 0;
         while let Some(&(row, _)) = rows.get(at) {
             let parent = at;
@@ -265,7 +265,7 @@ impl Frame {
             let (mut cursor, gap) = if matches!(arrangement, Arrange::Start) {
                 (main_range[0], spacing)
             } else {
-                let mut total = Num::ZERO;
+                let mut total = Lu::ZERO;
                 let mut count = 0u32;
                 let mut next = Some(child);
                 while let Some(row) = next {
@@ -279,7 +279,7 @@ impl Frame {
                     }
                 }
                 if count > 0 {
-                    total += spacing * Num::count_wide(crate::place::stack_line::between_gaps(count) as u128);
+                    total += spacing * Lu::count_wide(crate::place::stack_line::between_gaps(count) as u128);
                 }
                 crate::placement_geometry::line_start_and_gap::<RustFloat>(
                     arrangement,
@@ -320,7 +320,7 @@ impl Frame {
                                 false,
                                 main_range,
                                 child_size[main],
-                                [Num::ZERO; 2],
+                                [Lu::ZERO; 2],
                                 gap,
                             );
                             if x {
@@ -357,13 +357,13 @@ impl Frame {
             let origin = if let Some(&[left, _, top, _]) = edges.get(parent) {
                 [left, top]
             } else {
-                [Num::ZERO; 2]
+                [Lu::ZERO; 2]
             };
-            let [abs_x, abs_y] = stable_edges::<RustFloat>([[left, right], [top, bottom]]);
-            let [local_x, local_y] = stable_edges::<RustFloat>([
+            let [abs_x, abs_y] = [[left, right], [top, bottom]];
+            let [local_x, local_y] = [
                 [left - origin[0], right - origin[0]],
                 [top - origin[1], bottom - origin[1]],
-            ]);
+            ];
             if let Some(node) = self.nodes[row] {
                 self.records[row].placement = PlacementWork::Clean;
                 source.write_output_rect(node.key, Xy::new(abs_x, abs_y), Xy::new(local_x, local_y));

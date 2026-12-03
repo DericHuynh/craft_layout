@@ -1,5 +1,5 @@
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 #[path = "grid_search.rs"]
@@ -78,8 +78,8 @@ impl NodeLayoutData {
     }
 
     #[cfg(test)]
-    fn wrap_line_metric(&self, kind: wrap_metrics::Metric) -> Num {
-        Num::from_bits(wrap_metrics::read_metric(&self.parent_flow, kind))
+    fn wrap_line_metric(&self, kind: wrap_metrics::Metric) -> Lu {
+        Lu::from_bits(wrap_metrics::read_metric(&self.parent_flow, kind))
     }
 
 }
@@ -115,7 +115,7 @@ impl<T: Solve + ?Sized> prepare_nodes::StartActions for T {
     fn note_flow(&mut self, has_flow: bool) { self.layout_data().has_flow |= has_flow; }
 
     fn assign_fixed_grid(&mut self, node: Self::Id, columns: u32, axis: Axis, backfill: bool) {
-        self.assign_grid_cells(node, columns as usize, Num::count_wide(columns as u128), axis, backfill);
+        self.assign_grid_cells(node, columns as usize, Lu::count_wide(columns as u128), axis, backfill);
     }
 
     #[inline(always)]
@@ -129,7 +129,7 @@ impl<T: Solve + ?Sized> sizing_pass::Access for T {
     fn root_id(&self) -> Self::Id { self.root() }
 
     #[inline(always)]
-    fn sizing_window(&mut self) -> &mut Xy<Num> { &mut self.layout_data().window_size }
+    fn sizing_window(&mut self) -> &mut Xy<Lu> { &mut self.layout_data().window_size }
 
     #[inline(always)]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool) {
@@ -160,7 +160,7 @@ impl<T: Solve + ?Sized> sizing_fill::Access for T {
     }
 
     #[inline(always)]
-    fn bounded_share(&mut self, axis: Axis, budget: Num, first: Option<Self::Id>) -> Num {
+    fn bounded_share(&mut self, axis: Axis, budget: Lu, first: Option<Self::Id>) -> Lu {
         self.distribute_fill(axis, budget, first, None)
     }
 }
@@ -171,12 +171,12 @@ use fill_compaction::resolve_fill_share;
 
 #[cfg(test)]
 #[inline(always)]
-fn clamp(size: Num, min: Option<Num>, max: Option<Num>) -> Num {
+fn clamp(size: Lu, min: Option<Lu>, max: Option<Lu>) -> Lu {
     sizing_finish::clamp::<crate::placement_geometry::RustFloat>(size, min, max)
 }
 
 #[inline(always)]
-fn inner(size: Num, padding: Num) -> Num {
+fn inner(size: Lu, padding: Lu) -> Lu {
     sizing_finish::inner::<RustFloat>(size, padding)
 }
 
@@ -228,7 +228,7 @@ pub(crate) trait Solve: Kernel {
     /// `child`'s Final as its parent sees it along `axis`: on its own axis,
     /// or the footprint of its local Final box under a layout transform.
     #[inline]
-    fn seen_final(&self, child: Self::NodeId, axis: Axis) -> Num {
+    fn seen_final(&self, child: Self::NodeId, axis: Axis) -> Lu {
         let params = self.node_layout_params(child);
         match params.transform {
             Some(transform) => <RustFloat as crate::geometry::ShapeFloat>::footprint(params.outline, transform.linear,
@@ -433,7 +433,7 @@ pub(crate) trait Solve: Kernel {
 
     /// A lanes grid's lanes over its template, empty, and the gap between
     /// items down a lane: `None` unless `grid` chains its items.
-    fn chain_lanes(&self, grid: Self::NodeId) -> Option<(Axis, crate::lanes::Lanes<Fl<RustFloat>>, Num)> {
+    fn chain_lanes(&self, grid: Self::NodeId) -> Option<(Axis, crate::lanes::Lanes<Fl<RustFloat>>, Lu)> {
         let along = self.chain_axis(grid)?;
         let params = self.node_layout_params(grid);
         let ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. } = &params.children_layout else { return None; };
@@ -449,7 +449,7 @@ pub(crate) trait Solve: Kernel {
             _ => return None,
         };
         let gap = if along == X { *spacing_y } else { *spacing_x };
-        Some((along, crate::lanes::lanes_for::<RustFloat, Fl<RustFloat>>(Num::count(count)), gap))
+        Some((along, crate::lanes::lanes_for::<RustFloat, Fl<RustFloat>>(Lu::count(count)), gap))
     }
 
     /// The column a grid's item is in, along its grid's main axis: a chained
@@ -461,13 +461,13 @@ pub(crate) trait Solve: Kernel {
         let Some(parent) = self.parent(i) else { return 0 };
         let ChildrenLayout::Grid { main_axis, .. } = self.node_layout_params(parent).children_layout else { return 0 };
         let column = self.node_layout_data(i).grid_cell::<RustFloat>()[main_axis];
-        if column.is_finite() && column >= Num::ZERO { column.whole() as u32 } else { 0 }
+        if column.is_finite() && column >= Lu::ZERO { column.whole() as u32 } else { 0 }
     }
 
     /// What a chained item takes down its lanes: its Final across the chain
     /// and its margins there, as placement stacks it.
     #[inline]
-    fn lane_extent(&self, child: Self::NodeId, along: Axis) -> Num {
+    fn lane_extent(&self, child: Self::NodeId, along: Axis) -> Lu {
         let across = along.other();
         let [start, end] = margins(self.node_layout_params(child), across);
         self.seen_final(child, across) + start + end
@@ -489,7 +489,7 @@ pub(crate) trait Solve: Kernel {
             let span = *self.node_layout_params(child).grid_span.component(along);
             if child == i {
                 // Where it would land: its extent does not choose its lane.
-                return Some(lanes.place(fl(Num::ZERO), span, fl(gap)).0 as u32);
+                return Some(lanes.place(fl(Lu::ZERO), span, fl(gap)).0 as u32);
             }
             lanes.place(fl(self.lane_extent(child, along)), span, fl(gap));
         }
@@ -521,7 +521,7 @@ pub(crate) trait Solve: Kernel {
     /// `parent` when `child` is at or after where it stands, and leaving it
     /// standing before `child`.
     fn resume_lanes(
-        &self, memos: &mut Vec<LaneMemo<Self::NodeId>>, parent: Self::NodeId, along: Axis, empty: crate::lanes::Lanes<Fl<RustFloat>>, gap: Num,
+        &self, memos: &mut Vec<LaneMemo<Self::NodeId>>, parent: Self::NodeId, along: Axis, empty: crate::lanes::Lanes<Fl<RustFloat>>, gap: Lu,
         child: Self::NodeId,
     ) -> u32 {
         let span = |node: Self::NodeId| *self.node_layout_params(node).grid_span.component(along);
@@ -532,7 +532,7 @@ pub(crate) trait Solve: Kernel {
             while let Some(node) = at {
                 if node == child {
                     memos[index] = LaneMemo { grid: parent, before: child, lanes };
-                    return lanes.place(fl(Num::ZERO), span(child), fl(gap)).0 as u32;
+                    return lanes.place(fl(Lu::ZERO), span(child), fl(gap)).0 as u32;
                 }
                 lanes.place(fl(self.lane_extent(node, along)), span(node), fl(gap));
                 at = self.next_in_flow(node);
@@ -552,7 +552,7 @@ pub(crate) trait Solve: Kernel {
             Some(index) => memos[index] = memo,
             None => memos.push(memo),
         }
-        lanes.place(fl(Num::ZERO), span(child), fl(gap)).0 as u32
+        lanes.place(fl(Lu::ZERO), span(child), fl(gap)).0 as u32
     }
 
     /// Before a slot is finished: a chained item's Final across its chain
@@ -568,7 +568,7 @@ pub(crate) trait Solve: Kernel {
 
     /// A chaining grid's content extent across its chain: its tallest lane
     /// once every item is placed at its Final.
-    fn chain_extent(&self, grid: Self::NodeId, axis: Axis) -> Option<Num> {
+    fn chain_extent(&self, grid: Self::NodeId, axis: Axis) -> Option<Lu> {
         let (along, mut lanes, gap) = self.chain_lanes(grid)?;
         if axis == along { return None; }
         let mut next = self.first_child(grid);
@@ -647,34 +647,34 @@ pub(crate) trait Solve: Kernel {
     }
 
     #[inline(always)]
-    fn get_solved_value(&self, i: Self::NodeId, axis: Axis, kind: Kind) -> Num {
+    fn get_solved_value(&self, i: Self::NodeId, axis: Axis, kind: Kind) -> Lu {
         let data = self.node_layout_data(i);
         // In-progress cycle reads see the initialized provisional value.
         cycle_rules::read_slot(&data.values, axis.index(), kind)
     }
 
     #[inline(always)]
-    fn pre_grow_size(&self, child: Self::NodeId, axis: Axis) -> Num {
+    fn pre_grow_size(&self, child: Self::NodeId, axis: Axis) -> Lu {
         sizing_child::pre_growth::<_, fill_compaction::RustFloat>(self, child, axis == Y, true)
     }
 
-    fn wrap_fill_base(&self, child: Self::NodeId, axis: Axis) -> Num {
+    fn wrap_fill_base(&self, child: Self::NodeId, axis: Axis) -> Lu {
         sizing_child::pre_growth::<_, fill_compaction::RustFloat>(self, child, axis == Y, false)
     }
 
     fn distribute_fill(
         &mut self,
         axis: Axis,
-        budget: Num,
+        budget: Lu,
         next: Option<Self::NodeId>,
         end: Option<Self::NodeId>,
-    ) -> Num {
+    ) -> Lu {
         fill_compaction::distribute(&mut FillInputs { tree: self, axis }, next, end, budget)
     }
 
     /// Assigns the cells of a grid with `MainAxisCellSize::Width` columns, from its `Final` size on the main axis.
     fn assign_width_grid_cells(
-        &mut self, i: Self::NodeId, main: Axis, width: Num, spacing: Num, backfill: bool, retain: bool,
+        &mut self, i: Self::NodeId, main: Axis, width: Lu, spacing: Lu, backfill: bool, retain: bool,
     ) {
         let inner_main = inner(self.get_solved_value(i, main, Kind::Final), self.total_padding(i, main));
         let mut key = grid_state::width_key::<grid_state::RustWidthRounding>(inner_main, width, spacing);
@@ -690,7 +690,7 @@ pub(crate) trait Solve: Kernel {
                 }
             }
             if span > 0 && span < key.columns {
-                key = grid_state::WidthKey { tracks: Num::count_wide(span as u128), columns: span };
+                key = grid_state::WidthKey { tracks: Lu::count_wide(span as u128), columns: span };
             }
         }
         let retained = if retain {
@@ -703,7 +703,7 @@ pub(crate) trait Solve: Kernel {
         }
     }
 
-    fn assign_grid_cells(&mut self, i: Self::NodeId, n_main: usize, main_tracks: Num, main_axis: Axis, backfill: bool) {
+    fn assign_grid_cells(&mut self, i: Self::NodeId, n_main: usize, main_tracks: Lu, main_axis: Axis, backfill: bool) {
         let data = self.node_layout_data(i);
         let has_spans = data.flags.0 & NodeFlags::GRID_SPANS != 0;
         if has_spans && css_placed(self, i, n_main, main_axis) {
@@ -718,7 +718,7 @@ pub(crate) trait Solve: Kernel {
     }
 
     #[inline(always)]
-    fn total_padding(&self, i: Self::NodeId, axis: Axis) -> Num {
+    fn total_padding(&self, i: Self::NodeId, axis: Axis) -> Lu {
         sizing_finish::padding(self.node_layout_params(i), axis)
     }
 }
@@ -810,7 +810,7 @@ impl<T: Solve + ?Sized> phase::PhaseAccess for T {
     }
 
     #[inline(always)]
-    fn initial_values() -> &'static [Num; N_SLOTS] { &EMPTY_VALUES }
+    fn initial_values() -> &'static [Lu; N_SLOTS] { &EMPTY_VALUES }
 
     #[inline(always)]
     fn current_level(&mut self) -> &mut u16 { &mut self.layout_data().current_level }
@@ -844,7 +844,7 @@ impl<T: Solve + ?Sized> sizing_child::ValueModel for T {}
 
 impl<T: Solve + ?Sized> sizing_child::Values for T {
     #[inline(always)]
-    fn words(&self, node: Self::Id) -> &[Num; N_SLOTS] {
+    fn words(&self, node: Self::Id) -> &[Lu; N_SLOTS] {
         &self.node_layout_data(node).values
     }
 }
@@ -862,10 +862,10 @@ struct SizingFinisher<'a, T: Solve + ?Sized> {
 /// The tracks of `grid` along `axis` (its template there, then its
 /// implicit tracks up to the lines its items were placed on), their gap,
 /// and what its in-flow items contribute to them (`grid_sizing`).
-fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec<Track>, Num, Vec<crate::grid_sizing::SizingItem>) {
+fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec<Track>, Lu, Vec<crate::grid_sizing::SizingItem>) {
     let params = tree.node_layout_params(grid);
     let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, lanes, .. } = params.children_layout else {
-        return (Vec::new(), Num::ZERO, Vec::new());
+        return (Vec::new(), Lu::ZERO, Vec::new());
     };
     // Lanes: an item's lane is found from the items before it, which are
     // sized by their lanes' widths. Its lanes' widths cannot wait for that,
@@ -880,7 +880,7 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
     };
     let mut tracks: Vec<Track> = explicit.to_vec();
     let lines = tree.node_layout_data(grid).grid_lines()[axis];
-    let lines = if lines.is_finite() && lines >= Num::ZERO { lines.whole() as usize } else { 0 };
+    let lines = if lines.is_finite() && lines >= Lu::ZERO { lines.whole() as usize } else { 0 };
     let implicit = params.implicit_tracks[axis].unwrap_or(Track::auto());
     let mut items = Vec::new();
     let lanes_len = tracks.len();
@@ -899,15 +899,15 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
         let child_params = tree.node_layout_params(child);
         if child_params.disabled || child_params.free_placement { continue; }
         let position = tree.node_layout_data(child).grid_cell::<RustFloat>()[axis];
-        if !(position.is_finite() && position >= Num::ZERO) && !laned { continue; }
+        if !(position.is_finite() && position >= Lu::ZERO) && !laned { continue; }
         let start = position.whole() as usize;
         let span = (child_params.grid_span[axis] as usize).max(1);
         // A transformed child is a fixed item of its footprint; of nothing
         // when its own sizes read the grid (`GEOMETRY.md` §2.3).
         if child_params.transform.is_some() {
             let [before, after] = margins(child_params, axis);
-            let size = if child_params.reads_parent_size() { Num::ZERO } else { tree.seen_final(child, axis) } + before + after;
-            push(&mut items, crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: size, min_content: size, max_content: size, scroll: false, padding: Num::ZERO });
+            let size = if child_params.reads_parent_size() { Lu::ZERO } else { tree.seen_final(child, axis) } + before + after;
+            push(&mut items, crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: size, min_content: size, max_content: size, scroll: false, padding: Lu::ZERO });
             continue;
         }
         // Its sizes on its own axis; its span and margins on the grid's.
@@ -921,7 +921,7 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
         let maximum = bound(child_params.max_size[own], Kind::Max);
         let [before, after] = margins(child_params, axis);
         let margin = before + after;
-        let clamped = |size: Num| sizing_finish::clamp::<RustFloat>(size, minimum, maximum) + margin;
+        let clamped = |size: Lu| sizing_finish::clamp::<RustFloat>(size, minimum, maximum) + margin;
         // Its declarations on its own axis too: a turned child's lie across.
         let auto_min = matches!(child_params.min_size[own], Some(Size::Automatic));
         let padding = (child_params.padding[own][0]) + (child_params.padding[own][1]);
@@ -932,12 +932,12 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
                 let min_content = if auto_min { minimum.unwrap_or(regular) } else { regular };
                 crate::grid_sizing::SizingItem {
                     start, span, auto_minimum: auto_min,
-                    minimum: minimum.unwrap_or(Num::ZERO) + margin,
+                    minimum: minimum.unwrap_or(Lu::ZERO) + margin,
                     min_content: clamped(min_content), max_content: clamped(regular), scroll, padding,
                 }
             }
             Size::Fill | Size::Frac(_) => {
-                let floor = minimum.unwrap_or(Num::ZERO) + margin;
+                let floor = minimum.unwrap_or(Lu::ZERO) + margin;
                 crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: floor, min_content: floor, max_content: floor, scroll, padding }
             }
             _ => {
@@ -959,7 +959,7 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
 /// For sizing, placement and the inspection view alike.
 pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
     tree: &T, grid: T::NodeId, rows: bool, tracks: &[(T::NodeId, bool, crate::grid_sizing::SizedTracks)],
-) -> Option<(crate::declarations::GridTracks, Num)> {
+) -> Option<(crate::declarations::GridTracks, Lu)> {
     let params = tree.node_layout_params(grid);
     let ChildrenLayout::Grid { columns, main_axis, .. } = &params.children_layout else { return None; };
     if if rows { !params.subgrid_rows } else { !matches!(columns, MainAxisCellSize::Subgrid) } { return None; }
@@ -974,7 +974,7 @@ pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
     let (_, _, sized) = tracks.iter().find(|(node, vertical, _)| *node == parent && *vertical == (axis == Y))?;
     let start = if rows {
         let row = tree.node_layout_data(grid).grid_cell::<RustFloat>()[axis];
-        if row.is_finite() && row >= Num::ZERO { row.whole() as usize } else { 0 }
+        if row.is_finite() && row >= Lu::ZERO { row.whole() as usize } else { 0 }
     } else {
         tree.item_column(grid) as usize
     };
@@ -985,7 +985,7 @@ pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
 }
 
 /// The sizes of `grid`'s tracks along `axis` in `space`.
-fn sized_tracks<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis, space: crate::grid_sizing::Space, inner: Option<Num>) -> (Vec<Num>, Num) {
+fn sized_tracks<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis, space: crate::grid_sizing::Space, inner: Option<Lu>) -> (Vec<Lu>, Lu) {
     let (tracks, gap, items) = axis_sizing(tree, grid, axis);
     let params = tree.node_layout_params(grid);
     let bound = |size: Option<Size>| match size { Some(Size::Pixels(px)) => Some(sizing_finish::content_of::<RustFloat>(params, axis, px)), _ => None };
@@ -1009,7 +1009,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
     }
 
     #[inline(always)]
-    fn words(&self, slot: sizing_requests::Request<Self::Id>) -> &[Num; N_SLOTS] {
+    fn words(&self, slot: sizing_requests::Request<Self::Id>) -> &[Lu; N_SLOTS] {
         &self.tree.node_layout_data(slot.node).values
     }
 
@@ -1038,9 +1038,9 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         self.tree.node_layout_params(node).transform.is_some()
     }
 
-    fn contour_saving(&self, node: Self::Id, axis: Axis) -> Num {
+    fn contour_saving(&self, node: Self::Id, axis: Axis) -> Lu {
         let params = self.tree.node_layout_params(node);
-        if !params.contour_spacing { return Num::ZERO; }
+        if !params.contour_spacing { return Lu::ZERO; }
         // Its in-flow children, in order (`sizing_finish::flow_params`).
         let tree = &self.tree;
         let children = core::iter::successors(tree.first_child(node), |&child| tree.next_sibling(child))
@@ -1067,7 +1067,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         true
     }
 
-    fn reflow_width(&mut self, node: Self::Id, linear: crate::geometry::Linear, budget: [Num; 2]) -> Num {
+    fn reflow_width(&mut self, node: Self::Id, linear: crate::geometry::Linear, budget: [Lu; 2]) -> Lu {
         // Its text's widths and heights, with its padding.
         let params = *self.tree.node_layout_params(node);
         let [px, py] = [X, Y].map(|axis| sizing_finish::padding_for::<RustFloat>(&params, axis));
@@ -1076,7 +1076,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         let max = self.tree.measure_text_width(node) + px;
         let tree = &mut *self.tree;
         crate::geometry::reflow_width(linear, budget, min, max,
-            |w| tree.measure_text_height(node, Some((w - px).max(Num::ZERO))) + py)
+            |w| tree.measure_text_height(node, Some((w - px).max(Lu::ZERO))) + py)
     }
 
     #[inline(always)]
@@ -1099,7 +1099,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
     }
 
     #[inline(always)]
-    fn window_extent(&mut self, axis: Axis) -> Num {
+    fn window_extent(&mut self, axis: Axis) -> Lu {
         self.tree.layout_data().window_size[axis]
     }
 
@@ -1117,23 +1117,23 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
     }
 
     #[inline]
-    fn track_span(&self, node: Self::Id, vertical: bool, start: u32, span: u16) -> Num {
+    fn track_span(&self, node: Self::Id, vertical: bool, start: u32, span: u16) -> Lu {
         match self.tracks.iter().find(|(grid, axis, _)| *grid == node && *axis == vertical) {
             Some((_, _, tracks)) => tracks.edges(start as usize, span as usize).1,
-            None => Num::ZERO,
+            None => Lu::ZERO,
         }
     }
 
     #[inline]
-    fn subgrid_window(&self, grid: Self::Id, rows: bool) -> Option<(crate::declarations::GridTracks, Num)> {
+    fn subgrid_window(&self, grid: Self::Id, rows: bool) -> Option<(crate::declarations::GridTracks, Lu)> {
         resolved_subgrid_window(&*self.tree, grid, rows, &self.tracks)
     }
 
-    fn content_extent(&self, node: Self::Id, vertical: bool, _cell: Num) -> Num {
+    fn content_extent(&self, node: Self::Id, vertical: bool, _cell: Lu) -> Lu {
         // Lanes over a template: where the chain of its items ends.
         if let Some(extent) = self.tree.chain_extent(node, if vertical { Y } else { X }) { return extent; }
         let (sizes, gap) = sized_tracks(&*self.tree, node, if vertical { Y } else { X }, crate::grid_sizing::Space::MaxContent, None);
-        if sizes.is_empty() { Num::ZERO } else { crate::grid_sizing::span_extent(&sizes, gap, 0, sizes.len()) }
+        if sizes.is_empty() { Lu::ZERO } else { crate::grid_sizing::span_extent(&sizes, gap, 0, sizes.len()) }
     }
 
     #[inline]
@@ -1143,11 +1143,11 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         let ChildrenLayout::Grid { main_axis, .. } = self.tree.node_layout_params(parent).children_layout else { return 0 };
         let cell = self.tree.node_layout_data(node).grid_cell::<RustFloat>();
         let row = if main_axis == X { cell.y } else { cell.x };
-        if row.is_finite() && row >= Num::ZERO { row.whole() as u32 } else { 0 }
+        if row.is_finite() && row >= Lu::ZERO { row.whole() as u32 } else { 0 }
     }
 
     #[inline(always)]
-    fn margins(params: &LayoutParams, axis: Axis) -> [Num; 2] {
+    fn margins(params: &LayoutParams, axis: Axis) -> [Lu; 2] {
         margins(params, axis)
     }
 
@@ -1179,21 +1179,21 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicContent for SizingFinisher<'_, T
     fn track_content(&mut self) {}
 
     #[inline(always)]
-    fn text_min_width(&mut self, node: Self::Id) -> Num {
+    fn text_min_width(&mut self, node: Self::Id) -> Lu {
         self.tree.measure_text_min_width(node)
     }
 
-    fn text_width(&mut self, node: Self::Id) -> Num {
+    fn text_width(&mut self, node: Self::Id) -> Lu {
         self.tree.measure_text_width(node)
     }
 
     #[inline(always)]
-    fn text_height(&mut self, node: Self::Id, width: Option<Num>) -> Num {
+    fn text_height(&mut self, node: Self::Id, width: Option<Lu>) -> Lu {
         self.tree.measure_text_height(node, width)
     }
 
     #[inline(always)]
-    fn content_size(&mut self, node: Self::Id, axis: Axis, known_dimensions: Xy<Option<Num>>, max_size: Xy<Option<Num>>) -> Num {
+    fn content_size(&mut self, node: Self::Id, axis: Axis, known_dimensions: Xy<Option<Lu>>, max_size: Xy<Option<Lu>>) -> Lu {
         let input = ContentMeasureInput { axis, known_dimensions, max_size };
         self.tree.measure_content(node, input)[axis]
     }
@@ -1256,14 +1256,14 @@ impl<T: Solve + ?Sized> sizing_finish::FlowAccess for SizingFinisher<'_, T> {
 
     #[inline(always)]
     fn marked_scan<'a>(
-        &'a self, _slot: sizing_requests::Request<Self::Id>, axis: Axis, _first: Option<Self::Id>, _available: Option<Num>, spacing: Num,
+        &'a self, _slot: sizing_requests::Request<Self::Id>, axis: Axis, _first: Option<Self::Id>, _available: Option<Lu>, spacing: Lu,
     ) -> Self::MarkedScan<'a> {
         crate::flow::SolverLine::new(self.tree, axis, spacing)
     }
 
     #[inline(always)]
     fn fresh_scan<'a>(
-        &'a self, _slot: sizing_requests::Request<Self::Id>, axis: Axis, _first: Option<Self::Id>, _available: Option<Num>, spacing: Num,
+        &'a self, _slot: sizing_requests::Request<Self::Id>, axis: Axis, _first: Option<Self::Id>, _available: Option<Lu>, spacing: Lu,
     ) -> Self::FreshScan<'a> {
         crate::flow::SolverLine::new(self.tree, axis, spacing)
     }
@@ -1277,7 +1277,7 @@ impl<T: Solve + ?Sized> sizing_finish::FlowAccess for SizingFinisher<'_, T> {
 
     #[inline(always)]
     fn stamp_source<'a>(&'a mut self, _slot: sizing_requests::Request<Self::Id>, _first: Option<Self::Id>, _stop: Option<Self::Id>,
-        _metric: wrap_metrics::Metric, _value: Num,
+        _metric: wrap_metrics::Metric, _value: Lu,
     ) -> Self::LineRecords<'a> {
         crate::flow::WrapRecords { tree: self.tree }
     }
@@ -1306,16 +1306,16 @@ impl<T: Solve + ?Sized> sizing_finish::FlowAccess for SizingFinisher<'_, T> {
 
 impl<T: Solve + ?Sized> sizing_finish::FinishPublication for SizingFinisher<'_, T> {
     #[inline(always)]
-    fn finite(value: Num) -> bool { value.is_finite() }
+    fn finite(value: Lu) -> bool { value.is_finite() }
 
     #[inline(always)]
-    fn publish(&mut self, slot: sizing_requests::Request<Self::Id>, value: Num) -> sizing_finish::StoredSize<Self::Id> {
+    fn publish(&mut self, slot: sizing_requests::Request<Self::Id>, value: Lu) -> sizing_finish::StoredSize<Self::Id> {
         sizing_finish::store_size(self.tree.node_layout_data_mut(slot.node), slot, value)
     }
 
     #[inline(always)]
     fn assign_width_grid(
-        &mut self, slot: sizing_requests::Request<Self::Id>, width: Num, spacing: Num, backfill: bool,
+        &mut self, slot: sizing_requests::Request<Self::Id>, width: Lu, spacing: Lu, backfill: bool,
     ) {
         self.tree.assign_width_grid_cells(slot.node, slot.axis(), width, spacing, backfill, self.retain_grid_cells);
     }
@@ -1538,7 +1538,7 @@ fn css_placed<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, n_main: usize, main_
 /// columns first takes enough for its items' given columns and spans (CSS's
 /// implicit grid); otherwise, as in the verified assignment, an item's span
 /// is clamped to the columns and a given column moved back until it fits.
-fn place_css_grid<T: Solve + ?Sized>(tree: &mut T, grid: T::NodeId, n_main: usize, main_tracks: Num, main_axis: Axis, backfill: bool) {
+fn place_css_grid<T: Solve + ?Sized>(tree: &mut T, grid: T::NodeId, n_main: usize, main_tracks: Lu, main_axis: Axis, backfill: bool) {
     let mut columns = n_main.max(1);
     if grows_columns(tree, grid, main_axis) {
         let mut next = tree.first_child(grid);
@@ -1550,7 +1550,7 @@ fn place_css_grid<T: Solve + ?Sized>(tree: &mut T, grid: T::NodeId, n_main: usiz
             columns = columns.max(start.saturating_sub(1) + (*params.grid_span.component(main_axis)).max(1) as usize);
         }
     }
-    let main_tracks = if columns > n_main { Num::count_wide(columns as u128) } else { main_tracks };
+    let main_tracks = if columns > n_main { Lu::count_wide(columns as u128) } else { main_tracks };
     let mut items = Vec::new();
     let mut ids = Vec::new();
     let mut next = tree.first_child(grid);
@@ -1568,9 +1568,9 @@ fn place_css_grid<T: Solve + ?Sized>(tree: &mut T, grid: T::NodeId, n_main: usiz
     }
     let (positions, _, lines) = grid_place::place(&items, columns, backfill);
     for (child, (position, line)) in ids.into_iter().zip(positions) {
-        tree.node_layout_data_mut(child).set_grid_cell::<RustFloat>(main_axis, Num::count_wide(position as u128), Num::count_wide(line as u128));
+        tree.node_layout_data_mut(child).set_grid_cell::<RustFloat>(main_axis, Lu::count_wide(position as u128), Lu::count_wide(line as u128));
     }
-    let [x, y] = grid_state::physical_pair(main_tracks, Num::count_wide(lines as u128), main_axis == Y);
+    let [x, y] = grid_state::physical_pair(main_tracks, Lu::count_wide(lines as u128), main_axis == Y);
     tree.node_layout_data_mut(grid).set_grid_lines(Xy::new(x, y));
 }
 
@@ -1594,7 +1594,7 @@ impl<T: Solve + ?Sized> grid_sparse::Inputs for GridInput<'_, T> {
 
     #[inline]
     fn publish(&mut self, child: Self::Id, (line, position): (u128, usize)) {
-        self.tree.node_layout_data_mut(child).set_grid_cell::<RustFloat>(self.main, Num::count_wide(position as u128), Num::count_wide(line as u128));
+        self.tree.node_layout_data_mut(child).set_grid_cell::<RustFloat>(self.main, Lu::count_wide(position as u128), Lu::count_wide(line as u128));
     }
 
     #[inline]
@@ -1648,7 +1648,7 @@ mod tests {
             fn node_layout_data_mut(&mut self, id: usize) -> &mut NodeLayoutData { &mut self.nodes[id] }
             fn layout_data(&mut self) -> &mut LayoutData<usize> { &mut self.layout }
             fn write_output_rect(&mut self, _: usize, _: XyRect, _: XyRect) {}
-            fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Num> {
+            fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Lu> {
                 self.measurements.push((id, input.into()));
                 Xy::new(Lu::from_px(6.25), Lu::from_px(9.5))
             }
@@ -1676,7 +1676,7 @@ mod tests {
                 measurements: Vec::new(),
                 warnings: Vec::new(),
             };
-            tree.layout.window_size = Xy::new_symm(Num::px(100));
+            tree.layout.window_size = Xy::new_symm(Lu::px(100));
             tree.prepare(0);
             let mut spill = tree.clone();
             for node in 0..tree.nodes.len() {
@@ -1695,7 +1695,7 @@ mod tests {
                 }
             }
             for (recursive, explicit) in tree.nodes.iter().zip(&spill.nodes) {
-                assert_eq!(recursive.values.map(Num::to_bits), explicit.values.map(Num::to_bits));
+                assert_eq!(recursive.values.map(Lu::to_bits), explicit.values.map(Lu::to_bits));
                 assert_eq!(recursive.flags, explicit.flags);
                 assert_eq!(recursive.parent_flow, explicit.parent_flow);
                 
@@ -1739,11 +1739,11 @@ mod tests {
 
         for kind in [Kind::Regular, Kind::Final] {
             let slot = slot_index(X, kind);
-            leaf.values[slot] = Num::px(7);
+            leaf.values[slot] = Lu::px(7);
             leaf.reset_fixed_leaf(prepared);
             assert_eq!(leaf.values[slot], prepared.values[slot]);
         }
-        leaf.set_grid_cell::<RustFloat>(X, Num::px(3), Num::ONE);
+        leaf.set_grid_cell::<RustFloat>(X, Lu::px(3), Lu::ONE);
         leaf.reset_fixed_leaf(prepared);
         assert_eq!(leaf.parent_flow, [0; 2]);
         leaf.flags.0 |= NodeFlags::WRAP_LINE_START;
@@ -1791,13 +1791,13 @@ mod tests {
 
     #[test]
     fn fill_interval_preserves_content_and_bound_precedence() {
-        let bounds = [None, Some(Num::px(-5)), Some(Num::ZERO), Some(Num::px(3)), Some(Num::NEG_INFINITY), Some(Num::INFINITY)];
+        let bounds = [None, Some(Lu::px(-5)), Some(Lu::ZERO), Some(Lu::px(3)), Some(Lu::NEG_INFINITY), Some(Lu::INFINITY)];
         for content in bounds {
             for min in bounds {
                 for max in bounds {
                     for capped in [false, true] {
-                        let fill = FillChild::new(content, min, max, capped, Num::ONE);
-                        for target in [Num::px(-7), Num::ZERO, Lu::from_px(2.5), Num::px(8), Num::NEG_INFINITY, Num::INFINITY] {
+                        let fill = FillChild::new(content, min, max, capped, Lu::ONE);
+                        for target in [Lu::px(-7), Lu::ZERO, Lu::from_px(2.5), Lu::px(8), Lu::NEG_INFINITY, Lu::INFINITY] {
                             let raw = match content {
                                 Some(content) if capped => content.min(target),
                                 Some(content) => content.max(target),
@@ -1815,14 +1815,14 @@ mod tests {
     fn packed_fill_constraints_keep_the_sibling_sum_order() {
         // At share 1 the violations are [1e8, 0.5, -1e8, 0.25]. In sibling order
         // they sum to 0.25 and the minima freeze. A pairwise SIMD sum gives zero.
-        let px = crate::units::from_f64;
+        let px = Lu::from_px;
         let mut fills = [
             FillChild::new(None, Some(px(2e8)), None, false, px(1e8)),
-            FillChild::new(None, Some(px(1.5)), None, false, Num::ONE),
-            FillChild::new(None, None, Some(Num::ZERO), false, px(1e8)),
-            FillChild::new(None, Some(px(1.25)), None, false, Num::ONE),
+            FillChild::new(None, Some(px(1.5)), None, false, Lu::ONE),
+            FillChild::new(None, None, Some(Lu::ZERO), false, px(1e8)),
+            FillChild::new(None, Some(px(1.25)), None, false, Lu::ONE),
         ];
-        assert_eq!(resolve_fill_share(&mut fills, px(2e8), px(2e8), Some(Num::ONE)), Num::ZERO);
+        assert_eq!(resolve_fill_share(&mut fills, px(2e8), px(2e8), Some(Lu::ONE)), Lu::ZERO);
     }
 
     #[test]
@@ -1857,7 +1857,7 @@ mod tests {
     #[test]
     fn grid_fill_leaves_match_ordinary_traversal() {
         for axis in [X, Y] {
-            for spacing in [Lu::from_px(2.25), Lu::from_px(-0.75), Num::INFINITY] {
+            for spacing in [Lu::from_px(2.25), Lu::from_px(-0.75), Lu::INFINITY] {
                 for mixed in [false, true] {
                     let run = |force_ordinary: bool| {
                         let mut tree: LayoutTree = LayoutTree::new();
@@ -1889,7 +1889,7 @@ mod tests {
                         let slots = nodes.iter().map(|n| {
                             let d = *tree.solved(n.key());
                             let rect = tree.layout(n).unwrap();
-                            (d.values.map(Num::to_bits), d.flags, rect.x.map(Num::to_bits), rect.y.map(Num::to_bits))
+                            (d.values.map(Lu::to_bits), d.flags, rect.x.map(Lu::to_bits), rect.y.map(Lu::to_bits))
                         }).collect::<Vec<_>>();
                         let warnings = tree.warnings().iter().cloned()
                             .map(|warning| warning.map_node(|id| id.key())).collect::<Vec<_>>();
@@ -1943,8 +1943,8 @@ mod tests {
     fn cross_axis_pixel_fit_matches_the_general_path_at_float_edges() {
         for (pixels, margin, padding, image) in [
             (Lu::ZERO, Margin::ZERO, [Lu::ZERO; 2], Lu::ZERO),
-            (Num::INFINITY, Margin::px(Lu::px(-3)).unwrap(), [Lu::HALF, Lu::ONE], Num::ZERO),
-            (-Num::MAX, Margin::px(-Num::MAX).unwrap(), [Num::MAX; 2], Num::NEG_INFINITY),
+            (Lu::INFINITY, Margin::px(Lu::px(-3)).unwrap(), [Lu::HALF, Lu::ONE], Lu::ZERO),
+            (-Lu::MAX, Margin::px(-Lu::MAX).unwrap(), [Lu::MAX; 2], Lu::NEG_INFINITY),
         ] {
             let solve = |text| {
                 let mut tree: LayoutTree = LayoutTree::new();
@@ -1965,7 +1965,7 @@ mod tests {
                 let data = tree.solved(parent.key());
                 let warnings = tree.warnings().iter().cloned()
                     .map(|warning| warning.map_node(|id| id.key())).collect::<Vec<_>>();
-                (data.values.map(Num::to_bits), warnings)
+                (data.values.map(Lu::to_bits), warnings)
             };
             // Fixed text measures zero here, and routes through ordinary intrinsic measurement.
             assert_eq!(solve(TextContent::None), solve(TextContent::Fixed));
@@ -2100,8 +2100,8 @@ mod tests {
             for id in tree.children(&root).unwrap() {
                 let actual = tree.layout(&id).unwrap();
                 let expected = full.layout(&full.node_id(id.key())).unwrap();
-                assert_eq!(actual.x.map(Num::to_bits), expected.x.map(Num::to_bits));
-                assert_eq!(actual.y.map(Num::to_bits), expected.y.map(Num::to_bits));
+                assert_eq!(actual.x.map(Lu::to_bits), expected.x.map(Lu::to_bits));
+                assert_eq!(actual.y.map(Lu::to_bits), expected.y.map(Lu::to_bits));
             }
             let [start, end] = tree.layout(&fill).unwrap().y;
             assert_eq!(end - start, height);
@@ -2127,7 +2127,7 @@ mod tests {
             let window = Xy::new_symm(Lu::px(100));
             tree.solve_layout(window).unwrap();
             let data = tree.solved(id.key());
-            let ratio = |size: Num| if main == X { size * Lu::px(2) } else { size / Lu::px(2) };
+            let ratio = |size: Lu| if main == X { size * Lu::px(2) } else { size / Lu::px(2) };
             for (axis, size) in [(cross, Lu::px(44)), (main, ratio(Lu::px(44)))] {
                 for kind in [Kind::Regular, Kind::Final] {
                     let index = slot_index(axis, kind);

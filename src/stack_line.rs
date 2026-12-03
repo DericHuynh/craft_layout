@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -20,7 +20,7 @@ pub trait ScalarModel: Copy {
 #[cfg(not(verus_keep_ghost))]
 pub trait ScalarModel: Copy {}
 #[cfg(not(verus_keep_ghost))]
-impl ScalarModel for Num {}
+impl ScalarModel for Lu {}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub trait Scalar: ScalarModel {
@@ -33,13 +33,13 @@ pub trait Scalar: ScalarModel {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl Scalar for Num {
+impl Scalar for Lu {
     #[inline(always)]
     fn add(self, other: Self) -> Self { self + other }
     #[inline(always)]
     fn sub(self, other: Self) -> Self { self - other }
     #[inline(always)]
-    fn is_zero(self) -> bool { self == Num::ZERO }
+    fn is_zero(self) -> bool { self == Lu::ZERO }
 }
 
 #[inline(always)]

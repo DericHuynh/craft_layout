@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, Size, X, Xy, Y};
@@ -150,7 +150,7 @@ pub(crate) enum FullMeasurement<I> {
 }
 
 impl<I> FullMeasurement<I> {
-    pub(crate) open spec fn valid(self, order: Order<I>, window: Xy<Num>) -> bool {
+    pub(crate) open spec fn valid(self, order: Order<I>, window: Xy<Lu>) -> bool {
         match self {
             Self::Prepared(root) => (order.live)(root),
             Self::Viewport { root, params, record } => (order.live)(root) && (order.parent)(root).is_none()
@@ -209,7 +209,7 @@ pub(crate) open spec fn unbounded_viewport_fill(params: LayoutParams) -> bool {
     &&& params.max_size.x.is_none() && params.max_size.y.is_none()
 }
 
-pub(crate) open spec fn seeded_viewport(record: crate::node_data::NodeLayoutData, window: Xy<Num>) -> bool {
+pub(crate) open spec fn seeded_viewport(record: crate::node_data::NodeLayoutData, window: Xy<Lu>) -> bool {
     let rx = cycle_rules::slot_index(X.index(), Kind::Regular) as int;
     let ry = cycle_rules::slot_index(Y.index(), Kind::Regular) as int;
     let fx = cycle_rules::slot_index(X.index(), Kind::Final) as int;
@@ -304,7 +304,7 @@ pub(crate) trait Access: StartActions {
     fn root_id(&self) -> Self::Id;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
-    fn sizing_window(&mut self) -> &mut Xy<Num>;
+    fn sizing_window(&mut self) -> &mut Xy<Lu>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures final(self).order() == old(self).order(), no_unwind))]
     fn sizing_flags(&mut self) -> (&mut bool, &mut bool);
@@ -893,7 +893,7 @@ pub(crate) fn solve_subtree<T: Access + ?Sized>(tree: &mut T, root: T::Id) -> Si
         !finished ==> final(tree).layout_record(root) == old(tree).layout_record(root),
     no_unwind
 ))]
-fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<Num>) -> bool {
+fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<Lu>) -> bool {
     let flags = tree.record(root).flags.0;
     const NEEDS_SIZING: u32 = NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::WRAP_CONTAINER;
     if flags & NEEDS_SIZING != 0 {
@@ -923,7 +923,7 @@ fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<Num
     no_unwind
 ))]
 pub(crate) fn measure_full<T: Access + ?Sized, M: VecMemory>(
-    tree: &mut T, window: Xy<Num>,
+    tree: &mut T, window: Xy<Lu>,
 ) -> FullSizing<T::Id> {
     *tree.sizing_window() = window;
     {

@@ -131,7 +131,7 @@ impl<'a, T> NodeView<'a, T> {
         use crate::{Axis, ChildrenLayout, MainAxisCellSize};
         let params = self.params();
         let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, .. } = params.children_layout else { return None };
-        use crate::units::Num;
+        use crate::units::Lu;
         let rect = self.layout().ok()?;
         let rect = crate::Xy::new(rect.x, rect.y);
         let record = self.tree.solved_record(self.key)?;
@@ -156,7 +156,7 @@ impl<'a, T> NodeView<'a, T> {
             let pad = if axis == 0 { params.padding.x } else { params.padding.y };
             let flipped = if axis == 0 { params.children_origin_flipped.x } else { params.children_origin_flipped.y };
             let inner = (range[1] - range[0] - pad[0] - pad[1]).max(Lu::ZERO);
-            let along = |offset: Num, length: Num| if flipped {
+            let along = |offset: Lu, length: Lu| if flipped {
                 let end = range[1] - pad[1] - offset;
                 [end - length, end]
             } else {
@@ -212,7 +212,7 @@ impl<'a, T> NodeView<'a, T> {
     /// A subgrid's window of its parent's tracks as the parent sized them
     /// from its items (`solve::resolved_subgrid_window`): its columns, or
     /// (`rows`) its rows.
-    fn resolved_window(&self, rows: bool) -> Option<(crate::GridTracks, crate::units::Num)> {
+    fn resolved_window(&self, rows: bool) -> Option<(crate::GridTracks, crate::units::Lu)> {
         use crate::{Axis, ChildrenLayout};
         let params = self.params();
         let parent = self.parent()?;
@@ -240,7 +240,7 @@ impl<'a, T> NodeView<'a, T> {
         let record = self.tree.solved_record(self.key)?;
         let cell = record.grid_cell::<crate::placement_geometry::RustFloat>();
         let (main, cross) = if matches!(main_axis, Axis::X) { (cell.x, cell.y) } else { (cell.y, cell.x) };
-        let index = |v: crate::units::Num| if v.is_finite() && v >= crate::units::Lu::ZERO { v.whole() as u32 } else { 0 };
+        let index = |v: crate::units::Lu| if v.is_finite() && v >= crate::units::Lu::ZERO { v.whole() as u32 } else { 0 };
         Some([index(main), index(cross)])
     }
 
@@ -256,12 +256,12 @@ impl<'a, T> NodeView<'a, T> {
         let rect = self.layout()?;
         let params = self.params();
         let mut facts = crate::LayoutFacts::default();
-        use crate::units::Num;
-        let kids: Vec<[[Num; 2]; 2]> = self.children().filter(in_flow).filter_map(|kid| kid.layout().ok()).map(|r| [(r.x), (r.y)]).collect();
+        use crate::units::Lu;
+        let kids: Vec<[[Lu; 2]; 2]> = self.children().filter(in_flow).filter_map(|kid| kid.layout().ok()).map(|r| [(r.x), (r.y)]).collect();
         for (axis, inner) in [(rect.x), (rect.y)].into_iter().enumerate() {
             let pad = if axis == 0 { params.padding.x } else { params.padding.y };
             let inner = [inner[0] + pad[0], inner[1] - pad[1]];
-            let ranges: Vec<[Num; 2]> = kids.iter().map(|k| k[axis]).collect();
+            let ranges: Vec<[Lu; 2]> = kids.iter().map(|k| k[axis]).collect();
             facts.overflowing[axis] = overflows::<RustFloat>(inner, &ranges);
         }
         if let Some(parent) = self.parent()
@@ -270,15 +270,15 @@ impl<'a, T> NodeView<'a, T> {
         {
             let main = |r: XyRect| if matches!(axis, Axis::X) { r.x } else { r.y };
             let flipped = if matches!(axis, Axis::X) { parent.params().children_origin_flipped.x } else { parent.params().children_origin_flipped.y };
-            let items: Vec<(NodeKey, [Num; 2])> = parent
+            let items: Vec<(NodeKey, [Lu; 2])> = parent
                 .children()
                 .filter(in_flow)
                 .filter_map(|kid| kid.layout().ok().map(|r| (kid.key, (main(r)))))
                 // A flipped axis runs the other way: mirrored, it runs forward.
                 .map(|(key, [a, b])| (key, if flipped { [-b, -a] } else { [a, b] }))
                 .collect();
-            let starts: Vec<Num> = items.iter().map(|(_, r)| r[0]).collect();
-            let ends: Vec<Num> = items.iter().map(|(_, r)| r[1]).collect();
+            let starts: Vec<Lu> = items.iter().map(|(_, r)| r[0]).collect();
+            let ends: Vec<Lu> = items.iter().map(|(_, r)| r[1]).collect();
             let mut lines = alloc::vec![0u32; starts.len()];
             wrap_lines::<RustFloat>(&starts, &ends, &mut lines);
             if let Some(at) = items.iter().position(|(key, _)| *key == self.key) {

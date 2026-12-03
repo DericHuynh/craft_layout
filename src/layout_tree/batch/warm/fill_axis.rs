@@ -1,7 +1,7 @@
 //! Consecutive unbounded Fill pairs with the same parent and sizing input.
 
 #[allow(unused_imports)]
-use crate::units::Num;
+use crate::units::Lu;
 use super::{Axis, DirectSize, Host, Kernel, Kind, NodeKey, RustFloat, WarmSlot, sizing_finish, slot_index};
 
 const MIN_RUN: usize = 4;
@@ -17,8 +17,8 @@ pub(super) struct FillAxis {
 
 #[derive(Debug, Clone, Copy)]
 enum Input {
-    Parent(Num),
-    Share(Num),
+    Parent(Lu),
+    Share(Lu),
 }
 
 impl Input {
@@ -64,7 +64,7 @@ impl FillAxis {
         let value = match self.input {
             Input::Parent(margin) => {
                 let inner = host.parent_inner(self.parent, self.axis);
-                if margin == Num::ZERO {
+                if margin == Lu::ZERO {
                     inner
                 } else {
                     sizing_finish::inner::<RustFloat>(inner, margin)
@@ -107,7 +107,7 @@ fn pair_input(
         return None;
     }
     match regular.op {
-        DirectSize::ParentFill => Some(Input::Parent(Num::ZERO)),
+        DirectSize::ParentFill => Some(Input::Parent(Lu::ZERO)),
         DirectSize::ParentFillMargins => {
             let [before, after] = crate::flow::margins(&params[regular.row as usize], first.axis);
             Some(Input::Parent(before + after))

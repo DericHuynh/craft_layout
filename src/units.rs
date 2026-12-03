@@ -1,10 +1,10 @@
 //! Layout units (`FRAMEWORK.md` §7.4): lengths as signed 64-bit counts of
 //! `1/PER_PX` px, verified with Verus (`proofs/view.rs`).
 //!
-//! The engine is moving from `f32` to integers throughout (stages U0–U5).
-//! This module is U0: the type and its arithmetic, each operation's result
-//! stated over `int` and proved. Verus models integers exactly, so later
-//! proofs about layout values reason about the numbers themselves.
+//! Every length and factor in the engine and its API is a `Lu`: the type
+//! and its arithmetic, each operation's result stated over `int` and
+//! proved. Verus models integers exactly, so proofs about layout values
+//! reason about the numbers themselves.
 //!
 //! The scale is one constant, `PER_PX` = 2^16 (48.16 fixed point: ±1.4·10^14
 //! px, 1/65536 px precision). Nothing else names it: conversions go through
@@ -26,9 +26,6 @@
 use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-
-/// The engine's internal length type (`FRAMEWORK.md` §7.4).
-pub(crate) type Num = Lu;
 
 /// A length's bit word, for exact comparison and packing: its unit count.
 pub(crate) type Word = u64;
@@ -544,17 +541,6 @@ impl core::ops::Neg for Lu {
     fn neg(self) -> Lu { Lu::ZERO.sub(self) }
 }
 
-/// Tests compare lengths with pixel literals.
-#[cfg(all(test, not(verus_keep_ghost)))]
-impl PartialEq<f32> for Lu {
-    fn eq(&self, other: &f32) -> bool { *self == from_f64(f64::from(*other)) }
-}
-
-#[cfg(all(test, not(verus_keep_ghost)))]
-impl PartialOrd<f32> for Lu {
-    fn partial_cmp(&self, other: &f32) -> Option<core::cmp::Ordering> { self.partial_cmp(&from_f64(f64::from(*other))) }
-}
-
 #[cfg(not(verus_keep_ghost))]
 impl core::iter::Sum for Lu {
     fn sum<I: Iterator<Item = Lu>>(iter: I) -> Lu { iter.fold(Lu::ZERO, Lu::add) }
@@ -829,13 +815,17 @@ impl Lu {
     /// The nearest length to `px` pixels (ties to even); NaN gives zero
     /// and values past the range give the infinities.
     pub const fn from_px(px: f64) -> Lu {
-        from_f64(px)
+        round_units(px * PER_PX as f64)
     }
 
     /// The length in pixels: exact below 2^53 units, the infinities as
     /// the float infinities.
     pub fn to_px(self) -> f64 {
-        to_px(self)
+        match self.0 {
+            i64::MAX => f64::INFINITY,
+            i64::MIN => f64::NEG_INFINITY,
+            units => units as f64 / PER_PX as f64,
+        }
     }
 }
 
@@ -848,13 +838,6 @@ impl core::str::FromStr for Lu {
     fn from_str(text: &str) -> Result<Lu, Self::Err> {
         text.parse::<f64>().map(Lu::from_px)
     }
-}
-
-/// From `f64` pixels: rounded half to even, NaN to zero, and values past
-/// the `i64` range (the infinities included) to the infinities.
-#[cfg(not(verus_keep_ghost))]
-pub(crate) const fn from_f64(px: f64) -> Lu {
-    round_units(px * PER_PX as f64)
 }
 
 /// A count of units given as `f64`: rounded half to even, NaN to zero, and
@@ -871,20 +854,13 @@ const fn round_units(scaled: f64) -> Lu {
     if rounded >= i64::MAX as f64 { Lu(i64::MAX) } else if rounded <= i64::MIN as f64 { Lu(i64::MIN) } else { Lu(rounded as i64) }
 }
 
-/// To pixels, exact below 2^53 units; the infinities to the float
-/// infinities.
-#[cfg(not(verus_keep_ghost))]
-pub(crate) fn to_px(l: Lu) -> f64 {
-    if l.0 == i64::MAX { f64::INFINITY } else if l.0 == i64::MIN { f64::NEG_INFINITY } else { l.0 as f64 / PER_PX as f64 }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::vec_memory::RustVec;
 
     fn px(p: f64) -> Lu {
-        from_f64(p)
+        Lu::from_px(p)
     }
 
     #[test]
@@ -903,10 +879,10 @@ mod tests {
     fn ratios_round_half_to_even() {
         // In pixels, so a change of scale changes no assertion.
         let unit = 1.0 / PER_PX as f64;
-        assert_eq!(to_px(Lu(3).scaled(1, 2)), 2.0 * unit);
-        assert_eq!(to_px(Lu(5).scaled(1, 2)), 2.0 * unit);
-        assert_eq!(to_px(Lu(-3).scaled(1, 2)), -2.0 * unit);
-        assert_eq!(to_px(px(30.0).scaled(1, 3)), 10.0);
+        assert_eq!(Lu(3).scaled(1, 2).to_px(), 2.0 * unit);
+        assert_eq!(Lu(5).scaled(1, 2).to_px(), 2.0 * unit);
+        assert_eq!(Lu(-3).scaled(1, 2).to_px(), -2.0 * unit);
+        assert_eq!(px(30.0).scaled(1, 3).to_px(), 10.0);
         // Infinities absorb; finite results saturate short of them.
         assert_eq!(Lu::INFINITY.sub(px(10.0)), Lu::INFINITY);
         assert_eq!(Lu::INFINITY.add(px(-10.0)), Lu::INFINITY);
@@ -919,8 +895,8 @@ mod tests {
 
     #[test]
     fn pixels_round_trip() {
-        assert_eq!(to_px(px(12.5)), 12.5);
-        assert_eq!(to_px(px(-3.25)), -3.25);
+        assert_eq!(px(12.5).to_px(), 12.5);
+        assert_eq!(px(-3.25).to_px(), -3.25);
         assert_eq!(px(1e30), Lu(i64::MAX));
         assert_eq!(px(f64::NAN), Lu::ZERO);
     }
