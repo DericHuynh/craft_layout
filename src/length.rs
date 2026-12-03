@@ -4,8 +4,10 @@
 //! at a time, while the engine still runs on `f32`. Two instances implement
 //! it:
 //!
-//! - `f32`, today's arithmetic, whose specs are uninterpreted (Verus has no
-//!   floats);
+//! - `Fl<F>`, today's `f32` arithmetic through a `FrameFloat` `F`, with
+//!   `F`'s specs (uninterpreted: Verus has no floats). Unported modules call
+//!   a ported kernel with `Fl<F>`, and their proofs still connect: its specs
+//!   are theirs;
 //! - `Lu` (`units`), integer layout units, whose specs are the integer
 //!   arithmetic proved in `units.rs`.
 //!
@@ -17,6 +19,7 @@
 #![allow(unexpected_cfgs)]
 
 use crate::units::Lu;
+use crate::prepare_frame::FrameFloat;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -59,7 +62,7 @@ pub(crate) trait Length: LengthSpec + Copy {
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == Self::bounded(a), no_unwind))]
     fn is_finite(a: Self) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-        requires 0 < den <= u32::MAX as i64, -(u32::MAX as int) <= num <= u32::MAX as int,
+        requires 0 < den <= u32::MAX as i64, 0 <= num <= u32::MAX as i64,
         ensures r == Self::ratio(a, num, den),
         no_unwind
     ))]
@@ -81,7 +84,7 @@ pub(crate) trait Length: Copy + core::fmt::Debug + PartialEq {
     fn is_before(a: Self, b: Self) -> bool;
     /// Neither infinite nor (for `f32`) NaN.
     fn is_finite(a: Self) -> bool;
-    /// `a · num / den` (`0 < den ≤ u32::MAX`, `|num| ≤ u32::MAX`): ratios,
+    /// `a · num / den` (`0 < den ≤ u32::MAX`, `0 ≤ num ≤ u32::MAX`): ratios,
     /// percentages, weights as rationals.
     fn scale(a: Self, num: i64, den: i64) -> Self;
     /// From `f32` pixels: the engine's edge.
@@ -142,31 +145,88 @@ impl Length for Lu {
     }
 }
 
-/// Today's arithmetic: plain `f32` operations, as `RustFloat` performs them.
+/// Today's arithmetic: an `f32` computed with the `FrameFloat` `F`.
+#[repr(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct Fl<F>(pub(crate) f32, pub(crate) core::marker::PhantomData<F>);
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<F> Clone for Fl<F> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == *self))]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<F> Copy for Fl<F> {}
+
 #[cfg(not(verus_keep_ghost))]
-impl Length for f32 {
+impl<F> PartialEq for Fl<F> {
+    fn eq(&self, other: &Self) -> bool { self.0.to_bits() == other.0.to_bits() }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl<F> core::fmt::Debug for Fl<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { self.0.fmt(f) }
+}
+
+/// An `f32` as an `Fl`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == value, no_unwind))]
+pub(crate) fn fl<F>(value: f32) -> Fl<F> {
+    Fl(value, core::marker::PhantomData)
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+pub(crate) open spec fn fl_spec<F>(value: f32) -> Fl<F> {
+    Fl(value, core::marker::PhantomData)
+}
+
+impl<F: FrameFloat> LengthSpec for Fl<F> {
+    open spec fn zero_spec() -> Fl<F> { fl_spec(0.0f32) }
+    open spec fn infinity_spec() -> Fl<F> { fl_spec(F::decode(0x7f80_0000u32)) }
+    open spec fn sum(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::sum(a.0, b.0)) }
+    open spec fn difference(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::difference(a.0, b.0)) }
+    open spec fn larger(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::maximum(a.0, b.0)) }
+    open spec fn smaller(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl_spec(F::minimum(a.0, b.0)) }
+    open spec fn before(a: Fl<F>, b: Fl<F>) -> bool { F::at_most(a.0, b.0) && !F::number_eq(a.0, b.0) }
+    open spec fn bounded(a: Fl<F>) -> bool { F::finite_word(a.0) }
+    open spec fn ratio(a: Fl<F>, num: i64, den: i64) -> Fl<F> {
+        fl_spec(F::quotient(F::product(a.0, F::count_value(num as u32)), F::count_value(den as u32)))
+    }
+}
+
+} // verus!
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<F: FrameFloat> Length for Fl<F> {
     #[inline(always)]
-    fn zero() -> f32 { 0.0 }
+    fn zero() -> Fl<F> { fl(0.0f32) }
     #[inline(always)]
-    fn infinity() -> f32 { f32::INFINITY }
+    fn infinity() -> Fl<F> { fl(F::from_word(0x7f80_0000u32)) }
     #[inline(always)]
-    fn add(a: f32, b: f32) -> f32 { a + b }
+    fn add(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl(F::add(a.0, b.0)) }
     #[inline(always)]
-    fn sub(a: f32, b: f32) -> f32 { a - b }
+    fn sub(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl(F::subtract(a.0, b.0)) }
     #[inline(always)]
-    fn max(a: f32, b: f32) -> f32 { a.max(b) }
+    fn max(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl(F::max(a.0, b.0)) }
     #[inline(always)]
-    fn min(a: f32, b: f32) -> f32 { a.min(b) }
+    fn min(a: Fl<F>, b: Fl<F>) -> Fl<F> { fl(F::min(a.0, b.0)) }
     #[inline(always)]
-    fn is_before(a: f32, b: f32) -> bool { a < b }
+    fn is_before(a: Fl<F>, b: Fl<F>) -> bool { F::less_than(a.0, b.0) }
     #[inline(always)]
-    fn is_finite(a: f32) -> bool { a.is_finite() }
+    fn is_finite(a: Fl<F>) -> bool { F::finite(a.0) }
     #[inline(always)]
-    fn scale(a: f32, num: i64, den: i64) -> f32 { a * num as f32 / den as f32 }
+    fn scale(a: Fl<F>, num: i64, den: i64) -> Fl<F> {
+        fl(F::divide(F::multiply(a.0, F::from_count(num as u32)), F::from_count(den as u32)))
+    }
+    #[cfg(not(verus_keep_ghost))]
     #[inline(always)]
-    fn from_px(px: f32) -> f32 { px }
+    fn from_px(px: f32) -> Fl<F> { fl(px) }
+    #[cfg(not(verus_keep_ghost))]
     #[inline(always)]
-    fn to_px(a: f32) -> f32 { a }
+    fn to_px(a: Fl<F>) -> f32 { a.0 }
 }
 
 #[cfg(test)]
@@ -179,16 +239,18 @@ mod tests {
     }
 
     /// The two instances agree, within one unit, on a generic kernel.
+    type F32 = Fl<crate::placement_geometry::RustFloat>;
+
     #[test]
     fn instances_agree_on_a_kernel() {
         let cases = [(12.5f32, [3.0, 4.25], 0.0), (100.0, [0.5, 0.5], 150.0), (7.0 / 3.0, [1.0 / 3.0, 0.0], 1.0)];
         for (size, padding, at_least) in cases {
-            let float = padded::<f32>(size, padding, at_least);
+            let float = F32::to_px(padded::<F32>(F32::from_px(size), padding.map(F32::from_px), F32::from_px(at_least)));
             let units = padded::<Lu>(Lu::from_px(size), padding.map(Lu::from_px), Lu::from_px(at_least));
             let delta = (Lu::to_px(units) - float).abs();
             assert!(delta <= 2.0 / crate::units::PER_PX as f32, "{size} {padding:?}: {float} vs {}", Lu::to_px(units));
         }
         assert_eq!(padded::<Lu>(Lu::infinity(), [Lu::zero(); 2], Lu::zero()), Lu::infinity());
-        assert_eq!(padded::<f32>(f32::infinity(), [0.0; 2], 0.0), f32::INFINITY);
+        assert_eq!(F32::to_px(padded::<F32>(F32::infinity(), [F32::zero(); 2], F32::zero())), f32::INFINITY);
     }
 }
