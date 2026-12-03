@@ -100,8 +100,8 @@ pub(crate) trait FrameWords {
     spec fn word(value: Num) -> crate::units::Word;
     spec fn decode(word: crate::units::Word) -> Num;
 
-    // RustFloat's bitcasts satisfy this law for every binary32 representation.
-    // proofs/frame_float_native.py checks the concrete native implementation.
+    // RustFloat's words are `Lu`'s unit counts (`Lu::to_bits`/`from_bits`),
+    // inverse on every value.
     proof fn word_roundtrip(value: Num)
         ensures Self::decode(Self::word(value)) == value;
 
@@ -139,8 +139,7 @@ pub(crate) trait FrameWords {
     /// A sum of units in pixels (±infinity at or past the limits).
     spec fn of_units(units: int) -> Num;
 
-    // RustFloat's conversion saturates; proofs/frame_float_native.py-style
-    // checks cover the native code.
+    // RustFloat's conversion clamps to the limits (`to_units`).
     proof fn units_bounded(value: Num)
         ensures -0x4000_0000_0000_0000 <= Self::units(value) <= 0x4000_0000_0000_0000;
 }

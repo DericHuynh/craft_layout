@@ -52,7 +52,7 @@ impl Parts {
         Parts(self.0 | part.0)
     }
 
-    /// The parts among `among` in which `old` and `new` differ, `Num` by
+    /// The parts among `among` in which `old` and `new` differ, `f32` by
     /// bits. The pattern is exhaustive: a new field has to be given an owner.
     pub(crate) fn differing(old: &LayoutParams, new: &LayoutParams, among: Parts) -> Parts {
         let LayoutParams {

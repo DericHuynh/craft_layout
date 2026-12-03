@@ -2,6 +2,12 @@
 
 Craft compares a retained view after an edit with a fresh full build of the same tree. The observable result is the sequence of visible node incarnations in document order and the eight `f32` bit patterns in each node's absolute and parent-local rectangle. A frame may skip writes and leave detached nodes in the host's backing storage. The history proofs compare the two visible sequences and establish the cache invariant needed by the next frame. [Cyclic replay history](replay_history.rs) · [Retained output history](replay_publication.rs) · [Tree order](traversal.rs)
 
+## Integer layout units (2026-12-03)
+
+Layout lengths are `Lu`, a count of 1/65536 px in an `i64` (`src/units.rs`). Its arithmetic (saturating sums and differences, fixed-point products and quotients rounded half to even, exact weighted splits) is verified in Verus, so the native checks of `f32` layout arithmetic (`frame_float_native.py`, `float_min_native.py`, `fill_budget.py`, and the width, edge and Start-recipe parts of `grid_intrinsics.py`) are retired. The kernels still state their specs through `FrameFloat`, now an interface over `Lu`. The trusted edge is the conversion of `f32` declarations into units and of units back into published `f32` rectangles (`FrameFloat::length`, `scale`, `divide_by` and `declared_bits`, implemented by `units::from_px` and its neighbours, which native tests cover). Pixel snapping stays in `f32` and keeps its native check (`pixel_rounding.py`).
+
+`same_input.py`'s `reports_all_numeric_inputs` and `every_sizing_read_is_noticed` Kani harnesses fail, as they already did before the switch (checked at `adf30ff`); `agrees_on_every_field` passes.
+
 ## Status after the solver removal
 
 The full and incremental solvers were removed in `12981d9`. Every `LayoutTree` frame now runs on the batch scheduler (`src/layout_tree/batch/`), including the first, which captures the dependency graph. The depth-first full solve (`src/full_layout.rs`) remains for frames whose cycle runs through a grid and for custom `TreeAdapter`s. The proofs were brought back in line with that code:
@@ -35,10 +41,7 @@ RUSTUP_TOOLCHAIN=1.99.1 verus --edition 2024 --no-cheating --crate-type lib proo
 RUSTUP_TOOLCHAIN=1.99.1 verus --edition 2024 --no-cheating --crate-type lib ui/proofs/repaint.rs
 RUSTUP_TOOLCHAIN=1.99.1 python3 ui/proofs/memory_native.py
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/pixel_rounding.py --z3 "$(dirname "$(command -v verus)")/z3"
-RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/fill_budget.py --z3 "$(dirname "$(command -v verus)")/z3"
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/grid_intrinsics.py
-RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/frame_float_native.py
-python3 proofs/float_min_native.py && python3 proofs/float_min_native.py --target wasm32-unknown-unknown
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/vec_memory_native.py
 RUSTUP_TOOLCHAIN=1.99.1 python3 proofs/text_intrinsics.py --svg-display
 RUSTUP_TOOLCHAIN=nightly-2026-08-21 python3 proofs/text_cpu.py

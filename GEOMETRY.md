@@ -352,8 +352,8 @@ form; a larger bound only makes a larger corner, which asks more. The
 verified finisher caps a corner-avoiding node's Final at its bound
 (`capped_extent`; such nodes leave the direct-Final, local-stack and
 wrapped-fill shortcuts), so the box is never larger than the bound its
-children read: by construction, given that the native `min` is IEEE
-minimumNumber (`proofs/float_min_native.py`). The cap never binds for a
+children read: by construction, given that the native `min` is the
+integer minimum of layout units (`Lu::min`, verified in `src/units.rs`). The cap never binds for a
 declared size, which `tests/declared_bound.rs` checks over the golden
 corpus. Each
 axis then takes, at each corner, its padding, or the curve's clearance at
@@ -633,7 +633,7 @@ The rest of the later row, and two fixes found on the way.
   depth fails it), and a UI tile grid.
 - **The declared bound, enforced**: a corner-avoiding node's Final is
   capped at it in the verified finisher (§4), with the native `min`
-  checked to be IEEE minimumNumber (`proofs/float_min_native.py`).
+  the integer minimum of layout units (`Lu::min`, verified in `src/units.rs`).
 - **Contour spacing**: non-neighbours now keep the gap (a fix: a child was
   compared with its previous sibling only, and could overlap the one
   before), and content-sized sequences measure contour advances where
@@ -904,7 +904,7 @@ sections above specify, accepted as the design (§9, decision 4).
   whose tracks their items or a parent grid size keep their cells.
 - **Floats.** Every float fact the engine's proofs use rests on native
   checks of the production arithmetic (`proofs/README.md`); the cap at the
-  declared bound is no larger than it because `min` is IEEE
-  minimumNumber, checked by `proofs/float_min_native.py`. That the cap
+  declared bound is no larger than it because `min` is the
+  integer minimum of layout units (`Lu::min`, verified in `src/units.rs`). That the cap
   never changes a value is a test (`tests/declared_bound.rs`), not a claim
   the guarantee needs.
