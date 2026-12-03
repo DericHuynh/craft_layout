@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::declarations::{ContentMeasure, TextContent, X, Xy, Y};
+use crate::length::{Fl, fl};
+#[cfg(verus_keep_ghost)]
+use crate::length::fl_spec;
 
 #[cfg(verus_keep_ghost)]
 use crate::{measurement_contract::{Axis as MeasureAxis, Request as MeasureRequest}, prepare_leaf::on_axis};
@@ -395,13 +398,13 @@ pub(crate) open spec fn grid_cell_extent<F: FrameFloat>(row: StackRow, tracks: f
 
 /// The lanes after the first `end` rows of a lanes grid, each in-flow row
 /// placed at its extent with its margins, across its span on the main axis.
-pub(crate) closed spec fn lanes_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32, end: nat) -> (Seq<f32>, bool)
+pub(crate) closed spec fn lanes_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32, end: nat) -> (Seq<Fl<F>>, bool)
     decreases end,
 {
-    if end == 0 { (crate::lanes::zero_tops(), false) } else {
+    if end == 0 { (crate::lanes::zero_tops::<Fl<F>>(), false) } else {
         let (tops, placed) = lanes_prefix::<F>(rows, count, spacing, (end - 1) as nat);
         match rows[end - 1] {
-            Some(row) => (crate::lanes::lane_step::<F>(tops, count, largest_row_extent::<F>(row, false), row.other_span, spacing).0, true),
+            Some(row) => (crate::lanes::lane_step::<Fl<F>>(tops, count, fl_spec(largest_row_extent::<F>(row, false)), row.other_span, fl_spec(spacing)).0, true),
             None => (tops, placed),
         }
     }
@@ -410,7 +413,7 @@ pub(crate) closed spec fn lanes_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>
 proof fn lanes_step_lemma<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32, end: nat)
     requires end < rows.len(),
     ensures lanes_prefix::<F>(rows, count, spacing, end + 1) == match rows[end as int] {
-        Some(row) => (crate::lanes::lane_step::<F>(lanes_prefix::<F>(rows, count, spacing, end).0, count, largest_row_extent::<F>(row, false), row.other_span, spacing).0, true),
+        Some(row) => (crate::lanes::lane_step::<Fl<F>>(lanes_prefix::<F>(rows, count, spacing, end).0, count, fl_spec(largest_row_extent::<F>(row, false)), row.other_span, fl_spec(spacing)).0, true),
         None => lanes_prefix::<F>(rows, count, spacing, end),
     },
 {
@@ -422,13 +425,13 @@ proof fn lanes_step_lemma<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat
 /// its extent (`syn`, here its own, not read from the lanes), and passes on
 /// the lanes after it lands; a row that is not in flow passes them on as is.
 pub(crate) open spec fn lanes_rules<F: FrameFloat>(rows: Seq<Option<StackRow>>, count: nat, spacing: f32)
-    -> crate::attribute_grammar::Rules<(Seq<f32>, bool), f32>
+    -> crate::attribute_grammar::Rules<(Seq<Fl<F>>, bool), f32>
 {
     crate::attribute_grammar::Rules {
-        init: (crate::lanes::zero_tops(), false),
-        local: |i: int, _lanes: (Seq<f32>, bool)| match rows[i] { Some(row) => largest_row_extent::<F>(row, false), None => 0.0f32 },
-        step: |i: int, lanes: (Seq<f32>, bool), extent: f32| match rows[i] {
-            Some(row) => (crate::lanes::lane_step::<F>(lanes.0, count, extent, row.other_span, spacing).0, true),
+        init: (crate::lanes::zero_tops::<Fl<F>>(), false),
+        local: |i: int, _lanes: (Seq<Fl<F>>, bool)| match rows[i] { Some(row) => largest_row_extent::<F>(row, false), None => 0.0f32 },
+        step: |i: int, lanes: (Seq<Fl<F>>, bool), extent: f32| match rows[i] {
+            Some(row) => (crate::lanes::lane_step::<Fl<F>>(lanes.0, count, fl_spec(extent), row.other_span, fl_spec(spacing)).0, true),
             None => lanes,
         },
     }
@@ -464,7 +467,7 @@ pub(crate) open spec fn lanes_value<A: FinishModel + ?Sized>(access: &A, slot: R
     let count = crate::lanes::lane_count::<A::Float>(grid_track_word(access, target(slot.node, !slot.vertical, Kind::Final)));
     let rows = stack_rows(access, slot);
     let (tops, placed) = lanes_prefix::<A::Float>(rows, count, spacing, rows.len());
-    crate::lanes::lanes_height::<A::Float>(tops, count, placed, spacing)
+    crate::lanes::lanes_height::<Fl<A::Float>>(tops, count, placed, fl_spec(spacing)).0
 }
 
 pub(crate) closed spec fn grid_prefix<F: FrameFloat>(rows: Seq<Option<StackRow>>, tracks: f32, spacing: f32, end: nat) -> f32
@@ -1358,7 +1361,7 @@ fn lane_child<A: IntrinsicRows>(
 ))]
 pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spacing: f32) -> f32 {
     let tracks = grid_tracks(access, target(slot.node, !slot.vertical, Kind::Final));
-    let mut lanes = crate::lanes::lanes_for::<A::Float>(tracks);
+    let mut lanes = crate::lanes::lanes_for::<A::Float, Fl<A::Float>>(tracks);
     let mut next = access.first_child(slot.node);
     #[cfg(verus_keep_ghost)]
     let mut cursor = start_children();
@@ -1391,7 +1394,7 @@ pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spa
         }
         if in_flow {
             let (extent, span) = lane_child(access, slot, child, #[cfg(verus_keep_ghost)] cursor);
-            lanes.place::<A::Float>(extent, span, spacing);
+            lanes.place(fl(extent), span, fl(spacing));
         }
         #[cfg(verus_keep_ghost)]
         {
@@ -1403,7 +1406,7 @@ pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spa
             cursor = step_child(cursor);
         }
     }
-    lanes.height::<A::Float>(spacing)
+    lanes.height(fl(spacing)).0
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

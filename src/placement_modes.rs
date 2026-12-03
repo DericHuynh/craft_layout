@@ -501,27 +501,41 @@ pub(crate) trait RootTarget<I>: SiblingTarget<I> {
 /// the siblings' cursor (`Siblings`), not in the placement functions:
 /// placing an item with children leaves its siblings and comes back to
 /// them, and the chain carries over.
-#[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
-enum Chain<I> {
+enum Chain<I, M> {
     Overlay,
     Stack { x: bool, position: f32, gap: f32, batch: bool, paired_leaves: bool, contour: bool, items: Option<[f32; 2]> },
     Wrap(WrapCursor<I>),
     /// `template`: the main axis's track template and that axis's index.
     /// `lane_state`: where each lane ends so far.
-    Grid { parent: I, spacing: [f32; 2], templates: [Option<crate::declarations::GridTracks>; 2], lanes: Option<usize>, lane_state: crate::lanes::Lanes },
+    Grid { parent: I, spacing: [f32; 2], templates: [Option<crate::declarations::GridTracks>; 2], lanes: Option<usize>, lane_state: crate::lanes::Lanes<crate::length::Fl<M>> },
 }
 
-#[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
-pub(crate) struct Siblings<I> {
+pub(crate) struct Siblings<I, M> {
     next: Option<I>,
     frame: Frame,
     partial: bool,
-    mode: Chain<I>,
+    mode: Chain<I, M>,
 }
+
+// By hand: `M` is only the float type the lanes compute with (a phantom), so
+// copying needs no `M: Copy`.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<I: Copy, M> Clone for Chain<I, M> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == *self))]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<I: Copy, M> Copy for Chain<I, M> {}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<I: Copy, M> Clone for Siblings<I, M> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == *self))]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<I: Copy, M> Copy for Siblings<I, M> {}
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -977,18 +991,18 @@ pub(crate) proof fn complete_leaf_path_is_enabled<I>(links: node::PlacementLinks
     }
 }
 
-pub(crate) closed spec fn wrap_admitted<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool, cursor: Siblings<I>) -> bool {
+pub(crate) closed spec fn wrap_admitted<I, M>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool, cursor: Siblings<I, M>) -> bool {
     match cursor.mode {
         Chain::Wrap(wrap) => wrap.ready_start && enabled_siblings(links, hidden, cursor.next),
         _ => false,
     }
 }
 
-pub(crate) closed spec fn cursor_admitted<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool, cursor: Siblings<I>) -> bool {
+pub(crate) closed spec fn cursor_admitted<I, M>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool, cursor: Siblings<I, M>) -> bool {
     ordinary_siblings(cursor, cursor.partial) || wrap_admitted(links, hidden, cursor)
 }
 
-pub(crate) closed spec fn ordinary_siblings<I>(cursor: Siblings<I>, partial: bool) -> bool {
+pub(crate) closed spec fn ordinary_siblings<I, M>(cursor: Siblings<I, M>, partial: bool) -> bool {
     match cursor.mode {
         Chain::Stack { batch, .. } => partial ==> !batch,
         Chain::Wrap(wrap) => !wrap.ready_start,
@@ -1393,7 +1407,7 @@ pub(crate) proof fn subtrees_keep_unvisited_marks<I>(first: SiblingInputs<I>, se
     }
 }
 
-spec fn frontier_writes<I>(inputs: SiblingInputs<I>, cursors: Seq<Siblings<I>>) -> Seq<I>
+spec fn frontier_writes<I, M>(inputs: SiblingInputs<I>, cursors: Seq<Siblings<I, M>>) -> Seq<I>
     decreases cursors.len(),
 {
     if cursors.len() == 0 {
@@ -1404,7 +1418,7 @@ spec fn frontier_writes<I>(inputs: SiblingInputs<I>, cursors: Seq<Siblings<I>>) 
 }
 
 #[verifier::opaque]
-spec fn pending_scopes<I>(links: node::PlacementLinks<I>, pending: Seq<Siblings<I>>) -> bool {
+spec fn pending_scopes<I, M>(links: node::PlacementLinks<I>, pending: Seq<Siblings<I, M>>) -> bool {
     &&& forall|i: int| 0 <= i < pending.len() ==> (#[trigger] pending[i]).next.is_some()
     &&& forall|i: int, j: int| 0 <= i < j < pending.len() ==> {
         let earlier = #[trigger] pending[j];
@@ -1414,8 +1428,8 @@ spec fn pending_scopes<I>(links: node::PlacementLinks<I>, pending: Seq<Siblings<
 }
 
 #[verifier::opaque]
-spec fn scope_before_pending<I>(
-    links: node::PlacementLinks<I>, cursor: Siblings<I>, pending: Seq<Siblings<I>>,
+spec fn scope_before_pending<I, M>(
+    links: node::PlacementLinks<I>, cursor: Siblings<I, M>, pending: Seq<Siblings<I, M>>,
 ) -> bool {
     cursor.next.is_some() && forall|i: int| 0 <= i < pending.len()
         ==> links.limit(cursor.next.unwrap()) <= links.rank((#[trigger] pending[i]).next.unwrap())
@@ -1432,9 +1446,9 @@ proof fn marks_from_both<I>(first: SiblingInputs<I>, middle: SiblingInputs<I>, l
     };
 }
 
-proof fn replacing_cursor<I>(
-    inputs: SiblingInputs<I>, previous: Siblings<I>, resume: Siblings<I>,
-    child: Option<Siblings<I>>, pending: Seq<Siblings<I>>,
+proof fn replacing_cursor<I, M>(
+    inputs: SiblingInputs<I>, previous: Siblings<I, M>, resume: Siblings<I, M>,
+    child: Option<Siblings<I, M>>, pending: Seq<Siblings<I, M>>,
 )
     requires inputs.links.finite(), consistent_cursor(inputs.links, previous.next),
         ({
@@ -1493,9 +1507,9 @@ proof fn replacing_cursor<I>(
     }
 }
 
-proof fn replacing_forced_cursor<I>(
-    inputs: SiblingInputs<I>, previous: Siblings<I>, resume: Siblings<I>,
-    child: Option<Siblings<I>>, pending: Seq<Siblings<I>>,
+proof fn replacing_forced_cursor<I, M>(
+    inputs: SiblingInputs<I>, previous: Siblings<I, M>, resume: Siblings<I, M>,
+    child: Option<Siblings<I, M>>, pending: Seq<Siblings<I, M>>,
     before: Seq<I>, after: Seq<I>,
 )
     requires !previous.partial, !resume.partial,
@@ -1681,14 +1695,14 @@ spec fn wrote_group<I>(before: Seq<I>, after: Seq<I>, first: I) -> bool {
 }
 
 #[verifier::opaque]
-spec fn pending_cost<I>(links: node::PlacementLinks<I>, stack: Seq<Siblings<I>>) -> nat
+spec fn pending_cost<I, M>(links: node::PlacementLinks<I>, stack: Seq<Siblings<I, M>>) -> nat
     decreases stack.len(),
 {
     if stack.len() == 0 { 0 }
     else { pending_cost(links, stack.drop_last()) + links.cost(stack.last().next) }
 }
 
-proof fn empty_pending_scope<I>(links: node::PlacementLinks<I>, cursor: Siblings<I>, pending: Seq<Siblings<I>>)
+proof fn empty_pending_scope<I, M>(links: node::PlacementLinks<I>, cursor: Siblings<I, M>, pending: Seq<Siblings<I, M>>)
     requires pending.len() == 0, cursor.next.is_some(),
     ensures pending_scopes(links, pending), scope_before_pending(links, cursor, pending),
 {
@@ -1696,10 +1710,10 @@ proof fn empty_pending_scope<I>(links: node::PlacementLinks<I>, cursor: Siblings
     reveal(scope_before_pending);
 }
 
-proof fn pending_scope_step<I>(
-    links: node::PlacementLinks<I>, previous: Siblings<I>, resume: Siblings<I>,
-    child: Option<Siblings<I>>, upcoming: Siblings<I>,
-    prior: Seq<Siblings<I>>, pending: Seq<Siblings<I>>,
+proof fn pending_scope_step<I, M>(
+    links: node::PlacementLinks<I>, previous: Siblings<I, M>, resume: Siblings<I, M>,
+    child: Option<Siblings<I, M>>, upcoming: Siblings<I, M>,
+    prior: Seq<Siblings<I, M>>, pending: Seq<Siblings<I, M>>,
 )
     requires pending_scopes(links, prior), scope_before_pending(links, previous, prior),
         if let Some(inside) = child {
@@ -1750,10 +1764,10 @@ proof fn pending_scope_step<I>(
     };
 }
 
-proof fn pending_cost_step<I>(
-    links: node::PlacementLinks<I>, previous: Siblings<I>, resume: Siblings<I>,
-    child: Option<Siblings<I>>, upcoming: Siblings<I>,
-    prior: Seq<Siblings<I>>, pending: Seq<Siblings<I>>,
+proof fn pending_cost_step<I, M>(
+    links: node::PlacementLinks<I>, previous: Siblings<I, M>, resume: Siblings<I, M>,
+    child: Option<Siblings<I, M>>, upcoming: Siblings<I, M>,
+    prior: Seq<Siblings<I, M>>, pending: Seq<Siblings<I, M>>,
 )
     requires links.cost(previous.next) > 0,
         forall |i: int| 0 <= i < prior.len() ==> links.cost((#[trigger] prior[i]).next) > 0,
@@ -1793,8 +1807,8 @@ proof fn pending_cost_step<I>(
     }
 }
 
-spec fn admitted_for_walk<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
-    cursor: Siblings<I>, forced: bool, plain: bool) -> bool
+spec fn admitted_for_walk<I, M>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
+    cursor: Siblings<I, M>, forced: bool, plain: bool) -> bool
 {
     &&& cursor_admitted(links, hidden, cursor)
     &&& forced ==> !cursor.partial
@@ -1802,24 +1816,24 @@ spec fn admitted_for_walk<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) 
 }
 
 #[verifier::opaque]
-spec fn pending_admitted<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
-    pending: Seq<Siblings<I>>, forced: bool, plain: bool) -> bool
+spec fn pending_admitted<I, M>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
+    pending: Seq<Siblings<I, M>>, forced: bool, plain: bool) -> bool
 {
     forall |i: int| 0 <= i < pending.len() ==>
         admitted_for_walk(links, hidden, #[trigger] pending[i], forced, plain)
 }
 
-proof fn empty_pending_admitted<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
-    pending: Seq<Siblings<I>>, forced: bool, plain: bool)
+proof fn empty_pending_admitted<I, M>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
+    pending: Seq<Siblings<I, M>>, forced: bool, plain: bool)
     requires pending.len() == 0,
     ensures pending_admitted(links, hidden, pending, forced, plain),
 {
     reveal(pending_admitted);
 }
 
-proof fn pending_admission_step<I>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
-    resume: Siblings<I>, child: Option<Siblings<I>>, upcoming: Siblings<I>,
-    prior: Seq<Siblings<I>>, pending: Seq<Siblings<I>>, forced: bool, plain: bool)
+proof fn pending_admission_step<I, M>(links: node::PlacementLinks<I>, hidden: spec_fn(I) -> bool,
+    resume: Siblings<I, M>, child: Option<Siblings<I, M>>, upcoming: Siblings<I, M>,
+    prior: Seq<Siblings<I, M>>, pending: Seq<Siblings<I, M>>, forced: bool, plain: bool)
     requires pending_admitted(links, hidden, prior, forced, plain),
         admitted_for_walk(links, hidden, resume, forced, plain),
         if let Some(inside) = child {
@@ -1852,9 +1866,9 @@ proof fn pending_admission_step<I>(links: node::PlacementLinks<I>, hidden: spec_
     }
 }
 
-fn saved<I: Copy, T: ParentTarget<I>, const N: usize>(
-    tree: &T, stack: &WorkStack<Siblings<I>, N>, cursor: &Siblings<I>,
-) -> (out: Ghost<(Seq<Siblings<I>>, nat, Siblings<I>)>)
+fn saved<I: Copy, T: ParentTarget<I>, const N: usize, M>(
+    tree: &T, stack: &WorkStack<Siblings<I, M>, N>, cursor: &Siblings<I, M>,
+) -> (out: Ghost<(Seq<Siblings<I, M>>, nat, Siblings<I, M>)>)
     ensures out@ == (stack.items(), tree.links().cost(cursor.next), *cursor),
     no_unwind
 { Ghost((stack.items(), tree.links().cost(cursor.next), *cursor)) }
@@ -2567,7 +2581,7 @@ pub(crate) fn wrap<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds, const 
 ))]
 pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const PARTIAL: bool>(
     tree: &mut T, parent: I, next: &mut Option<I>, frame: &Frame, spacing: [f32; 2],
-    templates: [Option<crate::declarations::GridTracks>; 2], lanes: Option<usize>, lane_state: &mut crate::lanes::Lanes,
+    templates: [Option<crate::declarations::GridTracks>; 2], lanes: Option<usize>, lane_state: &mut crate::lanes::Lanes<crate::length::Fl<M>>,
 ) -> Option<Branch<I>> {
     let lines = tree.grid_lines(parent);
     let size = tree.size(parent);
@@ -2600,7 +2614,7 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
                 if style.free { None } else {
                     let cross = 1 - main;
                     let extent = tree.size(id)[cross] + style.margin[cross][0] + style.margin[cross][1];
-                    Some(lane_state.place::<M>(extent, span[main], spacing[cross]))
+                    Some({ let (lane, top) = lane_state.place(crate::length::fl(extent), span[main], crate::length::fl(spacing[cross])); (lane, top.0) })
                 }
             }
             _ => None,
@@ -2763,7 +2777,7 @@ fn stack_start<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
         tree.plain() ==> ordinary_siblings(out, branch.partial),
     no_unwind
 ))]
-fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T, branch: Branch<I>) -> Siblings<I> {
+fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T, branch: Branch<I>) -> Siblings<I, M> {
     let Branch { parent, first, rect, origin, partial } = branch;
     let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(parent);
     let frame = Frame { edges: rect, origin, padding, flipped };
@@ -2831,7 +2845,7 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 (crate::declarations::MainAxisCellSize::Subgrid, None) => (false, 1.0),
                 _ => (lanes, if main_axis.index() < 2 { lines[main_axis.index()] } else { 1.0 }),
             };
-            let lane_state = crate::lanes::lanes_for::<M>(if laned { lane_count } else { 1.0 });
+            let lane_state = crate::lanes::lanes_for::<M, crate::length::Fl<M>>(if laned { lane_count } else { 1.0 });
             Chain::Grid { parent, spacing, templates, lanes: if laned { Some(main_axis.index()) } else { None }, lane_state }
         }
     };
@@ -3078,7 +3092,7 @@ fn paired_start_leaves<I: Copy, T: StackTarget<I>, M: StackMath, const X: bool>(
 // Matches every mode (a lanes grid's among them): over the default budget.
 #[cfg_attr(verus_keep_ghost, verifier::rlimit(150))]
 fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTIAL: bool>(
-    tree: &mut T, siblings: &mut Siblings<I>,
+    tree: &mut T, siblings: &mut Siblings<I, M>,
 ) -> Option<Branch<I>> {
     #[cfg(verus_keep_ghost)]
     proof! { reveal(ordinary_siblings); reveal(wrap_admitted); reveal(cursor_admitted); }
@@ -3623,7 +3637,7 @@ spec fn branch_writes<I>(inputs: SiblingInputs<I>, branch: Option<Branch<I>>) ->
 // obligations larger than the default budget.
 #[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
 fn advance<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
-    tree: &mut T, cursor: &mut Siblings<I>,
+    tree: &mut T, cursor: &mut Siblings<I, M>,
 ) -> Option<Branch<I>> {
     let partial = cursor.partial;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -3718,7 +3732,7 @@ pub(crate) fn walk<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, V: V
     tree: &mut T, start: Branch<I>,
 ) {
     if place_uniform_leaves::<_, _, M>(tree, &start) { return; }
-    let mut pending: WorkStack<Siblings<I>, N> = crate::work_stack::work_stack::<_, N, V>(V::empty());
+    let mut pending: WorkStack<Siblings<I, M>, N> = crate::work_stack::work_stack::<_, N, V>(V::empty());
     let mut cursor = cursor_for::<_, _, M>(tree, start);
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -3730,7 +3744,7 @@ pub(crate) fn walk<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, V: V
             assert(old(tree).plain() ==> ordinary_siblings(cursor, cursor.partial));
             assert(tree.written() == old(tree).written());
             preserved_marks(inputs, sibling_inputs(tree), inputs.links.rank(start.first));
-            assert(pending.items() =~= Seq::<Siblings<I>>::empty());
+            assert(pending.items() =~= Seq::<Siblings<I, M>>::empty());
             empty_pending_scope(inputs.links, cursor, pending.items());
             let first = placement_walk::frontier(Some(cursor), pending.items());
             assert(first =~= seq![cursor]);

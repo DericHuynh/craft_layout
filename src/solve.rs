@@ -32,6 +32,7 @@ pub(crate) mod sizing_finish;
 pub(crate) mod sizing_fill;
 #[path = "prepare_walk.rs"]
 pub(crate) mod prepare_walk;
+use crate::length::{Fl, fl};
 use crate::*;
 use crate::flow::wrap_metrics;
 use crate::prepare_nodes;
@@ -183,7 +184,7 @@ fn inner(size: f32, padding: f32) -> f32 {
 pub(crate) struct LaneMemo<I> {
     grid: I,
     before: I,
-    lanes: crate::lanes::Lanes,
+    lanes: crate::lanes::Lanes<Fl<RustFloat>>,
 }
 
 impl<I> core::fmt::Debug for LaneMemo<I> {
@@ -430,7 +431,7 @@ pub(crate) trait Solve: Kernel {
 
     /// A lanes grid's lanes over its template, empty, and the gap between
     /// items down a lane: `None` unless `grid` chains its items.
-    fn chain_lanes(&self, grid: Self::NodeId) -> Option<(Axis, crate::lanes::Lanes, f32)> {
+    fn chain_lanes(&self, grid: Self::NodeId) -> Option<(Axis, crate::lanes::Lanes<Fl<RustFloat>>, f32)> {
         let along = self.chain_axis(grid)?;
         let params = self.node_layout_params(grid);
         let ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. } = &params.children_layout else { return None; };
@@ -446,7 +447,7 @@ pub(crate) trait Solve: Kernel {
             _ => return None,
         };
         let gap = if along == X { *spacing_y } else { *spacing_x };
-        Some((along, crate::lanes::lanes_for::<RustFloat>(<RustFloat as crate::prepare_frame::FrameFloat>::from_count(count)), gap))
+        Some((along, crate::lanes::lanes_for::<RustFloat, Fl<RustFloat>>(<RustFloat as crate::prepare_frame::FrameFloat>::from_count(count)), gap))
     }
 
     /// The column a grid's item is in, along its grid's main axis: a chained
@@ -486,9 +487,9 @@ pub(crate) trait Solve: Kernel {
             let span = *self.node_layout_params(child).grid_span.component(along);
             if child == i {
                 // Where it would land: its extent does not choose its lane.
-                return Some(lanes.place::<RustFloat>(0.0, span, gap).0 as u32);
+                return Some(lanes.place(fl(0.0), span, fl(gap)).0 as u32);
             }
-            lanes.place::<RustFloat>(self.lane_extent(child, along), span, gap);
+            lanes.place(fl(self.lane_extent(child, along)), span, fl(gap));
         }
         None
     }
@@ -518,7 +519,7 @@ pub(crate) trait Solve: Kernel {
     /// `parent` when `child` is at or after where it stands, and leaving it
     /// standing before `child`.
     fn resume_lanes(
-        &self, memos: &mut Vec<LaneMemo<Self::NodeId>>, parent: Self::NodeId, along: Axis, empty: crate::lanes::Lanes, gap: f32,
+        &self, memos: &mut Vec<LaneMemo<Self::NodeId>>, parent: Self::NodeId, along: Axis, empty: crate::lanes::Lanes<Fl<RustFloat>>, gap: f32,
         child: Self::NodeId,
     ) -> u32 {
         let span = |node: Self::NodeId| *self.node_layout_params(node).grid_span.component(along);
@@ -529,9 +530,9 @@ pub(crate) trait Solve: Kernel {
             while let Some(node) = at {
                 if node == child {
                     memos[index] = LaneMemo { grid: parent, before: child, lanes };
-                    return lanes.place::<RustFloat>(0.0, span(child), gap).0 as u32;
+                    return lanes.place(fl(0.0), span(child), fl(gap)).0 as u32;
                 }
-                lanes.place::<RustFloat>(self.lane_extent(node, along), span(node), gap);
+                lanes.place(fl(self.lane_extent(node, along)), span(node), fl(gap));
                 at = self.next_in_flow(node);
             }
         }
@@ -541,7 +542,7 @@ pub(crate) trait Solve: Kernel {
         let mut at = self.first_in_flow(parent);
         while let Some(node) = at {
             if node == child { break; }
-            lanes.place::<RustFloat>(self.lane_extent(node, along), span(node), gap);
+            lanes.place(fl(self.lane_extent(node, along)), span(node), fl(gap));
             at = self.next_in_flow(node);
         }
         let memo = LaneMemo { grid: parent, before: child, lanes };
@@ -549,7 +550,7 @@ pub(crate) trait Solve: Kernel {
             Some(index) => memos[index] = memo,
             None => memos.push(memo),
         }
-        lanes.place::<RustFloat>(0.0, span(child), gap).0 as u32
+        lanes.place(fl(0.0), span(child), fl(gap)).0 as u32
     }
 
     /// Before a slot is finished: a chained item's Final across its chain
@@ -573,9 +574,9 @@ pub(crate) trait Solve: Kernel {
             next = self.next_sibling(child);
             if !self.in_flow(child) { continue; }
             let span = *self.node_layout_params(child).grid_span.component(along);
-            lanes.place::<RustFloat>(self.lane_extent(child, along), span, gap);
+            lanes.place(fl(self.lane_extent(child, along)), span, fl(gap));
         }
-        Some(lanes.height::<RustFloat>(gap))
+        Some(lanes.height(fl(gap)).0)
     }
 
 
