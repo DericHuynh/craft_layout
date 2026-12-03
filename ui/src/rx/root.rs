@@ -8,7 +8,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 // The root
 
-crate::local::ui_local! {
+crate::local::window_local! {
     pub(super) static ROOT: RefCell<Option<Box<Ctx>>> = RefCell::new(None);
 }
 
@@ -17,6 +17,9 @@ crate::local::ui_local! {
 // elements it leaves and enters): they run when it is done, in order.
 crate::local::ui_local! {
     pub(super) static BUSY: core::cell::Cell<bool> = core::cell::Cell::new(false);
+}
+
+crate::local::window_local! {
     pub(super) static QUEUED: RefCell<Vec<Box<dyn FnOnce(&mut Ctx)>>> = RefCell::new(Vec::new());
 }
 
@@ -37,7 +40,7 @@ pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
 }
 
 // A task was started or woken since the root's tasks were last polled.
-crate::local::ui_local! {
+crate::local::window_local! {
     pub(super) static DUE: core::cell::Cell<bool> = core::cell::Cell::new(false);
 }
 
@@ -71,7 +74,7 @@ pub fn set_task_waker(wake: fn()) {
     HOST_WAKER.store(wake as *mut (), core::sync::atomic::Ordering::Release);
 }
 
-crate::local::ui_local! {
+crate::local::window_local! {
     pub(super) static WOKEN: RefCell<alloc::sync::Arc<Due>> = RefCell::new(fresh_woken());
 }
 
@@ -92,7 +95,7 @@ pub(crate) fn poll() -> bool {
 }
 
 // The root's animation clock: a cell of the root, written each settle pass.
-crate::local::ui_local! {
+crate::local::window_local! {
     pub(super) static CLOCK: core::cell::Cell<Option<NonNull<Input<'static, f64>>>> = core::cell::Cell::new(None);
 }
 
@@ -121,6 +124,13 @@ pub(crate) fn animating() -> bool {
 pub fn pref(cx: &Ctx, key: impl crate::name::PrefKey) -> bool {
     super::env::track(cx, super::env::Env::Prefs);
     crate::condition::pref(key)
+}
+
+/// Whether the window's theme is dark, tracked: a rule reading it follows
+/// theme changes (`Switch::controlled(|cx| dark(cx), |_, on| set_dark(on))`).
+pub fn dark(cx: &Ctx) -> bool {
+    super::env::track(cx, super::env::Env::Theme);
+    crate::theme::theme().dark
 }
 
 
@@ -160,7 +170,7 @@ impl<T: Clone> HostCell<T> {
 
 // Actions run from handlers here (a menu item's), run on the next settle
 // pass: the root is busy while a handler runs.
-crate::local::ui_local! {
+crate::local::window_local! {
     pub(super) static ACTIONS: RefCell<Vec<crate::name::NameId>> = RefCell::new(Vec::new());
 }
 
@@ -192,11 +202,17 @@ pub(crate) fn tick() {
 // that writes the cell (a stale one does nothing), and what was last
 // written.
 crate::local::ui_local! {
-    pub(super) static TRACKED: RefCell<Vec<(El, Output, u64)>> = RefCell::new(Vec::new());
     // The frame (`app::settle` call) now: each output is written at most
     // once a frame, so a size that follows its own bounds grows a frame at
     // a time instead of looping in one.
+}
+
+crate::local::window_local! {
     pub(super) static FRAME: core::cell::Cell<u64> = core::cell::Cell::new(1);
+}
+
+crate::local::window_local! {
+    pub(super) static TRACKED: RefCell<Vec<(El, Output, u64)>> = RefCell::new(Vec::new());
 }
 
 /// A new frame (`app::settle`).
@@ -219,7 +235,7 @@ pub(super) fn track<'b>(cx: &mut Ui<'b>, el: El, output: Output) {
     cx.on_cleanup(move |_| TRACKED.with(|t| t.borrow_mut().retain(|(e, _, _)| *e != el)));
 }
 
-crate::local::ui_local! {
+crate::local::window_local! {
     /// What conditions were last checked against (`sync_bounds`).
     static CONDITION_EPOCH: core::cell::Cell<Option<(u64, u64, u64)>> = core::cell::Cell::new(None);
 }
@@ -232,9 +248,19 @@ pub(crate) fn sync_bounds() -> bool {
     let frame = FRAME.with(|f| f.get());
     // Conditions read state bits, the layout and preferences: when none
     // changed since the last pass, those already checked hold as they did.
+    // A condition on its own element's state alone (a hover or focus
+    // style) changes only when that element's state does.
     let epoch = graph::with(|g| g.condition_epoch()).map(|(s, g)| (s, g, crate::condition::pref_epoch()));
-    let stale = CONDITION_EPOCH.with(|e| e.replace(epoch)) != epoch;
+    let before = CONDITION_EPOCH.with(|e| e.replace(epoch));
+    let all_stale = before.zip(epoch).is_none_or(|(b, e)| (b.1, b.2) != (e.1, e.2));
+    let state_stale = before.zip(epoch).is_none_or(|(b, e)| b.0 != e.0);
+    let changes = graph::with(|g| g.take_state_changes()).flatten();
+    let unchanged = |el: &El| changes.as_ref().is_some_and(|list| !list.contains(el));
     let mut deferred = false;
+    // A condition written already this frame while conditions are stale
+    // checks again next frame (a container query feeding back into its
+    // container: `FRAMEWORK.md` §13.3).
+    let mut conditions_wait = false;
     TRACKED.with(|t| {
         for (el, output, written) in t.borrow_mut().iter_mut() {
             // Written already this frame: what changed since waits for the
@@ -243,7 +269,10 @@ pub(crate) fn sync_bounds() -> bool {
                 let changed = match output {
                     Output::Bounds(_, last, _) => *last != graph::with(|g| g.bounds(*el)).flatten(),
                     Output::Scroll(_, last) => *last != graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten(),
-                    Output::Conditions(..) => false,
+                    Output::Conditions(..) => {
+                        conditions_wait |= all_stale || state_stale;
+                        false
+                    }
                 };
                 deferred |= changed;
                 continue;
@@ -271,7 +300,7 @@ pub(crate) fn sync_bounds() -> bool {
                     }).flatten().unwrap_or_default();
                     if *last != Some(now) { *last = Some(now); calls.push(Output::Bounds(*id, Some(now), *in_content)); }
                 }
-                Output::Conditions(_, _, Some(_)) if !stale => {}
+                Output::Conditions(_, tests, Some(_)) if !all_stale && (!state_stale || (unchanged(el) && tests.iter().all(|c| c.own_only()))) => {}
                 Output::Conditions(id, tests, last) => {
                     let own = graph::with(|g| g.state_word(*el)).unwrap_or(0);
                     let now = tests.iter().enumerate().fold(0u64, |bits, (i, c)| if c.holds(*el, own) { bits | 1 << i } else { bits });
@@ -286,6 +315,11 @@ pub(crate) fn sync_bounds() -> bool {
         }
     });
     let _ = deferred;
+    if conditions_wait {
+        // Keep what they were last checked against: next frame they are
+        // stale still, and check again.
+        CONDITION_EPOCH.with(|e| e.set(before));
+    }
     if calls.is_empty() { return false; }
     with_root(|cx| cx.transaction(|cx| for call in calls {
         match call {
@@ -367,57 +401,10 @@ pub(super) fn ensure_root() {
     }
 }
 
-/// One window's part of the view layer's state (`window::Window`): its
-/// reactive root and what the root runs with.
-pub(crate) struct Saved {
-    root: Option<Box<Ctx>>,
-    queued: Vec<Box<dyn FnOnce(&mut Ctx)>>,
-    due: bool,
-    woken: alloc::sync::Arc<Due>,
-    clock: Option<NonNull<Input<'static, f64>>>,
-    actions: Vec<crate::name::NameId>,
-    tracked: Vec<(El, Output, u64)>,
-    frame: u64,
-    condition_epoch: Option<(u64, u64, u64)>,
-    env: super::env::Saved,
-    text_input: Option<craft_reactive::HandlerId<super::text_input::HostReq>>,
-}
-
-/// Take the current window's view-layer state out, leaving none.
-pub(crate) fn save() -> Saved {
-    debug_assert!(!BUSY.with(|b| b.get()), "a window switches only between calls");
-    Saved {
-        root: ROOT.with(|r| r.borrow_mut().take()),
-        queued: QUEUED.with(|q| core::mem::take(&mut *q.borrow_mut())),
-        due: DUE.with(|d| d.replace(false)),
-        woken: WOKEN.with(|w| core::mem::replace(&mut *w.borrow_mut(), fresh_woken())),
-        clock: CLOCK.with(|c| c.replace(None)),
-        actions: ACTIONS.with(|a| core::mem::take(&mut *a.borrow_mut())),
-        tracked: TRACKED.with(|t| core::mem::take(&mut *t.borrow_mut())),
-        frame: FRAME.with(|f| f.replace(1)),
-        condition_epoch: CONDITION_EPOCH.with(|e| e.replace(None)),
-        env: super::env::save(),
-        text_input: super::text_input::save(),
-    }
-}
-
-/// Put a window's view-layer state back (`save`'s).
-pub(crate) fn restore(s: Saved) {
-    ROOT.with(|r| *r.borrow_mut() = s.root);
-    QUEUED.with(|q| *q.borrow_mut() = s.queued);
-    DUE.with(|d| d.set(s.due));
-    WOKEN.with(|w| *w.borrow_mut() = s.woken);
-    CLOCK.with(|c| c.set(s.clock));
-    ACTIONS.with(|a| *a.borrow_mut() = s.actions);
-    TRACKED.with(|t| *t.borrow_mut() = s.tracked);
-    FRAME.with(|f| f.set(s.frame));
-    CONDITION_EPOCH.with(|e| e.set(s.condition_epoch));
-    super::env::restore(s.env);
-    super::text_input::restore(s.text_input);
-}
-
 /// End the current window's root (its window is closing): its scopes'
 /// cleanups run, with the graph already gone.
 pub(crate) fn drop_root() {
-    let _ = save();
+    let root = ROOT.with(|r| r.borrow_mut().take());
+    QUEUED.with(|q| q.borrow_mut().clear());
+    drop(root);
 }

@@ -127,7 +127,7 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
     let titles = HostCell::new(vec![(1u32, String::from("Untitled")), (2u32, String::from("Untitled"))]);
     let t = titles.clone();
     let mut app = Harness::rx(400.0, 300.0, move |_| row().child(
-        keyed(move |cx| t.get(cx).into_iter().map(|(id, title)| (id, (id, title))).collect(), move |row| {
+        keyed(move |cx| t.get(cx).into_iter().map(|(id, title)| (id, (id, title))), move |row| {
             let item = row.item;
             let id = row.cx.ctx()[item].0;
             let count = row.cx.input(0u32);

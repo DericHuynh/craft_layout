@@ -27,10 +27,17 @@ pub trait Styled: Sized {
     }
 
 
-    /// Replace this element's refinement with `self`'s plus `refinement`.
+    /// Apply a reusable style: `refinement`'s fields over this one's
+    /// (later calls win). A design system's shared styles are plain
+    /// values:
+    ///
+    /// ```ignore
+    /// fn card() -> StyleRefinement { style().p_4().rounded_xl().border_1().bg(ColorToken::Background) }
+    /// column().refine_style(card()).gap_3()
+    /// ```
     #[inline(always)]
-    fn refine_style(mut self, refinement: &StyleRefinement) -> Self {
-        self.style().refine(refinement);
+    fn refine_style(mut self, refinement: impl core::borrow::Borrow<StyleRefinement>) -> Self {
+        self.style().refine(refinement.borrow());
         self
     }
     #[inline(always)]
@@ -91,7 +98,7 @@ pub trait Styled: Sized {
     #[inline(always)]
     fn overflow_y_hidden(self) -> Self { self.op(Op::Clip(true)) }
     #[inline(always)]
-    fn z_index(self, z: i32) -> Self { self.op(Op::Z(z)) }
+    fn z_order(self, z: i32) -> Self { self.op(Op::Z(z)) }
 
     #[inline(always)]
     fn cursor_pointer(self) -> Self { self.op(Op::Cursor(true)) }
@@ -220,10 +227,17 @@ pub trait Styled: Sized {
     fn text_center(self) -> Self { self.op(Op::TextAlign(TextAlign::Center)) }
     #[inline(always)]
     fn text_right(self) -> Self { self.op(Op::TextAlign(TextAlign::Right)) }
+    /// Lines as full as they go (the default; Tailwind's `text-wrap`).
+    ///
+    /// Wrapping is one setting, `text_wrap` / `text_balance` /
+    /// `text_pretty` / `text_no_wrap`, the last call winning: not part of
+    /// whitespace handling (the CSS WG lists `white-space` carrying line
+    /// wrapping, and a separate `overflow-wrap`, among its mistakes).
     #[inline(always)]
-    fn whitespace_normal(self) -> Self { self.op(Op::NoWrap(false)) }
+    fn text_wrap(self) -> Self { self.op(Op::NoWrap(false)).op(Op::TextWrap(crate::text::TextWrap::Greedy)) }
+    /// One line, never wrapped (Tailwind's `text-nowrap`).
     #[inline(always)]
-    fn whitespace_no_wrap(self) -> Self { self.op(Op::NoWrap(true)) }
+    fn text_no_wrap(self) -> Self { self.op(Op::NoWrap(true)) }
     #[inline(always)]
     fn text_ellipsis(self) -> Self { self.op(Op::Ellipsis(true)) }
     /// A single line, cut with an ellipsis.
@@ -233,14 +247,11 @@ pub trait Styled: Sized {
     /// Tailwind's `text-balance`), for headings: the narrowest wrap that
     /// keeps the line count. The box keeps its size.
     #[inline(always)]
-    fn text_balance(self) -> Self { self.op(Op::TextWrap(crate::text::TextWrap::Balance)) }
+    fn text_balance(self) -> Self { self.op(Op::NoWrap(false)).op(Op::TextWrap(crate::text::TextWrap::Balance)) }
     /// No short last line (CSS `text-wrap: pretty`, Tailwind's
     /// `text-pretty`): words move down while the line count holds.
     #[inline(always)]
-    fn text_pretty(self) -> Self { self.op(Op::TextWrap(crate::text::TextWrap::Pretty)) }
-    /// Lines as full as they go (the default; Tailwind's `text-wrap`).
-    #[inline(always)]
-    fn text_wrap(self) -> Self { self.op(Op::TextWrap(crate::text::TextWrap::Greedy)) }
+    fn text_pretty(self) -> Self { self.op(Op::NoWrap(false)).op(Op::TextWrap(crate::text::TextWrap::Pretty)) }
     /// One line that keeps its start and its end around an ellipsis, for
     /// paths and file names (`…/src/main.rs`). Text with right-to-left runs
     /// is cut at its end.
@@ -3065,6 +3076,15 @@ pub trait SequenceStyle: Styled {
     fn justify_end(self) -> Self { self.op(Op::Justify(Justify::End)) }
     #[inline(always)]
     fn justify_center(self) -> Self { self.op(Op::Justify(Justify::Center)) }
+    /// Its children's horizontal alignment, whatever its direction: in a
+    /// row along it, in a column across it (`justify_*` and `items_*`
+    /// follow the direction instead; the CSS WG lists flexbox alignment
+    /// relative to `flex-flow` among its mistakes).
+    #[inline(always)]
+    fn align_x(self, align: crate::style::Align) -> Self { self.op(Op::AlignAxis(0, align)) }
+    /// Its children's vertical alignment, whatever its direction.
+    #[inline(always)]
+    fn align_y(self, align: crate::style::Align) -> Self { self.op(Op::AlignAxis(1, align)) }
     #[inline(always)]
     fn justify_between(self) -> Self { self.op(Op::Justify(Justify::Between)) }
     #[inline(always)]

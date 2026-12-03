@@ -169,6 +169,87 @@ impl Ordered {
         }
     }
 
+    /// Grow the rows to `rows` (`splice`).
+    pub(super) fn grow_rows(&mut self, rows: usize) -> bool {
+        self.resize(rows)
+    }
+
+    /// A new row under `parent`, not yet certified (as `order_tail` places
+    /// its rows).
+    pub(super) fn place_row(&mut self, row: usize, parent: usize) -> bool {
+        self.plan.set_shape(row, 0);
+        self.plan.visit[row] = 0;
+        self.plan.place(row, self.plan.depth_of(parent) + 1)
+    }
+
+    /// Whether every slot of `child` its `parent` may read ranks before
+    /// that reader, so that the parent's certification still holds with the
+    /// child added (`FRAMEWORK.md` §4.4; the reads a parent makes of a child
+    /// are those `proofs/grammar_locality.rs` bounds). The reads checked:
+    /// - the parent's content-size declarations (Intrinsic forms) read the
+    ///   child's declarations that contribute to content (Constant, Ratio,
+    ///   Intrinsic);
+    /// - the parent's share reads the child's declarations that contribute
+    ///   to it (every form but Fill) and the child's Final along the share's
+    ///   axis when the child has no Fill there.
+    /// `false` sends the caller to certify the parent again.
+    pub(super) fn child_ranks_below_parent(&self, child: usize, parent: usize) -> bool {
+        use crate::solve::sizing_requests::target;
+        let plan = &self.plan;
+        let (Some(&child_shape), Some(&parent_shape)) = (plan.shape.get(child), plan.shape.get(parent)) else { return false };
+        let declarations = [Kind::Regular, Kind::Min, Kind::Max];
+        let reads = |input: Request<usize>, reader: Request<usize>| -> bool {
+            match (plan.rank(input), plan.rank(reader)) {
+                (Some(i), Some(r)) => plan::precedes(i, r),
+                // A slot that is not live is neither read nor reading.
+                _ => true,
+            }
+        };
+        for vertical in [false, true] {
+            let child_code = |kind| plan::code(child_shape, index_of(target(child, vertical, kind)));
+            let parent_code = |kind| plan::code(parent_shape, index_of(target(parent, vertical, kind)));
+            // The parent's content size along this axis.
+            for reader in declarations {
+                if !matches!(parent_code(reader), INTRINSIC | INTRINSIC_OTHER) { continue; }
+                for input in declarations {
+                    if matches!(child_code(input), CONSTANT | RATIO | INTRINSIC | INTRINSIC_OTHER)
+                        && !reads(target(child, vertical, input), target(parent, vertical, reader))
+                    {
+                        return false;
+                    }
+                }
+            }
+            // The parent's share along this axis.
+            if plan.share_axis(parent) == Some(vertical) {
+                let share = target(parent, vertical, Kind::EvenShare);
+                let mut fill = false;
+                for input in declarations {
+                    let code = child_code(input);
+                    fill |= code == SHARE_FILL || code == PARENT_FILL;
+                    if code != ABSENT && code != SHARE_FILL && !reads(target(child, vertical, input), share) {
+                        return false;
+                    }
+                }
+                if !fill && !reads(target(child, vertical, Kind::Final), share) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// A removed row: its live slots no longer count, and its shape is
+    /// none (its parameters are `ABSENT`, so every walk passes it by).
+    pub(super) fn forget_row(&mut self, row: usize) {
+        let mut live = core::mem::take(&mut self.wake);
+        live.clear();
+        self.live_slots(row, &mut live);
+        self.slots = self.slots.saturating_sub(live.len());
+        self.fresh = self.fresh.min(self.slots);
+        self.wake = live;
+        self.plan.set_shape(row, 0);
+    }
+
     /// Grow the rows to `rows`, each new one empty (`Plan::grow`).
     fn resize(&mut self, rows: usize) -> bool {
         self.plan.grow::<RustVec>(rows) && self.pending.grow::<RustVec>(rows)
@@ -181,13 +262,16 @@ impl Frame {
     /// them.
     pub(super) fn try_order<A: Kernel<NodeId = NodeKey>>(&mut self, source: &mut A, keys: &[WalkNode]) -> bool {
         self.ordered = None;
+        // Grids by column count are ordered (their items' cells are assigned
+        // before the pass, `assign_count_grids`); grids by column width and
+        // wrapping sequences keep per-pass state only the scheduler sets up.
         if self.has_width_grid
             || self.data.has_flow
-            || !self.count_grids.is_empty()
             // Hidden rows too: the frame is certified for any visibility, and
             // `collect` summarizes only the visible rows above.
             || keys.iter().any(|row| {
-                !crate::arrangement::lineless(&self.params[row.dense].children_layout)
+                let layout = &self.params[row.dense].children_layout;
+                !crate::arrangement::lineless(layout) && self.params[row.dense].grid_fixed_count().is_none()
             })
         {
             return false;
@@ -216,8 +300,10 @@ impl Frame {
             return false;
         }
         // Certified with every row visible, it can take visibility edits
-        // without a rebuild.
-        self.covers_visibility = true;
+        // without a rebuild, unless a grid places its rows: which rows show
+        // changes where the others go (automatic placement), which the plan
+        // does not follow.
+        self.covers_visibility = keys.iter().all(|row| crate::arrangement::lineless(&self.params[row.dense].children_layout));
         self.ordered = Some(ordered);
         true
     }
@@ -276,7 +362,7 @@ impl Frame {
 
     /// Certify `rows` with every one of them visible, so that the frame holds
     /// for any later visibility: hiding a row only removes inputs.
-    fn certify_visible<A: Kernel<NodeId = NodeKey>>(
+    pub(super) fn certify_visible<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
         ordered: &mut Ordered,
@@ -371,6 +457,18 @@ impl Frame {
         mark_placement: bool,
     ) {
         let Some(ordered) = self.ordered.as_mut() else { return };
+        // An edit can change a child's contribution without changing a slot
+        // (a margin, a flag): its parent's sums go, and its own.
+        if !self.stack_sums.is_empty() {
+            for &(key, _) in edits {
+                if let Some(node) = self.indices.get(&key) {
+                    self.stack_sums.drop_row(node);
+                    if let Some(parent) = self.nodes[node].and_then(Node::parent) {
+                        self.stack_sums.drop_row(parent);
+                    }
+                }
+            }
+        }
         let mut host = Host::new(source, &self.nodes, &self.params, &mut self.records, &mut self.data, self.root);
         for &(key, _) in edits {
             if let Some(node) = self.indices.get(&key)
@@ -405,10 +503,18 @@ impl Frame {
     /// Sweep an ordered frame's queued slots in rank order
     /// (`Pending::sweep`). Returns the slots computed.
     pub(super) fn evaluate_ordered<A: Kernel<NodeId = NodeKey>>(&mut self, source: &mut A, mark_placement: bool) -> usize {
+        if self.ordered.is_none() { return 0 };
+        // A pass: each chain's fold starts over; grids place their items.
+        self.data.lane_memos.clear();
+        let assign = core::mem::take(&mut self.assign_grids);
         let Some(ordered) = self.ordered.as_mut() else { return 0 };
         let mut host = Host::new(source, &self.nodes, &self.params, &mut self.records, &mut self.data, self.root);
         host.text_widths = Some((&mut self.text_widths, &mut self.cached_text_widths));
+        if assign {
+            super::assign_count_grids(&mut host, &self.count_grids);
+        }
         host.mark_final = mark_placement;
+        host.sums = Some(&mut self.stack_sums);
         let mut marked = core::mem::take(&mut ordered.marked);
         for &node in &marked {
             if host.node_layout_params(node).disabled {
@@ -431,6 +537,64 @@ impl Frame {
     }
 }
 
+impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
+    /// Keep the summed stacks (`stack_sums`) after `slot` was computed: its
+    /// node's entry in its parent's sums follows it, and a long stack is
+    /// summed after its first scan. Debug builds check a summed stack
+    /// against a scan.
+    fn after_slot(&mut self, slot: Request<usize>) {
+        let declaration = matches!(slot.kind, Kind::Regular | Kind::Min | Kind::Max);
+        // Nothing summed and nothing to sum: the common case costs a test.
+        if self.sums.as_ref().is_none_or(|sums| sums.is_empty() && !declaration) { return; }
+        let Some(sums) = self.sums.take() else { return };
+        let node = slot.node;
+        if !sums.is_empty() && let Some(parent) = Kernel::parent(self, node) && sums.has_any(parent) {
+            for vertical in [false, true] {
+                if sums.has(parent, vertical) {
+                    let contribution = crate::solve::stack_child_units(self, parent, node, vertical);
+                    sums.set(parent, vertical, node, contribution);
+                }
+            }
+        }
+        if matches!(slot.kind, Kind::Regular | Kind::Min | Kind::Max) {
+            let vertical = slot.vertical;
+            // A content-sized stack along the slot's axis with enough placed
+            // children (counted in its record, not walked).
+            let plain = self.records[node].n_placed_children as usize >= super::stack_sums::SUMMED_FROM
+                && crate::arrangement::stack(&self.node_layout_params(node).children_layout)
+                    .is_some_and(|stack| (stack.axis == Axis::Y) == vertical)
+                && matches!(self.read_size(node, axis_of(vertical), slot.kind), Some(Size::FitContent | Size::MinContent | Size::Automatic));
+            if plain && !sums.has(node, vertical) {
+                let mut children = Vec::new();
+                let mut next = Kernel::first_child(self, node);
+                while let Some(child) = next {
+                    children.push(child);
+                    next = Kernel::next_sibling(self, child);
+                }
+                if children.len() >= super::stack_sums::SUMMED_FROM {
+                    let contributions: Vec<_> = children.iter()
+                        .map(|&child| (child, crate::solve::stack_child_units(self, node, child, vertical)))
+                        .collect();
+                    sums.build(node, vertical, contributions.into_iter());
+                }
+            }
+            #[cfg(debug_assertions)]
+            if sums.has(node, vertical) {
+                let summed = sums.total(node, vertical);
+                assert_eq!(summed, crate::solve::stack_scanned_units(self, node, vertical), "a summed stack differs from its scan");
+                let mut links = Vec::new();
+                let mut next = Kernel::first_child(self, node);
+                while let Some(child) = next {
+                    links.push(child as u32);
+                    next = Kernel::next_sibling(self, child);
+                }
+                assert_eq!(sums.order(node, vertical), Some(links), "a summed stack's order differs from its children's");
+            }
+        }
+        self.sums = Some(sums);
+    }
+}
+
 impl<A: Kernel<NodeId = NodeKey>> plan::OrderedStep for Host<'_, A> {
     #[inline]
     fn run(&mut self, slot: Request<usize>) -> bool {
@@ -438,6 +602,7 @@ impl<A: Kernel<NodeId = NodeKey>> plan::OrderedStep for Host<'_, A> {
         let axis = axis_of(slot.vertical);
         let previous = self.get_solved_value(node, axis, kind).to_bits();
         compute(self, slot, &mut Xy::new(None, None));
+        self.after_slot(slot);
         let changed = self.get_solved_value(node, axis, kind).to_bits() != previous;
         if changed && kind == Kind::Final && self.mark_final {
             self.mark_final_output(node, axis);
@@ -448,6 +613,7 @@ impl<A: Kernel<NodeId = NodeKey>> plan::OrderedStep for Host<'_, A> {
     #[inline(always)]
     fn evaluate(&mut self, slot: Request<usize>) {
         compute(self, slot, &mut Xy::new(None, None));
+        self.after_slot(slot);
     }
 }
 
@@ -482,10 +648,20 @@ impl Frame {
     /// sequence (`Plan::walk`). A rebuilt frame skips the pixel constants its
     /// rows were prepared with. Returns the slots computed.
     pub(super) fn evaluate_ordered_all<A: Kernel<NodeId = NodeKey>>(&mut self, source: &mut A, rebuilt: bool) -> usize {
+        if self.ordered.is_none() { return 0 };
+        self.data.lane_memos.clear();
+        let assign = core::mem::take(&mut self.assign_grids) || rebuilt;
         let Some(ordered) = self.ordered.as_mut() else { return 0 };
         ordered.clear_queue();
+        // Every slot is computed again, each stack by a scan: the walk keeps
+        // no sums (per slot upkeep would cost more than the scans it saves
+        // once); the next sweep builds them for the stacks it recomputes.
+        self.stack_sums.clear();
         let mut host = Host::new(source, &self.nodes, &self.params, &mut self.records, &mut self.data, self.root);
         host.text_widths = Some((&mut self.text_widths, &mut self.cached_text_widths));
+        if assign {
+            super::assign_count_grids(&mut host, &self.count_grids);
+        }
         // Bucket the enabled rows by depth (`visible` lists the rows enabled
         // at the rebuild; visibility edits since only update the parameters).
         let mut rows = Vec::new();

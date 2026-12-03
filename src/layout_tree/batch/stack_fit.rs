@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use crate::{ChildrenLayout, ContentMeasure, LayoutParams, NodeLayoutData, Size, TextContent};
 
 use super::{Axis, BatchLayoutError, Frame, Kind, Node, RustFloat, push, sizing_finish, slot_index};
+use crate::prepare_frame::FrameFloat;
 
 const REGULAR: u8 = 1;
 const MIN: u8 = 2;
@@ -54,8 +55,14 @@ impl StackFit {
             return None;
         }
         let recipe = &self.recipes[index - 1];
+        // Along a stack the children's extents sum in layout units, as the
+        // kernel's `scan_stack` does (`FRAMEWORK.md` §7).
         let children = if let Some((value, count)) = recipe.repeated {
-            value * count as f32
+            if recipe.sum {
+                RustFloat::from_units(RustFloat::to_units(value) * count as i128)
+            } else {
+                value * count as f32
+            }
         } else {
             let input = &self.inputs[recipe.lo as usize..recipe.hi as usize];
             let regular = slot_index(axis, Kind::Regular);
@@ -65,7 +72,7 @@ impl StackFit {
                 .iter()
                 .map(|input| input.extent(records, regular, min, max));
             if recipe.sum {
-                values.fold(0.0, |total, child| total + child)
+                RustFloat::from_units(values.map(RustFloat::to_units).sum::<i128>())
             } else {
                 values.fold(0.0, f32::max)
             }

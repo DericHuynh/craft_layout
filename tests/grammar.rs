@@ -1,0 +1,83 @@
+//! The layout grammar is noncircular on every document a frame accepts, but
+//! not ordered in Kastens's sense: one production needs its two axes in
+//! opposite orders in two contexts (`FRAMEWORK.md` §4.4). So ordered frames
+//! certify instances (`ordered_plan::settle`), not productions.
+use craft_layout::*;
+
+fn stack(axis: Axis) -> ChildrenLayout {
+    ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: 0.0, lines: None }
+}
+
+/// P: a row that fits its content across and fills its parent down.
+fn p() -> LayoutParams {
+    LayoutParams { size: Xy::new(Size::FitContent, Size::Fill), children_layout: stack(Axis::X), ..LayoutParams::DEFAULT }
+}
+
+fn measure(_: NodeId, area: Option<&mut f32>, input: ContentMeasureInput) -> Xy<f32> {
+    match (area, input.known_dimensions.x) {
+        (Some(area), Some(width)) if width > 0.0 => Xy::new(0.0, *area / width),
+        _ => Xy::new(0.0, 0.0),
+    }
+}
+
+/// The ordered frame's layout equals the scheduler's on the same tree.
+fn matches_full(tree: &mut LayoutTree<f32>, window: Xy<f32>, nodes: &[NodeId]) {
+    let ordered: Vec<_> = nodes.iter().map(|n| tree.layout(n).unwrap()).collect();
+    let _ = tree.set_ordered_frames(false);
+    let stats = tree.solve_layout_with_content_measure(window, measure).unwrap();
+    assert!(!stats.ordered);
+    let scheduled: Vec<_> = nodes.iter().map(|n| tree.layout(n).unwrap()).collect();
+    assert_eq!(ordered, scheduled);
+}
+
+/// Document 1: P's child takes its width from its height (a ratio) and
+/// fills P's height. P's Y Final comes before P's X content size.
+#[test]
+fn a_ratio_child_orders_y_before_x() {
+    let window = Xy::new(800.0, 300.0);
+    let mut tree = LayoutTree::<f32>::new();
+    let root = tree.root();
+    let p = NodeId::from(tree.add_node(&root, p()).unwrap());
+    let a = NodeId::from(tree.add_node(&p, LayoutParams { size: Xy::new(Size::AspectRatio(0.5), Size::Fill), ..LayoutParams::DEFAULT }).unwrap());
+    let stats = tree.solve_layout_with_content_measure(window, measure).unwrap();
+    assert!(stats.ordered, "{stats:?}");
+    let pl = tree.layout(&p).unwrap();
+    assert_eq!(pl.x[1] - pl.x[0], 150.0, "P fits its child, whose width is half P's height");
+    matches_full(&mut tree, window, &[p, a]);
+}
+
+/// Document 2: P's parent measures its height from its width. P's X content
+/// size comes before P's Y Final.
+#[test]
+fn a_height_for_width_parent_orders_x_before_y() {
+    let window = Xy::new(800.0, 300.0);
+    let mut tree = LayoutTree::<f32>::new();
+    let root = tree.root();
+    let q = NodeId::from(tree.add_node_with_context(&root, LayoutParams {
+        size: Xy::new(Size::FitContent, Size::FitContent), content_measure: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT
+    }, 12000.0).unwrap());
+    let p = NodeId::from(tree.add_node(&q, p()).unwrap());
+    let label = NodeId::from(tree.add_node(&p, LayoutParams { size: Xy::new(Size::Pixels(100.0), Size::Pixels(10.0)), ..LayoutParams::DEFAULT }).unwrap());
+    let stats = tree.solve_layout_with_content_measure(window, measure).unwrap();
+    assert!(stats.ordered, "{stats:?}");
+    let pl = tree.layout(&p).unwrap();
+    assert_eq!((pl.x[1] - pl.x[0], pl.y[1] - pl.y[0]), (100.0, 120.0), "Q is 100 wide, so 120 tall, and P fills it");
+    matches_full(&mut tree, window, &[q, p, label]);
+}
+
+/// Both contexts at once: P's X waits for its Y through the ratio child,
+/// and its Y waits for its X through the parent. A real cycle, reported.
+#[test]
+fn both_contexts_at_once_are_a_cycle() {
+    let window = Xy::new(800.0, 300.0);
+    let mut tree = LayoutTree::<f32>::new();
+    let root = tree.root();
+    let q = NodeId::from(tree.add_node_with_context(&root, LayoutParams {
+        size: Xy::new(Size::FitContent, Size::FitContent), content_measure: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT
+    }, 12000.0).unwrap());
+    let p = NodeId::from(tree.add_node(&q, p()).unwrap());
+    tree.add_node(&p, LayoutParams { size: Xy::new(Size::AspectRatio(0.5), Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+    let stats = tree.solve_layout_with_content_measure(window, measure).unwrap();
+    assert!(!stats.ordered, "a cyclic document is not an ordered frame: {stats:?}");
+    assert!(tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })), "{:?}", tree.warnings());
+}

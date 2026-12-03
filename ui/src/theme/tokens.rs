@@ -977,3 +977,17 @@ pub(crate) const WIREFRAME: &[(u32, f32)] = &[
     (0xffffff, 1.000), // warning-foreground
     (0x000000, 1.000), // window-border
 ];
+
+/// Names other design systems use for the same tokens (shadcn/ui, Radix):
+/// one concept, and the name you reach for finds it.
+#[allow(non_upper_case_globals)]
+impl ColorToken {
+    /// A card's surface: the popover surface.
+    pub const Card: ColorToken = ColorToken::Popover;
+    /// A card's text.
+    pub const CardForeground: ColorToken = ColorToken::PopoverForeground;
+    /// Destructive actions and errors: danger.
+    pub const Destructive: ColorToken = ColorToken::Danger;
+    /// Text on a destructive surface.
+    pub const DestructiveForeground: ColorToken = ColorToken::DangerForeground;
+}

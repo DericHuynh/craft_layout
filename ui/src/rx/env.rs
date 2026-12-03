@@ -25,11 +25,17 @@ pub(crate) enum Env {
 const COUNT: usize = 4;
 
 crate::local::ui_local! {
-    static VERSIONS: core::cell::Cell<[Option<NonNull<Input<'static, u64>>>; COUNT]> = core::cell::Cell::new([None; COUNT]);
     /// How many times each value changed: app-wide, shared by every window.
     static CHANGES: core::cell::Cell<[u64; COUNT]> = core::cell::Cell::new([0; COUNT]);
+}
+
+crate::local::window_local! {
     /// How many of those changes this window's versions have taken in.
     static SEEN: core::cell::Cell<[u64; COUNT]> = core::cell::Cell::new([0; COUNT]);
+}
+
+crate::local::window_local! {
+    static VERSIONS: core::cell::Cell<[Option<NonNull<Input<'static, u64>>>; COUNT]> = core::cell::Cell::new([None; COUNT]);
 }
 
 /// The versions, made with the root.
@@ -70,19 +76,4 @@ pub(super) fn apply() {
             }
         }
     }));
-}
-
-/// One window's versions (`root::Saved`).
-pub(crate) struct Saved { versions: [Option<NonNull<Input<'static, u64>>>; COUNT], seen: [u64; COUNT] }
-
-pub(super) fn save() -> Saved {
-    let changes = CHANGES.with(|c| c.get());
-    Saved { versions: VERSIONS.with(|v| v.replace([None; COUNT])), seen: SEEN.with(|s| s.replace(changes)) }
-}
-
-/// A window coming back takes in what changed while it was away on its
-/// next pass.
-pub(super) fn restore(s: Saved) {
-    VERSIONS.with(|v| v.set(s.versions));
-    SEEN.with(|seen| seen.set(s.seen));
 }

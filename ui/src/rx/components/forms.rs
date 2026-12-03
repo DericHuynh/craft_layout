@@ -66,7 +66,7 @@ impl Styled for Checkbox<'_> {
 }
 
 impl<'b> Checkbox<'b> {
-    pub fn new<H: craft_reactive::Write<'static, Value = bool> + ?Sized>(checked: &'b H) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = bool> + ?Sized>(checked: &'b H) -> Self {
         Checkbox {
             get: Rc::new(move |cx: &Ctx| cx[checked]),
             toggle: Box::new(move |cx: &mut Ui<'b>| { let on = !cx[checked]; cx[checked] = on; }),
@@ -133,7 +133,10 @@ impl Styled for Switch<'_> {
 }
 
 impl<'b> Switch<'b> {
-    pub fn new<H: craft_reactive::Write<'static, Value = bool> + ?Sized>(on: &'b H) -> Self { Switch { inner: Checkbox::new(on) } }
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = bool> + ?Sized>(on: &'b H) -> Self { Switch { inner: Checkbox::new(on) } }
+    /// On while `get` says so; flipping it calls `set` (a setting kept
+    /// outside cells: `Switch::controlled(|cx| dark(cx), |_, on| set_dark(on))`).
+    pub fn controlled(get: impl Fn(&Ctx) -> bool + 'b, set: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self { Switch { inner: Checkbox::controlled(get, set) } }
     pub fn label(mut self, text: impl Into<Caption>) -> Self { self.inner = self.inner.label(text); self }
     /// Labelled by a message (found by its key).
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.inner = self.inner.message(message); self }
@@ -193,7 +196,7 @@ impl<V> Styled for RadioGroup<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'b> RadioGroup<'b, V> {
-    pub fn new<H: craft_reactive::Write<'static, Value = Option<V>> + ?Sized>(value: &'b H) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = Option<V>> + ?Sized>(value: &'b H) -> Self {
         RadioGroup {
             options: Vec::new(),
             get: Rc::new(move |cx: &Ctx| cx[value].clone()),
@@ -340,7 +343,7 @@ impl Styled for Slider<'_> {
 }
 
 impl<'b> Slider<'b> {
-    pub fn new<H: craft_reactive::Write<'static, Value = f32> + ?Sized>(value: &'b H) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = f32> + ?Sized>(value: &'b H) -> Self {
         Slider { get: Rc::new(move |cx: &Ctx| cx[value]), set: Rc::new(move |cx: &mut Ui<'b>, v: f32| cx[value] = v), min: 0.0, max: 100.0, step: 1.0, disabled: None, id: None, style: StyleRefinement::default() }
     }
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -410,6 +413,8 @@ pub struct Select<'b, T> {
     get: Rc<dyn Fn(&Ctx) -> Option<T> + 'b>,
     set: Rc<dyn Fn(&mut Ui<'b>, Option<T>) + 'b>,
     items: Rc<dyn Fn(&Ctx) -> Vec<T> + 'b>,
+    /// An item's text: its `Display`, or `label_with`'s.
+    label: Rc<dyn Fn(&Ctx, &T) -> String + 'b>,
     disabled_items: Option<Rc<dyn Fn(&T) -> bool + 'b>>,
     placeholder: String,
     /// The name assistive technology reads; else the placeholder.
@@ -426,9 +431,30 @@ impl<T> Styled for Select<'_, T> {
 }
 
 impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> Select<'b, T> {
-    pub fn new<H: craft_reactive::Write<'static, Value = Option<T>> + ?Sized>(value: &'b H) -> Self {
-        Select { get: Rc::new(move |cx: &Ctx| cx[value].clone()), set: Rc::new(move |cx: &mut Ui<'b>, v: Option<T>| cx[value] = v), items: Rc::new(|_: &Ctx| Vec::new()), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, disabled: None, id: None, style: StyleRefinement::default() }
+    /// A select over `value`, its items shown by their `Display`.
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = Option<T>> + ?Sized>(value: &'b H) -> Self {
+        Select::labeled(value, |_, item: &T| item.to_string())
     }
+    /// Shows what `get` gives; choosing calls `set` (a value that is not
+    /// an `Option` cell: a field of a record, `Some` always chosen).
+    pub fn controlled(get: impl Fn(&Ctx) -> Option<T> + 'b, set: impl Fn(&mut Ui<'b>, Option<T>) + 'b) -> Self {
+        Select::controlled_labeled(get, set, |_, item: &T| item.to_string())
+    }
+}
+
+impl<'b, T: Clone + PartialEq + 'b> Select<'b, T> {
+    /// A select over `value` whose items `label` names (ids shown as
+    /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
+    /// No `Display` and no newtype needed.
+    pub fn labeled<H: craft_reactive::PlaceMut<'static, Value = Option<T>> + ?Sized>(value: &'b H, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
+        Select::controlled_labeled(move |cx: &Ctx| cx[value].clone(), move |cx: &mut Ui<'b>, v: Option<T>| cx[value] = v, label)
+    }
+    /// [`controlled`](Self::controlled) with items named by `label`.
+    pub fn controlled_labeled(get: impl Fn(&Ctx) -> Option<T> + 'b, set: impl Fn(&mut Ui<'b>, Option<T>) + 'b, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
+        Select { get: Rc::new(get), set: Rc::new(set), items: Rc::new(|_: &Ctx| Vec::new()), label: Rc::new(label), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, disabled: None, id: None, style: StyleRefinement::default() }
+    }
+    /// Names items with `label` instead of their `Display`.
+    pub fn label_with(mut self, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self { self.label = Rc::new(label); self }
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Rc::new(move |_: &Ctx| items.clone()); self }
     /// Items that follow cells; a chosen value no longer among them is
     /// cleared.
@@ -446,13 +472,14 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> Select<'b, T> {
     pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
-impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> From<Select<'b, T>> for View<'b> {
+impl<'b, T: Clone + PartialEq + 'b> From<Select<'b, T>> for View<'b> {
     fn from(s: Select<'b, T>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
 }
 
-fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
+fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { get, set, items, disabled_items, placeholder, accessibility_label, searchable, disabled, id, style } = s;
+    let Select { get, set, items, label: name, disabled_items, placeholder, accessibility_label, searchable, disabled, id, style } = s;
+    let name: &'b Rc<dyn Fn(&Ctx, &T) -> String + 'b> = cx.alloc(name);
     let open = cx.input(false);
     let dismissed_by = cx.input(None::<u64>);
     let anchor = cx.node_ref();
@@ -476,7 +503,7 @@ fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s
     };
     let shown_placeholder = placeholder.clone();
     let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(accessibility_label.as_deref().unwrap_or(&placeholder))
-        .aria_value_text(move |cx| g3(cx).map_or_else(String::new, |v| v.to_string()))
+        .aria_value_text(move |cx| g3(cx).map_or_else(String::new, |v| name(cx, &v)))
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| d2(cx))
         .focusable().cursor_pointer().look(&trigger_look)
@@ -490,9 +517,9 @@ fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s
                 event.stop_propagation();
             }
         })
-        .item(div().min_w_0().whitespace_no_wrap().overflow_hidden().text_ellipsis()
+        .item(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis()
             .style_with(move |cx, s| { let mut s = s; if g1(cx).is_none() { s.refine(&placeholder_look.base) } s })
-            .child(crate::rx::text(move |cx| g2(cx).map_or_else(|| shown_placeholder.clone(), |v| v.to_string()))), |it| it.flex_1())
+            .child(crate::rx::text(move |cx| g2(cx).map_or_else(|| shown_placeholder.clone(), |v| name(cx, &v)))), |it| it.flex_1())
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     trigger.id = id;
     trigger.style.refine(&style);
@@ -506,7 +533,7 @@ fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s
         let refs: Rc<Vec<_>> = Rc::new(all.iter().map(|_| cx.node_ref()).collect());
         let matches = { let all = all.clone(); move |cx: &Ctx| -> Vec<usize> {
             let q = cx[query].to_lowercase();
-            (0..all.len()).filter(|&i| q.is_empty() || all[i].to_string().to_lowercase().contains(&q)).collect()
+            (0..all.len()).filter(|&i| q.is_empty() || name(cx, &all[i]).to_lowercase().contains(&q)).collect()
         } };
         let choose = { let set = set.clone(); move |cx: &mut Ui<'_>, item: T| {
             cx[open] = false;
@@ -550,7 +577,7 @@ fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s
             list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(&crate::strings::text(&crate::strings::KitMessage::Search)));
         }
         let (r_all, r_refs) = (all.clone(), refs.clone());
-        let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)).collect(), move |row| {
+        let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx.ctx()[row.item];
             let item = r_all[at].clone();
             let chosen_now = get(row.cx.ctx()).as_ref() == Some(&item);
@@ -564,7 +591,7 @@ fn select<'b, T: Clone + PartialEq + core::fmt::Display + 'b>(cx: &mut Ui<'b>, s
                 option = option.state(State::Disabled, |_| true);
                 option.style.refine(&option_look.disabled);
             }
-            option.item(div().whitespace_no_wrap().child(label(&item.to_string())), |it| it.flex_1())
+            option.item(div().text_no_wrap().child({ let item = item.clone(); crate::rx::text(move |cx| name(cx, &item)) }), |it| it.flex_1())
                 .child(div().size_4().child(if chosen_now { crate::rx::icon(crate::components::IconName::Check).into() } else { View::empty() }))
                 .into()
         });

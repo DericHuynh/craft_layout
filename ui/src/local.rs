@@ -46,6 +46,107 @@ macro_rules! ui_local {
 
 pub(crate) use ui_local;
 
+/// A value a window owns: moved out of its slot when another window
+/// becomes current, and back when this one does (`window::Window::enter`).
+/// Implemented by the cells window-local statics hold.
+pub(crate) trait Exchange: Sized + 'static {
+    /// Put `other`'s contents in `self`; what `self` held, as a value.
+    fn exchange(&self, other: Self) -> Self;
+}
+
+impl<T: 'static> Exchange for core::cell::Cell<T> {
+    fn exchange(&self, other: Self) -> Self { core::cell::Cell::new(self.replace(other.into_inner())) }
+}
+
+impl<T: 'static> Exchange for core::cell::RefCell<T> {
+    fn exchange(&self, other: Self) -> Self { core::cell::RefCell::new(self.replace(other.into_inner())) }
+}
+
+/// A window-local static's storage: its value, and whether the window
+/// system has it on its list yet.
+pub(crate) struct Pair<T> {
+    seen: core::cell::Cell<bool>,
+    value: T,
+}
+
+impl<T> Pair<T> {
+    pub(crate) const fn new(value: T) -> Self { Pair { seen: core::cell::Cell::new(false), value } }
+}
+
+#[cfg(feature = "std")]
+pub(crate) type Store<T> = std::thread::LocalKey<T>;
+#[cfg(not(feature = "std"))]
+pub(crate) type Store<T> = Local<T>;
+
+/// A static each window has its own copy of ([`window_local`]). It joins
+/// the window system's list on first use, so switching windows moves it
+/// with no list kept by hand.
+pub(crate) struct WindowKey<T: Exchange> {
+    store: &'static Store<Pair<T>>,
+    init: fn() -> T,
+}
+
+impl<T: Exchange> WindowKey<T> {
+    pub(crate) const fn new(store: &'static Store<Pair<T>>, init: fn() -> T) -> Self { WindowKey { store, init } }
+
+    /// Call `f` with the current window's value.
+    #[inline(always)]
+    pub(crate) fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
+        self.store.with(
+            #[inline(always)]
+            |pair| {
+                if !pair.seen.get() {
+                    self.first_use(pair);
+                }
+                f(&pair.value)
+            },
+        )
+    }
+
+    /// Join the window system's list: once per thread.
+    #[cold]
+    #[inline(never)]
+    fn first_use(&'static self, pair: &Pair<T>) {
+        pair.seen.set(true);
+        crate::window::register(self);
+    }
+}
+
+/// A window-local static, its type erased, as the window system moves it.
+pub(crate) trait Slot {
+    /// Load `incoming` (or the initial value when `None`); the value it
+    /// replaced.
+    fn swap(&'static self, incoming: Option<Box<dyn core::any::Any>>) -> Box<dyn core::any::Any>;
+}
+
+impl<T: Exchange> Slot for WindowKey<T> {
+    fn swap(&'static self, incoming: Option<Box<dyn core::any::Any>>) -> Box<dyn core::any::Any> {
+        let new = match incoming {
+            Some(value) => *value.downcast::<T>().unwrap_or_else(|_| unreachable!("a slot holds its own type")),
+            None => (self.init)(),
+        };
+        Box::new(self.store.with(|pair| pair.value.exchange(new)))
+    }
+}
+
+/// Declare statics each window has its own copy of (its graph, reactive
+/// root, clock, pointer state): like [`ui_local`], but switching windows
+/// (`window::Window::enter`) moves them. The type is a `Cell`, a `RefCell`
+/// or another [`Exchange`] type.
+macro_rules! window_local {
+    ($($(#[$meta:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr;)*) => {$(
+        $(#[$meta])*
+        $vis static $name: $crate::local::WindowKey<$ty> = {
+            $crate::local::ui_local! {
+                static STORE: $crate::local::Pair<$ty> = $crate::local::Pair::new($init);
+            }
+            $crate::local::WindowKey::new(&STORE, || $init)
+        };
+    )*};
+}
+
+pub(crate) use window_local;
+
 /// A global for a web app's exported functions (`wasm32` without threads,
 /// so one thread): created by `init` on first use, reached mutably with
 /// [`Global::with`]. For hosts and drivers that keep state between calls.

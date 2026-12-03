@@ -588,11 +588,11 @@ impl<'s, 'env> core::ops::Deref for Scoped<'_, '_, 's, 'env> {
     fn deref(&self) -> &Cx<'s, 'env> { &self.cx }
 }
 
-impl<'a, 's, 'env, H: Read<'s> + ?Sized> Index<&'a H> for Scoped<'_, '_, 's, 'env> {
+impl<'a, 's, 'env, H: crate::Place<'s> + ?Sized> Index<&'a H> for Scoped<'_, '_, 's, 'env> {
     type Output = H::Value;
     fn index(&self, handle: &'a H) -> &H::Value { &self.cx[handle] }
 }
 
-impl<'a, 's, 'env, H: Write<'s> + ?Sized> IndexMut<&'a H> for Scoped<'_, '_, 's, 'env> {
+impl<'a, 's, 'env, H: crate::PlaceMut<'s> + ?Sized> IndexMut<&'a H> for Scoped<'_, '_, 's, 'env> {
     fn index_mut(&mut self, handle: &'a H) -> &mut H::Value { &mut self.cx[handle] }
 }

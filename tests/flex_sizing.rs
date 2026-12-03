@@ -171,12 +171,13 @@ fn min_content_of_a_container_is_its_childrens() {
     let b = tree.add_node_with_context(&item, label, "zzzz w").unwrap();
     solve(&mut tree);
     // 3 + 4 chars, the gap and the padding.
-    assert!((width(&tree, &item) - (7.0 * CHAR + 4.0 + 5.0)).abs() < 1e-3, "{}", width(&tree, &item));
+    // Summed in layout units: within one unit (1/64 px) of the exact sum.
+    assert!((width(&tree, &item) - (7.0 * CHAR + 4.0 + 5.0)).abs() <= 1.0 / 64.0, "{}", width(&tree, &item));
     assert_widths(&tree, &[&a, &b], &[3.0 * CHAR, 4.0 * CHAR]);
     // A child that changes its text moves the container's floor.
     tree.update_node_context(&b, Some("zzzzzz w")).unwrap();
     solve(&mut tree);
-    assert!((width(&tree, &item) - (9.0 * CHAR + 4.0 + 5.0)).abs() < 1e-3, "{}", width(&tree, &item));
+    assert!((width(&tree, &item) - (9.0 * CHAR + 4.0 + 5.0)).abs() <= 1.0 / 64.0, "{}", width(&tree, &item));
 }
 
 #[test]

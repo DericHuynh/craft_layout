@@ -270,3 +270,26 @@ fn min_max_and_clamp_sizes() {
         assert_eq!(widths(&app)[0], 300.0, "held at the ceiling");
     }
 }
+
+/// A container query that feeds back into its container (`FRAMEWORK.md`
+/// §13.3): the container fits its child, which is wide while the container
+/// is narrow and narrow while it is wide. Without size containment the read
+/// is delayed: the condition reads the container's last layout, and each
+/// layout output is written once a frame, so the loop takes one step per
+/// frame and never hangs a frame.
+#[test]
+fn a_container_query_that_feeds_back_takes_one_step_a_frame() {
+    let mut app = Harness::rx(600.0, 200.0, |_| {
+        row().child(column().w_fit().container(Pane::Sidebar)
+            .child(column().id(Ids::A).h(px(10.0)).w(px(50.0)).when_state(Pane::Sidebar.width_below(100.0), |s| s.w(px(150.0)))))
+            .into()
+    });
+    // Each read settles a frame (`Harness::bounds`): the child is wide (its
+    // container read narrow), then narrow (it read wide), and so on, one
+    // step a frame. Before 2026-12-02 the condition stuck after its first
+    // step: a second pass's layout moved the container while the condition
+    // waited, and the next frame no longer saw it stale.
+    let widths: Vec<f32> = (0..6).map(|_| app.bounds(Ids::A).width).collect();
+    assert_eq!(widths, [150.0, 50.0, 150.0, 50.0, 150.0, 50.0]);
+}
+

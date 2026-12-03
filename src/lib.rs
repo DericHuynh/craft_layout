@@ -86,6 +86,8 @@ mod grid_place;
 mod lanes;
 mod wrap_balance;
 mod attribute_grammar;
+#[allow(dead_code)] // used from F3 on (`FRAMEWORK.md` §18)
+mod sum_tree;
 mod arrangement;
 mod model;
 pub use model::{Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place, Sequence, SequenceItem};
@@ -161,6 +163,13 @@ pub trait TreeAdapter {
             previous = Some(child);
             next = self.next_sibling(child);
         }
+        None
+    }
+    /// A stack's fixed content extent along `vertical`, in layout units, when
+    /// the tree keeps it summed (craft's own `LayoutTree` does, for long
+    /// stacks in ordered frames); `None` to have it scanned.
+    #[doc(hidden)]
+    fn stack_units(&self, _i: Self::NodeId, _vertical: bool) -> Option<i128> {
         None
     }
     /// Read a the [`LayoutParams`] of the node corresponding to `i`.

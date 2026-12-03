@@ -466,3 +466,86 @@ fn a_key_arriving_filtered_out_reruns_no_reader() {
         assert_eq!(runs.get(), 2);
     });
 }
+
+/// A collection's entry as a place: `cx[entry]` reads it and tracks that
+/// key only; `cx[entry].f = ..` writes it, as cells are read and written
+/// (indexing has one impl, over `Place`).
+#[test]
+fn an_entry_is_a_place() {
+    craft_reactive::root(|cx| {
+        let tasks = cx.keyed::<u32, (String, bool)>();
+        cx.insert(tasks, 1, ("write".into(), false));
+        cx.insert(tasks, 2, ("ship".into(), false));
+        let one = craft_reactive::Entry::new(tasks, 1);
+        let two = craft_reactive::Entry::new(tasks, 2);
+        let flag = cx.input(0u32);
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let r = runs.clone();
+        // A cell handle (`flag`) and an entry, read side by side.
+        let title = cx.derive(move |cx| { r.set(r.get() + 1); format!("{} {}", cx[&one].0, cx[flag]) });
+        let one = craft_reactive::Entry::new(tasks, 1);
+        assert_eq!(cx[title], "write 0");
+        cx[&two].1 = true;
+        assert_eq!((cx[title].as_str(), runs.get()), ("write 0", 1), "another key's write re-runs nothing");
+        cx[&one].0.push('!');
+        assert_eq!((cx[title].as_str(), runs.get()), ("write! 0", 2), "its own key's write does");
+        assert_eq!(cx.get(tasks, &1).map(|t| t.0.as_str()), Some("write!"), "written in the collection");
+        assert_eq!(*one.key(), 1);
+    });
+}
+
+/// A lens is a place for part of another: reading and writing it reads and
+/// writes that part, of a cell or of a collection's entry.
+#[test]
+fn a_lens_reads_and_writes_a_part() {
+    craft_reactive::root(|cx| {
+        let tasks = cx.keyed::<u32, (String, bool)>();
+        cx.insert(tasks, 1, ("write".into(), false));
+        let one = craft_reactive::Entry::new(tasks, 1);
+        let title = craft_reactive::lens(&one, |t| &t.0, |t| &mut t.0);
+        cx[&title].push_str(" docs");
+        assert_eq!(cx.get(tasks, &1).map(|t| t.0.as_str()), Some("write docs"));
+        let pair = cx.input((1, 2));
+        let second = craft_reactive::lens(pair, |p| &p.1, |p| &mut p.1);
+        cx[&second] += 40;
+        assert_eq!(cx[pair], (1, 42));
+    });
+}
+
+/// `changed_since` lists the keys changed since a count, each once however
+/// often it changed, removals included, for a collection and a projection;
+/// a reader of it re-runs on any change.
+#[test]
+fn changed_since_lists_each_changed_key_once() {
+    craft_reactive::root(|cx| {
+        let tasks = cx.keyed::<u32, u32>();
+        for k in 0..5 { cx.insert(tasks, k, k); }
+        let (all, mut since) = cx.changed_since(tasks, 0);
+        assert!(all.is_none(), "the first call reads everything");
+        cx.insert(tasks, 1, 10);
+        cx.insert(tasks, 3, 30);
+        cx.insert(tasks, 1, 11);
+        cx.remove(tasks, &4);
+        let (keys, now) = cx.changed_since(tasks, since);
+        assert_eq!(keys, Some(vec![3, 1, 4]), "in order of their last change, once each");
+        since = now;
+        assert_eq!(cx.changed_since(tasks, since).0, Some(vec![]));
+
+        // A projection logs the keys whose output changed.
+        let odd = cx.filter_map(tasks, |_, _, v| (v % 2 == 1).then_some(*v));
+        let (_, mut seen) = cx.changed_since(odd, 0);
+        cx.insert(tasks, 2, 21);
+        cx.insert(tasks, 0, 2);
+        let (keys, now) = cx.changed_since(odd, seen);
+        assert_eq!(keys, Some(vec![2]), "an edit that keeps the output out is no change");
+        seen = now;
+
+        // A rule reading it re-runs on a change and sees only that key.
+        let since = std::rc::Rc::new(std::cell::Cell::new(seen));
+        let s = since.clone();
+        let last = cx.derive(move |cx| { let (keys, now) = cx.changed_since(odd, s.get()); s.set(now); keys });
+        assert_eq!(cx[last], Some(vec![]));
+        cx.insert(tasks, 0, 7);
+        assert_eq!(cx[last], Some(vec![0]));
+    });
+}

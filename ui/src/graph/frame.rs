@@ -45,13 +45,24 @@ mod check;
 #[cfg(feature = "std")]
 pub(crate) use check::{FullPaint, check_frame};
 
-/// An element's own paint operations, in its content space, and where they
-/// can paint, in device pixels of the same space. Only an element that
-/// paints keeps its operations (`SegmentBody`); every element keeps its
-/// bounds and the rectangle it draws in. Reads see an empty body when it
-/// has none.
+/// An element's own paint operations and where they can paint, in device
+/// pixels of its content space. Only an element that paints keeps its
+/// operations (`SegmentBody`); every element keeps its bounds and the
+/// rectangle it draws in. Reads see an empty body when it has none.
+///
+/// Local segments (`FRAMEWORK.md` §6.4, §9.1): the operations and glyphs
+/// of most elements are built with the element at its sub-pixel remainder
+/// and land `origin` whole device pixels away (a `Shift`); its rectangles
+/// are in content space, moved by `origin` exactly. So an element moved by
+/// whole device pixels has the same operations, and its rectangles move by
+/// an integer add (`translate`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Segment {
+    /// Where its operations land, in device pixels of its content space.
+    pub origin: (i32, i32),
+    /// For a local segment: its remainders, size and scale (`f32` bits),
+    /// what besides its inputs its operations read.
+    pub local: Option<[u32; 5]>,
     /// The union of the footprints.
     pub drawn: IRect,
     /// The element's bounds.
@@ -130,6 +141,10 @@ impl Inherited {
         }
     }
 }
+
+/// What each element passes to its children while a frame paints: inherited
+/// values, place and layer (`Graph::context_memo`).
+pub(crate) type ContextMemo = hashbrown::HashMap<El, (Inherited, Place, Option<usize>)>;
 
 /// Where a content space lands on the canvas.
 #[derive(Clone, Debug, PartialEq)]
@@ -404,8 +419,11 @@ fn glyph_footprint(ink: Option<[f32; 4]>, x: f32, y: f32, size: f32, skew: f32, 
     px(left, top, right, bottom, scale, 0)
 }
 
-/// A glyph run's footprint: the pixels its glyphs' ink boxes touch.
+/// A glyph run's footprint: the pixels its glyphs' ink boxes touch. Kept
+/// out of line: inlined into the segment loop it measured slower (callgrind,
+/// full repaint of 10,000 rows).
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn run_footprint(text: &mut TextSystem, glyphs: &GlyphPlanes, font: u32, size: f32, skew: f32, start: usize, end: usize, scale: f32) -> IRect {
     let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
     let slot = text.ink_slot(font);
@@ -537,7 +555,7 @@ impl Affine2 {
 
 // How many stored styles have a transform: none means no element needs
 // its ancestors walked.
-crate::local::ui_local! {
+crate::local::window_local! {
     static TRANSFORMED: core::cell::Cell<usize> = core::cell::Cell::new(0);
 }
 
@@ -705,8 +723,20 @@ fn mapped(op: &PaintOp, a: Affine2) -> PaintOp {
 
 /// `el`'s layout bounds in device pixels of its content space (the pixels
 /// they touch), as its segment records them.
-pub(crate) fn device_bounds(tree: &LayoutTree<Node>, el: El, scale: f32) -> Option<IRect> {
-    layout_bounds(tree, el).map(|bounds| px_bounds(&bounds, 0.0, scale, 0))
+pub(crate) fn device_bounds(tree: &LayoutTree<Node>, el: El, data: &Node, scale: f32) -> Option<IRect> {
+    let absolute = raw_bounds(tree, el)?;
+    let shown = tree.view(&el).map_or(Affine2::IDENTITY, transform_of);
+    if is_local(data, &shown) && let (bounds, origin, Some(_)) = localized(&absolute, scale) {
+        let r = px_bounds(&bounds, 0.0, scale, 0);
+        return Some(IRect { x0: r.x0 + origin.0, y0: r.y0 + origin.1, x1: r.x1 + origin.0, y1: r.y1 + origin.1 });
+    }
+    Some(px_bounds(&shown.rect(&absolute), 0.0, scale, 0))
+}
+
+/// Whether `data`'s segment is local (`Segment`): it is not turned and does
+/// not read its children's places (gap rules).
+fn is_local(data: &Node, shown: &Affine2) -> bool {
+    shown.is_identity() && !data.style.gap_rules.iter().any(Option::is_some)
 }
 
 /// `data`'s hit slop in whole device pixels, rounded up.
@@ -1032,8 +1062,14 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
         return segment;
     }
     // Built where it is laid out, then moved where it shows (`mapped`).
-    let Some(bounds) = raw_bounds(tree, el) else { return segment };
+    let Some(absolute) = raw_bounds(tree, el) else { return segment };
     let shown = tree.view(&el).map_or(Affine2::IDENTITY, transform_of);
+    // Local unless it is turned or reads its children's places (gap rules).
+    let (bounds, origin, local) = if is_local(data, &shown) {
+        localized(&absolute, scale)
+    } else {
+        (absolute, (0, 0), None)
+    };
     let resolved_text = if *data.sets_text { data.style.text.inherit(&inherited.text) } else { inherited.text };
     let opacity = if data.effect_root { inherited.opacity } else { inherited.opacity * data.style.opacity };
     segment.shown_opacity = if inherited.visible && Graph::visible(data) { inherited.opacity * data.style.opacity } else { 0.0 };
@@ -1047,7 +1083,10 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
         let has_border = style.border.iter().any(|&w| w > 0.0);
         if style.bg.is_some() || has_border || !style.shadows.is_empty() {
             let theme_border = || crate::theme::colors().border.resolve(&crate::theme::current_theme());
-            let border_color = style.border_color.map(|side| side.unwrap_or_else(theme_border));
+            // Written out: the array `map` here is not always inlined, and
+            // this runs for every box painted.
+            let sides = &style.border_color;
+            let border_color = [sides[0].unwrap_or_else(theme_border), sides[1].unwrap_or_else(theme_border), sides[2].unwrap_or_else(theme_border), sides[3].unwrap_or_else(theme_border)];
             let radius = crate::paint::corner_radii(bounds.width, bounds.height, style.radius);
             ops.push(PaintOp::Quad { bounds, background: style.bg.clone(), border: style.border, border_color, dashed: style.dashed, radius, corners: style.corners, shadows: style.shadows.clone(), opacity });
         }
@@ -1276,8 +1315,7 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
     body.flat = body.ops.iter().zip(&body.opaque).map(|(op, &(opaque, _))| flat_of(op, opaque, scale)).collect();
     segment.drawn = body.footprints.iter().fold(IRect::default(), |drawn, footprint| damage::union(&drawn, footprint));
     if clips(data) {
-        let (inner, radius) = clip_box(&bounds, data);
-        body.clip = Some(shape_of(&inner, radius, &shown));
+        body.clip = Some(segment_clip(&absolute, data, &shown));
     }
     // At opacity 0 every operation leaves every pixel as it is: it paints
     // nothing, so an element that mounts or sits invisible costs no repaint.
@@ -1292,7 +1330,51 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
     if !body.ops.is_empty() || body.clip.is_some() {
         segment.body = Some(Box::new(body));
     }
+    segment.local = local;
+    segment.translate(origin.0, origin.1);
     segment
+}
+
+/// The clip an element applies to its children, in content space.
+fn segment_clip(absolute: &Bounds, data: &Node, shown: &Affine2) -> (Bounds, [f32; 4]) {
+    let (inner, radius) = clip_box(absolute, data);
+    shape_of(&inner, radius, shown)
+}
+
+/// `bounds` as a local segment builds it: at its remainder of a whole
+/// device pixel, with that pixel (the origin) and the segment's key. A
+/// position within 1/1024 device pixel of a whole one counts as whole, so
+/// that snapped layouts (whose edges are whole device pixels up to
+/// rounding) move without changing their operations.
+#[inline]
+fn localized(bounds: &Bounds, scale: f32) -> (Bounds, (i32, i32), Option<[u32; 5]>) {
+    let split = |v: f32| -> Option<(i32, f32)> {
+        let d = v * scale;
+        // Within ±2^30: whole pixels convert exactly and stay in `i32`.
+        if !(d.abs() < 1.0e9) {
+            return None;
+        }
+        // The whole pixel at or below (a cast truncates toward zero).
+        let t = d as i32;
+        let whole = if (t as f32) > d { t - 1 } else { t };
+        // Exact: both are within a pixel of each other.
+        let rest = d - whole as f32;
+        const NEAR: f32 = 1.0 / 1024.0;
+        if rest < NEAR {
+            Some((whole, 0.0))
+        } else if rest > 1.0 - NEAR {
+            Some((whole + 1, 0.0))
+        } else {
+            Some((whole, rest / scale))
+        }
+    };
+    match (split(bounds.x), split(bounds.y)) {
+        (Some((ix, fx)), Some((iy, fy))) => {
+            let key = [fx.to_bits(), fy.to_bits(), bounds.width.to_bits(), bounds.height.to_bits(), scale.to_bits()];
+            (Bounds::new(fx, fy, bounds.width, bounds.height), (ix, iy), Some(key))
+        }
+        _ => (*bounds, (0, 0), None),
+    }
 }
 
 /// `op` moved by `(dx, dy)` logical pixels; glyph runs move with their
@@ -1324,6 +1406,34 @@ pub(crate) struct Unit {
 pub(crate) const WHOLE: u32 = u32::MAX;
 
 impl Segment {
+    /// Where its operations land, in logical pixels of its place: its
+    /// origin, as `Scene::resolved` folds a `Shift` (so a renderer that
+    /// takes the place's `Shift` exactly draws each operation within float
+    /// rounding of `origin` plus its local coordinates, which its
+    /// footprints, in whole device pixels with their margins, hold).
+    #[inline]
+    pub(crate) fn landing(&self, scale: f32) -> (f32, f32) {
+        (self.origin.0 as f32 / scale, self.origin.1 as f32 / scale)
+    }
+
+    /// Moved `(dx, dy)` whole device pixels: its origin and its rectangles
+    /// (empty ones stay as they are; its bounds always move).
+    pub(crate) fn translate(&mut self, dx: i32, dy: i32) {
+        if (dx, dy) == (0, 0) {
+            return;
+        }
+        let shift = |r: &mut IRect| *r = IRect { x0: r.x0.saturating_add(dx), y0: r.y0.saturating_add(dy), x1: r.x1.saturating_add(dx), y1: r.y1.saturating_add(dy) };
+        let moved = |r: &mut IRect| if !damage::is_empty(r) { shift(r) };
+        shift(&mut self.bounds);
+        moved(&mut self.drawn);
+        self.origin = (self.origin.0.saturating_add(dx), self.origin.1.saturating_add(dy));
+        if let Some(body) = &mut self.body {
+            body.footprints.iter_mut().for_each(moved);
+            body.opaque.iter_mut().for_each(|(r, _)| moved(r));
+            body.flat.iter_mut().for_each(|pair| pair.iter_mut().for_each(moved));
+        }
+    }
+
     pub(crate) fn units(&self, out: &mut Vec<Unit>) {
         out.clear();
         for (i, op) in self.ops.iter().enumerate() {
@@ -1340,7 +1450,10 @@ impl Segment {
         }
         let g = unit.glyph as usize;
         match self.ops[unit.op as usize] {
-            PaintOp::Glyphs { font, size, skew, .. } => glyph_footprint(text.ink(font, self.glyphs.ids[g]), self.glyphs.x[g], self.glyphs.y[g], size, skew, scale),
+            PaintOp::Glyphs { font, size, skew, .. } => {
+                let r = glyph_footprint(text.ink(font, self.glyphs.ids[g]), self.glyphs.x[g], self.glyphs.y[g], size, skew, scale);
+                if damage::is_empty(&r) { r } else { IRect { x0: r.x0 + self.origin.0, y0: r.y0 + self.origin.1, x1: r.x1 + self.origin.0, y1: r.y1 + self.origin.1 } }
+            }
             _ => IRect::default(),
         }
     }
@@ -1366,6 +1479,7 @@ fn same_unit(a: &Segment, ua: Unit, b: &Segment, ub: Unit) -> bool {
         (false, false) => {
             let (ga, gb) = (ua.glyph as usize, ub.glyph as usize);
             run_style(&a.ops[ua.op as usize]) == run_style(&b.ops[ub.op as usize])
+                && a.origin == b.origin
                 && a.glyphs.ids[ga] == b.glyphs.ids[gb]
                 && a.glyphs.x[ga].to_bits() == b.glyphs.x[gb].to_bits()
                 && a.glyphs.y[ga].to_bits() == b.glyphs.y[gb].to_bits()
@@ -1380,6 +1494,22 @@ fn same_unit(a: &Segment, ua: Unit, b: &Segment, ub: Unit) -> bool {
 /// the units pair up in order: equal pairs need none, and a pair of solid
 /// fills of one color needs only what lies outside both opaque interiors.
 /// Every other unit damages its footprint.
+/// The damage of an element's segment changing from `old` to `new`. Moved
+/// whole (the same size elsewhere), every unit moved: what it drew before
+/// and what it draws now, without comparing unit by unit (each unit's
+/// footprint is inside its segment's `drawn`, so this covers what the
+/// comparison would). Otherwise the comparison ([`diff_damage`]).
+fn damage_change(old: &Segment, new: &Segment, place: &Place, text: &mut TextSystem, scale: f32, scratch: &mut (Vec<Unit>, Vec<Unit>), out: &mut Vec<IRect>) {
+    let size = |r: &IRect| (r.x1 - r.x0, r.y1 - r.y0);
+    let moved = (old.bounds.x0, old.bounds.y0) != (new.bounds.x0, new.bounds.y0) && size(&old.bounds) == size(&new.bounds);
+    if moved {
+        out.push(place.device(old.drawn));
+        out.push(place.device(new.drawn));
+    } else {
+        diff_damage(old, new, place, text, scale, scratch, out);
+    }
+}
+
 fn diff_damage(old: &Segment, new: &Segment, place: &Place, text: &mut TextSystem, scale: f32, scratch: &mut (Vec<Unit>, Vec<Unit>), out: &mut Vec<IRect>) {
     use crate::plan::{Side, common_ends, cover_all, paired_middle};
     let (a, b) = scratch;
@@ -1515,6 +1645,78 @@ impl Graph {
         (inherited, place, layer)
     }
 
+    /// `context_at` through a per-frame memo of what each ancestor passes to
+    /// its children (`ContextMemo`): siblings share their parent's entry and
+    /// a walk stops at the nearest remembered ancestor. Same result as
+    /// `context_at` (checked in debug builds): the inherited values fold
+    /// `Inherited::child` down the ancestors, and the layer and place follow
+    /// `layer_routing::owner`'s innermost mark, which for a node's children is
+    /// the node itself if it is a composited container (its scroll layer, from
+    /// the layer's place) or an effect root (its effect layer, through its own
+    /// `child_place`), else what its parent passes on.
+    pub(crate) fn context_memo(&self, el: El, memo: &mut ContextMemo) -> (Inherited, Place, Option<usize>) {
+        // What `el`'s parent passes down, from the memo or resolved down from
+        // the nearest remembered ancestor.
+        let passed = match self.parent(el) {
+            None => None,
+            Some(parent) => Some(self.passed_down(parent, memo)),
+        };
+        let (inherited, place, layer) = match passed {
+            Some(entry) => entry,
+            None => (Inherited::root(), Place::root(self.viewport_px()), None),
+        };
+        // Its own effect layer paints it from the layer's place.
+        let (place, layer) = match self.effect_layer_of(el) {
+            Some(i) => (self.compositor.layers[i].place.clone(), Some(i)),
+            None => (place, layer),
+        };
+        debug_assert!({
+            let (i, p, l) = self.context_at(el);
+            p == place && l == layer && i.opacity.to_bits() == inherited.opacity.to_bits() && i.visible == inherited.visible
+        }, "memoized paint context differs from context_at");
+        (inherited, place, layer)
+    }
+
+    /// What `node` passes to its children, memoized for the frame.
+    fn passed_down(&self, node: El, memo: &mut ContextMemo) -> (Inherited, Place, Option<usize>) {
+        if let Some(found) = memo.get(&node) {
+            return found.clone();
+        }
+        let mut chain = Vec::new();
+        let mut at = Some(node);
+        let mut above = None;
+        while let Some(n) = at {
+            if let Some(found) = memo.get(&n) {
+                above = Some(found.clone());
+                break;
+            }
+            chain.push(n);
+            at = self.parent(n);
+        }
+        for &n in chain.iter().rev() {
+            let (inherited, place, layer) = above.take().unwrap_or_else(|| (Inherited::root(), Place::root(self.viewport_px()), None));
+            let Some(data) = self.data(n) else {
+                // Not an element: nothing to pass on (as `context_at` stops).
+                let entry = (inherited, place, layer);
+                memo.insert(n, entry.clone());
+                above = Some(entry);
+                continue;
+            };
+            let next_inherited = inherited.child(data);
+            let (next_place, next_layer) = if let Some(i) = self.layer_of_container(n) {
+                (self.compositor.layers[i].place.clone(), Some(i))
+            } else if let Some(i) = self.effect_layer_of(n) {
+                (child_place(&self.tree, n, data, &self.compositor.layers[i].place, self.scale), Some(i))
+            } else {
+                (child_place(&self.tree, n, data, &place, self.scale), layer)
+            };
+            let entry = (next_inherited, next_place, next_layer);
+            memo.insert(n, entry.clone());
+            above = Some(entry);
+        }
+        above.unwrap_or_else(|| (Inherited::root(), Place::root(self.viewport_px()), None))
+    }
+
     /// Add damage to layer `layer`'s (`None`: the canvas's).
     pub(crate) fn add_layer_damage(&mut self, layer: Option<usize>, rect: IRect) {
         match layer.and_then(|i| self.compositor.layers.get_mut(i)) {
@@ -1570,11 +1772,25 @@ impl Graph {
             None => (place, layer),
         };
         let data = self.tree.context(&el).ok().flatten()?;
-        let segment = compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale);
+        // Far outside what the frame shows, its segment waits (`culled`).
+        let distance = self.cull_distance(el, data, place, layer);
+        let culled = distance.is_some();
+        let segment = if culled {
+            // Its bounds, which its extent covers, and nothing drawn.
+            let mut waiting = Segment::default();
+            // Its pixels grown by one: they hold its bounds however its
+            // segment will round them (`device_bounds`), so its extent
+            // covers it until it is built.
+            if let Some(bounds) = raw_bounds(&self.tree, el) { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
+            waiting
+        } else if let Some(moved) = self.moved_segment(el, data, scratch) {
+            self.tools.work.reused += 1;
+            moved
+        } else { compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale) };
         scratch.pieces.clear();
         if !scratch.full {
             let own = own_place(place, data, layout_bounds(&self.tree, el), self.scale);
-            diff_damage(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
+            damage_change(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
         }
         let clipping = clips(data);
         // Its extent holds where it can be hit: its bounds, grown by its
@@ -1598,7 +1814,7 @@ impl Graph {
         {
             scratch.pieces.clear();
             let own = own_place(dplace, data, layout_bounds(&self.tree, el), self.scale);
-            diff_damage(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
+            damage_change(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
             if let Some(layer) = self.compositor.dormant.get_mut(*d) {
                 for &rect in &scratch.pieces {
                     if !damage::is_empty(&rect) {
@@ -1614,13 +1830,38 @@ impl Graph {
         let mut children = scratch.lists.pop().unwrap_or_default();
         children.clear();
         children.extend(self.children(el));
-        Some(Recompute { el, segment, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree })
+        Some(Recompute { el, segment, stale: distance, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree })
+    }
+
+    /// `el`'s segment when only layout moved it since it was built (`dirty::
+    /// MOVED`, at its own entry): its old local segment moved by whole device
+    /// pixels, if its remainders, size and scale are as before. Its inputs
+    /// are otherwise unchanged (any other change clears `MOVED`; what its
+    /// ancestors pass down changes only through their subtree visits, which
+    /// build it afresh), so this is the segment `compute_segment` builds.
+    fn moved_segment(&self, el: El, data: &Node, scratch: &Scratch) -> Option<Segment> {
+        if scratch.full || scratch.entry != Some(el) || data.queued & dirty::MOVED == 0 || data.queued & dirty::SUBTREE != 0 || data.stale {
+            return None;
+        }
+        let old = &data.segment;
+        let key = old.local?;
+        let absolute = raw_bounds(&self.tree, el)?;
+        let (_, origin, fresh) = localized(&absolute, self.scale);
+        if fresh != Some(key) {
+            return None;
+        }
+        let mut segment = old.clone();
+        segment.translate(origin.0 - old.origin.0, origin.1 - old.origin.1);
+        if clips(data) && let Some(body) = segment.body.as_mut() {
+            body.clip = Some(segment_clip(&absolute, data, &Affine2::IDENTITY));
+        }
+        Some(segment)
     }
 
     /// `recompute`'s visit of an element after its children: store its
     /// segment, extent and ink. Returns the extent and the ink.
     fn close_recompute(&mut self, done: Recompute, scratch: &mut Scratch) -> (IRect, IRect) {
-        let Recompute { el, segment, extent, ink, children, .. } = done;
+        let Recompute { el, segment, stale, extent, ink, children, .. } = done;
         scratch.lists.push(children);
         // Rotated: its subtree's extent and ink, through the rotation, in
         // its parent's content space.
@@ -1631,9 +1872,11 @@ impl Graph {
         let frame = self.frame;
         let mut moved = false;
         self.tools.work.painted += 1;
+        let newly_stale = stale.is_some() && self.data(el).is_some_and(|data| !data.stale);
         if let Some(data) = self.data_mut(el) {
+            data.stale = stale.is_some();
             data.segment = segment;
-            data.queued &= !(dirty::OWN | dirty::SUBTREE);
+            data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
             data.painted = frame as u32;
             moved = data.extent.get() != extent;
             data.extent.set(extent);
@@ -1641,6 +1884,9 @@ impl Graph {
         }
         if moved && let Some(parent) = self.parent(el) {
             self.drop_index(parent);
+        }
+        if let Some(distance) = stale.filter(|_| newly_stale) {
+            self.stale.push((el, distance, self.scroll_travel));
         }
         (extent, ink)
     }
@@ -1677,7 +1923,8 @@ impl Graph {
             data.moved = next as u32;
         }
         let first = data.queued == 0;
-        data.queued |= flags;
+        let moved_only = flags & dirty::MOVED != 0 && (first || data.queued & dirty::MOVED != 0);
+        data.queued = ((data.queued | flags) & !dirty::MOVED) | if moved_only { dirty::MOVED } else { 0 };
         if first {
             self.dirty.push(el);
         }
@@ -1783,13 +2030,17 @@ impl Graph {
     /// Paint the next frame: only what changed since the last one.
     /// Recompute the queued elements, damaging where each changed.
     fn recompute_dirty(&mut self, scratch: &mut Scratch) {
+        let mut memo = core::mem::take(&mut scratch.contexts);
+        memo.clear();
         for el in core::mem::take(&mut self.dirty) {
             let Some(flags) = self.data(el).map(|data| data.queued) else { continue };
             if flags == 0 {
                 continue;
             }
-            let (inherited, place, layer) = self.context_at(el);
+            let (inherited, place, layer) = self.context_memo(el, &mut memo);
+            scratch.entry = Some(el);
             let ink = self.recompute(el, &inherited, &place, layer, flags & dirty::SUBTREE != 0, scratch);
+            scratch.entry = None;
             if flags & (dirty::FORCE | dirty::REGION) != 0 {
                 self.damage_dormant_shown(el, flags);
             }
@@ -1816,10 +2067,87 @@ impl Graph {
             }
             self.grow_extents(el);
         }
+        scratch.contexts = memo;
+    }
+
+    /// The device rectangle beyond which segments wait to be built: the
+    /// canvas grown by its own size on every side.
+    fn demand(&self) -> IRect {
+        let c = self.viewport_px();
+        let (w, h) = (c.x1 - c.x0, c.y1 - c.y0);
+        IRect { x0: c.x0 - w, y0: c.y0 - h, x1: c.x1 + w, y1: c.y1 + h }
+    }
+
+    /// Whether `el`'s segment may wait (demand-driven paint, `FRAMEWORK.md`
+    /// §12): on the canvas layer, not under a rotation, drawing nothing
+    /// past its bounds (no shadow, outline, transform or sticky offset), and
+    /// with its bounds, grown by a margin for glyph overhang, far outside
+    /// `demand`.
+    fn culled(&self, el: El, data: &Node, place: &Place, layer: Option<usize>) -> bool {
+        self.cull_distance(el, data, place, layer).is_some()
+    }
+
+    /// `culled`'s test, with how far outside the demand the element is.
+    fn cull_distance(&self, el: El, data: &Node, place: &Place, layer: Option<usize>) -> Option<i64> {
+        if layer.is_some() || place.matrix.is_some() || data.effect_root {
+            return None;
+        }
+        // Geometry first, in floats: most elements are near and stop here.
+        let bounds = raw_bounds(&self.tree, el)?;
+        const MARGIN: f32 = 64.0;
+        let d = &self.demand_rect;
+        let (sx, sy) = (place.shift.0 as f32, place.shift.1 as f32);
+        let x0 = bounds.x * self.scale + sx - MARGIN;
+        let y0 = bounds.y * self.scale + sy - MARGIN;
+        let x1 = bounds.right() * self.scale + sx + MARGIN;
+        let y1 = bounds.bottom() * self.scale + sy + MARGIN;
+        let gap = (d.x0 as f32 - x1).max(x0 - d.x1 as f32).max(d.y0 as f32 - y1).max(y0 - d.y1 as f32);
+        // Whole pixels clear of the demand, rounded down (finite: bounds
+        // are finite and the cast saturates).
+        if !(gap >= 1.0) {
+            return None;
+        }
+        let style = &data.style;
+        if style.transform.is_some() || style.sticky.is_some() || !style.shadows.is_empty()
+            || style.outline.iter().any(|&w| w > 0.0) || rotates(data)
+            || self.compositor.layers.iter().any(|l| l.el == el)
+        {
+            return None;
+        }
+        Some(gap as i64)
+    }
+
+    /// Build the segments of waiting elements that came near (a scroll or
+    /// the canvas moved them since they were checked).
+    fn wake_stale(&mut self) {
+        if self.stale.is_empty() || self.stale_epoch == self.scroll_epoch {
+            return;
+        }
+        self.stale_epoch = self.scroll_epoch;
+        let mut memo = ContextMemo::default();
+        let mut keep = Vec::new();
+        let travel = self.scroll_travel;
+        for (el, distance, at) in core::mem::take(&mut self.stale) {
+            let Some(data) = self.data(el) else { continue };
+            if !data.stale { continue; }
+            // It cannot have moved further than the scrolling since.
+            if travel.saturating_sub(at) < distance {
+                keep.push((el, distance, at));
+                continue;
+            }
+            let (_, place, layer) = self.context_memo(el, &mut memo);
+            match self.data(el).and_then(|data| self.cull_distance(el, data, &place, layer)) {
+                Some(distance) => keep.push((el, distance, travel)),
+                None => self.invalidate_with(el, dirty::OWN),
+            }
+        }
+        self.stale = keep;
     }
 
     pub(crate) fn paint_frame(&mut self) -> Frame {
         self.take_moved();
+        self.demand_rect = self.demand();
+        self.wake_stale();
         let theme = crate::theme::current_theme();
         if !self.painted_theme.as_ref().is_some_and(|painted| alloc::rc::Rc::ptr_eq(painted, &theme)) {
             self.painted_theme = Some(theme);
@@ -2033,7 +2361,7 @@ impl Graph {
             // region holds what its children show.
             let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
             let region = self.data(el).is_some_and(clips);
-            self.invalidate_with(el, if region { flags } else { flags & !dirty::REGION });
+            self.invalidate_with(el, (if region { flags } else { flags & !dirty::REGION }) | dirty::MOVED);
             // Gap rules follow the children.
             if let Some(parent) = self.parent(el)
                 && self.data(parent).is_some_and(|data| data.style.gap_rules.iter().any(Option::is_some))
@@ -2114,8 +2442,9 @@ impl Graph {
                 scene.ops.push(PaintOp::Shift { x: place.shift.0, y: place.shift.1 });
                 shift = Some(place.shift);
             }
+            let at = segment.landing(graph.scale);
             for index in 0..segment.ops.len() {
-                append_op(scene, &segment, index, (0.0, 0.0));
+                append_op(scene, &segment, index, at);
             }
             let next_inherited = inherited.child(data);
             let next = child_place(&graph.tree, el, data, place, graph.scale);
@@ -2528,6 +2857,7 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
         let drawn = meeting(self.damage, mask, &place.device(segment.drawn));
         if drawn != 0 {
             let shift = place.shift;
+            let at = segment.landing(self.scale);
             for index in 0..segment.ops.len() {
                 let cover = place.device_opaque(segment.opaque[index].0);
                 for_each_rect(drawn, |r| {
@@ -2542,7 +2872,7 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
                         pass.ops.push(PaintOp::Shift { x: shift.0, y: shift.1 });
                         self.shifts[r] = Some(shift);
                     }
-                    append_op(pass, segment, index, (0.0, 0.0));
+                    append_op(pass, segment, index, at);
                 });
             }
         }
@@ -2812,6 +3142,8 @@ fn rows_of(damage: &[IRect], mask: u64, shift: (i32, i32)) -> (i32, i32) {
 struct Recompute {
     el: El,
     segment: Segment,
+    /// Its segment waits (`Graph::culled`): how far outside the demand.
+    stale: Option<i64>,
     /// Its extent so far: its own, and its unclipped children's.
     extent: IRect,
     /// Its ink so far: its drawn rectangle and what its children need.
@@ -2843,6 +3175,11 @@ impl Recompute {
 struct Scratch {
     /// A full repaint: no diffs.
     full: bool,
+    /// The queued element being recomputed: its own visit may reuse its
+    /// segment (`moved_segment`), not its descendants'.
+    entry: Option<El>,
+    /// What each ancestor passes down this frame (`Graph::context_memo`).
+    contexts: ContextMemo,
     lists: Vec<Vec<El>>,
     units: (Vec<Unit>, Vec<Unit>),
     pieces: Vec<IRect>,

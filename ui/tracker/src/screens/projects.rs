@@ -1,0 +1,63 @@
+//! Projects: the list, and a dialog that creates one, with validation.
+
+use crate::model::{Project, Status, Store, next_key};
+use crate::Ids;
+use craft_ui::components::Notification;
+use craft_ui::rx::components::{Button, Dialog, Field, Toasts};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::text_input::TextInput;
+
+pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>) -> View<'b> {
+    let creating = cx.input(false);
+    let name = cx.input(String::new());
+    let key = cx.input(String::new());
+    // What's wrong with the form, if anything: derived from the fields.
+    let problem = cx.derive(move |cx| {
+        let (name, key) = (cx[name].trim().to_string(), cx[key].trim().to_string());
+        if name.is_empty() { return Some("A project needs a name"); }
+        if key.len() != 3 || !key.chars().all(|c| c.is_ascii_uppercase()) { return Some("The key is three capital letters"); }
+        if cx.iter(store.projects).any(|(_, p)| p.key == key) { return Some("That key is taken"); }
+        None
+    });
+    column()
+        .gap_4()
+        .child(row().items_center()
+            .item(label("Projects").text_xl().font_bold(), |it| it.flex_1())
+            .child(Button::new("New project").primary().id(Ids::NewProject).on_click(move |cx| cx[creating] = true)))
+        .each_of(store.projects, move |EntryRow { cx, item }| {
+            let project = *item.key();
+            let open = cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| i.project == project && i.status != Status::Done).count());
+            row().id(Ids::ProjectRow(project)).gap_4().p_4().rounded_lg().border_1().border_color(ColorToken::Border)
+                .child(text(move |cx| cx[item].key.clone()).font_bold().w(px(48.0)))
+                .item(column()
+                    .child(text(move |cx| cx[item].name.clone()).font_semibold())
+                    .child(text(move |cx| cx[item].description.clone()).text_sm().text_color(ColorToken::MutedForeground)), |it| it.flex_1())
+                .child(text(move |cx| format!("{} open", cx[open])).text_sm())
+                .into()
+        })
+        .child(Dialog::new(creating)
+            .title("New project")
+            .content(move |_| {
+                column().gap_3()
+                    .child(Field::new("Name", TextInput::new(name)).id(Ids::ProjectName))
+                    .child(Field::new("Key", TextInput::new(key).placeholder("ABC")).description("Three capital letters, used in issue ids").id(Ids::ProjectKey))
+                    .child(text(move |cx| cx[problem].unwrap_or_default().to_string()).id(Ids::ProjectError).text_sm().text_color(ColorToken::Danger))
+                    .into()
+            })
+            .footer(move |_| {
+                row().gap_2().justify_end()
+                    .child(Button::new("Cancel").ghost().on_click(move |cx| cx[creating] = false))
+                    .child(Button::new("Create").primary().id(Ids::CreateProject).disabled(move |cx| cx[problem].is_some()).on_click(move |cx| {
+                        let id = next_key(cx.ctx(), store.projects);
+                        let project = Project { name: cx[name].trim().into(), key: cx[key].trim().into(), description: String::new() };
+                        let message = format!("Created {}", project.name);
+                        cx.ctx().insert(store.projects, id, project);
+                        cx[name].clear();
+                        cx[key].clear();
+                        cx[creating] = false;
+                        toasts.push(cx.ctx(), Notification::new(message));
+                    }))
+                    .into()
+            }))
+        .into()
+}

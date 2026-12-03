@@ -1050,7 +1050,9 @@ impl Graph {
         if edges.iter().any(|v| *v != libm::roundf(*v)) {
             return None;
         }
-        let rect = IRect { x0: edges[0] as i32, y0: edges[1] as i32, x1: edges[2] as i32, y1: edges[3] as i32 };
+        // Its operations land at its segment's origin.
+        let (ox, oy) = data.segment.origin;
+        let rect = IRect { x0: edges[0] as i32 + ox, y0: edges[1] as i32 + oy, x1: edges[2] as i32 + ox, y1: edges[3] as i32 + oy };
         Some((*color, shifted(&rect, place.shift)))
     }
 

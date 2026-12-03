@@ -139,7 +139,8 @@ impl Frame {
                     return (DirectSize::Generic, 0);
                 };
                 let (fill_op, frac_op) = if style.free_placement {
-                    (DirectSize::ParentFill, DirectSize::ParentFrac)
+                    // Out of the flow: the parent's box less its margins.
+                    (DirectSize::ParentFillMargins, DirectSize::ParentFrac)
                 } else {
                     // The parent's specialization (`arrangement`).
                     let layout = &self.params[parent].children_layout;

@@ -23,9 +23,12 @@ pub trait Platform: 'static {
     fn open_url(&self, url: &Url<'_>);
 
     /// Whether the primary modifier of shortcuts (`mod-s`) is Command, as on
-    /// macOS, rather than Control. Key caps show it as ⌘ or ⌃.
+    /// macOS, rather than Control. Key caps show it as ⌘ or ⌃. By default
+    /// it follows the OS the app was built for; on the web, where only the
+    /// page knows the browser's OS, it is Command unless the host says
+    /// otherwise ([`set_primary_is_command`]).
     fn primary_is_command(&self) -> bool {
-        true
+        PRIMARY_IS_COMMAND.with(|p| p.get()).unwrap_or(cfg!(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))
     }
     /// Put `text` on the system clipboard: the app copies something that
     /// is not in a text field (a file's path, a link).
@@ -71,6 +74,20 @@ enum Installed {
 
 crate::local::ui_local! {
     static PLATFORM: RefCell<Option<Installed>> = RefCell::new(None);
+    static PRIMARY_IS_COMMAND: core::cell::Cell<Option<bool>> = core::cell::Cell::new(None);
+}
+
+/// Whether the primary shortcut modifier (`Shortcut::primary`, `mod-`) is
+/// Command here, rather than Control.
+pub fn primary_is_command() -> bool {
+    platform().primary_is_command()
+}
+
+/// Say which modifier is primary, for a host that knows better than the
+/// build target (a web page from the browser's OS). Platforms that keep the
+/// default ([`Platform::primary_is_command`]) follow it.
+pub fn set_primary_is_command(command: bool) {
+    PRIMARY_IS_COMMAND.with(|p| p.set(Some(command)));
 }
 
 /// Use `platform` from now on, in place of the request queue.

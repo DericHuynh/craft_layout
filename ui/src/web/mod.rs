@@ -706,6 +706,22 @@ impl WebApp {
     }
 
     /// The underlying harness, for queries such as element bounds.
+    /// The user asks to close this window: its close hooks answer
+    /// (`Ui::on_close_request`). Whether it may close.
+    pub fn request_close(&mut self) -> bool {
+        self.harness.enter_window();
+        crate::window::request_close()
+    }
+
+    /// Files dropped on this window at `(x, y)`, from the desktop: they go
+    /// to the drop target under the point. Whether one took them.
+    pub fn drop_files(&mut self, x: f32, y: f32, paths: Vec<String>) -> bool {
+        self.harness.enter_window();
+        let taken = crate::events::drop_data(x, y, crate::events::DragData::Files(paths));
+        crate::app::settle();
+        taken
+    }
+
     pub fn harness(&mut self) -> &mut Harness {
         self.harness.enter_window();
         &mut self.harness

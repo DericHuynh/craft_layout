@@ -216,7 +216,7 @@ pub enum State in state_views {
     /// Its value is not accepted.
     Invalid,
     /// An empty field showing its placeholder.
-    PlaceholderShown,
+    Placeholder,
     /// Being dragged.
     Dragging,
 }
@@ -239,7 +239,7 @@ impl State {
             state_views::Owned::Indeterminate => g::INDETERMINATE,
             state_views::Owned::Open => g::OPEN,
             state_views::Owned::Invalid => g::INVALID,
-            state_views::Owned::PlaceholderShown => g::PLACEHOLDER_SHOWN,
+            state_views::Owned::Placeholder => g::PLACEHOLDER_SHOWN,
             state_views::Owned::Dragging => g::DRAGGING,
         }
     }

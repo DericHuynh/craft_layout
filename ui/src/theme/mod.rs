@@ -80,7 +80,16 @@ impl Theme {
     /// contrast; links take the accent moved toward the theme's foreground
     /// until they read on its background; the focus ring and the sidebar's
     /// primary follow.
-    pub fn with_accent(mut self, accent: Rgba) -> Self {
+    ///
+    /// It takes `&self`, so the current theme can be changed in one line:
+    /// `set_theme(theme().with_accent(color))`.
+    pub fn with_accent(&self, accent: Rgba) -> Self {
+        let mut this = self.clone();
+        this.accent_in_place(accent);
+        this
+    }
+
+    fn accent_in_place(&mut self, accent: Rgba) {
         let accent = accent.with_alpha(1.0);
         let on = crate::style::color::contrast_of(accent);
         // Away from the foreground: darker under white text, lighter under black.
@@ -107,7 +116,6 @@ impl Theme {
         ] {
             self.colors[token.index()] = color;
         }
-        self
     }
 }
 
@@ -244,6 +252,11 @@ pub fn set_theme(theme: Theme) {
 }
 
 /// Switch between the default light and dark themes.
+/// Use the dark theme, or the light one.
+pub fn set_dark(on: bool) {
+    if theme().dark != on { toggle_dark() }
+}
+
 pub fn toggle_dark() {
     let dark = theme().dark;
     set_theme(if dark { Theme::light() } else { Theme::dark() });

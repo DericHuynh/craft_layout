@@ -201,7 +201,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let s = if x != 0.0 { s.translate_x(x) } else { s };
                     if y != 0.0 { s.translate_y(y) } else { s }
                 });
-                let backdrop = div().bg(crate::style::rgba(0x0000_0080)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on_click(move |cx| if backdrop_closes { close(cx.ctx(), CloseReason::Backdrop) });
+                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on_click(move |cx| if backdrop_closes { close(cx.ctx(), CloseReason::Backdrop) });
                 let layer = div().modal().size_full()
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
@@ -287,11 +287,11 @@ pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
     use crate::style::Insets;
     let limit = toasts.limit;
     let rows = crate::rx::each(
-        move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect() },
+        move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() },
         |(key, _): &(u64, crate::components::Notification)| *key,
         move |row| toast(row.cx, toasts, row.item),
     );
-    let mut root = div().part(crate::name::Part::Toaster).z_index(100).w(crate::style::px(356.0)).gap_2().on_hover(move |cx, over| cx[toasts.paused] = over).child(rows);
+    let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on_hover(move |cx, over| cx[toasts.paused] = over).child(rows);
     root.style.refine(&OverlayItem::out_of_flow().bottom(crate::style::px(16.0)).right(crate::style::px(16.0)).into_spec().base);
     crate::rx::portal(root)
 }

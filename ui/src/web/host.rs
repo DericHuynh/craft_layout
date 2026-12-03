@@ -21,7 +21,7 @@ struct Host {
     ime: [f32; 4],
 }
 
-crate::local::ui_local! {
+crate::local::window_local! {
     static HOST: RefCell<Host> = RefCell::new(Host::default());
 }
 

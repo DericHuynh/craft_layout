@@ -54,7 +54,7 @@ fn the_nearest_provider_wins_and_absence_is_none() {
             .child(view(move |_| { read(&s1); View::empty() }))
             .child(provide(Section("inner"), column()
                 // Rows mounted later see what their region was built under.
-                .child(each(move |cx| (0..cx[rows]).collect(), |i: &u32| *i, move |_| { read(&s2); View::empty() }))
+                .child(each(move |cx| 0..cx[rows], |i: &u32| *i, move |_| { read(&s2); View::empty() }))
                 .child(Button::new("add").id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
     });
     app.click(Ids::Add);

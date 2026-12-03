@@ -62,6 +62,24 @@ impl<'b> View<'b> {
 }
 
 /// An element: style it with the usual builders (`Styled`).
+///
+/// # Style precedence
+///
+/// An element's style is built in layers, each over the ones before it,
+/// so a later layer wins where both set a field:
+///
+/// 1. its recipe's look (`.look(..)`), then its own builder calls
+///    (`.bg(..)`, `.refine_style(..)`), in the order written;
+/// 2. its reactive styles (`.style_with(..)`), in the order written;
+/// 3. its conditions while they hold (`.when_state(..)`, `.when_pref(..)`,
+///    `.group_hover(..)`, container conditions), in the order written;
+/// 4. its hover, focus and pressed styles (`.hover(..)`, `.focus(..)`,
+///    `.active(..)`), in that order wherever they are written: pressed
+///    over focus over hover, all over the rest.
+///
+/// A transition then eases the result. There is no specificity: the order
+/// above is the whole rule. The inspector (`Harness::inspect`) lists an
+/// element's layers in this order, with where each was set.
 pub struct Element<'b> {
     pub(crate) kind: NodeKind,
     /// Where it was built: its builder's caller (`#[track_caller]`), kept
@@ -93,8 +111,6 @@ pub struct Element<'b> {
     /// Each handler, bound to the element's scope when it mounts.
     pub(crate) handlers: Vec<Bind<'b>>,
     pub(crate) focusable: bool,
-    /// Styles over the rest while hovered, focused, pressed.
-    pub(crate) states: [Option<Box<StyleRefinement>>; 3],
     pub(crate) tab_stop: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
     /// The cell its laid-out bounds go to.
     pub(crate) bounds: Option<(&'b Input<'static, crate::paint::Bounds>, bool)>,
@@ -198,6 +214,23 @@ pub(super) const HOVER: usize = 0;
 pub(super) const FOCUS: usize = 1;
 pub(super) const ACTIVE: usize = 2;
 
+/// The condition a hover, focus or pressed style is.
+fn state_condition(slot: usize) -> crate::condition::Condition {
+    use crate::condition::{Condition, Kind};
+    match slot {
+        HOVER => Condition(Kind::OwnEnabled(crate::graph::HOVER)),
+        FOCUS => Condition(Kind::Own(crate::graph::FOCUS)),
+        _ => Condition(Kind::OwnEnabled(crate::graph::ACTIVE)),
+    }
+}
+
+/// Where a condition sorts among an element's style layers: its other
+/// conditions in the order given, then its hover, focus and pressed styles,
+/// which override them.
+pub(super) fn layer_rank(condition: &crate::condition::Condition) -> usize {
+    (0..3).find(|&slot| state_condition(slot) == *condition).map_or(0, |slot| slot + 1)
+}
+
 /// Registers one of an element's handlers when it mounts: an engine
 /// handler of the mounting scope, and a closure over its id in the table the
 /// graph owns.
@@ -217,6 +250,14 @@ pub struct Resource<'b, T: 'static> {
 impl<T: 'static> Resource<'_, T> {
     /// Fetches again with the same key.
     pub fn reload(&self, cx: &mut Ctx) { cx[self.reloads] += 1; }
+    /// The value, once a fetch has landed and none is in flight (tracked):
+    /// `None` while loading. With a `Result` value, `Some(Err(..))` is the
+    /// failed state.
+    pub fn loaded<'a>(&self, cx: &'a Ctx) -> Option<&'a T> {
+        if cx[self.pending] { None } else { cx[self.value].as_ref() }
+    }
+    /// Whether a fetch is in flight (tracked).
+    pub fn loading(&self, cx: &Ctx) -> bool { cx[self.pending] }
 }
 
 /// Runs the engine handler `id` with `event` (a stale one does nothing).
@@ -276,7 +317,7 @@ pub fn row<'b>() -> Element<'b> {
 /// A box.
 #[track_caller]
 pub fn div<'b>() -> Element<'b> {
-    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, message: None, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, states: [None, None, None], tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
+    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, message: None, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
 }
 
 /// An icon from the kit's set or the app's (`IconKey`): 16 px, in the text
@@ -375,10 +416,16 @@ pub fn text_spans<'b, 'a>(spans: impl IntoIterator<Item = crate::view::Span<'a>>
     element
 }
 
+/// A style to reuse (a design system's card, a team's toolbar), built with
+/// the same methods as an element and applied with `.refine_style(..)`.
+pub fn style() -> StyleRefinement {
+    StyleRefinement::default()
+}
+
 /// Fixed text.
 #[track_caller]
-pub fn label<'b>(s: &str) -> Element<'b> {
-    let s = String::from(s);
+pub fn label<'b>(s: impl AsRef<str>) -> Element<'b> {
+    let s = String::from(s.as_ref());
     text(move |_| s.clone())
 }
 
@@ -393,6 +440,16 @@ impl<'b> Element<'b> {
     /// the line inside the component that makes its element).
     pub(crate) fn made_at(mut self, site: &'static core::panic::Location<'static>) -> Self { self.made_at = site; self }
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
+    /// A child per element of `items`, keyed by `key` ([`each`]):
+    /// `column().each(move |cx| 0..cx[count], |i| *i, |Row { item, .. }| ..)`.
+    pub fn each<K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = V>>(
+        self,
+        items: impl Fn(&Ctx) -> I + 'b,
+        key: impl Fn(&V) -> K + 'b,
+        row: impl for<'a, 'c> Fn(crate::rx::Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
+    ) -> Self {
+        self.child(crate::rx::each(items, key, row))
+    }
     /// Each of `children`, in order.
     pub fn children<V: IntoView<'b>>(mut self, children: impl IntoIterator<Item = V>) -> Self { self.children.extend(children.into_iter().map(IntoView::into_view)); self }
     /// Its id: `key` under the id scope it mounts in ([`id_scope`]), so a
@@ -461,7 +518,14 @@ impl<'b> Element<'b> {
         self
     }
     /// Adds `child` with item properties for this sequence: how it grows,
-    /// shrinks and aligns in it (`.item(search, |it| it.flex_1())`).
+    /// shrinks and aligns in it (`.item(search, |it| it.flex_1())`). Item
+    /// properties are the parent's to set, typed by its arrangement (a grid
+    /// item takes others), so they are not methods of the child.
+    #[doc(alias = "flex_1")]
+    #[doc(alias = "grow")]
+    #[doc(alias = "flex_grow")]
+    #[doc(alias = "shrink")]
+    #[doc(alias = "align_self")]
     pub fn item(mut self, mut child: Element<'b>, f: impl FnOnce(crate::view::arrange::AnyItem<'static>) -> crate::view::arrange::AnyItem<'static>) -> Self {
         use crate::view::arrange::ItemBuilder;
         let spec = f(crate::view::arrange::AnyItem::empty()).into_spec();
@@ -478,7 +542,9 @@ impl<'b> Element<'b> {
     pub fn paint(mut self, paint: impl Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self { self.drawing_part().canvas = Some(Box::new(paint)); self }
     /// A style while `condition` holds on the graph's state: its own state
     /// (`State::Checked`), a group's or a peer's (`Condition::group`),
-    /// a layout fact, a container's size.
+    /// a layout fact, a container's size. Conditions apply in the order
+    /// written, over the element's own and reactive styles and under its
+    /// hover, focus and pressed styles ([`Element`]'s precedence).
     pub fn when_state(mut self, condition: impl Into<crate::condition::Condition>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         let condition = condition.into();
         match self.conditions.iter_mut().find(|(known, _)| *known == condition) {
@@ -641,8 +707,10 @@ impl<'b> Element<'b> {
         }
         // Only the states the recipe styles: each one costs its element a
         // cell and handlers.
-        let some = |r: &StyleRefinement| (!r.set_fields().is_empty()).then(|| Box::new(r.clone()));
-        self.states = [some(&look.hover), some(&look.focus), some(&look.active)];
+        let some = |r: &StyleRefinement| (!r.set_fields().is_empty()).then(|| r.clone());
+        self.set_state_style(HOVER, some(&look.hover));
+        self.set_state_style(FOCUS, some(&look.focus));
+        self.set_state_style(ACTIVE, some(&look.active));
         self
     }
     /// Adds `child` out of the flow, placed by its insets
@@ -654,12 +722,26 @@ impl<'b> Element<'b> {
         self.children.push(child.into());
         self
     }
-    /// Style while the pointer is over it.
-    pub fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.states[HOVER] = Some(Box::new(f(StyleRefinement::default()))); self }
-    /// Style while it has focus.
-    pub fn focus(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.states[FOCUS] = Some(Box::new(f(StyleRefinement::default()))); self }
-    /// Style while it is pressed.
-    pub fn active(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.states[ACTIVE] = Some(Box::new(f(StyleRefinement::default()))); self }
+    /// Style while the pointer is over it (not while disabled). It wins over
+    /// the element's other styles and conditions; focus and pressed win over
+    /// it ([`Element`]'s precedence).
+    pub fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.set_state_style(HOVER, Some(f(StyleRefinement::default()))); self }
+    /// Style while it has focus. It wins over hover and the element's other
+    /// styles; pressed wins over it ([`Element`]'s precedence).
+    pub fn focus(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.set_state_style(FOCUS, Some(f(StyleRefinement::default()))); self }
+    /// Style while it is pressed (not while disabled). It wins over every
+    /// other style of the element ([`Element`]'s precedence).
+    pub fn active(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.set_state_style(ACTIVE, Some(f(StyleRefinement::default()))); self }
+
+    /// Set (or, with `None`, clear) the hover, focus or pressed style: a
+    /// condition on the graph's state bit, one per slot (setting it again
+    /// replaces it). Hover and pressed hold only while enabled: a disabled
+    /// control gives no pointer feedback.
+    fn set_state_style(&mut self, slot: usize, style: Option<StyleRefinement>) {
+        let condition = state_condition(slot);
+        self.conditions.retain(|(c, _)| *c != condition);
+        if let Some(style) = style { self.conditions.push((condition, style)); }
+    }
     /// Takes keyboard focus (Tab stops at it).
     pub fn focusable(mut self) -> Self { self.focusable = true; self }
     /// Style that follows cells: `f` gets the style so far and returns it

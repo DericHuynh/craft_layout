@@ -1,0 +1,235 @@
+# Performance plan: per-element cost and structural changes
+
+Status, 2026-12-02: P6 and P5 (first part) are done (see *Results*); P1–P4 are planned.
+
+## The problem, measured
+
+All measurements are callgrind instruction counts on `ui/tracker`, the
+seven-screen issue tracker, in a release build. Wall times come from the same
+build in `Harness`.
+
+| Action | Instructions | Wall time | Elements |
+|---|---|---|---|
+| Open the issue list (240 rows) | 198.6M | ~27 ms | ~1,700 created |
+| Open the board (240 cards) | 230M | ~23 ms | ~1,700 created |
+| Move one card to the next column | 57.9M | ~4 ms | ~6 removed and created; 812 repainted |
+
+Opening either screen costs more than a 60 fps frame. The cost is about 115k
+instructions per element: ~66k mounting, ~14k layout and ~22k paint. The
+inclusive costs come from the profile of opening the issue list:
+
+| Area | Inclusive | What it is |
+|---|---|---|
+| `set_style` | 28.8M | resolve, compare and intern a 984-byte `Style`, then refresh params |
+| `create_inner` | 26.9M | a node with default params, then a style |
+| `layout_rules` | 19.8M | walks to the root into a fresh `Vec`; runs twice per element |
+| `context_at` (paint) | 17.9M | walks to the root into two `Vec`s; replays inheritance and placement |
+| `refresh_text` | 15.9M | shaping (the work itself) |
+| `intern` | 10.4M | linear scan of 16 recent styles with deep `Style::eq` |
+| `effect` creation | 10.9M | one reactive effect per text rule and per token-styled element |
+| `dispose` | 8.3M | tearing down the previous screen's effects and nodes |
+| `solve` | 23.1M | layout |
+| `paint_frame` | 36.8M | of which `recompute_dirty` is 32.8M (`context_at` is part of it) |
+| `memcpy` + `malloc` + `free` (exclusive) | ~36M | mostly `Style` values moved and boxed |
+
+The card move is different: it's layout-bound. `solve` takes 33.7M, `paint_frame`
+16.4M (of which `context_at` is 5.1M and segment rebuilds only 1.8M), and the
+engine's ordering (`rank`) 2.6M. A one-card move is structurally a remove
+plus an insert in two columns. The engine spends most of the frame on it,
+and the cards below then repaint because their positions changed.
+
+## Phases
+
+The phases are ordered by gain over risk. Every phase is measured with the
+same callgrind workloads before and after it is accepted (see *Measuring*).
+A phase lands only if the standard workloads (`perfcmp`: list mount and
+repaint, hover, click, Tab) don't regress.
+
+### P1. No walks to the root (ui; ~35M of 199M on open, ~5M on move)
+
+- `layout_rules(el)`:
+  - Today it builds the whole ancestor chain and replays every scope's rules
+    for every element, twice per element: once in `create_inner` and once in
+    `refresh_params`.
+  - Fix: keep each node's resolved `LayoutDefaults` on its `Node`. A child
+    resolves from its parent's resolved rules plus its own edit, in O(1). A
+    rules change already walks the subtree (`set_style`'s `rules_change`),
+    so it refreshes the cached values there.
+- `context_at(el)` in paint:
+  - Today it computes each dirty element's `Inherited`, `Place` and layer
+    from the root.
+  - Fix: memoize per frame. `recompute_dirty` visits dirty elements in tree
+    order with a small cache keyed by parent (an `El → (Inherited, Place,
+    layer)` map filled on demand and cleared at the frame's end). Siblings
+    then share their parent's context, and the walk stops at the nearest
+    cached ancestor. No allocation per element.
+- Check: the frame checker (`WebApp::check_frames`, a full repaint compared
+  to the incremental frame) covers paint. Layout rules have tests in
+  `tests/layout_*` and the `scope` tests.
+
+### P2. A smaller, cheaper style record (ui; ~25–35M)
+
+- Intern by hash:
+  - Today `Styles::intern` deep-compares against up to 16 recent entries.
+  - Fix: hash the style once (`Style: Hash` over its fields, with floats by
+    bits) into a `HashMap<u64, Vec<Weak<Style>>>`. Equal styles share one
+    `Rc` app-wide, and later comparisons become pointer comparisons
+    (`Rc::ptr_eq`) in `set_style` and `diff`.
+- Build it once:
+  - Today mount resolves into a `Style` by value and moves it through
+    `create_styled → set_style → intern`, which accounts for most of the 13M
+    `memcpy`.
+  - Fix: resolve straight into an interned `Rc<Style>` and pass the `Rc`.
+- Hot and rare parts, as `Element` was split:
+  - Today `Style` is 984 bytes.
+  - Fix: keep the fields most elements set inline (box, colours, text basics)
+    and move rare ones (transforms, shadows, gap rules, grid placement, text
+    rarities, conditions' extras) behind shared `Rc` parts. Target under 300
+    bytes. Equality then compares the inline part and part pointers.
+- Check: a size guard test like `tests/element_size.rs`. Paint and layout
+  suites, and the golden corpus.
+
+### P3. Themes without an effect per element (ui; ~15–20M, and memory)
+
+- Today:
+  - A token-styled element resolves tokens to `Rgba` when its style is built.
+  - It also gets a reactive effect that tracks the theme, so it can rebuild
+    its style on a theme change.
+  - That is one engine node, closures and a disposal per element. Most kit
+    elements use tokens.
+- Fix:
+  - Keep tokens unresolved in `Style` (a `Color` stays `Color::Token`).
+  - Resolve where colours are used: paint, plus contrast and focus-ring
+    code.
+  - A theme change becomes "repaint everything", which it effectively is
+    already.
+  - Only elements with reactive styles or conditions keep their effect.
+- Text that reads cells keeps its effect (that is real dependency
+  tracking). Static text (`label`) already has none.
+- Check: the theme tests (`tests/theme*`, `tests/colors.rs`, the
+  `styling_api` token test), `subtree_theme` (`with_theme`) and a GPU parity
+  run.
+
+### P4. Structural edits in the layout engine (engine; ~25M of the 34M move)
+
+- Investigate first. Split the move's 33.7M `solve` into:
+  - the cost of removing and inserting a 6-node subtree;
+  - re-ranking (`rank`, the scheduler's order);
+  - the positional reflow of the siblings that shift.
+- Expected fixes:
+  - Insert and remove without re-planning the frame. The hybrid ordered
+    frames have a certified static visit sequence, so splice the subtree's
+    sub-sequence into it instead of re-certifying the frame (see
+    `memory/hybrid-ordered-frames.md`).
+  - Shift siblings whose sizes are unchanged without re-evaluating their
+    producers: only their position changes, which is one placement producer
+    each.
+- Check: Verus `proofs/view.rs` and `robust_order.rs` in both
+  configurations, the golden corpus (`tests/golden`), the structural fuzzers
+  (smoke first, then fuzz, separately), and the Chrome benchmark.
+
+### P5. Moved elements keep their paint (ui) — first part done
+
+- Done: a pure move skips the unit-by-unit comparison.
+  - An element whose segment has the same size at a new origin damages its
+    old and new `drawn` rectangles directly (`frame::damage_change`).
+  - Every unit's footprint lies inside its segment's `drawn`, so this
+    covers what `diff_damage` would find.
+  - Test: `tests/repaint.rs` `moved_rows_repaint_exactly`, a spacer changing
+    height above 30 rows at scales 1, 1.5 and 2.25, with quarter-pixel
+    shifts. Each frame is checked against a full repaint. Without the move
+    damage, the test fails.
+- Not done: translating the cached segment instead of rebuilding it.
+  - `check_frame` requires a cached segment to equal a fresh one bit for
+    bit. Segments hold absolute layout coordinates, and float addition is
+    not associative: `(y + offset) + delta` can differ from
+    `(y + delta) + offset` in the last bit, most of all at large `y`.
+  - So a translated segment is not always the fresh one.
+  - What it needs: segments kept relative to the element's origin, with the
+    origin applied when the scene is built (and in footprints, damage and
+    `check`). Then a move changes one origin and nothing else.
+  - The rebuild is about a third of a shifted row's paint cost
+    (`compute_segment`, 3.4M of 11.5M for 1,000 rows); `context_at` is
+    another 1.6M (P1).
+- Later, compositor work (`COMPOSITOR.md`): the GPU work for shifted pixels
+  goes away only when the shifted content is a layer.
+
+### P6. Lists stay linear (ui and reactive engine) — done
+
+- Row region (`rx/regions.rs`):
+  - A new row's top elements are found by walking back from the anchor
+    (`Graph::prev_sibling`), O(row), not O(list).
+  - An update touches only rows whose item changed (each row keeps its
+    last item and position).
+  - Reordering moves only the rows outside the longest run already in order
+    (`in_order`, patience sorting). Before, any move re-inserted every
+    row, and each re-insert invalidated it.
+  - Test: `tests/lists.rs` `rows_follow_random_reorders_inserts_and_removals`
+    (300 random steps).
+- Change log in the reactive engine:
+  - `Cx::changed_since(collection, since) -> (Option<Vec<K>>, u64)` lists
+    the keys changed since a count. It covers collections and projections,
+    and each key appears once however often it changed.
+  - The log is kept per collection once someone asks: one entry per slot.
+    Nothing is registered, so a disposed reader leaves nothing behind.
+  - Test: `reactive/tests/keyed.rs` `changed_since_lists_each_changed_key_once`.
+- Selections (`rx/lists.rs`): a sorted index (`Order`) is updated per
+  changed pick, with no re-sort. `first(n)` takes `n` from the index.
+- Shared stores (`rx/shared.rs`):
+  - A view catches up from a log by change count, not by scanning every
+    key.
+  - A window's writes are found through `changed_since`, not by diffing the
+    whole view.
+- Left (other phases):
+  - Appending a row to a 10,000-row column costs about 97M. 86M of that is
+    the layout engine replanning the column (P4).
+  - A computed `each` still builds its whole item list per update. That is
+    inherent to a closure that returns the list; `each_of` over a collection
+    is the per-change form.
+
+## Results
+
+Instructions per operation (callgrind, `ui/tests/perf_probe.rs`, list
+scenarios over `CG_ROWS` rows):
+
+| Operation | Rows | Before | After P6 | After P5 |
+|---|---|---|---|---|
+| Move one row near the front (`rows_of:edit`) | 1,000 | 14.7M | 2.5M | |
+| | 10,000 | 142.0M | 17.7M | |
+| Shared store write (`rows_shared:write`) | 1,000 | 15.1M | 2.4M | |
+| | 10,000 | 147.0M | 16.9M | |
+| Shift every row (`rows_of:front`) | 1,000 | | 21.0M | 11.5M |
+| | 10,000 | | 211.2M | 103.8M |
+| Append one row (`rows_each:add`) | 10,000 | 108.8M | 96.4M | |
+| Tracker: move one board card | | 57.9M | | 54.1M |
+| Tracker: open the issue list | | 198.6M | | 196.6M |
+
+Mounting stays linear: 77M for 1,000 rows, 771M for 10,000. The standard
+workloads did not regress: full repaint of 10,000 rows is 247.5M (−3.8%),
+and mounting 2,000 buttons is 486.8M (+0.6% against the build before P6,
+which is within the noise between builds).
+
+## Measuring
+
+- **Workloads:**
+  - `ui/tracker/tests/perf_open.rs` (ignored test: `OPEN=issues|board`,
+    `MOVE=1`).
+  - `ui/tests/perf_probe.rs` (ignored test `cg`): the standard workloads
+    (`CG_SCEN=hover|click|tab|list|...`) and the list scenarios
+    (`rows_each|rows_of|rows_shared` with `:edit|:front|:add|:write`,
+    `CG_ROWS`).
+- **Callgrind:** compare instruction counts against a baseline built from a
+  copied tree, never `git stash` (`memory/baseline-builds.md`, `memory/callgrind-for-regressions.md`).
+- **Wall clock:** the wasm bench (`wasm-bench/bench.mjs`) for whole-frame
+  changes. Wall-clock noise between builds is about 4%, so instruction
+  counts decide.
+
+| Workload | Now | Target after P1–P3 | Target after P4–P5 |
+|---|---|---|---|
+| Open the issue list | 198.6M | ≤ 130M | ≤ 120M |
+| Open the board | 230M | ≤ 150M | ≤ 140M |
+| Move one card | 57.9M | ~50M | ≤ 15M |
+| Full repaint, 10,000 rows (`perfcmp`) | 260M | ≤ 240M | ≤ 240M |
+
+The targets are estimates from the inclusive costs above. Each phase records
+its actual numbers in this file.

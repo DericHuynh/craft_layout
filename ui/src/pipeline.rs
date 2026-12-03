@@ -57,8 +57,12 @@ fn focus() {
 
 /// Phase 2. Whether tasks delivered.
 fn reactive() -> bool {
+    // Shared data changed by another window (or from outside) lands first.
+    let pulled = crate::rx::pull_shared();
+    // A new window theme: static styles that read tokens resolve again.
+    crate::graph::with(|graph| graph.restyle_themed());
     crate::rx::tick();
-    crate::rx::poll()
+    crate::rx::poll() | pulled
 }
 
 /// Phases 3 and 4 (`Graph::solve` runs the post-layout requests after the

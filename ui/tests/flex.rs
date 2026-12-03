@@ -264,7 +264,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
                 row().items_center()
                     .w(px(40.0))
                     .child(column().id(Ids::A).h(px(10.0)).item(column().w(px(30.0)).h(px(10.0)), |it| it.flex_shrink_0()))
-                    .child(column().id(Ids::B).whitespace_no_wrap().child("Previous"))
+                    .child(column().id(Ids::B).text_no_wrap().child("Previous"))
                     .child(column().id(Ids::Label).child("ab Supercalifragilistic cd")),
             )
             .into();
@@ -285,7 +285,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
             .w(px(40.0))
             .with_layout_edits(LayoutEdit::new().row_items_keep_content(false))
             .child(column().id(Ids::A).h(px(10.0)).item(column().w(px(30.0)).h(px(10.0)), |it| it.flex_shrink_0()))
-            .child(column().id(Ids::B).whitespace_no_wrap().child("Previous"))
+            .child(column().id(Ids::B).text_no_wrap().child("Previous"))
             .into();
                 view
         });

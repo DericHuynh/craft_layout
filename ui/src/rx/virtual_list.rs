@@ -70,7 +70,7 @@ pub fn virtual_list<'b>(
         if next != at { cx[offset].1 = next as f32 / UNIT as f32; }
     });
     let row = cx.alloc(row);
-    let rows = keyed(move |cx| { let (a, b) = cx[shown]; (a..b).map(|i| (i, i)).collect() }, move |r| {
+    let rows = keyed(move |cx| { let (a, b) = cx[shown]; (a..b).map(|i| (i, i)) }, move |r| {
         let index = r.cx.ctx()[r.item];
         // Its measured height, into the list's.
         let size = r.cx.bounds_cell();

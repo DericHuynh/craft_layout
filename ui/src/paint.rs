@@ -568,14 +568,7 @@ struct Svg<'o> {
 }
 
 impl Backend for Svg<'_> {
-    fn draw(&mut self, op: &PaintOp, planes: &GlyphPlanes, open: &Open) {
-        let scaled;
-        let op = if open.alpha < 1.0 && open.alpha > 0.0 {
-            scaled = op.over_layer(open.alpha);
-            &scaled
-        } else {
-            op
-        };
+    fn draw(&mut self, op: &PaintOp, planes: &GlyphPlanes, _: &Open) {
         let Svg { defs, body, next_id, glyph_defs, outline, .. } = self;
         match op {
             PaintOp::Quad { bounds, background, border, border_color, dashed, radius, corners, shadows, opacity } => {
@@ -793,11 +786,15 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
 
 /// What is open where a [`Backend`] draws an operation: the rectangle the
 /// open clips leave (their bounds intersected; rounded corners are the
-/// backend's to honor through `push` if it can) and the open groups'
-/// alpha.
+/// backend's to honor through `push` if it can) and the open layers'
+/// opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Open {
     pub clip: Bounds,
+    /// The open layers' opacity, multiplied. A layer is faded as one
+    /// group (CSS `opacity`): a backend composites it on `pop` and ignores
+    /// this. A backend that cannot may multiply each operation's opacity by
+    /// it instead, which blends overlapping members through each other.
     pub alpha: f32,
     /// How many clips, groups and transforms are open.
     pub depth: usize,
@@ -806,7 +803,10 @@ pub struct Open {
 /// A rendering target for a [`Scene`], driven by [`Scene::replay`], which
 /// does the bookkeeping every target needs: shifts are applied to the
 /// operations it hands over (no `Shift` reaches the backend), and the open
-/// clips and groups are tracked. A target implements `draw`, and `push`
+/// clips and layers are tracked. An operation inside a layer comes with its
+/// own opacity, without the layer's: the layer is faded as a whole when it
+/// closes (`PushLayer` to its `pop`), as the GPU renderer, the software
+/// renderer and the SVG writer do. A target implements `draw`, and `push`
 /// and `pop` when it uses the structure itself (rounded clips, layers,
 /// transforms).
 pub trait Backend {
@@ -847,15 +847,24 @@ impl Scene {
                 PaintOp::PushLayer { opacity } => { stack.push((bounds, *opacity)); backend.push(op, &open(&stack)); }
                 PaintOp::PushTransform { .. } => { stack.push((bounds, 1.0)); backend.push(op, &open(&stack)); }
                 PaintOp::PopClip => { if stack.pop().is_some() { backend.pop(&open(&stack)); } }
-                PaintOp::Glyphs { .. } if dx != 0.0 || dy != 0.0 => {
-                    let glyphs = moved_glyphs.get_or_insert_with(|| GlyphPlanes {
-                        ids: self.glyphs.ids.clone(),
-                        x: self.glyphs.x.iter().map(|x| x + dx).collect(),
-                        y: self.glyphs.y.iter().map(|y| y + dy).collect(),
-                    });
-                    backend.draw(op, glyphs, &open(&stack));
+                _ => {
+                    let open = open(&stack);
+                    // The scene carries a layer's opacity in each member
+                    // (for targets that draw no layers): taken out, since
+                    // the layer applies it.
+                    let own;
+                    let op = if open.alpha > 0.0 && open.alpha < 1.0 { own = op.over_layer(open.alpha); &own } else { op };
+                    if let PaintOp::Glyphs { .. } = op && (dx != 0.0 || dy != 0.0) {
+                        let glyphs = moved_glyphs.get_or_insert_with(|| GlyphPlanes {
+                            ids: self.glyphs.ids.clone(),
+                            x: self.glyphs.x.iter().map(|x| x + dx).collect(),
+                            y: self.glyphs.y.iter().map(|y| y + dy).collect(),
+                        });
+                        backend.draw(op, glyphs, &open);
+                    } else {
+                        backend.draw(&translated(op, dx, dy), &self.glyphs, &open);
+                    }
                 }
-                _ => backend.draw(&translated(op, dx, dy), &self.glyphs, &open(&stack)),
             }
         }
     }

@@ -155,7 +155,7 @@ fn row76_sparse_and_structural_changes_measured_apart_and_checked() {
     let (f, b) = (filter.clone(), badge.clone());
     let mut web = WebApp::rx(400.0, 4000.0, move |_| {
         let (f, b) = (f.clone(), b.clone());
-        column().child(each(move |cx| (0..200u32).filter(|i| f.get(cx).is_none_or(|m| i % m == 0)).collect(), |i: &u32| *i, move |row| {
+        column().child(each(move |cx| (0..200u32).filter(|i| f.get(cx).is_none_or(|m| i % m == 0)).collect::<Vec<_>>(), |i: &u32| *i, move |row| {
             let i = row.cx.ctx()[row.item];
             let b = b.clone();
             craft_ui::rx::row().id(Ids::Row(i)).h(px(18.0)).gap_2().child(label(&format!("Row {i}")))
@@ -226,7 +226,7 @@ fn row80_a_translucent_popover_over_moving_content_stays_readable_and_cheap() {
         column().size_full()
             .child(div().id(Ids::Moving).h(px(120.0)).w(px(40.0)).bg(rgb(0x111827)).style_with(|cx, s| s.translate_x(((craft_ui::rx::time(cx) / 10.0) % 400.0) as f32)))
             .child(Popover::new().open(open).trigger(Button::new("Info").id(Ids::Popup))
-                .content(|_| column().p(px(12.0)).bg(rgba(0xffffffe6)).shadow_lg().rounded(px(8.0)).child("Translucent, still readable").into()))
+                .content(|_| column().p(px(12.0)).bg(rgb(0xffffff).with_alpha(230.0 / 255.0)).shadow_lg().rounded(px(8.0)).child("Translucent, still readable").into()))
             .into()
     });
     web.frame(0.0);

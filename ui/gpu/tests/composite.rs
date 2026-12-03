@@ -200,7 +200,7 @@ fn a_sleeping_scroll_layer_keeps_up_with_changes() {
                 }))))
             // A translucent group: it cannot be an overlap layer (that needs
             // opacity 1), so the page's layer sleeps while it shows.
-            .overlay(column().bg(rgba(0x0000_0080)).opacity(0.9).style_with(move |cx, s| if open.get(cx) { s } else { s.hidden() }), |at| at.inset_0())
+            .overlay(column().bg(rgb(0x000000).with_alpha(128.0 / 255.0)).opacity(0.9).style_with(move |cx, s| if open.get(cx) { s } else { s.hidden() }), |at| at.inset_0())
             .into()
     });
     app.set_pixel_scale(scale);

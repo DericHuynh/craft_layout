@@ -198,7 +198,7 @@ pub mod prelude {
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};
     pub use crate::style::palette::tw;
-    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, rgba};
+    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb};
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
     pub use craft_layout::Axis;
     pub use crate::motion::{Motion, Props};

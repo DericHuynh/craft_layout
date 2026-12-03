@@ -1073,7 +1073,10 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
     tree.solve_layout(window).unwrap();
     let before = tree.layout(&child).unwrap().y;
     tree.add_node(&root, pixels(8.0, 4.0)).unwrap();
-    assert!(tree.solve_layout(window).unwrap().rebuilt_graph);
+    // A scheduled frame rebuilds here (the parent's Frac child reads the
+    // gap count); an ordered frame splices the new row in (`batch::splice`).
+    let stats = tree.solve_layout(window).unwrap();
+    assert!(stats.rebuilt_graph || stats.ordered, "{stats:?}");
     assert_ne!(tree.layout(&child).unwrap().y, before);
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
 }
@@ -1091,6 +1094,8 @@ fn removing_a_reordered_fragment_refreshes_its_actual_predecessor() {
     tree.move_node(&tail, Destination::Before(&first)).unwrap();
     assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     tree.remove(&tail).unwrap();
-    assert!(tree.solve_layout(window).unwrap().rebuilt_graph);
+    // A scheduled frame rebuilds; an ordered one splices the removal out.
+    let stats = tree.solve_layout(window).unwrap();
+    assert!(stats.rebuilt_graph || stats.ordered, "{stats:?}");
     matches_full(&tree, window, |_, _, _| Xy::new_symm(0.0));
 }

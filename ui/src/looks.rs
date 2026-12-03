@@ -265,7 +265,7 @@ impl Recipe<Badge> for Kit {
         match o.mark {
             BadgeMark::Dot => look.size_2().rounded_full().bg(o.color),
             BadgeMark::Icon => look.size_4().rounded_full().bg(o.color).text_color(c.danger_foreground).flex_row().items_center().justify_center(),
-            BadgeMark::Count => look.h_4().min_w_4().px_1().rounded_full().bg(o.color).text_color(c.danger_foreground).text_xs().line_height(px(16.0)).font_medium(),
+            BadgeMark::Count => look.w_fit().h_4().min_w_4().px_1().text_no_wrap().rounded_full().bg(o.color).text_color(c.danger_foreground).text_xs().line_height(px(16.0)).font_medium(),
         }
     }
 }

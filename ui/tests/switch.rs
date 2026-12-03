@@ -101,7 +101,7 @@ fn content_cases_keep_their_state() {
     let page = HostCell::new(Page::Home);
     let p = page.clone();
     let mut app = Harness::rx(400.0, 400.0, move |_| {
-        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label("home").into()).content_case(Page::Counter, counter).content_case(Page::About, |_| label("about").into()).into()
+        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label("home").into()).content_case(Page::Counter, |cx| counter(cx)).content_case(Page::About, |_| label("about").into()).into()
     });
     assert!(app.exists("home") && !app.exists("about"));
     page.set(Page::Counter);
@@ -118,7 +118,7 @@ fn unmount_hidden_builds_a_case_again() {
     let page = HostCell::new(Page::Counter);
     let p = page.clone();
     let mut app = Harness::rx(400.0, 400.0, move |_| {
-        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label("home").into()).content_case(Page::Counter, counter).content_case(Page::About, |_| View::empty())
+        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label("home").into()).content_case(Page::Counter, |cx| counter(cx)).content_case(Page::About, |_| View::empty())
             .unmount_hidden()
             .into()
     });

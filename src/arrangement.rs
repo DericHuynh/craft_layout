@@ -404,6 +404,35 @@ impl<'a> Arrangement for Arranged<'a> {
     }
 }
 
+/// How a container folds its children into its content size along an axis
+/// (`FRAMEWORK.md` §4.2, §5.1): the label of the aggregate hyperedge from its
+/// child sequence. `Sum` and `Max` are folds of each in-flow child's
+/// contribution (`sizing_finish::intrinsic::stack_prefix_is_sum_fold`,
+/// `largest_prefix_is_max_fold`); `Lines` and `Tracks` are not monoids
+/// (line breaking, grid track sizing).
+// Read by the sum trees (`FRAMEWORK.md` F3); proved against the kernels now.
+#[allow(dead_code)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Aggregate { Sum, Max, Lines, Tracks }
+
+/// The aggregate of a container's content size along `vertical`: a stack
+/// sums along its axis and takes the largest across it; a free container
+/// takes the largest; a wrapping sequence breaks lines along its axis; a
+/// grid sizes tracks.
+#[allow(dead_code)]
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns content_aggregate(layout, vertical), no_unwind))]
+pub(crate) fn content_aggregate(layout: ChildrenLayout, vertical: bool) -> Aggregate {
+    match layout {
+        ChildrenLayout::Free => Aggregate::Max,
+        ChildrenLayout::Sequence { axis, lines: None, .. } => if axis.index() == (if vertical { 1 } else { 0 }) { Aggregate::Sum } else { Aggregate::Max },
+        ChildrenLayout::Sequence { lines: Some(_), .. } => Aggregate::Lines,
+        ChildrenLayout::Grid { .. } => Aggregate::Tracks,
+    }
+}
+
 /// `layout_reads`, reading only what the reads depend on: the layout is
 /// not copied into its arrangement.
 #[inline(always)]

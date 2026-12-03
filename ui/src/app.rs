@@ -14,7 +14,7 @@ use crate::paint::{Bounds, Scene, to_svg};
 
 
 
-crate::local::ui_local! {
+crate::local::window_local! {
     static CLOCK: core::cell::Cell<f64> = core::cell::Cell::new(0.0);
 }
 
@@ -228,6 +228,23 @@ impl Harness {
         }
     }
 
+    /// Whether `target` has keyboard focus.
+    pub fn is_focused<'t>(&self, target: impl Into<Target<'t>>) -> bool {
+        self.window.enter();
+        let Some((Some(el), _)) = Self::find_in(&target.into(), None) else { return false };
+        graph::with(|graph| graph.focus.focused == Some(el)).unwrap_or(false)
+    }
+
+    /// The style `target` is drawn with now: every layer applied (its
+    /// own, reactive, conditions, hover, focus, pressed) and the theme
+    /// resolved. `Harness::inspect` says which layer set what.
+    pub fn computed_style<'t>(&self, target: impl Into<Target<'t>>) -> crate::style::Style {
+        self.window.enter();
+        let target = target.into();
+        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("no element matches {target:?}") };
+        graph::with(|graph| graph.data(el).map(|data| crate::style::Style::clone(&data.style))).flatten().unwrap_or_else(|| panic!("no element matches {target:?}"))
+    }
+
     /// Whether an element matches `target`.
     pub fn exists<'t>(&self, target: impl Into<Target<'t>>) -> bool {
         self.window.enter();
@@ -347,6 +364,16 @@ impl Harness {
     pub fn type_text(&mut self, text: &str) -> &mut Self {
         self.window.enter();
         events::type_text(text);
+        self
+    }
+
+    /// Press `shortcut`'s keys, with the primary modifier as this
+    /// platform has it.
+    pub fn press_shortcut(&mut self, shortcut: crate::keymap::Shortcut) -> &mut Self {
+        self.window.enter();
+        let primary_is_command = crate::platform::primary_is_command();
+        let modifiers = shortcut.modifiers(primary_is_command);
+        events::key_down(*shortcut.key(), modifiers);
         self
     }
 
@@ -633,5 +660,3 @@ pub enum Wakeup {
     Idle,
 }
 
-pub(crate) fn save_clock() -> f64 { CLOCK.with(|c| c.replace(0.0)) }
-pub(crate) fn restore_clock(now: f64) { CLOCK.with(|c| c.set(now)); }

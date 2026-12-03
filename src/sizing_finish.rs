@@ -32,7 +32,7 @@ use cycle_rules::{Kind, N_SLOTS};
 use sizing_requests::{Request, target};
 
 #[path = "sizing_finish/intrinsic.rs"]
-mod intrinsic;
+pub(crate) mod intrinsic;
 use intrinsic::fit_content;
 pub(crate) use intrinsic::{IntrinsicContent, IntrinsicRows};
 #[cfg(verus_keep_ghost)]
@@ -397,7 +397,12 @@ pub(crate) open spec fn parent_extent_in<A: FinishModel + ?Sized>(access: &A, sl
             let params = access.finish_layout(slot.node);
             let layout = access.finish_layout(parent).children_layout;
             let inner = parent_inner(access, slot, parent);
-            if params.free_placement { inner } else {
+            // Out of the flow, a Fill is its parent's content box less its
+            // margins, as in the flow (CSS: an absolutely positioned box
+            // between opposite insets).
+            if params.free_placement {
+                if fill { subtract_margins::<A::Float>(inner, margin_pair::<A::Float>(params, slot.axis())) } else { inner }
+            } else {
                 let reads = layout_reads(layout, Phase::Allocate, slot.vertical);
                 // Its line's extent, or its budget from the parent's box
                 // as the parent's arrangement gives it.
@@ -1056,7 +1061,7 @@ fn parent_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>, fill: bool
     let outer = read(access, parent_final);
     let inner = content_of::<A::Float>(access.params(parent), axis, outer);
     if params.free_placement {
-        return inner;
+        return if fill { inside_margins::<A::Float>(inner, A::margins(params, axis)) } else { inner };
     }
     #[cfg(verus_keep_ghost)]
     proof! { crate::arrangement::arranged_is_of(layout); }

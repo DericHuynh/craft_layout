@@ -17,7 +17,7 @@ use crate::paint::Bounds;
 use crate::style::{Styled, px};
 use alloc::boxed::Box;
 use core::cell::RefCell;
-use craft_reactive::{Input, Write};
+use craft_reactive::Input;
 
 /// A text field bound to a writable cell of `String`.
 pub struct TextInput<'b> {
@@ -43,7 +43,7 @@ struct Options<'b> {
 }
 
 impl<'b> TextInput<'b> {
-    pub fn new<H: Write<'static, Value = String> + ?Sized>(value: &'b H) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(value: &'b H) -> Self {
         TextInput { build: Box::new(move |cx, options| field(cx, value, options)), options: Options::default() }
     }
     pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
@@ -90,7 +90,7 @@ struct Editor<'b, H: ?Sized> {
     read_only: bool,
 }
 
-impl<'b, H: Write<'static, Value = String> + ?Sized> Editor<'b, H> {
+impl<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized> Editor<'b, H> {
     fn within(text: &str, at: usize) -> usize {
         let mut at = at.min(text.len());
         while !text.is_char_boundary(at) { at -= 1; }
@@ -189,7 +189,7 @@ enum OwnedOp { Copy, Cut, Paste(String), Compose(String), Caret }
 // The focused field's host handler, an engine node of its scope: set while
 // it has focus, cleared when it loses it; stale (does nothing) once the
 // field has gone.
-crate::local::ui_local! {
+crate::local::window_local! {
     static ACTIVE: core::cell::Cell<Option<craft_reactive::HandlerId<HostReq>>> = core::cell::Cell::new(None);
 }
 
@@ -209,7 +209,7 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
     req.out.into_inner()
 }
 
-fn field<'b, H: Write<'static, Value = String> + ?Sized>(cx: &mut Ui<'b>, value: &'b H, mut options: Options<'b>) -> View<'b> {
+fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: &mut Ui<'b>, value: &'b H, mut options: Options<'b>) -> View<'b> {
     let submit = options.submit.take();
     let len = cx.cx()[value].len();
     let (caret, anchor, preedit, focused) = (cx.input(len), cx.input(len), cx.input(String::new()), cx.input(false));
@@ -341,8 +341,8 @@ fn field<'b, H: Write<'static, Value = String> + ?Sized>(cx: &mut Ui<'b>, value:
             None => s.invisible().w(px(0.0)).h(px(0.0)),
         }), |at| at)
         // One line tall even while empty; the placeholder overlays it.
-        .child(div().whitespace_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(shown)))
-        .overlay(div().whitespace_no_wrap().look(&look(TextInputPart::Placeholder))
+        .child(div().text_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(shown)))
+        .overlay(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(super::label(&options.placeholder)), |at| at.left(px(0.0)).top(px(0.0)))
         .overlay(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && !read_only, caret_place(cx)) {
@@ -402,5 +402,3 @@ pub fn selectable_text<'b>(content: &str) -> View<'b> {
 use super::IntoView;
 impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
-pub(crate) fn save() -> Option<craft_reactive::HandlerId<HostReq>> { ACTIVE.with(|a| a.replace(None)) }
-pub(crate) fn restore(active: Option<craft_reactive::HandlerId<HostReq>>) { ACTIVE.with(|a| a.set(active)); }

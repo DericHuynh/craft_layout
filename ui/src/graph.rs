@@ -25,6 +25,8 @@ mod a11y;
 mod overlays;
 mod inputs;
 use crate::invalidation::class;
+use crate::memory::RustVec;
+use crate::style::attribute::{self, Cache, Inherit};
 use inputs::Watched;
 pub(crate) use inputs::Change;
 pub use frame::Frame;
@@ -67,6 +69,10 @@ pub fn set_compositing(on: bool) {
 #[cfg(feature = "std")]
 pub(crate) use frame::{FullPaint, check_frame};
 use crate::damage::IRect;
+
+/// How many elements' state changes are listed between condition checks
+/// before every element counts as changed (a hover moves a handful).
+const STATE_CHANGES_LISTED: usize = 32;
 
 /// An element: a node of the layout graph. Copying one costs nothing.
 pub type El = NodeId;
@@ -186,28 +192,209 @@ pub(crate) fn clamp_offset(v: f32, max: f32) -> f32 {
 
 /// The styles stored most recently, shared by every element styled the same
 /// way: a list of rows built from one template stores its styles once.
+/// A token reader's static style: its refinement, the subtree theme it was
+/// built under (`with_theme`), and its layout scope.
+pub(crate) struct Themed {
+    pub base: Rc<crate::style::StyleRefinement>,
+    pub theme: Option<crate::theme::RxTheme>,
+    pub layout: Option<crate::style::ScopeRules>,
+}
+
+/// An element's layout rules as an inherited attribute (`Rules`): its
+/// resolved rules and everything its children resolve theirs from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RulesNode {
+    rules: crate::style::LayoutDefaults,
+    offers: bool,
+    mode: crate::style::Inherit<crate::style::LayoutDefaults>,
+    scope: Option<crate::style::ScopeRules>,
+    find: Option<crate::style::LayoutDefaults>,
+    /// The edit it makes to its children's rules (`layout_for_children`).
+    for_children: crate::style::LayoutEdit,
+}
+
+impl RulesNode {
+    /// What the root inherits: the window's rules, offered to no lookup,
+    /// with no scope and no edit.
+    fn above_root(window: crate::style::LayoutDefaults) -> Self {
+        RulesNode {
+            rules: window,
+            offers: false,
+            mode: crate::style::Inherit::DEFAULT,
+            scope: None,
+            find: None,
+            for_children: crate::style::LayoutEdit::new(),
+        }
+    }
+}
+
+/// An attribute's cache: values by element.
+impl<V: Copy> Cache<El, V> for hashbrown::HashMap<El, V> {
+    fn get(&self, k: El) -> Option<V> {
+        hashbrown::HashMap::get(self, &k).copied()
+    }
+
+    fn put(&mut self, k: El, v: V) {
+        self.insert(k, v);
+    }
+
+    fn remove(&mut self, k: El) {
+        hashbrown::HashMap::remove(self, &k);
+    }
+}
+
+/// Drop the cached values of `e`'s subtree, `e` included.
+fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e: El) {
+    let mut stack = alloc::vec![e];
+    while let Some(at) = stack.pop() {
+        cache.remove(at);
+        stack.extend(graph.children(at));
+    }
+}
+
+/// Layout rules (`style::LayoutDefaults`) as an inherited attribute
+/// (`style::attribute`): each element's from its parent's record and its own
+/// style (`Graph::resolve_rules`).
+struct Rules<'g>(&'g Graph);
+
+impl Inherit for Rules<'_> {
+    type Id = El;
+    type Value = RulesNode;
+
+    fn parent_of(&self, n: El) -> Option<El> {
+        self.0.parent(n)
+    }
+
+    fn root_value(&self) -> RulesNode {
+        RulesNode::above_root(self.0.layout_defaults)
+    }
+
+    fn step_of(&self, passed: RulesNode, n: El) -> RulesNode {
+        self.0.resolve_rules(n, &passed)
+    }
+
+    fn same(&self, a: RulesNode, b: RulesNode) -> bool {
+        a == b
+    }
+
+    fn forget_below<C: Cache<El, RulesNode>>(&self, cache: &mut C, e: El) {
+        forget_subtree(self.0, cache, e);
+    }
+}
+
+/// The inherited text style (`style::ResolvedText`) as an inherited
+/// attribute: each element's text style over its parent's.
+struct TextStyle<'g>(&'g Graph);
+
+impl Inherit for TextStyle<'_> {
+    type Id = El;
+    type Value = ResolvedText;
+
+    fn parent_of(&self, n: El) -> Option<El> {
+        self.0.parent(n)
+    }
+
+    fn root_value(&self) -> ResolvedText {
+        ResolvedText::default()
+    }
+
+    /// An element's text style over what its parent passes down; a node
+    /// that is not an element passes the default on.
+    fn step_of(&self, passed: ResolvedText, n: El) -> ResolvedText {
+        match self.0.data(n) {
+            Some(data) => data.style.text.inherit(&passed),
+            None => ResolvedText::default(),
+        }
+    }
+
+    fn same(&self, a: ResolvedText, b: ResolvedText) -> bool {
+        a == b
+    }
+
+    fn forget_below<C: Cache<El, ResolvedText>>(&self, cache: &mut C, e: El) {
+        forget_subtree(self.0, cache, e);
+    }
+}
+
+/// Hash-consed styles (`FRAMEWORK.md` §8.4): equal styles share one `Rc`,
+/// found by a fingerprint, so interning compares a new style only with the
+/// few live styles that have the same fingerprint.
 #[derive(Default)]
 struct Styles {
-    recent: Vec<Rc<Style>>,
-    next: usize,
+    table: hashbrown::HashMap<u64, Vec<alloc::rc::Weak<Style>>>,
+    /// Interns since the last sweep of dead entries.
+    since_sweep: usize,
+    default: Option<Rc<Style>>,
 }
 
 impl Styles {
-    const KEEP: usize = 16;
+    /// Sweep dead entries every this many interns.
+    const SWEEP: usize = 4096;
 
     fn intern(&mut self, style: Style) -> Rc<Style> {
-        if let Some(shared) = self.recent.iter().find(|shared| ***shared == style) {
-            return shared.clone();
+        let print = fingerprint(&style);
+        self.since_sweep += 1;
+        if self.since_sweep >= Self::SWEEP {
+            self.since_sweep = 0;
+            self.table.retain(|_, bucket| {
+                bucket.retain(|weak| weak.strong_count() > 0);
+                !bucket.is_empty()
+            });
+        }
+        let bucket = self.table.entry(print).or_default();
+        bucket.retain(|weak| weak.strong_count() > 0);
+        for weak in bucket.iter() {
+            if let Some(shared) = weak.upgrade()
+                && *shared == style
+            {
+                return shared;
+            }
         }
         let shared = Rc::new(style);
-        if self.recent.len() < Self::KEEP {
-            self.recent.push(shared.clone());
-        } else {
-            self.recent[self.next] = shared.clone();
-            self.next = (self.next + 1) % Self::KEEP;
-        }
+        bucket.push(Rc::downgrade(&shared));
         shared
     }
+
+    /// The default style, shared.
+    fn default_style(&mut self) -> Rc<Style> {
+        if let Some(shared) = &self.default {
+            return shared.clone();
+        }
+        let shared = self.intern(Style::default());
+        self.default = Some(shared.clone());
+        shared
+    }
+}
+
+/// A fingerprint of a style that equal styles share (numbers by value, with
+/// both zeros alike; enums by variant; lists by length). It only narrows
+/// the styles `Styles::intern` compares.
+fn fingerprint(style: &Style) -> u64 {
+    use core::hash::{BuildHasher, Hash, Hasher};
+    use core::mem::discriminant;
+    let mut h = hashbrown::DefaultHashBuilder::default().build_hasher();
+    let num = |h: &mut dyn Hasher, x: f32| h.write_u32(if x == 0.0 { 0 } else { x.to_bits() });
+    for x in style.padding.iter().chain(&style.gap).chain(&style.border).chain(&style.radius).chain(&style.outline) {
+        num(&mut h, *x);
+    }
+    for x in [style.grow, style.corners, style.outline_offset, style.opacity, style.hit_slop] {
+        num(&mut h, x);
+    }
+    h.write_i32(style.order);
+    h.write_i32(style.z);
+    h.write_u16(style.col_span);
+    h.write_u8(style.concentric);
+    let flags = [style.reverse, style.wrap, style.lanes, style.subgrid_rows, style.dashed, style.contour_spacing, style.outline_dashed,
+        style.clip, style.cursor_pointer, style.pointer_events, style.visible, style.bg.is_some(), style.transform.is_some(),
+        style.sticky.is_some(), style.layout.is_some(), style.grid_areas.is_some(), style.outline_color.is_some()];
+    h.write_u32(flags.iter().fold(0u32, |acc, &f| (acc << 1) | f as u32));
+    h.write_usize(style.shadows.len());
+    discriminant(&style.display).hash(&mut h);
+    discriminant(&style.direction).hash(&mut h);
+    discriminant(&style.position).hash(&mut h);
+    discriminant(&style.width).hash(&mut h);
+    discriminant(&style.height).hash(&mut h);
+    h.finish()
 }
 
 /// Frames in a row with bounds changes left over before that is reported
@@ -237,6 +424,9 @@ pub(crate) struct Node {
     /// Whether it lays out right to left (its layout rules' `Dir`): it is
     /// drawn and hit with its sides traded (`frame::sided`).
     pub(crate) rtl: bool,
+    /// Its segment was not built: it lies far outside what the frame shows
+    /// (`FRAMEWORK.md` §12, `frame::culled`); built when it comes near.
+    pub(crate) stale: bool,
     // Paint inputs (`inputs::Watched`): every write is noted.
     /// Whether the style sets any text property; painting passes the
     /// inherited text style through unchanged otherwise.
@@ -454,6 +644,7 @@ impl Node {
             queued: 0,
             floor: crate::style::ContentFloor::None,
             rtl: false,
+            stale: false,
             sets_text: Watched::new(false),
             z_children: 0,
             id: None,
@@ -510,12 +701,43 @@ pub(crate) struct Graph {
     ids: Vec<Option<El>>,
     /// Recently stored styles: elements styled alike share one.
     styles: Styles,
+    /// Each element's resolved layout rules (`layout_rules`), an inherited
+    /// attribute kept per node: a node resolves from its parent's record in
+    /// O(1). Entries of a subtree go when a rule input in it changes.
+    rules_cache: core::cell::RefCell<hashbrown::HashMap<El, RulesNode>>,
+    /// The inherited text style's cached values (`TextStyle`).
+    text_cache: core::cell::RefCell<hashbrown::HashMap<El, ResolvedText>>,
+    /// Elements whose segments were not built, far outside the frame
+    /// (`Node::stale`), and the geometry they were last checked against.
+    /// With each: how far outside the demand it was (device pixels) and the
+    /// scroll travel then; it cannot come near before travelling that far.
+    pub(crate) stale: Vec<(El, i64, i64)>,
+    pub(crate) stale_epoch: u64,
+    /// Device pixels scrolled in all, by any container (and a jump when the
+    /// viewport changes): what bounds how far a waiting element moved.
+    pub(crate) scroll_travel: i64,
+    /// Counts scroll offset and viewport changes: what moves waiting
+    /// elements toward the screen without moving them in layout (a layout
+    /// that moves one recomputes it, which checks it again).
+    pub(crate) scroll_epoch: u64,
+    /// `frame::demand` for the frame being painted.
+    pub(crate) demand_rect: crate::damage::IRect,
+    /// The token readers (`FRAMEWORK.md` §8.3): elements whose style is
+    /// static but reads theme tokens, with what resolves it again when the
+    /// window's theme changes (`restyle_themed`). Elements with reactive
+    /// styles or conditions follow the theme in their own rule instead.
+    themed: hashbrown::HashMap<El, Themed>,
+    /// The theme the token readers were last resolved with.
+    themed_with: Option<Rc<crate::theme::Theme>>,
     /// Counts layouts and scrolls; the paint that recorded the extents saw
     /// `extents_epoch`.
     geometry_epoch: u64,
     /// Bumped whenever an element's state bits change: conditions on state
     /// need checking again only then (or after a layout).
     state_epoch: u64,
+    /// The elements whose state bits changed since `sync_bounds` last
+    /// looked (`take_state_changes`); `None` once too many to list.
+    state_changes: Option<Vec<El>>,
     extents_epoch: u64,
     /// Elements the next frame updates; their `queued` flags say how.
     dirty: Vec<El>,
@@ -631,8 +853,9 @@ impl crate::hit::Hit for HitSearch<'_> {
         let s = self.graph.scale;
         // Its hit slop: whole device pixels, as its extent grows by
         // (`frame::hit_slop_px`), so the extent still bounds its hits.
-        let slop = self.graph.data(el).map_or(0, |data| frame::hit_slop_px(data, s));
-        if !frame::device_bounds(&self.graph.tree, el, s).is_some_and(|bounds| self.holds_at(&frame::grown(&bounds, slop), place)) {
+        let Some(data) = self.graph.data(el) else { return false };
+        let slop = frame::hit_slop_px(data, s);
+        if !frame::device_bounds(&self.graph.tree, el, data, s).is_some_and(|bounds| self.holds_at(&frame::grown(&bounds, slop), place)) {
             return false;
         }
         let Some((shape, radii)) = frame::shown_shape(&self.graph.tree, el) else { return true };
@@ -732,12 +955,12 @@ fn reads_viewport(style: &Style) -> bool {
         || [style.min_w, style.min_h, style.max_w, style.max_h].contains(&Some(Screen))
 }
 
-crate::local::ui_local! {
+crate::local::window_local! {
     static GRAPH: RefCell<Option<Graph>> = RefCell::new(None);
 }
 
 // Graph mutations waiting for the graph (`send`).
-crate::local::ui_local! {
+crate::local::window_local! {
     static COMMANDS: RefCell<Vec<Command>> = RefCell::new(Vec::new());
 }
 
@@ -920,8 +1143,18 @@ pub(crate) fn install(width: f32, height: f32) {
         layout_defaults: crate::style::LayoutDefaults::CRAFT,
         ids: Vec::new(),
         styles: Styles::default(),
+        rules_cache: core::cell::RefCell::new(hashbrown::HashMap::new()),
+        text_cache: core::cell::RefCell::new(hashbrown::HashMap::new()),
+        stale: Vec::new(),
+        stale_epoch: 0,
+        scroll_travel: 0,
+        scroll_epoch: 1,
+        demand_rect: crate::damage::IRect { x0: 0, y0: 0, x1: 0, y1: 0 },
+        themed: hashbrown::HashMap::new(),
+        themed_with: None,
         geometry_epoch: 1,
         state_epoch: 1,
+        state_changes: Some(Vec::new()),
         extents_epoch: 0,
         dirty: Vec::new(),
         damage: Vec::new(),
@@ -1040,6 +1273,11 @@ impl Graph {
         self.tree.parent(&el).ok().flatten()
     }
 
+    /// The sibling just before `el` (O(1)).
+    pub(crate) fn prev_sibling(&self, el: El) -> Option<El> {
+        self.tree.prev_sibling(&el).ok().flatten().map(NodeId::from)
+    }
+
     /// `el`'s children, in order.
     pub(crate) fn children(&self, el: El) -> Vec<El> {
         self.tree.children(&el).map(|children| children.map(NodeId::from).collect()).unwrap_or_default()
@@ -1048,7 +1286,20 @@ impl Graph {
     /// A new element under `parent`, before `before` or last; `None` when
     /// `parent` is gone.
     pub(crate) fn create(&mut self, kind: NodeKind, parent: El, before: Option<El>) -> Option<El> {
-        let style = self.styles.intern(Style::default());
+        self.create_inner(kind, parent, before, true)
+    }
+
+    /// [`create`](Self::create), then its style at once: a text element is
+    /// shaped once, with its own style, not first with the default one.
+    pub(crate) fn create_styled(&mut self, kind: NodeKind, parent: El, before: Option<El>, style: Style) -> Option<El> {
+        let restyles_text = style.text != crate::style::TextStyle::default();
+        let el = self.create_inner(kind, parent, before, !restyles_text)?;
+        self.set_style(el, style);
+        Some(el)
+    }
+
+    fn create_inner(&mut self, kind: NodeKind, parent: El, before: Option<El>, shape_text: bool) -> Option<El> {
+        let style = self.styles.default_style();
         let parent_style = self.data(parent).map(|data| data.style.clone());
         let parent_fit = self.fit_of(parent);
         let parent_floor = self.floor_of(parent);
@@ -1072,7 +1323,7 @@ impl Graph {
             list.insert(at, el);
         }
         self.drop_index(parent);
-        if kind == NodeKind::Text {
+        if kind == NodeKind::Text && shape_text {
             self.refresh_text(el, true);
         }
         self.note_new(el, class::CREATED);
@@ -1088,6 +1339,7 @@ impl Graph {
             return;
         }
         self.layout_defaults = defaults;
+        self.rules_cache.borrow_mut().clear();
         let mut stack = alloc::vec![self.body];
         while let Some(el) = stack.pop() {
             self.refresh_params(el);
@@ -1103,6 +1355,98 @@ impl Graph {
     /// then its parent's child edit and its own edit over the base. Every
     /// step reads only ancestors, so it always ends.
     pub(crate) fn layout_rules(&self, el: El) -> crate::style::LayoutDefaults {
+        let resolved = attribute::resolve::<RustVec, _, _>(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
+        #[cfg(debug_assertions)]
+        assert_eq!(resolved.rules, self.layout_rules_walk(el), "cached layout rules differ from the walk");
+        resolved.rules
+    }
+
+    /// One node's record from its parent's (`RulesNode::above_root` at the
+    /// root): its mode (its own edit, else its parent's child edit, else its
+    /// parent's mode), its base by that mode, then its parent's child edit
+    /// and its own edit. `find` is what an `Offering` lookup from it finds: a
+    /// scope entered at it, else its parent's rules if the parent offers,
+    /// else the parent's `find`. It reads its own style and its parent's
+    /// record only: the equation of `Rules`.
+    fn resolve_rules(&self, node: El, previous: &RulesNode) -> RulesNode {
+        use crate::style::{Inherit, LayoutEdit, Lookup, Terminal};
+        let window = self.layout_defaults;
+        let terminal = |t: Terminal<crate::style::LayoutDefaults>| match t {
+            Terminal::Root => window,
+            Terminal::Value(rules) => rules,
+        };
+        let Some(data) = self.data(node) else {
+            return RulesNode { rules: window, offers: true, mode: Inherit::DEFAULT, scope: None, find: None, for_children: LayoutEdit::new() };
+        };
+        let style = &data.style;
+        let parent_edit = previous.for_children;
+        // Its scope: the one it was built in; a text run is in its element's.
+        let scope = style.layout.or_else(|| if data.kind == NodeKind::Text { previous.scope } else { None });
+        let mode = style.layout_edit.inherit.or(parent_edit.inherit).unwrap_or(previous.mode);
+        let offers = style.layout_edit.offers.or(parent_edit.offers).unwrap_or(true);
+        // A scope entered between it and its parent is nearer than the parent.
+        let entered = match (scope, previous.scope) {
+            (Some(here), above) if above.map(|a| a.id) != Some(here.id) => Some(here.rules),
+            _ => None,
+        };
+        let find = entered.or(if previous.offers { Some(previous.rules) } else { previous.find });
+        let base = match mode {
+            Inherit::From(t) => terminal(t),
+            Inherit::Nearest(Lookup::Parent, or) => if previous.offers { previous.rules } else { terminal(or) },
+            Inherit::Nearest(Lookup::Scope, or) => scope.map_or(terminal(or), |scope| scope.rules),
+            Inherit::Nearest(Lookup::Offering, or) => find.unwrap_or(terminal(or)),
+        };
+        let rules = style.layout_edit.apply(parent_edit.apply(base));
+        RulesNode { rules, offers, mode, scope, find, for_children: style.layout_for_children }
+    }
+
+    /// Keep `el`'s static, token-reading style in step with the window's
+    /// theme (`restyle_themed`), with no rule of its own.
+    pub(crate) fn read_tokens(&mut self, el: El, themed: Themed) {
+        if self.themed_with.is_none() {
+            self.themed_with = Some(crate::theme::current_theme());
+        }
+        self.themed.insert(el, themed);
+    }
+
+    /// If the window's theme changed since the token readers were resolved,
+    /// resolve them again under it (each under its subtree theme, which is
+    /// built over the window's).
+    pub(crate) fn restyle_themed(&mut self) {
+        if self.themed.is_empty() {
+            return;
+        }
+        let theme = crate::theme::current_theme();
+        if self.themed_with.as_ref().is_some_and(|with| Rc::ptr_eq(with, &theme)) {
+            return;
+        }
+        self.themed_with = Some(theme.clone());
+        let restyled: Vec<(El, Style)> = self.themed.iter().map(|(&el, themed)| {
+            let own = themed.theme.as_ref().map_or_else(|| theme.clone(), |t| t.now());
+            let mut style = Style::default();
+            style.layout = themed.layout;
+            themed.base.apply(&mut style, &own);
+            (el, style)
+        }).collect();
+        for (el, style) in restyled {
+            self.set_style(el, style);
+        }
+    }
+
+    /// Forget the inherited attributes' cached values for `el`'s subtree,
+    /// which is leaving the tree.
+    fn forget_attributes(&self, el: El) {
+        if !self.rules_cache.borrow().is_empty() {
+            Rules(self).forget_below(&mut *self.rules_cache.borrow_mut(), el);
+        }
+        if !self.text_cache.borrow().is_empty() {
+            TextStyle(self).forget_below(&mut *self.text_cache.borrow_mut(), el);
+        }
+    }
+
+    /// `layout_rules` resolved by walking the whole chain from the root.
+    #[cfg(debug_assertions)]
+    fn layout_rules_walk(&self, el: El) -> crate::style::LayoutDefaults {
         use crate::style::{Inherit, LayoutDefaults, LayoutEdit, Lookup, ScopeRules, Terminal};
         struct Resolved {
             rules: LayoutDefaults,
@@ -1266,6 +1610,14 @@ impl Graph {
         }
         self.release_focus(el);
         let mut watchers = 0;
+        self.forget_attributes(el);
+        if !self.themed.is_empty() {
+            let mut stack = alloc::vec![el];
+            while let Some(at) = stack.pop() {
+                self.themed.remove(&at);
+                stack.extend(self.children(at));
+            }
+        }
         let mut stack = alloc::vec![el];
         let mut ids = Vec::new();
         let mut unstuck = Vec::new();
@@ -1416,10 +1768,16 @@ impl Graph {
     }
 
     pub(crate) fn set_style(&mut self, el: El, style: Style) {
-        if self.data(el).is_none_or(|data| **data.style == style) {
+        if self.data(el).is_none() {
             return;
         }
+        // Interned first: an unchanged style is then usually the same `Rc`;
+        // an equal one held from before (another allocation) is no change
+        // either.
         let shared = self.styles.intern(style);
+        if self.data(el).is_some_and(|data| Rc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
+            return;
+        }
         let style = &*shared;
         // Only its opacity, translation, scale or rotation changed (a fade,
         // a slide, a zoom or a turn): it may composite as an effect layer, and while it does,
@@ -1492,6 +1850,11 @@ impl Graph {
         if *data.sets_text != sets_text {
             change = change.and(data.sets_text.set(sets_text));
         }
+        // Its inherited attributes follow the edit of its inputs (before
+        // `note`, which may lower it): kept if its own value is unchanged,
+        // else resolved again in its subtree (`style::attribute::edited`).
+        let rules_change = rules_change && attribute::edited(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
+        let text_changed = text_changed && attribute::edited(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
         if screen_sized && !self.overlays.screen_sized.contains(&el) {
             self.overlays.screen_sized.push(el);
         }
@@ -1624,12 +1987,18 @@ impl Graph {
             if offset == state.offset && max == state.max {
                 return;
             }
+            let before = state.offset;
             let change = data.extra_mut().scroll.update_as(class::SCROLL, |scroll| {
                 if let Some(state) = scroll {
                     state.offset = offset;
                     state.max = max;
                 }
             });
+            if offset != before {
+                self.scroll_epoch += 1;
+                let moved = (offset.0 - before.0).abs() + (offset.1 - before.1).abs();
+                self.scroll_travel += (moved * self.scale) as i64 + 2;
+            }
             if self.layer_of_container(el).is_some() {
                 // Composited: its layer lands elsewhere this frame (the
                 // compositor composites it whole); nothing repaints.
@@ -1711,6 +2080,15 @@ impl Graph {
 
 
     pub(crate) fn resolved_text(&self, el: El) -> ResolvedText {
+        let resolved = attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
+        #[cfg(debug_assertions)]
+        assert_eq!(resolved, self.resolved_text_walk(el), "cached text style differs from the walk");
+        resolved
+    }
+
+    /// `resolved_text` folded down the whole chain from the root.
+    #[cfg(debug_assertions)]
+    fn resolved_text_walk(&self, el: El) -> ResolvedText {
         let mut chain = Vec::new();
         let mut current = Some(el);
         while let Some(id) = current {
@@ -1954,6 +2332,9 @@ impl Graph {
         }
         data.state = state;
         self.state_epoch += 1;
+        if let Some(changes) = &mut self.state_changes {
+            if changes.len() < STATE_CHANGES_LISTED { changes.push(el) } else { self.state_changes = None }
+        }
         self.refresh_has_above(el);
     }
 
@@ -2097,6 +2478,7 @@ impl Graph {
     /// The signal of `el`'s layout facts (`facts_word`), kept after each
     /// layout with its bounds.
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
+        if self.viewport != Xy::new(width, height) { self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; }
         self.viewport = Xy::new(width, height);
         // Screen lengths are the only parameters that read the window; the
         // solver re-evaluates whatever the new window size reaches.
@@ -2413,6 +2795,8 @@ mod tests {
     use crate::rx::prelude::*;
     use crate::style::{px, rgb};
     use crate::name::Id;
+    use super::{TextStyle, with};
+    use crate::style::attribute;
 
     /// A title over 40 rows in a scrolling list.
     fn rows<'b>(_: &mut Ui<'b>) -> View<'b> {
@@ -2449,6 +2833,49 @@ mod tests {
         check(&mut h);
         h.scroll(Ids::List, 90.0);
         check(&mut h);
+    }
+
+    /// Inherited style attributes (`style::attribute`): a text style edit
+    /// reaches the subtree; an edit that leaves an element's resolved style
+    /// as it was changes no value, and its cached values stay; a removed
+    /// subtree's values go.
+    #[test]
+    fn text_style_edits_reach_the_subtree_or_cut_off() {
+        let (inner, shown) = (HostCell::new(None::<u32>), HostCell::new(true));
+        let (i, sh) = (inner.clone(), shown.clone());
+        let mut h = Harness::rx(200.0, 200.0, move |cx| {
+            let inner = cx.derive(move |cx| i.get(cx));
+            column().text_color(rgb(0x112233)).child(show(move |cx| sh.get(cx), move |_| {
+                column().id(Ids::D(0)).style_with(move |cx, s| match cx[inner] { Some(c) => s.text_color(rgb(c)), None => s })
+                    .child(column().child(label("deep").id(Ids::D(1))))
+                    .into()
+            })).into()
+        });
+        h.frame();
+        let deep = || with(|graph| graph.find_id(Id::new(Ids::D(1))).map(|el| graph.resolved_text(el).color)).flatten();
+        let outer = deep().unwrap();
+        // The color it inherits anyway, set on the element itself: its
+        // resolved style is the same.
+        inner.set(Some(0x112233));
+        h.frame();
+        assert_eq!(deep(), Some(outer));
+        let (unchanged, kept) = with(|graph| {
+            let el = graph.find_id(Id::new(Ids::D(0))).unwrap();
+            let before = graph.text_cache.borrow().clone();
+            let changed = attribute::edited(&TextStyle(graph), &mut *graph.text_cache.borrow_mut(), el);
+            (!changed, *graph.text_cache.borrow() == before)
+        }).unwrap();
+        assert!(unchanged && kept, "an edit that changes no value keeps the cache");
+        // Another color: the subtree follows.
+        inner.set(Some(0x445566));
+        h.frame();
+        assert_eq!(deep(), Some(rgb(0x445566).into()));
+        assert_ne!(deep(), Some(outer));
+        // Removed: its values leave the cache.
+        let el = with(|graph| graph.find_id(Id::new(Ids::D(1)))).flatten().unwrap();
+        shown.set(false);
+        h.frame();
+        assert!(with(|graph| !graph.text_cache.borrow().contains_key(&el)).unwrap());
     }
 
     /// User code that runs while a row is disposed (a destructor of a
@@ -2686,8 +3113,11 @@ pub struct Work {
     /// Layout: sizing producers evaluated (the layout engine's own count;
     /// a full first solve reports none).
     pub layout: u64,
-    /// Paint: elements whose paint operations were rebuilt.
+    /// Paint: elements whose paint operations were rebuilt or moved.
     pub painted: u64,
+    /// Paint: of those, the ones only moved, their segments reused
+    /// (`FRAMEWORK.md` §6.4).
+    pub reused: u64,
 }
 
 /// A press on a drag source (`events::pointer_down`) and, once a drag, its
@@ -2760,6 +3190,12 @@ impl Graph {
     pub(crate) fn condition_epoch(&self) -> (u64, u64) {
         (self.state_epoch, self.geometry_epoch)
     }
+
+    /// The elements whose state changed since the last call (`None`: more
+    /// than are listed; treat every element as changed).
+    pub(crate) fn take_state_changes(&mut self) -> Option<Vec<El>> {
+        self.state_changes.replace(Vec::new())
+    }
 }
 
 /// Where the pointer is and what it holds: hovered and pressed paths, its position, a drag.
@@ -2818,16 +3254,4 @@ pub(crate) struct Tools {
     pub(crate) made_at: hashbrown::HashMap<El, &'static core::panic::Location<'static>>,
     /// The work done since it was last read (`Harness::work`).
     pub(crate) work: Work,
-}
-
-/// One window's graph and the commands waiting for it (`window::Window`).
-pub(crate) struct Saved { graph: Option<Graph>, commands: Vec<Command> }
-
-pub(crate) fn save() -> Saved {
-    Saved { graph: GRAPH.with(|g| g.borrow_mut().take()), commands: COMMANDS.with(|c| core::mem::take(&mut *c.borrow_mut())) }
-}
-
-pub(crate) fn restore(s: Saved) {
-    GRAPH.with(|g| *g.borrow_mut() = s.graph);
-    COMMANDS.with(|c| *c.borrow_mut() = s.commands);
 }

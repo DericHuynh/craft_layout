@@ -24,7 +24,7 @@ and a scope's cleanup sends `Command::Remove` for the elements it made
 (`view/flow.rs`, `view/mod.rs`). Style bindings (`.reactive(..)`,
 `.container_query(..)`) are closures the element keeps.
 
-## Shape (from `mvvm-sim/FINDINGS.md`, 2026-12-02)
+## Shape (from `ui/mvvm-sim/FINDINGS.md` (removed; in git at 87c30e7), 2026-12-02)
 
 Simulated apps on the engine with scopes settled the API: components are
 `fn view<'b>(cx: &mut Ui<'b>, ..) -> View<'b>` with `Ui<'b>` its own type;
@@ -37,7 +37,7 @@ a ViewModel test harness (`test_scope`, `with_ctx`).
 
 ## App architecture: a ladder, not MVVM (user decision, 2026-12-02)
 
-From the simulations (`mvvm-sim/FINDINGS.md`) and what developers ask for
+From the simulations (`ui/mvvm-sim/FINDINGS.md` (removed; in git at 87c30e7)) and what developers ask for
 elsewhere (SwiftUI after `@Observable`, Solid stores, Angular's signals in
 services then SignalStore, Compose's "state down, events up", the cost of
 TEA and TCA at scale): with fine-grained cells a per-screen ViewModel that
@@ -92,7 +92,7 @@ effects and task completions run in their own scope's `Ui<'b>`; one
 and `each` on it; ViewModels can be one `model!` cell); the root's tasks
 polled in `app::settle` (`Cx::poll_delivered`). The `Row` argument works
 around a rustc limitation that neither Polonius nor an explicit closure
-binder lifts (`mvvm-sim/FINDINGS.md`). Then: hover, focus and
+binder lifts (`ui/mvvm-sim/FINDINGS.md` (removed; in git at 87c30e7)). Then: hover, focus and
 active styles (cells the element's own handlers set, read by its style);
 a waker for the root's tasks (polled only when started or woken); and
 `Ui::animated`, a rule over a root clock cell that `app::settle` writes,
@@ -264,7 +264,7 @@ wide; the overlap test caught it). Finding: a branch that matches on a
 cell's case must be keyed by the case (`keyed(|cx| vec![(case, v)], ..)`),
 since `when` keeps its row while the payload changes; a `switch` over an
 enum's cases would say this directly (escape hatch 2 in
-`mvvm-sim/FINDINGS.md`). Then Controls (controlled and indeterminate
+`ui/mvvm-sim/FINDINGS.md` (removed; in git at 87c30e7)). Then Controls (controlled and indeterminate
 checkboxes, message-labelled switches found by key, compact pagination,
 `AlertDialog`, breadcrumb icons and a following current step,
 `Button::label_with`, `Caption` for plain-or-message labels), Tasks (the

@@ -24,6 +24,8 @@ pub mod tooltip;
 
 pub use alert::AlertVariant;
 pub use button::ButtonVariant;
+/// A tag's look: the button variants (`Tag::with_variant`).
+pub type TagVariant = ButtonVariant;
 pub use common::Size;
 pub use description_list::DescriptionLayout;
 pub use dialog::{CloseReason, DialogEntrance, Edge};

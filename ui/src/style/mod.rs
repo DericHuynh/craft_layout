@@ -10,6 +10,7 @@ use crate::alloc_prelude::*;
 pub mod palette;
 pub mod areas;
 pub use areas::{AreaError, AreaRect, GridAreas, GridPlace};
+pub(crate) mod attribute;
 mod refinement;
 #[doc(hidden)]
 pub use refinement::{base_color_views, color_views, fill_views, font_choice_views};
@@ -50,11 +51,9 @@ pub const fn rgb(hex: u32) -> Rgba {
     }
 }
 
-/// A color from `0xRRGGBBAA`, as GPUI's `rgba`.
-pub const fn rgba(hex: u32) -> Rgba {
-    let color = rgb(hex >> 8);
-    Rgba { a: (hex & 0xff) as f32 / 255.0, ..color }
-}
+// No `rgba`: one constructor per color space (`rgb`, `oklch`), and alpha on
+// any color with `.with_alpha(a)` (the CSS WG's own mistake: `rgba()` and
+// `hsla()` should never have been separate functions).
 
 impl Rgba {
     pub const WHITE: Rgba = rgb(0xffffff);
@@ -552,6 +551,10 @@ pub struct Style {
     pub gap: [f32; 2],
     pub justify: Justify,
     pub items: Align,
+    /// Alignment of its children along x and y, whatever its direction
+    /// (`align_x`, `align_y`): over `justify` and `items` on that axis.
+    pub align_x: Option<Align>,
+    pub align_y: Option<Align>,
     pub self_align: Option<Align>,
     pub grow: f32,
     /// Where the item goes among its siblings for layout and paint: by
@@ -680,6 +683,8 @@ impl Default for Style {
             margin: [MarginValue::default(); 4],
             gap: [0.0; 2],
             justify: Justify::Start,
+            align_x: None,
+            align_y: None,
             items: Align::Stretch,
             self_align: None,
             grow: 0.0,
@@ -723,6 +728,25 @@ impl Default for Style {
 
 impl Style {
     /// Whether this element's children are laid out along `axis`.
+    /// Its children's alignment along its main axis: `align_x`/`align_y` on
+    /// that axis, else `justify`.
+    pub(crate) fn justify_now(&self) -> Justify {
+        let along = match self.main_axis() { Some(Axis::X) => self.align_x, Some(Axis::Y) => self.align_y, None => None };
+        match along {
+            Some(Align::Center) => Justify::Center,
+            Some(Align::End) => Justify::End,
+            Some(_) => Justify::Start,
+            None => self.justify,
+        }
+    }
+
+    /// Its children's alignment across its main axis: `align_x`/`align_y`
+    /// on that axis, else `items`.
+    pub(crate) fn items_now(&self) -> Align {
+        let across = match self.main_axis() { Some(Axis::X) => self.align_y, Some(Axis::Y) => self.align_x, None => None };
+        across.unwrap_or(self.items)
+    }
+
     pub(crate) fn main_axis(&self) -> Option<Axis> {
         match self.display {
             Display::Block | Display::Flex => Some(match self.direction {
@@ -1161,7 +1185,7 @@ fn axis_index(axis: Axis) -> usize {
 /// sequence along its direction (wrapping or not) or an overlay.
 fn arrangement(params: &mut LayoutParams, style: &Style) {
     let gap = Xy::new(style.gap[0], style.gap[1]);
-    let arrange = match style.justify {
+    let arrange = match style.justify_now() {
         Justify::Start => Arrange::Start,
         Justify::End => Arrange::End,
         Justify::Center => Arrange::Center,
@@ -1246,7 +1270,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
 
     let parent_main = parent.and_then(Style::main_axis);
     let parent_grid = parent.is_some_and(|parent| parent.display == Display::Grid);
-    let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items));
+    let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items_now()));
     let lengths = Xy::new(style.width, style.height);
     let mut axes = [AxisFacts { main: false, declared: None, explicit: None, shrinks: false, shrank: false }; 2];
     for axis in [Axis::X, Axis::Y] {
@@ -1316,11 +1340,25 @@ fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
     params.position = Xy::new(Pos::Start, Pos::Start);
     params.anchor = Xy::new(Anchor::Start, Anchor::Start);
     let parent_main = parent.and_then(Style::main_axis);
-    let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items));
+    let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items_now()));
     if term.absolute {
         for axis in [Axis::X, Axis::Y] {
             let (start, end) = if axis == Axis::X { (style.inset[3], style.inset[1]) } else { (style.inset[0], style.inset[2]) };
             let center = style.center_anchor[axis_index(axis)];
+            // Both insets in pixels: it stretches between them (its size is
+            // the parent's space, `Fill`, less both insets as margins, which
+            // also move it to the start inset; the CSS WG lists absolutely
+            // positioned boxes not stretching between opposite insets among
+            // its mistakes).
+            if let (Some(Inset::Px(from)), Some(Inset::Px(to))) = (start, end) {
+                let own = style.margin;
+                let (own_start, own_end) = if axis == Axis::X { (own[3], own[1]) } else { (own[0], own[2]) };
+                let px = |m: MarginValue| if let MarginValue::Px(v) = m { v } else { 0.0 };
+                params.margin[axis] = [margin_of(MarginValue::Px(from + px(own_start))), margin_of(MarginValue::Px(to + px(own_end)))];
+                params.position[axis] = Pos::Start;
+                params.anchor[axis] = Anchor::Start;
+                continue;
+            }
             let (position, anchor) = match (start, end) {
                 (Some(Inset::Px(value)), _) => (Pos::Pixels(value), Anchor::Start),
                 (Some(Inset::Frac(fraction)), _) => (Pos::Frac(fraction), Anchor::Start),
@@ -1439,9 +1477,23 @@ fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &Params
     for axis in [Axis::X, Axis::Y] {
         let facts = term.axes[axis_index(axis)];
         let params = &mut term.params;
-        let stretched = facts.explicit.is_none() && params.size[axis] == Size::Fill && style.grow == 0.0 && !term.absolute;
+        // Growing is along the parent's main axis only: across it, a
+        // growing item stretches like any other.
+        let grows_here = facts.main && style.grow > 0.0;
+        let stretched = facts.explicit.is_none() && params.size[axis] == Size::Fill && !grows_here && !term.absolute;
         let floored = axis == Axis::X && context.parent_floor != ContentFloor::None;
         let capped = matches!(params.max_size[axis], Some(Size::Pixels(_))) && !floored;
+        // An explicit minimum of its own (`min_w_4`) is a floor under its
+        // content, not a replacement for it (CSS: the contribution is the
+        // content clamped by min and max): it counts its content toward the
+        // parent, its minimum at least, and still takes the parent's size.
+        let own_min = matches!(params.min_size[axis], Some(Size::Pixels(_)));
+        if stretched && context.parent_fit[axis_index(axis)] && own_min && params.max_size[axis].is_none() {
+            params.size[axis] = Size::FitContent;
+            params.max_size[axis] = Some(Size::Fill);
+            params.size_rule[axis].base = craft_layout::SizeBase::Maximum;
+            continue;
+        }
         if stretched && context.parent_fit[axis_index(axis)] && params.min_size[axis].is_none() && (params.max_size[axis].is_none() || capped) {
             params.size[axis] = Size::FitContent;
             if !capped { params.max_size[axis] = Some(Size::Fill); }

@@ -22,6 +22,7 @@ use crate::{
 use alloc::collections::TryReserveError;
 use core::num::NonZeroU32;
 
+mod boundary;
 mod key_index;
 use key_index::KeyIndex;
 mod grid_memo;
@@ -33,6 +34,8 @@ mod stack_fit;
 mod stack_placement;
 mod stack_shares;
 mod structural_delta;
+mod splice;
+mod stack_sums;
 mod vertices;
 use vertices::Vertices;
 mod warm;
@@ -134,6 +137,8 @@ pub(super) struct State {
     capture: CaptureScratch,
     tail_edit: structural_delta::TailEdit,
     tail_capture: structural_delta::TailCapture,
+    /// Structural edits of an ordered frame, applied by the next solve.
+    splices: Vec<splice::Splice>,
     graph_dirty: bool,
     visibility_dirty: bool,
     visibility_roots: Vec<NodeKey>,
@@ -366,6 +371,28 @@ impl State {
         }
     }
 
+    /// The child of a summed stack an offset along it falls in, from the
+    /// start of its first child (`stack_sums::StackSums::child_at`): `None`
+    /// when the stack is not summed, has a fraction among its children, or
+    /// ends before the offset.
+    pub(super) fn stack_child_at(&self, key: NodeKey, offset: f32) -> Option<NodeKey> {
+        use crate::prepare_frame::FrameFloat;
+        let frame = self.frame.as_ref()?;
+        let row = frame.indices.get(&key)?;
+        let stack = crate::arrangement::stack(&frame.params[row].children_layout)?;
+        let vertical = stack.axis == Axis::Y;
+        let child = frame.stack_sums.child_at(row, vertical, RustFloat::to_units(offset), RustFloat::to_units(stack.spacing))?;
+        frame.nodes.get(child).copied().flatten().map(|node| node.key)
+    }
+
+    /// Whether the node is a relayout boundary (`boundary`), as of the last
+    /// solve: `None` when it has not been laid out.
+    pub(super) fn relayout_boundary<A: MemoSource>(&mut self, source: &mut A, key: NodeKey) -> Option<Result<bool, BatchLayoutError>> {
+        let frame = self.frame.as_mut()?;
+        let row = frame.indices.get(&key)?;
+        Some(frame.relayout_boundary(source, row))
+    }
+
     pub(super) fn solve<A: MemoSource>(
         &mut self,
         source: &mut A,
@@ -373,7 +400,10 @@ impl State {
         window: Xy<f32>,
         scale: Option<f32>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
-        let local_repair = self.apply_tail_edit(source, population);
+        let local_repair = match self.apply_splices(source) {
+            Some(repaired) => Some(repaired),
+            None => self.apply_tail_edit(source, population),
+        };
         let any_turned = self.any_turned;
         if let Some(frame) = &mut self.frame {
             frame.any_turned = any_turned;
@@ -462,6 +492,10 @@ impl State {
             self.clear_edits();
             return Ok(stats);
         }
+        if self.visibility_dirty || self.values_dirty {
+            // In or out of flow, measured again: the sums are built again.
+            frame.stack_sums.clear();
+        }
         if rebuilt || sizing_changed {
             let refresh_visibility = self.visibility_dirty && !rebuilt;
             frame.dirty.fill(0);
@@ -478,6 +512,12 @@ impl State {
                     !full_placement,
                     may_park_visibility,
                 );
+            }
+            // A reordered stack's sums follow its old order: they go.
+            for key in &self.reordered {
+                if let Some(row) = frame.indices.get(key) {
+                    frame.stack_sums.drop_row(row);
+                }
             }
             if frame.ordered.is_some() {
                 for key in &self.reordered {
@@ -571,6 +611,10 @@ impl State {
         frame.collect(source, population, previous_nodes, &mut self.capture)?;
         frame.back_edges.clear();
         frame.cycle_warnings.clear();
+        // A rebuild chooses the evaluator afresh: with ordered frames turned
+        // off since the last one, its ordered plan must not survive.
+        frame.ordered = None;
+        frame.stack_sums.clear();
         if !self.schedule_all && frame.try_order(source, &self.capture.keys) {
             // An ordered frame keeps no schedule: drop the last one's.
             frame.release_schedule();
@@ -872,6 +916,8 @@ struct Frame {
     // The hybrid model: a frame whose sizing follows the tree keeps no
     // schedule (`ordered`).
     ordered: Option<ordered::Ordered>,
+    /// Long stacks' summed children, in ordered frames (`stack_sums`).
+    stack_sums: stack_sums::StackSums,
 }
 
 impl Frame {
@@ -1567,16 +1613,7 @@ impl Frame {
                 .clear::<crate::vec_memory::RustVec>();
         }
         if rebuilt || core::mem::take(&mut self.assign_grids) {
-            for &node in &self.count_grids {
-                if host.node_layout_params(node).disabled {
-                    continue;
-                }
-                if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
-                    && let Some(count) = host.node_layout_params(node).grid_fixed_count()
-                {
-                    host.assign_grid_cells(node, count as usize, count as f32, main_axis, backfill);
-                }
-            }
+            assign_count_grids(&mut host, &self.count_grids);
         }
         let ordinary_placement = self.initial_tail_from.take().unwrap_or(usize::MAX);
         // A grid's Final and assigned tracks precede its dependent Fill
@@ -1814,7 +1851,8 @@ fn direct_size(
     let layout = &params[parent].children_layout;
     let direct = if let Some(stack) = crate::arrangement::stack(layout) {
         if style.free_placement {
-            DirectSize::ParentFill
+            // Out of the flow: the parent's box less its margins.
+            DirectSize::ParentFillMargins
         } else if stack.axis == axis {
             DirectSize::StackFill
         } else {
@@ -1828,7 +1866,9 @@ fn direct_size(
         } else {
             DirectSize::WrapCrossFill
         }
-    } else if matches!(layout, ChildrenLayout::Free) || style.free_placement {
+    } else if style.free_placement {
+        DirectSize::ParentFillMargins
+    } else if matches!(layout, ChildrenLayout::Free) {
         DirectSize::ParentFill
     } else if crate::arrangement::equal_cells(&params[parent]) {
         DirectSize::GridFill
@@ -2123,6 +2163,8 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     prepare_wrap_output: bool,
     /// An ordered sweep marks the placement of each Final it changes.
     mark_final: bool,
+    /// The summed stacks an ordered sweep keeps (`stack_sums`).
+    sums: Option<&'a mut stack_sums::StackSums>,
 }
 
 struct GridFillTrack {
@@ -2151,6 +2193,7 @@ impl<'a, A> Host<'a, A> {
             grid_output: None,
             prepare_wrap_output: false,
             mark_final: false,
+            sums: None,
         }
     }
 
@@ -2166,6 +2209,7 @@ impl<'a, A> Host<'a, A> {
             grid_output: None,
             prepare_wrap_output: self.prepare_wrap_output,
             mark_final: self.mark_final,
+            sums: self.sums,
         }
     }
 }
@@ -2379,6 +2423,10 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
         self.params.get(id).unwrap_or(&ABSENT)
     }
     #[inline(always)]
+    fn stack_units(&self, id: usize, vertical: bool) -> Option<i128> {
+        self.sums.as_ref()?.total(id, vertical)
+    }
+    #[inline(always)]
     fn node_layout_data(&self, id: usize) -> &NodeLayoutData {
         &self.records[id]
     }
@@ -2428,5 +2476,21 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
         let root = self.source.root();
         let warning = warning.map_node(|id| self.node(id).map_or(root, |node| node.key));
         self.source.layout_warning(warning);
+    }
+}
+
+/// Place the items of every grid with a fixed column count in its cells:
+/// what a pass does first when the frame was rebuilt or a grid's items
+/// changed (`Frame::assign_grids`), in either evaluator.
+fn assign_count_grids<A: Kernel<NodeId = NodeKey>>(host: &mut Host<'_, A>, count_grids: &[usize]) {
+    for &node in count_grids {
+        if host.node_layout_params(node).disabled {
+            continue;
+        }
+        if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
+            && let Some(count) = host.node_layout_params(node).grid_fixed_count()
+        {
+            host.assign_grid_cells(node, count as usize, count as f32, main_axis, backfill);
+        }
     }
 }

@@ -419,7 +419,7 @@ impl Frame {
         Ok(())
     }
 
-    fn extend_tail_storage(
+    pub(super) fn extend_tail_storage(
         &mut self,
         rows: usize,
         new_nodes: usize,

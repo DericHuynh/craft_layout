@@ -1,0 +1,93 @@
+//! The dashboard: counts, progress per project, my open issues, and what
+//! changed recently.
+
+use crate::model::{Priority, Route, Status, Store, go};
+use crate::Ids;
+use craft_ui::rx::components::{Button, Progress, Tag};
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::style;
+
+fn card() -> StyleRefinement {
+    style().p_4().gap_1().rounded_lg().border_1().border_color(ColorToken::Border).bg(ColorToken::Card)
+}
+
+pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
+    // Counts over all issues: each a derived value.
+    let count = |cx: &mut Ui<'b>, keep: fn(&crate::model::Issue, u32) -> bool| {
+        let me = store.me;
+        cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| keep(i, me)).count())
+    };
+    let open = count(cx, |i, _| i.status != Status::Done);
+    let doing = count(cx, |i, _| i.status == Status::InProgress);
+    let done = count(cx, |i, _| i.status == Status::Done);
+    let unassigned = count(cx, |i, _| i.assignee.is_none() && i.status != Status::Done);
+    let stat = move |n: u8, title: &'static str, value: &'b Derived<'static, usize>| {
+        column()
+            .refine_style(card())
+            .id(Ids::Stat(n))
+            .child(label(title).text_sm().text_color(ColorToken::MutedForeground))
+            .child(text(move |cx| cx[value].to_string()).text_2xl().font_bold())
+    };
+    // My open issues, most urgent first: a selection of the collection.
+    let me = store.me;
+    let mine = cx.select(store.issues, move |_, i| (i.assignee == Some(me) && i.status != Status::Done).then_some(i.priority));
+    // The 8 most recently updated.
+    let by_recency = cx.sort_by(store.issues, |_, i| core::cmp::Reverse(i.updated));
+    let recent = cx.first(by_recency, 8);
+
+    // Activity comes from the server: fetched when the screen opens, again
+    // on Retry. The fake server fails every other time.
+    let attempts = cx.input(0u32);
+    let activity = cx.resource(move |cx| cx[attempts], move |attempt| async move {
+        craft_ui::tasks::sleep(400.0).await;
+        if attempt % 2 == 1 { Err(String::from("The server didn't answer")) } else { Ok(vec![String::from("Ada closed #12"), String::from("Grace commented on #40"), String::from("Alan moved #7 to In review")]) }
+    });
+    column()
+        .gap_6()
+        .child(column().refine_style(card()).gap_2().id(Ids::Activity)
+            .child(row().child(label("Activity").font_semibold()).item(div(), |it| it.flex_1())
+                .child(Button::new("Retry").ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
+            .child(show(move |cx| activity.loading(cx), |_| label("Loading…").text_sm().text_color(ColorToken::MutedForeground).into()))
+            .child(text(move |cx| match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() }).text_sm().text_color(ColorToken::Danger))
+            .each(move |cx| match activity.loaded(cx) { Some(Ok(lines)) => lines.clone(), _ => Vec::new() }, |line| line.clone(), |Row { cx, item }| label(cx[item].clone()).text_sm().into()))
+        .child(grid().grid_cols(4).gap_4()
+            .child(stat(0, "Open", open))
+            .child(stat(1, "In progress", doing))
+            .child(stat(2, "Done", done))
+            .child(stat(3, "Unassigned", unassigned)))
+        .child(grid().grid_cols(2).gap_6()
+            .child(column().refine_style(card()).gap_3()
+                .child(label("Projects").font_semibold())
+                .each_of(store.projects, move |EntryRow { cx, item }| {
+                    let project = *item.key();
+                    let progress = cx.derive(move |cx| {
+                        let (all, finished) = cx.iter(store.issues).filter(|(_, i)| i.project == project).fold((0, 0), |(a, d), (_, i)| (a + 1, d + (i.status == Status::Done) as u32));
+                        if all == 0 { 0.0 } else { finished as f32 / all as f32 }
+                    });
+                    column().id(Ids::ProjectProgress(project)).gap_1()
+                        .child(row().child(text(move |cx| cx[item].name.clone()).text_sm()).item(div(), |it| it.flex_1()).child(text(move |cx| format!("{:.0}%", cx[progress] * 100.0)).text_sm()))
+                        // Progress takes 0 to 100, not a fraction.
+                        .child(Progress::fraction(move |cx| Some(cx[progress])))
+                        .into()
+                }))
+            .child(column().refine_style(card()).gap_2()
+                .child(label("My open issues").font_semibold())
+                .each_of(mine, move |EntryRow { cx, item }| {
+                    let id = *item.key();
+                    row().id(Ids::MyIssue(id)).gap_2().items_center().px_2().py_1().rounded_md()
+                        .hover(|s| s.bg(ColorToken::Accent))
+                        .on_click(move |cx| go(cx, store, Route::Issue(id)))
+                        .child({ let tag = Tag::new(&cx[item].priority.to_string()); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
+                        .item(text(move |cx| cx[item].title.clone()).text_sm(), |it| it.flex_1())
+                        .into()
+                })))
+        .child(column().refine_style(card()).gap_2()
+            .child(label("Recently updated").font_semibold())
+            .each_of(recent, move |EntryRow { cx: _, item }| {
+                let id = *item.key();
+                row().id(Ids::Recent(id)).gap_2().on_click(move |cx| go(cx, store, Route::Issue(id)))
+                    .child(text(move |cx| cx[item].title.clone()).text_sm())
+                    .into()
+            }))
+        .into()
+}

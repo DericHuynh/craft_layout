@@ -118,6 +118,12 @@ impl State {
 }
 
 impl Condition {
+    /// Whether it reads only its own element's state: it can change only
+    /// when that element's state does.
+    pub(crate) fn own_only(&self) -> bool {
+        matches!(self.0, Kind::Own(_) | Kind::OwnEnabled(_))
+    }
+
     /// A preference is on (see [`set_pref`] and [`choose_pref`]).
     pub fn pref(key: impl PrefKey) -> Condition {
         Condition(Kind::Pref(pref_signal(&key).0))
@@ -165,7 +171,7 @@ impl Condition {
     pub(crate) fn describe(&self) -> String {
         match self.0 {
             Kind::Own(bit) => state_name(bit),
-            Kind::OwnEnabled(bit) => alloc::format!("{} (enabled)", state_name(bit)),
+            Kind::OwnEnabled(bit) => state_name(bit),
             Kind::Has(bit) => alloc::format!("has {}", state_name(bit)),
             Kind::Group(name, bit) => alloc::format!("group {} {}", crate::name::name_text(name), state_name(bit)),
             Kind::Peer(name, bit) => alloc::format!("peer {} {}", crate::name::name_text(name), state_name(bit)),
@@ -211,7 +217,7 @@ pub(crate) fn state_bit<K: StateKey>(key: &K) -> u32 {
 fn state_name(bit: u32) -> String {
     let kit = [
         State::Checked, State::Selected, State::Expanded, State::Disabled, State::Hover, State::Pressed, State::Focus, State::FocusVisible, State::FocusWithin,
-        State::Indeterminate, State::Open, State::Invalid, State::PlaceholderShown, State::Dragging,
+        State::Indeterminate, State::Open, State::Invalid, State::Placeholder, State::Dragging,
     ];
     if let Some(state) = kit.into_iter().find(|state| state.bit() == bit) {
         return alloc::format!("{state:?}");

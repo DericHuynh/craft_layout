@@ -1,4 +1,7 @@
-//! A craft_ui app in a desktop window, drawn with Vello on wgpu.
+//! A craft_ui app in desktop windows, drawn on wgpu. The app opens more
+//! windows with `craft_ui::window::open_window`; each has its own element
+//! tree, state and focus (`craft_ui::window::Window`), and all share one
+//! GPU device. Closing the last window ends the app.
 //!
 //! For development it also takes a script of steps (`--do`), run once the
 //! window is up: `click:#id`, `type:text`, `key:Tab`, `hover:#id`,
@@ -139,7 +142,7 @@ pub fn run(options: Options, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> +
     // which sleeps while the app is idle.
     let _ = PROXY.set(std::sync::Mutex::new(event_loop.create_proxy()));
     craft_ui::rx::set_task_waker(wake_loop);
-    let mut runner = Runner { options, app: Some(Box::new(app)), state: None, error: None, requests };
+    let mut runner = Runner { options, app: Some(Box::new(app)), windows: Vec::new(), shared: None, error: None, requests };
     event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
     match runner.error {
         Some(error) => Err(error),
@@ -183,13 +186,25 @@ fn serve(address: &str) -> Result<std::sync::mpsc::Receiver<Request>, String> {
 
 struct Runner {
     options: Options,
+    /// The first window's app, until the window is made.
     app: Option<AppFn>,
-    state: Option<State>,
+    /// The open windows, the first (the one scripts and remote requests
+    /// drive) first.
+    windows: Vec<State>,
+    shared: Option<Shared>,
     error: Option<String>,
     requests: Option<std::sync::mpsc::Receiver<Request>>,
 }
 
-/// The window, its surface and the app it shows.
+/// What every window draws with: one adapter and device.
+struct Shared {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+/// A window, its surface and the app it shows.
 struct State {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -206,18 +221,26 @@ struct State {
 }
 
 impl State {
-    fn new(event_loop: &ActiveEventLoop, options: &Options, app: AppFn) -> Result<Self, String> {
+    /// Open a window of `size` titled `title` showing `app`; the first one
+    /// also picks the adapter and makes the device the others share.
+    fn new(event_loop: &ActiveEventLoop, shared: &mut Option<Shared>, title: &str, size: (f32, f32), script: Vec<Step>, app: AppFn) -> Result<Self, String> {
         let window = Arc::new(
             event_loop
-                .create_window(Window::default_attributes().with_title(options.title.clone()).with_inner_size(LogicalSize::new(options.size.0, options.size.1)))
+                .create_window(Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(size.0, size.1)))
                 .map_err(|e| e.to_string())?,
         );
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle())));
-        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() })).map_err(|e| e.to_string())?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("craft_ui desktop"), ..Default::default() })).map_err(|e| e.to_string())?;
+        let (surface, shared) = match shared {
+            Some(shared) => (shared.instance.create_surface(window.clone()).map_err(|e| e.to_string())?, shared),
+            None => {
+                let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle())));
+                let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+                let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() })).map_err(|e| e.to_string())?;
+                let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("craft_ui desktop"), ..Default::default() })).map_err(|e| e.to_string())?;
+                (surface, shared.insert(Shared { instance, adapter, device, queue }))
+            }
+        };
         let size = window.inner_size();
-        let capabilities = surface.get_capabilities(&adapter);
+        let capabilities = surface.get_capabilities(&shared.adapter);
         let format = capabilities.formats.iter().copied().find(|format| !format.is_srgb()).unwrap_or(capabilities.formats[0]);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -230,14 +253,14 @@ impl State {
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        surface.configure(&device, &config);
-        let blitter = wgpu::util::TextureBlitter::new(&device, format);
-        let gpu = Gpu::with_device(device, queue).ok_or("the renderer could not start")?;
+        surface.configure(&shared.device, &config);
+        let blitter = wgpu::util::TextureBlitter::new(&shared.device, format);
+        let gpu = Gpu::with_device(shared.device.clone(), shared.queue.clone()).ok_or("the renderer could not start")?;
         let target = Target::new(&gpu.device, config.width, config.height);
         let scale = window.scale_factor() as f32;
         let mut app = WebApp::rx(config.width as f32 / scale, config.height as f32 / scale, app);
         app.set_pixel_scale(scale);
-        Ok(Self {
+        let mut state = Self {
             window,
             surface,
             config,
@@ -248,9 +271,11 @@ impl State {
             started: Instant::now(),
             pointer: (0.0, 0.0),
             modifiers: Modifiers::default(),
-            script: options.script.iter().cloned().collect(),
+            script: script.into(),
             resume_at: None,
-        })
+        };
+        state.present();
+        Ok(state)
     }
 
     fn scale(&self) -> f32 {
@@ -354,21 +379,35 @@ fn wake_loop() {
     }
 }
 
+impl Runner {
+    /// Open the windows the app asked for.
+    fn open_requested(&mut self, event_loop: &ActiveEventLoop) {
+        for request in craft_ui::window::take_window_requests() {
+            match State::new(event_loop, &mut self.shared, &request.title, request.size, Vec::new(), request.app) {
+                Ok(state) => {
+                    // A scripted run says what it opened, as it says what it saved.
+                    if self.options.quit { eprintln!("opened window {:?} ({} windows)", request.title, self.windows.len() + 1); }
+                    self.windows.push(state);
+                }
+                Err(error) => eprintln!("craft_ui: could not open {:?}: {error}", request.title),
+            }
+        }
+    }
+}
+
 impl ApplicationHandler for Runner {
     fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        if let Some(state) = self.state.as_mut() { state.tick(); }
+        for state in &mut self.windows { state.tick(); }
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
+        if !self.windows.is_empty() {
             return;
         }
         let Some(app) = self.app.take() else { return };
-        match State::new(event_loop, &self.options, app) {
-            Ok(mut state) => {
-                state.present();
-                self.state = Some(state);
-            }
+        let options = &self.options;
+        match State::new(event_loop, &mut self.shared, &options.title, options.size, options.script.clone(), app) {
+            Ok(state) => self.windows.push(state),
             Err(error) => {
                 self.error = Some(error);
                 event_loop.exit();
@@ -376,18 +415,25 @@ impl ApplicationHandler for Runner {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(state) = self.state.as_mut() else { return };
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(index) = self.windows.iter().position(|state| state.window.id() == id) else { return };
+        let state = &mut self.windows[index];
         let scale = state.scale();
         match event {
             // The app may refuse (a document with unsaved changes asks to
             // save first); it closes the window itself later if it wants.
-            WindowEvent::CloseRequested => if craft_ui::window::request_close() { event_loop.exit() } else { state.tick() },
+            // The last window closing ends the app.
+            WindowEvent::CloseRequested => {
+                if state.app.request_close() {
+                    self.windows.remove(index);
+                    if self.windows.is_empty() { event_loop.exit(); }
+                    return;
+                }
+            }
             // A file dropped from the desktop goes to what is under the pointer.
             WindowEvent::DroppedFile(path) => {
                 let (x, y) = state.pointer;
-                craft_ui::events::drop_data(x, y, craft_ui::events::DragData::Files(vec![path.to_string_lossy().into_owned()]));
-                state.tick();
+                state.app.drop_files(x, y, vec![path.to_string_lossy().into_owned()]);
             }
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::ScaleFactorChanged { .. } => {
@@ -465,10 +511,13 @@ impl ApplicationHandler for Runner {
             _ => {}
         }
         state.tick();
+        self.open_requested(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(state) = self.state.as_mut() else { return };
+        if self.windows.is_empty() { return; }
+        // Scripts and remote requests drive the first window.
+        let state = &mut self.windows[0];
         match state.run_script() {
             Ok(true) if self.options.quit => {
                 event_loop.exit();
@@ -488,17 +537,22 @@ impl ApplicationHandler for Runner {
                 let _ = reply.send(response);
             }
         }
-        state.tick();
+        let polled = !state.script.is_empty() || state.resume_at.is_some() || self.requests.is_some();
+        self.open_requested(event_loop);
         // Frames only while something moves; timers at their deadline; a
         // still window sleeps until input or a woken task (sheet rows 73
-        // and 74). Scripts and remote requests are polled.
-        let polled = !state.script.is_empty() || state.resume_at.is_some() || self.requests.is_some();
-        let flow = match state.app.next_wakeup() {
-            _ if polled => ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)),
-            craft_ui::app::Wakeup::Frame => ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)),
-            craft_ui::app::Wakeup::At(deadline) => ControlFlow::WaitUntil(Instant::now() + Duration::from_millis((deadline - craft_ui::tasks::now()).max(0.0) as u64)),
-            craft_ui::app::Wakeup::Idle => ControlFlow::Wait,
-        };
-        event_loop.set_control_flow(flow);
+        // and 74). Scripts and remote requests are polled. The soonest
+        // window wins.
+        let mut wake: Option<Instant> = polled.then(|| Instant::now() + Duration::from_millis(16));
+        for state in &mut self.windows {
+            state.tick();
+            let at = match state.app.next_wakeup() {
+                craft_ui::app::Wakeup::Frame => Some(Instant::now() + Duration::from_millis(16)),
+                craft_ui::app::Wakeup::At(deadline) => Some(Instant::now() + Duration::from_millis((deadline - craft_ui::tasks::now()).max(0.0) as u64)),
+                craft_ui::app::Wakeup::Idle => None,
+            };
+            wake = match (wake, at) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
+        }
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }

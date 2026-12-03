@@ -2,6 +2,9 @@
 //! was checked against the old one, side by side, until the old kit was
 //! deleted; what the old one measured is kept in `rx_components.frozen`
 //! (`frozen`), so the new one still has to match it.
+//! Eight sizes were re-frozen on 2026-12-02 when stacks began summing their
+//! children in exact layout units (`FRAMEWORK.md` §7): each moved by less than
+//! 1/64 px (the largest by 0.0117).
 
 use craft_ui::a11y::Role;
 use craft_ui::prelude::Key;

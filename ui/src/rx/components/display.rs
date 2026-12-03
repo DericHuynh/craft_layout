@@ -42,7 +42,7 @@ impl Kbd {
 
 impl<'b> From<Kbd> for View<'b> {
     fn from(k: Kbd) -> View<'b> {
-        let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).whitespace_no_wrap().child(label(&k.keys));
+        let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap().child(label(&k.keys));
         row.style.refine(&k.style);
         row.into()
     }
@@ -75,7 +75,7 @@ impl<'b> From<Separator> for View<'b> {
             Some(text) if !s.vertical => crate::rx::row().items_center()
                 .look(&kit::<crate::looks::Separator>(&SeparatorPart::Labeled))
                 .item(line(false, s.dashed), |it| it.flex_1())
-                .child(div().whitespace_no_wrap().child(label(&text)))
+                .child(div().text_no_wrap().child(label(&text)))
                 .item(line(false, s.dashed), |it| it.flex_1()),
             _ => {
                 let line = line(s.vertical, s.dashed);
@@ -199,7 +199,10 @@ impl<'b> From<Badge<'b>> for View<'b> {
         let offset = if dot { -2.0 } else if icon.is_some() { -6.0 } else { -8.0 };
         let mut root = div().w_fit().h_fit();
         if let Some(child) = child { root = root.child(child); }
-        let mut holder = div();
+        // Sized to the mark (the count's look is fit-content), not to what
+        // it marks: a count wider than the badge's minimum ("99+") grows it
+        // into a pill.
+        let mut holder = div().w_fit();
         holder.children.push(mark);
         root = root.overlay(holder, |at| at.top(crate::style::px(offset)).right(crate::style::px(offset)));
         root.style.refine(&style);
@@ -216,7 +219,11 @@ impl Styled for Progress<'_> {
 }
 
 impl<'b> Progress<'b> {
+    /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
+    /// share from 0 to 1 use [`fraction`](Self::fraction).
     pub fn new(value: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress { value: Rc::new(value), label: None, style: StyleRefinement::default() } }
+    /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
+    pub fn fraction(share: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
 }
 
@@ -420,7 +427,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: &str) -> View<'b> {
         let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
         div().child(element).child(crate::rx::show(move |cx| cx[open], move |_| {
             crate::rx::portal(div().pointer_events_none().anchored(anchor, crate::graph::Placement::Top, 6.0)
-                .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().whitespace_no_wrap().child(label(tip))))
+                .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(label(tip))))
         })).into()
     })
 }

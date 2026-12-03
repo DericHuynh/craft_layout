@@ -20,6 +20,14 @@ pub struct Modifiers {
     pub platform: bool,
 }
 
+impl Modifiers {
+    /// The primary shortcut modifier alone: Command on macOS, Control
+    /// elsewhere (what `Shortcut::primary` means here).
+    pub fn primary() -> Self {
+        if crate::platform::primary_is_command() { Modifiers { platform: true, ..Modifiers::default() } } else { Modifiers { control: true, ..Modifiers::default() } }
+    }
+}
+
 crate::open_enum! {
 /// A mouse button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -371,9 +379,15 @@ fn dispatch(path: &[El], f: impl FnMut(El) -> bool) {
 }
 
 crate::local::ui_local! {
-    static PRESS: Cell<u64> = Cell::new(0);
     // Whether a pointer press is held: between its down and its up.
+}
+
+crate::local::window_local! {
     static HELD: Cell<bool> = Cell::new(false);
+}
+
+crate::local::window_local! {
+    static PRESS: Cell<u64> = Cell::new(0);
 }
 
 /// The pointer press being held, by number; `None` between presses, and
@@ -849,9 +863,12 @@ struct Fling {
     velocity: (f32, f32),
 }
 
-crate::local::ui_local! {
-    static TOUCH: core::cell::RefCell<Option<Touch>> = const { core::cell::RefCell::new(None) };
+crate::local::window_local! {
     static FLING: core::cell::RefCell<Option<Fling>> = const { core::cell::RefCell::new(None) };
+}
+
+crate::local::window_local! {
+    static TOUCH: core::cell::RefCell<Option<Touch>> = const { core::cell::RefCell::new(None) };
 }
 
 /// How far (logical pixels) a finger moves before its press becomes a pan.
@@ -975,18 +992,4 @@ pub(crate) fn fling(ms: f64) {
 /// Whether a fling is under way (frames must keep coming).
 pub fn flinging() -> bool {
     FLING.with(|f| f.borrow().is_some())
-}
-
-/// One window's pointer state between events (`window::Window`).
-pub(crate) struct Saved { press: u64, held: bool, touch: Option<Touch>, fling: Option<Fling> }
-
-pub(crate) fn save() -> Saved {
-    Saved { press: PRESS.with(|p| p.replace(0)), held: HELD.with(|h| h.replace(false)), touch: TOUCH.with(|t| t.borrow_mut().take()), fling: FLING.with(|f| f.borrow_mut().take()) }
-}
-
-pub(crate) fn restore(s: Saved) {
-    PRESS.with(|p| p.set(s.press));
-    HELD.with(|h| h.set(s.held));
-    TOUCH.with(|t| *t.borrow_mut() = s.touch);
-    FLING.with(|f| *f.borrow_mut() = s.fling);
 }

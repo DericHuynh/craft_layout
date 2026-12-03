@@ -152,9 +152,9 @@ impl<'b> From<Button<'b>> for View<'b> {
             (None, None) => {}
         }
         // The label keeps to one line, as the old button's.
-        if let Some(message) = message { root = root.child(div().whitespace_no_wrap().child(message)); }
-        else if let Some(f) = label_with { root = root.child(div().whitespace_no_wrap().child(crate::rx::text(f))); }
-        else if !text.is_empty() { root = root.child(div().whitespace_no_wrap().child(label(&text))); }
+        if let Some(message) = message { root = root.child(div().text_no_wrap().child(message)); }
+        else if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
+        else if !text.is_empty() { root = root.child(div().text_no_wrap().child(label(&text))); }
         if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
         // An icon button always has a name: its tooltip's, else its icon's.
         match (icon_only, &tooltip, icon_name) {
@@ -218,7 +218,7 @@ impl<'b, V: Clone + PartialEq + 'b> ButtonGroup<'b, V> {
     pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), selected: None, variant: None, outline: false, compact: false, id: None, style: StyleRefinement::default() } }
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
-    pub fn selected<H: craft_reactive::Write<'static, Value = V> + ?Sized>(mut self, cell: &'b H) -> Self {
+    pub fn selected<H: craft_reactive::PlaceMut<'static, Value = V> + ?Sized>(mut self, cell: &'b H) -> Self {
         self.selected = Some((Rc::new(move |cx: &Ctx| cx[cell].clone()), Rc::new(move |cx: &mut Ui<'b>, v: V| cx[cell] = v)));
         self
     }

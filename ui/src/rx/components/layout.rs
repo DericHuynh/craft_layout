@@ -42,7 +42,7 @@ impl<'b> From<Header<'b>> for View<'b> {
         if let Some(v) = end { end_box = end_box.child(v); }
         let mut root = crate::rx::row().w_full().items_center().gap_2().px(px(8.0)).py(px(6.0)).item(start_box, |it| it.flex_1());
         if let Some(t) = title {
-            root = root.child(div().role(Role::Heading(2)).font_semibold().whitespace_no_wrap().child(label(&t)));
+            root = root.child(div().role(Role::Heading(2)).font_semibold().text_no_wrap().child(label(&t)));
         }
         root = root.item(end_box, |it| it.flex_1());
         root.style.refine(&style);
@@ -74,7 +74,7 @@ impl<V> Styled for TabBar<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'b> TabBar<'b, V> {
-    pub fn new<H: craft_reactive::Write<'static, Value = V> + ?Sized>(selected: &'b H) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = V> + ?Sized>(selected: &'b H) -> Self {
         TabBar { tabs: Vec::new(), get: Rc::new(move |cx: &Ctx| cx[selected].clone()), set: Rc::new(move |cx: &mut Ui<'b>, v: V| cx[selected] = v), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
     }
     pub fn tab(mut self, value: V, label: &str) -> Self { self.tabs.push((value, TabContent::Text(String::from(label)), false)); self }
@@ -272,7 +272,7 @@ impl<V> Styled for Accordion<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'b> Accordion<'b, V> {
-    pub fn new<H: craft_reactive::Write<'static, Value = Vec<V>> + ?Sized>(open: &'b H) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = Vec<V>> + ?Sized>(open: &'b H) -> Self {
         Accordion { get: Rc::new(move |cx: &Ctx| cx[open].clone()), set: Rc::new(move |cx: &mut Ui<'b>, v: Vec<V>| cx[open] = v), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
     }
     pub fn section(mut self, value: V, title: &str, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, String::from(title), false, Some(Box::new(content)))); self }
@@ -344,7 +344,7 @@ impl Styled for Pagination<'_> {
 }
 
 impl<'b> Pagination<'b> {
-    pub fn new<H: craft_reactive::Write<'static, Value = usize> + ?Sized>(page: &'b H, total_pages: usize) -> Self {
+    pub fn new<H: craft_reactive::PlaceMut<'static, Value = usize> + ?Sized>(page: &'b H, total_pages: usize) -> Self {
         Pagination { get: Rc::new(move |cx: &Ctx| cx[page]), set: Rc::new(move |cx: &mut Ui<'b>, v: usize| cx[page] = v), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
     }
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }

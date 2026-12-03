@@ -282,7 +282,18 @@ impl<T> LayoutTree<T> {
             Destination::Before(sibling) => MoveDestination::Before(self.raw_handle(sibling)),
         };
         let key = node.key;
+        // A subtree inserted since the last solve, moving among its parent's
+        // children: the ordered frame reads its links when it applies it.
+        let keeps_insert = self.batch.first().is_some_and(|batch| batch.moves_pending_insert(key)) && {
+            let parent = self.nodes.get(key).and_then(|record| record.parent);
+            let destination_parent = match &destination {
+                MoveDestination::LastChildOf(handle) => Some(handle.key),
+                MoveDestination::Before(handle) => self.nodes.get(handle.key).and_then(|record| record.parent),
+            };
+            parent.is_some() && parent == destination_parent
+        };
         let retained_reorder = (|| {
+            if keeps_insert { return None; }
             let moved = self.nodes.get(key)?;
             let parent = moved.parent?;
             let destination_parent = match &destination {
@@ -295,6 +306,9 @@ impl<T> LayoutTree<T> {
         })();
         let live = self.nodes.len();
         let result = links::relocate::move_handles(self, node, destination, live);
+        if result.is_ok() && keeps_insert && let Some(batch) = self.batch.first_mut() {
+            batch.keep_moved_insert();
+        }
         let new_previous = self.previous_of(key);
         if result.is_ok() && let Some((parent, old_previous, layout)) = retained_reorder
             && let Some(batch) = self.batch.first_mut()
@@ -377,7 +391,10 @@ impl<T> LayoutTree<T> {
     pub fn remove(&mut self, node: &ChildId) -> Result<(), TreeError> {
         let (i, parent, record) = self.resolve_child(node)?;
         let retired_leaf = if self.contexts.is_some() && record.first_child.is_none() { record.context } else { None };
-        let local_tail = self.batch.first().and_then(|batch| batch.removable_tail(i));
+        // An ordered frame records the removal (`batch::splice`); otherwise
+        // only a frame's appended tail can be removed in place.
+        let splice = self.batch.first().and_then(|batch| batch.removal_plan(&self.nodes, i, parent));
+        let local_tail = if splice.is_some() { None } else { self.batch.first().and_then(|batch| batch.removable_tail(i)) };
         self.unlink(i, parent)?;
         if let Some(key) = retired_leaf {
             // A detached leaf has no remaining removal steps. Retire its
@@ -389,12 +406,18 @@ impl<T> LayoutTree<T> {
             if let Some(tail) = local_tail && let Some(batch) = self.batch.first_mut() {
                 batch.record_local_removal(tail);
             }
+            if let Some(plan) = splice && let Some(batch) = self.batch.first_mut() {
+                batch.record_removal(i, plan);
+            }
             drop(retired);
             return Ok(());
         }
         let result = removal::remove_owned_tree(self, i);
         if result.is_ok() && let Some(tail) = local_tail && let Some(batch) = self.batch.first_mut() {
             batch.record_local_removal(tail);
+        }
+        if result.is_ok() && let Some(plan) = splice && let Some(batch) = self.batch.first_mut() {
+            batch.record_removal(i, plan);
         }
         result
     }
@@ -568,6 +591,35 @@ impl<T> LayoutTree<T> {
     /// A new node or a disabled node has no available rectangle.
     pub fn layout(&self, node: &NodeId) -> Result<XyRect, TreeError> {
         output::lookup(self, node.belongs_to(&self.owner), node.key(), node.incarnation())
+    }
+
+    /// The child of a long stack (a column or row of at least 32 children,
+    /// sized by its content) that an offset along it falls in, measured from
+    /// the start of its first child, with a gap counted with the child before
+    /// it: an O(log n) seek in the stack's summed extents (`FRAMEWORK.md`
+    /// §6.1, §12.3), for a scroll offset's row or a point's child. As of the
+    /// last solve; `None` when the stack keeps no sums, has a fractional
+    /// child, or ends before the offset.
+    pub fn stack_child_at(&self, stack: &NodeId, offset: f32) -> Result<Option<NodeId>, TreeError> {
+        let key = self.resolve_node(stack).map(|_| stack.key())?;
+        Ok(self.batch.first().and_then(|state| state.stack_child_at(key, offset)).map(|child| self.node_id(child)))
+    }
+
+    /// Whether `node` is a relayout boundary (`FRAMEWORK.md` §12.2): neither
+    /// its parent nor its siblings read its layout, so an edit inside its
+    /// subtree that leaves it a boundary (it may change what the node
+    /// reads) changes no layout outside it. Derived from the reads the
+    /// layout grammar declares, as of the last solve: `None` before the
+    /// node has been laid out. It may miss a boundary, never invent one.
+    pub fn relayout_boundary(&mut self, node: &NodeId) -> Result<Option<bool>, TreeError> {
+        let key = self.resolve_node(node).map(|_| node.key())?;
+        let mut batch = core::mem::take(&mut self.batch);
+        let mut text = |_: NodeId, _: Option<&mut T>, _: Option<f32>| Xy::new(0.0, 0.0);
+        let mut content = |_: NodeId, _: Option<&mut T>, _: ContentMeasureInput| Xy::new(0.0, 0.0);
+        let mut adapter = Adapter::new(self, &mut text, &mut content);
+        let answer = batch.first_mut().and_then(|state| state.relayout_boundary(&mut adapter, key));
+        self.batch = batch;
+        answer.transpose().map_err(|_| TreeError::Capacity)
     }
 
     /// The scheduler's record for `key` after the last solve.
@@ -789,7 +841,9 @@ impl<T> LayoutTree<T> {
         }
         let batch_was_clean = self.batch.first().is_some_and(batch::State::can_record_tail);
         self.link(i, parent, last, None);
-        if let Some(batch) = self.batch.first_mut() {
+        if let Some(batch) = self.batch.first_mut()
+            && !batch.record_insert(batch_was_clean, &self.nodes, i, parent)
+        {
             batch.record_local_append(batch_was_clean, &self.nodes, i, parent, last);
         }
         Ok(ChildId(NodeId::new(&self.owner, i, id)))

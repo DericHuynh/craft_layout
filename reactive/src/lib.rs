@@ -872,7 +872,31 @@ pub struct Keyed<'s, K, V> {
     /// Cells for absent keys someone read: the key's slot adopts the cell
     /// when the key arrives, so such a reader re-runs only for its key.
     absent: RefCell<BTreeMap<K, u32>>,
+    /// Which slots changed when, kept once someone asks
+    /// ([`Cx::changed_since`]).
+    log: RefCell<Option<ChangeLog>>,
     _brand: Invariant<'s>,
+}
+
+/// A collection's change log: each slot's latest change, by its count.
+/// Its size is the number of slots, whatever the number of writes.
+struct ChangeLog {
+    count: u64,
+    by_count: BTreeMap<u64, u32>,
+    at: Vec<u64>,
+}
+
+impl ChangeLog {
+    fn note(log: &RefCell<Option<ChangeLog>>, slot: u32) {
+        let mut log = log.borrow_mut();
+        let Some(log) = log.as_mut() else { return };
+        log.count += 1;
+        let slot_at = slot as usize;
+        if log.at.len() <= slot_at { log.at.resize(slot_at + 1, 0); }
+        if log.at[slot_at] != 0 { log.by_count.remove(&log.at[slot_at]); }
+        log.at[slot_at] = log.count;
+        log.by_count.insert(log.count, slot);
+    }
 }
 
 /// What a scope-owned collection made in the graph, so the scope frees it
@@ -895,7 +919,7 @@ impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {
 impl<'s, K, V> Keyed<'s, K, V> {
     fn empty(structure: u32, changes: u32) -> Self {
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
-        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), _brand: PhantomData }
+        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), _brand: PhantomData }
     }
 }
 
@@ -950,6 +974,7 @@ pub struct Draft<'a, K, V> {
     index: &'a mut BTreeMap<K, u32>,
     slots: &'a mut Vec<Slot<K, V>>,
     folds: &'a [*const (dyn Touch + 'a)],
+    log: &'a RefCell<Option<ChangeLog>>,
     ops: &'a dyn DraftOps<K, V>,
     any: bool,
     structural: bool,
@@ -1033,6 +1058,7 @@ impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
         self.structural |= structural;
         // SAFETY: folds are owned by the context and outlive the collection's use.
         for &fold in self.folds { unsafe { (*fold).touch(slot) }; }
+        ChangeLog::note(self.log, slot);
     }
 }
 
@@ -1086,7 +1112,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut
         // and a read from inside the rule is a cycle, which panics first.
         let KeyedInner { index, slots, folds } = unsafe { &mut *keyed.inner.get() };
         let ops = Ops { cx, keyed, held: &self.held };
-        let mut draft = Draft { index, slots, folds, ops: &ops, any: false, structural: false };
+        let mut draft = Draft { index, slots, folds, log: &keyed.log, ops: &ops, any: false, structural: false };
         (self.rule)(cx, &mut draft);
         let (any, structural) = (draft.any, draft.structural);
         // Final: what the keys held is the past.
@@ -1109,7 +1135,7 @@ struct MapRule<'s, 'env, K, V, W, F> {
     /// This projection's index in `Graph::maps`.
     owner: u32,
     /// Entry cells, freed with the rule.
-    entries: UnsafeCell<Vec<*mut Entry<'s, 'env>>>,
+    entries: UnsafeCell<Vec<*mut EntryCell<'s, 'env>>>,
     any: core::cell::Cell<bool>,
     structural: core::cell::Cell<bool>,
     /// How many entries are pending, loading and waiting, and their hold:
@@ -1124,7 +1150,7 @@ struct MapRule<'s, 'env, K, V, W, F> {
 }
 
 /// One source entry's cell in a [`Cx::filter_map`].
-struct Entry<'s, 'env> {
+struct EntryCell<'s, 'env> {
     rule: *const (dyn EntryRule<'s, 'env> + 's),
     slot: u32,
 }
@@ -1134,7 +1160,7 @@ trait EntryRule<'s, 'env> {
     fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool;
 }
 
-impl<'s, 'env> Recompute<'s, 'env> for Entry<'s, 'env> {
+impl<'s, 'env> Recompute<'s, 'env> for EntryCell<'s, 'env> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
         // SAFETY: the rule owns this entry and outlives it.
         if unsafe { (*self.rule).run(cx, self.slot) } { ALL } else { 0 }
@@ -1162,6 +1188,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
         if let Some(flag) = self.adopted.borrow_mut().remove(&slot) { flag_of(cx, flag).changed.set(true); }
         // SAFETY: as in `keyed_write`.
         for &fold in &out.folds { unsafe { (*fold).touch(slot) }; }
+        ChangeLog::note(&self.out.log, slot);
         true
     }
 }
@@ -1177,7 +1204,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
             let slot = entries.len() as u32;
             let key = cx.keyed_read(self.source).slots[slot as usize].key.clone();
             let rule: *const (dyn EntryRule<'s, 'env> + 's) = self;
-            let entry = Box::into_raw(Box::new(Entry { rule, slot }));
+            let entry = Box::into_raw(Box::new(EntryCell { rule, slot }));
             entries.push(entry);
             let compute: *const (dyn Recompute<'s, 'env> + 's) = entry;
             let node = {
@@ -2103,7 +2130,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let (changes, changes_flag) = self.new_flag(driver);
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
         let flags = UnsafeCell::new(alloc::vec![structure_flag, changes_flag]);
-        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), _brand: PhantomData });
+        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), _brand: PhantomData });
         // SAFETY: as in `input`.
         (driver, unsafe { &*ptr })
     }
@@ -2148,6 +2175,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         if structural { graph.write(keyed.structure, ALL); }
         // SAFETY: folds are owned by the context and outlive the collection's use.
         for &fold in &inner.folds { unsafe { (*fold).touch(slot) }; }
+        ChangeLog::note(&keyed.log, slot);
         inner
     }
 
@@ -2258,6 +2286,23 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.read_node(keyed.changes);
         let holding = self.holding();
         inner.index.iter().filter_map(move |(k, &slot)| self.slot_value(&inner.slots[slot as usize], holding).map(|v| (k, v)))
+    }
+
+    /// The keys of `collection` changed since `since`, and the change count
+    /// now (pass it as `since` next time). `None` when the changes since
+    /// then are not known (the first call, with `since` 0): read the whole
+    /// collection then. A removed key is listed too (`get` says it is gone).
+    /// Tracks every change, as `iter` does, but costs what changed: for
+    /// code that keeps its own index of a collection (an order, a copy).
+    pub fn changed_since<K: Clone + 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&self, collection: &C, since: u64) -> (Option<Vec<K>>, u64) {
+        let keyed = collection.keyed();
+        let inner = self.keyed_read(keyed);
+        self.read_node(keyed.changes);
+        let mut log = keyed.log.borrow_mut();
+        let log = log.get_or_insert_with(|| ChangeLog { count: 1, by_count: BTreeMap::new(), at: Vec::new() });
+        if since == 0 || since > log.count { return (None, log.count); }
+        let keys = log.by_count.range(since + 1..).map(|(_, &slot)| inner.slots[slot as usize].key.clone()).collect();
+        (Some(keys), log.count)
     }
 
     /// A derived cell per key: `rule` runs for a key on its first read
@@ -3033,24 +3078,128 @@ impl<'s, 'env> Graph<'s, 'env> {
     }
 }
 
-impl<'a, 's, 'env, H: Read<'s> + ?Sized> Index<&'a H> for Cx<'s, 'env> {
-    type Output = H::Value;
-    fn index(&self, handle: &H) -> &H::Value { self.read(handle, true) }
+/// What `cx[place]` reads: a cell ([`Read`]) or a collection's entry
+/// ([`Entry`]). One trait behind `Index`, so that indexing has a single
+/// impl: rustc then knows the index's type and reborrows a handle instead
+/// of borrowing the variable holding it, and closures that index need no
+/// `move`.
+pub trait Place<'s> {
+    /// The value read.
+    type Value: ?Sized;
+    #[doc(hidden)]
+    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a Self::Value;
 }
 
-impl<'a, 's, 'env, H: Write<'s> + ?Sized> IndexMut<&'a H> for Cx<'s, 'env> {
-    fn index_mut(&mut self, handle: &H) -> &mut H::Value {
+/// What `cx[place] = ..` writes: a writable cell ([`Write`]) or a
+/// collection's entry ([`Entry`]).
+pub trait PlaceMut<'s>: Place<'s> {
+    #[doc(hidden)]
+    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut Self::Value;
+}
+
+impl<'s, H: Read<'s> + ?Sized> Place<'s> for H {
+    type Value = H::Value;
+    #[inline]
+    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a H::Value { cx.read(self, true) }
+}
+
+impl<'s, H: Write<'s> + ?Sized> PlaceMut<'s> for H {
+    #[inline]
+    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut H::Value {
         // A writable derive first takes in what changed before this write,
         // so that the write is what holds.
-        if H::DERIVED { self.refresh(handle.node()); self.release(handle.node()); }
+        if H::DERIVED { cx.refresh(self.node()); cx.release(self.node()); }
         // Marked before the reference is handed out: whatever the caller
         // does with it, the graph already knows (§7.3).
-        self.collect_if_many();
-        self.graph.get_mut().write(handle.node(), handle.aspects());
-        // SAFETY: `&mut self` means no shared reference to any value is
+        cx.collect_if_many();
+        cx.graph.get_mut().write(self.node(), self.aspects());
+        // SAFETY: `&mut cx` means no shared reference to any value is
         // alive; the storage lives as long as the context.
-        unsafe { &mut *handle.value_mut() }
+        unsafe { &mut *self.value_mut() }
     }
+}
+
+/// One entry of a collection, as a place: `cx[entry]` reads it (tracking
+/// that key only, as [`Cx::get`]); `cx[entry] = ..` and `cx[entry].f = ..`
+/// write it (as [`Cx::get_mut`]). Indexing an entry whose key is absent
+/// panics: an entry is for something that knows its key is there (a list
+/// row, kept while its key is).
+pub struct Entry<'h, 's, K, V> {
+    keyed: &'h Keyed<'s, K, V>,
+    key: K,
+}
+
+impl<'h, 's, K, V> Entry<'h, 's, K, V> {
+    /// The entry `key` of `keyed`.
+    pub fn new(keyed: &'h Keyed<'s, K, V>, key: K) -> Self { Entry { keyed, key } }
+    /// Its key.
+    pub fn key(&self) -> &K { &self.key }
+}
+
+impl<'h, 's, K: Ord + Clone + 's, V: 's> Place<'s> for Entry<'h, 's, K, V> {
+    type Value = V;
+    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a V {
+        let value: *const V = cx.get(self.keyed, &self.key).expect("an entry's key is in its collection");
+        // SAFETY: a collection's entries change, and the collection is
+        // freed, only through `&mut Cx`; the shared borrow of `cx` for `'a`
+        // keeps both from happening, as it does for a cell (`Cx::read`).
+        unsafe { &*value }
+    }
+}
+
+impl<'h, 's, K: Ord + Clone + 's, V: 's> PlaceMut<'s> for Entry<'h, 's, K, V> {
+    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut V {
+        let value: *mut V = cx.get_mut(self.keyed, &self.key).expect("an entry's key is in its collection");
+        // SAFETY: as in `read_in`, with `cx` borrowed exclusively for `'a`.
+        unsafe { &mut *value }
+    }
+}
+
+/// A part of a place, as a place: `lens(entry, |t| &t.title, |t| &mut
+/// t.title)` reads and writes the title of the entry (`cx[&title]`), and
+/// what binds to a place (a text field) binds to it. Reads track the whole
+/// place, as reading it would.
+pub struct Lens<'h, P: ?Sized, G, M> {
+    place: &'h P,
+    get: G,
+    get_mut: M,
+}
+
+/// The part of `place` that `get` and `get_mut` reach ([`Lens`]).
+pub fn lens<'h, 's, P: Place<'s> + ?Sized, U: ?Sized, G: Fn(&P::Value) -> &U, M: Fn(&mut P::Value) -> &mut U>(place: &'h P, get: G, get_mut: M) -> Lens<'h, P, G, M> {
+    Lens { place, get, get_mut }
+}
+
+impl<'h, 's, P: Place<'s> + ?Sized, U: ?Sized, G: Fn(&P::Value) -> &U, M> Place<'s> for Lens<'h, P, G, M> {
+    type Value = U;
+    #[inline]
+    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a U {
+        let part: *const U = (self.get)(self.place.read_in(cx));
+        // SAFETY: a part of the place's value, which the context's shared
+        // borrow keeps alive and unchanged for `'a` (as `Place` reads do).
+        unsafe { &*part }
+    }
+}
+
+impl<'h, 's, P: PlaceMut<'s> + ?Sized, U: ?Sized, G: Fn(&P::Value) -> &U, M: Fn(&mut P::Value) -> &mut U> PlaceMut<'s> for Lens<'h, P, G, M> {
+    #[inline]
+    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut U {
+        let part: *mut U = (self.get_mut)(self.place.write_in(cx));
+        // SAFETY: a part of the place's value, borrowed exclusively through
+        // the context for `'a`.
+        unsafe { &mut *part }
+    }
+}
+
+impl<'a, 's, 'env, H: Place<'s> + ?Sized> Index<&'a H> for Cx<'s, 'env> {
+    type Output = H::Value;
+    #[inline]
+    fn index(&self, place: &H) -> &H::Value { place.read_in(self) }
+}
+
+impl<'a, 's, 'env, H: PlaceMut<'s> + ?Sized> IndexMut<&'a H> for Cx<'s, 'env> {
+    #[inline]
+    fn index_mut(&mut self, place: &H) -> &mut H::Value { place.write_in(self) }
 }
 
 impl<'s, 'env> Drop for Cx<'s, 'env> {

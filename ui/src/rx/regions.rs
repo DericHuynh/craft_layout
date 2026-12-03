@@ -20,8 +20,19 @@ pub fn id_scope<'b>(key: impl crate::name::IdKey, view: impl IntoView<'b>) -> Vi
 }
 
 /// A row's context: its scope (`cx`) and its item (`item`), one argument.
-/// (A closure taking the two separately loses the bound that the parent
-/// outlives the row, a rustc limitation: `mvvm-sim/FINDINGS.md`.)
+///
+/// `item` is the row's own cell, which the region sets from the list each
+/// time the list changes. Writing it changes only the row's copy (the next
+/// change to the list puts the list's value back): to edit an item, write
+/// the list it came from (`cx[tasks][i].done = true`).
+/// Destructure it to read the item as any cell:
+/// `keyed(items, |Row { cx, item }| label(&cx[item].name).into())`; a rule
+/// that should follow the item's changes reads it the same way
+/// (`text(move |cx| cx[item].name.clone())`).
+/// (One argument, not two: a closure taking the context and the item
+/// separately loses the implied bound that the parent outlives the row
+/// once it puts a parent value in the row's view, and rustc then asks for
+/// `'b: 'static`; named types, split lifetimes and turbofish do not help.)
 pub struct Row<'a, 'c, 'b, T: 'static> {
     pub cx: &'a mut Sub<'c, 'b>,
     pub item: &'c Input<'static, T>,
@@ -31,18 +42,58 @@ pub struct Row<'a, 'c, 'b, T: 'static> {
 /// kept while its key is, getting its item as a cell that follows it. A key
 /// that repeats keeps a row per occurrence: the first 1 of `[1, 1, 2]` is
 /// the first 1 of `[2, 1, 1, 1]`.
-pub fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
-    items: impl Fn(&Ctx) -> Vec<(K, V)> + 'b,
+pub fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = (K, V)>>(
+    items: impl Fn(&Ctx) -> I + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
 ) -> View<'b> {
-    let items = move |cx: &Ctx| {
-        let mut seen: BTreeMap<K, u32> = BTreeMap::new();
-        items(cx).into_iter().map(|(key, value)| {
-            let n = seen.entry(key.clone()).or_insert(0);
-            *n += 1;
-            ((key, *n - 1), value)
-        }).collect::<Vec<_>>()
-    };
+    region(move |cx| counted(items(cx)), row)
+}
+
+/// `(key, item)` pairs with each key's occurrence: the region's row keys.
+fn counted<K: Ord + Clone, V>(pairs: impl IntoIterator<Item = (K, V)>) -> Vec<((K, u32), V)> {
+    let mut seen: BTreeMap<K, u32> = BTreeMap::new();
+    pairs.into_iter().map(|(key, value)| {
+        let n = seen.entry(key.clone()).or_insert(0);
+        *n += 1;
+        ((key, *n - 1), value)
+    }).collect()
+}
+
+/// Which of `standing` (where each item's row stands now, distinct) form
+/// the longest run already in order: those rows need not move.
+fn in_order(standing: &[usize]) -> Vec<bool> {
+    // Patience sorting: `tails[l]` ends the best run of length l + 1.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut before: Vec<usize> = vec![usize::MAX; standing.len()];
+    for (i, &at) in standing.iter().enumerate() {
+        let l = tails.partition_point(|&t| standing[t] < at);
+        if l > 0 { before[i] = tails[l - 1]; }
+        if l == tails.len() { tails.push(i) } else { tails[l] = i }
+    }
+    let mut stays = vec![false; standing.len()];
+    let mut at = tails.last().copied();
+    while let Some(i) = at {
+        stays[i] = true;
+        at = (before[i] != usize::MAX).then_some(before[i]);
+    }
+    stays
+}
+
+/// A live row of a region.
+struct RowState<V> {
+    child: Child<'static>,
+    set: craft_reactive::HandlerId<V>,
+    tops: Vec<El>,
+    value: V,
+    at: usize,
+    seen: u64,
+}
+
+/// `keyed`'s region, over items already keyed by occurrence.
+fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
+    items: impl Fn(&Ctx) -> Vec<((K, u32), V)> + 'b,
+    row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
+) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
         // Rows mount later, from the effect: under the id scope and the
@@ -52,19 +103,45 @@ pub fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
         let contexts = CONTEXTS.with(|c| c.borrow().clone());
         let row = cx.alloc(row);
         // Each live row: its scope, the handler that updates its item cell
-        // (stale once the row has gone), and its top elements, in order.
-        let rows: &'b RefCell<BTreeMap<(K, u32), (Child<'static>, craft_reactive::HandlerId<V>, Vec<El>)>> = cx.alloc(RefCell::new(BTreeMap::new()));
+        // (stale once the row has gone), its top elements in order, the item
+        // it last had, where it stood, and the update that last saw it.
+        let rows: &'b RefCell<BTreeMap<(K, u32), RowState<V>>> = cx.alloc(RefCell::new(BTreeMap::new()));
+        let update: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
         cx.rule_effect(move |cx| items(cx), move |cx, items| {
-            let gone: Vec<(K, u32)> = rows.borrow().keys().filter(|k| !items.iter().any(|(key, _)| key == *k)).cloned().collect();
-            for key in gone {
-                if let Some((child, _, _)) = rows.borrow_mut().remove(&key) { cx.dispose_scope(child); }
-            }
-            for (key, value) in &items {
-                let existing = rows.borrow().get(key).map(|&(_, set, _)| set);
+            let now = update.get() + 1;
+            update.set(now);
+            // Whether rows must move: an existing row out of its old order,
+            // or after a new one (new rows mount last, before the anchor).
+            let (mut moved, mut last_at, mut new_seen) = (false, 0usize, false);
+            // Where each item's row stands now: an existing row where it
+            // stood (removals keep the order), a new row after them all, in
+            // the order it mounted.
+            let mut standing: Vec<usize> = Vec::with_capacity(items.len());
+            let mut mounted = 0usize;
+            for (at, (key, value)) in items.iter().enumerate() {
+                let existing = rows.borrow_mut().get_mut(key).map(|row| {
+                    row.seen = now;
+                    let (was_at, changed) = (row.at, row.value != *value);
+                    row.at = at;
+                    if changed { row.value = value.clone(); }
+                    (row.set, was_at, changed)
+                });
                 match existing {
-                    Some(set) => { cx.call(set, value); }
+                    Some((set, was_at, changed)) => {
+                        standing.push(was_at);
+                        if new_seen || was_at < last_at { moved = true; }
+                        last_at = was_at;
+                        // Only a row whose item changed hears of it.
+                        if changed { cx.call(set, value); }
+                    }
                     None => {
-                        let before: Vec<El> = graph::with(|g| g.children(parent)).unwrap_or_default();
+                        new_seen = true;
+                        standing.push(usize::MAX / 2 + mounted);
+                        mounted += 1;
+                        // What was just before the anchor: the row's top
+                        // elements will be what comes between it and the
+                        // anchor.
+                        let before = graph::with(|g| g.prev_sibling(anchor)).flatten();
                         let (child, set) = cx.scope_in(this, |scoped| {
                             let item = scoped.input(value.clone());
                             let set = scoped.handler(move |cx, v: &V| if cx[item] != *v { cx[item] = v.clone() });
@@ -76,21 +153,46 @@ pub fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
                             })));
                             set
                         });
-                        let tops: Vec<El> = graph::with(|g| g.children(parent)).unwrap_or_default().into_iter().filter(|el| !before.contains(el)).collect();
-                        rows.borrow_mut().insert(key.clone(), (child, set, tops));
+                        // The row's top elements: the run it mounted just
+                        // before the anchor, walked back from it (as long as
+                        // the row, not the list).
+                        let tops: Vec<El> = graph::with(|g| {
+                            let mut tops = Vec::new();
+                            let mut at = g.prev_sibling(anchor);
+                            while let Some(el) = at && Some(el) != before {
+                                tops.push(el);
+                                at = g.prev_sibling(el);
+                            }
+                            tops.reverse();
+                            tops
+                        }).unwrap_or_default();
+                        rows.borrow_mut().insert(key.clone(), RowState { child, set, tops, value: value.clone(), at, seen: now });
                     }
                 }
             }
-            // The rows' elements in the items' order: new rows mount last,
-            // and items may have moved.
-            let order: Vec<El> = { let rows = rows.borrow(); items.iter().flat_map(|(key, _)| rows.get(key).map(|r| r.2.clone()).unwrap_or_default()).collect() };
-            graph::with(|g| {
-                let now: Vec<El> = g.children(parent).into_iter().filter(|el| order.contains(el)).collect();
-                if now != order {
+            // Rows this update did not see have gone.
+            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now).map(|(k, _)| k.clone()).collect();
+            for key in gone {
+                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); }
+            }
+            // The rows' elements in the items' order, when something moved:
+            // the longest run already in order stays, the rest move (one
+            // row moved is one move, not a move per row).
+            if moved {
+                let stays = in_order(&standing);
+                let rows = rows.borrow();
+                graph::with(|g| {
                     let mut next = Some(anchor);
-                    for &el in order.iter().rev() { g.move_before(el, next); next = Some(el); }
-                }
-            });
+                    for (i, (key, _)) in items.iter().enumerate().rev() {
+                        let Some(row) = rows.get(key) else { continue };
+                        if !stays[i] {
+                            for &el in row.tops.iter().rev() { g.move_before(el, next); next = Some(el); }
+                        } else if let Some(&first) = row.tops.first() {
+                            next = Some(first);
+                        }
+                    }
+                });
+            }
         });
     })))
 }
@@ -98,7 +200,7 @@ pub fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
 /// A branch while `f` gives `Some`, with its payload as the row's item; it
 /// is rebuilt only when it comes and goes.
 pub fn when<'b, T: PartialEq + Clone + 'static>(f: impl Fn(&Ctx) -> Option<T> + 'b, then: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b) -> View<'b> {
-    keyed(move |cx| f(cx).map(|t| ((), t)).into_iter().collect(), then)
+    keyed(move |cx| f(cx).map(|t| ((), t)), then)
 }
 
 /// What a [`presence`] branch knows of its coming and going.
@@ -136,11 +238,20 @@ pub fn show<'b>(when_: impl Fn(&Ctx) -> bool + 'b, then: impl for<'c> Fn(&mut Su
     when(move |cx| when_(cx).then_some(()), move |row| then(row.cx))
 }
 
-/// A row per element of `items`, keyed by `key`.
-pub fn each<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
-    items: impl Fn(&Ctx) -> Vec<V> + 'b,
+/// A row per element of `items` (any iterator: a `Vec`, a range, a
+/// filtered `iter()`), keyed by `key`: a row keeps its scope and state
+/// while its key stays in the list. See [`Row`] for reading and editing
+/// the item.
+///
+/// ```ignore
+/// column().each(move |cx| cx[tasks].clone(), |t| t.id, |Row { cx, item }| {
+///     text(move |cx| cx[item].title.clone()).into()
+/// })
+/// ```
+pub fn each<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = V>>(
+    items: impl Fn(&Ctx) -> I + 'b,
     key: impl Fn(&V) -> K + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
 ) -> View<'b> {
-    keyed(move |cx| items(cx).into_iter().map(|v| (key(&v), v)).collect(), row)
+    region(move |cx| counted(items(cx).into_iter().map(|v| (key(&v), v))), row)
 }

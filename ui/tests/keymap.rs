@@ -59,7 +59,9 @@ fn an_unbound_action_shows_no_key_and_a_rebound_one_shows_its_new_key() {
     keymap::rebind(Edit::Rename, [shortcut!("mod-r")]);
     let mut app = Harness::rx(400.0, 300.0, page(log.clone()));
     app.click("Actions");
-    assert!(app.exists("⌘R"), "the primary modifier shows as ⌘ by default");
+    // The primary modifier shows as this OS has it: ⌘ on macOS, ⌃ elsewhere.
+    let key = if craft_ui::platform::primary_is_command() { "⌘R" } else { "⌃R" };
+    assert!(app.exists(key), "the primary modifier shows as {key}");
     keymap::reset();
 }
 

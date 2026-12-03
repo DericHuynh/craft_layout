@@ -49,6 +49,13 @@
 //! as it does: `plan::safe`, the hypothesis of the renderer premise on
 //! clips).
 //!
+//! `../src/style/attribute.rs` is checked in place: inherited style
+//! attributes (layout rules, the inherited text style). `resolve` returns an
+//! element's value as its equation defines it and keeps the cache `sound`;
+//! `edited` keeps it sound across an edit of one element's inputs, which
+//! changes no value outside that element's subtree (`outside`) and none at
+//! all when that element's value is unchanged (`cutoff`).
+//!
 //! `../src/damage.rs` is checked in place: its rectangle tests, the damage
 //! set and rectangle subtraction compute what these theorems assume.
 //!
@@ -145,6 +152,9 @@ pub mod walk;
 
 #[path = "../src/invalidation.rs"]
 pub mod invalidation;
+
+#[path = "../src/style/attribute.rs"]
+pub mod attribute;
 
 #[path = "../src/wire.rs"]
 pub mod wire;

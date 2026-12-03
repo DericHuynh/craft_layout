@@ -1210,6 +1210,25 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicRows for SizingFinisher<'_, T> {
         let params = self.tree.node_layout_params(child);
         (following, !params.disabled && !params.free_placement)
     }
+
+    #[inline(always)]
+    fn stack_units(&self, slot: sizing_requests::Request<Self::Id>) -> Option<i128> {
+        self.tree.stack_units(slot.node, slot.vertical)
+    }
+}
+
+/// A child's contribution to its stack parent's fixed extent along
+/// `vertical`, in units (`sizing_finish::intrinsic::child_units`).
+pub(crate) fn stack_child_units<T: Solve + ?Sized>(tree: &mut T, parent: T::NodeId, child: T::NodeId, vertical: bool) -> sizing_finish::intrinsic::StackContribution {
+    let finisher = SizingFinisher { tree, retain_grid_cells: true, tracks: Vec::new(), lane: None };
+    sizing_finish::intrinsic::child_units(&finisher, sizing_requests::target(parent, vertical, Kind::Regular), child)
+}
+
+/// The stack's fixed extent in units by a scan, `None` with a fraction.
+#[cfg(debug_assertions)]
+pub(crate) fn stack_scanned_units<T: Solve + ?Sized>(tree: &mut T, parent: T::NodeId, vertical: bool) -> Option<i128> {
+    let finisher = SizingFinisher { tree, retain_grid_cells: true, tracks: Vec::new(), lane: None };
+    sizing_finish::intrinsic::scanned_units(&finisher, sizing_requests::target(parent, vertical, Kind::Regular))
 }
 
 impl<T: Solve + ?Sized> sizing_finish::FlowShareModel for SizingFinisher<'_, T> {
@@ -2132,7 +2151,10 @@ mod tests {
         }
         tree.solve_layout(Xy::new_symm(100.)).unwrap();
         let data = tree.solved(parent.key());
-        assert_eq!(data.values[slot_index(X, Kind::Regular)], 6.25);
+        // The children sum in layout units, exactly (`FRAMEWORK.md` §7): 1e8
+        // + 1 - 1e8 + 2.5 is 3.5, with three gaps of 0.25 and 3 of padding.
+        // (A float sum in this order loses the 1 and gave 6.25.)
+        assert_eq!(data.values[slot_index(X, Kind::Regular)], 7.25);
     }
 
     #[test]

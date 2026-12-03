@@ -267,4 +267,296 @@ pub proof fn placement_is_not_a_cutoff_key()
     assert(inherited(after, 3) == (30int, 8int));
 }
 
+
+// ---------------------------------------------------------------------------
+// The general case (FRAMEWORK.md §3, §4, §15.1): any attribute grammar's
+// instance on a tree. The runs above are one shape of it.
+// ---------------------------------------------------------------------------
+
+/// An attribute grammar instantiated on one document (`FRAMEWORK.md` §4.1):
+/// attribute instances `0..n`, each defined by an equation over the values
+/// of the instances it reads, with a rank for each instance. Values are
+/// given as a function from instance to value.
+#[verifier::reject_recursive_types(V)]
+pub struct Grammar<V> {
+    pub n: nat,
+    /// `reads(a, b)`: the equation of `a` reads `b`.
+    pub reads: spec_fn(nat, nat) -> bool,
+    pub rank: spec_fn(nat) -> nat,
+    /// The value the equation of `a` gives under an assignment.
+    pub equation: spec_fn(nat, spec_fn(nat) -> V) -> V,
+}
+
+/// Every read goes to an instance of the document of lower rank: the
+/// grammar is noncircular on this document (Knuth's condition, decided by
+/// ranks as Kastens's ordered grammars and `ordered_plan` certify).
+pub open spec fn ranked<V>(g: Grammar<V>) -> bool {
+    forall |a: nat, b: nat| a < g.n && #[trigger] (g.reads)(a, b) ==> b < g.n && (g.rank)(b) < (g.rank)(a)
+}
+
+/// Each equation reads only what it declares (`FRAMEWORK.md` §3.4,
+/// locality): assignments that agree on its reads give it the same value.
+pub open spec fn local<V>(g: Grammar<V>) -> bool {
+    forall |a: nat, x: spec_fn(nat) -> V, y: spec_fn(nat) -> V|
+        #![trigger (g.equation)(a, x), (g.equation)(a, y)]
+        a < g.n && (forall |b: nat| #[trigger] (g.reads)(a, b) ==> x(b) == y(b)) ==> (g.equation)(a, x) == (g.equation)(a, y)
+}
+
+/// Every rank lies below `bound`.
+pub open spec fn bounded<V>(g: Grammar<V>, bound: nat) -> bool {
+    forall |a: nat| a < g.n ==> #[trigger] (g.rank)(a) < bound
+}
+
+/// `x` satisfies every equation: an attribution of the document.
+pub open spec fn attribution<V>(g: Grammar<V>, x: spec_fn(nat) -> V) -> bool {
+    forall |a: nat| a < g.n ==> #[trigger] x(a) == (g.equation)(a, x)
+}
+
+/// Two attributions agree on every instance of rank below `k`.
+proof fn agree_below<V>(g: Grammar<V>, x: spec_fn(nat) -> V, y: spec_fn(nat) -> V, k: nat)
+    requires ranked(g), local(g), attribution(g, x), attribution(g, y),
+    ensures forall |a: nat| a < g.n && (g.rank)(a) < k ==> #[trigger] x(a) == y(a),
+    decreases k,
+{
+    if k > 0 {
+        agree_below(g, x, y, (k - 1) as nat);
+        assert forall |a: nat| a < g.n && (g.rank)(a) < k implies #[trigger] x(a) == y(a) by {
+            assert forall |b: nat| #[trigger] (g.reads)(a, b) implies x(b) == y(b) by {
+                assert((g.rank)(b) < (g.rank)(a));
+            }
+            assert((g.equation)(a, x) == (g.equation)(a, y));
+        }
+    }
+}
+
+/// Well-definedness: a ranked, local grammar has at most one attribution of
+/// a document.
+pub proof fn attributions_agree<V>(g: Grammar<V>, x: spec_fn(nat) -> V, y: spec_fn(nat) -> V, bound: nat)
+    requires ranked(g), local(g), bounded(g, bound), attribution(g, x), attribution(g, y),
+    ensures forall |a: nat| a < g.n ==> #[trigger] x(a) == y(a),
+{
+    agree_below(g, x, y, bound);
+}
+
+/// The equations applied `k` times to an arbitrary start.
+pub open spec fn iterate<V>(g: Grammar<V>, k: nat) -> spec_fn(nat) -> V
+    decreases k,
+{
+    if k == 0 { |a: nat| arbitrary() } else {
+        let before = iterate(g, (k - 1) as nat);
+        |a: nat| (g.equation)(a, before)
+    }
+}
+
+/// After `k` rounds every instance of rank below `k` has its value.
+proof fn iterate_settles<V>(g: Grammar<V>, k: nat)
+    requires ranked(g), local(g),
+    ensures forall |a: nat| a < g.n && (g.rank)(a) < k ==> #[trigger] iterate(g, k)(a) == iterate(g, k + 1)(a),
+    decreases k,
+{
+    if k > 0 {
+        let km = (k - 1) as nat;
+        iterate_settles(g, km);
+        assert forall |a: nat| a < g.n && (g.rank)(a) < k implies #[trigger] iterate(g, k)(a) == iterate(g, k + 1)(a) by {
+            let (x, y) = (iterate(g, km), iterate(g, k));
+            assert forall |b: nat| #[trigger] (g.reads)(a, b) implies x(b) == y(b) by {
+                assert((g.rank)(b) < (g.rank)(a));
+            }
+            assert((g.equation)(a, x) == (g.equation)(a, y));
+        }
+    }
+}
+
+/// Existence: iterating the equations as many times as there are ranks
+/// gives an attribution.
+pub proof fn iteration_is_attribution<V>(g: Grammar<V>, bound: nat)
+    requires ranked(g), local(g), bounded(g, bound),
+    ensures attribution(g, iterate(g, bound)),
+{
+    iterate_settles(g, bound);
+    let x = iterate(g, bound);
+    assert forall |a: nat| a < g.n implies #[trigger] x(a) == (g.equation)(a, x) by {
+        assert(iterate(g, bound + 1)(a) == (g.equation)(a, x));
+    }
+}
+
+/// An evaluation order: each instance once, after everything it reads.
+pub open spec fn evaluation_order<V>(g: Grammar<V>, order: Seq<nat>) -> bool {
+    &&& order.len() == g.n
+    &&& forall |i: int, j: int| 0 <= i < j < order.len() ==> order[i] != order[j]
+    &&& forall |i: int| 0 <= i < order.len() ==> #[trigger] order[i] < g.n
+    &&& forall |a: nat| a < g.n ==> #[trigger] listed(order, a)
+    &&& forall |i: int, b: nat| 0 <= i < order.len() && #[trigger] (g.reads)(order[i], b)
+        ==> exists |j: int| 0 <= j < i && #[trigger] order[j] == b
+}
+
+/// `a` is somewhere in `order`.
+pub open spec fn listed(order: Seq<nat>, a: nat) -> bool {
+    exists |i: int| 0 <= i < order.len() && #[trigger] order[i] == a
+}
+
+/// The state after evaluating the first `k` instances of `order` in turn,
+/// each by its equation over the state so far.
+pub open spec fn evaluate<V>(g: Grammar<V>, order: Seq<nat>, start: spec_fn(nat) -> V, k: nat) -> spec_fn(nat) -> V
+    decreases k,
+{
+    if k == 0 { start } else {
+        let before = evaluate(g, order, start, (k - 1) as nat);
+        let at = order[k - 1];
+        |a: nat| if a == at { (g.equation)(at, before) } else { before(a) }
+    }
+}
+
+/// Each evaluated instance holds the attribution's value, and keeps it.
+proof fn evaluate_matches<V>(g: Grammar<V>, order: Seq<nat>, start: spec_fn(nat) -> V, x: spec_fn(nat) -> V, k: nat)
+    requires ranked(g), local(g), attribution(g, x), evaluation_order(g, order), k <= order.len(),
+    ensures forall |i: int| 0 <= i < k ==> #[trigger] evaluate(g, order, start, k)(order[i]) == x(order[i]),
+    decreases k,
+{
+    if k > 0 {
+        let km = (k - 1) as nat;
+        evaluate_matches(g, order, start, x, km);
+        let before = evaluate(g, order, start, km);
+        let at = order[km as int];
+        assert forall |b: nat| #[trigger] (g.reads)(at, b) implies before(b) == x(b) by {
+            let j = choose |j: int| 0 <= j < km && #[trigger] order[j] == b;
+            assert(before(order[j]) == x(order[j]));
+        }
+        assert((g.equation)(at, before) == (g.equation)(at, x));
+        assert forall |i: int| 0 <= i < k implies #[trigger] evaluate(g, order, start, k)(order[i]) == x(order[i]) by {
+            if i < km { assert(order[i] != at); }
+        }
+    }
+}
+
+/// Order independence: evaluating in any order that respects the reads
+/// gives the attribution, whatever the start. So the static visit sequence
+/// and the scheduler's dynamic order compute the same layout.
+pub proof fn any_order_attributes<V>(g: Grammar<V>, order: Seq<nat>, start: spec_fn(nat) -> V, x: spec_fn(nat) -> V)
+    requires ranked(g), local(g), attribution(g, x), evaluation_order(g, order),
+    ensures forall |a: nat| a < g.n ==> #[trigger] evaluate(g, order, start, order.len())(a) == x(a),
+{
+    evaluate_matches(g, order, start, x, order.len());
+    assert forall |a: nat| a < g.n implies #[trigger] evaluate(g, order, start, order.len())(a) == x(a) by {
+        assert(listed(order, a));
+        let i = choose |i: int| 0 <= i < order.len() && #[trigger] order[i] == a;
+        assert(evaluate(g, order, start, order.len())(order[i]) == x(order[i]));
+    }
+}
+
+/// Two grammars on the same document differing only in the equations of
+/// the instances in `edited`.
+pub open spec fn edited_in<V>(g: Grammar<V>, h: Grammar<V>, edited: spec_fn(nat) -> bool) -> bool {
+    &&& h.n == g.n && h.reads == g.reads && h.rank == g.rank
+    &&& forall |a: nat, x: spec_fn(nat) -> V| !edited(a) ==> #[trigger] (h.equation)(a, x) == (g.equation)(a, x)
+}
+
+/// Change propagation is complete (Reps, Teitelbaum & Demers): after an
+/// edit, an instance whose value changed was edited or reads an instance
+/// whose value changed. A sweep that recomputes the edited instances and,
+/// in rank order, the readers of every changed one reaches every change;
+/// one that comes out unchanged wakes nothing (early cutoff).
+pub proof fn changes_propagate<V>(g: Grammar<V>, h: Grammar<V>, edited: spec_fn(nat) -> bool,
+    x: spec_fn(nat) -> V, y: spec_fn(nat) -> V, a: nat)
+    requires local(g), edited_in(g, h, edited), attribution(g, x), attribution(h, y), a < g.n, x(a) != y(a),
+    ensures edited(a) || exists |b: nat| #[trigger] (g.reads)(a, b) && x(b) != y(b),
+{
+    if !edited(a) && !(exists |b: nat| #[trigger] (g.reads)(a, b) && x(b) != y(b)) {
+        assert forall |b: nat| #[trigger] (g.reads)(a, b) implies x(b) == y(b) by {}
+        assert((g.equation)(a, x) == (g.equation)(a, y));
+        assert((h.equation)(a, y) == (g.equation)(a, y));
+    }
+}
+
+// Boundaries (`FRAMEWORK.md` §12.2): a region nothing outside it reads
+// into keeps its edits to itself. A relayout boundary is such a region, the
+// layout attributes of a subtree whose root's size its parent and siblings
+// do not read (`proofs/grammar_locality.rs`, `reads_into_subtrees`).
+
+/// No instance outside `region` reads one inside it.
+pub open spec fn closed<V>(g: Grammar<V>, region: spec_fn(nat) -> bool) -> bool {
+    forall |a: nat, b: nat| a < g.n && !region(a) && #[trigger] (g.reads)(a, b) ==> !region(b)
+}
+
+proof fn outside_agree_below<V>(g: Grammar<V>, h: Grammar<V>, edited: spec_fn(nat) -> bool, region: spec_fn(nat) -> bool,
+    x: spec_fn(nat) -> V, y: spec_fn(nat) -> V, k: nat)
+    requires
+        ranked(g), local(g), edited_in(g, h, edited), attribution(g, x), attribution(h, y),
+        forall |a: nat| #[trigger] edited(a) ==> region(a),
+        closed(g, region),
+    ensures forall |a: nat| a < g.n && (g.rank)(a) < k && !region(a) ==> #[trigger] x(a) == y(a),
+    decreases k,
+{
+    if k > 0 {
+        outside_agree_below(g, h, edited, region, x, y, (k - 1) as nat);
+        assert forall |a: nat| a < g.n && (g.rank)(a) < k && !region(a) implies #[trigger] x(a) == y(a) by {
+            assert forall |b: nat| #[trigger] (g.reads)(a, b) implies x(b) == y(b) by {
+                assert((g.rank)(b) < (g.rank)(a));
+                assert(!region(b));
+            }
+            assert((g.equation)(a, x) == (g.equation)(a, y));
+            assert(!edited(a));
+            assert((h.equation)(a, y) == (g.equation)(a, y));
+        }
+    }
+}
+
+/// Edits stay inside a closed region: when every edited instance lies in a
+/// region no outside instance reads into, every value outside it is the
+/// same after the edit. So a sweep need not look past a relayout boundary,
+/// and the boundary's subtree can be laid out alone.
+pub proof fn closed_regions_keep_edits<V>(g: Grammar<V>, h: Grammar<V>, edited: spec_fn(nat) -> bool, region: spec_fn(nat) -> bool,
+    x: spec_fn(nat) -> V, y: spec_fn(nat) -> V, bound: nat)
+    requires
+        ranked(g), local(g), bounded(g, bound), edited_in(g, h, edited), attribution(g, x), attribution(h, y),
+        forall |a: nat| #[trigger] edited(a) ==> region(a),
+        closed(g, region),
+    ensures forall |a: nat| a < g.n && !region(a) ==> #[trigger] x(a) == y(a),
+{
+    outside_agree_below(g, h, edited, region, x, y, bound);
+}
+
+// Aggregates (`FRAMEWORK.md` §4.2, §5): a parent's read of its children is
+// one fold in a monoid. Any bracketing of the fold gives the same value, so
+// a sum tree may keep partial folds (§15.2).
+
+/// A monoid: an associative operation with an identity.
+#[verifier::reject_recursive_types(M)]
+pub struct Monoid<M> {
+    pub zero: M,
+    pub op: spec_fn(M, M) -> M,
+}
+
+pub open spec fn is_monoid<M>(m: Monoid<M>) -> bool {
+    &&& forall |a: M| #[trigger] (m.op)(m.zero, a) == a
+    &&& forall |a: M| #[trigger] (m.op)(a, m.zero) == a
+    &&& forall |a: M, b: M, c: M| #[trigger] (m.op)((m.op)(a, b), c) == (m.op)(a, (m.op)(b, c))
+}
+
+/// The left fold of `s`.
+pub open spec fn fold<M>(m: Monoid<M>, s: Seq<M>) -> M
+    decreases s.len(),
+{
+    if s.len() == 0 { m.zero } else { (m.op)(fold(m, s.drop_last()), s.last()) }
+}
+
+/// The fold of a concatenation is the operation of the folds: a node's
+/// summary is its parts' summaries combined, wherever the tree splits.
+pub proof fn fold_splits<M>(m: Monoid<M>, s: Seq<M>, t: Seq<M>)
+    requires is_monoid(m),
+    ensures fold(m, s + t) == (m.op)(fold(m, s), fold(m, t)),
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        assert(s + t =~= s);
+        assert((m.op)(fold(m, s), m.zero) == fold(m, s));
+    } else {
+        fold_splits(m, s, t.drop_last());
+        assert((s + t).drop_last() =~= s + t.drop_last());
+        assert((s + t).last() == t.last());
+        assert((m.op)((m.op)(fold(m, s), fold(m, t.drop_last())), t.last())
+            == (m.op)(fold(m, s), (m.op)(fold(m, t.drop_last()), t.last())));
+    }
+}
+
 }

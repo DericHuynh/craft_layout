@@ -105,6 +105,14 @@ impl Color {
     }
 }
 
+/// A theme token, resolved when the style is applied (so it follows theme
+/// changes and subtree themes): `.bg(ColorToken::Secondary)`.
+impl From<crate::theme::ColorToken> for Color {
+    fn from(token: crate::theme::ColorToken) -> Self {
+        Color::Token(token, 1.0)
+    }
+}
+
 impl From<Rgba> for Color {
     fn from(color: Rgba) -> Self {
         Color::Fixed(color)
@@ -224,6 +232,9 @@ pub enum Op {
     Gap(u8, f32),
     Justify(Justify),
     Items(Align),
+    /// Alignment along one physical axis (0: x, 1: y), whatever the
+    /// direction (`align_x`, `align_y`).
+    AlignAxis(u8, Align),
     SelfAlign(Option<Align>),
     Grow(f32),
     Z(i32),
@@ -416,6 +427,8 @@ pub struct StyleRefinement {
     pub gap: [Option<f32>; 2],
     pub justify: Option<Justify>,
     pub items: Option<Align>,
+    pub align_x: Option<Align>,
+    pub align_y: Option<Align>,
     pub self_align: Option<Option<Align>>,
     pub grow: Option<f32>,
     pub z: Option<i32>,
@@ -530,6 +543,8 @@ impl StyleRefinement {
             }
             Op::Justify(justify) => self.justify = Some(justify),
             Op::Items(align) => self.items = Some(align),
+            Op::AlignAxis(0, align) => self.align_x = Some(align),
+            Op::AlignAxis(_, align) => self.align_y = Some(align),
             Op::SelfAlign(align) => self.self_align = Some(align),
             Op::Grow(grow) => self.grow = Some(grow),
             Op::Z(z) => self.z = Some(z),
@@ -648,7 +663,7 @@ impl StyleRefinement {
     /// Override this refinement with every property `other` sets.
     pub fn refine(&mut self, other: &StyleRefinement) {
         overlay!(self, other; display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect,
-            justify, items, self_align, grow, z, bg, dashed, outline_offset, outline_color, outline_dashed, opacity, clip, weight, text_color,
+            justify, items, align_x, align_y, self_align, grow, z, bg, dashed, outline_offset, outline_color, outline_dashed, opacity, clip, weight, text_color,
             text_align, italic, decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible);
         overlay_array!(self, other; inset, padding, margin, gap, border, radius, outline);
         if other.border_color.is_some() {
@@ -758,7 +773,7 @@ impl StyleRefinement {
         macro_rules! sides {
             ($($field:ident),*) => { $(if self.$field.iter().zip(under.$field.iter()).any(|(a, b)| a.is_some() && a != b) { out.push(stringify!($field)); })* };
         }
-        fields!(display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, bg,
+        fields!(display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, align_x, align_y, self_align, grow, z, bg,
             dashed, outline_offset, outline_color, outline_dashed, opacity, clip, text_size, leading, weight, text_color, text_align, italic,
             decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible);
         sides!(inset, padding, margin, gap, border, radius, outline);
@@ -779,7 +794,7 @@ impl StyleRefinement {
         macro_rules! sides {
             ($($field:ident),*) => { $(if self.$field.iter().any(Option::is_some) { out.push(stringify!($field)); })* };
         }
-        fields!(display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, bg,
+        fields!(display, direction, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, align_x, align_y, self_align, grow, z, bg,
             dashed, outline_offset, outline_color, outline_dashed, opacity, clip, text_size, leading, weight, text_color, text_align, italic,
             decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible);
         sides!(inset, padding, margin, gap, border, radius, outline);
@@ -869,7 +884,10 @@ impl StyleRefinement {
         macro_rules! set {
             ($($field:ident),*) => { $(if let Some(value) = self.$field { s.$field = value; })* };
         }
-        set!(display, wrap, col_span, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, dashed, opacity, clip);
+        set!(display, wrap, position, width, height, min_w, min_h, max_w, max_h, aspect, justify, items, self_align, grow, z, dashed, opacity, clip);
+        if let Some(value) = self.col_span { s.col_span = value; }
+        if self.align_x.is_some() { s.align_x = self.align_x; }
+        if self.align_y.is_some() { s.align_y = self.align_y; }
         if let Some((direction, reverse)) = self.direction {
             s.direction = direction;
             s.reverse = reverse;

@@ -247,30 +247,33 @@ pub(crate) open spec fn stack_row_extent<F: FrameFloat>(row: StackRow) -> f32 {
 
 /// A fractional contribution is either accumulated into the free fraction
 /// or clamped and added to the fixed extent. Each margin reaches the sum first.
+/// The fixed extent is a sum of layout units (`FRAMEWORK.md` §7): exact and
+/// associative, so any grouping of the children (a sum tree) gives it.
 pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
-    row: StackRow, estimate: f32, current: (f32, f32, bool),
-) -> (f32, f32, bool) {
+    row: StackRow, estimate: f32, current: (int, f32, bool),
+) -> (int, f32, bool) {
     let (extent, free_frac, has_frac) = current;
     let margin = F::sum(row.margins[0], row.margins[1]);
     match row.fraction {
         Some(frac) => {
-            let extent = F::sum(extent, margin);
+            let extent = extent + F::units(margin);
             let wanted = F::product(estimate, frac);
             let allowed = clamp_extent::<F>(wanted, row.minimum, row.maximum);
             if F::number_eq(allowed, wanted) { (extent, F::sum(free_frac, frac), true) }
-            else { (F::sum(extent, allowed), free_frac, true) }
+            else { (extent + F::units(allowed), free_frac, true) }
         }
-        None => (F::sum(extent, stack_row_extent::<F>(row)), free_frac, has_frac),
+        None => (extent + F::units(stack_row_extent::<F>(row)), free_frac, has_frac),
     }
 }
 
-/// Keep the execution order of floating point addition, including skipped rows.
+/// The stack's scan over its rows: the fixed extent in units, the free
+/// fraction (in the rows' order), and whether a row is a fraction.
 pub(crate) closed spec fn stack_prefix<F: FrameFloat>(
     rows: Seq<Option<StackRow>>, estimate: f32, end: nat,
-) -> (f32, f32, bool)
+) -> (int, f32, bool)
     decreases end,
 {
-    if end == 0 { (0.0f32, 0.0f32, false) } else {
+    if end == 0 { (0int, 0.0f32, false) } else {
         let before = stack_prefix::<F>(rows, estimate, (end - 1) as nat);
         match rows[end - 1] {
             Some(row) => stack_row_progress::<F>(row, estimate, before), None => before,
@@ -821,8 +824,22 @@ fn step_child(cursor: Ghost<nat>) -> (next: Ghost<nat>)
 
 } // verus!
 
+#[cfg(verus_keep_ghost)]
+verus! {
+/// A node has fewer than 2^32 children (rows are `u32`-indexed), so a sum
+/// of their units fits in `i128`.
+pub(crate) trait ChildCount: FinishModel {
+    proof fn children_bounded(&self, node: Self::Id)
+        ensures (self.topology().children)(node).len() <= 0xffff_ffff;
+}
+}
+#[cfg(not(verus_keep_ghost))]
+pub(crate) trait ChildCount {}
+#[cfg(not(verus_keep_ghost))]
+impl<T: ?Sized> ChildCount for T {}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) trait IntrinsicRows: IntrinsicContent {
+pub(crate) trait IntrinsicRows: IntrinsicContent + ChildCount {
     #[cfg_attr(verus_keep_ghost, verus_spec(layout =>
         ensures layout == self.finish_layout(slot.node).children_layout,
             intrinsic_uses_flow(slot, layout) == (self.topology().intrinsic_flow)(slot),
@@ -846,6 +863,46 @@ pub(crate) trait IntrinsicRows: IntrinsicContent {
     ))]
     fn child(&self, parent: Self::Id, child: Self::Id) -> (Option<Self::Id>, bool);
 
+    /// The stack's fixed extent in units when the host keeps it summed (a
+    /// sum tree, `FRAMEWORK.md` §5.3) and no child is a fraction: then it is
+    /// the scan's (trusted: the host maintains its tree by the same per-child
+    /// step, `child_units`).
+    #[cfg_attr(verus_keep_ghost, verus_spec(units =>
+        ensures units matches Some(u) ==>
+            stack_prefix::<Self::Float>(stack_rows(self, slot), 0.0f32, stack_rows(self, slot).len()) == (u as int, 0.0f32, false),
+        no_unwind
+    ))]
+    fn stack_units(&self, slot: Request<Self::Id>) -> Option<i128>;
+}
+
+/// What one child adds to its stack's extent along the stack.
+#[cfg(not(verus_keep_ghost))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StackContribution {
+    /// Hidden or out of flow: no extent and no gap.
+    OutOfFlow,
+    /// Its fixed extent, margins included, in units, and one gap.
+    Units(i128),
+    /// A fraction, which the fit iterates: no fixed extent.
+    Fraction,
+}
+
+/// One child's contribution to its stack's extent, by the kernel's own step.
+/// For hosts that keep the sum (`IntrinsicRows::stack_units`).
+#[cfg(not(verus_keep_ghost))]
+pub(crate) fn child_units<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id) -> StackContribution {
+    let (_, in_flow) = access.child(slot.node, child);
+    if !in_flow { return StackContribution::OutOfFlow; }
+    let (units, _, fraction) = scan_stack_child(access, slot, child, 0.0, (0, 0.0, false));
+    if fraction { StackContribution::Fraction } else { StackContribution::Units(units) }
+}
+
+/// The scan's fixed extent in units, or `None` with a fraction among the
+/// children (a check of a host's sum).
+#[cfg(all(not(verus_keep_ghost), debug_assertions))]
+pub(crate) fn scanned_units<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) -> Option<i128> {
+    let (units, _, fraction) = scan_stack(access, slot, 0.0);
+    (!fraction).then_some(units)
 }
 
 #[inline(always)]
@@ -973,15 +1030,10 @@ fn flex_at<A: FinishAccess>(access: &A, slot: Request<A::Id>) -> bool {
 pub(super) enum Extent {
     Largest { free: bool },
     Grid { tracks: f32, spacing: f32 },
-    Stack { estimate: f32 },
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(super) open spec fn stack_estimate(measure: Extent) -> f32 {
-    match measure { Extent::Stack { estimate } => estimate, _ => 0.0f32 }
-}
-
 pub(super) open spec fn free_scan(measure: Extent) -> bool {
     match measure { Extent::Largest { free } => free, _ => false }
 }
@@ -1004,13 +1056,16 @@ fn add_margin<F: FrameFloat>(size: f32, margin: f32) -> f32 {
     requires is_intrinsic(access, slot), ready_inputs(access, slot), !(access.topology().intrinsic_flow)(slot),
         child_bound(access, slot, cursor@),
         child == (access.topology().children)(slot.node)[cursor@ as int].node,
-    ensures next == stack_row_progress::<A::Float>(stack_rows(access, slot)[cursor@ as int].unwrap(), estimate, current),
+        -(cursor@ as int) * 0x8000_0000_0000_0000int <= current.0 <= (cursor@ as int) * 0x8000_0000_0000_0000int,
+        cursor@ < 0x1_0000_0000,
+    ensures (next.0 as int, next.1, next.2) == stack_row_progress::<A::Float>(stack_rows(access, slot)[cursor@ as int].unwrap(), estimate, (current.0 as int, current.1, current.2)),
+        -(cursor@ as int + 1) * 0x8000_0000_0000_0000int <= next.0 <= (cursor@ as int + 1) * 0x8000_0000_0000_0000int,
     no_unwind
 ))]
 fn scan_stack_child<A: IntrinsicRows>(
-    access: &A, slot: Request<A::Id>, child: A::Id, estimate: f32, current: (f32, f32, bool),
+    access: &A, slot: Request<A::Id>, child: A::Id, estimate: f32, current: (i128, f32, bool),
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> (f32, f32, bool) {
+) -> (i128, f32, bool) {
     let (extent, free_frac, has_frac) = current;
     // A transformed child is an inflexible item (`stack_row`).
     let declaration = if access.transformed(child) { None }
@@ -1020,19 +1075,30 @@ fn scan_stack_child<A: IntrinsicRows>(
     #[cfg(verus_keep_ghost)]
     proof! { stack_row_at(access, slot, cursor@); }
     if let Some(Size::Frac(frac)) = declaration {
-        let extent = A::Float::add(extent, margin);
+        let margin_units = A::Float::to_units(margin);
+        #[cfg(verus_keep_ghost)]
+        proof! { A::Float::units_bounded(margin); }
+        let extent = extent + margin_units;
         let wanted = A::Float::multiply(estimate, frac);
         let minimum = intrinsic_bound(access, slot, child, Kind::Min, #[cfg(verus_keep_ghost)] cursor);
         let maximum = intrinsic_bound(access, slot, child, Kind::Max, #[cfg(verus_keep_ghost)] cursor);
         let allowed = clamp::<A::Float>(wanted, minimum, maximum);
         if A::Float::equal_numbers(allowed, wanted) { (extent, A::Float::add(free_frac, frac), true) }
-        else { (A::Float::add(extent, allowed), free_frac, true) }
+        else {
+            let allowed_units = A::Float::to_units(allowed);
+            #[cfg(verus_keep_ghost)]
+            proof! { A::Float::units_bounded(allowed); }
+            (extent + allowed_units, free_frac, true)
+        }
     } else {
         let size = pre_grow(access, slot, child, #[cfg(verus_keep_ghost)] cursor);
         let footprint = add_margin::<A::Float>(size, margin);
         #[cfg(verus_keep_ghost)]
-        proof! { assert(footprint == stack_row_extent::<A::Float>(stack_rows(access, slot)[cursor@ as int].unwrap())); }
-        (A::Float::add(extent, footprint), free_frac, has_frac)
+        proof! {
+            assert(footprint == stack_row_extent::<A::Float>(stack_rows(access, slot)[cursor@ as int].unwrap()));
+            A::Float::units_bounded(footprint);
+        }
+        (extent + A::Float::to_units(footprint), free_frac, has_frac)
     }
 }
 
@@ -1093,10 +1159,6 @@ fn scan_grid_child<A: IntrinsicRows>(
 #[cfg_attr(verus_keep_ghost, verus_spec(scan =>
     requires is_intrinsic(access, slot), ready_inputs(access, slot), !(access.topology().intrinsic_flow)(slot),
     ensures no_in_flow_children(access, slot.node) ==> scan == (0.0f32, 0.0f32, false),
-        measure is Stack ==> {
-            let rows = stack_rows(access, slot);
-            scan == stack_prefix::<A::Float>(rows, stack_estimate(measure), rows.len())
-        },
         measure is Largest ==> {
             let rows = stack_rows(access, slot);
             scan == (largest_prefix::<A::Float>(rows, free_scan(measure), rows.len()), 0.0f32, false)
@@ -1111,8 +1173,8 @@ fn scan_grid_child<A: IntrinsicRows>(
 pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, measure: Extent) -> (f32, f32, bool) {
     let mut next = access.first_child(slot.node);
     let mut extent = 0.0f32;
-    let mut free_frac = 0.0f32;
-    let mut has_frac = false;
+    let free_frac = 0.0f32;
+    let has_frac = false;
     #[cfg(verus_keep_ghost)]
     let mut cursor = start_children();
     #[cfg(verus_keep_ghost)]
@@ -1129,8 +1191,6 @@ pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, me
             next == sizing_requests::child_at((access.topology().children)(slot.node), cursor@),
             no_in_flow_children(access, slot.node) ==> extent == 0.0f32 && free_frac == 0.0f32 && !has_frac,
             stack_rows(access, slot).len() == (access.topology().children)(slot.node).len(),
-            measure is Stack ==> (extent, free_frac, has_frac)
-                == stack_prefix::<A::Float>(stack_rows(access, slot), stack_estimate(measure), cursor@),
             measure is Largest ==> (extent, free_frac, has_frac)
                 == (largest_prefix::<A::Float>(stack_rows(access, slot), free_scan(measure), cursor@), 0.0f32, false),
             measure is Grid ==> {
@@ -1164,27 +1224,11 @@ pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, me
                 Extent::Grid { tracks, spacing } => {
                     extent = scan_grid_child(access, slot, child, tracks, spacing, extent, #[cfg(verus_keep_ghost)] cursor);
                 }
-                Extent::Stack { estimate } => {
-                    let progress = scan_stack_child(
-                        access, slot, child, estimate, (extent, free_frac, has_frac),
-                        #[cfg(verus_keep_ghost)] cursor,
-                    );
-                    extent = progress.0;
-                    free_frac = progress.1;
-                    has_frac = progress.2;
-                }
             }
         }
         #[cfg(verus_keep_ghost)]
         {
             proof! {
-                if measure is Stack {
-                    let ordered = stack_rows(access, slot);
-                    stack_row_at(access, slot, cursor@);
-                    assert(ordered[cursor@ as int].is_some() == in_flow);
-                    stack_step::<A::Float>(ordered, stack_estimate(measure), cursor@);
-                    assert((extent, free_frac, has_frac) == stack_prefix::<A::Float>(ordered, stack_estimate(measure), cursor@ + 1));
-                }
                 if measure is Largest {
                     let ordered = stack_rows(access, slot);
                     stack_row_at(access, slot, cursor@);
@@ -1200,6 +1244,77 @@ pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, me
                     grid_step::<A::Float>(ordered, tracks, spacing, cursor@);
                     assert(extent == grid_prefix::<A::Float>(ordered, tracks, spacing, cursor@ + 1));
                 }
+            }
+            cursor = step_child(cursor);
+        }
+    }
+    (extent, free_frac, has_frac)
+}
+
+/// A stack's scan (`stack_prefix`): the fixed extent summed in layout units,
+/// the free fraction and whether any row is a fraction.
+#[cfg_attr(debug_assertions, inline)]
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(scan =>
+    requires is_intrinsic(access, slot), ready_inputs(access, slot), !(access.topology().intrinsic_flow)(slot),
+    ensures (scan.0 as int, scan.1, scan.2) == stack_prefix::<A::Float>(stack_rows(access, slot), estimate, stack_rows(access, slot).len()),
+        no_in_flow_children(access, slot.node) ==> scan == (0i128, 0.0f32, false),
+    no_unwind
+))]
+pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, estimate: f32) -> (i128, f32, bool) {
+    let mut next = access.first_child(slot.node);
+    let mut extent = 0i128;
+    let mut free_frac = 0.0f32;
+    let mut has_frac = false;
+    #[cfg(verus_keep_ghost)]
+    let mut cursor = start_children();
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(stack_prefix);
+        stack_rows_count(access, slot);
+        access.children_bounded(slot.node);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant is_intrinsic(access, slot), ready_inputs(access, slot),
+            !(access.topology().intrinsic_flow)(slot),
+            cursor@ <= (access.topology().children)(slot.node).len(),
+            (access.topology().children)(slot.node).len() <= 0xffff_ffff,
+            next == sizing_requests::child_at((access.topology().children)(slot.node), cursor@),
+            no_in_flow_children(access, slot.node) ==> extent == 0i128 && free_frac == 0.0f32 && !has_frac,
+            stack_rows(access, slot).len() == (access.topology().children)(slot.node).len(),
+            (extent as int, free_frac, has_frac) == stack_prefix::<A::Float>(stack_rows(access, slot), estimate, cursor@),
+            -(cursor@ as int) * 0x8000_0000_0000_0000int <= extent <= (cursor@ as int) * 0x8000_0000_0000_0000int,
+        ensures cursor@ == (access.topology().children)(slot.node).len(),
+        decreases (access.topology().children)(slot.node).len() - cursor@,
+    ))]
+    while let Some(child) = next {
+        let (following, in_flow) = access.child(slot.node, child);
+        next = following;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let rows = (access.topology().children)(slot.node);
+            assert(cursor@ < rows.len());
+            assert(rows[cursor@ as int].node == child && rows[cursor@ as int].in_flow == in_flow);
+        }
+        if in_flow {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert((access.topology().children)(slot.node)[cursor@ as int].in_flow);
+            }
+            let progress = scan_stack_child(access, slot, child, estimate, (extent, free_frac, has_frac), #[cfg(verus_keep_ghost)] cursor);
+            extent = progress.0;
+            free_frac = progress.1;
+            has_frac = progress.2;
+        }
+        #[cfg(verus_keep_ghost)]
+        {
+            proof! {
+                let ordered = stack_rows(access, slot);
+                stack_row_at(access, slot, cursor@);
+                assert(ordered[cursor@ as int].is_some() == in_flow);
+                stack_step::<A::Float>(ordered, estimate, cursor@);
+                assert((extent as int, free_frac, has_frac) == stack_prefix::<A::Float>(ordered, estimate, cursor@ + 1));
             }
             cursor = step_child(cursor);
         }
@@ -1302,9 +1417,10 @@ const FIT_STACK_EPSILON: f32 = 1e-6;
 verus! {
 
 spec fn fit_iteration<F: FrameFloat>(
-    scan: (f32, f32, bool), estimate: f32, overflow: bool,
+    scan: (int, f32, bool), estimate: f32, overflow: bool,
 ) -> ((f32, bool), bool) {
-    let (fixed, free_frac, has_frac) = scan;
+    let (units, free_frac, has_frac) = scan;
+    let fixed = F::of_units(units);
     if !has_frac { ((fixed, false), true) } else {
         let within = F::at_most(free_frac, MAX_FIT_STACK_FRAC);
         let next = if within { F::quotient(fixed, F::difference(1.0f32, free_frac)) } else { fixed };
@@ -1335,7 +1451,7 @@ proof fn fit_done<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: f32, ove
 { reveal(fit_stack_recipe); }
 
 proof fn fit_next<F: FrameFloat>(
-    rows: Seq<Option<StackRow>>, estimate: f32, overflow: bool, remaining: nat, scan: (f32, f32, bool),
+    rows: Seq<Option<StackRow>>, estimate: f32, overflow: bool, remaining: nat, scan: (int, f32, bool),
 )
     requires remaining > 0, scan == stack_prefix::<F>(rows, estimate, rows.len()),
     ensures fit_stack_recipe::<F>(rows, estimate, overflow, remaining) == {
@@ -1373,6 +1489,15 @@ fn initial_stack_fit<A: FinishModel>(access: &A, slot: Request<A::Id>) -> (progr
     no_unwind
 ))]
 pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) -> f32 {
+    // A summed stack without fractions: its fixed extent is the fit.
+    if let Some(units) = access.stack_units(slot) {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let rows = stack_rows(access, slot);
+            fit_next::<A::Float>(rows, 0.0f32, false, MAX_FIT_STACK_STEPS as nat, (units as int, 0.0f32, false));
+        }
+        return A::Float::from_units(units);
+    }
     let mut estimate = 0.0f32;
     let mut overflow = false;
     let mut step = 0usize;
@@ -1396,11 +1521,12 @@ pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) 
             proof! { fit_done::<A::Float>(stack_rows(access, slot), estimate, overflow); }
             break;
         }
-        let scan = scan_extent(access, slot, Extent::Stack { estimate });
-        let (fixed, free_frac, has_frac) = scan;
+        let scan = scan_stack(access, slot, estimate);
+        let (units, free_frac, has_frac) = scan;
+        let fixed = A::Float::from_units(units);
         #[cfg(verus_keep_ghost)]
         proof! {
-            fit_next::<A::Float>(stack_rows(access, slot), estimate, overflow, (MAX_FIT_STACK_STEPS - step) as nat, scan);
+            fit_next::<A::Float>(stack_rows(access, slot), estimate, overflow, (MAX_FIT_STACK_STEPS - step) as nat, (scan.0 as int, scan.1, scan.2));
         }
         if !has_frac { return fixed; }
         let next = if A::Float::less_or_equal(free_frac, MAX_FIT_STACK_FRAC) {
@@ -1589,5 +1715,109 @@ pub(crate) proof fn own_extent_local<A: FinishModel + IntrinsicOracle<A::Id>>(a:
         }
         assert(canonical_request(a, slot) == canonical_request(b, slot));
     }
+}
+
+// The aggregates of the grammar (`FRAMEWORK.md` §4.2): a stack's content size
+// along its axis is the fold by addition of its in-flow children's extents
+// (when none is a fraction), and the largest one across its axis or in a free
+// container is the fold by maximum. The order of the fold is the children's,
+// as the kernels compute it.
+
+/// The extents the first `end` rows of a stack contribute, in order.
+pub(crate) open spec fn stack_contributions<F: FrameFloat>(rows: Seq<Option<StackRow>>, end: nat) -> Seq<int>
+    decreases end,
+{
+    if end == 0 { Seq::empty() } else {
+        let before = stack_contributions::<F>(rows, (end - 1) as nat);
+        match rows[end - 1] { Some(row) => before.push(F::units(stack_row_extent::<F>(row))), None => before }
+    }
+}
+
+/// What the first `end` rows contribute to a largest-extent scan, in order.
+pub(crate) open spec fn largest_contributions<F: FrameFloat>(rows: Seq<Option<StackRow>>, free: bool, end: nat) -> Seq<f32>
+    decreases end,
+{
+    if end == 0 { Seq::empty() } else {
+        let before = largest_contributions::<F>(rows, free, (end - 1) as nat);
+        match rows[end - 1] { Some(row) => before.push(largest_row_extent::<F>(row, free)), None => before }
+    }
+}
+
+pub(crate) open spec fn no_fractions(rows: Seq<Option<StackRow>>, end: nat) -> bool {
+    forall |i: int| 0 <= i < end ==> (#[trigger] rows[i]) is Some ==> rows[i].unwrap().fraction is None
+}
+
+/// Addition of units: a monoid (`units_add_is_monoid`), so the sum may be
+/// regrouped.
+pub(crate) open spec fn sum_fold() -> crate::attribute_grammar::Monoid<int> {
+    crate::attribute_grammar::Monoid { zero: 0int, op: |a: int, b: int| a + b }
+}
+
+pub(crate) proof fn units_add_is_monoid()
+    ensures crate::attribute_grammar::is_monoid(sum_fold()),
+{}
+
+pub(crate) open spec fn max_fold<F: FrameFloat>() -> crate::attribute_grammar::Monoid<f32> {
+    crate::attribute_grammar::Monoid { zero: 0.0f32, op: |a: f32, b: f32| F::maximum(a, b) }
+}
+
+/// A stack without fractions sums its children's extents in units.
+pub(crate) proof fn stack_prefix_is_sum_fold<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: f32, end: nat)
+    requires end <= rows.len(), no_fractions(rows, end),
+    ensures stack_prefix::<F>(rows, estimate, end).0 == crate::attribute_grammar::fold(sum_fold(), stack_contributions::<F>(rows, end)),
+    decreases end,
+{
+    reveal(stack_prefix);
+    if end > 0 {
+        let m = (end - 1) as nat;
+        stack_prefix_is_sum_fold::<F>(rows, estimate, m);
+        let before = stack_contributions::<F>(rows, m);
+        match rows[m as int] {
+            Some(row) => {
+                assert(row.fraction is None);
+                assert(before.push(F::units(stack_row_extent::<F>(row))).drop_last() =~= before);
+            }
+            None => {}
+        }
+    }
+}
+
+/// A largest-extent scan is the fold by maximum of its rows' extents.
+pub(crate) proof fn largest_prefix_is_max_fold<F: FrameFloat>(rows: Seq<Option<StackRow>>, free: bool, end: nat)
+    requires end <= rows.len(),
+    ensures largest_prefix::<F>(rows, free, end) == crate::attribute_grammar::fold(max_fold::<F>(), largest_contributions::<F>(rows, free, end)),
+    decreases end,
+{
+    reveal(largest_prefix);
+    if end > 0 {
+        let m = (end - 1) as nat;
+        largest_prefix_is_max_fold::<F>(rows, free, m);
+        match rows[m as int] {
+            Some(row) => {
+                let before = largest_contributions::<F>(rows, free, m);
+                assert(before.push(largest_row_extent::<F>(row, free)).drop_last() =~= before);
+            }
+            None => {}
+        }
+    }
+}
+
+pub(crate) open spec fn plain_sequence(layout: ChildrenLayout) -> bool {
+    match layout { ChildrenLayout::Sequence { lines: None, .. } => true, _ => false }
+}
+
+pub(crate) open spec fn wrapping_sequence(layout: ChildrenLayout) -> bool {
+    match layout { ChildrenLayout::Sequence { lines: Some(_), .. } => true, _ => false }
+}
+
+/// The label matches the kernel: a stack slot sums, a largest-extent slot
+/// takes the maximum (or breaks lines, for a wrap's min-content).
+pub(crate) proof fn aggregates_label_the_kernels<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>)
+    ensures
+        stack_intrinsic(access, slot) && plain_sequence(access.finish_layout(slot.node).children_layout)
+            ==> crate::arrangement::content_aggregate(access.finish_layout(slot.node).children_layout, slot.vertical) == crate::arrangement::Aggregate::Sum,
+        largest_intrinsic(access, slot) && !wrapping_sequence(access.finish_layout(slot.node).children_layout)
+            ==> crate::arrangement::content_aggregate(access.finish_layout(slot.node).children_layout, slot.vertical) == crate::arrangement::Aggregate::Max,
+{
 }
 } // verus!

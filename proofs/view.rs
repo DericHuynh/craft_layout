@@ -65,6 +65,7 @@ pub mod wrap_metrics;
 pub mod wrap_schedule;
 pub mod cycles;
 pub mod production_schedule;
+pub mod grammar_locality;
 pub mod replay_view;
 pub mod replay_retained;
 pub mod replay_history;

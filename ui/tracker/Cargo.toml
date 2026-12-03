@@ -1,0 +1,17 @@
+[package]
+name = "tracker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A multi-screen issue tracker built on craft_ui's public API, to find where the API hurts (PAIN_POINTS.md)."
+
+[workspace]
+
+[dependencies]
+craft_ui = { path = "..", features = ["font-inter"] }
+
+[dev-dependencies]
+craft_ui_desktop = { path = "../desktop" }
+
+[profile.release]
+opt-level = 3

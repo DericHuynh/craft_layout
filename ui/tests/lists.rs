@@ -1,0 +1,216 @@
+//! Lists of rows, both ways: `each` over items a closure computes (a copy
+//! per row) and `each_of` over a collection (the entry per row, written in
+//! place). The same app (open tasks as rows, each with its own click
+//! count, a "Done" that edits the task where it is kept, and an "Add")
+//! passes the same checks (`check`) both ways.
+
+use craft_ui::rx::components::Button;
+use craft_ui::rx::prelude::*;
+use craft_ui::rx::{Row, View};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Ids { Add, Row(u32), Done(u32), Bump(u32), Range(u32), More }
+impl IdKey for Ids {}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Task { id: u32, title: String, done: bool }
+
+fn task(id: u32, title: &str) -> Task { Task { id, title: title.into(), done: false } }
+fn starting() -> Vec<Task> { vec![task(1, "Write"), task(2, "Test"), task(3, "Ship")] }
+
+/// A task row given how to read its title and how to mark it done.
+fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx) -> String + 'c, done: impl Fn(&mut Ui<'c>) + 'c) -> View<'c> {
+    let clicks = cx.input(0u32);
+    row()
+        .id(Ids::Row(id))
+        .child(text(move |cx| format!("{} {}", title(cx), cx[clicks])))
+        .child(Button::new("+").id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
+        .child(Button::new("Done").id(Ids::Done(id)).on_click(move |cx| done(cx)))
+        .into()
+}
+
+/// The checks every design passes.
+fn check(mut app: Harness) {
+    assert!(app.exists(Ids::Row(1)) && app.exists(Ids::Row(2)) && app.exists(Ids::Row(3)));
+    app.click(Ids::Bump(3)).click(Ids::Bump(3));
+    app.click(Ids::Done(2));
+    assert!(!app.exists(Ids::Row(2)), "a done task leaves the open rows");
+    assert!(app.texts().iter().any(|t| t == "Ship 2"), "the row after it kept its state: {:?}", app.texts());
+    app.click(Ids::Add);
+    assert!(app.texts().iter().any(|t| t == "New 0"), "an added task gets a row: {:?}", app.texts());
+}
+
+/// `each`: items from a closure (a filter over a borrow collects).
+#[test]
+fn each_with_a_closure() {
+    check(Harness::rx(400.0, 400.0, |cx| {
+        let tasks = cx.input(starting());
+        column()
+            .child(Button::new("Add").id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
+            .each(
+                move |cx| cx[tasks].iter().filter(|t| !t.done).cloned().collect::<Vec<_>>(),
+                |t| t.id,
+                move |Row { cx, item }| {
+                    let id = cx[item].id;
+                    task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| if let Some(t) = cx[tasks].iter_mut().find(|t| t.id == id) { t.done = true })
+                },
+            )
+            .into()
+    }));
+}
+
+/// `each_of`: a collection; a row's item is the entry itself.
+#[test]
+fn each_of_a_filtered_collection() {
+    check(Harness::rx(400.0, 400.0, |cx| {
+        let tasks = cx.keyed::<u32, Task>();
+        for t in starting() { cx.ctx().insert(tasks, t.id, t); }
+        // The open tasks, following the collection per key.
+        let open = cx.filter(tasks, |_, t| !t.done);
+        column()
+            .child(Button::new("Add").id(Ids::Add).on_click(move |cx| { let id = cx.ctx().len(tasks) as u32 + 1; cx.ctx().insert(tasks, id, task(id, "New")); }))
+            .each_of(open, |EntryRow { cx, item }| {
+                let id = *item.key();
+                // Through the filter, the row writes its task.
+                task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| cx[item].done = true)
+            })
+            .into()
+    }));
+}
+
+/// A row edits its own entry with `cx[item]`.
+#[test]
+fn a_row_writes_its_entry() {
+    let mut app = Harness::rx(400.0, 400.0, |cx| {
+        let tasks = cx.keyed::<u32, Task>();
+        for t in starting() { cx.ctx().insert(tasks, t.id, t); }
+        column()
+            .each_of(tasks, |EntryRow { cx, item }| {
+                let id = *item.key();
+                task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| cx[item].title.push('!'))
+            })
+            .into()
+    });
+    app.click(Ids::Done(2));
+    assert!(app.texts().iter().any(|t| t == "Test! 0"), "{:?}", app.texts());
+}
+
+/// `each` over a range.
+#[test]
+fn each_takes_a_range() {
+    let mut app = Harness::rx(300.0, 300.0, move |cx| {
+        let n = cx.input(2u32);
+        column()
+            .child(Button::new("More").id(Ids::More).on_click(move |cx| cx[n] += 1))
+            .each(move |cx| 0..cx[n], |i| *i, |Row { cx, item }| label(format!("row {}", cx[item])).id(Ids::Range(cx[item])).into())
+            .into()
+    });
+    app.click(Ids::More);
+    assert_eq!(app.text(Ids::Range(2)), "row 2");
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Ranked { title: String, rank: i32, done: bool }
+
+/// The rows' titles, top to bottom.
+fn shown(app: &Harness, ids: &[u32]) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = ids.iter().filter(|&&id| app.exists(Ids::Row(id))).map(|&id| (app.bounds(Ids::Row(id)).y, app.text(Ids::Row(id)).split(' ').next().unwrap_or_default().to_string())).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, t)| t).collect()
+}
+
+/// `select` keeps open entries, ordered by rank. A rank change
+/// moves its row; a title edit does not re-sort, and re-runs only its row.
+#[test]
+fn select_filters_and_orders() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let runs = Rc::new(Cell::new(0u32));
+    let r = runs.clone();
+    let mut app = Harness::rx(400.0, 400.0, move |cx| {
+        let tasks = cx.keyed::<u32, Ranked>();
+        for (id, title, rank) in [(1, "a", 30), (2, "b", 10), (3, "c", 20)] { cx.ctx().insert(tasks, id, Ranked { title: title.into(), rank, done: false }); }
+        let open = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
+        column()
+            .each_of(open, move |EntryRow { cx: _, item }| {
+                let id = *item.key();
+                let r = r.clone();
+                row()
+                    .id(Ids::Row(id))
+                    .child(text(move |cx| { r.set(r.get() + 1); cx[item].title.clone() }))
+                    .child(Button::new("up").id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
+                    .child(Button::new("edit").id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
+                    .child(Button::new("x").id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
+                    .into()
+            })
+            .into()
+    });
+    let ids = [1, 2, 3];
+    assert_eq!(shown(&app, &ids), ["b", "c", "a"], "by rank");
+    app.click(Ids::Bump(1));
+    assert_eq!(shown(&app, &ids), ["a", "b", "c"], "a rank change moves its row");
+    let before = runs.get();
+    app.click(Ids::Done(3));
+    assert_eq!(shown(&app, &ids), ["a", "b", "c!"], "a title edit keeps the order");
+    assert_eq!(runs.get() - before, 1, "and re-runs only its row's text");
+    app.click(Ids::Range(2));
+    assert_eq!(shown(&app, &ids), ["a", "c!"], "a done entry leaves");
+}
+
+/// An entry removed from the collection while its row shows: the row
+/// goes, and nothing reads the missing entry.
+#[test]
+fn removing_an_entry_drops_its_row() {
+    let mut app = Harness::rx(400.0, 400.0, |cx| {
+        let tasks = cx.keyed::<u32, Task>();
+        for t in starting() { cx.ctx().insert(tasks, t.id, t); }
+        let open = cx.filter(tasks, |_, t| !t.done);
+        column()
+            .each_of(open, move |EntryRow { cx, item }| {
+                let id = *item.key();
+                task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| { cx.ctx().remove(tasks, &id); })
+            })
+            .into()
+    });
+    app.click(Ids::Done(2));
+    assert!(!app.exists(Ids::Row(2)) && app.exists(Ids::Row(3)));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Shuffled { Row(u32) }
+impl IdKey for Shuffled {}
+
+/// A region keeps its rows in the items' order through random reorders,
+/// inserts and removals (it moves only the rows out of order: the check
+/// is that the result is still exactly the items' order).
+#[test]
+fn rows_follow_random_reorders_inserts_and_removals() {
+    let order = craft_ui::rx::HostCell::new((0..12u32).collect::<Vec<_>>());
+    let o = order.clone();
+    let mut app = craft_ui::app::Harness::rx(300.0, 2000.0, move |_| {
+        column().each(move |cx| o.get(cx), |id: &u32| *id, |Row { cx, item }| {
+            let id = cx[item];
+            row().id(Shuffled::Row(id)).h(px(10.0)).into()
+        }).into()
+    });
+    let mut seed = 0x2545_f491_u64;
+    let mut rand = move |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };
+    let mut next = 12u32;
+    let mut items: Vec<u32> = (0..12).collect();
+    for step in 0..300 {
+        match rand(4) {
+            // Move one item somewhere else.
+            0 if items.len() > 1 => { let from = rand(items.len() as u64) as usize; let it = items.remove(from); let to = rand(items.len() as u64 + 1) as usize; items.insert(to, it); }
+            // Insert a new item anywhere.
+            1 => { let to = rand(items.len() as u64 + 1) as usize; items.insert(to, next); next += 1; }
+            // Remove one.
+            2 if items.len() > 2 => { let at = rand(items.len() as u64) as usize; items.remove(at); }
+            // Shuffle a few at once.
+            _ => for _ in 0..3 { let (a, b) = (rand(items.len() as u64) as usize, rand(items.len() as u64) as usize); items.swap(a, b); },
+        }
+        order.set(items.clone());
+        app.frame();
+        let ys: Vec<f32> = items.iter().map(|&id| app.bounds(Shuffled::Row(id)).y).collect();
+        assert!(ys.windows(2).all(|w| w[0] < w[1]), "step {step}: rows out of the items' order: {items:?} at {ys:?}");
+    }
+}

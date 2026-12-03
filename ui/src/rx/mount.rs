@@ -19,8 +19,13 @@ pub(super) fn with_insert<R>(at: Option<(El, El)>, f: impl FnOnce() -> R) -> R {
 }
 
 pub(super) fn create(kind: NodeKind, parent: El) -> Option<El> {
+    create_styled(kind, parent, Style::default())
+}
+
+/// A new element with its first style.
+pub(super) fn create_styled(kind: NodeKind, parent: El, style: Style) -> Option<El> {
     let before = INSERT.with(|i| i.get()).filter(|&(p, _)| p == parent).map(|(_, marker)| marker);
-    graph::with(|graph| graph.create(kind, parent, before)).flatten()
+    graph::with(|graph| graph.create_styled(kind, parent, before, style)).flatten()
 }
 
 /// What is left to do while mounting a view: a view to mount under a
@@ -71,13 +76,28 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             cx.on_cleanup(move |_| graph::send(Command::Remove(el)));
         }
         Inner::Element(element) => {
-            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, conditions, names, style: base, reactive, id, handlers, focusable, states, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
+            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
             use super::element::{Drawing, Overlay, Scrolling, Semantics};
             let Semantics { role, label, label_message, description, live, href, value, value_text } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas, spans } = drawing.map(|p| *p).unwrap_or_default();
-            let Some(el) = create(kind, parent) else { return };
+            // Its style from the start (its own, before reactive styles and
+            // conditions), so the graph works out its layout and text once.
+            let layout = crate::style::scoped_layout();
+            // Its theme: the subtree's ([`with_theme`]), else the window's.
+            let own_theme = subtree_theme();
+            let theme_now = { let own_theme = own_theme.clone(); move || own_theme.as_ref().map_or_else(crate::theme::current_theme, |t| t.now()) };
+            let resolve = { let theme_now = theme_now.clone(); move |refinement: &StyleRefinement| {
+                let mut style = Style::default();
+                style.layout = layout;
+                refinement.apply(&mut style, &theme_now());
+                style
+            } };
+            // With reactive styles its rule sets the style right away
+            // anyway: made plain, it is styled once.
+            let made = if reactive.is_empty() { create_styled(kind, parent, resolve(&base)) } else { create(kind, parent) };
+            let Some(el) = made else { return };
             if let Some(image) = image {
                 graph::with(|graph| graph.set_image(el, Some(image)));
             }
@@ -113,23 +133,10 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 let ring = crate::recipe::ambient_look::<crate::looks::FocusIndicator>(&()).base;
                 conditions.insert(0, (crate::condition::Condition::from(crate::a11y::State::FocusVisible), ring));
             }
-            // Its hover, focus and pressed styles are conditions on the
-            // graph's state, the one record of it (hover and pressed only
-            // while enabled: a disabled control gives no pointer feedback).
-            // They come after its other conditions, which they override.
-            let state_names = ["Hover", "Focus", "Active"];
-            let mut layer_names: Vec<String> = conditions.iter().map(|(c, _)| alloc::format!("when {}", c.describe())).collect();
-            for (i, layer) in states.into_iter().enumerate() {
-                let Some(layer) = layer else { continue };
-                use crate::condition::{Condition, Kind};
-                let condition = match i {
-                    FOCUS => Condition(Kind::Own(graph::FOCUS)),
-                    HOVER => Condition(Kind::OwnEnabled(graph::HOVER)),
-                    _ => Condition(Kind::OwnEnabled(graph::ACTIVE)),
-                };
-                layer_names.push(alloc::format!("when {}", state_names[i]));
-                conditions.push((condition, *layer));
-            }
+            // Its hover, focus and pressed styles come after its other
+            // conditions, which they override.
+            conditions.sort_by_key(|(c, _)| super::element::layer_rank(c));
+            let layer_names: Vec<String> = conditions.iter().map(|(c, _)| alloc::format!("when {}", c.describe())).collect();
             // Which conditions hold, a bit each: the frame writes it after
             // each layout, from the graph's state.
             let holding: Option<&'b Input<'static, u64>> = if conditions.is_empty() { None } else {
@@ -170,22 +177,18 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = Some(key);
                 });
             }
-            let layout = crate::style::scoped_layout();
-            // Its theme: the subtree's ([`with_theme`]), else the window's.
-            let own_theme = subtree_theme();
-            let theme_now = { let own_theme = own_theme.clone(); move || own_theme.as_ref().map_or_else(crate::theme::current_theme, |t| t.now()) };
-            let resolve = { let theme_now = theme_now.clone(); move |refinement: &StyleRefinement| {
-                let mut style = Style::default();
-                style.layout = layout;
-                refinement.apply(&mut style, &theme_now());
-                style
-            } };
             // Whether its style follows the window's theme: it uses a token
             // (a subtree theme is built over the window's, so it follows too).
             let themed = base.uses_theme() || !reactive.is_empty();
             let themed = themed || conditions.iter().any(|r| r.uses_theme());
-            if reactive.is_empty() && !themed && holding.is_none() {
-                graph::send(Command::Style(el, Box::new(resolve(&base))));
+            if reactive.is_empty() && holding.is_none() && (!themed || transition.is_none()) {
+                // Set when it was made. A static style that reads tokens is a
+                // token reader: the graph resolves it again when the theme
+                // changes (no rule of its own).
+                if themed {
+                    let themed = crate::graph::Themed { base: Rc::new(base), theme: own_theme.clone(), layout };
+                    graph::with(|graph| graph.read_tokens(el, themed));
+                }
             } else if let Some((props, motion)) = transition {
                 // The whole style in the rule, eased last: while easing it
                 // reads the clock, so it runs again each frame until it lands.
@@ -208,12 +211,16 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 }, move |_, style| graph::send(Command::Style(el, Box::new(style))));
             } else {
                 let base: &'b StyleRefinement = cx.alloc(base);
+                // With no reactive style, the first run gives the style it
+                // was made with (no condition holds yet): nothing to send.
+                let made_with = core::cell::Cell::new(reactive.is_empty());
                 cx.rule_effect(move |cx| {
                     if themed { super::env::track(cx, super::env::Env::Theme); }
                     let refined = reactive.iter().fold(base.clone(), |style, f| f(cx, style));
                     let bits = holding.map_or(0, |cell| cx[cell]);
                     (refined, bits)
                 }, move |_, (refined, bits)| {
+                    if made_with.replace(false) && bits == 0 { return; }
                     let mut style = resolve(&refined);
                     let theme = theme_now();
                     for (i, refinement) in conditions.iter().enumerate() {

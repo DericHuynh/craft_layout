@@ -182,7 +182,7 @@ fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, V
             })
             .child(rx::icon(this.icon()).size(px(16.0)))
             // In the strip, a label keeps to one line.
-            .item(rx::div().style_with(move |cx, s| if cx[narrow] { s.whitespace_no_wrap() } else { s }).child(rx::msg(this.title())), |it| it.flex_1());
+            .item(rx::div().style_with(move |cx, s| if cx[narrow] { s.text_no_wrap() } else { s }).child(rx::msg(this.title())), |it| it.flex_1());
         if this == Page::Tasks {
             link = link.child(rx::div().px_1p5().rounded_full().bg(colors().muted).text_xs().font_semibold().text_color(colors().muted_foreground)
                 .child(rx::text(move |cx| t(ShellMsg::Count(cx[tasks].iter().filter(|task| !task.done).count())))));

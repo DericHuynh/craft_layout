@@ -5,7 +5,7 @@
 //! children show only in it, kept mounted and hidden otherwise (their state
 //! kept), unless `unmount_hidden`.
 
-use super::{Ctx, Element, Inner, Ui, View, div};
+use super::{Ctx, Element, Sub, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::style::ItemOps;
 use crate::view::arrange::{Arrangement, ItemBuilder, Kind};
@@ -45,23 +45,26 @@ impl SwitchItem {
     }
 }
 
-enum Entry<'b> {
+enum Entry<'b, K> {
     /// A child of every case, with its item per arrangement.
     Shared(Element<'b>, [StyleRefinement; 3]),
     /// A case's own child.
     Own(usize, View<'b>),
     /// A content case's builder: built once and kept, or (`unmount_hidden`)
     /// built each time it shows.
-    Content(usize, Rc<dyn for<'c> Fn(&mut Ui<'c>) -> View<'c> + 'b>),
+    Content(usize, Rc<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>),
+    /// A matching case's content: given the switch's key, which case is
+    /// active, and its own index, the view that shows it.
+    Matched(usize, Box<dyn FnOnce(Rc<dyn Fn(&Ctx) -> K + 'b>, &'b craft_reactive::Derived<'static, Option<usize>>, usize) -> View<'b> + 'b>),
 }
 
 /// A place whose arrangement or content follows `key` ([`switch`]).
 pub struct Switch<'b, K> {
     key: Box<dyn Fn(&Ctx) -> K + 'b>,
-    /// Each case's key, style and arrangement.
-    cases: Vec<(K, StyleRefinement, Kind)>,
+    /// Each case's test of the key, style and arrangement.
+    cases: Vec<(Box<dyn Fn(&K) -> bool + 'b>, StyleRefinement, Kind)>,
     default: Option<usize>,
-    entries: Vec<Entry<'b>>,
+    entries: Vec<Entry<'b, K>>,
     unmount_hidden: bool,
     style: StyleRefinement,
     id: Option<crate::name::NameId>,
@@ -84,7 +87,7 @@ impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {
     pub fn case(mut self, key: K, arrangement: Element<'b>) -> Self {
         let index = self.cases.len();
         let (style, kind, children) = arrangement.into_case();
-        self.cases.push((key, style, kind));
+        self.cases.push((Box::new(move |k| *k == key), style, kind));
         self.entries.extend(children.into_iter().map(|child| Entry::Own(index, child)));
         self
     }
@@ -94,17 +97,40 @@ impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {
         self.case(key, arrangement)
     }
     /// A case whose content is `content`, built in its own scope (a page of
-    /// a router).
-    pub fn content_case(mut self, key: K, content: impl for<'c> Fn(&mut Ui<'c>) -> View<'c> + 'b) -> Self {
+    /// a router). The content may use anything of the switch's scope (the
+    /// app's state).
+    pub fn content_case(mut self, key: K, content: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
         let index = self.cases.len();
-        self.cases.push((key, StyleRefinement::default(), Kind::Sequence));
+        self.cases.push((Box::new(move |k| *k == key), StyleRefinement::default(), Kind::Sequence));
         self.entries.push(Entry::Content(index, Rc::new(content)));
         self
     }
     /// As [`content_case`](Self::content_case), and the default.
-    pub fn content_or_default(mut self, key: K, content: impl for<'c> Fn(&mut Ui<'c>) -> View<'c> + 'b) -> Self {
+    pub fn content_or_default(mut self, key: K, content: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
         self.default = Some(self.cases.len());
         self.content_case(key, content)
+    }
+    /// A case for every key `select` finds a parameter in (a route with an
+    /// id: `|r| match r { Route::Issue(id) => Some(*id), _ => None }`). Its
+    /// content gets the parameter, and is built again when the parameter
+    /// changes (from one issue to another), so it never shows the previous
+    /// one's state.
+    pub fn content_match<P: Ord + Clone + PartialEq + 'static>(
+        mut self,
+        select: impl Fn(&K) -> Option<P> + 'b,
+        content: impl for<'c> Fn(&mut Sub<'c, 'b>, P) -> View<'c> + 'b,
+    ) -> Self {
+        let index = self.cases.len();
+        let select: Rc<dyn Fn(&K) -> Option<P> + 'b> = Rc::new(select);
+        let test = select.clone();
+        self.cases.push((Box::new(move |k| test(k).is_some()), StyleRefinement::default(), Kind::Sequence));
+        self.entries.push(Entry::Matched(index, Box::new(move |key, active, me| {
+            super::keyed(
+                move |cx| if cx[active] == Some(me) { select(&key(cx)).map(|p| (p.clone(), p)) } else { None },
+                move |super::Row { cx, item }| { let p = cx.ctx().untracked(item).clone(); content(cx, p) },
+            )
+        })));
+        self
     }
     /// A child of every case.
     pub fn child(self, child: Element<'b>) -> Self { self.item(child, |it| it) }
@@ -125,9 +151,13 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
     fn from(s: Switch<'b, K>) -> View<'b> {
         super::view(move |cx| {
             let Switch { key, cases, default, entries, unmount_hidden, style, id } = s;
-            let keys: Vec<K> = cases.iter().map(|(k, _, _)| k.clone()).collect();
-            let active = cx.derive(move |cx| { let k = key(cx); keys.iter().position(|c| *c == k).or(default) });
-            let looks: Rc<Vec<(StyleRefinement, Kind)>> = Rc::new(cases.into_iter().map(|(_, s, k)| (s, k)).collect());
+            let key: Rc<dyn Fn(&Ctx) -> K + 'b> = Rc::from(key);
+            let mut tests = Vec::new();
+            let mut looks = Vec::new();
+            for (test, style, kind) in cases { tests.push(test); looks.push((style, kind)); }
+            let k = key.clone();
+            let active = cx.derive(move |cx| { let k = k(cx); tests.iter().position(|t| t(&k)).or(default) });
+            let looks: Rc<Vec<(StyleRefinement, Kind)>> = Rc::new(looks);
             let l1 = looks.clone();
             let mut root = div().style_with(move |cx, s| match cx[active] { Some(i) => { let mut s = s; s.refine(&l1[i].0); s } None => s });
             root.style.refine(&style);
@@ -146,7 +176,10 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
                     // A case's own elements are built once: kept, hidden.
                     Entry::Own(index, view) => root.child(view.hidden_unless(move |cx| cx[active] == Some(index))),
                     Entry::Content(index, make) if unmount_hidden => root.child(super::show(move |cx| cx[active] == Some(index), move |cx| make(cx))),
-                    Entry::Content(index, make) => root.child(View(Inner::Component(Box::new(move |cx| make(cx)))).hidden_unless(move |cx| cx[active] == Some(index))),
+                    // Built once, at mount, and kept: hidden while another
+                    // case shows.
+                    Entry::Content(index, make) => root.child(super::show(|_| true, move |cx| make(cx)).hidden_unless(move |cx| cx[active] == Some(index))),
+                    Entry::Matched(index, make) => root.child(make(key.clone(), active, index)),
                 };
             }
             root.into()

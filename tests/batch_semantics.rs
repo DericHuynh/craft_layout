@@ -16,6 +16,12 @@ const WINDOW: Xy<f32> = Xy { x: 800.0, y: 600.0 };
 const CHAR: f32 = 7.2;
 const LINE: f32 = 14.4;
 
+/// `x` in layout units (1/64 px): what a stack's content size sums its
+/// children's extents in (`FRAMEWORK.md` §7).
+fn units(x: f32) -> f32 {
+    ((x as f64 * 64.0).round_ties_even() / 64.0) as f32
+}
+
 /// Solves with the Batch API until the Batch graph has computed the frame.
 fn solve(tree: &mut Tree, window: Xy<f32>) -> BatchLayoutStats {
     let mut stats = tree.solve_layout_with_measure(window, measure_monospace_text).unwrap();
@@ -250,7 +256,7 @@ fn wrapping_text_reflows_with_width() {
     solve(&mut tree, WINDOW);
     // 200 / 7.2 = 27 chars per line: 5 words (24 chars) per line, 2 lines.
     assert_rect(&tree, &para, [0.0, 0.0, 200.0, 2.0 * LINE]);
-    assert_rect(&tree, &col, [0.0, 0.0, 200.0, 2.0 * LINE]);
+    assert_rect(&tree, &col, [0.0, 0.0, 200.0, units(2.0 * LINE)]);
 
     // Narrow the column: 100 / 7.2 = 13 chars, 2 words (9 chars) per line, 5 lines.
     tree.update_node_params(&col_id, top_left(stack(Axis::Y, Arrange::Start, 0.0, Xy::new(Size::Pixels(100.0), Size::FitContent)))).unwrap();
@@ -396,7 +402,7 @@ fn text_edit_grows_fit_content_parents() {
         ..px(10.0, 10.0)
     });
     solve(&mut tree, WINDOW);
-    assert_rect(&tree, &card, [0.0, 0.0, 160.0, LINE + 16.0]);
+    assert_rect(&tree, &card, [0.0, 0.0, 160.0, units(LINE) + 16.0]);
     assert_rect(&tree, &below, [0.0, 0.0, 10.0, 10.0]);
 
     // 144 / 7.2 = 20 chars per line; "aaaa " x 8 wraps into 4 words per line, 2 lines.
@@ -404,7 +410,7 @@ fn text_edit_grows_fit_content_parents() {
     tree.update_node_context(&body_id, Some("aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa")).unwrap();
     resolve(&mut tree, WINDOW);
     assert_rect(&tree, &body, [8.0, 8.0, 152.0, 8.0 + 2.0 * LINE]);
-    assert_rect(&tree, &card, [0.0, 0.0, 160.0, 2.0 * LINE + 16.0]);
+    assert_rect(&tree, &card, [0.0, 0.0, 160.0, units(2.0 * LINE) + 16.0]);
 }
 
 #[test]

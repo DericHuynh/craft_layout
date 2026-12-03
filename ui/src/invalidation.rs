@@ -36,6 +36,11 @@ pub mod dirty {
     /// descendants may paint changed.
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub const FORCE: u8 = 8;
+    /// Every queuing since its last paint was a layout move: its segment
+    /// may be its old one moved (`frame::Graph::moved_segment`). Set only
+    /// by `take_moved`; any other queuing clears it.
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    pub const MOVED: u8 = 16;
 }
 
 /// Change classes, one bit each.

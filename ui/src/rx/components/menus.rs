@@ -247,7 +247,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 if let Some(icon) = extra.icon {
                     row = row.item(div().size_4().child(crate::rx::icon(icon)), |it| it.flex_shrink_0().mr_2());
                 }
-                row = row.item(div().whitespace_no_wrap().child(label(text)), |it| it.flex_1());
+                row = row.item(div().text_no_wrap().child(label(text)), |it| it.flex_1());
                 let keys = action.as_ref().and_then(|(_, keys)| *keys).or(extra.shortcut);
                 if let Some(keys) = keys {
                     row = row.aria_label(text).item(div().child(Kbd::new(&keys.symbols())), |it| it.ml_4());
@@ -282,7 +282,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                         }
                     });
                 row.style.refine(&row_look.base);
-                row = row.item(div().whitespace_no_wrap().child(label(text)), |it| it.flex_1())
+                row = row.item(div().text_no_wrap().child(label(text)), |it| it.flex_1())
                     .item(div().size_4().child(crate::rx::icon(crate::components::IconName::ChevronRight)), |it| it.flex_shrink_0().ml_4());
                 row = row.child(crate::rx::presence(move |cx| cx[sub_open], crate::motion::Motion::Fast, move |cx, shown| {
                     // Choosing inside closes this submenu and every menu above.

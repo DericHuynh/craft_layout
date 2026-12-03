@@ -112,6 +112,18 @@ pub(crate) trait FrameWords {
     spec fn number_eq(left: f32, right: f32) -> bool;
     spec fn at_most(left: f32, right: f32) -> bool;
     spec fn magnitude(value: f32) -> f32;
+
+    /// `value` in layout units (`FRAMEWORK.md` §7): 1/64 px, rounded half to
+    /// even, saturating at ±2^62 (non-finite values at the limits, NaN at
+    /// 0). Sums of units are exact and associative.
+    spec fn units(value: f32) -> int;
+    /// A sum of units in pixels (±infinity at or past the limits).
+    spec fn of_units(units: int) -> f32;
+
+    // RustFloat's conversion saturates; proofs/frame_float_native.py-style
+    // checks cover the native code.
+    proof fn units_bounded(value: f32)
+        ensures -0x4000_0000_0000_0000 <= Self::units(value) <= 0x4000_0000_0000_0000;
 }
 
 pub(crate) proof fn same_float_word<F: FrameWords>(left: f32, right: f32)
@@ -180,7 +192,18 @@ pub(crate) trait FrameFloat: FloatBounds + FrameWords + crate::geometry::ShapeFl
 
     #[cfg_attr(verus_keep_ghost, verus_spec(abs => ensures abs == Self::magnitude(value), no_unwind))]
     fn absolute(value: f32) -> f32;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(units => ensures units as int == Self::units(value), no_unwind))]
+    fn to_units(value: f32) -> i128;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == Self::of_units(units as int), no_unwind))]
+    fn from_units(units: i128) -> f32;
 }
+
+/// Layout units per pixel (`FRAMEWORK.md` §7, D1).
+pub(crate) const UNITS_PER_PIXEL: f64 = 64.0;
+/// Where units saturate.
+pub(crate) const UNIT_LIMIT: i128 = 1 << 62;
 
 #[cfg(not(verus_keep_ghost))]
 impl FrameFloat for RustFloat {
@@ -228,6 +251,24 @@ impl FrameFloat for RustFloat {
 
     #[inline(always)]
     fn absolute(value: f32) -> f32 { value.abs() }
+
+    #[inline(always)]
+    fn to_units(value: f32) -> i128 {
+        if value.is_nan() { return 0; }
+        let scaled = value as f64 * UNITS_PER_PIXEL;
+        // Below 2^51, adding and taking away 1.5·2^52 rounds to the nearest
+        // integer, ties to even, in IEEE double arithmetic (as `rint`).
+        const MAGIC: f64 = 6_755_399_441_055_744.0;
+        let rounded = if scaled.abs() < 2_251_799_813_685_248.0 { (scaled + MAGIC) - MAGIC } else { scaled };
+        if rounded >= UNIT_LIMIT as f64 { UNIT_LIMIT } else if rounded <= -(UNIT_LIMIT as f64) { -UNIT_LIMIT } else { rounded as i128 }
+    }
+
+    #[inline(always)]
+    fn from_units(units: i128) -> f32 {
+        if units >= UNIT_LIMIT { f32::INFINITY }
+        else if units <= -UNIT_LIMIT { f32::NEG_INFINITY }
+        else { (units as f64 / UNITS_PER_PIXEL) as f32 }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -539,4 +580,33 @@ pub(crate) fn publish_fit<F: FrameFloat>(
     };
     let index = slot_index(axis, Kind::Regular);
     cycle_rules::publish_finished_slot(flags, values, index, F::max(child_extent, own) + gaps + padding);
+}
+
+#[cfg(all(test, not(verus_keep_ghost)))]
+mod unit_tests {
+    use super::*;
+    use crate::placement_geometry::RustFloat;
+
+    /// The fast rounding is `rint` (half to even) on every value tried.
+    #[test]
+    fn to_units_rounds_half_to_even() {
+        let mut x = 0x1234_5678u64;
+        for i in 0..200_000u32 {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            let v = match i % 4 {
+                0 => f32::from_bits(x as u32),
+                1 => (x % 100_000) as f32 / 128.0,
+                2 => -((x % 1_000_000) as f32) / 64.0 - 1.0 / 128.0,
+                _ => (x % 10_000_000) as f32 * 0.37,
+            };
+            if !v.is_finite() { continue; }
+            let want = libm::rint(v as f64 * 64.0);
+            let want = if want >= UNIT_LIMIT as f64 { UNIT_LIMIT } else if want <= -(UNIT_LIMIT as f64) { -UNIT_LIMIT } else { want as i128 };
+            assert_eq!(RustFloat::to_units(v), want, "{v}");
+        }
+        assert_eq!(RustFloat::to_units(0.5 / 64.0), 0);
+        assert_eq!(RustFloat::to_units(1.5 / 64.0), 2);
+        assert_eq!(RustFloat::to_units(-2.5 / 64.0), -2);
+        assert_eq!(RustFloat::from_units(RustFloat::to_units(28.8)), 28.796875);
+    }
 }

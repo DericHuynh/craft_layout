@@ -101,7 +101,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .border_1()
                 .style_with(move |cx, s| if cx[clipped] { s.overflow_hidden() } else { s })
                 // Under the layers until raised above them.
-                .overlay(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_index(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
+                .overlay(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_order(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
                 .child(each(move |cx| layers.get(cx), |layer: &usize| *layer, |row| {
                     let layer = row.cx.ctx()[row.item];
                     out_of_flow(column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])), |at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32))).into()
@@ -132,7 +132,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 // A solid box moved (by a wrapper's padding).
                 .child(column().style_with(move |cx, s| s.pl(px(7.0 * cx[bar] as f32))).child(column().h_3().w_12().bg(rgb(0x9333ea))))
                 // Text overflowing a narrow box: its ancestors' extents grow.
-                .child(column().w_8().whitespace_no_wrap().text_xs().child(text(move |cx| "=".repeat(1 + 3 * cx[bar] as usize)))),
+                .child(column().w_8().text_no_wrap().text_xs().child(text(move |cx| "=".repeat(1 + 3 * cx[bar] as usize)))),
         )
         .child(div().paint(move |cx, c, b| {
             let v = cx[wave] as f32;
@@ -144,7 +144,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .h_48()
                 .overflow_y_scroll()
                 .border_1()
-                .child(keyed(move |cx| rows.get(cx).into_iter().map(|row| (row.0, row)).collect(), |row| {
+                .child(keyed(move |cx| rows.get(cx).into_iter().map(|row| (row.0, row)), |row| {
                     let item = row.item;
                     let id = row.cx.ctx()[item].0;
                     rx::row().items_center()
@@ -601,7 +601,7 @@ fn long_lists_repaint_exactly() {
         let tall = cx.derive(move |cx| t.get(cx));
         column()
             .p_2()
-            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(keyed(move |cx| r.get(cx).into_iter().map(|row| (row.0, row)).collect(), move |row| {
+            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(keyed(move |cx| r.get(cx).into_iter().map(|row| (row.0, row)), move |row| {
                 let item = row.item;
                 let id = row.cx.ctx()[item].0;
                 rx::row().items_center()
@@ -842,5 +842,113 @@ fn the_js_decoder_reads_frames_as_the_grammar_does() {
     match std::process::Command::new("node").arg(&script).arg(&path).output() {
         Ok(out) => assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
         Err(error) => eprintln!("skipping the JS decoder check: no node ({error})"),
+    }
+}
+
+/// Rows shifted by layout alone, each frame checked: a spacer above them
+/// changes height at random, so every row below moves whole (the same size
+/// elsewhere, nothing reordered). That damages where each row was and where
+/// it is without a unit-by-unit comparison. Fractional pixel scales and
+/// fractional shifts included.
+#[test]
+fn moved_rows_repaint_exactly() {
+    for (seed, scale) in [(3u64, 1.0f32), (5, 1.5), (7, 2.25)] {
+        // The first item is the spacer, keyed by its height in quarter pixels.
+        let order = rx::HostCell::new(core::iter::once(1000u32).chain(0..30).collect::<Vec<_>>());
+        let o = order.clone();
+        let mut app = WebApp::rx(360.0, 640.0, move |_| {
+            column().gap(px(3.0)).p(px(5.5)).each(move |cx| o.get(cx), |id: &u32| *id, |rx::Row { cx, item }| {
+                let id = cx[item];
+                if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
+                rx::row().h(px(17.0 + (id % 3) as f32)).px(px(4.0)).bg(rgb(0x306090 + id * 0x050000)).rounded(px(3.0))
+                    .child(label(format!("Row {id} — moved")).text_color(rgb(0xffffff)))
+                    .into()
+            }).into()
+        });
+        app.set_pixel_scale(scale);
+        app.check_frames();
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut now = 0.0;
+        for _ in 0..60 {
+            // Whole pixels or quarters, up or down.
+            let quarters = if rng.below(2) == 0 { rng.below(40) * 4 } else { rng.below(160) };
+            order.set(core::iter::once(1000 + quarters as u32).chain(0..30).collect());
+            now += 16.0;
+            let _ = app.frame(now);
+        }
+    }
+}
+
+/// Demand-driven paint (`FRAMEWORK.md` §12): a list six screens long builds
+/// the segments of rows near the screen only; scrolling to the bottom in
+/// steps builds the others as they come near, and every frame matches a
+/// full repaint (rows that waited too long would be missing from it).
+#[test]
+fn far_rows_paint_when_they_come_near() {
+    for scale in [1.0f32, 1.5, 2.25] {
+        let mut app = WebApp::rx(300.0, 400.0, |_| {
+            column().id(Ids::List).w(px(280.0)).h(px(400.0)).overflow_y_scroll()
+                .each(|_| 0..300u32, |i| *i, |rx::Row { cx, item }| {
+                    let i = cx[item];
+                    rx::row().h(px(20.0)).bg(rgb(0x204060 + i * 0x000101)).child(label(format!("Row {i}"))).into()
+                })
+                .into()
+        });
+        app.set_pixel_scale(scale);
+        app.check_frames();
+        let mut now = 0.0;
+        let _ = app.frame(now);
+        for _ in 0..40 {
+            app.harness().scroll(Ids::List, 150.0);
+            now += 16.0;
+            let _ = app.frame(now);
+        }
+        for _ in 0..10 {
+            app.harness().scroll(Ids::List, -600.0);
+            now += 16.0;
+            let _ = app.frame(now);
+        }
+    }
+}
+
+/// Local segments (`FRAMEWORK.md` §6.4): rows that a taller spacer moves by
+/// whole device pixels keep their segments, moved, rather than rebuilding
+/// them; every frame still matches a full repaint. A row whose size changed
+/// rebuilds its own.
+#[test]
+fn rows_moved_by_whole_pixels_keep_their_segments() {
+    for scale in [1.0f32, 2.0] {
+        // The first item is the spacer, keyed by its height in quarter pixels.
+        let order = rx::HostCell::new(core::iter::once(1010u32).chain(0..20).collect::<Vec<_>>());
+        let tall = rx::HostCell::new(None::<u32>);
+        let (o, t) = (order.clone(), tall.clone());
+        let mut app = WebApp::rx(360.0, 640.0, move |cx| {
+            let tall = cx.derive(move |cx| t.get(cx));
+            column().gap(px(3.0)).p(px(4.0)).each(move |cx| o.get(cx), |id: &u32| *id, move |rx::Row { cx, item }| {
+                let id = cx[item];
+                if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
+                rx::row().id(Ids::Row(id)).style_with(move |cx, s| if cx[tall] == Some(id) { s.h(px(30.0)) } else { s.h(px(18.0)) }).px(px(4.0)).bg(rgb(0x306090)).rounded(px(3.0))
+                    .child(label(format!("Row {id}")).text_color(rgb(0xffffff)))
+                    .into()
+            }).into()
+        });
+        app.set_pixel_scale(scale);
+        app.check_frames();
+        let mut now = 0.0;
+        let _ = app.frame(now);
+        let _ = app.harness().work();
+        // Four whole logical pixels taller: every row moves by whole pixels.
+        order.set(core::iter::once(1026u32).chain(0..20).collect());
+        now += 16.0;
+        let _ = app.frame(now);
+        let work = app.harness().work();
+        assert!(work.reused >= 20, "scale {scale}: the moved rows keep their segments: {work:?}");
+        // A taller row: it rebuilds (its size is part of its segment's key),
+        // the rows after it move and keep theirs.
+        tall.set(Some(3));
+        now += 16.0;
+        let _ = app.frame(now);
+        let work = app.harness().work();
+        assert!(work.reused >= 15 && work.painted > work.reused, "scale {scale}: {work:?}");
     }
 }

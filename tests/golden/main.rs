@@ -21,6 +21,13 @@
 //! read as the container's inner height less the item's margins; a column
 //! reads it as a share of the free space, and CSS has no such height.
 //!
+//! Every corpus was re-recorded on 2026-12-02 when a stack's content size
+//! moved to summing its children's extents in exact layout units (1/64 px,
+//! `FRAMEWORK.md` §7) instead of a float sum in child order. Checked before
+//! re-recording: every ratcheted Chrome conformance fixture still passed
+//! (2,953), and the differential fuzzers (incremental against full solves)
+//! passed; the frames that changed differ by the rounding of those sums.
+//!
 //! ```sh
 //! cargo test --test golden              # verify
 //! cargo test --test golden -- --record  # rewrite (only meaningful with the full solver)

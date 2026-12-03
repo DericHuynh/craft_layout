@@ -5,7 +5,9 @@
 //! (`text::outline::cover`); glyph records are kept per glyph.
 //!
 //! Drawn: boxes (solid and linear fills, rounded corners, borders), text,
-//! images, rectangular clips, group opacity and shifts. Not drawn: box
+//! images, rectangular clips, group opacity (a translucent subtree is
+//! drawn into a line of its own, then faded onto the line below, as CSS
+//! `opacity` does) and shifts. Not drawn: box
 //! shadows, paths and icons (a small display's UI is boxes, text and
 //! images); transforms other than shifts are ignored.
 
@@ -16,6 +18,7 @@ use crate::style::{Background, Rgba};
 use crate::text::outline::{self, Record};
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 
 /// Glyph records, built on first use and kept: a display shows few
 /// distinct glyphs.
@@ -77,13 +80,27 @@ fn fill_at(background: &Background, b: &Bounds, x: f32, y: f32) -> Rgba {
     }
 }
 
+/// `src` at `alpha` over `dst`. Lines hold premultiplied color, so a
+/// layer's line starts transparent and is composited whole (`fade_onto`).
 fn blend(dst: &mut Rgba, src: Rgba, alpha: f32) {
     let a = (src.a * alpha).clamp(0.0, 1.0);
     if a <= 0.0 { return; }
     dst.r = src.r * a + dst.r * (1.0 - a);
     dst.g = src.g * a + dst.g * (1.0 - a);
     dst.b = src.b * a + dst.b * (1.0 - a);
-    dst.a = 1.0;
+    dst.a = a + dst.a * (1.0 - a);
+}
+
+/// A layer's line (premultiplied) faded to `opacity` onto `dst`.
+fn fade_onto(dst: &mut [Rgba], layer: &[Rgba], opacity: f32) {
+    for (d, s) in dst.iter_mut().zip(layer) {
+        let a = s.a * opacity;
+        if a <= 0.0 { continue; }
+        d.r = s.r * opacity + d.r * (1.0 - a);
+        d.g = s.g * opacity + d.g * (1.0 - a);
+        d.b = s.b * opacity + d.b * (1.0 - a);
+        d.a = a + d.a * (1.0 - a);
+    }
 }
 
 /// One line of the display, as a [`Backend`](crate::paint::Backend): it
@@ -94,18 +111,57 @@ struct Line<'a, 'o> {
     pixels: &'a mut [Rgba],
     glyphs: &'a mut Glyphs,
     outline: &'a mut (dyn FnMut(u32, u32) -> Rc<[f32]> + 'o),
+    /// The open clips, transforms and layers, innermost last; a layer
+    /// draws into `layers[n]` until it closes.
+    open: Vec<Option<(usize, f32)>>,
+    /// Lines for open layers, kept across lines and frames.
+    layers: &'a mut Vec<Vec<Rgba>>,
+    /// How many of `layers` are in use.
+    depth: usize,
+}
+
+impl Line<'_, '_> {
+    /// Where drawing goes: the innermost open layer's line, else the
+    /// display's.
+    fn target(&mut self) -> &mut [Rgba] {
+        match self.depth {
+            0 => &mut *self.pixels,
+            n => &mut self.layers[n - 1][..self.width],
+        }
+    }
 }
 
 impl crate::paint::Backend for Line<'_, '_> {
+    fn push(&mut self, op: &PaintOp, _: &crate::paint::Open) {
+        let PaintOp::PushLayer { opacity } = op else { self.open.push(None); return };
+        if self.layers.len() == self.depth { self.layers.push(alloc::vec![Rgba::TRANSPARENT; self.width]); }
+        let layer = &mut self.layers[self.depth];
+        layer.resize(self.width, Rgba::TRANSPARENT);
+        layer.fill(Rgba::TRANSPARENT);
+        self.depth += 1;
+        self.open.push(Some((self.depth, opacity.clamp(0.0, 1.0))));
+    }
+
+    fn pop(&mut self, _: &crate::paint::Open) {
+        let Some(Some((depth, opacity))) = self.open.pop() else { return };
+        self.depth = depth - 1;
+        let width = self.width;
+        let layer = core::mem::take(&mut self.layers[depth - 1]);
+        fade_onto(self.target(), &layer[..width], opacity);
+        self.layers[depth - 1] = layer;
+    }
+
     fn draw(&mut self, op: &PaintOp, planes: &crate::text::GlyphPlanes, open: &crate::paint::Open) {
-        let (width, line) = (self.width, &mut *self.pixels);
+        let width = self.width;
         let py = self.y as f32 + 0.5;
         let (x0, y0, x1, y1) = (open.clip.x, open.clip.y, open.clip.right(), open.clip.bottom());
         if py < y0 || py >= y1 { return; }
-        let alpha = open.alpha;
+        // Layers are composited on `pop`: their opacity is not this one's.
+        let alpha = 1.0;
         match op {
             PaintOp::Quad { bounds: b, background: fill, border, border_color, radius, opacity, .. } => {
                 if py < b.y - 1.0 || py > b.bottom() + 1.0 { return; }
+                let line = self.target();
                 let (from, to) = ((b.x.max(x0) - 1.0).max(0.0) as usize, ((b.right().min(x1)) + 1.0).min(width as f32) as usize);
                 let bw = border[0].max(border[1]).max(border[2]).max(border[3]);
                 let inner = Bounds::new(b.x + border[3], b.y + border[0], b.width - border[1] - border[3], b.height - border[0] - border[2]);
@@ -131,6 +187,8 @@ impl crate::paint::Backend for Line<'_, '_> {
                     let (gx, gy) = (planes.x[g], planes.y[g]);
                     // A glyph reaches at most its size above and below its baseline.
                     if py < gy - s * 1.2 || py > gy + s * 0.5 { continue; }
+                    // The target and the glyph cache, borrowed apart.
+                    let line: &mut [Rgba] = match self.depth { 0 => &mut *self.pixels, n => &mut self.layers[n - 1][..width] };
                     let Some(record) = self.glyphs.record(*font, planes.ids[g], &mut *self.outline) else { continue };
                     // Ems, y up, to pixels, y down.
                     let ly = (gy - py) / s;
@@ -149,6 +207,7 @@ impl crate::paint::Backend for Line<'_, '_> {
                 let id = crate::image::ImageId(*image);
                 let (Some((w, h)), Some(pixels)) = (crate::image::size(id), crate::image::pixels(id)) else { return };
                 let iy = (((py - b.y) / b.height * h as f32) as usize).min(h as usize - 1);
+                let line = self.target();
                 for x in (b.x.max(x0).max(0.0) as usize)..(b.right().min(x1).min(width as f32) as usize) {
                     let ix = (((x as f32 + 0.5 - b.x) / b.width * w as f32) as usize).min(w as usize - 1);
                     let p = &pixels[(iy * w as usize + ix) * 4..][..4];
@@ -179,9 +238,13 @@ pub fn render_lines(
     assert!(line.len() >= width, "the line buffer holds a whole line");
     let line = &mut line[..width];
     let screen = Bounds::new(0.0, 0.0, width as f32, height as f32);
+    // A line per open layer, made when a layer first opens and reused.
+    let mut layers: Vec<Vec<Rgba>> = Vec::new();
+    // Premultiplied, as the lines are.
+    let ground = Rgba { r: background.r * background.a, g: background.g * background.a, b: background.b * background.a, a: background.a };
     for y in 0..height {
-        line.fill(background);
-        scene.replay(&mut Line { y, width, pixels: &mut *line, glyphs: &mut *glyphs, outline: &mut *outline }, screen, 1.0);
+        line.fill(ground);
+        scene.replay(&mut Line { y, width, pixels: &mut *line, glyphs: &mut *glyphs, outline: &mut *outline, open: Vec::new(), layers: &mut layers, depth: 0 }, screen, 1.0);
         emit(y, line);
     }
 }

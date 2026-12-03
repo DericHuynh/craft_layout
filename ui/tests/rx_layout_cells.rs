@@ -22,7 +22,7 @@ fn the_offset_cell_follows_scrolling_and_writing_it_scrolls_clamped() {
         let target = cx.bounds_cell();
         div()
             .child(div().id(Ids::List).h(px(VIEW)).w(px(200.0)).scroll_offset(offset)
-                .child(each(|_| (0..100u32).collect(), |i| *i, move |row| {
+                .child(each(|_| 0..100u32, |i| *i, move |row| {
                     let i = row.cx.ctx()[row.item];
                     let mut el = div().id(Ids::Row(i)).h(px(ROW)).child(rx::label(&format!("row {i}")));
                     if i == 60 { el = el.bounds_in_content(target); }

@@ -16,7 +16,7 @@ struct Clock {
     now: Cell<f64>,
 }
 
-ui_local! {
+crate::local::window_local! {
     static CLOCK: Clock = Clock::default();
 }
 
@@ -69,13 +69,8 @@ impl Future for Sleep {
     }
 }
 
-/// One window's UI clock and timers (`window::Window`).
-pub(crate) struct Saved { timers: Vec<(f64, Waker)>, now: f64 }
-
-pub(crate) fn save() -> Saved {
-    CLOCK.with(|c| Saved { timers: core::mem::take(&mut *c.timers.borrow_mut()), now: c.now.replace(0.0) })
-}
-
-pub(crate) fn restore(s: Saved) {
-    CLOCK.with(|c| { *c.timers.borrow_mut() = s.timers; c.now.set(s.now); });
+impl crate::local::Exchange for Clock {
+    fn exchange(&self, other: Self) -> Self {
+        Clock { timers: RefCell::new(self.timers.replace(other.timers.into_inner())), now: Cell::new(self.now.replace(other.now.into_inner())) }
+    }
 }

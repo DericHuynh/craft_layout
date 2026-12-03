@@ -176,7 +176,7 @@ Each principle answers a finding in section 1.
    - Border-box everywhere.
    - No margin collapse: the engine's `Block` flow is never used for craft_ui
      elements, and we keep it that way.
-   - `z_index` works on everything.
+   - `z_order` works on everything.
    - Truncation works without `overflow`.
    - Alignment uses logical start and end.
    - Two-axis values are always (x, y).
@@ -788,65 +788,67 @@ each is written once against recipes, messages, keys and actions.
 
 ## 5a. Lessons from the CSS WG's own mistakes
 
-The CSS Working Group keeps an [incomplete list of mistakes](https://wiki.csswg.org/ideas/mistakes)
-it would fix with a time machine (48 items, checked 2026-11-29), and idea pages on
-[margin collapsing](https://wiki.csswg.org/ideas/margin-collapsing),
-[gap rules](https://wiki.csswg.org/ideas/gutter-styling) and
-[hyphenation](https://wiki.csswg.org/ideas/hyphenation). Craft has no stylesheet
-syntax and no compatibility debt, so it must not repeat them. Every item, by where it
-stands:
+The CSS Working Group keeps an
+[incomplete list of mistakes](https://wiki.csswg.org/ideas/mistakes) it would fix
+with a time machine. Rechecked item by item against the code on 2026-12-02; the list
+had 50 items. Craft has no stylesheet syntax and no compatibility debt, so it must
+not repeat them.
 
-**Not applicable: craft has no CSS syntax.** Unicode-range microsyntax and its
-tokenization, `@import` deduping, comments in the object model, `!important`, selector
-error recovery, combinator spellings (`>>`, `++`), `:link`/`:any-link`, `:empty`,
-`::placeholder` naming, quoted font names in the `font` shorthand, mixing the `span`
-keyword with identifiers, `rgba()`/`hsla()` duplicates, `animation-iteration-count`,
-`list-style`/`display`/blend-mode/`shape-outside` names, `vertical-align` on cells and
-its `middle`, `text-orientation`, counter-clockwise logical shorthands. Conditions are
-typed keys (E), resolution order is declaration order with no `!important` (E), spans
-are numbers, areas are `AreaKey`s.
+Status key:
+- **Avoided:** the model never had the mistake.
+- **Fixed:** it had it, and no longer does.
+- **N/A:** the feature doesn't exist in craft.
+- **Kept:** a deliberate decision, with the reason given.
 
-**Already avoided (checked in the code):**
-- *Percentage heights in auto situations.* `Frac` children of a content-sized parent are
-  solved as an equation (size = fixed ÷ (1 − Σ fractions)); `Fill` is fill-available.
-- *`box-sizing` defaults to content-box.* Engine sizes are border boxes.
-- *Margins collapsing through a box, and the min/max-height rules.* UI blocks are
-  vertical stacks: margins never collapse (the engine's CSS block flow exists only for
-  conformance).
-- *`z-index` only on positioned elements; tables and `overflow: scroll` not forming
-  stacking contexts.* `z_index` orders an element among its siblings, on any element, so
-  every element is its own stacking context.
-- *Absolutely positioned replaced elements not stretching between opposite insets.* Both
-  insets make any element `Fill`.
-- *`flex-basis` versus `width`.* G: an auto width uses the basis; an explicit width is
-  inflexible unless `flex_shrink()` opts in.
-- *`text-overflow` depends on `overflow`.* The ellipsis applies whenever set, without a clip.
-- *`line-height: <percentage>` inherits as a length.* A relative leading resolves per
-  element; a text size brings its own leading.
-- *`background-size`/`translate()` with one value not duplicating.* `scale(f)` sets both axes.
-- *`size` not being the `width`+`height` shorthand.* `size(len)` is.
-- *Arbitrary X11 color names.* Colors are `ColorToken` keys and hex values.
+Tests are in `tests/css_mistakes.rs`, named `mNN_...` by item number.
 
-**Fixed by the phases (decisions, binding on H, I and J):**
-- *`white-space` carrying line wrapping, and `overflow-wrap` existing separately* (I).
-  One `TextWrap` setting, separate from whitespace: `Words` (break at opportunities, a
-  word wider than the line overflows), `Anywhere` (also inside words; today's default),
-  `None`, `Balance`, `Pretty`. Whitespace handling is its own setting.
-- *`hyphens` named `hyphens`; authors cannot tell whether hyphenation works* (I).
-  `hyphenate(Hyphenate::{None, Manual, Auto})`, `Manual` honoring soft hyphens; whether
-  `Auto` is available for a language is a query, so justification can depend on it.
-- *Font names as unquoted strings; unicode-range microsyntax* (I). Font stacks are typed
-  `FontFamily` keys; fallback coverage is `RangeInclusive<char>` values.
-- *`rgb()` without alpha, and one function per color space* (J). One constructor per
-  space (`oklch(l, c, h)`, `rgb`), alpha through `.alpha(a)` on any color.
-- *`nowrap` instead of `no-wrap`.* Craft spells it `no_wrap` everywhere (`flex_no_wrap`,
-  `whitespace_no_wrap`, the `no_wrap` text style); GPUI's `nowrap` names are gone.
-- *Table layout should be sane* (H). Tables are grids with templates and content
-  tracks: one track algorithm, no separate table layout.
-- *Gap rules* (H, from the gap-rules page, done): a rule's extent around spanning items
-  is an explicit choice (`RuleExtent::Segmented` by default, `Full`), insets are lengths
-  only, row rules paint over column rules in a fixed documented order, rules paint
-  below the items. Per-gap styling by a typed index is left for later.
+| # | Mistake | Status |
+|---|---|---|
+| 1 | Line wrapping put in `white-space` | **Fixed.** Wrapping is one setting, `text_wrap` / `text_balance` / `text_pretty` / `text_no_wrap`, the last call winning, apart from whitespace. The `whitespace_*` builders are gone. Test: `m01_m03`. |
+| 2 | Percentage heights undefined in auto contexts | **Avoided.** A share of a content-sized parent is solved for: size = fixed ÷ (1 − Σ shares). `Fill` is fill-available. Test: `m02`. |
+| 3 | `overflow-wrap` as a separate property | **Fixed** with 1: no second wrapping setting. |
+| 4, 5 | unicode-range microsyntax | **N/A**: no syntax. |
+| 6 | Unquoted font names in `font` | **N/A**: `font_family(name)` takes a value, with no shorthand to parse. |
+| 7 | `@import` not deduplicated | **N/A**. |
+| 8 | Comments everywhere | **N/A**. |
+| 9 | `!important` | **N/A**: no specificity. Precedence is the documented layer order (`Element` rustdoc). |
+| 10 | Selector error recovery | **N/A**: conditions are typed keys, checked at compile time. |
+| 11 | Combinator spellings | **N/A**. |
+| 12 | `:empty` | **N/A**: there is no "empty" state. |
+| 13 | `:link` vs `:any-link` | **N/A**. |
+| 14 | `:placeholder-shown` should be `:placeholder` | **Fixed**: `State::Placeholder`, formerly `PlaceholderShown`. |
+| 15, 16 | Margins collapsing | **Avoided**: margins never collapse. The engine's CSS block flow exists only for conformance. Test: `m15_m16`. |
+| 17 | Table layout | **Avoided**: tables are grids, with one track algorithm. |
+| 18 | Tables not forming stacking contexts | **Avoided**: every element is its own stacking context. Test: `m18_m24_m39`. |
+| 19 | `table-layout: fixed; width: auto` | **N/A**. |
+| 20 | `nowrap` instead of `no-wrap` | **Avoided**: `text_no_wrap`, `flex_no_wrap`. |
+| 21 | `animation-iteration-count` naming | **N/A**: there are no repeat counts. |
+| 22, 23 | `vertical-align` on cells, and its `middle` | **N/A**: alignment uses `items_*`, `align_x` and `align_y`. |
+| 24 | `z-index` should be `z-order` and work everywhere | **Fixed**: `z_order` (formerly `z_index`), on any element. Test: `m18_m24_m39`. |
+| 25 | `currentColor` without a dash | **N/A**. |
+| 26 | `border-radius` should be "corner" radius | **Avoided**: `rounded_*`, `corner_shape`. |
+| 27 | `list-style` naming | **N/A**. |
+| 28 | `display` should be `display-type` | **Avoided**: no `display` builder. The arrangement comes from the constructor (`row`, `column`, `grid`). |
+| 29 | Blend-mode property names | **N/A**. |
+| 30 | `shape-outside` read as clipping | **Avoided**: `follow_shape()` says what it does, which is text following the shape. |
+| 31 | `hyphens` should be `hyphenate` | **N/A** for now: there is no hyphenation. When it's added, it will be called `hyphenate`. |
+| 32 | `size` should be the `width`+`height` shorthand | **Avoided**: `size(len)` is exactly that. |
+| 33–35 | Arbitrary X11 color names | **Avoided**: colors are `ColorToken`s, which a theme can override, and the `tw` palette is regular. |
+| 36 | `text-overflow` depending on `overflow` | **Avoided**: an ellipsis applies whenever set, with or without a clip. Test: `m36`. |
+| 37 | `flex-basis` vs `width` | **Avoided**: an auto width uses the basis; an explicit width is inflexible unless `flex_shrink()` opts in. Test: `m37`. |
+| 38 | Flex weights as bare numbers, not `fr` | **Kept.** A sequence item's `grow(n)` and a grid track's `Track::fr(n)` divide free space the same way. The two keep separate names because one is an item property and the other a track definition. |
+| 39 | `overflow: scroll` not a stacking context | **Avoided**: see 18. |
+| 40 | The `span` keyword mixed with identifiers | **Avoided**: spans are numbers (`col_span(2)`, `span(cols, rows)`); areas are `AreaKey`s. |
+| 41 | `box-sizing` defaulting to content-box | **Avoided**: sizes are border boxes. Test: `m41`. |
+| 42 | `background-repeat` defaulting to repeat | **N/A**: there are no background images; an image fills its box once. |
+| 43 | One-value `background-size` and `translate()` not duplicating | **Avoided**: `size(len)` and `visual_scale(f)` set both axes. Test: `m43`. |
+| 44 | Two-axis values in inconsistent orders | **Avoided**: every two-axis API is horizontal first (`translate(x, y)`, `span(cols, rows)`, `grid_cell(col, row)`), and no API takes four sides at once. |
+| 45 | Four-value shorthands clockwise rather than logical | **N/A**: sides are set one builder each (`pt_*`, `px_*`). |
+| 46 | Absolute boxes not stretching between opposite insets | **Fixed** (2026-12-02). An out-of-flow `Fill` is the parent's box less its margins, in the engine (`sizing_finish::parent_extent_in`, `prepare_leaf`, and the batch fast paths, now `ParentFillMargins`). An element with both insets in pixels stretches between them. Test: `m46`. |
+| 47 | `text-orientation` initial value | **N/A**: no vertical writing modes. |
+| 48 | Flexbox alignment relative to `flex-flow` | **Fixed**: `align_x` and `align_y` align by physical axis whatever the direction. `justify_*` and `items_*` remain, relative to the direction. Test: `m48`. |
+| 49 | `line-height: <percentage>` inheriting as a length | **Avoided**: a relative leading resolves per element. Test: `m49`. |
+| 50 | `rgba()` and `hsla()` as separate functions | **Fixed**: `rgba` is gone. There is one constructor per space (`rgb`, `oklch`), with alpha on any color via `.with_alpha(a)`. |
 
 ## 5b. Primitives and one combining rule (2026-11-29)
 

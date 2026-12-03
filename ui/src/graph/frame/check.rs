@@ -107,7 +107,9 @@ impl Graph {
         }
         let segment = compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale);
         let mut scene = Scene::default();
-        let offset = place.offset(self.scale);
+        // Where its operations land: at its origin (`Segment::landing`),
+        // under its place's shift, folded as `Scene::resolved` folds it.
+        let at = segment.landing(self.scale);
         // Its own units draw through its rotation, if it has one.
         let parent = place;
         let own = super::own_place(parent, data, super::layout_bounds(&self.tree, el), self.scale);
@@ -116,9 +118,11 @@ impl Graph {
         segment.units(&mut units);
         // The clips as the resolved frame draws them.
         let resolved_clips: Rc<[PaintOp]> = Scene { ops: place.clips.to_vec(), glyphs: Default::default() }.resolved(self.scale).ops.into();
+        scene.ops.push(PaintOp::Shift { x: parent.shift.0, y: parent.shift.1 });
         for index in 0..segment.ops.len() {
-            super::append_op(&mut scene, &segment, index, offset);
+            super::append_op(&mut scene, &segment, index, at);
         }
+        let scene = scene.resolved(self.scale);
         // `scene` holds this segment's units in order, as drawn.
         for ((op, glyph, _), unit) in scene_units(&scene).into_iter().zip(&units) {
             // Units with no footprint draw nothing, but the replay holds them.
@@ -165,7 +169,7 @@ impl Graph {
             // its bounds and its children's extents rotated.
             let rotate = |r: IRect| super::rotation_at(&self.tree, el, self.scale).map_or(r, |m| m.rect(r));
             let own = data.extent.get();
-            if let Some(bounds) = super::device_bounds(&self.tree, el, self.scale)
+            if let Some(bounds) = super::device_bounds(&self.tree, el, data, self.scale)
                 && !damage::is_empty(&bounds)
                 && !damage::includes_rect(&own, &rotate(bounds))
             {
@@ -267,6 +271,11 @@ fn subsequence<T: PartialEq>(part: &[T], whole: &[T]) -> Result<(), usize> {
 /// a full repaint.
 pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, frame: &Frame) -> Result<(), String> {
     for (el, fresh) in &after.segments {
+        // A segment that waits (demand-driven paint) is checked when it is
+        // built; until then it lies outside every damage rectangle.
+        if graph.data(*el).is_some_and(|data| data.stale) {
+            continue;
+        }
         let cached = graph.data(*el).map(|data| &data.segment);
         if cached != Some(fresh) {
             return Err(format!("stale segment for {el:?}: cached {cached:?}, fresh {fresh:?}"));
