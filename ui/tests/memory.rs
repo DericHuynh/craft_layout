@@ -191,7 +191,7 @@ fn per_layout_node() -> f64 {
         }
         let built = live();
         TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
-        let stats = tree.solve_layout(craft_layout::Xy::new(800.0, 600.0)).unwrap();
+        let stats = tree.solve_layout(craft_layout::Xy::new(craft_layout::Lu::px(800), craft_layout::Lu::px(600))).unwrap();
         TRACK.store(0, Ordering::Relaxed);
         println!("  n={n}: scheduled slots per node {:.2}, edges per node {:.2}", stats.slots as f64 / n as f64, stats.edges as f64 / n as f64);
         if n == 4000 {

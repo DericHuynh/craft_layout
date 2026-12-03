@@ -61,13 +61,18 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     }
 
     /// A reframed node is laid out as its own box centred in its slot: the
-    /// insets from the slot to that box, `(slot − own) / 2` on each axis
-    /// (negative where its box reaches past the slot).
+    /// insets from the slot to that box on each axis, `[start, end]`, the
+    /// start `(slot − own) / 2` and the end the rest, so the box keeps its
+    /// size exactly (negative where its box reaches past the slot).
     #[inline(always)]
-    fn turn_insets(&self, id: T::NodeId) -> Option<[Num; 2]> {
-        let [sw, sh] = self.slot_of(id)?;
-        let [w, h] = crate::placement_adapter::size(self.tree, id);
-        Some([(sw - w) * Num::HALF, (sh - h) * Num::HALF])
+    fn turn_insets(&self, id: T::NodeId) -> Option<[[Num; 2]; 2]> {
+        let slot = self.slot_of(id)?;
+        let own = crate::placement_adapter::size(self.tree, id);
+        Some([0, 1].map(|axis| {
+            let spare = slot[axis] - own[axis];
+            let start = spare * Num::HALF;
+            [start, spare - start]
+        }))
     }
 }
 
@@ -108,7 +113,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
     fn snap(&self, [[left, right], [top, bottom]]: placement_node::Edges) -> placement_node::Edges {
         match self.snapper() {
             Some(snapper) => {
-                let [left, right, top, bottom] = snapper.snap_units([left, right, top, bottom]);
+                let [left, right, top, bottom] = snapper.snap([left, right, top, bottom]);
                 [[left, right], [top, bottom]]
             }
             None => [[left, right], [top, bottom]],
@@ -122,20 +127,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
     fn write(&mut self, node: T::NodeId, absolute: placement_node::Edges, local: placement_node::Edges) {
         // A turned node shows its own box, centred in its slot.
         let (absolute, local) = match self.turn_insets(node) {
-            Some([dx, dy]) => {
-                let inset = |[[l, r], [t, b]]: placement_node::Edges| [[l + dx, r - dx], [t + dy, b - dy]];
+            Some([[x0, x1], [y0, y1]]) => {
+                let inset = |[[l, r], [t, b]]: placement_node::Edges| [[l + x0, r - x1], [t + y0, b - y1]];
                 (self.snap(inset(absolute)), inset(local))
             }
             None => (absolute, local),
         };
-        if let Some(snapper) = self.snapper() {
-            let [[left, right], [top, bottom]] = absolute;
-            let [[local_left, local_right], [local_top, local_bottom]] = local;
-            let ([left, right, top, bottom], [local_left, local_right, local_top, local_bottom]) =
-                snapper.publish_pair([left, right, top, bottom], [local_left, local_right, local_top, local_bottom]);
-            self.tree.write_output_rect(node, Xy::new([left, right], [top, bottom]), Xy::new([local_left, local_right], [local_top, local_bottom]));
-            return;
-        }
         crate::placement_adapter::publish(self.tree, node, absolute, local);
     }
 
@@ -213,7 +210,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_ba
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_batch::BatchTarget<T::NodeId, [Num; 4]> for NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline]
     fn snap(&mut self, edges: &mut [[Num; 4]]) {
-        if let Some(snapper) = self.snapper() { snapper.snap_many_units(edges); }
+        if let Some(snapper) = self.snapper() { snapper.snap_many(edges); }
     }
 
     #[inline]
@@ -248,13 +245,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn contour_start(previous: crate::geometry::Outline, previous_rect: placement_node::Edges, outline: crate::geometry::Outline, rect: placement_node::Edges, x: bool, earlier: Option<Num>) -> Num {
-        let published = |rect: placement_node::Edges| rect.map(|range| range.map(crate::units::to_f32));
-        crate::units::from_px(crate::geometry::contour_start_after(previous, published(previous_rect), outline, published(rect), x, earlier.map(crate::units::to_f32)))
+        crate::geometry::contour_start_after(previous, previous_rect, outline, rect, x, earlier)
     }
 
     #[inline(always)]
     fn furthest_end(earlier: Option<Num>, rect: placement_node::Edges, x: bool) -> Option<Num> {
-        crate::geometry::furthest_end(earlier.map(crate::units::to_f32), rect.map(|range| range.map(crate::units::to_f32)), x).map(crate::units::from_px)
+        crate::geometry::furthest_end(earlier, rect, x)
     }
 
     #[inline(always)]
@@ -360,7 +356,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         };
         let row = if row.is_finite() && row >= Num::ZERO { row.whole() as u32 } else { 0 };
         let (tracks, gap) = crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row);
-        Some((tracks, crate::units::from_px(gap)))
+        Some((tracks, (gap)))
     }
 
     fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, Num) {
@@ -371,7 +367,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         // that chains its items, as sizing read it.
         let column = crate::solve::Solve::item_column(self.tree, grid);
         let (tracks, gap) = crate::sizing_finish::subgrid_of(params, parent.as_ref(), column);
-        (tracks, crate::units::from_px(gap))
+        (tracks, (gap))
     }
 
     #[inline(always)]
@@ -458,7 +454,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
             // as sizing reads them (`geometry::box_insets`); one by one, its
             // middle items' cross insets (`geometry::middle_insets`).
             let size = crate::placement_adapter::size(self.tree, id);
-            style.padding = crate::geometry::box_insets(params, size.map(crate::units::to_f32)).map(crate::units::px_pair);
+            style.padding = crate::geometry::box_insets(params, size);
             // Not when a sibling can be pulled out of the band (`sizing_finish::pulled`).
             let pulled = match params.children_layout {
                 ChildrenLayout::Sequence { axis, .. } => {
@@ -473,12 +469,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
                 }
                 _ => false,
             };
-            style.items = if pulled { None } else { crate::geometry::middle_insets(params, size.map(crate::units::to_f32)).map(crate::units::px_pair) };
+            style.items = if pulled { None } else { crate::geometry::middle_insets(params, size) };
         }
         // A turned node's children are placed in its own box, centred in its
         // slot: the slot inset by `turn_insets`.
-        if let Some([dx, dy]) = self.turn_insets(id) {
-            style.padding = [[style.padding[0][0] + dx, style.padding[0][1] + dx], [style.padding[1][0] + dy, style.padding[1][1] + dy]];
+        if let Some([[x0, x1], [y0, y1]]) = self.turn_insets(id) {
+            style.padding = [[style.padding[0][0] + x0, style.padding[0][1] + x1], [style.padding[1][0] + y0, style.padding[1][1] + y1]];
         }
         style
     }
@@ -504,12 +500,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn root_id(&self) -> T::NodeId { self.tree.root() }
 
     #[inline(always)]
-    fn pixel_scale(&mut self) -> Option<f32> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
+    fn pixel_scale(&mut self) -> Option<Num> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
 }
 
 impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
-    fn prepare_rounding(&mut self, scale: Option<f32>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
+    fn prepare_rounding(&mut self, scale: Option<Num>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -614,7 +610,7 @@ pub(crate) trait Place: Solve {
     fn place_free_node(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError> {
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
         let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement: false, tracks };
-        let placed = placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [crate::units::px_pair(parent_rect.x), crate::units::px_pair(parent_rect.y)]);
+        let placed = placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [(parent_rect.x), (parent_rect.y)]);
         let tracks = target.tracks;
         self.layout_data().content_tracks = tracks;
         placed
@@ -647,42 +643,6 @@ fn snap_rect(rect: XyRect, snapper: &Snapper) -> XyRect {
 mod pixel_grid;
 pub(crate) use pixel_grid::Snapper;
 
-/// The snapper on layout units. The rounding itself stays in `f32`
-/// (`pixel_grid`, checked natively by `proofs/pixel_rounding.py`).
-impl Snapper {
-    /// `snap` for edges in layout units: snapped as `f32` logical pixels,
-    /// the representation the device grid is defined in.
-    #[inline]
-    pub(crate) fn snap_units(&self, edges: [crate::units::Lu; 4]) -> [crate::units::Lu; 4] {
-        self.snap(edges.map(crate::units::to_f32)).map(crate::units::from_px)
-    }
-
-    /// Snapped edges as the API publishes them: snapped again in `f32`,
-    /// where the device grid's logical positions (such as 0.3 px at a
-    /// scale of 10) are representable and layout units are not.
-    #[inline]
-    pub(crate) fn publish(&self, edges: [crate::units::Lu; 4]) -> [f32; 4] {
-        self.snap(edges.map(crate::units::to_f32))
-    }
-
-    /// A snapped rectangle and its parent-local form as the API publishes
-    /// them: both from `publish`, the local one relative to the parent's
-    /// snapped origin (`absolute − local` in units).
-    #[inline]
-    pub(crate) fn publish_pair(&self, absolute: [crate::units::Lu; 4], local: [crate::units::Lu; 4]) -> ([f32; 4], [f32; 4]) {
-        let published = self.publish(absolute);
-        let [origin_x, _, origin_y, _] = self.publish([absolute[0] - local[0], absolute[0] - local[0], absolute[2] - local[2], absolute[2] - local[2]]);
-        let [left, right, top, bottom] = published;
-        (published, [left - origin_x, right - origin_x, top - origin_y, bottom - origin_y])
-    }
-
-    /// `snap_many` for edges in layout units.
-    #[inline]
-    pub(crate) fn snap_many_units(&self, rects: &mut [[crate::units::Lu; 4]]) {
-        for rect in rects.iter_mut() { *rect = self.snap_units(*rect); }
-    }
-
-}
 
 
 #[cfg(test)]
@@ -710,33 +670,20 @@ mod tests {
     }
 
     #[test]
-    fn packed_snapping_matches_scalar_rounding() {
-        let check = |edges: [f32; 4], scale: f32| {
-            let snapped = snap_rect(Xy::new([edges[0], edges[1]], [edges[2], edges[3]]), &Snapper::new(scale));
-            let actual = [snapped.x[0], snapped.x[1], snapped.y[0], snapped.y[1]];
-            for (edge, actual) in edges.into_iter().zip(actual) {
-                let expected = ((f64::from(edge) * f64::from(scale)).round() / f64::from(scale)) as f32;
-                if expected.is_nan() {
-                    assert!(actual.is_nan());
-                } else {
-                    assert_eq!(actual.to_bits(), expected.to_bits(), "edge={edge}, scale={scale}");
-                }
-            }
-        };
-
-        for scale in [0.125, 0.75, 1.0, 1.5, 2.0, f32::MIN_POSITIVE, f32::MAX] {
-            for half_pixel in [0.5, 1.5, 2.5, 127.5, 4095.5, 8_388_607.5] {
-                let edge = (half_pixel / f64::from(scale)) as f32;
-                check([edge.next_down(), edge, edge.next_up(), -edge], scale);
-            }
-            check([-0.0, f32::from_bits(1), f32::INFINITY, f32::NEG_INFINITY], scale);
-            check([f32::MAX, -f32::MAX, (1_u64 << 47) as f32, f32::NAN], scale);
-        }
-
+    fn snapping_moves_each_edge_to_a_nearest_device_pixel() {
         let mut rng = rand::rngs::StdRng::seed_from_u64(0x52_47);
         for _ in 0..10_000 {
-            let scale = f32::from_bits(rng.random_range(1..=f32::MAX.to_bits()));
-            check(core::array::from_fn(|_| f32::from_bits(rng.random())), scale);
+            let scale = Lu::from_units(rng.random_range(Lu::PER_PX / 8..=Lu::PER_PX * 4));
+            let edges: [Num; 4] = core::array::from_fn(|_| Lu::from_units(rng.random_range(-(1i64 << 40)..(1i64 << 40))));
+            let snapped = snap_rect(Xy::new([edges[0], edges[1]], [edges[2], edges[3]]), &Snapper::new(scale));
+            // A device pixel in units: `PER_PX` over the scale in pixels.
+            let device = i128::from(Lu::PER_PX) * i128::from(Lu::PER_PX) / i128::from(scale.units());
+            for (edge, actual) in edges.into_iter().zip([snapped.x[0], snapped.x[1], snapped.y[0], snapped.y[1]]) {
+                let moved = (i128::from(actual.units()) - i128::from(edge.units())).abs();
+                assert!(2 * moved <= device + 2, "edge={edge}, scale={scale}, snapped={actual}");
+            }
         }
+        let infinite = snap_rect(Xy::new([Num::NEG_INFINITY, Num::INFINITY], [Num::ZERO, Num::INFINITY]), &Snapper::new(Lu::TWO));
+        assert_eq!(infinite, Xy::new([Num::NEG_INFINITY, Num::INFINITY], [Num::ZERO, Num::INFINITY]));
     }
 }

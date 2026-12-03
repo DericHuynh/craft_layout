@@ -28,6 +28,11 @@
 //! (2,953), and the differential fuzzers (incremental against full solves)
 //! passed; the frames that changed differ by the rounding of those sums.
 //!
+//! Every corpus was re-recorded on 2026-12-03 when the API's lengths became
+//! `Lu` and a frame's hash moved to 64-bit words (an edge's units). The
+//! generator draws the same numbers, so every frame's label is unchanged,
+//! and no frame's cycle status changed.
+//!
 //! ```sh
 //! cargo test --test golden              # verify
 //! cargo test --test golden -- --record  # rewrite (only meaningful with the full solver)
@@ -69,13 +74,13 @@ fn has_negative_extent(tree: &Tree) -> bool {
     reachable(tree).iter().any(|node| {
         if tree.params(node).unwrap().disabled { return false; }
         let rect = tree.layout(node).unwrap();
-        rect.x[1] - rect.x[0] < 0.0 || rect.y[1] - rect.y[0] < 0.0
+        rect.x[1] - rect.x[0] < Lu::ZERO || rect.y[1] - rect.y[0] < Lu::ZERO
     })
 }
 
 fn hash(tree: &Tree) -> u64 {
     let mut state = 0xcbf2_9ce4_8422_2325u64;
-    let mut feed = |word: u32| {
+    let mut feed = |word: u64| {
         for byte in word.to_le_bytes() {
             state ^= u64::from(byte);
             state = state.wrapping_mul(0x0100_0000_01b3);
@@ -83,11 +88,11 @@ fn hash(tree: &Tree) -> u64 {
     };
     for node in reachable(tree) {
         let disabled = tree.params(&node).unwrap().disabled;
-        feed(u32::from(disabled));
+        feed(u64::from(disabled));
         if !disabled {
             let rect = tree.layout(&node).unwrap();
             for value in [rect.x[0], rect.x[1], rect.y[0], rect.y[1]] {
-                feed(value.to_bits());
+                feed(value.units() as u64);
             }
         }
     }
@@ -97,7 +102,7 @@ fn hash(tree: &Tree) -> u64 {
 /// The solver under test. Recording uses the full solver on a clone, so the
 /// recorded frame never depends on retained state.
 trait Solver {
-    fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame;
+    fn solve(tree: &mut Tree, window: Xy<Lu>) -> Frame;
 }
 
 fn has_cycle(tree: &Tree) -> bool {
@@ -106,7 +111,7 @@ fn has_cycle(tree: &Tree) -> bool {
 
 struct FullSolve;
 impl Solver for FullSolve {
-    fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
+    fn solve(tree: &mut Tree, window: Xy<Lu>) -> Frame {
         let mut full = tree.clone();
         full.invalidate();
         full.solve_layout_with_measure(window, measure).unwrap();
@@ -118,7 +123,7 @@ impl Solver for FullSolve {
 /// frames reuse retained state.
 struct Current;
 impl Solver for Current {
-    fn solve(tree: &mut Tree, window: Xy<f32>) -> Frame {
+    fn solve(tree: &mut Tree, window: Xy<Lu>) -> Frame {
         match tree.solve_layout_with_measure(window, measure) {
             Ok(_) if !has_cycle(tree) => Frame::Layout(hash(tree)),
             Ok(_) => Frame::Cycle(hash(tree)),
@@ -134,7 +139,7 @@ enum Tape {
 }
 
 impl Tape {
-    fn frame<S: Solver>(&mut self, label: impl FnOnce() -> String, tree: &mut Tree, window: Xy<f32>) {
+    fn frame<S: Solver>(&mut self, label: impl FnOnce() -> String, tree: &mut Tree, window: Xy<Lu>) {
         match self {
             Self::Record(out) => {
                 let frame = S::solve(tree, window);
@@ -180,7 +185,7 @@ fn single_edits<S: Solver>(tape: &mut Tape) {
     let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d);
     for &mutation in VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS) {
         for case in 0..1000 {
-            let mut window = Xy::new(800.0, 600.0);
+            let mut window = Xy::new(Lu::px(800), Lu::px(600));
             let mut tree = random_tree(&mut rng);
             tape.frame::<S>(|| format!("{mutation:?}.{case}.before"), &mut tree, window);
             mutate(&mut tree, &mut window, &mut rng, mutation, &[]);
@@ -192,7 +197,7 @@ fn single_edits<S: Solver>(tape: &mut Tape) {
 fn sequences<S: Solver>(tape: &mut Tape) {
     let mut rng = StdRng::seed_from_u64(0x9e37_79b9_7f4a_7c15);
     for sequence in 0..200 {
-        let mut window = Xy::new(800.0, 600.0);
+        let mut window = Xy::new(Lu::px(800), Lu::px(600));
         // The original fuzzer starts each sequence from the first acyclic tree.
         let mut probe = rng.clone();
         let attempts = tape.decision(&format!("seq{sequence}.attempts"), || {
@@ -229,8 +234,8 @@ fn sequences<S: Solver>(tape: &mut Tape) {
 
 fn rounding<S: Solver>(tape: &mut Tape) {
     let mut rng = StdRng::seed_from_u64(0x8e47_35ca_ec51_2f90);
-    let window = Xy::new(640.0, 480.0);
-    for (index, scale) in [None, Some(PixelScale::ONE), Some(PixelScale::new(1.25).unwrap())].into_iter().enumerate() {
+    let window = Xy::new(Lu::px(640), Lu::px(480));
+    for (index, scale) in [None, Some(PixelScale::ONE), Some(PixelScale::new(Lu::from_px(1.25)).unwrap())].into_iter().enumerate() {
         let mut tree = Tree::new();
         tree.set_pixel_scale(scale);
         let root = tree.root();
@@ -238,18 +243,18 @@ fn rounding<S: Solver>(tape: &mut Tape) {
         root_params.children_layout = ChildrenLayout::Free;
         tree.update_node_params(&root, root_params).unwrap();
         let mut groups = [
-            ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.25, lines: None },
-            ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.25, lines: Some(craft_layout::Lines::new(0.5)) },
+            ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::from_px(0.25), lines: None },
+            ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(0.25), lines: Some(craft_layout::Lines::new(Lu::HALF)) },
             // CSS block flow: a column whose margins `craft_css` collapses.
-            ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+            ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
             ChildrenLayout::Grid {
-                columns: MainAxisCellSize::Width(20.0), spacing_x: 0.25, spacing_y: 0.5,
+                columns: MainAxisCellSize::Width(Lu::px(20)), spacing_x: Lu::from_px(0.25), spacing_y: Lu::HALF,
                 main_axis: Axis::X, backfill: true, lanes: false
             },
         ]
         .map(|children_layout| {
             let group = tree
-                .add_node(&root, LayoutParams { children_layout, size: Xy::new(Size::Pixels(120.0), Size::Pixels(90.0)), ..LayoutParams::DEFAULT })
+                .add_node(&root, LayoutParams { children_layout, size: Xy::new(Size::Pixels(Lu::px(120)), Size::Pixels(Lu::px(90))), ..LayoutParams::DEFAULT })
                 .unwrap();
             let children = std::array::from_fn::<_, 4, _>(|_| {
                 tree.add_node_with_context(&group, random_params(&mut rng), rng.random_range(0..80)).unwrap()
@@ -269,10 +274,10 @@ fn rounding<S: Solver>(tape: &mut Tape) {
                 let old = &children[slot];
                 let written = raw.iter().find(|(id, _)| id == &**old).map(|(_, params)| *params);
                 let mut params = if group_index == 2 { written.unwrap() } else { *tree.params(old).unwrap() };
-                params.margin.x = [Margin::px(-0.5).unwrap(), Margin::px(0.5).unwrap()];
-                params.margin.y = [Margin::px(1.5).unwrap(), Margin::px(-0.25).unwrap()];
+                params.margin.x = [Margin::px(-Lu::HALF).unwrap(), Margin::px(Lu::HALF).unwrap()];
+                params.margin.y = [Margin::px(Lu::from_px(1.5)).unwrap(), Margin::px(Lu::from_px(-0.25)).unwrap()];
                 if frame % 3 == 0 {
-                    params.size.x = Size::Pixels(-0.0);
+                    params.size.x = Size::Pixels(Lu::ZERO);
                     tree.update_node_params(old, params).unwrap();
                     tree.move_node(old, Destination::Before(&children[(slot + 1) % children.len()])).unwrap();
                     if group_index == 2 {

@@ -337,12 +337,12 @@ fn plain_fill_share<T: Records + ?Sized>(
         let [start, end] = *params.margin.component(axis);
         if params.free_placement || params.reframed() || !matches!(*params.size.component(axis), Size::Fill)
             || params.min_size.component(axis).is_some() || params.max_size.component(axis).is_some()
-            || !start.is_zero() || !end.is_zero() || !(params.fill_weight > 0.0)
+            || !start.is_zero() || !end.is_zero() || !(params.fill_weight.0 > 0)
         {
             return None;
         }
         count = cycle_rules::add_count(count, 1);
-        weight = T::Float::add(weight, T::Float::length(params.fill_weight));
+        weight = T::Float::add(weight, params.fill_weight);
     }
     let gaps = T::Float::multiply(spacing, T::Float::max(T::Float::subtract(Num::count(count), Num::ONE), Num::ZERO));
     let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), Num::ZERO, weight);
@@ -486,11 +486,11 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         let (Size::Fill, Size::Pixels(pixels)) = (*params.size.component(axis), *params.size.component(cross)) else {
             return None;
         };
-        let pixels = T::Float::length(pixels);
+        let pixels = pixels;
         let unsupported = params.disabled | params.free_placement | params.reframed() | params.min_size.x.is_some()
             | params.min_size.y.is_some() | params.max_size.x.is_some() | params.max_size.y.is_some()
             | !crate::arrangement::lineless(&params.children_layout)
-            | !left.is_zero() | !right.is_zero() | !T::Float::finite(pixels) | (params.fill_weight != 1.0);
+            | !left.is_zero() | !right.is_zero() | !T::Float::finite(pixels) | (params.fill_weight.0 != crate::units::PER_PX);
         if unsupported || tree.first(child).is_some()
         {
             return None;
@@ -633,7 +633,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         let (Size::Fill, Size::Pixels(pixels)) = (*params.size.component(cross), *params.size.component(main)) else {
             return None;
         };
-        let pixels = T::Float::length(pixels);
+        let pixels = pixels;
         let unsupported = params.disabled | params.free_placement | params.reframed() | params.min_size.x.is_some()
             | params.min_size.y.is_some() | params.max_size.x.is_some() | params.max_size.y.is_some()
             | !crate::arrangement::lineless(&params.children_layout)
@@ -737,7 +737,7 @@ fn inherited_axis<F: FrameFloat, I>(frame: &PrepareFrame<I>, params: &LayoutPara
         return None;
     }
     let (size, increment) = if matches!(frame.stack_axis, Some(main) if main.index() == axis.index()) {
-        (F::multiply(inner, F::length(params.fill_weight)), 3)
+        (F::multiply(inner, params.fill_weight), 3)
     } else {
         let [start, end] = *params.margin.component(axis);
         (sizing_finish::inside_margins::<F>(inner, [F::margin(start), F::margin(end)]), 2)
@@ -780,14 +780,14 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
     }
     let params = tree.params(node);
     let (stack_axis, spacing) = match children_layout {
-        ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } => (Some(axis), T::Float::length(spacing)),
+        ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } => (Some(axis), (spacing)),
         _ => (None, Num::ZERO),
     };
     let pixel_fit_axis = if contained { None } else { prepare_frame::pixel_fit(params, stack_axis) };
     let fixed_cross = match if contained { None } else { prepare_frame::stack_cross_pixels::<T::Float>(params, children_layout) } {
         Some((axis, size)) => {
             let [start, end] = *tree.params(node).padding.component(axis);
-            Some((axis, T::Float::max(T::Float::subtract(size, T::Float::add(T::Float::length(start), T::Float::length(end))), Num::ZERO)))
+            Some((axis, T::Float::max(T::Float::subtract(size, T::Float::add(start, end)), Num::ZERO)))
         }
         None => None,
     };
@@ -813,8 +813,8 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
         let prepared = match inherited {
             Some(value) if value.axis.index() == axis.index() => Some(value),
             _ => match *params.size.component(axis) {
-                Size::Pixels(size) if T::Float::finite(T::Float::length(size)) && params.min_size.component(axis).is_none()
-                    && params.max_size.component(axis).is_none() => Some(KnownAxis { axis, size: T::Float::length(size), rank: 0 }),
+                Size::Pixels(size) if T::Float::finite(size) && params.min_size.component(axis).is_none()
+                    && params.max_size.component(axis).is_none() => Some(KnownAxis { axis, size: (size), rank: 0 }),
                 _ => None,
             },
         };
@@ -995,7 +995,7 @@ pub(crate) fn finish<T: Records + ?Sized>(tree: &mut T, frame: PrepareFrame<T::I
     if let Some(axis) = frame.pixel_fit_axis {
         let [padding_start, padding_end] = *tree.params(node).padding.component(axis);
         prepare_frame::publish_fit::<T::Float>(axis, frame.extent, params.image, frame.stack_axis, frame.spacing,
-            frame.n_placed_children, T::Float::add(T::Float::length(padding_start), T::Float::length(padding_end)), &mut data.flags.0, &mut data.values);
+            frame.n_placed_children, T::Float::add(padding_start, padding_end), &mut data.flags.0, &mut data.values);
         let regular = slot_index(axis, Kind::Regular);
         let size = data.values[regular];
         if params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()

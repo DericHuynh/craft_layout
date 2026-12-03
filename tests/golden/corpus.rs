@@ -7,14 +7,27 @@ use rand::Rng;
 
 pub type Tree = LayoutTree<u32>;
 
+/// A whole number of pixels from `low..high`. Drawn as the original
+/// generator drew it (an `f32`, rounded), so a seed still makes the same
+/// tree and the goldens stay comparable.
+pub fn whole(rng: &mut StdRng, low: f32, high: f32) -> Lu {
+    Lu::px(rng.random_range(low..high).round() as i32)
+}
+
+/// A factor (a fraction, ratio or weight) from `low..high`, drawn as the
+/// original generator drew it.
+pub fn factor(rng: &mut StdRng, low: f32, high: f32) -> Lu {
+    Lu::from_px(f64::from(rng.random_range(low..high)))
+}
+
 /// Measures the fake text. Each character is 8 pixels wide and 16 pixels high, and a wrapped line has as many characters as fit.
-pub fn measure(_: NodeId, chars: Option<&mut u32>, wrap_width: Option<f32>) -> Xy<f32> {
+pub fn measure(_: NodeId, chars: Option<&mut u32>, wrap_width: Option<Lu>) -> Xy<Lu> {
     let chars = chars.map_or(0, |chars| *chars);
     let chars_per_line = match wrap_width {
-        Some(width) => ((width / 8.0).floor() as u32).max(1),
+        Some(width) => ((width.units().max(0) / Lu::px(8).units()) as u32).max(1),
         None => chars.max(1),
     };
-    Xy::new(chars as f32 * 8.0, chars.div_ceil(chars_per_line) as f32 * 16.0)
+    Xy::new(Lu::px(8 * chars as i32), Lu::px(16 * chars.div_ceil(chars_per_line) as i32))
 }
 
 pub fn random_axis(rng: &mut StdRng) -> Axis {
@@ -23,29 +36,29 @@ pub fn random_axis(rng: &mut StdRng) -> Axis {
 
 pub fn random_size(rng: &mut StdRng) -> Size {
     match rng.random_range(0..20) {
-        0..7 => Size::Pixels(rng.random_range(10.0..100.0f32).round()),
+        0..7 => Size::Pixels(whole(rng, 10.0, 100.0)),
         7..12 => Size::FitContent,
         12..16 => Size::Fill,
-        16..19 => Size::Frac(rng.random_range(0.1..0.5)),
-        _ => Size::AspectRatio(rng.random_range(0.5..2.0)),
+        16..19 => Size::Frac(factor(rng, 0.1, 0.5)),
+        _ => Size::AspectRatio(factor(rng, 0.5, 2.0)),
     }
 }
 
 pub fn random_min_size(rng: &mut StdRng) -> Size {
     match rng.random_range(0..10) {
-        0..2 => Size::Frac(rng.random_range(0.05..0.3)),
+        0..2 => Size::Frac(factor(rng, 0.05, 0.3)),
         2..4 => Size::FitContent,
-        4 => Size::AspectRatio(rng.random_range(0.5..2.0)),
-        _ => Size::Pixels(rng.random_range(5.0..40.0f32).round()),
+        4 => Size::AspectRatio(factor(rng, 0.5, 2.0)),
+        _ => Size::Pixels(whole(rng, 5.0, 40.0)),
     }
 }
 
 pub fn random_max_size(rng: &mut StdRng) -> Size {
     match rng.random_range(0..10) {
-        0..2 => Size::Frac(rng.random_range(0.5..1.0)),
+        0..2 => Size::Frac(factor(rng, 0.5, 1.0)),
         2..4 => Size::FitContent,
-        4 => Size::AspectRatio(rng.random_range(0.5..2.0)),
-        _ => Size::Pixels(rng.random_range(40.0..200.0f32).round()),
+        4 => Size::AspectRatio(factor(rng, 0.5, 2.0)),
+        _ => Size::Pixels(whole(rng, 40.0, 200.0)),
     }
 }
 
@@ -54,8 +67,8 @@ pub fn random_pos(rng: &mut StdRng) -> Pos {
         0 => Pos::Start,
         1 => Pos::Center,
         2 => Pos::End,
-        3 => Pos::Pixels(rng.random_range(0.0..50.0f32).round()),
-        _ => Pos::Frac(rng.random_range(0.0..1.0)),
+        3 => Pos::Pixels(whole(rng, 0.0, 50.0)),
+        _ => Pos::Frac(factor(rng, 0.0, 1.0)),
     }
 }
 
@@ -64,7 +77,7 @@ pub fn random_anchor(rng: &mut StdRng) -> Anchor {
         0 => Anchor::Start,
         1 => Anchor::Center,
         2 => Anchor::End,
-        _ => Anchor::Frac(rng.random_range(0.0..1.0)),
+        _ => Anchor::Frac(factor(rng, 0.0, 1.0)),
     }
 }
 
@@ -79,9 +92,9 @@ pub fn random_window_overflow(rng: &mut StdRng) -> WindowOverflow {
 /// A size of the same kind with a new number, or `None` if the kind has no number.
 pub fn renumber(size: Size, rng: &mut StdRng) -> Option<Size> {
     match size {
-        Size::Pixels(_) => Some(Size::Pixels(rng.random_range(5.0..200.0f32).round())),
-        Size::Frac(_) => Some(Size::Frac(rng.random_range(0.05..1.0))),
-        Size::AspectRatio(_) => Some(Size::AspectRatio(rng.random_range(0.5..2.0))),
+        Size::Pixels(_) => Some(Size::Pixels(whole(rng, 5.0, 200.0))),
+        Size::Frac(_) => Some(Size::Frac(factor(rng, 0.05, 1.0))),
+        Size::AspectRatio(_) => Some(Size::AspectRatio(factor(rng, 0.5, 2.0))),
         _ => None,
     }
 }
@@ -90,9 +103,9 @@ pub fn random_children_layout(rng: &mut StdRng) -> ChildrenLayout {
     let axis = random_axis(rng);
     match rng.random_range(0..10) {
         0..3 => ChildrenLayout::Free,
-        3..8 => ChildrenLayout::Sequence { arrange: random_arrange(rng), axis, spacing: rng.random_range(0.0..10.0f32).round(), lines: None },
-        8 => ChildrenLayout::Grid { columns: MainAxisCellSize::Count(rng.random_range(1..5)), spacing_x: 4.0, spacing_y: 4.0, main_axis: axis, backfill: rng.random_bool(0.3), lanes: false },
-        _ => ChildrenLayout::Grid { columns: MainAxisCellSize::Width(rng.random_range(20.0..60.0f32).round()), spacing_x: 4.0, spacing_y: 4.0, main_axis: axis, backfill: rng.random_bool(0.3), lanes: false },
+        3..8 => ChildrenLayout::Sequence { arrange: random_arrange(rng), axis, spacing: whole(rng, 0.0, 10.0), lines: None },
+        8 => ChildrenLayout::Grid { columns: MainAxisCellSize::Count(rng.random_range(1..5)), spacing_x: Lu::px(4), spacing_y: Lu::px(4), main_axis: axis, backfill: rng.random_bool(0.3), lanes: false },
+        _ => ChildrenLayout::Grid { columns: MainAxisCellSize::Width(whole(rng, 20.0, 60.0)), spacing_x: Lu::px(4), spacing_y: Lu::px(4), main_axis: axis, backfill: rng.random_bool(0.3), lanes: false },
     }
 }
 
@@ -103,8 +116,8 @@ pub fn random_params(rng: &mut StdRng) -> LayoutParams {
     }
     let mut params = LayoutParams {
         size,
-        fill_weight: rng.random_range(0.5..2.0),
-        padding: Xy::new([rng.random_range(0.0..8.0f32).round(), 0.0], [0.0, rng.random_range(0.0..8.0f32).round()]),
+        fill_weight: factor(rng, 0.5, 2.0),
+        padding: Xy::new([whole(rng, 0.0, 8.0), Lu::ZERO], [Lu::ZERO, whole(rng, 0.0, 8.0)]),
         children_layout: random_children_layout(rng),
         free_placement: rng.random_bool(0.08),
         disabled: rng.random_bool(0.03),
@@ -131,7 +144,7 @@ pub fn random_params(rng: &mut StdRng) -> LayoutParams {
         params.grid_span = Xy::new(rng.random_range(1..4), rng.random_range(1..4));
     }
     if rng.random_bool(0.2) {
-        params.image = Some(Xy::new(rng.random_range(5.0..50.0f32).round(), rng.random_range(5.0..50.0f32).round()));
+        params.image = Some(Xy::new(whole(rng, 5.0, 50.0), whole(rng, 5.0, 50.0)));
     }
     params
 }
@@ -156,7 +169,7 @@ pub fn random_tree(rng: &mut StdRng) -> Tree {
     let root = tree.root();
     let mut params = *tree.params(&root).unwrap();
     params.children_layout = random_children_layout(rng);
-    params.padding = Xy::new([rng.random_range(0.0..8.0f32).round(); 2], [rng.random_range(0.0..8.0f32).round(); 2]);
+    params.padding = Xy::new([whole(rng, 0.0, 8.0); 2], [whole(rng, 0.0, 8.0); 2]);
     // The root is sized as a child of the window, so it can have any size.
     if rng.random_bool(0.3) {
         let random = random_params(rng);
@@ -220,7 +233,7 @@ pub const VALUE_MUTATIONS: [Mutation; 4] = [Mutation::Number, Mutation::Content,
 pub const STRUCTURAL_MUTATIONS: [Mutation; 6] = [Mutation::SizeKind, Mutation::Layout, Mutation::Toggle, Mutation::Add, Mutation::Remove, Mutation::Move];
 
 /// Changes the tree, which records the change by itself. It usually changes one of the `hot` nodes, if they are enabled, as an animation does.
-pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation: Mutation, hot: &[NodeId]) {
+pub fn mutate(tree: &mut Tree, window: &mut Xy<Lu>, rng: &mut StdRng, mutation: Mutation, hot: &[NodeId]) {
     let nodes = reachable(tree);
     let enabled: Vec<&NodeId> = nodes.iter().filter(|i| !tree.params(i).unwrap().disabled).collect();
     let non_root: Vec<ChildId> = nodes.iter().filter_map(NodeId::as_child).collect();
@@ -239,36 +252,36 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation:
                 1 => old.min_size[axis].and_then(|size| renumber(size, rng)).map(|size| params.min_size[axis] = Some(size)).is_some(),
                 2 => old.max_size[axis].and_then(|size| renumber(size, rng)).map(|size| params.max_size[axis] = Some(size)).is_some(),
                 3 if params.image.is_some() => {
-                    params.image = Some(Xy::new(rng.random_range(5.0..50.0f32).round(), rng.random_range(5.0..50.0f32).round()));
+                    params.image = Some(Xy::new(whole(rng, 5.0, 50.0), whole(rng, 5.0, 50.0)));
                     true
                 }
                 4 => match &mut params.children_layout {
                     ChildrenLayout::Sequence { spacing, lines: None, .. } => {
-                        *spacing = rng.random_range(0.0..10.0f32).round();
+                        *spacing = whole(rng, 0.0, 10.0);
                         true
                     }
                     ChildrenLayout::Grid { spacing_x, spacing_y, .. } => {
-                        *spacing_x = rng.random_range(0.0..10.0f32).round();
-                        *spacing_y = rng.random_range(0.0..10.0f32).round();
+                        *spacing_x = whole(rng, 0.0, 10.0);
+                        *spacing_y = whole(rng, 0.0, 10.0);
                         true
                     }
                     ChildrenLayout::Free | ChildrenLayout::Sequence { lines: Some(_), .. } => false,
                 },
                 5 => match &mut params.children_layout {
                     ChildrenLayout::Grid { columns: MainAxisCellSize::Width(width), .. } => {
-                        *width = rng.random_range(20.0..60.0f32).round();
+                        *width = whole(rng, 20.0, 60.0);
                         true
                     }
                     _ => false,
                 },
                 6 => {
-                    params.fill_weight = rng.random_range(0.5..2.0);
+                    params.fill_weight = factor(rng, 0.5, 2.0);
                     true
                 }
                 _ => false,
             };
             if ! changed {
-                params.padding[axis][rng.random_range(0..2)] = rng.random_range(0.0..8.0f32).round();
+                params.padding[axis][rng.random_range(0..2)] = whole(rng, 0.0, 8.0);
             }
         }
         Mutation::Content => {
@@ -338,8 +351,9 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<f32>, rng: &mut StdRng, mutation:
         Mutation::Window => {
             // A small change, as in a resize by dragging, or a jump.
             *window = match rng.random_bool(0.5) {
-                true => Xy::new((window.x + rng.random_range(-20.0..20.0f32)).round().max(100.0), (window.y + rng.random_range(-20.0..20.0f32)).round().max(100.0)),
-                false => Xy::new(rng.random_range(300.0..1200.0f32).round(), rng.random_range(300.0..1200.0f32).round()),
+                // The window is whole pixels, so rounding the step rounds the sum.
+                true => Xy::new((window.x + whole(rng, -20.0, 20.0)).max(Lu::px(100)), (window.y + whole(rng, -20.0, 20.0)).max(Lu::px(100))),
+                false => Xy::new(whole(rng, 300.0, 1200.0), whole(rng, 300.0, 1200.0)),
             };
             return;
         }

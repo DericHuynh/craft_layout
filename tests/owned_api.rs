@@ -1,4 +1,10 @@
 use craft_layout::{ChildrenLayout, Destination, BatchLayoutStats, LayoutParams, LayoutTree, Size, TextContent, TreeError, Xy};
+use craft_layout::Lu;
+
+/// How many `per` fit in `total`, rounded up (both positive), in pixels.
+fn ceil_div(total: Lu, per: Lu) -> Lu {
+    Lu::px(((total.units() + per.units() - 1) / per.units()) as i32)
+}
 
 #[test]
 fn invalid_edits_leave_the_tree_unchanged() {
@@ -56,11 +62,11 @@ fn rectangles_only_become_available_after_placement() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let node = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
-    let window = Xy::new_symm(100.0);
+    let window = Xy::new_symm(Lu::px(100));
     assert_eq!(tree.layout(&root), Err(TreeError::LayoutUnavailable));
     assert_eq!(tree.layout(&node), Err(TreeError::LayoutUnavailable));
     tree.solve_layout(window).unwrap();
-    assert_eq!(tree.layout(&node).unwrap(), Xy::new_symm([0.0, 100.0]));
+    assert_eq!(tree.layout(&node).unwrap(), Xy::new_symm([Lu::ZERO, Lu::px(100)]));
 
     let mut params = *tree.params(&node).unwrap();
     params.disabled = true;
@@ -70,7 +76,7 @@ fn rectangles_only_become_available_after_placement() {
     tree.update_node_params(&node, params).unwrap();
     assert_eq!(tree.layout(&node), Err(TreeError::LayoutUnavailable));
     tree.solve_layout(window).unwrap();
-    assert_eq!(tree.layout(&node).unwrap(), Xy::new_symm([0.0, 100.0]));
+    assert_eq!(tree.layout(&node).unwrap(), Xy::new_symm([Lu::ZERO, Lu::px(100)]));
 }
 
 #[test]
@@ -80,14 +86,14 @@ fn idle_owned_frames_keep_geometry_until_an_input_changes() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let mut params = LayoutParams {
-        size: Xy::new_symm(Size::Pixels(3.25)),
-        position: Xy::new_symm(Pos::Pixels(1.25)),
+        size: Xy::new_symm(Size::Pixels(Lu::from_px(3.25))),
+        position: Xy::new_symm(Pos::Pixels(Lu::from_px(1.25))),
         ..LayoutParams::DEFAULT
     };
     let child = tree.add_node(&root, params).unwrap();
-    let window = Xy::new_symm(30.0);
+    let window = Xy::new_symm(Lu::px(30));
     tree.solve_layout(window).unwrap();
-    let bits = |rect: craft_layout::XyRect| Xy::new(rect.x.map(f32::to_bits), rect.y.map(f32::to_bits));
+    let bits = |rect: craft_layout::XyRect| Xy::new(rect.x.map(Lu::units), rect.y.map(Lu::units));
     let snapshot = |tree: &LayoutTree<()>| bits(tree.layout(&child).unwrap());
     let compare_full = |tree: &LayoutTree<()>| {
         let mut reference = tree.clone();
@@ -106,11 +112,11 @@ fn idle_owned_frames_keep_geometry_until_an_input_changes() {
         match edit {
             0 => tree.set_pixel_scale(Some(PixelScale::ONE)),
             1 => {
-                params.position.x = Pos::Pixels(5.25);
+                params.position.x = Pos::Pixels(Lu::from_px(5.25));
                 tree.update_node_params(&child, params).unwrap();
             }
             _ => {
-                params.size.y = Size::Pixels(12.75);
+                params.size.y = Size::Pixels(Lu::from_px(12.75));
                 tree.update_node_params(&child, params).unwrap();
             }
         }
@@ -129,10 +135,10 @@ fn a_clone_refreshes_measurements_in_its_new_handle_namespace() {
         size: Xy::new_symm(Size::FitContent),
         ..LayoutParams::DEFAULT
     }).unwrap();
-    let window = Xy::new_symm(100.0);
+    let window = Xy::new_symm(Lu::px(100));
     tree.solve_layout_with_measure(window, |id, _, _| {
         assert_eq!(&id, &*node);
-        Xy::new_symm(12.0)
+        Xy::new_symm(Lu::px(12))
     }).unwrap();
 
     let mut cloned = tree.clone();
@@ -140,11 +146,11 @@ fn a_clone_refreshes_measurements_in_its_new_handle_namespace() {
     assert_eq!(cloned.layout(&cloned_node), tree.layout(&node));
     let measure_clone = |id, _: Option<&mut ()>, _| {
         assert_eq!(&id, &*cloned_node);
-        Xy::new_symm(24.0)
+        Xy::new_symm(Lu::px(24))
     };
     assert!(cloned.solve_layout_with_measure(window, measure_clone).is_ok());
     let rect = cloned.layout(&cloned_node).unwrap();
-    assert_eq!(rect.x[1] - rect.x[0], 24.0);
+    assert_eq!(rect.x[1] - rect.x[0], Lu::px(24));
     cloned.invalidate();
     cloned.solve_layout_with_measure(window, measure_clone).unwrap();
     assert_eq!(cloned.layout(&cloned_node), Ok(rect));
@@ -155,26 +161,26 @@ fn moved_descendant_remeasures_after_its_hidden_cache_expires() {
     use craft_layout::{Arrange, Axis, Pos};
 
     let branch = LayoutParams {
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         size: Xy::new(Size::Fill, Size::FitContent),
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
     };
-    let window = Xy::new_symm(120.0);
+    let window = Xy::new_symm(Lu::px(120));
     for history in 0..3 {
         let mut original = LayoutTree::<()>::new();
         let root = original.root();
         let source = original.add_node(&root, branch).unwrap();
         let target = original.add_node(&root, branch).unwrap();
         let leaf = original.add_node(&source, LayoutParams {
-            size: Xy::new(Size::FitContent, Size::Pixels(12.0)),
+            size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(12))),
             position: Xy::new_symm(Pos::Start),
             text: TextContent::Fixed,
             ..LayoutParams::DEFAULT
         }).unwrap();
-        let old_measure = |_, _: Option<&mut ()>, _| Xy::new(4.0, 12.0);
+        let old_measure = |_, _: Option<&mut ()>, _| Xy::new(Lu::px(4), Lu::px(12));
         original.solve_layout_with_measure(window, old_measure).unwrap();
-        assert_eq!(original.layout(&leaf).unwrap().x, [0.0, 4.0]);
+        assert_eq!(original.layout(&leaf).unwrap().x, [Lu::ZERO, Lu::px(4)]);
 
         if history == 1 { original.invalidate(); }
         original.update_node_params(&source, LayoutParams { disabled: true, ..branch }).unwrap();
@@ -193,7 +199,7 @@ fn moved_descendant_remeasures_after_its_hidden_cache_expires() {
         };
         let measure = |id, _: Option<&mut ()>, _| {
             assert_eq!(&id, &*leaf);
-            Xy::new(11.0, 12.0)
+            Xy::new(Lu::px(11), Lu::px(12))
         };
         tree.solve_layout_with_measure(window, measure).unwrap();
         assert_eq!(tree.layout(&leaf), Err(TreeError::LayoutUnavailable));
@@ -201,11 +207,11 @@ fn moved_descendant_remeasures_after_its_hidden_cache_expires() {
         tree.move_node(&leaf, Destination::LastChildOf(&target)).unwrap();
         let result = tree.solve_layout_with_measure(window, measure);
         assert!(matches!(result, Ok(_)));
-        let actual = tree.layout(&leaf).unwrap().x.map(f32::to_bits);
+        let actual = tree.layout(&leaf).unwrap().x.map(Lu::units);
         tree.invalidate();
         tree.solve_layout_with_measure(window, measure).unwrap();
-        let reference = tree.layout(&leaf).unwrap().x.map(f32::to_bits);
-        assert_eq!(reference, [0.0f32.to_bits(), 11.0f32.to_bits()]);
+        let reference = tree.layout(&leaf).unwrap().x.map(Lu::units);
+        assert_eq!(reference, [0, Lu::px(11).units()]);
         assert_eq!(actual, reference, "history {history}");
     }
 }
@@ -233,7 +239,7 @@ fn a_panicking_context_destructor_cannot_leave_detached_live_nodes() {
     assert!(unwind.is_err());
     assert_eq!(tree.params(&leaf), Err(TreeError::StaleNode));
     assert!(tree.children(&root).unwrap().eq([retained.clone()]));
-    tree.solve_layout(Xy::new_symm(100.0)).unwrap();
+    tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
     assert!(tree.layout(&retained).is_ok());
 }
 
@@ -244,23 +250,23 @@ fn full_and_incremental_solve_handle_a_deep_tree_on_a_small_stack() {
         let mut leaf = tree.root();
         let style = LayoutParams {
             children_layout: ChildrenLayout::Free,
-            size: Xy::new_symm(Size::Pixels(8.0)),
+            size: Xy::new_symm(Size::Pixels(Lu::px(8))),
             ..LayoutParams::DEFAULT
         };
         for _ in 0..8_192 {
             leaf = tree.add_node(&leaf, style).unwrap().into();
         }
-        let window = Xy::new_symm(400.0);
+        let window = Xy::new_symm(Lu::px(400));
         tree.solve_layout(window).unwrap();
-        assert_eq!(tree.layout(&leaf), Ok(Xy::new_symm([196.0, 204.0])));
+        assert_eq!(tree.layout(&leaf), Ok(Xy::new_symm([Lu::px(196), Lu::px(204)])));
 
         // Rebuild the deep branch using the incremental structural API.
         tree.move_node(&leaf.as_child().unwrap(), Destination::LastChildOf(&tree.root())).unwrap();
-        let leaf_params = LayoutParams { size: Xy::new_symm(Size::Pixels(16.0)), ..style };
+        let leaf_params = LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::px(16))), ..style };
         tree.update_node_params(&leaf, leaf_params).unwrap();
         let outcome = tree.solve_layout(window);
         assert!(matches!(outcome, Ok(_)));
-        assert_eq!(tree.layout(&leaf), Ok(Xy::new_symm([192.0, 208.0])));
+        assert_eq!(tree.layout(&leaf), Ok(Xy::new_symm([Lu::px(192), Lu::px(208)])));
     }).unwrap().join().unwrap();
 }
 
@@ -269,7 +275,7 @@ fn reenabled_width_grid_subtree_reloads_after_late_edits() {
     use craft_layout::{Arrange, Axis, MainAxisCellSize, Pos};
     let branch = LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ONE, lines: None },
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
     };
@@ -281,26 +287,26 @@ fn reenabled_width_grid_subtree_reloads_after_late_edits() {
     };
     for history in 0..14 {
         let run = |forced: bool| {
-            let mut tree = LayoutTree::<f32>::new();
+            let mut tree = LayoutTree::<Lu>::new();
             let grid = tree.add_node(&tree.root(), LayoutParams {
                 children_layout: ChildrenLayout::Grid {
-                    main_axis: Axis::X, columns: MainAxisCellSize::Width(100.0),
-                    spacing_x: 7.0, spacing_y: 9.0, backfill: false, lanes: false
+                    main_axis: Axis::X, columns: MainAxisCellSize::Width(Lu::px(100)),
+                    spacing_x: Lu::px(7), spacing_y: Lu::px(9), backfill: false, lanes: false
                 },
                 size: Xy::new(Size::Fill, Size::FitContent),
                 ..LayoutParams::DEFAULT
             }).unwrap();
             let card = tree.add_node(&grid, branch).unwrap();
             let other = tree.add_node(&grid, branch).unwrap();
-            let title = tree.add_node_with_context(&card, leaf, 48.0).unwrap();
-            let body = tree.add_node_with_context(&card, leaf, 1000.0).unwrap();
-            let other_title = tree.add_node_with_context(&other, leaf, 1100.0).unwrap();
-            let mut window = Xy::new(299.0, 200.0);
-            let solve = |tree: &mut LayoutTree<f32>, win| {
+            let title = tree.add_node_with_context(&card, leaf, Lu::px(48)).unwrap();
+            let body = tree.add_node_with_context(&card, leaf, Lu::px(1000)).unwrap();
+            let other_title = tree.add_node_with_context(&other, leaf, Lu::px(1100)).unwrap();
+            let mut window = Xy::new(Lu::px(299), Lu::px(200));
+            let solve = |tree: &mut LayoutTree<Lu>, win| {
                 if forced { tree.invalidate(); }
                 tree.solve_layout_with_measure(win, |_, word, width| {
-                    let w = width.unwrap_or(400.0).max(1.0);
-                    Xy::new(w, (word.map_or(0.0, |width| *width) / w).ceil())
+                    let w = width.unwrap_or(Lu::px(400)).max(Lu::ONE);
+                    Xy::new(w, ceil_div(word.map_or(Lu::ZERO, |width| *width), w))
                 }).unwrap();
             };
             solve(&mut tree, window);
@@ -308,26 +314,26 @@ fn reenabled_width_grid_subtree_reloads_after_late_edits() {
             tree.update_node_params(&card, hidden_style).unwrap();
             if history < 11 { solve(&mut tree, window); }
             assert_eq!(tree.layout(&card), Err(TreeError::LayoutUnavailable));
-            if history == 1 { tree.update_node_context(&body, Some(3200.0)).unwrap(); }
-            if history == 2 { window.x = 167.0; }
+            if history == 1 { tree.update_node_context(&body, Some(Lu::px(3200))).unwrap(); }
+            if history == 2 { window.x = Lu::px(167); }
             if history == 3 { tree.invalidate(); }
             if history == 4 { tree.move_node(&body, Destination::LastChildOf(&other)).unwrap(); }
             let dormant_order = tree.children(&card).unwrap().count();
             assert!(dormant_order >= 1);
             if history == 8 || history == 11 { tree.mark_content_changed(&card).unwrap(); }
             if history == 9 || history == 12 {
-                hidden_style.padding.y[0] = 2.5;
+                hidden_style.padding.y[0] = Lu::from_px(2.5);
                 tree.update_node_params(&card, hidden_style).unwrap();
             }
             if history == 10 || history == 13 { tree.remove(&body).unwrap(); }
             if (8..=10).contains(&history) { solve(&mut tree, window); }
             tree.update_node_params(&card, LayoutParams { disabled: false, ..hidden_style }).unwrap();
             if history == 5 { tree.remove(&body).unwrap(); }
-            if history == 6 { tree.update_node_context(&body, Some(7500.0)).unwrap(); }
+            if history == 6 { tree.update_node_context(&body, Some(Lu::px(7500))).unwrap(); }
             if history == 7 { tree.move_node(&body, Destination::LastChildOf(&other)).unwrap(); }
             solve(&mut tree, window);
             [grid, card, other, title, body, other_title].map(|id| {
-                tree.layout(&id).map(|rect| (rect.x.map(f32::to_bits), rect.y.map(f32::to_bits)))
+                tree.layout(&id).map(|rect| (rect.x.map(Lu::units), rect.y.map(Lu::units)))
             })
         };
         assert_eq!(run(false), run(true), "history {history}");
@@ -350,18 +356,18 @@ fn flow_replay_publishes_the_same_nan_edges_as_full_layout() {
         children_layout: ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::SpaceBetween,
-            spacing: f32::NEG_INFINITY,
-            lines: Some(craft_layout::Lines::new(f32::MAX)),
+            spacing: Lu::NEG_INFINITY,
+            lines: Some(craft_layout::Lines::new(Lu::MAX)),
         },
         ..fit
     }).unwrap();
     let stack = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(16.0), Size::FitContent),
-        padding: Xy::new([0.0; 2], [0.0, f32::from_bits(0xffa2_4abc)]),
+        size: Xy::new(Size::Pixels(Lu::px(16)), Size::FitContent),
+        padding: Xy::new([Lu::ZERO; 2], [Lu::ZERO, Lu::NEG_INFINITY]),
         children_layout: ChildrenLayout::Sequence {
             axis: Axis::Y,
             arrange: Arrange::SpaceBetween,
-            spacing: f32::NEG_INFINITY,
+            spacing: Lu::NEG_INFINITY,
             lines: None,
         },
         ..fit
@@ -369,7 +375,7 @@ fn flow_replay_publishes_the_same_nan_edges_as_full_layout() {
     let leaf = tree.add_node(&wrap, fit).unwrap();
     tree.add_node(&stack, LayoutParams { free_placement: true, ..fit }).unwrap();
 
-    let window = Xy::new_symm(1.0);
+    let window = Xy::new_symm(Lu::ONE);
     tree.solve_layout(window).unwrap();
     tree.mark_content_changed(&leaf).unwrap();
     let mut full = tree.clone();
@@ -381,7 +387,7 @@ fn flow_replay_publishes_the_same_nan_edges_as_full_layout() {
         let mut words = Vec::new();
         while let Some(node) = pending.pop() {
             let rect = tree.layout(&node).unwrap();
-            words.push([rect.x.map(f32::to_bits), rect.y.map(f32::to_bits)]);
+            words.push([rect.x.map(Lu::units), rect.y.map(Lu::units)]);
             pending.extend(tree.children(&node).unwrap().map(NodeId::from));
         }
         words
@@ -398,11 +404,11 @@ fn reenabled_node_publishes_after_a_warm_batch_solve() {
     let root = tree.root();
     let node = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
     let other = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
-    let window = Xy::new_symm(100.0);
+    let window = Xy::new_symm(Lu::px(100));
     tree.solve_layout(window).unwrap();
     // An edit hands the next solve to the batch scheduler.
     let mut other_params = *tree.params(&other).unwrap();
-    other_params.size = Xy::new_symm(Size::Pixels(10.0));
+    other_params.size = Xy::new_symm(Size::Pixels(Lu::px(10)));
     tree.update_node_params(&other, other_params).unwrap();
     tree.solve_layout(window).unwrap();
     assert!(tree.layout(&node).is_ok());
@@ -423,14 +429,14 @@ fn the_moved_log_reports_exactly_the_rectangles_that_changed() {
     tree.track_moved(true);
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    let row = |height: f32| LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), ..LayoutParams::DEFAULT };
-    let a = tree.add_node(&root, row(10.0)).unwrap();
-    let b = tree.add_node(&root, row(10.0)).unwrap();
-    let c = tree.add_node(&root, row(10.0)).unwrap();
-    let window = Xy::new_symm(100.0);
+    let row = |height: Lu| LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), ..LayoutParams::DEFAULT };
+    let a = tree.add_node(&root, row(Lu::px(10))).unwrap();
+    let b = tree.add_node(&root, row(Lu::px(10))).unwrap();
+    let c = tree.add_node(&root, row(Lu::px(10))).unwrap();
+    let window = Xy::new_symm(Lu::px(100));
     let sorted = |mut ids: Vec<craft_layout::NodeId>| {
         ids.sort_by_key(|id| format!("{id:?}"));
         ids.dedup();
@@ -440,7 +446,7 @@ fn the_moved_log_reports_exactly_the_rectangles_that_changed() {
     // The first frame publishes every rectangle.
     assert_eq!(sorted(tree.take_moved()), sorted(vec![root, *a, *b, *c]));
     // Growing `b` moves `b` and `c`, not `a` or the root.
-    tree.update_node_params(&b, row(20.0)).unwrap();
+    tree.update_node_params(&b, row(Lu::px(20))).unwrap();
     tree.solve_layout(window).unwrap();
     assert_eq!(sorted(tree.take_moved()), sorted(vec![*b, *c]));
     // An idle frame moves nothing.
@@ -457,19 +463,19 @@ fn free_margins_offset_a_free_node_and_edits_match_a_fresh_solve() {
 
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { size: Xy::new_symm(Size::Pixels(200.0)), ..LayoutParams::DEFAULT }).unwrap();
-    let margin = |start: f32, end: f32| [Margin::px(start).unwrap(), Margin::px(end).unwrap()];
+    tree.update_node_params(&root, LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::px(200))), ..LayoutParams::DEFAULT }).unwrap();
+    let margin = |start: Lu, end: Lu| [Margin::px(start).unwrap(), Margin::px(end).unwrap()];
     // `left: 50%; margin-left: -8px` on a 16px thumb: centered on the middle.
     let mut params = LayoutParams {
-        size: Xy::new_symm(Size::Pixels(16.0)),
-        position: Xy::new(Pos::Frac(0.5), Pos::Start),
+        size: Xy::new_symm(Size::Pixels(Lu::px(16))),
+        position: Xy::new(Pos::Frac(Lu::HALF), Pos::Start),
         anchor: Xy::new_symm(Anchor::Start),
-        margin: Xy::new(margin(-8.0, 0.0), margin(0.0, 0.0)),
+        margin: Xy::new(margin(Lu::px(-8), Lu::ZERO), margin(Lu::ZERO, Lu::ZERO)),
         free_placement: true,
         ..LayoutParams::DEFAULT
     };
     let thumb = tree.add_node(&root, params).unwrap();
-    let window = Xy::new_symm(400.0);
+    let window = Xy::new_symm(Lu::px(400));
     let fresh = |tree: &LayoutTree<()>| {
         let mut reference = tree.clone();
         let child = reference.children(&reference.root()).unwrap().next().unwrap();
@@ -479,26 +485,26 @@ fn free_margins_offset_a_free_node_and_edits_match_a_fresh_solve() {
     };
 
     tree.solve_layout(window).unwrap();
-    assert_eq!(tree.layout(&thumb).unwrap().x, [100.0, 116.0], "off by default: margins are ignored");
+    assert_eq!(tree.layout(&thumb).unwrap().x, [Lu::px(100), Lu::px(116)], "off by default: margins are ignored");
 
     params.free_margins = true;
     tree.update_node_params(&thumb, params).unwrap();
     tree.solve_layout(window).unwrap();
-    assert_eq!(tree.layout(&thumb).unwrap().x, [92.0, 108.0], "the start margin pulls it back by half its width");
+    assert_eq!(tree.layout(&thumb).unwrap().x, [Lu::px(92), Lu::px(108)], "the start margin pulls it back by half its width");
     assert_eq!(tree.layout(&thumb).unwrap(), fresh(&tree));
 
-    params.margin.x = margin(4.0, 0.0);
+    params.margin.x = margin(Lu::px(4), Lu::ZERO);
     tree.update_node_params(&thumb, params).unwrap();
     tree.solve_layout(window).unwrap();
-    assert_eq!(tree.layout(&thumb).unwrap().x, [104.0, 120.0]);
+    assert_eq!(tree.layout(&thumb).unwrap().x, [Lu::px(104), Lu::px(120)]);
     assert_eq!(tree.layout(&thumb).unwrap(), fresh(&tree));
 
     // From the far edge, `right: 10px; margin-right: 6px`.
-    params.position.x = Pos::PixelsFromEnd(10.0);
+    params.position.x = Pos::PixelsFromEnd(Lu::px(10));
     params.anchor.x = Anchor::End;
-    params.margin.x = margin(0.0, 6.0);
+    params.margin.x = margin(Lu::ZERO, Lu::px(6));
     tree.update_node_params(&thumb, params).unwrap();
     tree.solve_layout(window).unwrap();
-    assert_eq!(tree.layout(&thumb).unwrap().x, [168.0, 184.0]);
+    assert_eq!(tree.layout(&thumb).unwrap().x, [Lu::px(168), Lu::px(184)]);
     assert_eq!(tree.layout(&thumb).unwrap(), fresh(&tree));
 }

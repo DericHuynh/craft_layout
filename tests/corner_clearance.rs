@@ -6,49 +6,45 @@
 
 use craft_layout::*;
 
-/// `x` rounded to layout units (1/65536 px), as the engine computes it.
-fn lu(x: f32) -> f32 {
-    ((x as f64 * 65536.0).round_ties_even() / 65536.0) as f32
-}
 
+const WINDOW: Xy<Lu> = Xy::new(Lu::px(640), Lu::px(480));
 
-const WINDOW: Xy<f32> = Xy::new(640.0, 480.0);
-
-fn fixed(w: f32, h: f32) -> LayoutParams {
+fn fixed(w: Lu, h: Lu) -> LayoutParams {
     LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT }
 }
 
-fn card(containment: Containment, radius: f32, width: f32, height: Size) -> LayoutParams {
+fn card(containment: Containment, radius: Lu, width: Lu, height: Size) -> LayoutParams {
     LayoutParams {
         size: Xy::new(Size::Pixels(width), height),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         containment,
         outline: Outline::Rounded([radius; 4]),
-        ..fixed(0.0, 0.0)
+        ..fixed(Lu::ZERO, Lu::ZERO)
     }
 }
 
 /// A list row: full width, `height` tall, `padding` at its sides and
 /// `vertical` above and below.
-fn row(height: f32, padding: f32, vertical: f32) -> LayoutParams {
+fn row(height: Lu, padding: Lu, vertical: Lu) -> LayoutParams {
     LayoutParams {
         size: Xy::new(Size::Fill, Size::Pixels(height)),
         padding: Xy::new([padding, padding], [vertical, vertical]),
-        ..fixed(0.0, 0.0)
+        ..fixed(Lu::ZERO, Lu::ZERO)
     }
 }
 
-fn photo(height: f32) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), image: Some(Xy::new(400.0, 300.0)), ..fixed(0.0, 0.0) }
+fn photo(height: Lu) -> LayoutParams {
+    LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), image: Some(Xy::new(Lu::px(400), Lu::px(300))), ..fixed(Lu::ZERO, Lu::ZERO) }
 }
 
-fn rect(tree: &LayoutTree<()>, node: &NodeId) -> [f32; 4] {
+fn rect(tree: &LayoutTree<()>, node: &NodeId) -> [Lu; 4] {
     let r = tree.layout(node).unwrap();
     [r.x[0], r.x[1], r.y[0], r.y[1]]
 }
 
 /// Whether the point `(x, y)` is inside a `w × h` box rounded by `r`.
-fn inside(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
+fn inside(x: Lu, y: Lu, w: Lu, h: Lu, r: Lu) -> bool {
+    let [x, y, w, h, r] = [x, y, w, h, r].map(Lu::to_px);
     let (cx, cy) = (x.clamp(r, w - r), y.clamp(r, h - r));
     (x - cx).hypot(y - cy) <= r + 1e-3
 }
@@ -56,12 +52,12 @@ fn inside(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
 fn build(card_params: LayoutParams, children: &[LayoutParams]) -> (LayoutTree<()>, NodeId, Vec<NodeId>) {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(640.0, 480.0) }).unwrap();
+    tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(640), Lu::px(480)) }).unwrap();
     let card: NodeId = tree.add_node(&root, card_params).unwrap().into();
     let items = children.iter().map(|c| {
         let item: NodeId = tree.add_node(&card, *c).unwrap().into();
         // A row holds a label; a photo holds nothing.
-        if c.image.is_none() { tree.add_node(&item, fixed(60.0, 16.0)).unwrap(); }
+        if c.image.is_none() { tree.add_node(&item, fixed(Lu::px(60), Lu::px(16))).unwrap(); }
         item
     }).collect();
     tree.solve_layout(WINDOW).unwrap();
@@ -75,12 +71,12 @@ fn build(card_params: LayoutParams, children: &[LayoutParams]) -> (LayoutTree<()
 #[test]
 fn padded_rows_sit_flush_in_a_rounded_card() {
     for containment in [Containment::AvoidCorners, Containment::AvoidCornersPerItem] {
-        let (tree, card, rows) = build(card(containment, 14.0, 300.0, Size::FitContent), &[row(44.0, 16.0, 0.0); 4]);
+        let (tree, card, rows) = build(card(containment, Lu::px(14), Lu::px(300), Size::FitContent), &[row(Lu::px(44), Lu::px(16), Lu::ZERO); 4]);
         for (i, r) in rows.iter().enumerate() {
-            assert_eq!(rect(&tree, r), [0.0, 300.0, 44.0 * i as f32, 44.0 * (i + 1) as f32], "{containment:?}, row {i}");
+            assert_eq!(rect(&tree, r), [Lu::ZERO, Lu::px(300), Lu::px(44) * Lu::px(i as i32), Lu::px(44) * Lu::px((i + 1) as i32)], "{containment:?}, row {i}");
         }
-        assert_eq!(rect(&tree, &card)[2..], [0.0, 176.0], "{containment:?}: the card hugs its rows");
-        assert_eq!(tree.params(&card).unwrap().children_clearance, Xy::new([16.0, 16.0], [0.0, 0.0]));
+        assert_eq!(rect(&tree, &card)[2..], [Lu::ZERO, Lu::px(176)], "{containment:?}: the card hugs its rows");
+        assert_eq!(tree.params(&card).unwrap().children_clearance, Xy::new([Lu::px(16), Lu::px(16)], [Lu::ZERO, Lu::ZERO]));
     }
 }
 
@@ -90,9 +86,9 @@ fn padded_rows_sit_flush_in_a_rounded_card() {
 #[test]
 fn photos_are_full_bleed_and_equal() {
     for containment in [Containment::AvoidCorners, Containment::AvoidCornersPerItem] {
-        let (tree, _, photos) = build(card(containment, 24.0, 120.0, Size::FitContent), &[photo(80.0); 4]);
+        let (tree, _, photos) = build(card(containment, Lu::px(24), Lu::px(120), Size::FitContent), &[photo(Lu::px(80)); 4]);
         for (i, p) in photos.iter().enumerate() {
-            assert_eq!(rect(&tree, p), [0.0, 120.0, 80.0 * i as f32, 80.0 * (i + 1) as f32], "{containment:?}, photo {i}");
+            assert_eq!(rect(&tree, p), [Lu::ZERO, Lu::px(120), Lu::px(80) * Lu::px(i as i32), Lu::px(80) * Lu::px((i + 1) as i32)], "{containment:?}, photo {i}");
         }
     }
 }
@@ -103,14 +99,14 @@ fn photos_are_full_bleed_and_equal() {
 #[test]
 fn thin_padding_keeps_the_content_inside_the_curve() {
     for containment in [Containment::AvoidCorners, Containment::AvoidCornersPerItem] {
-        let (tree, card, rows) = build(card(containment, 24.0, 300.0, Size::FitContent), &[row(40.0, 3.0, 1.0); 4]);
+        let (tree, card, rows) = build(card(containment, Lu::px(24), Lu::px(300), Size::FitContent), &[row(Lu::px(40), Lu::px(3), Lu::ONE); 4]);
         let [_, w, _, h] = rect(&tree, &card);
-        let bare = build(self::card(containment, 24.0, 300.0, Size::FitContent), &[row(40.0, 0.0, 0.0); 4]);
+        let bare = build(self::card(containment, Lu::px(24), Lu::px(300), Size::FitContent), &[row(Lu::px(40), Lu::ZERO, Lu::ZERO); 4]);
         for (i, r) in rows.iter().enumerate() {
             let [x0, x1, y0, y1] = rect(&tree, r);
-            let content = [x0 + 3.0, x1 - 3.0, y0 + 1.0, y1 - 1.0];
+            let content = [x0 + Lu::px(3), x1 - Lu::px(3), y0 + Lu::ONE, y1 - Lu::ONE];
             for (x, y) in [(content[0], content[2]), (content[1], content[2]), (content[0], content[3]), (content[1], content[3])] {
-                assert!(inside(x, y, w, h, 24.0), "{containment:?}, row {i}: ({x}, {y}) is outside the corner");
+                assert!(inside(x, y, w, h, Lu::px(24)), "{containment:?}, row {i}: ({x}, {y}) is outside the corner");
             }
             // It never sits further in than a bare row does.
             let [bx0, bx1, ..] = rect(&bare.0, &bare.2[i]);
@@ -123,9 +119,9 @@ fn thin_padding_keeps_the_content_inside_the_curve() {
 /// the least clearance of the children counts.
 #[test]
 fn a_bare_child_keeps_every_box_off_the_curve() {
-    let (tree, card, items) = build(card(Containment::AvoidCorners, 20.0, 200.0, Size::Pixels(120.0)), &[row(30.0, 16.0, 0.0), row(30.0, 0.0, 0.0)]);
-    let full = insets(Outline::Rounded([20.0; 4]), [[0.0; 2]; 2], 200.0, 120.0, false);
-    assert_eq!(tree.params(&card).unwrap().children_clearance, Xy::new([0.0; 2], [0.0; 2]));
+    let (tree, card, items) = build(card(Containment::AvoidCorners, Lu::px(20), Lu::px(200), Size::Pixels(Lu::px(120))), &[row(Lu::px(30), Lu::px(16), Lu::ZERO), row(Lu::px(30), Lu::ZERO, Lu::ZERO)]);
+    let full = insets(Outline::Rounded([Lu::px(20); 4]), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(120), false);
+    assert_eq!(tree.params(&card).unwrap().children_clearance, Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]));
     for item in &items {
         assert_eq!(rect(&tree, item)[0], full[0]);
     }
@@ -136,27 +132,27 @@ fn a_bare_child_keeps_every_box_off_the_curve() {
 #[test]
 fn warm_edits_lay_out_as_fresh() {
     for containment in [Containment::AvoidCorners, Containment::AvoidCornersPerItem] {
-        let c = card(containment, 14.0, 300.0, Size::FitContent);
-        let (mut warm, card_id, rows) = build(c, &[row(44.0, 16.0, 0.0); 3]);
-        warm.update_node_params(&rows[1], row(44.0, 2.0, 0.0)).unwrap();
+        let c = card(containment, Lu::px(14), Lu::px(300), Size::FitContent);
+        let (mut warm, card_id, rows) = build(c, &[row(Lu::px(44), Lu::px(16), Lu::ZERO); 3]);
+        warm.update_node_params(&rows[1], row(Lu::px(44), Lu::px(2), Lu::ZERO)).unwrap();
         warm.solve_layout(WINDOW).unwrap();
-        let fresh = build(c, &[row(44.0, 16.0, 0.0), row(44.0, 2.0, 0.0), row(44.0, 16.0, 0.0)]);
+        let fresh = build(c, &[row(Lu::px(44), Lu::px(16), Lu::ZERO), row(Lu::px(44), Lu::px(2), Lu::ZERO), row(Lu::px(44), Lu::px(16), Lu::ZERO)]);
         for (w, f) in rows.iter().zip(&fresh.2) {
             assert_eq!(rect(&warm, w), rect(&fresh.0, f), "{containment:?}: padding edit");
         }
         assert_eq!(rect(&warm, &card_id), rect(&fresh.0, &fresh.1));
         // Back to all padded, then a bare row appended and removed.
-        warm.update_node_params(&rows[1], row(44.0, 16.0, 0.0)).unwrap();
-        let extra = warm.add_node(&card_id, row(44.0, 0.0, 0.0)).unwrap();
-        warm.add_node(&extra, fixed(60.0, 16.0)).unwrap();
+        warm.update_node_params(&rows[1], row(Lu::px(44), Lu::px(16), Lu::ZERO)).unwrap();
+        let extra = warm.add_node(&card_id, row(Lu::px(44), Lu::ZERO, Lu::ZERO)).unwrap();
+        warm.add_node(&extra, fixed(Lu::px(60), Lu::px(16))).unwrap();
         warm.solve_layout(WINDOW).unwrap();
-        let fresh = build(c, &[row(44.0, 16.0, 0.0), row(44.0, 16.0, 0.0), row(44.0, 16.0, 0.0), row(44.0, 0.0, 0.0)]);
+        let fresh = build(c, &[row(Lu::px(44), Lu::px(16), Lu::ZERO), row(Lu::px(44), Lu::px(16), Lu::ZERO), row(Lu::px(44), Lu::px(16), Lu::ZERO), row(Lu::px(44), Lu::ZERO, Lu::ZERO)]);
         for (w, f) in rows.iter().chain([&extra.clone().into()]).zip(&fresh.2) {
             assert_eq!(rect(&warm, w), rect(&fresh.0, f), "{containment:?}: append");
         }
         warm.remove(&extra).unwrap();
         warm.solve_layout(WINDOW).unwrap();
-        let fresh = build(c, &[row(44.0, 16.0, 0.0); 3]);
+        let fresh = build(c, &[row(Lu::px(44), Lu::px(16), Lu::ZERO); 3]);
         for (w, f) in rows.iter().zip(&fresh.2) {
             assert_eq!(rect(&warm, w), rect(&fresh.0, f), "{containment:?}: remove");
         }
@@ -169,15 +165,15 @@ fn warm_edits_lay_out_as_fresh() {
 fn empty_bands_bleed_and_dots_stay_clear() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(640.0, 480.0) }).unwrap();
-    let card_id = tree.add_node(&root, card(Containment::AvoidCorners, 24.0, 120.0, Size::FitContent)).unwrap();
-    let bands: Vec<NodeId> = (0..3).map(|_| tree.add_node(&card_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(60.0)), ..fixed(0.0, 0.0) }).unwrap().into()).collect();
+    tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(640), Lu::px(480)) }).unwrap();
+    let card_id = tree.add_node(&root, card(Containment::AvoidCorners, Lu::px(24), Lu::px(120), Size::FitContent)).unwrap();
+    let bands: Vec<NodeId> = (0..3).map(|_| tree.add_node(&card_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(60))), ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap().into()).collect();
     tree.solve_layout(WINDOW).unwrap();
     for (i, b) in bands.iter().enumerate() {
-        assert_eq!(rect(&tree, b), [0.0, 120.0, 60.0 * i as f32, 60.0 * (i + 1) as f32], "band {i}");
+        assert_eq!(rect(&tree, b), [Lu::ZERO, Lu::px(120), Lu::px(60) * Lu::px(i as i32), Lu::px(60) * Lu::px((i + 1) as i32)], "band {i}");
     }
-    let dot = tree.add_node(&card_id, fixed(8.0, 8.0)).unwrap();
+    let dot = tree.add_node(&card_id, fixed(Lu::px(8), Lu::px(8))).unwrap();
     tree.solve_layout(WINDOW).unwrap();
-    let full = insets(Outline::Rounded([24.0; 4]), [[0.0; 2]; 2], 120.0, f32::NAN, false);
-    assert_eq!(rect(&tree, &dot)[0], lu(full[0]), "a dot keeps off the curve, and so then does every child");
+    let full = insets(Outline::Rounded([Lu::px(24); 4]), [[Lu::ZERO; 2]; 2], Lu::px(120), Lu::INFINITY, false);
+    assert_eq!(rect(&tree, &dot)[0], full[0], "a dot keeps off the curve, and so then does every child");
 }

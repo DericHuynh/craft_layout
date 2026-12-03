@@ -755,15 +755,13 @@ The `FrameFloat` kernels stay as they are, proved over `f32` words. What is new:
 **The switch is done (2026-12-03): the engine computes in `Lu`.**
 - **How:** the engine's internal lengths were renamed `Num` (and their bit words `Word`) while still `f32`, then both aliases flipped to `Lu` and `u64` in `src/units.rs`, and the compiler found every crossing. This replaced the per-module route A: the engine's storage was concrete `f32` while its arithmetic was generic, so porting module by module would have threaded a length type through every record.
 - **`FrameFloat` is now an interface over `Lu`.** The kernels keep their specs, stated through `FrameFloat`'s functions; `RustFloat` implements them with `Lu`'s verified methods.
-- **The edge:** declarations stay `f32` in the public API and convert on read. `FrameFloat::length` converts lengths; `scale` and `divide_by` multiply or divide by fractions, aspect ratios and percentages kept exact as `f32` factors; `declared_bits` gives the bits declarations are compared by. Fill and `fr` weights become 16.16 lengths.
-  - Published rectangles convert back at `TreeAdapter::write_output_rect`.
-  - Snapped edges are snapped again in `f32` at publication, so device-grid positions such as 0.3 px at scale 10 stay exact.
-  - Measurement callbacks take and return `f32`.
-  - In verified code these conversions are trait methods, because `--no-cheating` rejects `external_body` and `assume_specification`. Their native implementations (`units::from_px`, `scale`, `divide_by`) are the trusted part, covered by native tests.
+- **No edge (2026-12-03, branch `units-api`):** the public API is `Lu` too, so nothing converts. Every declared length, the window, measurement inputs and results, and published rectangles are `pub struct Lu(i64)`; factors (fractions, aspect ratios, percentages, fill and `fr` weights, transform entries, the pixel scale) use the same 16.16 representation with `Lu::ONE` as one. Declarations compare by their units, and measurement and output words are 64 bits. `Lu::px`, `Lu::from_px(f64)`, `to_px()`, `Display` (the shortest decimal that reads back) and `FromStr` are the host's conversions. Pixel snapping is integer: an edge goes to its nearest device pixel (ties away from zero) and back to the nearest unit (ties to even); the SIMD kernels and their proofs are gone. craft_ui keeps `f32` for its style values and paint, converting where it builds `LayoutParams` and reads rectangles (`ui/src/math.rs`, `lu` and `px`).
+  - **Factor precision:** a factor is a multiple of 2⁻¹⁶, so 0.2 and 0.4 are not exact. Two RTL grid fixtures with a 20% column lose a pixel when their edge, exactly 150.5 px in Chrome, lands 21 units short and snaps down; the kit slider's 0.4 share lands 0.001 px early on a 168 px track.
+  - **Centring keeps sizes:** a range centred in another (`centered_range`, a reframed node in its slot) rounds its start once and ends `size` past it; halving both insets grew odd-unit boxes by a unit.
 - **Geometry** keeps its `f64` curve math. It rounds outward where a length must hold its content (footprints, `contain`, declared bounds, cell extensions) and inward where it must fit (regions, fitting boxes).
 - **Semantics that changed:**
   - **No NaN:** an absent fill bound is the infinity on its side.
-  - **No signed zero:** a −0 viewport publishes +0. Division by a declared −0 ratio still gives −∞, as IEEE does.
+  - **No signed zero:** a −0 viewport publishes +0, and a −0 declaration is 0.
   - **Exact sums:** order no longer changes a share.
   - **Word width:** packed line, grid and slot words widen to 64 bits, so `NodeLayoutData` grows.
 - **Verified (2026-12-03):**
@@ -773,8 +771,10 @@ The `FrameFloat` kernels stay as they are, proved over `f32` words. What is new:
 - **Tests:** the engine suite passes (416) and the ui suite passes.
   - Precision expectations moved to 1/65536 px; frozen kit sizes are now exact sums rather than 1/64-unit sums.
   - The golden corpora are re-recorded. Every frame keeps its cycle status; only rectangle bits moved.
+- **Verified after the API switch (2026-12-03):** `proofs/view.rs` 2,346 items in both configurations, `robust_order` 554, `geometry` 98, `shaped_lines` 8, `arena` 18, `vertices` 79, ui `repaint` 374. Engine tests: 413 pass; the conformance ratchet fails on the two factor-precision fixtures above. ui tests: 651 pass. The golden corpora are re-recorded with 64-bit hashes: the generator draws the same trees, every frame label and cycle status is unchanged.
 - **Left:**
   - **U5:** craft_ui reads exact units, with viewport-relative `f32` for the GPU.
+  - Factor precision: decide whether factors keep 16 fraction bits.
   - Clean-ups: route A's `Fl` bridge is redundant now that `FrameFloat` is over `Lu`, and `FrameFloat`'s specs could be tied to `Lu`'s (an interpreted instance).
 
 **U0 is done (2026-12-02):** `src/units.rs`, 34 items verified in `proofs/view.rs` (`--verify-module units`).

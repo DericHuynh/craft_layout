@@ -7,6 +7,8 @@
 //! and the views of its parent, children and siblings follow the node's
 //! links directly. A walk over a tree resolves its starting handle once.
 
+#[allow(unused_imports)]
+use crate::Lu;
 use super::structural_guard::{incarnation, rectangle_available};
 use super::{LayoutNode, LayoutTree, NodeKey};
 use crate::{LayoutParams, NodeId, TreeError, XyRect};
@@ -129,12 +131,12 @@ impl<'a, T> NodeView<'a, T> {
         use crate::{Axis, ChildrenLayout, MainAxisCellSize};
         let params = self.params();
         let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, .. } = params.children_layout else { return None };
-        use crate::units::{Num, from_px, px_pair, to_f32};
+        use crate::units::Num;
         let rect = self.layout().ok()?;
-        let rect = crate::Xy::new(px_pair(rect.x), px_pair(rect.y));
+        let rect = crate::Xy::new(rect.x, rect.y);
         let record = self.tree.solved_record(self.key)?;
         let lines = record.grid_lines();
-        let mut spacing = [from_px(spacing_x), from_px(spacing_y)];
+        let mut spacing = [(spacing_x), (spacing_y)];
         let main = if matches!(main_axis, Axis::X) { 0 } else { 1 };
         let template = match columns {
             MainAxisCellSize::Tracks(tracks) => Some(tracks),
@@ -142,7 +144,7 @@ impl<'a, T> NodeView<'a, T> {
                 let parent = self.parent().map(|parent| *parent.params());
                 let column = self.grid_cell().map_or(0, |cell| cell[0]);
                 let (tracks, gap) = self.resolved_window(false)
-                    .unwrap_or_else(|| { let (tracks, gap) = crate::sizing_finish::subgrid_of(params, parent.as_ref(), column); (tracks, from_px(gap)) });
+                    .unwrap_or_else(|| { let (tracks, gap) = crate::sizing_finish::subgrid_of(params, parent.as_ref(), column); (tracks, (gap)) });
                 spacing[main] = gap;
                 Some(tracks)
             }
@@ -151,15 +153,15 @@ impl<'a, T> NodeView<'a, T> {
         let mut edges = [alloc::vec::Vec::new(), alloc::vec::Vec::new()];
         for axis in 0..2 {
             let range = if axis == 0 { rect.x } else { rect.y };
-            let pad = px_pair(if axis == 0 { params.padding.x } else { params.padding.y });
+            let pad = if axis == 0 { params.padding.x } else { params.padding.y };
             let flipped = if axis == 0 { params.children_origin_flipped.x } else { params.children_origin_flipped.y };
-            let inner = (range[1] - range[0] - pad[0] - pad[1]).max(Num::ZERO);
+            let inner = (range[1] - range[0] - pad[0] - pad[1]).max(Lu::ZERO);
             let along = |offset: Num, length: Num| if flipped {
                 let end = range[1] - pad[1] - offset;
-                [end - length, end].map(to_f32)
+                [end - length, end]
             } else {
                 let start = range[0] + pad[0] + offset;
-                [start, start + length].map(to_f32)
+                [start, start + length]
             };
             // Across its main axis: its own rows, or the parent's it spans.
             let template = if axis == main {
@@ -168,7 +170,7 @@ impl<'a, T> NodeView<'a, T> {
                 let parent = self.parent().map(|parent| *parent.params());
                 let row = self.grid_cell().map_or(0, |cell| cell[1]);
                 let (tracks, gap) = self.resolved_window(true)
-                    .unwrap_or_else(|| { let (tracks, gap) = crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row); (tracks, from_px(gap)) });
+                    .unwrap_or_else(|| { let (tracks, gap) = crate::sizing_finish::subgrid_rows_of(params, parent.as_ref(), row); (tracks, (gap)) });
                 spacing[axis] = gap;
                 Some(tracks)
             } else {
@@ -195,10 +197,10 @@ impl<'a, T> NodeView<'a, T> {
                 }
                 None => {
                     let n = if axis == 0 { lines.x } else { lines.y };
-                    let count = if n.is_finite() && n >= Num::ONE { n.whole() as usize } else { 1 };
-                    let cell = grid_track_size::<RustFloat>(range[1] - range[0], pad, spacing[axis], Num::count_wide(count as u128));
+                    let count = if n.is_finite() && n >= Lu::ONE { n.whole() as usize } else { 1 };
+                    let cell = grid_track_size::<RustFloat>(range[1] - range[0], pad, spacing[axis], Lu::count_wide(count as u128));
                     for index in 0..count {
-                        edges[axis].push(along(Num::count_wide(index as u128) * (cell + spacing[axis]), cell));
+                        edges[axis].push(along(Lu::count_wide(index as u128) * (cell + spacing[axis]), cell));
                     }
                 }
             }
@@ -225,7 +227,7 @@ impl<'a, T> NodeView<'a, T> {
         let start = self.grid_cell()?[usize::from(rows)] as usize;
         let span = (*params.grid_span.component(axis)).max(1) as usize;
         let window = sized.sizes.get(start..(start + span).min(sized.sizes.len()))?;
-        let fixed: alloc::vec::Vec<crate::Track> = window.iter().map(|&size| crate::Track::px(crate::units::to_f32(size))).collect();
+        let fixed: alloc::vec::Vec<crate::Track> = window.iter().map(|&size| crate::Track::px(size)).collect();
         Some((crate::GridTracks::new(&fixed)?, sized.gap))
     }
 
@@ -238,7 +240,7 @@ impl<'a, T> NodeView<'a, T> {
         let record = self.tree.solved_record(self.key)?;
         let cell = record.grid_cell::<crate::placement_geometry::RustFloat>();
         let (main, cross) = if matches!(main_axis, Axis::X) { (cell.x, cell.y) } else { (cell.y, cell.x) };
-        let index = |v: crate::units::Num| if v.is_finite() && v >= crate::units::Num::ZERO { v.whole() as u32 } else { 0 };
+        let index = |v: crate::units::Num| if v.is_finite() && v >= crate::units::Lu::ZERO { v.whole() as u32 } else { 0 };
         Some([index(main), index(cross)])
     }
 
@@ -254,10 +256,10 @@ impl<'a, T> NodeView<'a, T> {
         let rect = self.layout()?;
         let params = self.params();
         let mut facts = crate::LayoutFacts::default();
-        use crate::units::{Num, px_pair};
-        let kids: Vec<[[Num; 2]; 2]> = self.children().filter(in_flow).filter_map(|kid| kid.layout().ok()).map(|r| [px_pair(r.x), px_pair(r.y)]).collect();
-        for (axis, inner) in [px_pair(rect.x), px_pair(rect.y)].into_iter().enumerate() {
-            let pad = px_pair(if axis == 0 { params.padding.x } else { params.padding.y });
+        use crate::units::Num;
+        let kids: Vec<[[Num; 2]; 2]> = self.children().filter(in_flow).filter_map(|kid| kid.layout().ok()).map(|r| [(r.x), (r.y)]).collect();
+        for (axis, inner) in [(rect.x), (rect.y)].into_iter().enumerate() {
+            let pad = if axis == 0 { params.padding.x } else { params.padding.y };
             let inner = [inner[0] + pad[0], inner[1] - pad[1]];
             let ranges: Vec<[Num; 2]> = kids.iter().map(|k| k[axis]).collect();
             facts.overflowing[axis] = overflows::<RustFloat>(inner, &ranges);
@@ -271,7 +273,7 @@ impl<'a, T> NodeView<'a, T> {
             let items: Vec<(NodeKey, [Num; 2])> = parent
                 .children()
                 .filter(in_flow)
-                .filter_map(|kid| kid.layout().ok().map(|r| (kid.key, px_pair(main(r)))))
+                .filter_map(|kid| kid.layout().ok().map(|r| (kid.key, (main(r)))))
                 // A flipped axis runs the other way: mirrored, it runs forward.
                 .map(|(key, [a, b])| (key, if flipped { [-b, -a] } else { [a, b] }))
                 .collect();
@@ -298,6 +300,7 @@ impl<'a, T> NodeView<'a, T> {
 
 #[cfg(test)]
 mod tests {
+    use crate::Lu;
     use crate::{LayoutParams, LayoutTree, NodeId, Size, TreeError, Xy};
     use alloc::vec::Vec;
 
@@ -305,11 +308,11 @@ mod tests {
     fn views_agree_with_handle_lookups() {
         let mut tree: LayoutTree<u32> = LayoutTree::new();
         let root = tree.root();
-        let params = LayoutParams { size: Xy::new(Size::Pixels(10.0), Size::Pixels(20.0)), ..LayoutParams::DEFAULT };
+        let params = LayoutParams { size: Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT };
         let a = tree.add_node_with_context(&root, params, 1).unwrap();
         let b = tree.add_node(&root, params).unwrap();
         let c = tree.add_node_with_context(&a, params, 3).unwrap();
-        tree.solve_layout(Xy::new(100.0, 100.0)).unwrap();
+        tree.solve_layout(Xy::new(Lu::px(100), Lu::px(100))).unwrap();
 
         for id in [root, NodeId::from(a), NodeId::from(b), NodeId::from(c)] {
             let view = tree.view(&id).unwrap();
@@ -335,6 +338,7 @@ mod tests {
 
 #[cfg(test)]
 mod link_tests {
+    use crate::Lu;
     use crate::{Destination, LayoutParams, LayoutTree, NodeId};
     use alloc::vec::Vec;
 
@@ -386,7 +390,7 @@ mod link_tests {
             }
             nodes.retain(|node| tree.params(node).is_ok());
             if next() % 7 == 0 {
-                let _ = tree.solve_layout(crate::Xy::new(100.0, 100.0));
+                let _ = tree.solve_layout(crate::Xy::new(Lu::px(100), Lu::px(100)));
             }
             for node in &nodes {
                 let children: Vec<NodeId> = tree.children(node).unwrap().map(NodeId::from).collect();

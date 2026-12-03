@@ -27,7 +27,7 @@ pub(crate) trait RootPlacementTarget<I>: ParentTarget<I> + RootTarget<I> {
             forall|id: I| #[trigger] final(self).mark(id) == old(self).mark(id),
         no_unwind
     ))]
-    fn prepare_rounding(&mut self, scale: Option<f32>);
+    fn prepare_rounding(&mut self, scale: Option<Num>);
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -47,7 +47,7 @@ pub(crate) struct RootStart<I> {
     pub root: I,
     pub ordinary: bool,
     pub size: [Num; 2],
-    pub scale: Option<f32>,
+    pub scale: Option<Num>,
     pub writes: Seq<I>,
     pub rectangles: Map<I, (Edges, Edges)>,
 }
@@ -57,7 +57,7 @@ pub(crate) struct RootEvidence<I> {
     pub start: RootStart<I>,
     pub links: node::PlacementLinks<I>,
     pub partial: bool,
-    pub frame: Option<(I, Edges, Option<f32>)>,
+    pub frame: Option<(I, Edges, Option<Num>)>,
     pub writes: Seq<I>,
     pub rectangles: Map<I, (Edges, Edges)>,
 }
@@ -299,13 +299,13 @@ fn save_root<I, T: RootPlacementTarget<I>>(tree: &T) -> (start: Ghost<RootStart<
     ensures start@ == start_at(tree), no_unwind
 { Ghost(start_at(tree)) }
 
-fn save_root_plan<I: Copy>(plan: Option<(I, Edges, Option<f32>)>)
-    -> (evidence: Ghost<Option<(I, Edges, Option<f32>)>>)
+fn save_root_plan<I: Copy>(plan: Option<(I, Edges, Option<Num>)>)
+    -> (evidence: Ghost<Option<(I, Edges, Option<Num>)>>)
     ensures evidence@ == plan, no_unwind
 { Ghost(plan) }
 
 fn placed_root<I, T: RootPlacementTarget<I>, const PARTIAL: bool>(
-    tree: &T, start: Ghost<RootStart<I>>, frame: Ghost<Option<(I, Edges, Option<f32>)>>,
+    tree: &T, start: Ghost<RootStart<I>>, frame: Ghost<Option<(I, Edges, Option<Num>)>>,
 ) -> (evidence: Ghost<RootEvidence<I>>)
     ensures evidence@ == (RootEvidence { start: start@, links: tree.links(), partial: PARTIAL,
         frame: frame@, writes: tree.written(), rectangles: tree.rectangles() }),

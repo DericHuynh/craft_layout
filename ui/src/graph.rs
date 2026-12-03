@@ -2135,7 +2135,7 @@ impl Graph {
         let floor = crate::style::content_floor(&data.style, &params, &context);
         if let Some((x, y)) = data.anchor_position() {
             params.free_placement = true;
-            params.position = Xy::new(Pos::Pixels(x), Pos::Pixels(y));
+            params.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
             params.anchor = Xy::new(Anchor::Start, Anchor::Start);
             if params.size.x == Size::Fill {
                 params.size.x = Size::FitContent;
@@ -2354,7 +2354,7 @@ impl Graph {
     /// `el`'s layout rectangle, before scrolling.
     fn layout_rect(&self, el: El) -> Option<Bounds> {
         let rect = self.tree.layout(&el).ok()?;
-        Some(Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]))
+        Some(Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
     }
 
     /// The scroll offset applied to `el`'s position by its ancestors.
@@ -2495,7 +2495,7 @@ impl Graph {
     /// pixel (`None` for unsnapped), as a canvas at `devicePixelRatio` wants
     /// for crisp edges.
     pub(crate) fn set_pixel_scale(&mut self, scale: Option<f32>) {
-        self.tree.set_pixel_scale(scale.and_then(craft_layout::PixelScale::new));
+        self.tree.set_pixel_scale(scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::lu(scale))));
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
         self.layout_dirty = true;
         self.invalidate_all();
@@ -2546,39 +2546,39 @@ impl Graph {
             self.paint_dirty = true;
             self.geometry_epoch += 1;
             let result = self.tree.solve_layout_with_text_measures(
-                self.viewport,
+                Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)),
                 |_, node, wrap| {
-                    let Some(node) = node else { return Xy::new(0.0, 0.0) };
-                    let Some(block) = node.block() else { return Xy::new(0.0, 0.0) };
+                    let Some(node) = node else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
+                    let Some(block) = node.block() else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
                     // `text_fit`: one line, as wide as the box allows, its
                     // height shrunk with the font.
                     if node.text_style().fit {
                         let (width, height) = block.measure(None);
                         return match wrap {
-                            Some(limit) if width > limit && width > 0.0 => Xy::new(limit, height * (limit / width).max(0.05)),
-                            _ => Xy::new(width, height),
+                            Some(limit) if width > crate::math::px(limit) && width > 0.0 => Xy::new(limit, crate::math::lu(height * (crate::math::px(limit) / width).max(0.05))),
+                            _ => Xy::new(crate::math::lu(width), crate::math::lu(height)),
                         };
                     }
-                    let (width, height) = block.measure(wrap);
+                    let (width, height) = block.measure(wrap.map(crate::math::px));
                     // A clamp shows at most its lines.
                     let shown = node.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
-                    Xy::new(width, if shown == 0 { height } else { shown as f32 * block.format.line_height })
+                    Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
                 },
                 // At min-content a line that does not wrap stays whole,
                 // words stay whole under `min_w_content`, and otherwise
                 // text breaks inside words, down to its widest glyph.
                 |_, node| {
-                    let Some(node) = node else { return 0.0 };
-                    let Some(block) = node.block() else { return 0.0 };
+                    let Some(node) = node else { return craft_layout::Lu::ZERO };
+                    let Some(block) = node.block() else { return craft_layout::Lu::ZERO };
                     if node.text_style().fit {
                         // A fitting text shrinks to whatever room it gets.
-                        0.0
+                        craft_layout::Lu::ZERO
                     } else if node.text_style().no_wrap {
-                        block.measure(None).0
+                        crate::math::lu(block.measure(None).0)
                     } else if node.floor == crate::style::ContentFloor::Words {
-                        block.min_content_width()
+                        crate::math::lu(block.min_content_width())
                     } else {
-                        block.widest_glyph()
+                        crate::math::lu(block.widest_glyph())
                     }
                 },
             );

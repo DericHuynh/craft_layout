@@ -500,7 +500,7 @@ fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
 /// `el`'s layout rectangle as bounds, in content space.
 /// `el`'s laid-out rectangle, before any paint-time transform.
 pub(crate) fn raw_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
-    tree.layout(&el).ok().map(|rect| Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]))
+    tree.layout(&el).ok().map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
 }
 
 /// Where `el` shows: its layout rectangle through its own and its
@@ -513,7 +513,7 @@ pub(crate) fn layout_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
 }
 
 fn view_bounds(el: ElView<'_>) -> Option<Bounds> {
-    let bounds = el.layout().ok().map(|rect| Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]))?;
+    let bounds = el.layout().ok().map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))?;
     Some(transform_of(el).rect(&bounds))
 }
 
@@ -587,7 +587,7 @@ pub(crate) fn transform_of(el: ElView<'_>) -> Affine2 {
     let mut at = Some(el);
     while let Some(view) = at {
         if let (Some(data), Ok(rect)) = (view.context(), view.layout()) {
-            let bounds = Bounds::new(rect.x[0], rect.y[0], rect.x[1] - rect.x[0], rect.y[1] - rect.y[0]);
+            let bounds = Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0]));
             total = match data.style.sticky {
                 // Held in view first, then its own transform about where it holds.
                 Some(insets) => {
@@ -611,7 +611,7 @@ pub(crate) fn transform_of(el: ElView<'_>) -> Affine2 {
 /// scroll container, as CSS's containing block is). Nothing without a
 /// scroll container.
 pub(crate) fn sticky_offset(el: ElView<'_>, insets: [Option<f32>; 4], bounds: &Bounds) -> (f32, f32) {
-    let box_of = |view: ElView<'_>| view.layout().ok().map(|r| Bounds::new(r.x[0], r.y[0], r.x[1] - r.x[0], r.y[1] - r.y[0]));
+    let box_of = |view: ElView<'_>| view.layout().ok().map(|r| Bounds::new(crate::math::px(r.x[0]), crate::math::px(r.y[0]), crate::math::px(r.x[1] - r.x[0]), crate::math::px(r.y[1] - r.y[0])));
     let parent = el.parent();
     let mut at = parent;
     let mut container = None;
@@ -791,11 +791,13 @@ pub(crate) fn rotation_of(data: &Node, bounds: &Bounds, scale: f32) -> Option<Ma
         return None;
     }
     let (cx, cy) = ((bounds.x + bounds.width * 0.5) * scale, (bounds.y + bounds.height * 0.5) * scale);
-    let turn = layout.map(|l| Mat { a: l.a, b: l.b, c: l.c, d: l.d, e: cx - (l.a * cx + l.c * cy), f: cy - (l.b * cx + l.d * cy) });
+    // The layout map's entries as paint reads them.
+    let layout = layout.map(|l| [l.a, l.b, l.c, l.d].map(crate::math::px));
+    let turn = layout.map(|[a, b, c, d]| Mat { a, b, c, d, e: cx - (a * cx + c * cy), f: cy - (b * cx + d * cy) });
     let Some(t) = visual else { return turn };
     // Its slot: the bounds of its box mapped, about its centre.
     let (w, h) = match layout {
-        Some(l) => ((l.a.abs() * bounds.width + l.c.abs() * bounds.height), (l.b.abs() * bounds.width + l.d.abs() * bounds.height)),
+        Some([a, b, c, d]) => (a.abs() * bounds.width + c.abs() * bounds.height, b.abs() * bounds.width + d.abs() * bounds.height),
         None => (bounds.width, bounds.height),
     };
     let (x0, y0) = (bounds.x + (bounds.width - w) * 0.5, bounds.y + (bounds.height - h) * 0.5);
@@ -973,9 +975,9 @@ fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opaci
             let (across, along) = (tracks[axis], tracks[1 - axis]);
             if along.is_empty() { continue; }
             for gap in 1..across.len() {
-                let at = (across[gap - 1][1] + across[gap][0]) / 2.0;
+                let at = (across[gap - 1][1] + across[gap][0]) / craft_layout::Lu::px(2);
                 if rule.extent == RuleExtent::Full {
-                    quad(ops, &rule, axis == 0, at, along[0][0], along[along.len() - 1][1]);
+                    quad(ops, &rule, axis == 0, crate::math::px(at), crate::math::px(along[0][0]), crate::math::px(along[along.len() - 1][1]));
                     continue;
                 }
                 // Runs of tracks along the gap that no item crosses.
@@ -987,12 +989,12 @@ fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opaci
                         a < gap as u32 && b > gap as u32 && c <= index as u32 && d > index as u32
                     });
                     match (crossed, start) {
-                        (false, None) => start = Some(track[0]),
-                        (true, Some(from)) => { quad(ops, &rule, axis == 0, at, from, along[index - 1][1]); start = None; }
+                        (false, None) => start = Some(crate::math::px(track[0])),
+                        (true, Some(from)) => { quad(ops, &rule, axis == 0, crate::math::px(at), from, crate::math::px(along[index - 1][1])); start = None; }
                         _ => {}
                     }
                 }
-                if let Some(from) = start { quad(ops, &rule, axis == 0, at, from, along[along.len() - 1][1]); }
+                if let Some(from) = start { quad(ops, &rule, axis == 0, crate::math::px(at), from, crate::math::px(along[along.len() - 1][1])); }
             }
         }
         return;
@@ -1003,11 +1005,11 @@ fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opaci
     let Some(rule) = style.gap_rules[main] else { return };
     let Ok(own) = view.layout() else { return };
     let pad = [[style.padding[3] + style.border[3], style.padding[1] + style.border[1]], [style.padding[0] + style.border[0], style.padding[2] + style.border[2]]];
-    let cross = if main == 0 { [own.y[0] + pad[1][0], own.y[1] - pad[1][1]] } else { [own.x[0] + pad[0][0], own.x[1] - pad[0][1]] };
-    let mut ranges: Vec<[f32; 2]> = view.children().filter(in_flow).filter_map(|child| child.layout().ok()).map(|r| if main == 0 { r.x } else { r.y }).collect();
+    let cross = if main == 0 { [own.y[0] + crate::math::lu(pad[1][0]), own.y[1] - crate::math::lu(pad[1][1])] } else { [own.x[0] + crate::math::lu(pad[0][0]), own.x[1] - crate::math::lu(pad[0][1])] };
+    let mut ranges: Vec<[f32; 2]> = view.children().filter(in_flow).filter_map(|child| child.layout().ok()).map(|r| if main == 0 { r.x } else { r.y }.map(crate::math::px)).collect();
     ranges.sort_by(|a, b| a[0].total_cmp(&b[0]));
     for pair in ranges.windows(2) {
-        quad(ops, &rule, main == 0, (pair[0][1] + pair[1][0]) / 2.0, cross[0], cross[1]);
+        quad(ops, &rule, main == 0, (pair[0][1] + pair[1][0]) / 2.0, crate::math::px(cross[0]), crate::math::px(cross[1]));
     }
 }
 

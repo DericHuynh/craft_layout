@@ -56,11 +56,11 @@ impl<T> LayoutTree<T> {
             if params.text != TextContent::None && let Some(context) = self.record_context(node) {
                 let [left, right] = params.padding.x;
                 let wraps = params.text == TextContent::Wrapping && !matches!(params.size.x, Size::AspectRatio(_));
-                let wrap_width = wraps.then(|| (size_px.x - left - right).max(0.0));
+                let wrap_width = wraps.then(|| (size_px.x - left - right).max(Lu::ZERO));
                 let mut n = 0usize;
                 for line in wrapped_lines(text(context), wrap_width) {
-                    let y = rect.y[0] + params.padding.y[0] + (n as f32 + 0.75) * LINE_HEIGHT;
-                    let length = line.width_in_chars as f32 * CHAR_WIDTH;
+                    let y = rect.y[0] + params.padding.y[0] + (Lu::count_wide(n as u128) + Lu::from_units(Lu::PER_PX * 3 / 4)).mul(LINE_HEIGHT);
+                    let length = Lu::count_wide(line.width_in_chars as u128).mul(CHAR_WIDTH);
                     numbers.write_fields(svg, [
                         ("<text x=\"", rect.x[0] + left), ("\" y=\"", y),
                         ("\" font-size=\"", FONT_SIZE), ("\" textLength=\"", length),
@@ -71,7 +71,7 @@ impl<T> LayoutTree<T> {
                     n = n.saturating_add(1);
                 }
             }
-            numbers.write_fields(svg, [("<text x=\"", rect.x[0] + 2.25), ("\" y=\"", rect.y[0] + 9.0)])?;
+            numbers.write_fields(svg, [("<text x=\"", rect.x[0] + Lu::from_units(Lu::PER_PX * 9 / 4)), ("\" y=\"", rect.y[0] + Lu::px(9))])?;
             write!(svg, "\" fill=\"{color}\">")?;
             numbers.write_size(svg, size.x)?;
             svg.write_str(" × ")?;
@@ -193,7 +193,7 @@ fn write_words(
     write_escaped(svg, source.get(start..end).ok_or(fmt::Error)?)
 }
 
-fn wrapped_lines(text: &str, wrap_width: Option<f32>) -> impl Iterator<Item = WrappedLine<'_>> {
+fn wrapped_lines(text: &str, wrap_width: Option<Lu>) -> impl Iterator<Item = WrappedLine<'_>> {
     let max = max_line_chars(wrap_width);
     #[cfg(target_arch = "x86_64")]
     let plain = if text.len() >= 32 && text.len() <= max {
@@ -438,16 +438,26 @@ impl SvgColor {
 
 // Coordinates, line lengths and dimensions recur across tags. Cache their exact Display
 // spellings for this render. Using the bits as keys keeps -0.0 distinct from +0.0.
-struct SvgNumbers([(u32, ArrayString<SVG_NUMBER_CAPACITY>); 1 << SVG_NUMBER_CACHE_BITS]);
+struct SvgNumbers([(u64, ArrayString<SVG_NUMBER_CAPACITY>); 1 << SVG_NUMBER_CACHE_BITS]);
+
+/// The length nearest to `value` rounded to hundredths of a pixel, as a
+/// label has room for.
+fn hundredths(value: Lu) -> Lu {
+    if value.is_infinite() { return value; }
+    let per = i128::from(Lu::PER_PX);
+    let nearest = |n: i128, d: i128| (2 * n + n.signum() * d) / (2 * d);
+    let hundredths = nearest(i128::from(value.units()) * 100, per);
+    Lu::from_units(nearest(hundredths * per, 100) as i64)
+}
 
 impl SvgNumbers {
     fn new() -> Self {
         Self([(0, ArrayString::new()); 1 << SVG_NUMBER_CACHE_BITS])
     }
 
-    fn number(&mut self, value: f32) -> Option<&str> {
+    fn number(&mut self, value: Lu) -> Option<&str> {
         let bits = value.to_bits();
-        let (key, text) = self.0.get_mut(svg_number_index(bits))?;
+        let (key, text) = self.0.get_mut(svg_number_index((bits ^ (bits >> 32)) as u32))?;
         if *key != bits || text.is_empty() {
             text.clear();
             if write_svg_number(text, value).is_err() {
@@ -459,7 +469,7 @@ impl SvgNumbers {
         Some(text.as_str())
     }
 
-    fn write_number(&mut self, svg: &mut (impl Write + ?Sized), value: f32) -> fmt::Result {
+    fn write_number(&mut self, svg: &mut (impl Write + ?Sized), value: Lu) -> fmt::Result {
         if let Some(text) = self.number(value) {
             svg.write_str(text)
         } else {
@@ -467,7 +477,7 @@ impl SvgNumbers {
         }
     }
 
-    fn write_fields<const N: usize>(&mut self, svg: &mut (impl Write + ?Sized), fields: [(&str, f32); N]) -> fmt::Result {
+    fn write_fields<const N: usize>(&mut self, svg: &mut (impl Write + ?Sized), fields: [(&str, Lu); N]) -> fmt::Result {
         for (prefix, value) in fields {
             svg.write_str(prefix)?;
             self.write_number(svg, value)?;
@@ -488,7 +498,7 @@ impl SvgNumbers {
                 (value, "")
             }
         };
-        self.write_number(svg, crate::float::round_f32(value * 100.0) / 100.0)?;
+        self.write_number(svg, hundredths(value))?;
         svg.write_str(suffix)
     }
 }
@@ -531,13 +541,25 @@ mod tests {
         }
     }
 
+    /// Every length's spelling fits the cache: at most a sign, 15 integer
+    /// digits, a point and 5 decimals, which the longest lengths reach.
+    #[test]
+    fn every_length_fits_the_svg_number_cache() {
+        let longest = [Lu::MAX, -Lu::MAX, Lu::NEG_INFINITY, Lu::from_units(-(i64::MAX - 2)), Lu::from_units(-1), Lu::from_units(-0x7fff_ffff_ffff_0001)]
+            .map(|value| value.to_string().len()).into_iter().max().unwrap();
+        assert!(longest <= 1 + 15 + 1 + 5 && longest <= SVG_NUMBER_CAPACITY, "{longest}");
+        assert_eq!(Lu::from_units(-1).to_string(), "-0.00002");
+        assert_eq!(Lu::from_px(12.5).to_string(), "12.5");
+        assert_eq!(Lu::INFINITY.to_string(), "inf");
+    }
+
     #[test]
     fn svg_number_cache_preserves_display_across_evictions() {
         let mut numbers = SvgNumbers::new();
-        for exponent in 0..=255u32 {
-            for fraction in [0, 1, 0x0012_3456, 0x007f_ffff] {
-                for sign in [0, 1 << 31] {
-                    let value = f32::from_bits(sign | exponent << 23 | fraction);
+        for shift in 0..63 {
+            for low in [0, 1, 0x1234, 0xffff] {
+                for sign in [1, -1] {
+                    let value = Lu::from_units(sign * ((1i64 << shift) | low));
                     let expected = value.to_string();
                     assert_eq!(numbers.number(value), Some(expected.as_str()));
                     assert_eq!(numbers.number(value), Some(expected.as_str()));
@@ -570,7 +592,7 @@ mod tests {
         let input: String = (0..=127u8).chain((0..=127u8).rev()).map(char::from).collect();
         for end in 0..=input.len() {
             let mut text = &input[..end];
-            for width in [None, Some(0.0), Some(12.0 * CHAR_WIDTH)] {
+            for width in [None, Some(Lu::ZERO), Some(Lu::px(12) * CHAR_WIDTH)] {
                 let expected = measure_word_widths(text.split_whitespace().map(str::len), width);
                 let measured = measure_monospace_text(id.clone(), Some(&mut text), width);
                 assert_eq!(expected, measured);
@@ -583,7 +605,7 @@ mod tests {
                     count += 1;
                     longest = longest.max(line.width_in_chars);
                 }
-                assert_eq!(measured, Xy::new(longest as f32 * CHAR_WIDTH, count as f32 * LINE_HEIGHT));
+                assert_eq!(measured, Xy::new(Lu::count_wide(longest as u128) * CHAR_WIDTH, Lu::count_wide(count as u128) * LINE_HEIGHT));
             }
         }
     }
@@ -593,7 +615,7 @@ mod tests {
         let text = "  &first\tword\x0b<second> \nword \r\x0clast&\t<end>  longword_without_spaces  ";
         for end in 0..=text.len() {
             let input = &text[..end];
-            for float_width in [None, Some(0.0), Some(8.0 * CHAR_WIDTH), Some(15.0 * CHAR_WIDTH)] {
+            for float_width in [None, Some(Lu::ZERO), Some(Lu::px(8) * CHAR_WIDTH), Some(Lu::px(15) * CHAR_WIDTH)] {
                 let max = max_line_chars(float_width);
                 let mut reference = vec![String::new()];
                 let mut width = 0;
@@ -665,7 +687,7 @@ mod tests {
         ] {
             let expected = text.split_whitespace().collect::<Vec<_>>().join(" ");
             let expected = expected.replace('&', "&amp;").replace('<', "&lt;");
-            let mut lines = wrapped_lines(text, Some((text.len() as f32 + 1.0) * CHAR_WIDTH));
+            let mut lines = wrapped_lines(text, Some((Lu::count_wide(text.len() as u128) + Lu::ONE) * CHAR_WIDTH));
             let mut actual = String::new();
             if let Some(line) = lines.next() {
                 line.write_text(&mut actual).unwrap();
@@ -680,8 +702,8 @@ mod tests {
         let text = "\u{a0}λ< \t &猫\u{200a}dog\u{b} x&<  ";
         for (width, expected) in [
             (None, "λ&lt; &amp;猫 dog x&amp;&lt;\n"),
-            (Some(5.0 * CHAR_WIDTH), "λ&lt; &amp;猫\ndog\nx&amp;&lt;\n"),
-            (Some(0.0), "λ&lt;\n&amp;猫\ndog\nx&amp;&lt;\n"),
+            (Some(Lu::px(5) * CHAR_WIDTH), "λ&lt; &amp;猫\ndog\nx&amp;&lt;\n"),
+            (Some(Lu::ZERO), "λ&lt;\n&amp;猫\ndog\nx&amp;&lt;\n"),
         ] {
             let mut svg = String::new();
             for line in wrapped_lines(text, width) {
@@ -698,14 +720,14 @@ mod tests {
         let mut tree = LayoutTree::new();
         let params = LayoutParams {
             text: TextContent::Wrapping,
-            size: Xy::new(Size::Pixels(5.0 * CHAR_WIDTH), Size::FitContent),
+            size: Xy::new(Size::Pixels(Lu::px(5) * CHAR_WIDTH), Size::FitContent),
             ..LayoutParams::DEFAULT
         };
         let root = tree.root();
         tree.add_node_with_context(&root, params, "painted last").unwrap();
         tree.add_node_with_context(&root, params, text.as_str()).unwrap();
         tree.add_node_with_context(&root, LayoutParams { disabled: true, ..params }, "hidden").unwrap();
-        tree.solve_layout_with_measure(Xy::new_symm(120.0), measure_monospace_text).unwrap();
+        tree.solve_layout_with_measure(Xy::new_symm(Lu::px(120)), measure_monospace_text).unwrap();
         tree.add_node_with_context(&root, params, "unplaced").unwrap();
         let mut svg = String::from("prefix");
         tree.write_svg_with_text(&mut svg).unwrap();

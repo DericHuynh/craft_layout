@@ -18,15 +18,15 @@ mod css;
 mod grid_lines;
 mod translate;
 
-use craft_layout::{NodeId, PixelScale, Xy};
+use craft_layout::{Lu, NodeId, PixelScale, Xy};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use translate::{Built, Parent, Tree};
 
 /// Taffy's comparison tolerance for positions and sizes.
-const TOLERANCE: f32 = 0.1;
+const TOLERANCE: Lu = Lu::from_px(0.1);
 /// Stands in for an unbounded max-content viewport.
-const UNBOUNDED: f32 = 1.0e6;
+const UNBOUNDED: Lu = Lu::px(1_000_000);
 
 #[derive(Debug)]
 enum Outcome {
@@ -36,14 +36,15 @@ enum Outcome {
 }
 
 struct Expected {
-    rect: [f32; 4],
+    /// `None` where the fixture's number does not parse.
+    rect: [Option<Lu>; 4],
     /// The resolved column and row sizes Chrome reports for a grid.
-    tracks: Option<(Vec<f32>, Vec<f32>)>,
+    tracks: Option<(Vec<Lu>, Vec<Lu>)>,
     children: Vec<Expected>,
 }
 
 fn expectation(node: roxmltree::Node) -> Expected {
-    let number = |name: &str| node.attribute(name).and_then(|v| v.parse().ok()).unwrap_or(f32::NAN);
+    let number = |name: &str| node.attribute(name).and_then(|v| v.parse().ok());
     Expected {
         rect: [number("x"), number("y"), number("width"), number("height")],
         tracks: (node.attribute("resolved-rows").is_some() || node.attribute("resolved-columns").is_some()).then(|| {
@@ -54,13 +55,13 @@ fn expectation(node: roxmltree::Node) -> Expected {
     }
 }
 
-fn viewport_axis(raw: Option<&str>) -> Option<f32> {
+fn viewport_axis(raw: Option<&str>) -> Option<Lu> {
     raw.and_then(|v| v.strip_suffix("px")).and_then(|v| v.parse().ok())
 }
 
-fn measure(_: NodeId, text: Option<&mut ahem::AhemText>, wrap: Option<f32>) -> Xy<f32> {
-    let Some(text) = text else { return Xy::new(0.0, 0.0) };
-    let (width, height) = text.wrap(wrap.unwrap_or(f32::INFINITY));
+fn measure(_: NodeId, text: Option<&mut ahem::AhemText>, wrap: Option<Lu>) -> Xy<Lu> {
+    let Some(text) = text else { return Xy::new(Lu::ZERO, Lu::ZERO) };
+    let (width, height) = text.wrap(wrap.unwrap_or(Lu::INFINITY));
     Xy::new(width, height)
 }
 
@@ -105,22 +106,22 @@ fn run(path: &Path) -> Outcome {
         return Outcome::Fail("no expectations".into());
     };
     let mut failures = Vec::new();
-    compare(&tree, &built, &expected, [0.0, 0.0], "root", &mut failures);
+    compare(&tree, &built, &expected, [Lu::ZERO, Lu::ZERO], "root", &mut failures);
     if failures.is_empty() { Outcome::Pass } else { Outcome::Fail(failures.join("; ")) }
 }
 
-fn compare(tree: &Tree, built: &Built, expected: &Expected, origin: [f32; 2], path: &str, failures: &mut Vec<String>) {
-    let absolute = tree.layout(&built.node).map(|r| [r.x[0], r.y[0], r.x[1], r.y[1]]).unwrap_or([0.0; 4]);
+fn compare(tree: &Tree, built: &Built, expected: &Expected, origin: [Lu; 2], path: &str, failures: &mut Vec<String>) {
+    let absolute = tree.layout(&built.node).map(|r| [r.x[0], r.y[0], r.x[1], r.y[1]]).unwrap_or([Lu::ZERO; 4]);
     let actual = [absolute[0] - origin[0], absolute[1] - origin[1], absolute[2] - absolute[0], absolute[3] - absolute[1]];
-    if actual.iter().zip(expected.rect).any(|(a, e)| !((a - e).abs() < TOLERANCE)) {
+    if actual.iter().zip(expected.rect).any(|(&a, e)| !e.is_some_and(|e| (a - e).abs() < TOLERANCE)) {
         failures.push(format!("{path}: expected {:?}, got {:?}", expected.rect, actual));
     }
     if let Some((columns, rows)) = &expected.tracks {
-        let sizes = |tracks: &[[f32; 2]]| tracks.iter().map(|t| t[1] - t[0]).collect::<Vec<f32>>();
+        let sizes = |tracks: &[[Lu; 2]]| tracks.iter().map(|t| t[1] - t[0]).collect::<Vec<Lu>>();
         match tree.view(&built.node).ok().and_then(|view| view.grid_geometry()) {
             Some(geometry) => {
                 // An empty list (a `none` template) says nothing about sizes.
-                let close = |a: &[f32], b: &[f32]| b.is_empty() || (a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < TOLERANCE));
+                let close = |a: &[Lu], b: &[Lu]| b.is_empty() || (a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| (x - y).abs() < TOLERANCE));
                 let (got_columns, got_rows) = (sizes(&geometry.columns), sizes(&geometry.rows));
                 if !close(&got_columns, columns) || !close(&got_rows, rows) {
                     failures.push(format!("{path}: tracks expected {columns:?} x {rows:?}, got {got_columns:?} x {got_rows:?}"));

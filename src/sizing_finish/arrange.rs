@@ -220,7 +220,7 @@ impl<'a> SizingModel for Grid<'a> {
             match *self.columns {
                 MainAxisCellSize::Tracks(template) if along =>
                     extended(access, slot, parent,
-                        crate::grid_template::span_extent::<A::Float>(template, inner, A::Float::length_value(spacing), access.finish_grid_column(slot.node), span), None),
+                        crate::grid_template::span_extent::<A::Float>(template, inner, (spacing), access.finish_grid_column(slot.node), span), None),
                 MainAxisCellSize::Subgrid if along => {
                     let (template, spacing) = subgrid_tracks(access, parent);
                     crate::grid_template::span_extent::<A::Float>(template, inner, spacing, access.finish_grid_column(slot.node), span)
@@ -235,10 +235,10 @@ impl<'a> SizingModel for Grid<'a> {
                 // spans from its assigned row.
                 _ if !along && !self.lanes && access.finish_layout(parent).grid_rows is Some =>
                     extended(access, slot, parent, crate::grid_template::span_extent::<A::Float>(access.finish_layout(parent).grid_rows->Some_0,
-                        inner, A::Float::length_value(spacing), access.finish_grid_row(slot.node), span), None),
+                        inner, (spacing), access.finish_grid_row(slot.node), span), None),
                 _ => {
                     let tracks = grid_track_word(access, target(parent, slot.vertical, Kind::Final));
-                    extended(access, slot, parent, grid_span::<A::Float>(grid_track::<A::Float>(inner, tracks, A::Float::length_value(spacing)), span), Some(tracks))
+                    extended(access, slot, parent, grid_span::<A::Float>(grid_track::<A::Float>(inner, tracks, (spacing)), span), Some(tracks))
                 },
             }
         }
@@ -276,12 +276,12 @@ impl<'a> SizingModel for Grid<'a> {
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == slot.axis().index();
         let (tracks, cell) = match *self.columns {
-            MainAxisCellSize::Width(width) if along => (Num::ONE, A::Float::length_value(width)),
-            MainAxisCellSize::FitWidth(width) if along => (Num::ONE, A::Float::length_value(width)),
+            MainAxisCellSize::Width(width) if along => (Num::ONE, (width)),
+            MainAxisCellSize::FitWidth(width) if along => (Num::ONE, (width)),
             _ => {
                 let tracks = grid_track_word(access, slot);
                 let rows = stack_rows(access, slot);
-                (tracks, intrinsic::grid_prefix::<A::Float>(rows, tracks, A::Float::length_value(spacing), rows.len()))
+                (tracks, intrinsic::grid_prefix::<A::Float>(rows, tracks, (spacing), rows.len()))
             },
         };
         let rows = params.grid_rows;
@@ -295,12 +295,12 @@ impl<'a> SizingModel for Grid<'a> {
                 access.finish_content_extent(slot.node, slot.vertical, cell),
             // A template's flexible tracks each take the widest item per `fr` unit.
             MainAxisCellSize::Tracks(template) if along =>
-                crate::grid_template::content_extent::<A::Float>(template, cell, A::Float::length_value(spacing)),
+                crate::grid_template::content_extent::<A::Float>(template, cell, (spacing)),
             // A row template across the main axis: as its columns' template is.
             _ if !along && rows is Some =>
-                crate::grid_template::content_extent::<A::Float>(rows->Some_0, cell, A::Float::length_value(spacing)),
-            _ if intrinsic::lanes_cross(slot, params.children_layout) => intrinsic::lanes_value(access, slot, A::Float::length_value(spacing)),
-            _ => intrinsic::grid_extent::<A::Float>(tracks, cell, A::Float::length_value(spacing)),
+                crate::grid_template::content_extent::<A::Float>(rows->Some_0, cell, (spacing)),
+            _ if intrinsic::lanes_cross(slot, params.children_layout) => intrinsic::lanes_value(access, slot, (spacing)),
+            _ => intrinsic::grid_extent::<A::Float>(tracks, cell, (spacing)),
         };
         (children, Num::ZERO)
     }
@@ -329,8 +329,8 @@ impl<'a> SizingModel for Grid<'a> {
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let main = grid_state::writes_width_grid(true, self.main_axis.index() == slot.vertical as usize);
         let assigned = match *self.columns {
-            MainAxisCellSize::Width(width) if main => seq![FinishEffect::AssignWidthGrid(slot, A::Float::length_value(width), A::Float::length_value(spacing), self.backfill)],
-            MainAxisCellSize::FitWidth(width) if main => seq![FinishEffect::AssignWidthGrid(slot, A::Float::length_value(width), A::Float::length_value(spacing), self.backfill)],
+            MainAxisCellSize::Width(width) if main => seq![FinishEffect::AssignWidthGrid(slot, (width), (spacing), self.backfill)],
+            MainAxisCellSize::FitWidth(width) if main => seq![FinishEffect::AssignWidthGrid(slot, (width), (spacing), self.backfill)],
             _ => Seq::empty(),
         };
         if crate::grid_content::sized_axis::<A::Float>(access.finish_layout(slot.node), slot.vertical) {
@@ -581,7 +581,7 @@ impl<'a> Sizing for Grid<'a> {
         match self.columns {
             // The tracks the child spans from its assigned column.
             MainAxisCellSize::Tracks(template) if along => {
-                let extent = crate::grid_template::item_extent::<A::Float>(template, inner, A::Float::length(spacing), access.grid_column(slot.node), span);
+                let extent = crate::grid_template::item_extent::<A::Float>(template, inner, spacing, access.grid_column(slot.node), span);
                 extend_cell(access, slot, parent, outer, extent, None)
             }
             // The parent's tracks this subgrid spans.
@@ -598,12 +598,12 @@ impl<'a> Sizing for Grid<'a> {
                 if !along && !self.lanes {
                     // The rows the child spans from its assigned row.
                     if let Some(rows) = access.params(parent).grid_rows {
-                        let extent = crate::grid_template::item_extent::<A::Float>(&rows, inner, A::Float::length(spacing), access.grid_row(slot.node), span);
+                        let extent = crate::grid_template::item_extent::<A::Float>(&rows, inner, spacing, access.grid_row(slot.node), span);
                         return extend_cell(access, slot, parent, outer, extent, None);
                     }
                 }
                 let tracks = grid_tracks(access, target(parent, slot.vertical, Kind::Final));
-                let grid = GridTrack::new::<A::Float>(inner, tracks, A::Float::length(spacing));
+                let grid = GridTrack::new::<A::Float>(inner, tracks, spacing);
                 let extent = grid.extent::<A::Float>(span);
                 extend_cell(access, slot, parent, outer, extent, Some(tracks))
             }
@@ -616,11 +616,11 @@ impl<'a> Sizing for Grid<'a> {
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == axis.index();
         let (n, cell) = match self.columns {
-            MainAxisCellSize::Width(width) if along => (Num::ONE, A::Float::length(*width)),
-            MainAxisCellSize::FitWidth(width) if along => (Num::ONE, A::Float::length(*width)),
+            MainAxisCellSize::Width(width) if along => (Num::ONE, (*width)),
+            MainAxisCellSize::FitWidth(width) if along => (Num::ONE, (*width)),
             _ => {
                 let tracks = grid_tracks(&*access, slot);
-                let (cell, _, _) = intrinsic::scan_extent(&*access, slot, intrinsic::Extent::Grid { tracks, spacing: A::Float::length(spacing) });
+                let (cell, _, _) = intrinsic::scan_extent(&*access, slot, intrinsic::Extent::Grid { tracks, spacing: (spacing) });
                 (tracks, cell)
             }
         };
@@ -636,16 +636,16 @@ impl<'a> Sizing for Grid<'a> {
             _ if crate::grid_content::sized_axis_of::<A::Float>(access.params(slot.node), slot.vertical) =>
                 access.content_extent(slot.node, slot.vertical, cell),
             MainAxisCellSize::Tracks(template) if along =>
-                crate::grid_template::content_size::<A::Float>(template, cell, A::Float::length(spacing)),
+                crate::grid_template::content_size::<A::Float>(template, cell, spacing),
             // A row template across the main axis: as its columns' template is.
             _ if !along && rows.is_some() => match rows {
-                Some(template) => crate::grid_template::content_size::<A::Float>(&template, cell, A::Float::length(spacing)),
+                Some(template) => crate::grid_template::content_size::<A::Float>(&template, cell, spacing),
                 None => Num::ZERO,
             },
-            _ if equal_lanes => intrinsic::scan_lanes(&*access, slot, A::Float::length(spacing)),
+            _ if equal_lanes => intrinsic::scan_lanes(&*access, slot, spacing),
             _ => {
                 let occupied = A::Float::multiply(n, cell);
-                let gaps = A::Float::multiply(A::Float::length(spacing), A::Float::subtract(n, Num::ONE));
+                let gaps = A::Float::multiply(spacing, A::Float::subtract(n, Num::ONE));
                 A::Float::max(A::Float::add(occupied, gaps), Num::ZERO)
             }
         };
@@ -669,8 +669,8 @@ impl<'a> Sizing for Grid<'a> {
         }
         match self.columns {
             // Width-derived cells consume the just-published Final.
-            MainAxisCellSize::Width(width) if main => access.assign_width_grid(slot, A::Float::length(*width), A::Float::length(spacing), self.backfill),
-            MainAxisCellSize::FitWidth(width) if main => access.assign_width_grid(slot, A::Float::length(*width), A::Float::length(spacing), self.backfill),
+            MainAxisCellSize::Width(width) if main => access.assign_width_grid(slot, *width, spacing, self.backfill),
+            MainAxisCellSize::FitWidth(width) if main => access.assign_width_grid(slot, *width, spacing, self.backfill),
             _ => {}
         }
         if sized {

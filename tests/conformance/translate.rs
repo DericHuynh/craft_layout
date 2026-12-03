@@ -8,7 +8,7 @@ use crate::ahem::AhemText;
 use crate::css::{Style, Value};
 use craft_layout::{
     Anchor, Arrange, Axis, ChildrenLayout, GridTemplate, GridTracks, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId, Pos,
-    Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy, FillUnit,
+    Lu, Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy, FillUnit,
 };
 
 pub type Tree = LayoutTree<AhemText>;
@@ -37,7 +37,7 @@ fn track_min(text: &str) -> Option<TrackMin> {
         "min-content" => TrackMin::MinContent,
         "max-content" => TrackMin::MaxContent,
         _ => match text.strip_suffix('%') {
-            Some(percent) => TrackMin::Percent(percent.parse::<f32>().ok()? / 100.0),
+            Some(percent) => TrackMin::Percent(percent.parse::<Lu>().ok()? / Lu::px(100)),
             None => TrackMin::Px(text.strip_suffix("px")?.parse().ok()?),
         },
     })
@@ -52,7 +52,7 @@ fn track_max(text: &str) -> Option<TrackMax> {
         "max-content" => TrackMax::MaxContent,
         _ => match (text.strip_suffix("fr"), text.strip_suffix('%')) {
             (Some(fr), _) => TrackMax::Fr(fr.parse().ok()?),
-            (_, Some(percent)) => TrackMax::Percent(percent.parse::<f32>().ok()? / 100.0),
+            (_, Some(percent)) => TrackMax::Percent(percent.parse::<Lu>().ok()? / Lu::px(100)),
             _ => TrackMax::Px(text.strip_suffix("px")?.parse().ok()?),
         },
     })
@@ -68,7 +68,7 @@ fn tracks(raw: &str) -> Result<Vec<Track>> {
 
 /// One track of a list (`tracks`), as craft's tracks.
 fn track(part: &str) -> Result<Vec<Track>> {
-    let number = |text: &str, unit: &str| text.trim().strip_suffix(unit).and_then(|v| v.parse::<f32>().ok());
+    let number = |text: &str, unit: &str| text.trim().strip_suffix(unit).and_then(|v| v.parse::<Lu>().ok());
     let mut out = Vec::new();
     if let Some(px) = number(part, "px") {
         out.push(Track::px(px));
@@ -79,7 +79,7 @@ fn track(part: &str) -> Result<Vec<Track>> {
     } else if let Some(limit) = part.strip_prefix("fit-content(").and_then(|p| p.strip_suffix(')')).and_then(|p| number(p, "px")) {
         out.push(Track::fit_content(limit));
     } else if let Some(percent) = part.strip_prefix("fit-content(").and_then(|p| p.strip_suffix(')')).and_then(|p| number(p, "%")) {
-        out.push(Track::between(TrackMin::Auto, TrackMax::FitContentPercent(percent / 100.0)));
+        out.push(Track::between(TrackMin::Auto, TrackMax::FitContentPercent(percent / Lu::px(100))));
     } else if let Some(inner) = part.strip_prefix("minmax(").and_then(|p| p.strip_suffix(')')) {
         let (min, max) = inner.split_once(',').ok_or("minmax")?;
         match (track_min(min), track_max(max)) {
@@ -150,11 +150,11 @@ fn arrange(raw: &str) -> Result<Arrange> {
     })
 }
 
-fn px(style: &Style, name: &str) -> Result<f32> {
+fn px(style: &Style, name: &str) -> Result<Lu> {
     match style.value(name) {
-        None => Ok(0.0),
+        None => Ok(Lu::ZERO),
         Some(Value::Px(v)) => Ok(v),
-        Some(Value::Number(v)) if v == 0.0 => Ok(0.0),
+        Some(Value::Number(v)) if v == Lu::ZERO => Ok(Lu::ZERO),
         Some(other) => unsupported(format!("{name}={other:?}")),
     }
 }
@@ -168,11 +168,11 @@ fn margin(style: &Style, name: &str) -> Result<Margin> {
 }
 
 /// A size declaration, with `extra` added to pixel values for content-box sizing.
-fn size(value: Option<Value>, name: &str, extra: f32) -> Result<Option<Size>> {
+fn size(value: Option<Value>, name: &str, extra: Lu) -> Result<Option<Size>> {
     Ok(match value {
         None | Some(Value::Auto) => None,
         Some(Value::Px(v)) => Some(Size::Pixels(v + extra)),
-        Some(Value::Percent(p)) if extra == 0.0 => Some(Size::Frac(p)),
+        Some(Value::Percent(p)) if extra == Lu::ZERO => Some(Size::Frac(p)),
         Some(Value::MaxContent) => Some(Size::FitContent),
         Some(other) => return unsupported(format!("{name}={other:?}")),
     })
@@ -205,8 +205,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     }
     // Overflow other than visible makes a scroll container; `scroll`
     // reserves its scrollbar inside the box, across the scrolling axis.
-    let scrollbar = style.number("scrollbar-width", 0.0)?;
-    let mut gutter = Xy::new(0.0f32, 0.0f32);
+    let scrollbar = style.number("scrollbar-width", Lu::ZERO)?;
+    let mut gutter = Xy::new(Lu::ZERO, Lu::ZERO);
     for (axis, name) in [(Axis::X, "overflow-x"), (Axis::Y, "overflow-y")] {
         match style.keyword(name, "visible") {
             "visible" => {}
@@ -220,7 +220,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     }
 
     // Box edges. Borders lay out exactly like padding.
-    let edges = |side: &str| -> Result<f32> { Ok(px(&style, &format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
+    let edges = |side: &str| -> Result<Lu> { Ok(px(&style, &format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
     params.padding = Xy::new([edges("left")?, edges("right")? + gutter.x], [edges("top")?, edges("bottom")? + gutter.y]);
     // A block item's `auto` inline margins share the spare space across its
     // container (`craft_css::BlockFlow::auto_margins`).
@@ -247,7 +247,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         "content-box" => true,
         other => return unsupported(format!("box-sizing={other}")),
     };
-    let extra = |axis: Axis| if content_box { params.padding[axis][0] + params.padding[axis][1] } else { 0.0 };
+    let extra = |axis: Axis| if content_box { params.padding[axis][0] + params.padding[axis][1] } else { Lu::ZERO };
     let (extra_x, extra_y) = (extra(Axis::X), extra(Axis::Y));
 
     let width = size(style.value("width"), "width", extra_x)?;
@@ -300,7 +300,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
         "block" => {
             // A column, its margins collapsed by `craft_css::BlockFlow`.
-            params.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None };
+            params.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None };
             params.children_origin_flipped.x = rtl;
         }
         "grid" => {
@@ -378,8 +378,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         return unsupported("auto margins out of flow");
     }
 
-    let grow = style.number("flex-grow", 0.0)?;
-    let shrink = style.number("flex-shrink", 1.0)?;
+    let grow = style.number("flex-grow", Lu::ZERO)?;
+    let shrink = style.number("flex-shrink", Lu::ONE)?;
     let basis = style.value("flex-basis");
     let align_self = align(style.keyword("align-self", "auto"))?;
     let aspect = style.value("aspect-ratio");
@@ -406,10 +406,10 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     (None | Some(Value::Auto), None | Some(Value::Auto)) => (Pos::Start, Anchor::Start),
                     (Some(Value::Px(v)), None | Some(Value::Auto)) if mirrored => (Pos::PixelsFromEnd(v), Anchor::End),
                     (Some(Value::Px(v)), None | Some(Value::Auto)) => (Pos::Pixels(v), Anchor::Start),
-                    (Some(Value::Percent(p)), None | Some(Value::Auto)) if mirrored => (Pos::Frac(1.0 - p), Anchor::End),
+                    (Some(Value::Percent(p)), None | Some(Value::Auto)) if mirrored => (Pos::Frac(Lu::ONE - p), Anchor::End),
                     (Some(Value::Percent(p)), None | Some(Value::Auto)) => (Pos::Frac(p), Anchor::Start),
-                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == 0.0 && mirrored => (Pos::Start, Anchor::Start),
-                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == 0.0 => (Pos::End, Anchor::End),
+                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == Lu::ZERO && mirrored => (Pos::Start, Anchor::Start),
+                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == Lu::ZERO => (Pos::End, Anchor::End),
                     _ => return unsupported("absolute insets"),
                 };
                 params.position[axis] = pos;
@@ -421,8 +421,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
         Parent::Flex { main, align_items, wraps, .. } => {
             let cross = main.other();
-            if grow > 0.0 {
-                if !matches!(basis, Some(Value::Px(v)) if v == 0.0) && !matches!(basis, Some(Value::Percent(p)) if p == 0.0) {
+            if grow > Lu::ZERO {
+                if !matches!(basis, Some(Value::Px(v)) if v == Lu::ZERO) && !matches!(basis, Some(Value::Percent(p)) if p == Lu::ZERO) {
                     return unsupported("flex-grow with a non-zero basis");
                 }
                 declared[main] = Some(Size::Fill);
@@ -441,7 +441,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // CSS's flex-shrink: an item that does not grow shrinks with an
             // overflowing line in proportion to its size (a `Fill` maximum
             // counted in its content), down to its automatic minimum.
-            if grow == 0.0 && shrink > 0.0 && !wraps && params.max_size[main].is_none()
+            if grow == Lu::ZERO && shrink > Lu::ZERO && !wraps && params.max_size[main].is_none()
                 && matches!(declared[main], Some(Size::Pixels(_) | Size::FitContent))
             {
                 params.max_size[main] = Some(Size::Fill);

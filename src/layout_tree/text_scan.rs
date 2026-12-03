@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::Lu;
 use core::ops::Range;
 
 #[cfg(target_arch = "x86_64")]
@@ -129,7 +131,7 @@ impl WrappedWords {
     }
 
     #[inline]
-    fn finish(mut self, len: usize) -> Xy<f32> {
+    fn finish(mut self, len: usize) -> Xy<Lu> {
         finish_word(&mut self.lines, self.previous_space, self.word_start, len);
         self.lines.size()
     }
@@ -144,7 +146,7 @@ impl WrappedWords {
 #[target_feature(enable = "avx2,popcnt")]
 pub(super) fn measure_wrapped_avx2(
     bytes: &[u8], first: &[u8; 16], last16: &[u8; 16], lines: LineWidths,
-) -> Xy<f32> {
+) -> Xy<Lu> {
     let mut scan = WrappedWords::new(lines);
     let Some(last) = bytes.last_chunk::<32>() else {
         let first = load_sse2(first);

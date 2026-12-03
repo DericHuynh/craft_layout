@@ -107,7 +107,7 @@ impl Frame {
             let main = usize::from(!x);
             let cross = usize::from(x);
             let origin = [edges[0][0], edges[1][0]];
-            let padding = [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)];
+            let padding = [(params.padding.x), (params.padding.y)];
             let frame = ParentFrame {
                 edges,
                 origin,
@@ -132,7 +132,7 @@ impl Frame {
                     child_params.position.x
                 };
                 let rect = if matches!(cross_pos, Pos::Start) && zero_margins(child_params) {
-                    RustFloat::place_start(&mut cursor, cross_start, x, child_size, crate::units::from_px(spacing))
+                    RustFloat::place_start(&mut cursor, cross_start, x, child_size, spacing)
                 } else {
                     stack_item::<RustFloat>(
                         &frame,
@@ -140,7 +140,7 @@ impl Frame {
                         child_size,
                         x,
                         &mut cursor,
-                        crate::units::from_px(spacing),
+                        spacing,
                     )
                 };
                 if let Some(branch) = publish(
@@ -192,7 +192,7 @@ fn publish<A: Kernel<NodeId = NodeKey>>(
             edges[0].map(|edge| edge - origin[0]),
             edges[1].map(|edge| edge - origin[1]),
         ]);
-        source.write_output_rect(node.key, Xy::new(x.map(crate::units::to_f32), y.map(crate::units::to_f32)), Xy::new(local_x.map(crate::units::to_f32), local_y.map(crate::units::to_f32)));
+        source.write_output_rect(node.key, Xy::new(x, y), Xy::new(local_x, local_y));
     }
     node.first().map(|_| Branch {
         row,
@@ -204,7 +204,7 @@ impl Frame {
     fn place_snapped_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
-        scale: f32,
+        scale: Num,
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
@@ -253,13 +253,13 @@ impl Frame {
             else {
                 return false;
             };
-            let spacing = crate::units::from_px(spacing);
+            let spacing = spacing;
             let x = axis == Axis::X;
             let main = usize::from(!x);
             let cross = usize::from(x);
             let [left, right, top, bottom] = edges[parent];
             let raw = [[left, right], [top, bottom]];
-            let padding = [crate::units::px_pair(params.padding.x), crate::units::px_pair(params.padding.y)];
+            let padding = [(params.padding.x), (params.padding.y)];
             let main_range = inner_range::<RustFloat>(raw[main], padding[main]);
             let cross_range = inner_range::<RustFloat>(raw[cross], padding[cross]);
             let (mut cursor, gap) = if matches!(arrangement, Arrange::Start) {
@@ -351,7 +351,7 @@ impl Frame {
         }
 
         let snapper = crate::place::Snapper::new(scale);
-        snapper.snap_many_units(edges);
+        snapper.snap_many(edges);
         for (index, &(row, parent)) in rows.iter().enumerate() {
             let [left, right, top, bottom] = edges[index];
             let origin = if let Some(&[left, _, top, _]) = edges.get(parent) {
@@ -366,13 +366,7 @@ impl Frame {
             ]);
             if let Some(node) = self.nodes[row] {
                 self.records[row].placement = PlacementWork::Clean;
-                let ([left, right, top, bottom], [local_left, local_right, local_top, local_bottom]) = snapper.publish_pair(
-                    [abs_x[0], abs_x[1], abs_y[0], abs_y[1]], [local_x[0], local_x[1], local_y[0], local_y[1]]);
-                source.write_output_rect(
-                    node.key,
-                    Xy::new([left, right], [top, bottom]),
-                    Xy::new([local_left, local_right], [local_top, local_bottom]),
-                );
+                source.write_output_rect(node.key, Xy::new(abs_x, abs_y), Xy::new(local_x, local_y));
             }
         }
         true

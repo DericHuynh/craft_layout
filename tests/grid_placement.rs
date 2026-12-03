@@ -4,10 +4,11 @@
 //! Every frame is also solved from scratch, with and without ordered frames.
 
 use craft_layout::{Anchor, Axis, ChildId, ChildrenLayout, LayoutParams, LayoutTree, MainAxisCellSize, NodeId, Pos, Size, Xy};
+use craft_layout::Lu;
 
 type Tree = LayoutTree<()>;
 
-const WINDOW: Xy<f32> = Xy { x: 800.0, y: 600.0 };
+const WINDOW: Xy<Lu> = Xy { x: Lu::px(800), y: Lu::px(600) };
 
 fn solve(tree: &mut Tree) {
     tree.solve_layout(WINDOW).unwrap();
@@ -21,12 +22,12 @@ fn solve(tree: &mut Tree) {
     }
 }
 
-fn view(tree: &Tree) -> Vec<[u32; 4]> {
+fn view(tree: &Tree) -> Vec<[i64; 4]> {
     let mut out = Vec::new();
     let mut next = vec![tree.root()];
     while let Some(node) = next.pop() {
         let r = tree.layout(&node).unwrap();
-        out.push([r.x[0].to_bits(), r.x[1].to_bits(), r.y[0].to_bits(), r.y[1].to_bits()]);
+        out.push([r.x[0].units(), r.x[1].units(), r.y[0].units(), r.y[1].units()]);
         next.extend(tree.children(&node).unwrap().map(NodeId::from));
     }
     out
@@ -35,10 +36,10 @@ fn view(tree: &Tree) -> Vec<[u32; 4]> {
 /// A 300×? grid of three 100-wide columns and 10-high rows, no gaps.
 fn grid(backfill: bool) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(300.0), Size::FitContent),
+        size: Xy::new(Size::Pixels(Lu::px(300)), Size::FitContent),
         position: Xy::new(Pos::Start, Pos::Start),
         anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: 0.0, spacing_y: 0.0, main_axis: Axis::X, backfill, lanes: false },
+        children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill, lanes: false },
         ..LayoutParams::DEFAULT
     }
 }
@@ -55,7 +56,7 @@ fn build(backfill: bool, items: &[((u16, u16), (u16, u16))]) -> (Tree, ChildId, 
     let g = tree.add_node(&root, grid(backfill)).unwrap();
     let nodes = items.iter().map(|&(start, span)| {
         let mut p = item(start, span);
-        p.size.y = Size::Pixels(10.0 * span.1 as f32);
+        p.size.y = Size::Pixels(Lu::px(10) * Lu::px(span.1 as i32));
         tree.add_node(&g, p).unwrap()
     }).collect();
     (tree, g, nodes)
@@ -63,7 +64,7 @@ fn build(backfill: bool, items: &[((u16, u16), (u16, u16))]) -> (Tree, ChildId, 
 
 /// Each node's (column, row): columns are 100 wide, rows 10 high.
 fn lattice(tree: &Tree, nodes: &[ChildId]) -> Vec<(u32, u32)> {
-    nodes.iter().map(|n| { let r = tree.layout(n).unwrap(); ((r.x[0] / 100.0) as u32, (r.y[0] / 10.0) as u32) }).collect()
+    nodes.iter().map(|n| { let r = tree.layout(n).unwrap(); ((r.x[0].units() / Lu::px(100).units()) as u32, (r.y[0].units() / Lu::px(10).units()) as u32) }).collect()
 }
 
 #[test]
@@ -80,7 +81,7 @@ fn auto_items_skip_an_explicit_block_and_rows_grow_to_cover_it() {
     let (mut tree, g, nodes) = build(false, &[((1, 2), (2, 2)), (AUTO, (1, 1)), (AUTO, (1, 1)), (AUTO, (1, 1)), (AUTO, (1, 1)), (AUTO, (1, 1))]);
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 1), (0, 0), (1, 0), (2, 0), (2, 1), (2, 2)]);
-    assert_eq!(tree.layout(&g).unwrap().y, [0.0, 30.0], "three rows: the block reaches row 3");
+    assert_eq!(tree.layout(&g).unwrap().y, [Lu::ZERO, Lu::px(30)], "three rows: the block reaches row 3");
 }
 
 #[test]
@@ -88,7 +89,7 @@ fn a_far_explicit_row_makes_the_rows_in_between() {
     let (mut tree, g, nodes) = build(false, &[(AUTO, (1, 1)), ((3, 5), (1, 1))]);
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (2, 4)]);
-    assert_eq!(tree.layout(&g).unwrap().y, [0.0, 50.0]);
+    assert_eq!(tree.layout(&g).unwrap().y, [Lu::ZERO, Lu::px(50)]);
 }
 
 #[test]
@@ -98,8 +99,8 @@ fn columns_and_spans_clamp_into_the_grid() {
     let (mut tree, _, nodes) = build(false, &[((9, 1), (1, 1)), ((2, 2), (3, 1)), ((3, 3), (5, 1))]);
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(2, 0), (0, 1), (0, 2)]);
-    assert_eq!(tree.layout(&nodes[1]).unwrap().x, [0.0, 300.0], "the span keeps its size");
-    assert_eq!(tree.layout(&nodes[2]).unwrap().x, [0.0, 300.0]);
+    assert_eq!(tree.layout(&nodes[1]).unwrap().x, [Lu::ZERO, Lu::px(300)], "the span keeps its size");
+    assert_eq!(tree.layout(&nodes[2]).unwrap().x, [Lu::ZERO, Lu::px(300)]);
 }
 
 #[test]
@@ -127,10 +128,10 @@ fn editing_a_start_line_moves_the_item() {
     let (mut tree, _, nodes) = build(false, &[(AUTO, (1, 1)), (AUTO, (1, 1))]);
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (1, 0)]);
-    tree.update_node_params(&nodes[1].into(), LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(10.0)), grid_start: Xy::new(3, 2), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&nodes[1].into(), LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), grid_start: Xy::new(3, 2), ..LayoutParams::DEFAULT }).unwrap();
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (2, 1)]);
-    tree.update_node_params(&nodes[1].into(), LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(10.0)), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&nodes[1].into(), LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (1, 0)], "and back to auto");
 }

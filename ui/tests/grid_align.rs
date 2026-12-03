@@ -45,7 +45,7 @@ fn grid_rows_size_the_rows() {
     let app = Harness::rx(400.0, 400.0, |_| {
         grid()
             .grid_cols(2)
-            .grid_rows(&[Track::px(20.0), Track::fr(1.0)])
+            .grid_rows(&[Track::px(craft_layout::Lu::px(20)), Track::fr(craft_layout::Lu::ONE)])
             .gap(px(10.0))
             .w(px(300.0))
             .h(px(130.0))

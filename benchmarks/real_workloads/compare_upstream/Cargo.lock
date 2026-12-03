@@ -22,7 +22,6 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "libm",
- "slotmap",
 ]
 
 [[package]]

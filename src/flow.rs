@@ -4,7 +4,7 @@ use crate::*;
 
 #[inline]
 pub(crate) fn margins(params: &LayoutParams, axis: Axis) -> [Num; 2] {
-    params.margin[axis].map(|margin| crate::units::from_px(margin.pixels()))
+    params.margin[axis].map(Margin::length)
 }
 
 pub(crate) use crate::place::stack_line::with_margin;

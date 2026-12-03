@@ -197,14 +197,14 @@ pub fn register_declaration(mask: u8, index: usize, changed: bool) -> u8 {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn declaration_input<F: FrameFloat>(size: Option<Size>) -> (u8, u32) {
+pub(crate) open spec fn declaration_input<F: FrameFloat>(size: Option<Size>) -> (u8, crate::units::Word) {
     match size {
         None => (0, 0),
         Some(Size::Fill) => (1, 0),
         Some(Size::FitContent) => (2, 0),
-        Some(Size::Pixels(value)) => (4, F::declared_word(value)),
-        Some(Size::Frac(value)) => (5, F::declared_word(value)),
-        Some(Size::AspectRatio(value)) => (6, F::declared_word(value)),
+        Some(Size::Pixels(value)) => (4, F::word(value)),
+        Some(Size::Frac(value)) => (5, F::word(value)),
+        Some(Size::AspectRatio(value)) => (6, F::word(value)),
         Some(Size::MinContent) => (7, 0),
         Some(Size::Automatic) => (8, 0),
     }
@@ -238,14 +238,14 @@ pub(crate) open spec fn changed_on_axis<F: FrameFloat>(
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(word => ensures word == declaration_input::<F>(size), no_unwind))]
-fn encoded_declaration<F: FrameFloat>(size: Option<Size>) -> (u8, u32) {
+fn encoded_declaration<F: FrameFloat>(size: Option<Size>) -> (u8, crate::units::Word) {
     match size {
         None => (0, 0),
         Some(Size::Fill) => (1, 0),
         Some(Size::FitContent) => (2, 0),
-        Some(Size::Pixels(value)) => (4, F::declared_bits(value)),
-        Some(Size::Frac(value)) => (5, F::declared_bits(value)),
-        Some(Size::AspectRatio(value)) => (6, F::declared_bits(value)),
+        Some(Size::Pixels(value)) => (4, F::bits(value)),
+        Some(Size::Frac(value)) => (5, F::bits(value)),
+        Some(Size::AspectRatio(value)) => (6, F::bits(value)),
         Some(Size::MinContent) => (7, 0),
         Some(Size::Automatic) => (8, 0),
     }

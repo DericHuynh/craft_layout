@@ -2,7 +2,6 @@
 
 import argparse
 from itertools import product
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -198,21 +197,8 @@ def check_gates(ir):
                 assert run_gate(body, mask, iter(misses)) == expected, (name, flags, misses)
 
 
-def check_svg_display(directory):
-    metadata = subprocess.check_output(['cargo', 'metadata', '--locked', '--format-version=1'], cwd=ROOT, text=True)
-    package, = (entry for entry in json.loads(metadata)['packages'] if entry['name'] == 'arrayvec')
-    target, = (entry for entry in package['targets'] if entry['kind'] == ['lib'])
-    compiler = ['rustc', '-Copt-level=3', '-Coverflow-checks=on', '-Cpanic=unwind']
-    subprocess.run([*compiler, '--edition', target['edition'], '--crate-type=lib', '--crate-name=arrayvec',
-                    target['src_path'], '-o', 'libarrayvec.rlib'], cwd=directory, check=True)
-    subprocess.run([*compiler, '--edition=2024', '--extern', 'arrayvec=libarrayvec.rlib',
-                    str(ROOT / 'proofs/svg_number_display.rs'), '-o', 'svg-number-display'], cwd=directory, check=True)
-    subprocess.run(['./svg-number-display'], cwd=directory, check=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--svg-display', action='store_true', help='also test all binary32 encodings')
     args = parser.parse_args()
     if not __debug__:
         parser.error('run without Python optimizations so the checks remain enabled')
@@ -224,8 +210,6 @@ def main():
         check_chunks(ir)
         check_gates(ir)
         print('Text counts, exact typed loads and chunks, and all native feature gates verified', flush=True)
-        if args.svg_display:
-            check_svg_display(directory)
 
 
 if __name__ == '__main__':

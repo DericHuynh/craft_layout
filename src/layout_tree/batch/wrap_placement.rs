@@ -74,7 +74,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
 }
 
 fn nonnegative_pixels(size: Size) -> bool {
-    matches!(size, Size::Pixels(value) if value.is_finite() && !value.is_sign_negative())
+    matches!(size, Size::Pixels(value) if value.is_finite() && value >= crate::Lu::ZERO)
 }
 
 fn unbounded(params: &LayoutParams) -> bool {

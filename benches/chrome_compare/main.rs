@@ -27,13 +27,14 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;
 use translate::{Built, Parent, Tree};
+use craft_layout::Lu;
 
 /// Stands in for an unbounded max-content viewport, as in the conformance runner.
-const UNBOUNDED: f32 = 1.0e6;
+const UNBOUNDED: Lu = Lu::px(1000000);
 
-fn measure(_: NodeId, text: Option<&mut ahem::AhemText>, wrap: Option<f32>) -> Xy<f32> {
-    let Some(text) = text else { return Xy::new(0.0, 0.0) };
-    let (width, height) = text.wrap(wrap.unwrap_or(f32::INFINITY));
+fn measure(_: NodeId, text: Option<&mut ahem::AhemText>, wrap: Option<Lu>) -> Xy<Lu> {
+    let Some(text) = text else { return Xy::new(Lu::ZERO, Lu::ZERO) };
+    let (width, height) = text.wrap(wrap.unwrap_or(Lu::INFINITY));
     Xy::new(width, height)
 }
 
@@ -113,7 +114,7 @@ fn solve(tree: &mut Tree) {
 }
 
 /// Each node's `[x, y, width, height]` in the window.
-fn rects(tree: &Tree, nodes: &[NodeId]) -> Vec<[f32; 4]> {
+fn rects(tree: &Tree, nodes: &[NodeId]) -> Vec<[Lu; 4]> {
     nodes.iter().map(|node| {
         let r = tree.layout(node).unwrap();
         [r.x[0], r.y[0], r.x[1] - r.x[0], r.y[1] - r.y[0]]
@@ -138,7 +139,7 @@ fn apply(tree: &mut Tree, nodes: &[NodeId], edit: &[(usize, LayoutParams)]) {
     }
 }
 
-fn json_rects(out: &mut String, name: &str, rects: &[[f32; 4]]) {
+fn json_rects(out: &mut String, name: &str, rects: &[[Lu; 4]]) {
     let _ = write!(out, "\"{name}\":[");
     for (i, r) in rects.iter().enumerate() {
         let _ = write!(out, "{}[{},{},{},{}]", if i == 0 { "" } else { "," }, r[0], r[1], r[2], r[3]);
@@ -244,6 +245,6 @@ fn main() {
         json_numbers(&mut out, "edit", &timings[1]);
         out.push_str("}}");
         std::fs::write(dir.join(format!("{}.craft.json", workload.name)), out).unwrap();
-        println!("{}\t{}\t{:.1}\t{:.1}\t{:.1}", workload.name, workload.nodes, median(&cold) / 1e3, median(&timings[0]) / 1e3, median(&timings[1]) / 1e3);
+        println!("{}\t{}\t{:.1}\t{:.1}\t{:.1}", workload.name, workload.nodes, median(&cold) / 1000.0, median(&timings[0]) / 1000.0, median(&timings[1]) / 1000.0);
     }
 }

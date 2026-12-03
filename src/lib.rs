@@ -28,22 +28,6 @@ macro_rules! cpu_has {
 #[allow(dead_code)]
 pub(crate) mod float {
     #[inline(always)]
-    pub(crate) fn floor_f32(value: f32) -> f32 {
-        #[cfg(any(feature = "std", test))]
-        return value.floor();
-        #[cfg(not(any(feature = "std", test)))]
-        return libm::floorf(value);
-    }
-
-    #[inline(always)]
-    pub(crate) fn round_f32(value: f32) -> f32 {
-        #[cfg(any(feature = "std", test))]
-        return value.round();
-        #[cfg(not(any(feature = "std", test)))]
-        return libm::roundf(value);
-    }
-
-    #[inline(always)]
     pub(crate) fn round_f64(value: f64) -> f64 {
         #[cfg(any(feature = "std", test))]
         return value.round();
@@ -70,7 +54,6 @@ mod cycle_cut;
 mod robust_order;
 mod fill_budget;
 mod flow;
-mod input_words;
 mod node_data;
 mod node_flags;
 pub mod measurement;
@@ -90,6 +73,7 @@ mod attribute_grammar;
 mod sum_tree;
 #[allow(dead_code)]
 pub(crate) mod units;
+pub use units::Lu;
 #[allow(dead_code)]
 pub(crate) mod length;
 mod arrangement;
@@ -185,22 +169,22 @@ pub trait TreeAdapter {
     /// The layout data for the whole tree.
     fn layout_data(&mut self) -> &mut LayoutData<Self::NodeId>;
     /// The width of the text in a node, without any wrapping, in logical pixels.
-    fn measure_text_width(&mut self, _i: Self::NodeId) -> f32 { 0.0 }
+    fn measure_text_width(&mut self, _i: Self::NodeId) -> Lu { Lu::ZERO }
 
     /// The width of the longest unbreakable run of the text in a node (its
     /// width when wrapped wherever it can), in logical pixels. Read for
     /// [`Size::MinContent`]. The default, the unwrapped width, keeps text
     /// from shrinking at all.
-    fn measure_text_min_width(&mut self, i: Self::NodeId) -> f32 { self.measure_text_width(i) }
+    fn measure_text_min_width(&mut self, i: Self::NodeId) -> Lu { self.measure_text_width(i) }
     
     /// The height of the text in a node, with its width optionally fixed to `wrap_width`, in logical pixels.
-    fn measure_text_height(&mut self, _i: Self::NodeId, _wrap_width: Option<f32>) -> f32 { 0.0 }
+    fn measure_text_height(&mut self, _i: Self::NodeId, _wrap_width: Option<Lu>) -> Lu { Lu::ZERO }
 
     /// Measures arbitrary intrinsic content. Return its content-box size in logical pixels.
     ///
     /// The solver uses the component requested by `input.axis`. It adds padding and applies
     /// size bounds itself. Enable the callback with `LayoutParams::content_measure`.
-    fn measure_content(&mut self, _i: Self::NodeId, _input: ContentMeasureInput) -> Xy<f32> { Xy::new_symm(0.0) }
+    fn measure_content(&mut self, _i: Self::NodeId, _input: ContentMeasureInput) -> Xy<Lu> { Xy::new_symm(Lu::ZERO) }
     /// Called when the layout solver computes the end result for a node's rectangle.
     /// The output is provided in both absolute coordinates and relative to the parent, in logical pixels.
     /// NaN edges use the quiet NaN encoding `0x7fc00000`.
@@ -229,7 +213,7 @@ pub trait TreeAdapter {
     /// Solves the layout on all nodes. `window_size` is the size of the window, in logical pixels.
     /// A full solve needs no registered edits. The next incremental solve
     /// captures the dependency graph again.
-    fn solve_layout(&mut self, window_size: Xy<f32>) where Self: Sized {
+    fn solve_layout(&mut self, window_size: Xy<Lu>) where Self: Sized {
         layout_tree::external::solve_full(self, window_size);
     }
 
@@ -239,7 +223,7 @@ pub trait TreeAdapter {
     /// [`Self::register_structural_change`]. The first incremental solve, and
     /// the first after a structural change or a full solve, captures the
     /// dependency graph; later solves reevaluate only the slots the edits reach.
-    fn solve_layout_incremental(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError>
+    fn solve_layout_incremental(&mut self, window_size: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError>
     where Self: Sized {
         layout_tree::external::solve_incremental(self, window_size)
     }
@@ -248,7 +232,7 @@ pub trait TreeAdapter {
     /// complete views in output order and exact bits. Returns
     /// [`BatchLayoutError::CheckMismatch`] when they differ; the full solve's
     /// view stays published either way.
-    fn solve_layout_incremental_checked(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError>
+    fn solve_layout_incremental_checked(&mut self, window_size: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError>
     where Self: Sized {
         layout_tree::external::solve_checked(self, window_size)
     }
@@ -429,17 +413,17 @@ pub struct ContentMeasureInput {
     /// The dimension the solver is measuring.
     pub axis: Axis,
     /// Resolved content-box dimensions required by the measurement mode, in logical pixels.
-    pub known_dimensions: Xy<Option<f32>>,
+    pub known_dimensions: Xy<Option<Lu>>,
     /// Explicit pixel maximums for the content box. The solver also enforces bounds declared
     /// with other size rules.
-    pub max_size: Xy<Option<f32>>,
+    pub max_size: Xy<Option<Lu>>,
 }
 
 impl measurement::Request {
     /// Encodes the width argument of `Kernel::measure_text_height`.
     #[inline]
-    pub fn text_height(wrap_width: Option<f32>) -> Self {
-        Self::TextHeight { wrap_width: wrap_width.map(f32::to_bits) }
+    pub fn text_height(wrap_width: Option<Lu>) -> Self {
+        Self::TextHeight { wrap_width: wrap_width.map(Lu::to_bits) }
     }
 }
 
@@ -451,8 +435,8 @@ impl From<ContentMeasureInput> for measurement::Request {
                 X => measurement::Axis::X,
                 Y => measurement::Axis::Y,
             },
-            known_dimensions: [input.known_dimensions.x, input.known_dimensions.y].map(|value| value.map(f32::to_bits)),
-            max_size: [input.max_size.x, input.max_size.y].map(|value| value.map(f32::to_bits)),
+            known_dimensions: [input.known_dimensions.x, input.known_dimensions.y].map(|value| value.map(Lu::to_bits)),
+            max_size: [input.max_size.x, input.max_size.y].map(|value| value.map(Lu::to_bits)),
         }
     }
 }
@@ -460,26 +444,26 @@ impl From<ContentMeasureInput> for measurement::Request {
 impl measurement::SizeBits {
     /// Decodes the result for a `Kernel` measurement callback.
     #[inline]
-    pub fn to_size(self) -> Xy<f32> {
-        Xy::new(f32::from_bits(self.x), f32::from_bits(self.y))
+    pub fn to_size(self) -> Xy<Lu> {
+        Xy::new(Lu::from_bits(self.x), Lu::from_bits(self.y))
     }
 }
 
 /// A positive finite number of physical pixels per logical pixel.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PixelScale(f32);
+pub struct PixelScale(Lu);
 
 impl PixelScale {
     /// One physical pixel per logical pixel.
-    pub const ONE: Self = Self(1.0);
+    pub const ONE: Self = Self(Lu::ONE);
 
     /// Returns the scale if it is positive and finite.
-    pub const fn new(scale: f32) -> Option<Self> {
-        if input_words::positive_finite(scale.to_bits()) { Some(Self(scale)) } else { None }
+    pub const fn new(scale: Lu) -> Option<Self> {
+        if scale.units() > 0 && scale.is_finite() { Some(Self(scale)) } else { None }
     }
 
     /// The number of physical pixels per logical pixel.
-    pub const fn get(self) -> f32 {
+    pub const fn get(self) -> Lu {
         self.0
     }
 }
@@ -496,10 +480,10 @@ impl core::fmt::Display for InvalidPixelScale {
 
 impl core::error::Error for InvalidPixelScale {}
 
-impl TryFrom<f32> for PixelScale {
+impl TryFrom<Lu> for PixelScale {
     type Error = InvalidPixelScale;
 
-    fn try_from(scale: f32) -> Result<Self, Self::Error> {
+    fn try_from(scale: Lu) -> Result<Self, Self::Error> {
         Self::new(scale).ok_or(InvalidPixelScale)
     }
 }
@@ -521,7 +505,7 @@ pub struct LayoutData<I> {
     pub(crate) occupied_scratch: Vec<u64>,
     /// The `window_size` of the last solve.
     pub(crate) window_size: Xy<crate::units::Num>,
-    pub(crate) pixel_scale: Option<f32>,
+    pub(crate) pixel_scale: Option<Lu>,
     pub(crate) placement_scale_changed: bool,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
     pub(crate) sizing_stack: Vec<SizingTask<I>>,
@@ -553,7 +537,7 @@ impl<I> LayoutData<I> {
             lane_memos: Vec::new(),
             chain_previous: Vec::new(),
             occupied_scratch: Vec::new(),
-            window_size: Xy::new(crate::units::Num::ZERO, crate::units::Num::ZERO),
+            window_size: Xy::new(crate::units::Lu::ZERO, crate::units::Lu::ZERO),
             pixel_scale: None,
             placement_scale_changed: false,
             prepare_stack: Vec::new(),
@@ -581,34 +565,35 @@ impl<I> Default for LayoutData<I> {
 
 #[cfg(test)]
 mod numeric_input_tests {
+    use crate::Lu;
     use super::{InvalidPixelScale, Margin, PixelScale};
 
     #[test]
     fn pixel_scale_accepts_only_positive_finite_values() {
-        const MIN_SCALE: f32 = f32::from_bits(1);
-        const SUBNORMAL: Option<PixelScale> = PixelScale::new(MIN_SCALE);
-        const INVALID: Option<PixelScale> = PixelScale::new(f32::INFINITY);
+        const MIN_SCALE: Lu = Lu::from_units(1);
+        const SMALLEST: Option<PixelScale> = PixelScale::new(MIN_SCALE);
+        const INVALID: Option<PixelScale> = PixelScale::new(Lu::INFINITY);
 
-        assert_eq!(PixelScale::ONE.get(), 1.0);
-        assert_eq!(SUBNORMAL.unwrap().get().to_bits(), 1);
-        assert_eq!(PixelScale::try_from(f32::MAX).unwrap().get(), f32::MAX);
+        assert_eq!(PixelScale::ONE.get(), Lu::ONE);
+        assert_eq!(SMALLEST.unwrap().get().units(), 1);
+        assert_eq!(PixelScale::try_from(Lu::MAX).unwrap().get(), Lu::MAX);
         assert_eq!(INVALID, None);
-        for scale in [0.0, -0.0, -1.0, -MIN_SCALE, f32::NAN, f32::NEG_INFINITY] {
+        for scale in [Lu::ZERO, -Lu::ONE, -MIN_SCALE, Lu::NEG_INFINITY] {
             assert_eq!(PixelScale::try_from(scale), Err(InvalidPixelScale));
         }
     }
 
     #[test]
     fn pixel_margin_accepts_signed_finite_values_and_keeps_auto_distinct() {
-        const NEGATIVE: Option<Margin> = Margin::px(-1.25);
-        const INVALID: Option<Margin> = Margin::px(f32::NAN);
+        const NEGATIVE: Option<Margin> = Margin::px(Lu::from_units(-81_920));
+        const INVALID: Option<Margin> = Margin::px(Lu::INFINITY);
 
-        assert_eq!(NEGATIVE.unwrap().as_px(), Some(-1.25));
-        assert_eq!(Margin::px(f32::MAX).unwrap().as_px(), Some(f32::MAX));
-        assert_eq!(Margin::px(-0.0), Some(Margin::ZERO));
-        assert_eq!(Margin::ZERO.as_px().unwrap().to_bits(), 0);
-        assert_eq!(Margin::px(f32::INFINITY), None);
-        assert_eq!(Margin::px(f32::NEG_INFINITY), None);
+        assert_eq!(NEGATIVE.unwrap().as_px(), Some(Lu::from_px(-1.25)));
+        assert_eq!(Margin::px(Lu::MAX).unwrap().as_px(), Some(Lu::MAX));
+        assert_eq!(Margin::px(Lu::ZERO), Some(Margin::ZERO));
+        assert_eq!(Margin::ZERO.as_px().unwrap().units(), 0);
+        assert_eq!(Margin::px(Lu::INFINITY), None);
+        assert_eq!(Margin::px(Lu::NEG_INFINITY), None);
         assert_eq!(INVALID, None);
     }
 }

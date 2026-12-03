@@ -4,6 +4,7 @@ use craft_layout::{
 };
 
 use super::Case;
+use craft_layout::Lu;
 
 const FILL: Xy<Size> = Xy::new_symm(Size::Fill);
 const FIT: Xy<Size> = Xy::new_symm(Size::FitContent);
@@ -12,7 +13,7 @@ pub(super) fn cases() -> Vec<Case> {
     vec![docked_viewport(), assembly_inspector()]
 }
 
-fn stack(axis: Axis, size: Xy<Size>, spacing: f32, padding: f32) -> LayoutParams {
+fn stack(axis: Axis, size: Xy<Size>, spacing: Lu, padding: Lu) -> LayoutParams {
     LayoutParams {
         size,
         position: Xy::new_symm(Pos::Start),
@@ -56,8 +57,8 @@ fn container(
     parent: &NodeId,
     axis: Axis,
     size: Xy<Size>,
-    spacing: f32,
-    padding: f32,
+    spacing: Lu,
+    padding: Lu,
 ) -> ChildId {
     tree.add_node(parent, stack(axis, size, spacing, padding))
         .expect("add CAD panel")
@@ -69,8 +70,8 @@ fn toolbar(tree: &mut LayoutTree<String>, parent: &NodeId, labels: &[&str]) {
         parent,
         Axis::X,
         Xy::new(Size::Fill, Size::FitContent),
-        14.0,
-        7.0,
+        Lu::px(14),
+        Lu::px(7),
     );
     for &title in labels {
         label(tree, &bar, title);
@@ -88,13 +89,13 @@ fn property_row(
         parent,
         Axis::X,
         Xy::new(Size::Fill, Size::FitContent),
-        8.0,
-        2.0,
+        Lu::px(8),
+        Lu::px(2),
     );
     text(
         tree,
         &row,
-        Xy::new(Size::Pixels(106.0), Size::FitContent),
+        Xy::new(Size::Pixels(Lu::px(106)), Size::FitContent),
         TextContent::Fixed,
         name,
     );
@@ -119,7 +120,7 @@ fn viewport_overlay(
             size: FIT,
             position,
             anchor: Xy::new_symm(Anchor::Start),
-            padding: Xy::new_symm([4.0; 2]),
+            padding: Xy::new_symm([Lu::px(4); 2]),
             text: TextContent::Fixed,
             free_placement: true,
             ..LayoutParams::DEFAULT
@@ -133,7 +134,7 @@ fn drawing_view(
     tree: &mut LayoutTree<String>,
     parent: &NodeId,
     orientation: &str,
-    weight: f32,
+    weight: Lu,
 ) -> ChildId {
     let view = tree
         .add_node(
@@ -149,7 +150,7 @@ fn drawing_view(
     let title = viewport_overlay(
         tree,
         &view,
-        Xy::new(Pos::Pixels(8.0), Pos::Pixels(8.0)),
+        Xy::new(Pos::Pixels(Lu::px(8)), Pos::Pixels(Lu::px(8))),
         orientation,
     );
     viewport_overlay(
@@ -168,16 +169,16 @@ fn drawing_view(
 }
 
 fn docked_viewport() -> Case {
-    const RESIZES: [(Xy<f32>, f32, &str); 4] = [
-        (Xy::new(1440.0, 960.0), 246.0, "Perspective · 1:2"),
-        (Xy::new(1584.0, 960.0), 318.0, "Front projection · 1:1"),
-        (Xy::new(1336.0, 856.0), 278.0, "Isometric · 1:4"),
-        (Xy::new(1520.0, 912.0), 344.0, "Section B–B · 2:1"),
+    const RESIZES: [(Xy<Lu>, Lu, &str); 4] = [
+        (Xy::new(Lu::px(1440), Lu::px(960)), Lu::px(246), "Perspective · 1:2"),
+        (Xy::new(Lu::px(1584), Lu::px(960)), Lu::px(318), "Front projection · 1:1"),
+        (Xy::new(Lu::px(1336), Lu::px(856)), Lu::px(278), "Isometric · 1:4"),
+        (Xy::new(Lu::px(1520), Lu::px(912)), Lu::px(344), "Section B–B · 2:1"),
     ];
 
     let mut tree = LayoutTree::new();
     let root = tree.root();
-    tree.update_node_params(&root, stack(Axis::Y, FILL, 4.0, 6.0))
+    tree.update_node_params(&root, stack(Axis::Y, FILL, Lu::px(4), Lu::px(6)))
         .expect("set workspace root");
     toolbar(
         &mut tree,
@@ -194,10 +195,10 @@ fn docked_viewport() -> Case {
                 children_layout: ChildrenLayout::Sequence {
                     axis: Axis::X,
                     arrange: Arrange::Start,
-                    spacing: 8.0,
-                    lines: Some(craft_layout::Lines::new(4.0)),
+                    spacing: Lu::px(8),
+                    lines: Some(craft_layout::Lines::new(Lu::px(4))),
                 },
-                ..stack(Axis::X, Xy::new(Size::Fill, Size::FitContent), 8.0, 4.0)
+                ..stack(Axis::X, Xy::new(Size::Fill, Size::FitContent), Lu::px(8), Lu::px(4))
             },
         )
         .expect("add command ribbon");
@@ -219,20 +220,20 @@ fn docked_viewport() -> Case {
         "Export drawing",
         "Recompute assembly",
     ] {
-        let button = container(&mut tree, &ribbon, Axis::X, FIT, 0.0, 4.0);
+        let button = container(&mut tree, &ribbon, Axis::X, FIT, Lu::ZERO, Lu::px(4));
         label(&mut tree, &button, command);
     }
 
-    let workbench = container(&mut tree, &root, Axis::X, FILL, 8.0, 0.0);
+    let workbench = container(&mut tree, &root, Axis::X, FILL, Lu::px(8), Lu::ZERO);
     let mut dock = stack(
         Axis::Y,
         Xy::new(Size::Pixels(RESIZES[0].1), Size::Fill),
-        5.0,
-        8.0,
+        Lu::px(5),
+        Lu::px(8),
     );
     let sidebar = tree.add_node(&workbench, dock).expect("add model browser");
     label(&mut tree, &sidebar, "Model browser");
-    let browser = container(&mut tree, &sidebar, Axis::Y, FILL, 3.0, 0.0);
+    let browser = container(&mut tree, &sidebar, Axis::Y, FILL, Lu::px(3), Lu::ZERO);
     for (index, name) in [
         "Base plate",
         "Mounting bracket",
@@ -260,17 +261,17 @@ fn docked_viewport() -> Case {
         );
     }
 
-    let views = container(&mut tree, &workbench, Axis::Y, FILL, 6.0, 0.0);
-    let active_view = drawing_view(&mut tree, &views, RESIZES[0].2, 2.0);
-    drawing_view(&mut tree, &views, "Right projection", 1.0);
+    let views = container(&mut tree, &workbench, Axis::Y, FILL, Lu::px(6), Lu::ZERO);
+    let active_view = drawing_view(&mut tree, &views, RESIZES[0].2, Lu::px(2));
+    drawing_view(&mut tree, &views, "Right projection", Lu::ONE);
 
     let inspector = container(
         &mut tree,
         &workbench,
         Axis::Y,
-        Xy::new(Size::Pixels(286.0), Size::Fill),
-        6.0,
-        8.0,
+        Xy::new(Size::Pixels(Lu::px(286)), Size::Fill),
+        Lu::px(6),
+        Lu::px(8),
     );
     label(&mut tree, &inspector, "Measure and inspect");
     for (name, value) in [
@@ -447,8 +448,8 @@ fn inspection_details(tree: &mut LayoutTree<String>, inspector: &NodeId) -> Chil
         inspector,
         Axis::Y,
         Xy::new(Size::Fill, Size::FitContent),
-        3.0,
-        6.0,
+        Lu::px(3),
+        Lu::px(6),
     );
     label(tree, &group, "Interference check");
     property_row(tree, &group, "Pair", "Lead screw / guard frame");
@@ -458,10 +459,10 @@ fn inspection_details(tree: &mut LayoutTree<String>, inspector: &NodeId) -> Chil
 }
 
 fn assembly_inspector() -> Case {
-    let viewport = Xy::new(1500.0, 1000.0);
+    let viewport = Xy::new(Lu::px(1500), Lu::px(1000));
     let mut tree = LayoutTree::new();
     let root = tree.root();
-    tree.update_node_params(&root, stack(Axis::Y, FILL, 5.0, 8.0))
+    tree.update_node_params(&root, stack(Axis::Y, FILL, Lu::px(5), Lu::px(8)))
         .expect("set assembly editor root");
     toolbar(
         &mut tree,
@@ -469,14 +470,14 @@ fn assembly_inspector() -> Case {
         &["Projects", "Mill head", "Revision C", "Assembly editor"],
     );
 
-    let body = container(&mut tree, &root, Axis::X, FILL, 8.0, 0.0);
+    let body = container(&mut tree, &root, Axis::X, FILL, Lu::px(8), Lu::ZERO);
     let browser = container(
         &mut tree,
         &body,
         Axis::Y,
-        Xy::new(Size::Pixels(352.0), Size::Fill),
-        4.0,
-        6.0,
+        Xy::new(Size::Pixels(Lu::px(352)), Size::Fill),
+        Lu::px(4),
+        Lu::px(6),
     );
     label(&mut tree, &browser, "Assembly tree");
 
@@ -488,14 +489,14 @@ fn assembly_inspector() -> Case {
             &browser,
             Axis::X,
             Xy::new(Size::Fill, Size::FitContent),
-            8.0,
-            2.0,
+            Lu::px(8),
+            Lu::px(2),
         );
         label(&mut tree, &header, name);
         label(&mut tree, &header, format!("{} components", parts.len()));
 
-        let mut parameters = stack(Axis::Y, Xy::new(Size::Fill, Size::FitContent), 1.0, 0.0);
-        parameters.padding.x = [18.0, 2.0];
+        let mut parameters = stack(Axis::Y, Xy::new(Size::Fill, Size::FitContent), Lu::ONE, Lu::ZERO);
+        parameters.padding.x = [Lu::px(18), Lu::px(2)];
         let list = tree
             .add_node(&browser, parameters)
             .expect("add subassembly parts");
@@ -505,8 +506,8 @@ fn assembly_inspector() -> Case {
                 &list,
                 Axis::X,
                 Xy::new(Size::Fill, Size::FitContent),
-                9.0,
-                1.0,
+                Lu::px(9),
+                Lu::ONE,
             );
             label(
                 &mut tree,
@@ -532,14 +533,14 @@ fn assembly_inspector() -> Case {
         .pop()
         .expect("chassis ends with the access panel");
 
-    drawing_view(&mut tree, &body, "Mill head assembly · exploded view", 1.0);
+    drawing_view(&mut tree, &body, "Mill head assembly · exploded view", Lu::ONE);
     let inspector = container(
         &mut tree,
         &body,
         Axis::Y,
-        Xy::new(Size::Pixels(320.0), Size::Fill),
-        5.0,
-        8.0,
+        Xy::new(Size::Pixels(Lu::px(320)), Size::Fill),
+        Lu::px(5),
+        Lu::px(8),
     );
     for (heading, fields) in [
         (

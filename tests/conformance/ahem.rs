@@ -2,8 +2,10 @@
 //! (`taffy/tests/common/src/lib.rs`, `AhemTextMeasureData`): every glyph is a
 //! 10 px square, and line breaks are only allowed at zero-width spaces.
 
+use craft_layout::Lu;
+
 const ZWS: char = '\u{200B}';
-const GLYPH: f32 = 10.0;
+const GLYPH: Lu = Lu::px(10);
 
 #[derive(Debug, Clone)]
 pub struct AhemText {
@@ -25,19 +27,19 @@ impl AhemText {
     }
 
     /// Width without wrapping, as the max-content contribution.
-    pub fn max_content_width(&self) -> f32 {
-        self.max_line() as f32 * GLYPH
+    pub fn max_content_width(&self) -> Lu {
+        Lu::px(self.max_line() as i32) * GLYPH
     }
 
     /// Width of the longest unbreakable run, as the min-content contribution.
-    pub fn min_content_width(&self) -> f32 {
-        self.min_line() as f32 * GLYPH
+    pub fn min_content_width(&self) -> Lu {
+        Lu::px(self.min_line() as i32) * GLYPH
     }
 
     /// The used inline size and block size when wrapping at `available` width.
-    pub fn wrap(&self, available: f32) -> (f32, f32) {
+    pub fn wrap(&self, available: Lu) -> (Lu, Lu) {
         let inline = available.min(self.max_content_width()).max(self.min_content_width());
-        let per_line = (inline / GLYPH).floor() as usize;
+        let per_line = (inline.units().max(0) / GLYPH.units()) as usize;
         let mut lines = 1;
         let mut current = 0;
         for &run in &self.runs {
@@ -50,6 +52,6 @@ impl AhemText {
                 current += run;
             }
         }
-        (inline, lines as f32 * GLYPH)
+        (inline, Lu::px(lines as i32) * GLYPH)
     }
 }

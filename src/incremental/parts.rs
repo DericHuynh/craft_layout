@@ -52,7 +52,7 @@ impl Parts {
         Parts(self.0 | part.0)
     }
 
-    /// The parts among `among` in which `old` and `new` differ, `f32` by
+    /// The parts among `among` in which `old` and `new` differ, `Num` by
     /// bits. The pattern is exhaustive: a new field has to be given an owner.
     pub(crate) fn differing(old: &LayoutParams, new: &LayoutParams, among: Parts) -> Parts {
         let LayoutParams {
@@ -156,29 +156,29 @@ mod tests {
     #[test]
     fn every_field_has_one_owner() {
         let base = LayoutParams::DEFAULT;
-        let lines = Lines::new(1.0);
+        let lines = Lines::new(Lu::ONE);
         let edits: [(Parts, LayoutParams); 30] = [
-            (Parts::RULES, LayoutParams { size: Xy::new(Size::Pixels(3.0), Size::Fill), ..base }),
-            (Parts::RULES, LayoutParams { min_size: Xy::new(Some(Size::Pixels(1.0)), None), ..base }),
-            (Parts::RULES, LayoutParams { max_size: Xy::new(None, Some(Size::Pixels(9.0))), ..base }),
+            (Parts::RULES, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(3)), Size::Fill), ..base }),
+            (Parts::RULES, LayoutParams { min_size: Xy::new(Some(Size::Pixels(Lu::ONE)), None), ..base }),
+            (Parts::RULES, LayoutParams { max_size: Xy::new(None, Some(Size::Pixels(Lu::px(9)))), ..base }),
             (Parts::RULES, LayoutParams { size_rule: Xy::new_symm(SizeRule { base: SizeBase::Maximum, ..SizeRule::DEFAULT }), ..base }),
-            (Parts::RULES, LayoutParams { padding: Xy::new([1.0, 0.0], [0.0, 0.0]), ..base }),
+            (Parts::RULES, LayoutParams { padding: Xy::new([Lu::ONE, Lu::ZERO], [Lu::ZERO, Lu::ZERO]), ..base }),
             (Parts::RULES, LayoutParams { scrolls: Xy::new(true, false), ..base }),
             (Parts::MEASURE, LayoutParams { text: TextContent::Wrapping, ..base }),
             (Parts::MEASURE, LayoutParams { content_measure: ContentMeasure::Independent, ..base }),
-            (Parts::MEASURE, LayoutParams { image: Some(Xy::new(2.0, 2.0)), ..base }),
-            (Parts::LAYOUT, LayoutParams { children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: Some(lines) }, ..base }),
-            (Parts::LAYOUT, LayoutParams { grid_rows: Some(GridTracks::new(&[Track::px(4.0)]).unwrap()), ..base }),
+            (Parts::MEASURE, LayoutParams { image: Some(Xy::new(Lu::px(2), Lu::px(2))), ..base }),
+            (Parts::LAYOUT, LayoutParams { children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(lines) }, ..base }),
+            (Parts::LAYOUT, LayoutParams { grid_rows: Some(GridTracks::new(&[Track::px(Lu::px(4))]).unwrap()), ..base }),
             (Parts::LAYOUT, LayoutParams { subgrid_rows: true, ..base }),
-            (Parts::LAYOUT, LayoutParams { implicit_tracks: Xy::new(None, Some(Track::px(4.0))), ..base }),
+            (Parts::LAYOUT, LayoutParams { implicit_tracks: Xy::new(None, Some(Track::px(Lu::px(4)))), ..base }),
             (Parts::LAYOUT, LayoutParams { track_align: Xy::new(Some(Arrange::Center), None), ..base }),
             (Parts::LAYOUT, LayoutParams { children_origin_flipped: Xy::new(true, false), ..base }),
             (Parts::LAYOUT, LayoutParams { containment: Containment::AvoidCorners, ..base }),
             (Parts::LAYOUT, LayoutParams { contour_spacing: true, ..base }),
             (Parts::ITEM, LayoutParams { position: Xy::new(Pos::Center, Pos::Start), ..base }),
             (Parts::ITEM, LayoutParams { anchor: Xy::new(Anchor::End, Anchor::Start), ..base }),
-            (Parts::ITEM, LayoutParams { margin: Xy::new([Margin::px(1.0).unwrap(), Margin::ZERO], [Margin::ZERO; 2]), ..base }),
-            (Parts::ITEM, LayoutParams { fill_weight: 2.0, ..base }),
+            (Parts::ITEM, LayoutParams { margin: Xy::new([Margin::px(Lu::ONE).unwrap(), Margin::ZERO], [Margin::ZERO; 2]), ..base }),
+            (Parts::ITEM, LayoutParams { fill_weight: Lu::px(2), ..base }),
             (Parts::ITEM, LayoutParams { grid_span: Xy::new(2, 1), ..base }),
             (Parts::ITEM, LayoutParams { grid_start: Xy::new(1, 2), ..base }),
             (Parts::ITEM, LayoutParams { free_placement: true, ..base }),
@@ -186,7 +186,7 @@ mod tests {
             (Parts::ITEM, LayoutParams { window_overflow: Xy::new(WindowOverflow::Clamp, WindowOverflow::Ignore), ..base }),
             (Parts::NODE, LayoutParams { disabled: true, ..base }),
             (Parts::NODE, LayoutParams { turned: true, ..base }),
-            (Parts::NODE, LayoutParams { transform: Some(LayoutTransform { linear: Linear { a: 0.0, b: 1.0, c: -1.0, d: 0.0 }, fit: Fit::MaxArea }), ..base }),
+            (Parts::NODE, LayoutParams { transform: Some(LayoutTransform { linear: Linear { a: Lu::ZERO, b: Lu::ONE, c: -Lu::ONE, d: Lu::ZERO }, fit: Fit::MaxArea }), ..base }),
             (Parts::NODE, LayoutParams { outline: Outline::Capsule, ..base }),
         ];
         assert!(Parts::differing(&base, &base, Parts::ALL).is_empty() && base.same_input(&base));
@@ -198,8 +198,8 @@ mod tests {
             Parts::copy(owner, &edited, &mut copied);
             assert!(copied.same_input(&edited), "copying {owner:?} carries {edited:?}");
         }
-        // The sign of zero is a difference.
-        let negative = LayoutParams { padding: Xy::new([-0.0, 0.0], [0.0, 0.0]), ..base };
-        assert_eq!(Parts::differing(&base, &negative, Parts::ALL), Parts::RULES);
+        // The least length is a difference.
+        let unit = LayoutParams { padding: Xy::new([Lu::from_units(1), Lu::ZERO], [Lu::ZERO, Lu::ZERO]), ..base };
+        assert_eq!(Parts::differing(&base, &unit, Parts::ALL), Parts::RULES);
     }
 }

@@ -10,6 +10,7 @@
 //! (`NodeSpec::lower`); the lowering is total and each field of
 //! `LayoutParams` has one owner here.
 
+use crate::Lu;
 use crate::declarations::{
     Axis, ChildrenLayout, ContentMeasure, GridTemplate, LastLine, LayoutParams, Lines, Margin, Size, SizeRule, TextContent,
     Xy,
@@ -26,7 +27,7 @@ pub struct BoxRules {
     pub max: Xy<Option<Size>>,
     pub rule: Xy<SizeRule>,
     /// Start and end on each axis, physical (left, right; top, bottom).
-    pub padding: Xy<[f32; 2]>,
+    pub padding: Xy<[Lu; 2]>,
 }
 
 impl BoxRules {
@@ -42,12 +43,12 @@ impl BoxRules {
             min: Xy { x: None, y: None },
             max: Xy { x: None, y: None },
             rule: Xy { x: SizeRule::DEFAULT, y: SizeRule::DEFAULT },
-            padding: Xy { x: [0.0, 0.0], y: [0.0, 0.0] },
+            padding: Xy { x: [Lu::ZERO, Lu::ZERO], y: [Lu::ZERO, Lu::ZERO] },
         }
     }
 
     /// With `padding` on every side.
-    pub const fn padded(mut self, padding: f32) -> BoxRules {
+    pub const fn padded(mut self, padding: Lu) -> BoxRules {
         self.padding = Xy { x: [padding, padding], y: [padding, padding] };
         self
     }
@@ -57,7 +58,7 @@ impl BoxRules {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measure {
     pub text: TextContent,
-    pub image: Option<Xy<f32>>,
+    pub image: Option<Xy<Lu>>,
     pub custom: ContentMeasure,
 }
 
@@ -74,7 +75,7 @@ impl Measure {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sequence {
     pub axis: Axis,
-    pub gap: f32,
+    pub gap: Lu,
     /// How the children share the free space along a line.
     pub arrange: Arrange,
     /// From the far end of the axis (CSS's `row-reverse`).
@@ -93,16 +94,16 @@ impl Sequence {
     pub const COLUMN: Sequence = Sequence::along(Axis::Y);
 
     pub const fn along(axis: Axis) -> Sequence {
-        Sequence { axis, gap: 0.0, arrange: Arrange::Start, reverse: false, mirrored: false, lines: None }
+        Sequence { axis, gap: Lu::ZERO, arrange: Arrange::Start, reverse: false, mirrored: false, lines: None }
     }
 
-    pub const fn gap(mut self, gap: f32) -> Sequence {
+    pub const fn gap(mut self, gap: Lu) -> Sequence {
         self.gap = gap;
         self
     }
 
     /// Wrapping into lines `gap` apart, greedily, the last arranged like the others.
-    pub const fn wrap(mut self, gap: f32) -> Sequence {
+    pub const fn wrap(mut self, gap: Lu) -> Sequence {
         self.lines = Some(Lines { gap, balance: false, last_line: LastLine::Same });
         self
     }
@@ -126,7 +127,7 @@ pub struct Grid {
     /// `justify-content`, `align-content`); `None`: `auto` tracks stretch.
     pub track_align: Xy<Option<Arrange>>,
     /// Between columns and between rows.
-    pub gap: Xy<f32>,
+    pub gap: Xy<Lu>,
     /// Later items fill earlier holes (CSS `grid-auto-flow: dense`).
     pub dense: bool,
     /// Items stack into the lane that ends highest (masonry).
@@ -137,7 +138,7 @@ pub struct Grid {
 
 impl Grid {
     pub const fn columns(columns: GridTemplate) -> Grid {
-        Grid { columns, rows: None, subgrid_rows: false, implicit: Xy { x: None, y: None }, track_align: Xy { x: None, y: None }, gap: Xy { x: 0.0, y: 0.0 }, dense: false, lanes: false, mirrored: false }
+        Grid { columns, rows: None, subgrid_rows: false, implicit: Xy { x: None, y: None }, track_align: Xy { x: None, y: None }, gap: Xy { x: Lu::ZERO, y: Lu::ZERO }, dense: false, lanes: false, mirrored: false }
     }
 }
 
@@ -194,14 +195,14 @@ const NO_MARGIN: Xy<[Margin; 2]> = Xy { x: [Margin::ZERO, Margin::ZERO], y: [Mar
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SequenceItem {
     /// Its weight in the free space when its size along the sequence is `Fill`.
-    pub weight: f32,
+    pub weight: Lu,
     /// Where it sits across the sequence (and across its line).
     pub cross: Place,
     pub margin: Xy<[Margin; 2]>,
 }
 
 impl SequenceItem {
-    pub const DEFAULT: SequenceItem = SequenceItem { weight: 1.0, cross: Place::START, margin: NO_MARGIN };
+    pub const DEFAULT: SequenceItem = SequenceItem { weight: Lu::ONE, cross: Place::START, margin: NO_MARGIN };
 }
 
 /// A child of a `Grid`.

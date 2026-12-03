@@ -86,8 +86,7 @@ impl<T: crate::Kernel + ?Sized> OutputModel<T::NodeId, Num> for T {}
 impl<T: crate::Kernel + ?Sized> Output<T::NodeId, Num> for T {
     #[inline(always)]
     fn write_output(&mut self, id: T::NodeId, absolute: Xy<[Num; 2]>, local: Xy<[Num; 2]>) {
-        let published = |rect: Xy<[Num; 2]>| Xy::new(rect.x.map(crate::units::to_f32), rect.y.map(crate::units::to_f32));
-        self.write_output_rect(id, published(absolute), published(local));
+        self.write_output_rect(id, absolute, local);
     }
 }
 
@@ -262,8 +261,8 @@ pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(style =>
     ensures style.layout == params.children_layout,
-        style.padding == [[F::length_value(params.padding.x[0]), F::length_value(params.padding.x[1])],
-            [F::length_value(params.padding.y[0]), F::length_value(params.padding.y[1])]],
+        style.padding == [[(params.padding.x[0]), (params.padding.x[1])],
+            [(params.padding.y[0]), (params.padding.y[1])]],
         style.flipped == [params.children_origin_flipped.x, params.children_origin_flipped.y],
         style.contour == params.contour_spacing, style.items is None,
     no_unwind
@@ -271,7 +270,7 @@ pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
 pub(crate) fn parent_style<F: FrameFloat>(params: &LayoutParams) -> ParentStyle {
     ParentStyle {
         layout: params.children_layout,
-        padding: [[F::length(params.padding.x[0]), F::length(params.padding.x[1])], [F::length(params.padding.y[0]), F::length(params.padding.y[1])]],
+        padding: [[(params.padding.x[0]), (params.padding.x[1])], [(params.padding.y[0]), (params.padding.y[1])]],
         flipped: [params.children_origin_flipped.x, params.children_origin_flipped.y],
         contour: params.contour_spacing,
         items: None,
@@ -306,8 +305,8 @@ pub(crate) fn clear_work<T: Records + ?Sized>(tree: &mut T, id: T::Id) {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<u32> {
-    match scale { Some(value) => Some(F::declared_word(value)), None => None }
+pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<Num>) -> Option<u64> {
+    match scale { Some(value) => Some(F::word(value)), None => None }
 }
 }
 
@@ -319,9 +318,9 @@ pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<f32>) -> Option<
         *final(dirty) == update_scale_dirty(*old(dirty), scale_word::<F>(*old(current)) != scale_word::<F>(next)),
     no_unwind
 ))]
-pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<f32>, dirty: &mut bool, next: Option<f32>) {
+pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<Num>, dirty: &mut bool, next: Option<Num>) {
     let changed = match (*current, next) {
-        (Some(current), Some(next)) => F::declared_bits(current) != F::declared_bits(next),
+        (Some(current), Some(next)) => F::bits(current) != F::bits(next),
         (None, None) => false,
         _ => true,
     };

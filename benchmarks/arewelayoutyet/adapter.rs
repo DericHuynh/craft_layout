@@ -4,25 +4,30 @@
 
 use crate::pangui_template::{BenchmarkSize, FlowDirection, LayoutNode, SizeMode, WrapMode};
 use craft_layout::{
-    Arrange, Axis, ChildrenLayout, LayoutData, LayoutParams, Lines, Margin, NodeLayoutData, Pos, Size,
+    Arrange, Axis, ChildrenLayout, LayoutData, LayoutParams, Lines, Lu, Margin, NodeLayoutData, Pos, Size,
     TreeAdapter, Xy, XyRect,
 };
+
+/// A template's number (pixels or a factor) as a layout length.
+fn lu(value: f32) -> Lu {
+    Lu::from_px(f64::from(value))
+}
 
 fn size(value: Option<BenchmarkSize>, axis: Axis) -> Size {
     match value {
         None | Some(BenchmarkSize { mode: SizeMode::Fit, .. }) => Size::FitContent,
-        Some(BenchmarkSize { mode: SizeMode::Pixels, value }) => Size::Pixels(value),
-        Some(BenchmarkSize { mode: SizeMode::Percentage, value }) => Size::Frac(value),
+        Some(BenchmarkSize { mode: SizeMode::Pixels, value }) => Size::Pixels(lu(value)),
+        Some(BenchmarkSize { mode: SizeMode::Percentage, value }) => Size::Frac(lu(value)),
         Some(BenchmarkSize { mode: SizeMode::Expand, .. }) => Size::Fill,
         Some(BenchmarkSize { mode: SizeMode::Ratio, value }) => match axis {
-            Axis::X => Size::AspectRatio(value),
-            Axis::Y => Size::AspectRatio(1.0 / value),
+            Axis::X => Size::AspectRatio(lu(value)),
+            Axis::Y => Size::AspectRatio(lu(1.0 / value)),
         },
     }
 }
 
-fn weight(value: Option<BenchmarkSize>) -> Option<f32> {
-    value.filter(|value| value.mode == SizeMode::Expand).map(|value| value.value)
+fn weight(value: Option<BenchmarkSize>) -> Option<Lu> {
+    value.filter(|value| value.mode == SizeMode::Expand).map(|value| lu(value.value))
 }
 
 pub(crate) fn axis(node: &LayoutNode) -> Axis {
@@ -34,17 +39,17 @@ pub(crate) fn axis(node: &LayoutNode) -> Axis {
 }
 
 pub(crate) fn params(node: &LayoutNode, parent_axis: Option<Axis>) -> Option<LayoutParams> {
-    let padding = |value: Option<f32>| value.unwrap_or(0.0);
-    let margin = |value: Option<f32>| Margin::px(value.unwrap_or(0.0));
+    let padding = |value: Option<f32>| lu(value.unwrap_or(0.0));
+    let margin = |value: Option<f32>| Margin::px(lu(value.unwrap_or(0.0)));
     let width = [node.width, node.max_width, node.min_width];
     let height = [node.height, node.max_height, node.min_height];
     let fill_weight = match parent_axis {
         Some(Axis::X) => width.into_iter().find_map(weight),
         Some(Axis::Y) => height.into_iter().find_map(weight),
         None => None,
-    }.unwrap_or(1.0);
+    }.unwrap_or(Lu::ONE);
     let axis = axis(node);
-    let spacing = node.gap.unwrap_or(0.0);
+    let spacing = lu(node.gap.unwrap_or(0.0));
     let children_layout = match node.wrap {
         Some(WrapMode::Auto) => ChildrenLayout::Sequence {
             axis, spacing, arrange: Arrange::Start, lines: Some(Lines::new(spacing)),
@@ -105,7 +110,7 @@ impl Tree {
             next_sibling: None,
             params,
             layout: NodeLayoutData::new(),
-            rect: Xy::new_symm([0.0; 2]),
+            rect: Xy::new_symm([Lu::ZERO; 2]),
         });
         Some(id)
     }
@@ -156,7 +161,7 @@ pub type KeruLayoutTree = CraftLayoutTree;
 
 pub struct CraftLayoutTree {
     tree: Tree,
-    window: Xy<f32>,
+    window: Xy<Lu>,
 }
 
 impl CraftLayoutTree {
@@ -164,7 +169,7 @@ impl CraftLayoutTree {
         let mut tree = Tree { nodes: Vec::with_capacity(count(template) + 1), layout: LayoutData::new() };
         tree.push(0, LayoutParams::DEFAULT)?;
         tree.add(0, template, None)?;
-        Some(Self { tree, window: Xy::new(width, height) })
+        Some(Self { tree, window: Xy::new(lu(width), lu(height)) })
     }
 
     /// The full solve prepares all sizing records on every invocation.
@@ -177,19 +182,19 @@ impl CraftLayoutTree {
 
     pub fn node_count(&self) -> usize { self.tree.nodes.len() - 1 }
 
-    pub fn rectangle_bits(&self) -> impl Iterator<Item = [u32; 4]> + '_ {
+    pub fn rectangle_bits(&self) -> impl Iterator<Item = [i64; 4]> + '_ {
         self.tree.nodes.iter().map(|node| {
             let [left, right] = node.rect.x;
             let [top, bottom] = node.rect.y;
-            [left, right, top, bottom].map(f32::to_bits)
+            [left, right, top, bottom].map(Lu::units)
         })
     }
 
-    /// Check every absolute edge word, including signed zero, outside the timer.
+    /// Check every absolute edge's units, outside the timer.
     pub fn geometry_hash(&self) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for edge in self.rectangle_bits().flatten() {
-            hash ^= u64::from(edge);
+            hash ^= edge as u64;
             hash = hash.wrapping_mul(0x100_0000_01b3);
         }
         hash

@@ -383,7 +383,7 @@ impl State {
         let row = frame.indices.get(&key)?;
         let stack = crate::arrangement::stack(&frame.params[row].children_layout)?;
         let vertical = stack.axis == Axis::Y;
-        let child = frame.stack_sums.child_at(row, vertical, RustFloat::to_units(offset), RustFloat::to_units(crate::units::from_px(stack.spacing)))?;
+        let child = frame.stack_sums.child_at(row, vertical, RustFloat::to_units(offset), RustFloat::to_units(stack.spacing))?;
         frame.nodes.get(child).copied().flatten().map(|node| node.key)
     }
 
@@ -400,7 +400,7 @@ impl State {
         source: &mut A,
         population: usize,
         window: Xy<Num>,
-        scale: Option<f32>,
+        scale: Option<Num>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let local_repair = match self.apply_splices(source) {
             Some(repaired) => Some(repaired),
@@ -868,7 +868,7 @@ struct Frame {
     params: ParamsColumn,
     records: Vec<NodeLayoutData>,
     /// Each row's measured text width bits, or `UNMEASURED`.
-    text_widths: Vec<u32>,
+    text_widths: Vec<u64>,
     cached_text_widths: bool,
     execution: Vec<ScheduledSlot>,
     warm_execution: Option<Vec<warm::WarmSlot>>,
@@ -2100,7 +2100,7 @@ const DIRTY_WORD_BITS: usize = u64::BITS as usize;
 /// What a row's text width cache holds before a measurement: a NaN pattern.
 /// A measurer that returns exactly this NaN is measured again each time,
 /// which repeatable measurements make harmless.
-const UNMEASURED: u32 = u32::MAX;
+const UNMEASURED: u64 = u64::MAX;
 
 #[inline]
 fn mark_dirty(dirty: &mut [u64], rank: usize) {
@@ -2160,7 +2160,7 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     records: &'a mut [NodeLayoutData],
     data: &'a mut LayoutData<usize>,
     root: usize,
-    text_widths: Option<(&'a mut [u32], &'a mut bool)>,
+    text_widths: Option<(&'a mut [u64], &'a mut bool)>,
     grid_output: Option<grid_memo::GridOutput<'a>>,
     prepare_wrap_output: bool,
     /// An ordered sweep marks the placement of each Final it changes.
@@ -2345,7 +2345,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
             let track = sizing_finish::GridTrack::new::<RustFloat>(
                 inner,
                 record.grid_lines()[axis],
-                crate::units::from_px(spacing),
+                spacing,
             );
             let unit_extent = track.extent::<RustFloat>(1);
             *cached = Some(GridFillTrack {
@@ -2440,28 +2440,28 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     fn layout_data(&mut self) -> &mut LayoutData<usize> {
         self.data
     }
-    fn measure_text_width(&mut self, id: usize) -> f32 {
+    fn measure_text_width(&mut self, id: usize) -> Num {
         let Some(node) = self.node(id) else {
-            return 0.0;
+            return Num::ZERO;
         };
         if let Some((widths, cached)) = &mut self.text_widths {
             if widths[id] == UNMEASURED {
                 widths[id] = self.source.measure_text_width(node.key).to_bits();
             }
             **cached = true;
-            return f32::from_bits(widths[id]);
+            return Num::from_bits(widths[id]);
         }
         self.source.measure_text_width(node.key)
     }
-    fn measure_text_min_width(&mut self, id: usize) -> f32 {
-        self.node(id).map_or(0.0, |node| self.source.measure_text_min_width(node.key))
+    fn measure_text_min_width(&mut self, id: usize) -> Num {
+        self.node(id).map_or(Num::ZERO, |node| self.source.measure_text_min_width(node.key))
     }
-    fn measure_text_height(&mut self, id: usize, width: Option<f32>) -> f32 {
+    fn measure_text_height(&mut self, id: usize, width: Option<Num>) -> Num {
         self.node(id)
-            .map_or(0.0, |node| self.source.measure_text_height(node.key, width))
+            .map_or(Num::ZERO, |node| self.source.measure_text_height(node.key, width))
     }
-    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<f32> {
-        self.node(id).map_or(Xy::new_symm(0.0), |node| {
+    fn measure_content(&mut self, id: usize, input: ContentMeasureInput) -> Xy<Num> {
+        self.node(id).map_or(Xy::new_symm(Num::ZERO), |node| {
             self.source.measure_content(node.key, input)
         })
     }

@@ -13,7 +13,7 @@ use craft_layout::*;
 use rand::{SeedableRng, rngs::StdRng};
 
 #[allow(dead_code)]
-fn full(tree: &Tree, window: Xy<f32>) -> Vec<(NodeId, Option<XyRect>)> {
+fn full(tree: &Tree, window: Xy<Lu>) -> Vec<(NodeId, Option<XyRect>)> {
     let mut fresh = tree.clone();
     fresh.solve_layout_with_measure(window, measure).ok();
     rects(&fresh)
@@ -31,7 +31,7 @@ fn single_edits_match_full() {
     let mut regional = std::collections::HashMap::<String, (usize, usize)>::new();
     for &mutation in VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS) {
         for case in 0..1000 {
-            let mut window = Xy::new(800.0, 600.0);
+            let mut window = Xy::new(Lu::px(800), Lu::px(600));
             let mut tree = random_tree(&mut rng);
             tree.solve_layout_with_measure(window, measure).ok();
             let before: Vec<_> = reachable(&tree).iter().map(|n| *tree.params(n).unwrap()).collect();
@@ -70,7 +70,7 @@ fn stack_only(tree: &mut Tree) {
     for node in reachable(tree) {
         let mut params = *tree.params(&node).unwrap();
         if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
-            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0, lines: None };
+            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: Lu::px(2), lines: None };
             tree.update_node_params(&node, params).unwrap();
         }
     }
@@ -79,7 +79,7 @@ fn stack_only(tree: &mut Tree) {
 /// Free and Stack containers without aspect ratios: the trees whose frames
 /// are ordered (`BatchLayoutStats::ordered`) unless an edit adds a cycle.
 fn ordered_only(tree: &mut Tree) {
-    let unratio = |size: Size| match size { Size::AspectRatio(_) => Size::Pixels(37.5), other => other };
+    let unratio = |size: Size| match size { Size::AspectRatio(_) => Size::Pixels(Lu::from_px(37.5)), other => other };
     // Hidden branches too: an ordered frame is certified with every row visible.
     let mut all = vec![tree.root()];
     let mut at = 0;
@@ -97,7 +97,7 @@ fn ordered_only(tree: &mut Tree) {
             params.max_size[axis] = params.max_size[axis].map(unratio);
         }
         if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
-            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: 2.0, lines: None };
+            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: Lu::px(2), lines: None };
         }
         if params != before {
             tree.update_node_params(&node, params).unwrap();
@@ -124,13 +124,13 @@ fn sequences(shape: fn(&mut Tree), mostly_ordered: bool) {
     let steps: usize = std::env::var("STEPS").map_or(12, |v| v.parse().unwrap());
     if let Ok(seed) = std::env::var("SEED") { rng = StdRng::seed_from_u64(seed.parse().unwrap()); }
     for sequence in 0..sequences {
-        let mut window = Xy::new(800.0, 600.0);
+        let mut window = Xy::new(Lu::px(800), Lu::px(600));
         let mut tree = random_tree(&mut rng);
         let root = tree.root();
         let mut budget = 400;
         while budget > 0 { add_random_subtree(&mut tree, &mut rng, &root, 6, &mut budget); }
         shape(&mut tree);
-        if sequence % 2 == 1 { tree.set_pixel_scale(Some(PixelScale::try_from(1.5).unwrap())); }
+        if sequence % 2 == 1 { tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.5)).unwrap())); }
         if tree.solve_layout_with_measure(window, measure).is_err() { continue; }
         if tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })) { continue; }
         let hot: Vec<NodeId> = reachable(&tree).into_iter().take(8).collect();

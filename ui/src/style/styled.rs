@@ -2789,21 +2789,21 @@ pub trait Styled: Sized {
     /// bounds fit. It is drawn and hit rotated. Changing it is a layout
     /// change; `visual_rotate` is the one to animate.
     #[inline(always)]
-    fn layout_rotate(self, degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::rotation(degrees))) }
+    fn layout_rotate(self, degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::rotation(crate::math::lu(degrees)))) }
     /// Scale the element's layout (WPF `LayoutTransform`): it is laid out
     /// at its own size and takes its scaled footprint in its parent.
     #[inline(always)]
-    fn layout_scale(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(factor, factor))) }
+    fn layout_scale(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(crate::math::lu(factor), crate::math::lu(factor)))) }
     /// `layout_scale` across only.
     #[inline(always)]
-    fn layout_scale_x(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(factor, 1.0))) }
+    fn layout_scale_x(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(crate::math::lu(factor), craft_layout::Lu::ONE))) }
     /// `layout_scale` down only.
     #[inline(always)]
-    fn layout_scale_y(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(1.0, factor))) }
+    fn layout_scale_y(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(craft_layout::Lu::ONE, crate::math::lu(factor)))) }
     /// Skew the element's layout by angles from the y axis (`x_degrees`) and
     /// the x axis (`y_degrees`), as CSS `skew`, before layout.
     #[inline(always)]
-    fn layout_skew(self, x_degrees: f32, y_degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::skew(x_degrees, y_degrees))) }
+    fn layout_skew(self, x_degrees: f32, y_degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::skew(crate::math::lu(x_degrees), crate::math::lu(y_degrees)))) }
     /// The shape of the element's rounded corners, as CSS `corner-shape:
     /// superellipse(K)`: each corner is the curve `|x/r|ⁿ + |y/r|ⁿ = 1` with
     /// `n = 2^K`. `K = 1` is round (the default), 2 a squircle, 0 a bevel,

@@ -133,11 +133,11 @@ fn compile_share(
             return None;
         }
         let [start, end] = style.margin[axis];
-        if start.as_px().unwrap_or(0.0) != 0.0 || end.as_px().unwrap_or(0.0) != 0.0 {
+        if start.as_px().unwrap_or(Num::ZERO) != Num::ZERO || end.as_px().unwrap_or(Num::ZERO) != Num::ZERO {
             return None;
         }
         let share_weight = style.fill_weight;
-        if !share_weight.is_finite() || share_weight < 0.0 {
+        if !share_weight.is_finite() || share_weight < Num::ZERO {
             return None;
         }
         let regular = style.size[axis];
@@ -151,14 +151,14 @@ fn compile_share(
         }
         let pixel = |size| match size {
             None | Some(Size::Fill) => Some(None),
-            Some(Size::Pixels(value)) if value.is_finite() => Some(Some(crate::units::from_px(value))),
+            Some(Size::Pixels(value)) if value.is_finite() => Some(Some(value)),
             _ => None,
         };
         let content = pixel(Some(regular))?;
         let minimum = pixel(min)?;
         let maximum = pixel(max)?;
         // Keep the collector's addition in sibling order.
-        let share_weight = crate::units::from_px(share_weight);
+        let share_weight = share_weight;
         weight += share_weight;
         if content.is_none() && minimum.is_none() && maximum.is_none() {
             let absolute = share_weight.abs();
@@ -181,7 +181,7 @@ fn compile_share(
     }
     Some(Share {
         padding: padding(p, axis),
-        gaps: stack_gap_total::<RustFloat>(crate::units::from_px(spacing), record.n_placed_children),
+        gaps: stack_gap_total::<RustFloat>(spacing, record.n_placed_children),
         weight,
         max_unconstrained,
         bounds,

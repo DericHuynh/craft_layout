@@ -1,20 +1,22 @@
 //! A small parser for the CSS subset used by Taffy's browser-generated fixtures.
+//! Lengths parse to `Lu` pixels, percentages and numbers to `Lu` factors.
 //! Values the parser does not recognize become `Value::Other`, which the
 //! translator reports as unsupported instead of silently dropping.
 
+use craft_layout::Lu;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Auto,
-    Px(f32),
-    Percent(f32),
+    Px(Lu),
+    Percent(Lu),
     MaxContent,
     MinContent,
     FitContent,
     Stretch,
     Content,
-    Number(f32),
+    Number(Lu),
     Other,
 }
 
@@ -34,7 +36,7 @@ impl Value {
             return px.parse().map_or(Self::Other, Self::Px);
         }
         if let Some(percent) = raw.strip_suffix('%') {
-            return percent.parse::<f32>().map_or(Self::Other, |p| Self::Percent(p / 100.0));
+            return percent.parse::<Lu>().map_or(Self::Other, |p| Self::Percent(p / Lu::px(100)));
         }
         raw.parse().map_or(Self::Other, Self::Number)
     }
@@ -73,7 +75,7 @@ impl Style {
         self.get(name).map(Value::parse)
     }
 
-    pub fn number(&self, name: &str, initial: f32) -> Result<f32, String> {
+    pub fn number(&self, name: &str, initial: Lu) -> Result<Lu, String> {
         match self.get(name) {
             None => Ok(initial),
             Some(raw) => raw.parse().map_err(|_| format!("{name}={raw}")),

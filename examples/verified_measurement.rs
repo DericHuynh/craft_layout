@@ -14,10 +14,10 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 struct Widget {
-    width: u32,
-    height: u32,
-    sample_width: u32,
-    sample_height: u32,
+    width: u64,
+    height: u64,
+    sample_width: u64,
+    sample_height: u64,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -131,16 +131,19 @@ verus! {
 
 #[cfg(not(verus_keep_ghost))]
 fn main() {
+    use craft_layout::Lu;
+    // A length's word: its units' two's-complement bits.
+    let word = |length: Lu| length.units() as u64;
     let mut measurer = CachedMeasurer::new();
-    // An exact sample key makes the distinction between +0 and -0 observable.
+    // An exact sample key tells widths one unit apart.
     let content = Widget {
-        width: 40.0_f32.to_bits(),
-        height: 12.0_f32.to_bits(),
-        sample_width: (-0.0_f32).to_bits(),
-        sample_height: 24.0_f32.to_bits(),
+        width: word(Lu::px(40)),
+        height: word(Lu::px(12)),
+        sample_width: word(Lu::from_units(1)),
+        sample_height: word(Lu::px(24)),
     };
-    let positive = Request::text_height(Some(0.0));
-    let negative = Request::text_height(Some(-0.0));
+    let positive = Request::text_height(Some(Lu::ZERO));
+    let negative = Request::text_height(Some(Lu::from_units(1)));
     assert_eq!(measurer.measure(0, &content, positive).y, content.height);
     assert_eq!(
         measurer.measure(0, &content, negative).y,
@@ -157,21 +160,21 @@ fn main() {
         let widget = tree.add_node_with_context(
             &tree.root(),
             LayoutParams {
-                size: Xy::new(Size::Pixels(20.0), Size::FitContent),
+                size: Xy::new(Size::Pixels(Lu::px(20)), Size::FitContent),
                 position: Xy::new_symm(Pos::Start),
                 content_measure: ContentMeasure::HeightForWidth,
                 ..LayoutParams::DEFAULT
             },
             Widget {
-                sample_width: 20.0_f32.to_bits(),
+                sample_width: word(Lu::px(20)),
                 ..content
             },
         ).unwrap();
-        tree.solve_layout_with_content_measure(Xy::new(100.0, 100.0), |_, context, input| {
+        tree.solve_layout_with_content_measure(Xy::new(Lu::px(100), Lu::px(100)), |_, context, input| {
             measurer
                 .measure(1, context.expect("widget content"), input.into())
                 .to_size()
         }).unwrap();
-        assert_eq!(tree.layout(&widget).unwrap().y, [0.0, 24.0]);
+        assert_eq!(tree.layout(&widget).unwrap().y, [Lu::ZERO, Lu::px(24)]);
     }
 }

@@ -13,8 +13,8 @@ const BUCKETS: usize = 256;
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 struct Height {
-    width: u32,
-    bits: u32,
+    width: u64,
+    bits: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,7 +39,7 @@ pub(crate) struct Cache {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) type Expected = spec_fn(u64, u32) -> u32;
+pub(crate) type Expected = spec_fn(u64, u64) -> u64;
 
 pub(crate) trait HeightModel {
     spec fn expected(&self) -> Expected;
@@ -50,7 +50,7 @@ fn measurement_input<H: HeightModel>(callback: &H) -> (expected: Ghost<Expected>
     no_unwind
 { Ghost(callback.expected()) }
 
-spec fn matching_width(entry: Option<Height>, width: u32) -> Option<u32> {
+spec fn matching_width(entry: Option<Height>, width: u64) -> Option<u64> {
     if entry.is_some() && entry.unwrap().width == width { Some(entry.unwrap().bits) } else { None }
 }
 
@@ -65,7 +65,7 @@ spec fn safe_row(bucket: Bucket, expected: Expected) -> bool {
 }
 
 impl Cache {
-    pub(crate) closed spec fn cached_height(&self, owner: u64, width: u32) -> Option<u32> {
+    pub(crate) closed spec fn cached_height(&self, owner: u64, width: u64) -> Option<u64> {
         let at = owner as int % BUCKETS as int;
         if at >= self.rows.len() {
             None
@@ -112,13 +112,13 @@ pub(crate) trait MeasureHeight: HeightModel {
             bits == old(self).expected()(owner, width),
         no_unwind
     ))]
-    fn measure_height(&mut self, owner: u64, width: u32) -> u32;
+    fn measure_height(&mut self, owner: u64, width: u64) -> u64;
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl<F: FnMut(u64, u32) -> u32> MeasureHeight for F {
+impl<F: FnMut(u64, u64) -> u64> MeasureHeight for F {
     #[inline(always)]
-    fn measure_height(&mut self, owner: u64, width: u32) -> u32 { self(owner, width) }
+    fn measure_height(&mut self, owner: u64, width: u64) -> u64 { self(owner, width) }
 }
 
 #[inline(always)]
@@ -135,7 +135,7 @@ fn index(owner: u64) -> usize { (owner % BUCKETS as u64) as usize }
     ensures answer == matching_width(slot, width),
     no_unwind
 ))]
-fn check(slot: Option<Height>, width: u32) -> Option<u32> {
+fn check(slot: Option<Height>, width: u64) -> Option<u64> {
     match slot { Some(height) if height.width == width => Some(height.bits), _ => None }
 }
 
@@ -157,9 +157,9 @@ impl Cache {
         no_unwind
     ))]
     pub(crate) fn height(
-        &self, owner: u64, width: u32,
+        &self, owner: u64, width: u64,
         #[cfg(verus_keep_ghost)] expected: Ghost<Expected>,
-    ) -> Option<u32> {
+    ) -> Option<u64> {
         let at = index(owner);
         if at >= self.rows.len() { return None; }
         let row = &self.rows[at];
@@ -181,8 +181,8 @@ impl Cache {
         no_unwind
     ))]
     pub(crate) fn query<M: FallibleVecMemory, H: MeasureHeight>(
-        &mut self, owner: u64, width: u32, callback: &mut H,
-    ) -> u32 {
+        &mut self, owner: u64, width: u64, callback: &mut H,
+    ) -> u64 {
         #[cfg(verus_keep_ghost)]
         let expected = measurement_input(callback);
         if let Some(bits) = self.height(owner, width, #[cfg(verus_keep_ghost)] expected) {
@@ -199,7 +199,7 @@ impl Cache {
         no_unwind
     ))]
     pub(crate) fn remember<M: FallibleVecMemory>(
-        &mut self, owner: u64, width: u32, bits: u32,
+        &mut self, owner: u64, width: u64, bits: u64,
         #[cfg(verus_keep_ghost)] expected: Ghost<Expected>,
     ) {
         let at = index(owner);
@@ -228,7 +228,7 @@ impl Cache {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires old(self).valid(before@),
-            forall |id: u64, width: u32| id != owner ==> (#[trigger] before@(id, width)) == after@(id, width),
+            forall |id: u64, width: u64| id != owner ==> (#[trigger] before@(id, width)) == after@(id, width),
         ensures final(self).valid(after@),
         no_unwind
     ))]

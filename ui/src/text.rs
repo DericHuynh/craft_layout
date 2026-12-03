@@ -1126,18 +1126,18 @@ pub(crate) struct ShapedRow {
 /// box relative to the outer box: left, top, width, height.
 pub(crate) fn shaped_rows(radius: [f32; 4], corners: f32, outer: [f32; 2], content: [f32; 4], line_height: f32) -> Vec<ShapedRow> {
     let outline = if !radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
-        else if corners == 2.0 { craft_layout::Outline::Rounded(radius) }
-        else { craft_layout::Outline::Superellipse(radius, corners) };
+        else if corners == 2.0 { craft_layout::Outline::Rounded((radius).map(crate::math::lu)) }
+        else { craft_layout::Outline::Superellipse((radius).map(crate::math::lu), crate::math::lu(corners)) };
     let [left, top, width, height] = content;
     let mut rows = Vec::new();
     if !(line_height > 0.0) { return rows; }
     let count = libm::floorf((height / line_height) + 1e-4).max(0.0) as u32;
     for row in 0..count {
         let y0 = top + row as f32 * line_height;
-        let Some([l, r]) = craft_layout::band_span(outline, outer[0], outer[1], y0, (y0 + line_height).min(outer[1])) else { continue };
-        let (start, end) = (l.max(left), r.min(left + width));
+        let Some([l, r]) = craft_layout::band_span(outline, crate::math::lu(outer[0]), crate::math::lu(outer[1]), crate::math::lu(y0), crate::math::lu((y0 + line_height).min(outer[1]))) else { continue };
+        let (start, end) = (l.max(crate::math::lu(left)), r.min(crate::math::lu(left + width)));
         if end > start {
-            rows.push(ShapedRow { row, offset: start - left, width: end - start });
+            rows.push(ShapedRow { row, offset: crate::math::px(start - crate::math::lu(left)), width: crate::math::px(end - start) });
         }
     }
     rows

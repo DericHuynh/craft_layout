@@ -155,7 +155,7 @@ fn lanes_over_a_template_size_each_item_by_its_lane() {
         let app = Harness::rx(400.0, 600.0, |cx| {
         // Lanes of 100 and 200: a square is as tall as the lane it lands in
         // is wide, and the next one's lane follows from that.
-        let template = craft_layout::GridTemplate::list(&[craft_layout::Track::px(100.0), craft_layout::Track::px(200.0)]).unwrap();
+        let template = craft_layout::GridTemplate::list(&[craft_layout::Track::px(craft_layout::Lu::px(100)), craft_layout::Track::px(craft_layout::Lu::px(200))]).unwrap();
         let square = |n: u8| column().id(Ids::Item(n)).w_full().aspect_square();
                 let view: View<'_> = grid().id(Ids::Grid).grid_cols(template).grid_lanes().w(px(300.0))
             .child(square(0)).child(square(1)).child(square(2)).child(square(3)).child(square(4))
@@ -183,7 +183,7 @@ fn a_cards_parts_line_up_on_the_parents_rows() {
             .child(column().id(Ids::Item(10 + n)).w_full().h_full())
             .child(column().id(Ids::Item(20 + n)).w_full().h_full())
             .child(column().id(Ids::Item(30 + n)).w_full().h_full());
-                let view: View<'_> = grid().id(Ids::Grid).grid_cols(2).grid_rows(&[Track::px(30.0), Track::px(50.0), Track::px(20.0)])
+                let view: View<'_> = grid().id(Ids::Grid).grid_cols(2).grid_rows(&[Track::px(craft_layout::Lu::px(30)), Track::px(craft_layout::Lu::px(50)), Track::px(craft_layout::Lu::px(20))])
             .gap(px(10.0)).w(px(210.0))
             .item(card(0), |it| it.row_span(3)).item(card(1), |it| it.row_span(3))
             .into();

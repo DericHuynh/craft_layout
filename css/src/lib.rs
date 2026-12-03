@@ -26,7 +26,7 @@ mod collapse;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use collapse::{BlockItem, BlockMargins, Flow};
-use craft_layout::{Anchor, ChildrenLayout, ContentMeasure, LayoutParams, LayoutTree, Margin, NodeId, Pos, Size, TextContent, TreeError};
+use craft_layout::{Anchor, ChildrenLayout, ContentMeasure, LayoutParams, LayoutTree, Lu, Margin, NodeId, Pos, Size, TextContent, TreeError};
 
 /// The block containers of a tree, to lower once the tree is built.
 #[derive(Default)]
@@ -88,8 +88,8 @@ impl BlockFlow {
             // with nothing of its own between them and its children.
             let adjoins = block_item && can_collapse(&params);
             let mut flow = Flow::new(
-                adjoins && params.padding.y[0] == 0.0,
-                adjoins && params.padding.y[1] == 0.0 && params.size.y == Size::FitContent && zero_minimum(&params),
+                adjoins && params.padding.y[0] == Lu::ZERO,
+                adjoins && params.padding.y[1] == Lu::ZERO && params.size.y == Size::FitContent && zero_minimum(&params),
             );
             let auto_height = matches!(params.size.y, Size::FitContent);
             let children: Vec<NodeId> = tree.children(container)?.map(|child| (*child).clone()).collect();
@@ -117,10 +117,10 @@ impl BlockFlow {
             // Each child's gap from where the column leaves the one before
             // (every height counts as zero: the gaps do not depend on them),
             // and after the last, the margin the container keeps.
-            let mut cursor = 0.0;
+            let mut cursor = Lu::ZERO;
             let last = placed.len().saturating_sub(1);
             for (i, (child, mut child_params, start)) in placed.into_iter().enumerate() {
-                let bottom = if i == last { end - start } else { 0.0 };
+                let bottom = if i == last { end - start } else { Lu::ZERO };
                 child_params.margin.y = [Margin::px(start - cursor).unwrap_or(Margin::ZERO), Margin::px(bottom).unwrap_or(Margin::ZERO)];
                 cursor = start;
                 tree.update_node_params(&child, child_params)?;
@@ -169,7 +169,7 @@ fn item_rules(params: &mut LayoutParams, [left, right]: [bool; 2], auto_height_p
     }
     for axis in [craft_layout::Axis::X, craft_layout::Axis::Y] {
         let padding = params.padding[axis][0] + params.padding[axis][1];
-        if padding > 0.0 {
+        if padding > Lu::ZERO {
             params.min_size[axis] = match params.min_size[axis] {
                 None => Some(Size::Pixels(padding)),
                 Some(Size::Pixels(min)) => Some(Size::Pixels(min.max(padding))),
@@ -183,8 +183,8 @@ fn is_flex(size: Size) -> bool {
     matches!(size, Size::Fill | Size::Frac(_))
 }
 
-fn margin_px(margin: Margin) -> f32 {
-    margin.as_px().unwrap_or(0.0)
+fn margin_px(margin: Margin) -> Lu {
+    margin.as_px().unwrap_or(Lu::ZERO)
 }
 
 /// A box whose margins may meet its children's: no text, image or measured
@@ -196,7 +196,7 @@ fn can_collapse(params: &LayoutParams) -> bool {
 fn zero_minimum(params: &LayoutParams) -> bool {
     match params.min_size.y {
         None => true,
-        Some(Size::Pixels(value) | Size::Frac(value)) => value == 0.0,
+        Some(Size::Pixels(value) | Size::Frac(value)) => value == Lu::ZERO,
         _ => false,
     }
 }
@@ -205,16 +205,16 @@ fn zero_minimum(params: &LayoutParams) -> bool {
 /// padding or border, no content of its own, a zero minimum) and a zero
 /// height, its declared one or its content's.
 fn through_candidate(params: &LayoutParams, nested: Option<BlockMargins>, in_flow: bool) -> bool {
-    let clamped = matches!(params.max_size.y, Some(Size::Pixels(value) | Size::Frac(value)) if value == 0.0);
+    let clamped = matches!(params.max_size.y, Some(Size::Pixels(value) | Size::Frac(value)) if value == Lu::ZERO);
     let zero_height = clamped || match params.size.y {
-        Size::Pixels(value) | Size::Frac(value) => value == 0.0,
+        Size::Pixels(value) | Size::Frac(value) => value == Lu::ZERO,
         Size::FitContent => match nested {
             Some(nested) => nested.all_through,
             None => !in_flow,
         },
         _ => false,
     };
-    zero_height && params.padding.y == [0.0, 0.0] && can_collapse(params) && zero_minimum(params)
+    zero_height && params.padding.y == [Lu::ZERO; 2] && can_collapse(params) && zero_minimum(params)
 }
 
 fn has_in_flow_children<T>(tree: &LayoutTree<T>, node: &NodeId) -> Result<bool, TreeError> {

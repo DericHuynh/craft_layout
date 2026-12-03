@@ -7,6 +7,8 @@
 //! the tree are reused under a new version.
 
 #[allow(unused_imports)]
+use crate::Lu;
+#[allow(unused_imports)]
 use alloc::{boxed::Box, vec::Vec};
 use super::NodeKey;
 use super::batch::{self, BatchLayoutError, BatchLayoutStats, MemoSource};
@@ -53,7 +55,7 @@ enum Phase {
     /// No view was published.
     Never,
     /// A full solve published this window and scale, and nothing was registered since.
-    Clean { window: Xy<f32>, scale: Option<f32> },
+    Clean { window: Xy<Lu>, scale: Option<Lu> },
     /// A full solve published the view and edits were registered since.
     Edited,
     /// The scheduler published the view.
@@ -62,9 +64,9 @@ enum Phase {
 
 #[derive(Clone, Copy, Default)]
 struct NodeCache {
-    written: Option<[u32; 8]>,
-    text_width: Option<u32>,
-    text_heights: [Option<(u32, u32)>; 2],
+    written: Option<[u64; 8]>,
+    text_width: Option<u64>,
+    text_heights: [Option<(u64, u64)>; 2],
     content: super::content_cache::Entries,
 }
 
@@ -81,11 +83,11 @@ impl<I> Default for AdapterState<I> {
     }
 }
 
-fn rect_bits(rect: XyRect, local: XyRect) -> [u32; 8] {
-    let [a, b] = rect.x.map(f32::to_bits);
-    let [c, d] = rect.y.map(f32::to_bits);
-    let [e, f] = local.x.map(f32::to_bits);
-    let [g, h] = local.y.map(f32::to_bits);
+fn rect_bits(rect: XyRect, local: XyRect) -> [u64; 8] {
+    let [a, b] = rect.x.map(Lu::to_bits);
+    let [c, d] = rect.y.map(Lu::to_bits);
+    let [e, f] = local.x.map(Lu::to_bits);
+    let [g, h] = local.y.map(Lu::to_bits);
     [a, b, c, d, e, f, g, h]
 }
 
@@ -283,27 +285,27 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
     }
     // Measurements depend only on the node, its input and its content, so a
     // remembered result stands in for a call until the content changes.
-    fn measure_text_width(&mut self, i: NodeKey) -> f32 {
-        let Some(id) = self.id(i) else { return 0.0 };
+    fn measure_text_width(&mut self, i: NodeKey) -> Lu {
+        let Some(id) = self.id(i) else { return Lu::ZERO };
         if let Some(bits) = node_cache(self.nodes, i).and_then(|entry| entry.text_width) {
-            return f32::from_bits(bits);
+            return Lu::from_bits(bits);
         }
         let width = self.tree.measure_text_width(id);
         if let Some(entry) = node_cache(self.nodes, i) { entry.text_width = Some(width.to_bits()); }
         width
     }
-    fn measure_text_min_width(&mut self, i: NodeKey) -> f32 {
-        let Some(id) = self.id(i) else { return 0.0 };
+    fn measure_text_min_width(&mut self, i: NodeKey) -> Lu {
+        let Some(id) = self.id(i) else { return Lu::ZERO };
         self.tree.measure_text_min_width(id)
     }
-    fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<f32>) -> f32 {
-        let Some(id) = self.id(i) else { return 0.0 };
+    fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<Lu>) -> Lu {
+        let Some(id) = self.id(i) else { return Lu::ZERO };
         let Some(width) = wrap_width else { return self.tree.measure_text_height(id, None) };
         let width_bits = width.to_bits();
         if let Some(entry) = node_cache(self.nodes, i)
             && let Some(&(_, bits)) = entry.text_heights.iter().flatten().find(|(w, _)| *w == width_bits)
         {
-            return f32::from_bits(bits);
+            return Lu::from_bits(bits);
         }
         let height = self.tree.measure_text_height(id, wrap_width);
         if let Some(entry) = node_cache(self.nodes, i) {
@@ -311,8 +313,8 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
         }
         height
     }
-    fn measure_content(&mut self, i: NodeKey, input: ContentMeasureInput) -> Xy<f32> {
-        let Some(id) = self.id(i) else { return Xy::new_symm(0.0) };
+    fn measure_content(&mut self, i: NodeKey, input: ContentMeasureInput) -> Xy<Lu> {
+        let Some(id) = self.id(i) else { return Xy::new_symm(Lu::ZERO) };
         let key = super::content_cache::key(&input);
         if let Some(size) = node_cache(self.nodes, i).and_then(|entry| entry.content.find(key)) {
             return size;
@@ -362,10 +364,10 @@ impl<A: TreeAdapter> MemoSource for Bridge<'_, A> {
 
 /// What a full solve measured or wrote for a node.
 enum Event {
-    TextWidth(u32),
-    TextHeight(u32, u32),
-    Content(crate::measurement::Request, Xy<f32>),
-    Written([u32; 8]),
+    TextWidth(u64),
+    TextHeight(u64, u64),
+    Content(crate::measurement::Request, Xy<Lu>),
+    Written([u64; 8]),
 }
 
 /// A full solve on the custom tree that logs what it measures and writes,
@@ -388,20 +390,20 @@ impl<A: TreeAdapter> TreeAdapter for Recorder<'_, A> {
     fn node_layout_data(&self, i: A::NodeId) -> &NodeLayoutData { self.tree.node_layout_data(i) }
     fn node_layout_data_mut(&mut self, i: A::NodeId) -> &mut NodeLayoutData { self.tree.node_layout_data_mut(i) }
     fn layout_data(&mut self) -> &mut LayoutData<A::NodeId> { self.tree.layout_data() }
-    fn measure_text_width(&mut self, i: A::NodeId) -> f32 {
+    fn measure_text_width(&mut self, i: A::NodeId) -> Lu {
         let width = self.tree.measure_text_width(i);
         self.events.push((i, Event::TextWidth(width.to_bits())));
         width
     }
-    fn measure_text_min_width(&mut self, i: A::NodeId) -> f32 { self.tree.measure_text_min_width(i) }
-    fn measure_text_height(&mut self, i: A::NodeId, wrap_width: Option<f32>) -> f32 {
+    fn measure_text_min_width(&mut self, i: A::NodeId) -> Lu { self.tree.measure_text_min_width(i) }
+    fn measure_text_height(&mut self, i: A::NodeId, wrap_width: Option<Lu>) -> Lu {
         let height = self.tree.measure_text_height(i, wrap_width);
         if let Some(width) = wrap_width {
             self.events.push((i, Event::TextHeight(width.to_bits(), height.to_bits())));
         }
         height
     }
-    fn measure_content(&mut self, i: A::NodeId, input: ContentMeasureInput) -> Xy<f32> {
+    fn measure_content(&mut self, i: A::NodeId, input: ContentMeasureInput) -> Xy<Lu> {
         let size = self.tree.measure_content(i, input);
         self.events.push((i, Event::Content(super::content_cache::key(&input), size)));
         size
@@ -430,7 +432,7 @@ fn put_state<A: TreeAdapter>(tree: &mut A, state: Box<AdapterState<A::NodeId>>) 
 fn full_solve<A: TreeAdapter>(
     tree: &mut A,
     state: &mut AdapterState<A::NodeId>,
-    window: Xy<f32>,
+    window: Xy<Lu>,
     view: Option<&mut Vec<(A::NodeId, XyRect, XyRect)>>,
 ) {
     let synced = state.keys.sync(tree).is_ok();
@@ -445,7 +447,7 @@ fn full_solve<A: TreeAdapter>(
         next = following(tree, id);
     }
     let mut recorder = Recorder { tree: &mut *tree, events: Vec::new(), view };
-    crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(&mut recorder, Xy::new(crate::units::from_px(window.x), crate::units::from_px(window.y)));
+    crate::full_layout::run_owned::<_, crate::vec_memory::RustVec>(&mut recorder, Xy::new(window.x, window.y));
     let events = recorder.events;
     let mut next = Some(tree.root());
     for &ticket in &tickets {
@@ -481,7 +483,7 @@ fn full_solve<A: TreeAdapter>(
 }
 
 /// A full solve, which needs no registered edits.
-pub(crate) fn solve_full<A: TreeAdapter>(tree: &mut A, window: Xy<f32>) {
+pub(crate) fn solve_full<A: TreeAdapter>(tree: &mut A, window: Xy<Lu>) {
     let mut state = take_state(tree);
     full_solve(tree, &mut state, window, None);
     // Edits before a full solve need no registration, so the next
@@ -495,7 +497,7 @@ pub(crate) fn solve_full<A: TreeAdapter>(tree: &mut A, window: Xy<f32>) {
 fn solve_batch<A: TreeAdapter>(
     tree: &mut A,
     state: &mut AdapterState<A::NodeId>,
-    window: Xy<f32>,
+    window: Xy<Lu>,
     view: Option<&mut Vec<(A::NodeId, XyRect, XyRect)>>,
 ) -> Result<BatchLayoutStats, BatchLayoutError> {
     if state.batch.needs_capture() {
@@ -511,7 +513,7 @@ fn solve_batch<A: TreeAdapter>(
         scratch: NodeLayoutData::new(),
         capture: view,
     };
-    let result = state.batch.solve(&mut bridge, state.population, Xy::new(crate::units::from_px(window.x), crate::units::from_px(window.y)), scale);
+    let result = state.batch.solve(&mut bridge, state.population, Xy::new(window.x, window.y), scale);
     if result.is_ok() {
         state.phase = Phase::Batch;
     }
@@ -519,14 +521,14 @@ fn solve_batch<A: TreeAdapter>(
 }
 
 /// Whether the last full solve's view still stands for `window`.
-fn clean<A: TreeAdapter>(tree: &mut A, state: &AdapterState<A::NodeId>, window: Xy<f32>) -> bool {
+fn clean<A: TreeAdapter>(tree: &mut A, state: &AdapterState<A::NodeId>, window: Xy<Lu>) -> bool {
     let scale = tree.layout_data().pixel_scale;
     matches!(state.phase, Phase::Clean { window: w, scale: s } if w.same_input(&window) && s.same_input(&scale))
 }
 
 pub(crate) fn solve_incremental<A: TreeAdapter>(
     tree: &mut A,
-    window: Xy<f32>,
+    window: Xy<Lu>,
 ) -> Result<BatchLayoutStats, BatchLayoutError> {
     // The scheduler solves the first frame too, capturing its graph.
     let mut state = take_state(tree);
@@ -543,7 +545,7 @@ pub(crate) fn solve_incremental<A: TreeAdapter>(
 /// in output order and exact bits.
 pub(crate) fn solve_checked<A: TreeAdapter>(
     tree: &mut A,
-    window: Xy<f32>,
+    window: Xy<Lu>,
 ) -> Result<BatchLayoutStats, BatchLayoutError> {
     let mut state = take_state(tree);
     if clean(tree, &state, window) {
@@ -576,7 +578,7 @@ pub(crate) fn solve_checked<A: TreeAdapter>(
         }
     };
     let same = |a: &XyRect, b: &XyRect| {
-        a.x.map(f32::to_bits) == b.x.map(f32::to_bits) && a.y.map(f32::to_bits) == b.y.map(f32::to_bits)
+        a.x.map(Lu::to_bits) == b.x.map(Lu::to_bits) && a.y.map(Lu::to_bits) == b.y.map(Lu::to_bits)
     };
     let agree = scheduled.len() == full.len()
         && scheduled.iter().zip(&full).all(|(a, b)| a.0 == b.0 && same(&a.1, &b.1) && same(&a.2, &b.2));

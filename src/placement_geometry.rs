@@ -27,7 +27,7 @@ pub enum Anchor {
     /// The right or bottom edge of the element's rectangle.
     End,
     /// Any fraction, with `0.0` corresponding to the left or top edge and `1.0` corresponding to the right or bottom edge.
-    Frac(f32),
+    Frac(Num),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,12 +45,12 @@ pub enum Pos {
     /// The right or bottom side of the parent.
     End,
     /// A fixed number of pixels starting from the left or top side of the parent.
-    Pixels(f32),
+    Pixels(Num),
     /// A fixed number of pixels in from the right or bottom side of the parent, as CSS `right`
     /// and `bottom`. With `Anchor::End`, the node's far edge sits that far inside the parent's.
-    PixelsFromEnd(f32),
+    PixelsFromEnd(Num),
     /// A fraction of the parent's size starting from its left or top side.
-    Frac(f32),
+    Frac(Num),
 }
 
 /// What to do if a freely placed node would extend past the edges of the window. It has no effect on the children of a `Stack` or a `Grid`, unless they are `free_placement`.
@@ -132,8 +132,8 @@ pub(crate) open spec fn padded_range<F: FrameFloat>(edges: [Num; 2], padding: [N
 
 pub(crate) open spec fn centered<F: FrameFloat>(start: Num, end: Num, size: Num) -> [Num; 2] {
     let center = F::quotient(F::sum(start, end), Num::TWO);
-    let half = F::quotient(size, Num::TWO);
-    [F::difference(center, half), F::sum(center, half)]
+    let start = F::difference(center, F::quotient(size, Num::TWO));
+    [start, F::sum(start, size)]
 }
 }
 
@@ -150,9 +150,11 @@ pub(crate) fn inner_range<F: FrameFloat>(edges: [Num; 2], padding: [Num; 2]) -> 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns centered::<F>(start, end, size), no_unwind))]
 pub(crate) fn centered_range<F: FrameFloat>(start: Num, end: Num, size: Num) -> [Num; 2] {
+    // The start rounded once, and the end `size` past it, so the range
+    // keeps its size exactly.
     let center = F::divide(F::add(start, end), Num::TWO);
-    let half = F::divide(size, Num::TWO);
-    [F::subtract(center, half), F::add(center, half)]
+    let start = F::subtract(center, F::divide(size, Num::TWO));
+    [start, F::add(start, size)]
 }
 
 /// Restart a stack or wrap line at the chosen alignment.
@@ -186,7 +188,7 @@ pub(crate) fn line_start_and_gap<F: FloatBounds>(arrange: Arrange, [start, end]:
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) open spec fn anchored<F: FrameFloat>(reference: Num, anchor: Anchor, flipped: bool, size: Num) -> [Num; 2] {
-    let offset = F::scaled(size, anchor_fraction(anchor));
+    let offset = F::product(size, anchor_fraction(anchor));
     if !flipped {
         let low = F::difference(reference, offset);
         [low, F::sum(low, size)]
@@ -205,12 +207,12 @@ pub(crate) open spec fn positioned<F: FrameFloat>(range: [Num; 2], position: Pos
     match position {
         Pos::Start => if !flipped { [origin, F::sum(origin, size)] } else { [F::difference(origin, size), origin] },
         Pos::End => if !flipped { [F::difference(far, size), far] } else { [far, F::sum(far, size)] },
-        Pos::Pixels(pixels) => anchored::<F>(if !flipped { F::sum(origin, F::length_value(pixels)) }
-            else { F::difference(origin, F::length_value(pixels)) }, anchor, flipped, size),
-        Pos::PixelsFromEnd(pixels) => anchored::<F>(if !flipped { F::difference(far, F::length_value(pixels)) }
-            else { F::sum(far, F::length_value(pixels)) }, anchor, flipped, size),
+        Pos::Pixels(pixels) => anchored::<F>(if !flipped { F::sum(origin, (pixels)) }
+            else { F::difference(origin, (pixels)) }, anchor, flipped, size),
+        Pos::PixelsFromEnd(pixels) => anchored::<F>(if !flipped { F::difference(far, (pixels)) }
+            else { F::sum(far, (pixels)) }, anchor, flipped, size),
         Pos::Frac(frac) => {
-            let offset = F::scaled(F::difference(inner_end, inner_start), frac);
+            let offset = F::product(F::difference(inner_end, inner_start), frac);
             anchored::<F>(if !flipped { F::sum(origin, offset) }
                 else { F::difference(origin, offset) }, anchor, flipped, size)
         },
@@ -222,8 +224,8 @@ pub(crate) open spec fn positioned<F: FrameFloat>(range: [Num; 2], position: Pos
 /// positioned box: placed from its start (`left`) the start margin pushes it
 /// in; from its end (`right`) the end margin pulls it back; anchored between,
 /// both weighed by the anchor. The shift is `start - f * (start + end)`.
-pub(crate) open spec fn margin_shift<F: FrameFloat>(margin: [Num; 2], fraction: f32) -> Num {
-    F::difference(margin[0], F::scaled(F::sum(margin[0], margin[1]), fraction))
+pub(crate) open spec fn margin_shift<F: FrameFloat>(margin: [Num; 2], fraction: Num) -> Num {
+    F::difference(margin[0], F::product(F::sum(margin[0], margin[1]), fraction))
 }
 
 /// `rect` moved by `shift` along the axis, the logical way when `flipped`.
@@ -246,7 +248,7 @@ pub(crate) open spec fn fit_window<F: FrameFloat>(win_high: Num, behavior: Windo
         [win_low, F::sum(win_low, size)]
     } else {
         let [lo, hi] = if behavior is Flip {
-            let offset = F::scaled(size, anchor_fraction(anchor));
+            let offset = F::product(size, anchor_fraction(anchor));
             let a = if !flipped { F::sum(lo, offset) } else { F::difference(hi, offset) };
             let twice = F::sum(a, a);
             let low = F::difference(twice, hi);
@@ -266,11 +268,11 @@ pub(crate) open spec fn fit_window<F: FrameFloat>(win_high: Num, behavior: Windo
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns anchor_fraction(anchor), no_unwind))]
-pub(crate) fn anchor_fraction(anchor: Anchor) -> f32 {
+pub(crate) fn anchor_fraction(anchor: Anchor) -> Num {
     match anchor {
-        Anchor::Start => 0.0,
-        Anchor::Center => 0.5,
-        Anchor::End => 1.0,
+        Anchor::Start => Num::ZERO,
+        Anchor::Center => Num::HALF,
+        Anchor::End => Num::ONE,
         Anchor::Frac(f) => f,
     }
 }
@@ -281,11 +283,11 @@ pub(crate) fn anchor_fraction(anchor: Anchor) -> f32 {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns margin_fraction(position, anchor), no_unwind))]
-pub(crate) fn margin_fraction(position: Pos, anchor: Anchor) -> f32 {
+pub(crate) fn margin_fraction(position: Pos, anchor: Anchor) -> Num {
     match position {
-        Pos::Start => 0.0,
-        Pos::End => 1.0,
-        Pos::Center => 0.5,
+        Pos::Start => Num::ZERO,
+        Pos::End => Num::ONE,
+        Pos::Center => Num::HALF,
         _ => anchor_fraction(anchor),
     }
 }
@@ -294,8 +296,8 @@ pub(crate) fn margin_fraction(position: Pos, anchor: Anchor) -> f32 {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns shifted::<F>(rect, margin_shift::<F>(margin, fraction), flipped), no_unwind))]
-pub(crate) fn shift_by_margins<F: FrameFloat>(rect: [Num; 2], margin: [Num; 2], fraction: f32, flipped: bool) -> [Num; 2] {
-    let shift = F::subtract(margin[0], F::scale(F::add(margin[0], margin[1]), fraction));
+pub(crate) fn shift_by_margins<F: FrameFloat>(rect: [Num; 2], margin: [Num; 2], fraction: Num, flipped: bool) -> [Num; 2] {
+    let shift = F::subtract(margin[0], F::multiply(F::add(margin[0], margin[1]), fraction));
     if !flipped { [F::add(rect[0], shift), F::add(rect[1], shift)] }
     else { [F::subtract(rect[0], shift), F::subtract(rect[1], shift)] }
 }
@@ -304,7 +306,7 @@ pub(crate) fn shift_by_margins<F: FrameFloat>(rect: [Num; 2], margin: [Num; 2], 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns anchored::<F>(reference, anchor, flipped, child_size), no_unwind))]
 fn position_at<F: FrameFloat>(reference: Num, anchor: Anchor, flipped: bool, child_size: Num) -> [Num; 2] {
-    let offset = F::scale(child_size, anchor_fraction(anchor));
+    let offset = F::multiply(child_size, anchor_fraction(anchor));
     if !flipped {
         let low = F::subtract(reference, offset);
         [low, F::add(low, child_size)]
@@ -333,17 +335,17 @@ pub(crate) fn resolve_position<F: FrameFloat>(range: [Num; 2], position: Pos, an
             else { [far_edge, F::add(far_edge, child_size)] }
         }
         Pos::Pixels(pixels) => {
-            let pixels = F::length(pixels);
+            let pixels = pixels;
             let reference = if !flipped { F::add(origin_edge, pixels) } else { F::subtract(origin_edge, pixels) };
             position_at::<F>(reference, anchor, flipped, child_size)
         }
         Pos::PixelsFromEnd(pixels) => {
-            let pixels = F::length(pixels);
+            let pixels = pixels;
             let reference = if !flipped { F::subtract(far_edge, pixels) } else { F::add(far_edge, pixels) };
             position_at::<F>(reference, anchor, flipped, child_size)
         }
         Pos::Frac(frac) => {
-            let static_pos = F::scale(F::subtract(inner_end, inner_start), frac);
+            let static_pos = F::multiply(F::subtract(inner_end, inner_start), frac);
             let reference = if !flipped { F::add(origin_edge, static_pos) } else { F::subtract(origin_edge, static_pos) };
             position_at::<F>(reference, anchor, flipped, child_size)
         }
@@ -367,7 +369,7 @@ pub(crate) fn window_overflow<F: FrameFloat>(win_high: Num, behavior: WindowOver
     let mut out = rect;
     if let WindowOverflow::Flip = behavior {
         // Mirror about the fixed point on the node, such as the cursor.
-        let offset = F::scale(size, anchor_fraction(anchor));
+        let offset = F::multiply(size, anchor_fraction(anchor));
         let a = if !flipped { F::add(lo, offset) } else { F::subtract(hi, offset) };
         let twice = F::add(a, a);
         let reflected = [F::subtract(twice, hi), F::subtract(twice, lo)];
@@ -396,7 +398,7 @@ pub(crate) fn window_overflow<F: FrameFloat>(win_high: Num, behavior: WindowOver
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn grid_track_size<F: FloatBounds>(size: Num, [pad_start, pad_end]: [Num; 2], spacing: Num, n: Num) -> Num {
-    F::max((size.sub(pad_start).sub(pad_end).sub(spacing.mul((n.sub(Num::ONE))))).div(F::max(n, Num::ONE)), Num::ZERO)
+    F::max((size.sub(pad_start).sub(pad_end).sub(spacing.mul(n.sub(Num::ONE)))).div(F::max(n, Num::ONE)), Num::ZERO)
 }
 
 #[inline]
@@ -407,7 +409,7 @@ pub(crate) fn grid_cell_edges<F: FloatBounds>([start, end]: [Num; 2], [pad_start
 ) -> [Num; 2] {
     let span = if span == 0 { 1 } else { span };
     let span = F::min(Num::count(span as u32), F::max(lines, Num::ONE));
-    let offset = index.mul((cell.add(spacing)));
+    let offset = index.mul(cell.add(spacing));
     let length = span.mul(cell).add((span.sub(Num::ONE)).mul(spacing));
     if !flipped {
         let start = start.add(pad_start).add(offset);
@@ -429,19 +431,20 @@ pub(crate) fn grid_start_edges(origin: Num, step: Num, cell: Num, size: Num) -> 
 
 #[cfg(test)]
 mod tests {
+    use crate::Lu;
     use super::*;
 
     #[test]
     fn pixels_from_end_measures_in_from_the_far_edge() {
         let at = |pos, anchor, flipped| resolve_position::<RustFloat>([Num::ZERO, Num::px(800)], pos, anchor, flipped, Num::px(100));
         // CSS `right: 16px` on a 100px box in an 800px parent.
-        assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::End, false), [684.0, 784.0]);
-        assert_eq!(at(Pos::PixelsFromEnd(0.0), Anchor::End, false), at(Pos::End, Anchor::Start, false));
-        assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::Center, false), [734.0, 834.0]);
+        assert_eq!(at(Pos::PixelsFromEnd(Lu::px(16)), Anchor::End, false), [684.0, 784.0]);
+        assert_eq!(at(Pos::PixelsFromEnd(Lu::ZERO), Anchor::End, false), at(Pos::End, Anchor::Start, false));
+        assert_eq!(at(Pos::PixelsFromEnd(Lu::px(16)), Anchor::Center, false), [734.0, 834.0]);
         // In a flipped (right-to-left) axis the far edge is the left one.
-        assert_eq!(at(Pos::PixelsFromEnd(16.0), Anchor::End, true), [16.0, 116.0]);
+        assert_eq!(at(Pos::PixelsFromEnd(Lu::px(16)), Anchor::End, true), [16.0, 116.0]);
         // It mirrors `Pixels` from the origin edge.
-        assert_eq!(at(Pos::Pixels(16.0), Anchor::Start, true), [684.0, 784.0]);
+        assert_eq!(at(Pos::Pixels(Lu::px(16)), Anchor::Start, true), [684.0, 784.0]);
     }
 
     #[test]
@@ -451,16 +454,16 @@ mod tests {
             shift_by_margins::<RustFloat>(rect, margin, margin_fraction(pos, anchor), flipped)
         };
         // `left: 50%; margin-left: -8px`: a slider thumb centered on its value.
-        assert_eq!(placed(Pos::Frac(0.5), Anchor::Start, false, [Num::px(-8), Num::ZERO]), [392.0, 492.0]);
+        assert_eq!(placed(Pos::Frac(Lu::HALF), Anchor::Start, false, [Num::px(-8), Num::ZERO]), [392.0, 492.0]);
         // `left: 16px; margin-left: 4px`: the start margin pushes it in.
-        assert_eq!(placed(Pos::Pixels(16.0), Anchor::Start, false, [Num::px(4), Num::px(30)]), [20.0, 120.0]);
+        assert_eq!(placed(Pos::Pixels(Lu::px(16)), Anchor::Start, false, [Num::px(4), Num::px(30)]), [20.0, 120.0]);
         // `right: 16px; margin-right: 4px`: the end margin pulls it back.
-        assert_eq!(placed(Pos::PixelsFromEnd(16.0), Anchor::End, false, [Num::px(30), Num::px(4)]), [680.0, 780.0]);
+        assert_eq!(placed(Pos::PixelsFromEnd(Lu::px(16)), Anchor::End, false, [Num::px(30), Num::px(4)]), [680.0, 780.0]);
         // Centered: the two margins weigh equally.
         assert_eq!(placed(Pos::Center, Anchor::Start, false, [Num::px(10), Num::px(4)]), [353.0, 453.0]);
         // A flipped axis moves the other way: its start is the right edge.
-        assert_eq!(placed(Pos::Pixels(16.0), Anchor::Start, true, [Num::px(4), Num::ZERO]), [680.0, 780.0]);
+        assert_eq!(placed(Pos::Pixels(Lu::px(16)), Anchor::Start, true, [Num::px(4), Num::ZERO]), [680.0, 780.0]);
         // No margins, no move.
-        assert_eq!(placed(Pos::Frac(0.25), Anchor::Start, false, [Num::ZERO, Num::ZERO]), [200.0, 300.0]);
+        assert_eq!(placed(Pos::Frac(Lu::from_px(0.25)), Anchor::Start, false, [Num::ZERO, Num::ZERO]), [200.0, 300.0]);
     }
 }

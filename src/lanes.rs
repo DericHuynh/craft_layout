@@ -262,33 +262,33 @@ mod tests {
     /// The lanes after placing items of `heights` (one lane each, `gap`
     /// between), on any length type: each item's lane and top, and the
     /// height, in pixels.
-    fn run<L: Length>(heights: &[f32], gap: f32) -> (alloc::vec::Vec<(usize, f32)>, f32) {
+    fn run<L: Length>(heights: &[Num], gap: Num) -> (alloc::vec::Vec<(usize, Num)>, Num) {
         let mut lanes = lanes_for::<RustFloat, L>(crate::units::Lu::px(3));
-        let placed = heights.iter().map(|&h| { let (lane, top) = lanes.place(L::from_px(h), 1, L::from_px(gap)); (lane, L::to_px(top)) }).collect();
-        (placed, L::to_px(lanes.height(L::from_px(gap))))
+        let placed = heights.iter().map(|&h| { let (lane, top) = lanes.place(L::from_lu(h), 1, L::from_lu(gap)); (lane, L::to_lu(top)) }).collect();
+        (placed, L::to_lu(lanes.height(L::from_lu(gap))))
     }
 
     #[test]
     fn items_go_to_the_lane_that_ends_highest_earliest_on_ties() {
-        let heights = [50.0, 20.0, 30.0, 10.0, 40.0];
+        let heights = [Lu::px(50), Lu::px(20), Lu::px(30), Lu::px(10), Lu::px(40)];
         // Ends after each: [60,0,0] [60,30,0] [60,30,40] [60,50,40] [60,50,90].
-        let expected = (alloc::vec![(0, 0.0), (1, 0.0), (2, 0.0), (1, 30.0), (2, 40.0)], 80.0);
-        assert_eq!(run::<Fl<RustFloat>>(&heights, 10.0), expected);
-        assert_eq!(run::<Lu>(&heights, 10.0), expected, "integer lengths agree");
+        let expected = (alloc::vec![(0, Lu::ZERO), (1, Lu::ZERO), (2, Lu::ZERO), (1, Lu::px(30)), (2, Lu::px(40))], Lu::px(80));
+        assert_eq!(run::<Fl<RustFloat>>(&heights, Lu::px(10)), expected);
+        assert_eq!(run::<Lu>(&heights, Lu::px(10)), expected, "integer lengths agree");
     }
 
     #[test]
     fn a_spanning_item_takes_the_window_that_ends_highest() {
-        fn spans<L: Length>() -> ((usize, f32), (usize, f32)) {
+        fn spans<L: Length>() -> ((usize, Num), (usize, Num)) {
             let mut lanes = lanes_for::<RustFloat, L>(crate::units::Lu::px(3));
-            for h in [100.0, 10.0, 30.0] { lanes.place(L::from_px(h), 1, L::zero()); }
+            for h in [Lu::px(100), Lu::px(10), Lu::px(30)] { lanes.place(L::from_lu(h), 1, L::zero()); }
             // Windows of two: [0,1] ends at 100, [1,2] at 30.
-            let (a, at) = lanes.place(L::from_px(5.0), 2, L::zero());
-            let (b, bt) = lanes.place(L::from_px(5.0), 9, L::zero());
-            ((a, L::to_px(at)), (b, L::to_px(bt)))
+            let (a, at) = lanes.place(L::from_lu(Lu::px(5)), 2, L::zero());
+            let (b, bt) = lanes.place(L::from_lu(Lu::px(5)), 9, L::zero());
+            ((a, L::to_lu(at)), (b, L::to_lu(bt)))
         }
-        assert_eq!(spans::<Fl<RustFloat>>(), ((1, 30.0), (0, 100.0)));
-        assert_eq!(spans::<Lu>(), ((1, 30.0), (0, 100.0)));
+        assert_eq!(spans::<Fl<RustFloat>>(), ((1, Lu::px(30)), (0, Lu::px(100))));
+        assert_eq!(spans::<Lu>(), ((1, Lu::px(30)), (0, Lu::px(100))));
         assert_eq!(lanes_for::<RustFloat, Lu>(Lu::HALF).count, 1);
         assert_eq!(lanes_for::<RustFloat, Lu>(Lu::px(500)).count, MAX_LANES);
         assert_eq!(lanes_for::<RustFloat, Lu>(Lu::px(3)).height(Lu::from_px(10.0)), Lu::ZERO, "no items, no height");

@@ -10,6 +10,8 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
+use crate::Lu;
+#[allow(unused_imports)]
 use crate::units::Num;
 /// Where a grid's tracks are (`NodeView::grid_geometry`): each column's
 /// and row's `[start, end]`.
@@ -17,9 +19,9 @@ use crate::units::Num;
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridGeometry {
     /// The tracks along X.
-    pub columns: alloc::vec::Vec<[f32; 2]>,
+    pub columns: alloc::vec::Vec<[Lu; 2]>,
     /// The tracks along Y.
-    pub rows: alloc::vec::Vec<[f32; 2]>,
+    pub rows: alloc::vec::Vec<[Lu; 2]>,
     /// The axis the grid fills first (its `main_axis`).
     pub main_axis: crate::Axis,
 }

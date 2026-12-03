@@ -11,8 +11,6 @@ pub mod capture_order;
 pub mod dependency_rows;
 pub mod frame_equivalence;
 pub mod removal;
-#[path = "../src/input_words.rs"]
-mod input_words;
 pub mod stack_share;
 #[path = "../src/measurement.rs"]
 pub mod measurement_contract;
@@ -37,7 +35,8 @@ pub mod wrap_balance;
 #[path = "../src/attribute_grammar.rs"]
 pub mod attribute_grammar;
 #[path = "../src/units.rs"]
-pub mod units;
+pub(crate) mod units;
+pub(crate) use units::Lu;
 #[path = "../src/length.rs"]
 pub mod length;
 #[path = "../src/arrangement.rs"]
@@ -104,7 +103,6 @@ mod packed_stack_leaf;
 #[path = "../src/full_layout.rs"]
 mod full_layout;
 pub mod placement_complete;
-pub mod pixel_dispatch;
 pub mod invalidation;
 pub mod retained_view;
 use placement::PlacementWork;
@@ -123,7 +121,7 @@ pub struct Key {
     pub phase: Phase,
 }
 
-pub type RectBits = (u32, u32, u32, u32);
+pub type RectBits = (u64, u64, u64, u64);
 pub struct Geometry {
     pub absolute: RectBits,
     pub local: RectBits,

@@ -1,4 +1,6 @@
 #[allow(unused_imports)]
+use crate::Lu;
+#[allow(unused_imports)]
 use alloc::vec::Vec;
 mod svg;
 mod removal;
@@ -46,7 +48,7 @@ const ROOT_INCARNATION: u64 = 0;
 
 pub(crate) type LayoutNode = records::Node<NodeKey, DefaultKey>;
 
-const ZERO_RECT: XyRect = Xy { x: [0.0, 0.0], y: [0.0, 0.0] };
+const ZERO_RECT: XyRect = Xy { x: [Lu::ZERO, Lu::ZERO], y: [Lu::ZERO, Lu::ZERO] };
 
 // Two node records fill a 64-byte cache line, also as the arena's slots.
 const _: () = assert!(core::mem::size_of::<LayoutNode>() == 32);
@@ -69,8 +71,8 @@ enum Published {
 
 #[derive(Debug)]
 struct BatchSnapshot {
-    window: Xy<f32>,
-    sizes: BTreeMap<NodeKey, Xy<f32>>,
+    window: Xy<Lu>,
+    sizes: BTreeMap<NodeKey, Xy<Lu>>,
 }
 
 /// A tree of layout nodes. It records the changes to the nodes, and `solve_layout` uses them to do an incremental relayout when it can.
@@ -104,7 +106,7 @@ pub struct LayoutTree<T = ()> {
     root: NodeKey,
     owner: TreeIdentity,
     next_incarnation: u64,
-    pixel_scale: Option<f32>,
+    pixel_scale: Option<Lu>,
     warnings: Vec<LayoutWarning<NodeId>>,
     // The batch scheduler, allocated by the first solve. It solves every
     // frame, including the first.
@@ -191,24 +193,24 @@ impl<T> LayoutTree<T> {
     }
 
     /// The window of the published layout.
-    pub(crate) fn published_window(&self) -> Xy<f32> {
+    pub(crate) fn published_window(&self) -> Xy<Lu> {
         match &self.published {
-            Published::Nothing => Xy::new_symm(0.0),
+            Published::Nothing => Xy::new_symm(Lu::ZERO),
             Published::Batch => self.batch.first().and_then(batch::State::published_window)
-                .map_or(Xy::new_symm(0.0), |window| Xy::new(crate::units::to_f32(window.x), crate::units::to_f32(window.y))),
+                .map_or(Xy::new_symm(Lu::ZERO), |window| Xy::new(window.x, window.y)),
             Published::Snapshot(snapshot) => snapshot.window,
         }
     }
 
     /// The unsnapped size of a node in the published layout.
-    pub(crate) fn published_size(&self, key: NodeKey) -> Xy<f32> {
+    pub(crate) fn published_size(&self, key: NodeKey) -> Xy<Lu> {
         match &self.published {
             Published::Nothing => None,
             Published::Batch => self.batch.first().and_then(|batch| batch.published_size(key))
-                .map(|size| Xy::new(crate::units::to_f32(size.x), crate::units::to_f32(size.y))),
+                .map(|size| Xy::new(size.x, size.y)),
             Published::Snapshot(snapshot) => snapshot.sizes.get(&key).copied(),
         }
-        .unwrap_or(Xy::new_symm(0.0))
+        .unwrap_or(Xy::new_symm(Lu::ZERO))
     }
 
     fn published_snapshot(&self) -> Published {
@@ -602,9 +604,9 @@ impl<T> LayoutTree<T> {
     /// §6.1, §12.3), for a scroll offset's row or a point's child. As of the
     /// last solve; `None` when the stack keeps no sums, has a fractional
     /// child, or ends before the offset.
-    pub fn stack_child_at(&self, stack: &NodeId, offset: f32) -> Result<Option<NodeId>, TreeError> {
+    pub fn stack_child_at(&self, stack: &NodeId, offset: Lu) -> Result<Option<NodeId>, TreeError> {
         let key = self.resolve_node(stack).map(|_| stack.key())?;
-        Ok(self.batch.first().and_then(|state| state.stack_child_at(key, crate::units::from_px(offset))).map(|child| self.node_id(child)))
+        Ok(self.batch.first().and_then(|state| state.stack_child_at(key, offset)).map(|child| self.node_id(child)))
     }
 
     /// Whether `node` is a relayout boundary (`FRAMEWORK.md` §12.2): neither
@@ -616,8 +618,8 @@ impl<T> LayoutTree<T> {
     pub fn relayout_boundary(&mut self, node: &NodeId) -> Result<Option<bool>, TreeError> {
         let key = self.resolve_node(node).map(|_| node.key())?;
         let mut batch = core::mem::take(&mut self.batch);
-        let mut text = |_: NodeId, _: Option<&mut T>, _: Option<f32>| Xy::new(0.0, 0.0);
-        let mut content = |_: NodeId, _: Option<&mut T>, _: ContentMeasureInput| Xy::new(0.0, 0.0);
+        let mut text = |_: NodeId, _: Option<&mut T>, _: Option<Lu>| Xy::new(Lu::ZERO, Lu::ZERO);
+        let mut content = |_: NodeId, _: Option<&mut T>, _: ContentMeasureInput| Xy::new(Lu::ZERO, Lu::ZERO);
         let mut adapter = Adapter::new(self, &mut text, &mut content);
         let answer = batch.first_mut().and_then(|state| state.relayout_boundary(&mut adapter, key));
         self.batch = batch;
@@ -641,7 +643,7 @@ impl<T> LayoutTree<T> {
     }
 
     /// Solves the layout. `window_size` is the size of the window, in logical pixels. The text of all nodes measures as zero.
-    pub fn solve_layout(&mut self, window_size: Xy<f32>) -> Result<BatchLayoutStats, BatchLayoutError> {
+    pub fn solve_layout(&mut self, window_size: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError> {
         self.solve(window_size, zero_text::<T>, zero_content::<T>, None)
     }
 
@@ -650,8 +652,8 @@ impl<T> LayoutTree<T> {
     /// its content or measurer is invalidated. The solver can reuse a measurement
     /// without calling `measure` again.
     pub fn solve_layout_with_measure(
-        &mut self, window_size: Xy<f32>,
-        measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
+        &mut self, window_size: Xy<Lu>,
+        measure: impl FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         self.solve(window_size, measure, zero_content::<T>, None)
     }
@@ -663,9 +665,9 @@ impl<T> LayoutTree<T> {
     /// for a measurer that never breaks inside a word. The same rules for
     /// unchanged inputs apply.
     pub fn solve_layout_with_text_measures(
-        &mut self, window_size: Xy<f32>,
-        measure: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-        mut min_width: impl FnMut(NodeId, Option<&mut T>) -> f32,
+        &mut self, window_size: Xy<Lu>,
+        measure: impl FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
+        mut min_width: impl FnMut(NodeId, Option<&mut T>) -> Lu,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         self.solve(window_size, measure, zero_content::<T>, Some(&mut min_width))
     }
@@ -674,8 +676,8 @@ impl<T> LayoutTree<T> {
     /// Apply the measurement requirements in [`Self::solve_layout_with_measurers`].
     pub fn solve_layout_with_content_measure(
         &mut self,
-        window_size: Xy<f32>,
-        measure: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
+        window_size: Xy<Lu>,
+        measure: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         self.solve(window_size, zero_text::<T>, measure, None)
     }
@@ -691,19 +693,19 @@ impl<T> LayoutTree<T> {
     /// layout on the next solve.
     pub fn solve_layout_with_measurers(
         &mut self,
-        window_size: Xy<f32>,
-        text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-        content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
+        window_size: Xy<Lu>,
+        text: impl FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
+        content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         self.solve(window_size, text, content, None)
     }
 
     fn solve(
         &mut self,
-        window: Xy<f32>,
-        text: impl FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-        content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
-        mut min_width: Option<&mut dyn FnMut(NodeId, Option<&mut T>) -> f32>,
+        window: Xy<Lu>,
+        text: impl FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
+        content: impl FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>,
+        mut min_width: Option<&mut dyn FnMut(NodeId, Option<&mut T>) -> Lu>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let mut text = text;
         let mut content = content;
@@ -728,7 +730,7 @@ impl<T> LayoutTree<T> {
             Some(measure) => Some(&mut **measure),
             None => None,
         };
-        let window = Xy::new(crate::units::from_px(window.x), crate::units::from_px(window.y));
+        let window = Xy::new(window.x, window.y);
         let result = batch[0].solve(&mut adapter, population, window, scale);
         self.batch = batch;
         if result.is_ok() {
@@ -783,12 +785,12 @@ impl<T> LayoutTree<T> {
             && (spans(p.size.x) || spans(p.size.y))
     }
 
-    fn clearance_of(&self, key: NodeKey, params: &LayoutParams) -> Xy<[f32; 2]> {
-        let none = Xy { x: [0.0; 2], y: [0.0; 2] };
+    fn clearance_of(&self, key: NodeKey, params: &LayoutParams) -> Xy<[Lu; 2]> {
+        let none = Xy { x: [Lu::ZERO; 2], y: [Lu::ZERO; 2] };
         if !matches!(params.text, crate::TextContent::None) || !matches!(params.content_measure, crate::ContentMeasure::None) || params.image.is_some() {
             return none;
         }
-        let mut least = Xy { x: [f32::INFINITY; 2], y: [f32::INFINITY; 2] };
+        let mut least = Xy { x: [Lu::INFINITY; 2], y: [Lu::INFINITY; 2] };
         let mut any = false;
         let mut child = self.nodes.get(key).and_then(|n| n.first_child);
         while let Some(c) = child {
@@ -799,9 +801,9 @@ impl<T> LayoutTree<T> {
                 let own = if p.reframed() {
                     none
                 } else if record.first_child.is_none() && (p.image.is_some() || Self::band(p)) {
-                    Xy { x: [f32::INFINITY; 2], y: [f32::INFINITY; 2] }
+                    Xy { x: [Lu::INFINITY; 2], y: [Lu::INFINITY; 2] }
                 } else {
-                    let pad = |v: f32| if v > 0.0 { v } else { 0.0 };
+                    let pad = |v: Lu| if v > Lu::ZERO { v } else { Lu::ZERO };
                     Xy { x: p.padding.x.map(pad), y: p.padding.y.map(pad) }
                 };
                 for s in 0..2 {
@@ -1153,12 +1155,12 @@ impl LayoutNode {
     }
 }
 
-fn zero_text<T>(_: NodeId, _: Option<&mut T>, _: Option<f32>) -> Xy<f32> {
-    Xy::new_symm(0.0)
+fn zero_text<T>(_: NodeId, _: Option<&mut T>, _: Option<Lu>) -> Xy<Lu> {
+    Xy::new_symm(Lu::ZERO)
 }
 
-fn zero_content<T>(_: NodeId, _: Option<&mut T>, _: ContentMeasureInput) -> Xy<f32> {
-    Xy::new_symm(0.0)
+fn zero_content<T>(_: NodeId, _: Option<&mut T>, _: ContentMeasureInput) -> Xy<Lu> {
+    Xy::new_symm(Lu::ZERO)
 }
 
 /// Gives a `LayoutTree` and a measure function to the solver.
@@ -1167,7 +1169,7 @@ struct Adapter<'a, T, M, C> {
     text: M,
     content: C,
     /// The host's longest-run text width, when it gave one.
-    min_width: Option<&'a mut dyn FnMut(NodeId, Option<&mut T>) -> f32>,
+    min_width: Option<&'a mut dyn FnMut(NodeId, Option<&mut T>) -> Lu>,
     // The solver's borrowed-data interface is total. A missing internal key
     // has no links or callbacks and its writes stay in this adapter.
     missing_layout: NodeLayoutData,
@@ -1183,8 +1185,8 @@ const MISSING_NODE_PARAMS: LayoutParams = LayoutParams { disabled: true, ..Layou
 
 impl<T, M, C> Kernel for Adapter<'_, T, M, C>
 where
-    M: FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-    C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
+    M: FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
+    C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>,
 {
     type NodeId = NodeKey;
 
@@ -1244,23 +1246,23 @@ where
         &mut self.tree.layout_data
     }
 
-    fn measure_text_width(&mut self, i: NodeKey) -> f32 {
-        let Some((id, context)) = self.tree.measurement_inputs(i) else { return 0.0; };
+    fn measure_text_width(&mut self, i: NodeKey) -> Lu {
+        let Some((id, context)) = self.tree.measurement_inputs(i) else { return Lu::ZERO; };
         (self.text)(id, context, None).x
     }
 
     // The host's longest run, or, wrapped wherever it can, the widest line.
-    fn measure_text_min_width(&mut self, i: NodeKey) -> f32 {
-        let Some((id, context)) = self.tree.measurement_inputs(i) else { return 0.0; };
+    fn measure_text_min_width(&mut self, i: NodeKey) -> Lu {
+        let Some((id, context)) = self.tree.measurement_inputs(i) else { return Lu::ZERO; };
         match &mut self.min_width {
             Some(min_width) => min_width(id, context),
-            None => (self.text)(id, context, Some(0.0)).x,
+            None => (self.text)(id, context, Some(Lu::ZERO)).x,
         }
     }
 
-    fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<f32>) -> f32 {
+    fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<Lu>) -> Lu {
         if let Some(width) = wrap_width {
-            let Some(node) = self.tree.nodes.get(i) else { return 0.0; };
+            let Some(node) = self.tree.nodes.get(i) else { return Lu::ZERO; };
             let identity = incarnation(node.identity);
             let owner = &self.tree.owner;
             let contexts = &mut self.tree.contexts;
@@ -1268,23 +1270,23 @@ where
             let mut measure = |identity: u64, width| {
                 let id = NodeId::new(owner, i, identity);
                 let context = node.context.and_then(|key| contexts.as_mut()?.get_mut(key));
-                text(id, context, Some(f32::from_bits(width))).y.to_bits()
+                text(id, context, Some(Lu::from_bits(width))).y.to_bits()
             };
             let bits = self.tree.text_heights.query::<crate::vec_memory::RustVec, _>(identity, width.to_bits(), &mut measure);
-            return f32::from_bits(bits);
+            return Lu::from_bits(bits);
         }
-        let Some((id, context)) = self.tree.measurement_inputs(i) else { return 0.0; };
+        let Some((id, context)) = self.tree.measurement_inputs(i) else { return Lu::ZERO; };
         (self.text)(id, context, wrap_width).y
     }
 
-    fn measure_content(&mut self, i: NodeKey, input: ContentMeasureInput) -> Xy<f32> {
+    fn measure_content(&mut self, i: NodeKey, input: ContentMeasureInput) -> Xy<Lu> {
         // The callback gives the same bits for the same node, input and
         // content, so a remembered result stands in for a call.
         let key = content_cache::key(&input);
         if let Some(size) = self.tree.content_sizes.get(i).and_then(|entries| entries.find(key)) {
             return size;
         }
-        let Some((id, context)) = self.tree.measurement_inputs(i) else { return Xy::new_symm(0.0); };
+        let Some((id, context)) = self.tree.measurement_inputs(i) else { return Xy::new_symm(Lu::ZERO); };
         let size = (self.content)(id, context, input);
         if let Some(entry) = self.tree.content_sizes.entry(i, Default::default) {
             entry.remember(key, size);
@@ -1302,7 +1304,7 @@ where
             self.tree.rects.resize(index + 1, ZERO_RECT);
         }
         if let Some(node) = self.tree.nodes.get_mut(i) {
-            let bits = |rect: &XyRect| [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(f32::to_bits);
+            let bits = |rect: &XyRect| [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(Lu::to_bits);
             let slot = &mut self.tree.rects[index];
             let changed = node.identity & structural_guard::RECT_PUBLISHED == 0 || bits(slot) != bits(&rect);
             output::publish(slot, &mut node.identity, rect);
@@ -1325,8 +1327,8 @@ where
 
 impl<T, M, C> batch::MemoSource for Adapter<'_, T, M, C>
 where
-    M: FnMut(NodeId, Option<&mut T>, Option<f32>) -> Xy<f32>,
-    C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<f32>,
+    M: FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
+    C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>,
 {
     fn batch_rectangle(&self, key: NodeKey) -> Option<XyRect> {
         self.tree.nodes.get(key)?;
@@ -1339,18 +1341,20 @@ where
     }
 }
 
-const FONT_SIZE: f32 = 12.0;
-const CHAR_WIDTH: f32 = 0.6 * FONT_SIZE;
-const LINE_HEIGHT: f32 = 1.2 * FONT_SIZE;
+const FONT_SIZE: Lu = Lu::px(12);
+/// 0.6 of the font size: 7.2 px.
+const CHAR_WIDTH: Lu = Lu::from_units(471_859);
+/// 1.2 of the font size: 14.4 px.
+const LINE_HEIGHT: Lu = Lu::from_units(943_718);
 use text_scan::windows::{LineWidths, line_widths, scan_scalar_words};
 
 /// A measure function for `solve_layout_with_measure` that matches the text of `LayoutTree::to_svg`.
-pub fn measure_monospace_text<T: AsRef<str>>(_: NodeId, text: Option<&mut T>, wrap_width: Option<f32>) -> Xy<f32> {
+pub fn measure_monospace_text<T: AsRef<str>>(_: NodeId, text: Option<&mut T>, wrap_width: Option<Lu>) -> Xy<Lu> {
     let text = text.as_deref().map_or("", T::as_ref);
     let bytes = text.as_bytes();
     if wrap_width.is_none() {
         if let Some(chars) = normalized_ascii_width(bytes) {
-            return Xy::new(chars as f32 * CHAR_WIDTH, if chars == 0 { 0.0 } else { LINE_HEIGHT });
+            return Xy::new(Lu::count_wide(chars as u128) * CHAR_WIDTH, if chars == 0 { Lu::ZERO } else { LINE_HEIGHT });
         }
     } else if text.is_ascii() {
         #[cfg(target_arch = "x86_64")]
@@ -1373,7 +1377,7 @@ pub fn measure_monospace_text<T: AsRef<str>>(_: NodeId, text: Option<&mut T>, wr
 }
 
 #[inline(never)]
-fn measure_unicode(text: &str, lines: LineWidths) -> Xy<f32> {
+fn measure_unicode(text: &str, lines: LineWidths) -> Xy<Lu> {
     #[cfg(target_arch = "x86_64")]
     if text.len() >= 24
         && text_scan::text_avx2_supported(text_scan::windows::TextAvx2::UnicodeWrap)
@@ -1388,7 +1392,7 @@ fn measure_unicode(text: &str, lines: LineWidths) -> Xy<f32> {
 #[cfg(target_arch = "x86_64")]
 // Keep the long-input loop separate from the short-label measurement path.
 #[inline(never)]
-fn measure_ascii_wrapped(bytes: &[u8], last: &[u8; 16], wrap_width: Option<f32>) -> Xy<f32> {
+fn measure_ascii_wrapped(bytes: &[u8], last: &[u8; 16], wrap_width: Option<Lu>) -> Xy<Lu> {
     let mut lines = LineWidths::new(wrap_width);
     text_scan::for_each_ascii_word_width(bytes, last, &mut lines);
     lines.size()
@@ -1420,7 +1424,7 @@ fn normalized_ascii_width(bytes: &[u8]) -> Option<usize> {
 }
 
 #[cfg(test)]
-fn measure_word_widths(widths: impl Iterator<Item = usize>, wrap_width: Option<f32>) -> Xy<f32> {
+fn measure_word_widths(widths: impl Iterator<Item = usize>, wrap_width: Option<Lu>) -> Xy<Lu> {
     let mut lines = LineWidths::new(wrap_width);
     for word in widths {
         lines.add_word(word);
@@ -1429,17 +1433,17 @@ fn measure_word_widths(widths: impl Iterator<Item = usize>, wrap_width: Option<f
 }
 
 impl LineWidths {
-    fn new(wrap_width: Option<f32>) -> Self {
+    fn new(wrap_width: Option<Lu>) -> Self {
         line_widths(max_line_chars(wrap_width))
     }
 
-    fn size(self) -> Xy<f32> {
-        Xy::new(self.longest as f32 * CHAR_WIDTH, self.count as f32 * LINE_HEIGHT)
+    fn size(self) -> Xy<Lu> {
+        Xy::new(Lu::count_wide(self.longest as u128) * CHAR_WIDTH, Lu::count_wide(self.count as u128) * LINE_HEIGHT)
     }
 }
 
-fn max_line_chars(wrap_width: Option<f32>) -> usize {
-    wrap_width.map_or(usize::MAX, |width| (width / CHAR_WIDTH) as usize)
+fn max_line_chars(wrap_width: Option<Lu>) -> usize {
+    wrap_width.map_or(usize::MAX, |width| ((width / CHAR_WIDTH)).whole() as usize)
 }
 
 #[cfg(test)]
@@ -1450,15 +1454,15 @@ mod tests {
 
     #[test]
     fn the_scheduler_solves_the_first_frame_and_keeps_its_graph() {
-        let scale = PixelScale::new(1.25);
-        let window = Xy::new(100.25, 50.75);
-        let words = |rect: XyRect| [rect.x, rect.y].map(|edges| edges.map(f32::to_bits));
+        let scale = PixelScale::new(Lu::from_px(1.25));
+        let window = Xy::new(Lu::from_px(100.25), Lu::from_px(50.75));
+        let words = |rect: XyRect| [rect.x, rect.y].map(|edges| edges.map(Lu::to_bits));
 
         for resize_first in [false, true] {
             let mut tree = LayoutTree::<()>::new();
             let root = tree.root();
             let mut style = LayoutParams {
-                size: Xy::new_symm(Size::Pixels(10.375)),
+                size: Xy::new_symm(Size::Pixels(Lu::from_px(10.375))),
                 ..LayoutParams::DEFAULT
             };
             let child = tree.add_node(&root, style).unwrap();
@@ -1470,13 +1474,13 @@ mod tests {
 
             // An idle frame and a scale round trip keep the graph and the view.
             assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
-            tree.set_pixel_scale(PixelScale::new(2.0));
+            tree.set_pixel_scale(PixelScale::new(Lu::px(2)));
             tree.set_pixel_scale(scale);
             assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
             assert_eq!(words(tree.layout(&child).unwrap()), initial);
 
             let changed_window = if resize_first {
-                let resized = Xy::new(120.25, 70.75);
+                let resized = Xy::new(Lu::from_px(120.25), Lu::from_px(70.75));
                 assert!(!tree.solve_layout(resized).unwrap().rebuilt_graph);
                 resized
             } else {
@@ -1503,9 +1507,9 @@ mod tests {
         let child = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
         tree.remove(&child).unwrap();
         let key = child.key();
-        let rect = Xy::new_symm([0.0, 10.0]);
+        let rect = Xy::new_symm([Lu::ZERO, Lu::px(10)]);
         let mut adapter = Adapter::new(&mut tree,
-            |_: NodeId, _: Option<&mut ()>, _: Option<f32>| panic!("text measured for an absent node"),
+            |_: NodeId, _: Option<&mut ()>, _: Option<Lu>| panic!("text measured for an absent node"),
             |_: NodeId, _: Option<&mut ()>, _: ContentMeasureInput| panic!("content measured for an absent node"),
         );
         assert_eq!(adapter.parent(key), None);
@@ -1513,14 +1517,14 @@ mod tests {
         assert_eq!(adapter.next_sibling(key), None);
         assert!(adapter.node_layout_params(key).disabled);
         let root_layout = adapter.node_layout_data(root.key()).size();
-        adapter.node_layout_data_mut(key).values[slot_index(Axis::X, Kind::Final)] = crate::units::Num::px(10);
+        adapter.node_layout_data_mut(key).values[slot_index(Axis::X, Kind::Final)] = crate::units::Lu::px(10);
         assert_eq!(adapter.node_layout_data(root.key()).size(), root_layout);
-        assert_eq!(adapter.measure_text_width(key), 0.0);
-        assert_eq!(adapter.measure_text_height(key, Some(10.0)), 0.0);
+        assert_eq!(adapter.measure_text_width(key), Lu::ZERO);
+        assert_eq!(adapter.measure_text_height(key, Some(Lu::px(10))), Lu::ZERO);
         let input = ContentMeasureInput {
             axis: Axis::X, known_dimensions: Xy::new_symm(None), max_size: Xy::new_symm(None),
         };
-        assert_eq!(adapter.measure_content(key, input), Xy::new_symm(0.0));
+        assert_eq!(adapter.measure_content(key, input), Xy::new_symm(Lu::ZERO));
         adapter.write_output_rect(key, rect, rect);
         assert_eq!(adapter.tree.layout(&root), Err(TreeError::LayoutUnavailable));
     }
@@ -1536,8 +1540,8 @@ mod tests {
         assert!(tree.children(&root).unwrap().eq([child.clone()]));
         assert_eq!(tree.layout(&child), Err(TreeError::LayoutUnavailable));
 
-        tree.solve_layout(Xy::new_symm(40.0)).unwrap();
-        assert_eq!(tree.layout(&child), Ok(Xy::new_symm([0.0, 40.0])));
+        tree.solve_layout(Xy::new_symm(Lu::px(40))).unwrap();
+        assert_eq!(tree.layout(&child), Ok(Xy::new_symm([Lu::ZERO, Lu::px(40)])));
         tree.update_node_params(&child, LayoutParams { disabled: true, ..LayoutParams::DEFAULT }).unwrap();
         assert_eq!(tree.layout(&child), Err(TreeError::LayoutUnavailable));
         assert!(tree.children(&root).unwrap().eq([child.clone()]));
@@ -1553,28 +1557,28 @@ mod tests {
         frame.children_layout = ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
-            spacing: 1.0,
+            spacing: Lu::ONE,
             lines: None,
         };
         tree.update_node_params(&root, frame).unwrap();
         let mut params = LayoutParams {
-            size: Xy::new_symm(Size::Pixels(10.0)),
+            size: Xy::new_symm(Size::Pixels(Lu::px(10))),
             position: Xy::new_symm(Pos::Start),
             ..LayoutParams::DEFAULT
         };
         let first = tree.add_node(&root, params).unwrap();
         let second = tree.add_node(&root, params).unwrap();
-        let window = Xy::new_symm(100.0);
+        let window = Xy::new_symm(Lu::px(100));
         tree.solve_layout(window).unwrap();
         tree.invalidate();
         tree.solve_layout(window).unwrap();
-        assert_eq!(tree.layout(&second).unwrap().x, [11.0, 21.0]);
+        assert_eq!(tree.layout(&second).unwrap().x, [Lu::px(11), Lu::px(21)]);
 
         params.position.y = Pos::End;
         tree.update_node_params(&first, params).unwrap();
         tree.invalidate();
         tree.solve_layout(window).unwrap();
-        assert_eq!(tree.layout(&first).unwrap().y, [90.0, 100.0]);
+        assert_eq!(tree.layout(&first).unwrap().y, [Lu::px(90), Lu::px(100)]);
 
         params.free_placement = true;
         tree.update_node_params(&first, params).unwrap();
@@ -1585,8 +1589,8 @@ mod tests {
         for _ in 0..2 {
             tree.invalidate();
             tree.solve_layout(window).unwrap();
-            assert_eq!(tree.layout(&first).unwrap().y, [90.0, 100.0]);
-            assert_eq!(tree.layout(&second).unwrap().x, [0.0, 10.0]);
+            assert_eq!(tree.layout(&first).unwrap().y, [Lu::px(90), Lu::px(100)]);
+            assert_eq!(tree.layout(&second).unwrap().x, [Lu::ZERO, Lu::px(10)]);
         }
     }
 
@@ -1594,11 +1598,11 @@ mod tests {
     fn numeric_placement_tracks_weight_and_clamped_style_edits() {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
-        tree.set_pixel_scale(Some(PixelScale::new(1.25).unwrap()));
+        tree.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.25)).unwrap()));
         let mut group_style = LayoutParams {
-            size: Xy::new(Size::Pixels(125.0), Size::Pixels(34.5)),
-            max_size: Xy::new(Some(Size::Pixels(101.25)), None),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.25, lines: None },
+            size: Xy::new(Size::Pixels(Lu::px(125)), Size::Pixels(Lu::from_px(34.5))),
+            max_size: Xy::new(Some(Size::Pixels(Lu::from_px(101.25))), None),
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(2.25), lines: None },
             position: Xy::new_symm(Pos::Start),
             ..LayoutParams::DEFAULT
         };
@@ -1606,22 +1610,22 @@ mod tests {
         let left = tree.add_node(&group, LayoutParams::DEFAULT).unwrap();
         let right = tree.add_node(&group, LayoutParams::DEFAULT).unwrap();
         let peer = tree.add_node(&root, LayoutParams {
-            size: Xy::new_symm(Size::Pixels(9.0)),
+            size: Xy::new_symm(Size::Pixels(Lu::px(9))),
             ..LayoutParams::DEFAULT
         }).unwrap();
         for _ in 0..6 {
             tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
         }
-        let window = Xy::new(200.0, 110.0);
+        let window = Xy::new(Lu::px(200), Lu::px(110));
         tree.solve_layout(window).unwrap();
         let mut left_style = *tree.params(&left).unwrap();
-        let words = |r: XyRect| [r.x, r.y].map(|edges| edges.map(f32::to_bits));
-        for weight in [2.5, 1.0, 3.0] {
+        let words = |r: XyRect| [r.x, r.y].map(|edges| edges.map(Lu::to_bits));
+        for weight in [Lu::from_px(2.5), Lu::ONE, Lu::px(3)] {
             let previous_right = tree.layout(&right).unwrap();
             left_style.fill_weight = weight;
             tree.update_node_params(&left, left_style).unwrap();
-            group_style.position.x = Pos::Pixels(weight * 8.25);
-            group_style.size.x = Size::Pixels(135.0 + weight);
+            group_style.position.x = Pos::Pixels(weight * Lu::from_px(8.25));
+            group_style.size.x = Size::Pixels(Lu::px(135) + weight);
             tree.update_node_params(&group, group_style).unwrap();
             let mut full = tree.clone();
             full.solve_layout(window).unwrap();
@@ -1637,35 +1641,35 @@ mod tests {
     fn placement_only_edits_retain_exact_geometry() {
         let modes = [
             ChildrenLayout::Free,
-            ChildrenLayout::Sequence { axis: Axis::Y, spacing: 1.375, arrange: Arrange::Center, lines: None },
-            ChildrenLayout::Sequence { axis: Axis::X, spacing: 1.75, arrange: Arrange::End, lines: Some(crate::declarations::Lines::new(2.625)) },
+            ChildrenLayout::Sequence { axis: Axis::Y, spacing: Lu::from_px(1.375), arrange: Arrange::Center, lines: None },
+            ChildrenLayout::Sequence { axis: Axis::X, spacing: Lu::from_px(1.75), arrange: Arrange::End, lines: Some(crate::declarations::Lines::new(Lu::from_px(2.625))) },
             ChildrenLayout::Grid {
-                columns: MainAxisCellSize::Count(2), spacing_x: 3.125, spacing_y: 2.375,
+                columns: MainAxisCellSize::Count(2), spacing_x: Lu::from_px(3.125), spacing_y: Lu::from_px(2.375),
                 main_axis: Axis::X, backfill: false, lanes: false
             },
         ];
         for mode in modes {
             let mut tree = LayoutTree::<()>::new();
-            tree.set_pixel_scale(Some(PixelScale::try_from(1.25).unwrap()));
+            tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
             let root = tree.root();
             tree.update_node_params(&root, LayoutParams {
-                children_layout: mode, padding: Xy::new_symm([1.375, 2.625]), ..LayoutParams::DEFAULT
+                children_layout: mode, padding: Xy::new_symm([Lu::from_px(1.375), Lu::from_px(2.625)]), ..LayoutParams::DEFAULT
             }).unwrap();
             let leaf = LayoutParams {
-                size: Xy::new(Size::Pixels(26.375), Size::Pixels(17.125)),
+                size: Xy::new(Size::Pixels(Lu::from_px(26.375)), Size::Pixels(Lu::from_px(17.125))),
                 position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT
             };
             let clean = tree.add_node(&root, leaf).unwrap();
             let branch = tree.add_node(&root, LayoutParams {
-                children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 1.75, lines: None },
+                children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(1.75), lines: None },
                 ..leaf
             }).unwrap();
             let nested = tree.add_node(&branch, LayoutParams {
-                size: Xy::new_symm(Size::Pixels(6.125)), ..leaf
+                size: Xy::new_symm(Size::Pixels(Lu::from_px(6.125))), ..leaf
             }).unwrap();
-            tree.add_node(&branch, LayoutParams { size: Xy::new_symm(Size::Pixels(4.375)), ..leaf }).unwrap();
+            tree.add_node(&branch, LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::from_px(4.375))), ..leaf }).unwrap();
             let free = tree.add_node(&root, LayoutParams { free_placement: true, ..leaf }).unwrap();
-            let viewport = Xy::new(74.25, 83.75);
+            let viewport = Xy::new(Lu::from_px(74.25), Lu::from_px(83.75));
             tree.solve_layout(viewport).unwrap();
             let clean_rect = tree.layout(&clean).unwrap();
             let nested_rect = tree.layout(&nested).unwrap();
@@ -1675,7 +1679,7 @@ mod tests {
             branch_params.children_origin_flipped.x = true;
             tree.update_node_params(&branch, branch_params).unwrap();
             let mut free_params = *tree.params(&free).unwrap();
-            free_params.position = Xy::new(Pos::Pixels(99.25), Pos::Pixels(19.125));
+            free_params.position = Xy::new(Pos::Pixels(Lu::from_px(99.25)), Pos::Pixels(Lu::from_px(19.125)));
             free_params.anchor = Xy::new_symm(Anchor::Center);
             free_params.window_overflow.x = WindowOverflow::Clamp;
             tree.update_node_params(&free, free_params).unwrap();
@@ -1690,8 +1694,8 @@ mod tests {
             for key in tree.nodes.keys() {
                 let actual = tree.layout(&tree.node_id(key)).unwrap();
                 let expected = full.layout(&full.node_id(key)).unwrap();
-                assert_eq!(actual.x.map(f32::to_bits), expected.x.map(f32::to_bits), "{mode:?}");
-                assert_eq!(actual.y.map(f32::to_bits), expected.y.map(f32::to_bits), "{mode:?}");
+                assert_eq!(actual.x.map(Lu::to_bits), expected.x.map(Lu::to_bits), "{mode:?}");
+                assert_eq!(actual.y.map(Lu::to_bits), expected.y.map(Lu::to_bits), "{mode:?}");
             }
         }
     }
@@ -1707,7 +1711,7 @@ mod tests {
             ..LayoutParams::DEFAULT
         };
         let node = tree.add_node(&root, params).unwrap();
-        let window = Xy::new_symm(200.0);
+        let window = Xy::new_symm(Lu::px(200));
 
         tree.update_node_context(&node, Some("雪".into())).unwrap();
         tree.solve_layout_with_measure(window, measure_monospace_text).unwrap();
@@ -1736,13 +1740,13 @@ mod tests {
     fn monospace_measurement_counts_normalized_unicode_lines() {
         let root = LayoutTree::<()>::new().root();
         let mut text = " \tÅβ\u{2003}猫  four\n";
-        for (width, chars, lines) in [(None, 9, 1), (Some(CHAR_WIDTH * 4.0), 4, 2), (Some(0.0), 4, 3)] {
+        for (width, chars, lines) in [(None, 9, 1), (Some(CHAR_WIDTH * Lu::px(4)), 4, 2), (Some(Lu::ZERO), 4, 3)] {
             assert_eq!(
                 measure_monospace_text(root.clone(), Some(&mut text), width),
-                Xy::new(chars as f32 * CHAR_WIDTH, lines as f32 * LINE_HEIGHT),
+                Xy::new(Lu::px(chars as i32) * CHAR_WIDTH, Lu::px(lines as i32) * LINE_HEIGHT),
             );
         }
-        assert_eq!(measure_monospace_text::<&str>(root, None, None), Xy::new_symm(0.0));
+        assert_eq!(measure_monospace_text::<&str>(root, None, None), Xy::new_symm(Lu::ZERO));
     }
 
     #[test]
@@ -1754,7 +1758,7 @@ mod tests {
             let chars = if prefix == 0 { 2 } else { prefix + 3 };
             assert_eq!(
                 measure_monospace_text(root.clone(), Some(&mut text), None),
-                Xy::new(chars as f32 * CHAR_WIDTH, LINE_HEIGHT),
+                Xy::new(Lu::px(chars as i32) * CHAR_WIDTH, LINE_HEIGHT),
             );
         }
     }
@@ -1763,7 +1767,7 @@ mod tests {
     fn short_ascii_wrapping_keeps_word_boundaries() {
         let root = LayoutTree::<()>::new().root();
         for mut text in ["", " \t\x0b\n", "  aa\t\x0b bb  c\r\n", " abcdef "] {
-            for width in [Some(0.0), Some(CHAR_WIDTH * 4.0), Some(CHAR_WIDTH * 6.0)] {
+            for width in [Some(Lu::ZERO), Some(CHAR_WIDTH * Lu::px(4)), Some(CHAR_WIDTH * Lu::px(6))] {
                 let expected = measure_word_widths(text.split_whitespace().map(str::len), width);
                 assert_eq!(measure_monospace_text(root.clone(), Some(&mut text), width), expected);
             }
@@ -1773,7 +1777,7 @@ mod tests {
     #[test]
     fn wrapped_measurement_matches_scalar_at_vector_boundaries() {
         let root = LayoutTree::<()>::new().root();
-        let widths = [0.0, 16.0, 54.0, 55.0, 75.0, 130.0].map(|chars| Some((chars + 0.25) * CHAR_WIDTH));
+        let widths = [Lu::ZERO, Lu::px(16), Lu::px(54), Lu::px(55), Lu::px(75), Lu::px(130)].map(|chars| Some((chars + Lu::from_px(0.25)) * CHAR_WIDTH));
         for source in [
             " x y z a b c d e f g h i j k l m n o p q r s t u v w x y z".repeat(6),
             " aaaa\t bbbb \x0bcccc ddddd e\n ffffff \x0c ggggggg ".repeat(8),
@@ -1835,24 +1839,25 @@ mod text_measure_binding_tests {
     use std::{cell::Cell, rc::Rc};
 
     fn query(
-        tree: &mut LayoutTree<Rc<Cell<u32>>>,
+        tree: &mut LayoutTree<Rc<Cell<u64>>>,
         key: NodeKey,
-        width: f32,
-        add_bits: u32,
-    ) -> (u32, usize) {
+        width: Lu,
+        add_bits: u64,
+    ) -> (u64, usize) {
         let mut calls = 0;
         let mut adapter = Adapter::new(
             tree,
-            |_: NodeId, value: Option<&mut Rc<Cell<u32>>>, width: Option<f32>| {
+            |_: NodeId, value: Option<&mut Rc<Cell<u64>>>, width: Option<Lu>| {
                 calls += 1;
-                let bits = if width.map(f32::to_bits) == Some((-0.0f32).to_bits()) {
-                    (-0.0f32).to_bits()
+                // A second width answers apart, so the memo must key by it.
+                let bits = if width == Some(Lu::ONE) {
+                    0x8000_0000
                 } else {
                     value.map_or(0, |value| value.get()).wrapping_add(add_bits)
                 };
-                Xy::new(0.0, f32::from_bits(bits))
+                Xy::new(Lu::ZERO, Lu::from_bits(bits))
             },
-            |_: NodeId, _: Option<&mut Rc<Cell<u32>>>, _: ContentMeasureInput| Xy::new_symm(0.0),
+            |_: NodeId, _: Option<&mut Rc<Cell<u64>>>, _: ContentMeasureInput| Xy::new_symm(Lu::ZERO),
         );
         let bits = adapter.measure_text_height(key, Some(width)).to_bits();
         (bits, calls)
@@ -1860,36 +1865,36 @@ mod text_measure_binding_tests {
 
     #[test]
     fn wrapped_height_memo_binds_exact_inputs_and_owned_invalidations() {
-        const NAN: u32 = 0x7fa0_0032;
+        const NAN: u64 = 0x7fa0_0032;
         let mut tree = LayoutTree::new();
         let root = tree.root();
         let parent = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
         let node = tree.add_node_with_context(&root, LayoutParams::DEFAULT, Rc::new(Cell::new(NAN))).unwrap();
         tree.layout_data.has_flow = true;
-        assert_eq!(query(&mut tree, node.key(), 0.0, 0), (NAN, 1));
-        assert_eq!(query(&mut tree, node.key(), -0.0, 0), (0x8000_0000, 1));
-        assert_eq!(query(&mut tree, node.key(), 0.0, 0), (NAN, 0));
-        assert_eq!(query(&mut tree, node.key(), -0.0, 0), (0x8000_0000, 0));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 0), (NAN, 1));
+        assert_eq!(query(&mut tree, node.key(), Lu::ONE, 0), (0x8000_0000, 1));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 0), (NAN, 0));
+        assert_eq!(query(&mut tree, node.key(), Lu::ONE, 0), (0x8000_0000, 0));
 
         tree.move_node(&node, Destination::LastChildOf(&parent)).unwrap();
-        assert_eq!(query(&mut tree, node.key(), 0.0, 0), (NAN, 0));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 0), (NAN, 0));
 
         let replacement = Rc::new(Cell::new(17));
         tree.update_node_context(&node, Some(replacement.clone())).unwrap();
-        assert_eq!(query(&mut tree, node.key(), 0.0, 0), (17, 1));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 0), (17, 1));
         replacement.set(27);
         tree.mark_content_changed(&node).unwrap();
-        assert_eq!(query(&mut tree, node.key(), 0.0, 0), (27, 1));
-        assert_eq!(query(&mut tree, node.key(), 0.0, 0), (27, 0));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 0), (27, 1));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 0), (27, 0));
 
         let mut independent = tree.clone();
-        assert_eq!(query(&mut independent, node.key(), 0.0, 10), (37, 1));
+        assert_eq!(query(&mut independent, node.key(), Lu::ZERO, 10), (37, 1));
         tree.invalidate();
-        assert_eq!(query(&mut tree, node.key(), 0.0, 5), (32, 1));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 5), (32, 1));
 
         tree.remove(&node).unwrap();
-        assert_eq!(query(&mut tree, node.key(), 0.0, 5), (0, 0));
+        assert_eq!(query(&mut tree, node.key(), Lu::ZERO, 5), (0, 0));
         let new_node = tree.add_node_with_context(&root, LayoutParams::DEFAULT, Rc::new(Cell::new(47))).unwrap();
-        assert_eq!(query(&mut tree, new_node.key(), 0.0, 5), (52, 1));
+        assert_eq!(query(&mut tree, new_node.key(), Lu::ZERO, 5), (52, 1));
     }
 }

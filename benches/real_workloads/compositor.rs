@@ -4,12 +4,13 @@ use craft_layout::{
 };
 
 use super::Case;
+use craft_layout::Lu;
 
 pub(super) fn cases() -> Vec<Case> {
     vec![tiled_workspace(), floating_workspace()]
 }
 
-fn stack(axis: Axis, spacing: f32, padding: f32) -> LayoutParams {
+fn stack(axis: Axis, spacing: Lu, padding: Lu) -> LayoutParams {
     LayoutParams {
         position: Xy::new_symm(Pos::Start),
         padding: Xy::new_symm([padding, padding]),
@@ -43,8 +44,8 @@ fn panel(tree: &mut LayoutTree<String>, parent: &NodeId) {
         tree,
         parent,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(34.0)),
-            ..stack(Axis::X, 9.0, 7.0)
+            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(34))),
+            ..stack(Axis::X, Lu::px(9), Lu::px(7))
         },
     );
     for workspace in 1..=6 {
@@ -61,8 +62,8 @@ fn decorate(tree: &mut LayoutTree<String>, window: &NodeId, title: String) {
         tree,
         window,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(24.0)),
-            ..stack(Axis::X, 5.0, 4.0)
+            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(24))),
+            ..stack(Axis::X, Lu::px(5), Lu::px(4))
         },
     );
     label(tree, &bar, title);
@@ -72,7 +73,7 @@ fn decorate(tree: &mut LayoutTree<String>, window: &NodeId, title: String) {
             tree,
             &bar,
             LayoutParams {
-                size: Xy::new_symm(Size::Pixels(9.0)),
+                size: Xy::new_symm(Size::Pixels(Lu::px(9))),
                 ..LayoutParams::DEFAULT
             },
         );
@@ -81,30 +82,30 @@ fn decorate(tree: &mut LayoutTree<String>, window: &NodeId, title: String) {
     add(tree, window, LayoutParams::DEFAULT);
 }
 
-fn set_position(params: &mut LayoutParams, x: f32, y: f32) {
+fn set_position(params: &mut LayoutParams, x: Lu, y: Lu) {
     params.position = Xy::new(Pos::Pixels(x), Pos::Pixels(y));
 }
 
 fn tiled_workspace() -> Case {
-    const WEIGHTS: [f32; 6] = [1.20, 1.45, 1.25, 0.95, 1.15, 1.0];
+    const WEIGHTS: [Lu; 6] = [Lu::from_px(1.20), Lu::from_px(1.45), Lu::from_px(1.25), Lu::from_px(0.95), Lu::from_px(1.15), Lu::ONE];
     let mut tree = LayoutTree::new();
     tree.set_pixel_scale(Some(
-        PixelScale::try_from(1.25).expect("valid fractional scale"),
+        PixelScale::try_from(Lu::from_px(1.25)).expect("valid fractional scale"),
     ));
     let root = tree.root();
-    tree.update_node_params(&root, stack(Axis::Y, 0.0, 0.0))
+    tree.update_node_params(&root, stack(Axis::Y, Lu::ZERO, Lu::ZERO))
         .expect("live compositor root");
     panel(&mut tree, &root);
 
-    let workspace = add(&mut tree, &root, stack(Axis::X, 7.5, 6.5));
+    let workspace = add(&mut tree, &root, stack(Axis::X, Lu::from_px(7.5), Lu::from_px(6.5)));
     let columns: [ChildId; 4] =
-        std::array::from_fn(|_| add(&mut tree, &workspace, stack(Axis::Y, 5.5, 0.0)));
+        std::array::from_fn(|_| add(&mut tree, &workspace, stack(Axis::Y, Lu::from_px(5.5), Lu::ZERO)));
     let apps = [
         "Terminal", "Editor", "Browser", "Files", "Preview", "Monitor",
     ];
     let windows: [[ChildId; 6]; 4] = std::array::from_fn(|column| {
         std::array::from_fn(|row| {
-            let window = add(&mut tree, &columns[column], stack(Axis::Y, 0.0, 0.0));
+            let window = add(&mut tree, &columns[column], stack(Axis::Y, Lu::ZERO, Lu::ZERO));
             decorate(&mut tree, &window, format!("{} {}", apps[row], column + 1));
             window
         })
@@ -114,10 +115,10 @@ fn tiled_workspace() -> Case {
         &mut tree,
         &root,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(34.0)),
+            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(34))),
             children_layout: ChildrenLayout::Sequence {
                 axis: Axis::X,
-                spacing: 7.0,
+                spacing: Lu::px(7),
                 arrange: Arrange::Center,
                 lines: None,
             },
@@ -129,13 +130,13 @@ fn tiled_workspace() -> Case {
             &mut tree,
             &dock,
             LayoutParams {
-                size: Xy::new_symm(Size::Pixels(24.0)),
+                size: Xy::new_symm(Size::Pixels(Lu::px(24))),
                 ..LayoutParams::DEFAULT
             },
         );
     }
 
-    let viewport = Xy::new(1600.5, 900.25);
+    let viewport = Xy::new(Lu::from_px(1600.5), Lu::from_px(900.25));
     let split = windows[0][0].clone();
     Case {
         name: "compositor/tiled_split_resize",
@@ -149,7 +150,7 @@ fn tiled_workspace() -> Case {
             tree.update_node_params(&split, params)
                 .expect("resize tiling split");
             if phase < 3 {
-                Xy::new(1440.25, 900.25)
+                Xy::new(Lu::from_px(1440.25), Lu::from_px(900.25))
             } else {
                 viewport
             }
@@ -158,36 +159,36 @@ fn tiled_workspace() -> Case {
 }
 
 fn floating_workspace() -> Case {
-    const DRAG: [(f32, f32); 8] = [
-        (464.25, 229.5),
-        (575.5, 280.25),
-        (737.25, 352.75),
-        (1035.5, 529.25),
-        (1052.75, 605.5),
-        (897.25, 474.25),
-        (644.75, 321.5),
-        (436.25, 201.5),
+    const DRAG: [(Lu, Lu); 8] = [
+        (Lu::from_px(464.25), Lu::from_px(229.5)),
+        (Lu::from_px(575.5), Lu::from_px(280.25)),
+        (Lu::from_px(737.25), Lu::from_px(352.75)),
+        (Lu::from_px(1035.5), Lu::from_px(529.25)),
+        (Lu::from_px(1052.75), Lu::from_px(605.5)),
+        (Lu::from_px(897.25), Lu::from_px(474.25)),
+        (Lu::from_px(644.75), Lu::from_px(321.5)),
+        (Lu::from_px(436.25), Lu::from_px(201.5)),
     ];
     let mut tree = LayoutTree::new();
     tree.set_pixel_scale(Some(
-        PixelScale::try_from(1.5).expect("valid fractional scale"),
+        PixelScale::try_from(Lu::from_px(1.5)).expect("valid fractional scale"),
     ));
     let root = tree.root();
     let surface_layer = add(&mut tree, &root, LayoutParams::DEFAULT);
     let windows: [ChildId; 18] = std::array::from_fn(|index| {
         let mut params = LayoutParams {
             size: Xy::new(
-                Size::Pixels(420.0 + (index % 3) as f32 * 36.25),
-                Size::Pixels(280.0 + (index % 4) as f32 * 18.5),
+                Size::Pixels(Lu::px(420) + Lu::px((index % 3) as i32) * Lu::from_px(36.25)),
+                Size::Pixels(Lu::px(280) + Lu::px((index % 4) as i32) * Lu::from_px(18.5)),
             ),
             anchor: Xy::new_symm(Anchor::Start),
             window_overflow: Xy::new_symm(WindowOverflow::Clamp),
-            ..stack(Axis::Y, 0.0, 0.0)
+            ..stack(Axis::Y, Lu::ZERO, Lu::ZERO)
         };
         set_position(
             &mut params,
-            90.25 + (index * 173 % 850) as f32,
-            55.5 + (index * 73 % 475) as f32,
+            Lu::from_px(90.25) + Lu::px((index * 173 % 850) as i32),
+            Lu::from_px(55.5) + Lu::px((index * 73 % 475) as i32),
         );
         let window = add(&mut tree, &surface_layer, params);
         decorate(&mut tree, &window, format!("Client {}", index + 1));
@@ -200,18 +201,18 @@ fn floating_workspace() -> Case {
         &mut tree,
         &overlay,
         LayoutParams {
-            size: Xy::new(Size::Pixels(210.0), Size::Pixels(105.0)),
+            size: Xy::new(Size::Pixels(Lu::px(210)), Size::Pixels(Lu::px(105))),
             anchor: Xy::new_symm(Anchor::Start),
             window_overflow: Xy::new_symm(WindowOverflow::Flip),
             disabled: true,
-            ..stack(Axis::Y, 5.0, 8.0)
+            ..stack(Axis::Y, Lu::px(5), Lu::px(8))
         },
     );
     for item in ["Move to workspace", "Always on top", "Close window"] {
         label(&mut tree, &popup, item);
     }
 
-    let viewport = Xy::new(1440.0, 900.0);
+    let viewport = Xy::new(Lu::px(1440), Lu::px(900));
     let dragged = windows[2].clone();
     let following = windows[3].clone();
     Case {
@@ -240,7 +241,7 @@ fn floating_workspace() -> Case {
             if show_popup || !params.disabled {
                 params.disabled = !show_popup;
                 if show_popup {
-                    set_position(&mut params, x + 205.25, y + 194.5);
+                    set_position(&mut params, x + Lu::from_px(205.25), y + Lu::from_px(194.5));
                 }
                 tree.update_node_params(&popup, params)
                     .expect("update compositor menu");

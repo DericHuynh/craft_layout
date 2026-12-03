@@ -1039,9 +1039,9 @@ pub(crate) fn content_sized(params: &LayoutParams, axis: Axis) -> bool {
 fn size_of(length: Length, viewport: f32) -> Option<Size> {
     match length {
         Length::Auto => None,
-        Length::Px(value) => Some(Size::Pixels(value)),
-        Length::Frac(fraction) => Some(Size::Frac(fraction)),
-        Length::Screen => Some(Size::Pixels(viewport)),
+        Length::Px(value) => Some(Size::Pixels(crate::math::lu(value))),
+        Length::Frac(fraction) => Some(Size::Frac(crate::math::lu(fraction))),
+        Length::Screen => Some(Size::Pixels(crate::math::lu(viewport))),
         Length::Fit => Some(Size::FitContent),
         Length::Fill => Some(Size::Fill),
         Length::MinContent => Some(Size::MinContent),
@@ -1050,7 +1050,7 @@ fn size_of(length: Length, viewport: f32) -> Option<Size> {
 
 fn margin_of(value: MarginValue) -> Margin {
     match value {
-        MarginValue::Px(value) => Margin::px(value).unwrap_or(Margin::ZERO),
+        MarginValue::Px(value) => Margin::px(crate::math::lu(value)).unwrap_or(Margin::ZERO),
         // An `auto` margin centers or pushes across a sequence (by the item's
         // alignment, set where it is placed); as a length it is zero.
         MarginValue::Auto => Margin::ZERO,
@@ -1088,8 +1088,8 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
     // half its shorter side, whichever that is.
     let outline = if !style.radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
         else if style.corners == 2.0 && style.radius.iter().all(|&r| r >= 9999.0) { craft_layout::Outline::Capsule }
-        else if style.corners == 2.0 { craft_layout::Outline::Rounded(style.radius) }
-        else { craft_layout::Outline::Superellipse(style.radius, style.corners) };
+        else if style.corners == 2.0 { craft_layout::Outline::Rounded((style.radius).map(crate::math::lu)) }
+        else { craft_layout::Outline::Superellipse((style.radius).map(crate::math::lu), crate::math::lu(style.corners)) };
     params.contour_spacing = style.contour_spacing;
     if style.containment != craft_layout::Containment::Box {
         params.containment = style.containment;
@@ -1104,7 +1104,7 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
             && params.size.x == Size::FitContent && matches!(params.min_size.x, None | Some(Size::MinContent)) && style.aspect.is_none()
             && params.size.y == Size::FitContent && params.min_size.y.is_none()
         {
-            params.min_size.x = Some(Size::AspectRatio(1.0));
+            params.min_size.x = Some(Size::AspectRatio(craft_layout::Lu::ONE));
         }
     }
     // Its contour-spaced siblings read its shape.
@@ -1126,8 +1126,8 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
 pub(crate) fn axis_map(linear: craft_layout::Linear) -> Option<bool> {
     let unit = |v: f32| v == 1.0 || v == -1.0;
     let (a, b, c, d) = (linear.a, linear.b, linear.c, linear.d);
-    if unit(a) && unit(d) && b == 0.0 && c == 0.0 { Some(false) }
-    else if unit(b) && unit(c) && a == 0.0 && d == 0.0 { Some(true) }
+    if unit(crate::math::px(a)) && unit(crate::math::px(d)) && b == craft_layout::Lu::ZERO && c == craft_layout::Lu::ZERO { Some(false) }
+    else if unit(crate::math::px(b)) && unit(crate::math::px(c)) && a == craft_layout::Lu::ZERO && d == craft_layout::Lu::ZERO { Some(true) }
     else { None }
 }
 
@@ -1137,7 +1137,7 @@ fn leaf_params(style: &Style, context: &ParamsContext) -> LayoutParams {
     let mut params = LayoutParams::DEFAULT;
     if context.kind == NodeKind::Anchor {
         params.disabled = true;
-        params.size = Xy::new(Size::Pixels(0.0), Size::Pixels(0.0));
+        params.size = Xy::new(Size::Pixels(craft_layout::Lu::ZERO), Size::Pixels(craft_layout::Lu::ZERO));
         return params;
     }
     params.disabled = context.hidden || style.display == Display::Hidden;
@@ -1203,19 +1203,19 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
     params.children_layout = match (style.display, style.main_axis()) {
         (Display::Grid, _) => ChildrenLayout::Grid {
             columns: style.grid_columns.or(style.grid_areas.as_ref().map(|areas| MainAxisCellSize::Count(areas.columns() as u32))).unwrap_or(MainAxisCellSize::Count(1)),
-            spacing_x: gap.x,
-            spacing_y: gap.y,
+            spacing_x: crate::math::lu(gap.x),
+            spacing_y: crate::math::lu(gap.y),
             main_axis: Axis::X,
             backfill: false,
             lanes: style.lanes,
         },
         (Display::Block | Display::Flex, Some(axis)) if style.wrap => {
             let lines = craft_layout::Lines {
-                gap: gap[axis.other()], balance: style.wrap_lines.balance, last_line: style.wrap_lines.last_line,
+                gap: crate::math::lu(gap[axis.other()]), balance: style.wrap_lines.balance, last_line: style.wrap_lines.last_line,
             };
-            ChildrenLayout::Sequence { axis, arrange, spacing: gap[axis], lines: Some(lines) }
+            ChildrenLayout::Sequence { axis, arrange, spacing: crate::math::lu(gap[axis]), lines: Some(lines) }
         }
-        (_, Some(axis)) => ChildrenLayout::Sequence { axis, arrange, spacing: gap[axis], lines: None },
+        (_, Some(axis)) => ChildrenLayout::Sequence { axis, arrange, spacing: crate::math::lu(gap[axis]), lines: None },
         (_, None) => ChildrenLayout::Free,
     };
     if style.reverse
@@ -1226,10 +1226,11 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
 }
 
 /// Padding and border, left and right then top and bottom.
-fn padding_of(style: &Style) -> Xy<[f32; 2]> {
+fn padding_of(style: &Style) -> Xy<[craft_layout::Lu; 2]> {
     let [top, right, bottom, left] = style.padding;
     let [border_top, border_right, border_bottom, border_left] = style.border;
-    Xy::new([left + border_left, right + border_right], [top + border_top, bottom + border_bottom])
+    let lu = crate::math::lu;
+    Xy::new([lu(left + border_left), lu(right + border_right)], [lu(top + border_top), lu(bottom + border_bottom)])
 }
 
 /// The base translation: the element's arrangement, sizes, bounds, padding,
@@ -1254,7 +1255,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         _ => TextContent::None,
     };
     if style.grow > 0.0 {
-        params.fill_weight = style.grow;
+        params.fill_weight = crate::math::lu(style.grow);
     }
     let (start, span) = areas::lower(&style.grid_place, style.col_span, parent.and_then(|parent| parent.grid_areas.as_deref()));
     params.grid_span = Xy::new(span[0], span[1]);
@@ -1326,9 +1327,9 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
 fn proportion(params: &mut LayoutParams, style: &Style) {
     if let Some(ratio) = style.aspect {
         if style.height == Length::Auto {
-            params.size.y = Size::AspectRatio(ratio);
+            params.size.y = Size::AspectRatio(crate::math::lu(ratio));
         } else if style.width == Length::Auto {
-            params.size.x = Size::AspectRatio(ratio);
+            params.size.x = Size::AspectRatio(crate::math::lu(ratio));
         }
     }
 }
@@ -1360,11 +1361,11 @@ fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
                 continue;
             }
             let (position, anchor) = match (start, end) {
-                (Some(Inset::Px(value)), _) => (Pos::Pixels(value), Anchor::Start),
-                (Some(Inset::Frac(fraction)), _) => (Pos::Frac(fraction), Anchor::Start),
+                (Some(Inset::Px(value)), _) => (Pos::Pixels(crate::math::lu(value)), Anchor::Start),
+                (Some(Inset::Frac(fraction)), _) => (Pos::Frac(crate::math::lu(fraction)), Anchor::Start),
                 // From the far side, as CSS `right` and `bottom`.
-                (None, Some(Inset::Px(value))) => (Pos::PixelsFromEnd(value), Anchor::End),
-                (None, Some(Inset::Frac(fraction))) => (Pos::Frac(1.0 - fraction), Anchor::End),
+                (None, Some(Inset::Px(value))) => (Pos::PixelsFromEnd(crate::math::lu(value)), Anchor::End),
+                (None, Some(Inset::Frac(fraction))) => (Pos::Frac(crate::math::lu(1.0 - fraction)), Anchor::End),
                 (None, None) => (Pos::Start, Anchor::Start),
             };
             params.position[axis] = position;

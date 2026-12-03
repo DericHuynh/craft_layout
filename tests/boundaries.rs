@@ -6,7 +6,7 @@
 use craft_layout::*;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
-fn fixed(w: f32, h: f32) -> LayoutParams {
+fn fixed(w: Lu, h: Lu) -> LayoutParams {
     LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..LayoutParams::DEFAULT }
 }
 
@@ -14,10 +14,10 @@ fn fixed(w: f32, h: f32) -> LayoutParams {
 fn a_fixed_box_in_a_fixed_free_parent_is_a_boundary() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let panel = NodeId::from(tree.add_node(&root, fixed(300.0, 200.0)).unwrap());
-    let card = NodeId::from(tree.add_node(&panel, fixed(100.0, 50.0)).unwrap());
-    tree.add_node(&card, LayoutParams { size: Xy::new(Size::FitContent, Size::Pixels(10.0)), ..LayoutParams::DEFAULT }).unwrap();
-    tree.solve_layout(Xy::new(400.0, 400.0)).unwrap();
+    let panel = NodeId::from(tree.add_node(&root, fixed(Lu::px(300), Lu::px(200))).unwrap());
+    let card = NodeId::from(tree.add_node(&panel, fixed(Lu::px(100), Lu::px(50))).unwrap());
+    tree.add_node(&card, LayoutParams { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+    tree.solve_layout(Xy::new(Lu::px(400), Lu::px(400))).unwrap();
     assert_eq!(tree.relayout_boundary(&card).unwrap(), Some(true));
     assert_eq!(tree.relayout_boundary(&root).unwrap(), Some(true));
 }
@@ -28,12 +28,12 @@ fn a_child_its_parent_fits_is_not_a_boundary() {
     let root = tree.root();
     let fit = LayoutParams {
         size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         ..LayoutParams::DEFAULT
     };
     let column = NodeId::from(tree.add_node(&root, fit).unwrap());
-    let row = NodeId::from(tree.add_node(&column, fixed(100.0, 20.0)).unwrap());
-    tree.solve_layout(Xy::new(400.0, 400.0)).unwrap();
+    let row = NodeId::from(tree.add_node(&column, fixed(Lu::px(100), Lu::px(20))).unwrap());
+    tree.solve_layout(Xy::new(Lu::px(400), Lu::px(400))).unwrap();
     assert_eq!(tree.relayout_boundary(&row).unwrap(), Some(false));
 }
 
@@ -41,13 +41,13 @@ fn random_params(rng: &mut StdRng, depth: u32) -> LayoutParams {
     let size = |rng: &mut StdRng| match rng.random_range(0..5) {
         0 => Size::FitContent,
         1 => Size::Fill,
-        _ => Size::Pixels(rng.random_range(5..120) as f32 + 0.5),
+        _ => Size::Pixels(Lu::px(rng.random_range(5..120) as i32) + Lu::HALF),
     };
     let children_layout = if depth > 3 { ChildrenLayout::Free } else {
         match rng.random_range(0..3) {
             0 => ChildrenLayout::Free,
-            1 => ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 2.0, lines: None },
-            _ => ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Center, spacing: 1.0, lines: None },
+            1 => ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(2), lines: None },
+            _ => ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Center, spacing: Lu::ONE, lines: None },
         }
     };
     LayoutParams { size: Xy::new(size(rng), size(rng)), children_layout, ..LayoutParams::DEFAULT }
@@ -89,7 +89,7 @@ fn edits_inside_a_boundary_stay_inside() {
             let child = NodeId::from(tree.add_node(&parent, random_params(&mut rng, depth + 1)).unwrap());
             nodes.push((child, depth + 1));
         }
-        tree.solve_layout(Xy::new(500.0, 400.0)).unwrap();
+        tree.solve_layout(Xy::new(Lu::px(500), Lu::px(400))).unwrap();
         for (candidate, _) in nodes.clone() {
             if candidate == root || tree.relayout_boundary(&candidate).unwrap() != Some(true) {
                 continue;
@@ -106,7 +106,7 @@ fn edits_inside_a_boundary_stay_inside() {
                 new.size = old.size;
             }
             tree.update_node_params(&target, new).unwrap();
-            tree.solve_layout(Xy::new(500.0, 400.0)).unwrap();
+            tree.solve_layout(Xy::new(Lu::px(500), Lu::px(400))).unwrap();
             // The edit may change what the boundary reads (a Fill child its
             // fitting parent skips becomes one it measures): the claim is
             // for a boundary that stays one.
@@ -119,7 +119,7 @@ fn edits_inside_a_boundary_stay_inside() {
                 }
             }
             tree.update_node_params(&target, old).unwrap();
-            tree.solve_layout(Xy::new(500.0, 400.0)).unwrap();
+            tree.solve_layout(Xy::new(Lu::px(500), Lu::px(400))).unwrap();
         }
     }
     assert!(kept > 20, "edits that keep a boundary: {kept}");

@@ -47,7 +47,7 @@ impl TreeAdapter for Vecs {
     fn node_layout_data(&self, node: usize) -> &NodeLayoutData { &self.data[node] }
     fn node_layout_data_mut(&mut self, node: usize) -> &mut NodeLayoutData { &mut self.data[node] }
     fn layout_data(&mut self) -> &mut LayoutData<usize> { &mut self.layout }
-    fn measure_content(&mut self, _: usize, _: ContentMeasureInput) -> Xy<f32> { Xy::new(0.0, 0.0) }
+    fn measure_content(&mut self, _: usize, _: ContentMeasureInput) -> Xy<Lu> { Xy::new(Lu::ZERO, Lu::ZERO) }
     fn write_output_rect(&mut self, node: usize, absolute: XyRect, _: XyRect) { self.output[node] = Some(absolute); }
 }
 
@@ -55,19 +55,19 @@ fn item(rng: &mut StdRng) -> LayoutParams {
     let size = |rng: &mut StdRng| match rng.random_range(0..4) {
         0 => Size::Fill,
         1 => Size::FitContent,
-        _ => Size::Pixels(rng.random_range(8..60) as f32 + 0.25),
+        _ => Size::Pixels(Lu::px(rng.random_range(8..60) as i32) + Lu::from_px(0.25)),
     };
     LayoutParams { size: Xy::new(size(rng), size(rng)), ..LayoutParams::DEFAULT }
 }
 
 #[test]
 fn depth_first_and_scheduled_agree_on_width_grids() {
-    let window = Xy::new(320.0, 500.0);
+    let window = Xy::new(Lu::px(320), Lu::px(500));
     for seed in 0..40u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let grid = LayoutParams {
             size: Xy::new(Size::Fill, Size::FitContent),
-            children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Width(rng.random_range(5..12) as f32 * 10.0), spacing_x: 4.0, spacing_y: 2.5, main_axis: if rng.random_bool(0.5) { Axis::X } else { Axis::Y }, backfill: false, lanes: false },
+            children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Width(Lu::px(rng.random_range(5..12) as i32) * Lu::px(10)), spacing_x: Lu::px(4), spacing_y: Lu::from_px(2.5), main_axis: if rng.random_bool(0.5) { Axis::X } else { Axis::Y }, backfill: false, lanes: false },
             ..LayoutParams::DEFAULT
         };
         let items: Vec<LayoutParams> = (0..rng.random_range(3..20)).map(|_| item(&mut rng)).collect();

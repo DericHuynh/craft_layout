@@ -165,7 +165,7 @@ fn min_w_content_keeps_stretched_children_stretched() {
 fn grid_cols_take_a_track_template() {
     {
         let app = Harness::rx(1000.0, 200.0, |cx| {
-        let tracks = GridTemplate::list(&[Track::px(100.0), Track::fr(1.0), Track::fr(3.0)]).unwrap();
+        let tracks = GridTemplate::list(&[Track::px(craft_layout::Lu::px(100)), Track::fr(craft_layout::Lu::ONE), Track::fr(craft_layout::Lu::px(3))]).unwrap();
                 let view: View<'_> = grid()
             .w(px(500.0))
             .gap(px(10.0))

@@ -22,15 +22,12 @@ HARNESSES = (
 PRELUDE = """
 use crate::*;
 pub(crate) trait Bits { fn matches_bits(&self, other: &Self) -> bool; }
-impl Bits for f32 {
-    fn matches_bits(&self, other: &Self) -> bool { self.to_bits() == other.to_bits() }
-}
 macro_rules! scalar {
     ($($t:ty),*) => { $(impl Bits for $t {
         fn matches_bits(&self, other: &Self) -> bool { self == other }
     })* };
 }
-scalar!(bool, u8, u16, u32);
+scalar!(bool, u8, u16, u32, i64);
 impl<T: Bits> Bits for Option<T> {
     fn matches_bits(&self, other: &Self) -> bool {
         match (self,other) { (None,None) => true, (Some(a),Some(b)) => a.matches_bits(b), _ => false }
@@ -42,7 +39,7 @@ impl<T: Bits, const N:usize> Bits for [T;N] {
 """
 HARNESS = """
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(40)]
 fn agrees_on_every_field() {
     let left: LayoutParams = kani::any();
     let right: LayoutParams = kani::any();

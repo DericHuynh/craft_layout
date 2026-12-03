@@ -10,6 +10,7 @@ use std::hint::black_box;
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
+use craft_layout::Lu;
 
 const DEFAULT_FRAMES: usize = 120;
 const WARMUP_FRAMES: usize = 24;
@@ -20,13 +21,13 @@ const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [
 static SCHEDULED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/workloads.txt");
 
-type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<f32>;
+type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<Lu>;
 
 struct Case {
     name: &'static str,
     period: usize,
     tree: LayoutTree<String>,
-    viewport: Xy<f32>,
+    viewport: Xy<Lu>,
     edit: Box<Edit>,
 }
 
@@ -49,7 +50,7 @@ impl Case {
 #[derive(Debug, PartialEq, Eq)]
 struct NodeOutput {
     children: usize,
-    edges: Option<[u32; 4]>,
+    edges: Option<[i64; 4]>,
 }
 
 fn snapshot(tree: &LayoutTree<String>) -> Vec<NodeOutput> {
@@ -60,7 +61,7 @@ fn snapshot(tree: &LayoutTree<String>) -> Vec<NodeOutput> {
             Ok(rect) => {
                 let edges = [rect.x[0], rect.x[1], rect.y[0], rect.y[1]];
                 assert!(edges.iter().all(|edge| edge.is_finite()), "{id:?} {rect:?}");
-                Some(edges.map(f32::to_bits))
+                Some(edges.map(Lu::units))
             }
             Err(TreeError::LayoutUnavailable) => None,
             Err(error) => panic!("could not inspect {id:?}: {error}"),
@@ -185,8 +186,8 @@ fn run(
 fn frame_hash(tree: &LayoutTree<String>) -> u64 {
     let mut state = 0xcbf2_9ce4_8422_2325u64;
     for node in snapshot(tree) {
-        let edges = node.edges.map_or([u32::MAX; 4], |edges| edges);
-        for word in std::iter::once(node.children as u32).chain(edges) {
+        let edges = node.edges.map_or([i64::MIN; 4], |edges| edges);
+        for word in std::iter::once(node.children as i64).chain(edges) {
             for byte in word.to_le_bytes() {
                 state ^= u64::from(byte);
                 state = state.wrapping_mul(0x0100_0000_01b3);

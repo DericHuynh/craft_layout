@@ -109,7 +109,7 @@ impl Cursor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SizeInput {
     Constant(crate::units::Word),
-    StackShare { parent: u32, weight: u32 },
+    StackShare { parent: u32, weight: u64 },
     ParentFillMargins { parent: u32, margins: [crate::units::Word; 2] },
 }
 
@@ -164,12 +164,12 @@ fn get_style(frame: &Frame, row: usize) -> Option<Style> {
             arrange: Arrange::Start,
             spacing,
             lines: None,
-        } => (if axis == Axis::X { Flow::X } else { Flow::Y }, crate::units::from_px(spacing)),
+        } => (if axis == Axis::X { Flow::X } else { Flow::Y }, (spacing)),
         _ => return None,
     };
     Some(Style {
         flow,
-        padding: [crate::units::from_px(params.padding.x[0]), crate::units::from_px(params.padding.y[0])],
+        padding: [(params.padding.x[0]), (params.padding.y[0])],
         spacing,
     })
 }
@@ -607,7 +607,7 @@ fn emit_edges<A: Kernel<NodeId = NodeKey>>(
         raw[0].map(|value| value - left),
         raw[1].map(|value| value - top),
     ]);
-    source.write_output_rect(key, Xy::new(x.map(crate::units::to_f32), y.map(crate::units::to_f32)), Xy::new(local_x.map(crate::units::to_f32), local_y.map(crate::units::to_f32)));
+    source.write_output_rect(key, Xy::new(x, y), Xy::new(local_x, local_y));
 }
 
 impl Frame {

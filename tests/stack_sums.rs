@@ -8,7 +8,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 fn column() -> LayoutParams {
     LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 1.5, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::from_px(1.5), lines: None },
         ..LayoutParams::DEFAULT
     }
 }
@@ -16,15 +16,15 @@ fn column() -> LayoutParams {
 fn row(rng: &mut StdRng) -> LayoutParams {
     let height = match rng.random_range(0..10) {
         0 => Size::FitContent,
-        1 => Size::Frac(0.01),
-        _ => Size::Pixels(rng.random_range(10..40) as f32 + 0.3),
+        1 => Size::Frac(Lu::from_px(0.01)),
+        _ => Size::Pixels(Lu::px(rng.random_range(10..40) as i32) + Lu::from_px(0.3)),
     };
     let mut p = LayoutParams { size: Xy::new(Size::Fill, height), ..LayoutParams::DEFAULT };
     if rng.random_range(0..4) == 0 {
-        p.margin.y = [Margin::px(rng.random_range(0..5) as f32 * 0.7).unwrap(), Margin::px(1.0).unwrap()];
+        p.margin.y = [Margin::px(Lu::px(rng.random_range(0..5) as i32) * Lu::from_px(0.7)).unwrap(), Margin::px(Lu::ONE).unwrap()];
     }
     if rng.random_range(0..8) == 0 {
-        p.min_size.y = Some(Size::Pixels(15.0));
+        p.min_size.y = Some(Size::Pixels(Lu::px(15)));
     }
     p
 }
@@ -53,8 +53,8 @@ fn check_seek(tree: &LayoutTree<()>, col: &NodeId, rows: &[ChildId], seed: u64, 
     for row in rows {
         let row = NodeId::from(row.clone());
         let Ok(r) = tree.layout(&row) else { continue };
-        if r.y[1] - r.y[0] < 2.0 { continue; }
-        let mid = (r.y[0] + r.y[1]) / 2.0 - origin;
+        if r.y[1] - r.y[0] < Lu::px(2) { continue; }
+        let mid = (r.y[0] + r.y[1]) / Lu::px(2) - origin;
         if let Some(found) = tree.stack_child_at(col, mid).unwrap() {
             assert_eq!(found, row, "seed {seed} step {step}: offset {mid}");
             answered += 1;
@@ -65,7 +65,7 @@ fn check_seek(tree: &LayoutTree<()>, col: &NodeId, rows: &[ChildId], seed: u64, 
 
 #[test]
 fn a_long_column_under_random_edits_matches_a_scheduled_solve() {
-    let window = Xy::new(400.0, 600.0);
+    let window = Xy::new(Lu::px(400), Lu::px(600));
     let mut answered = 0;
     for seed in 0..6u64 {
         let mut rng = StdRng::seed_from_u64(seed);
@@ -78,7 +78,7 @@ fn a_long_column_under_random_edits_matches_a_scheduled_solve() {
         let mut p = column();
         p.size.y = Size::FitContent;
         tree.update_node_params(&inner, p).unwrap();
-        for _ in 0..40 { tree.add_node(&inner, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(3.25)), ..LayoutParams::DEFAULT }).unwrap(); }
+        for _ in 0..40 { tree.add_node(&inner, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::from_px(3.25))), ..LayoutParams::DEFAULT }).unwrap(); }
         tree.solve_layout(window).unwrap();
         for step in 0..150 {
             match rng.random_range(0..9) {
@@ -89,7 +89,7 @@ fn a_long_column_under_random_edits_matches_a_scheduled_solve() {
                 5 => { let at = rng.random_range(0..rows.len()); let mut p = *tree.params(&rows[at]).unwrap(); p.disabled = !p.disabled; tree.update_node_params(&rows[at], p).unwrap(); }
                 6 => { let a = rng.random_range(4..rows.len()); let b = rng.random_range(4..rows.len()); if a != b { tree.move_node(&rows[a], Destination::Before(&rows[b])).unwrap(); } }
                 7 => tree.invalidate(),
-                _ => { let w = rng.random_range(200..500) as f32; tree.solve_layout(Xy::new(w, 600.0)).unwrap(); }
+                _ => { let w = Lu::px(rng.random_range(200..500) as i32); tree.solve_layout(Xy::new(w, Lu::px(600))).unwrap(); }
             }
             tree.solve_layout(window).unwrap();
             let mut fresh = tree.clone();
@@ -109,13 +109,13 @@ fn a_long_column_under_random_edits_matches_a_scheduled_solve() {
 /// visibility toggle (the sums keep the rows' order).
 #[test]
 fn seeks_in_a_long_column_find_each_row() {
-    let window = Xy::new(400.0, 600.0);
+    let window = Xy::new(Lu::px(400), Lu::px(600));
     let mut answered = 0;
     for seed in 0..6u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let fixed = |rng: &mut StdRng| {
             let mut p = row(rng);
-            if matches!(p.size.y, Size::Frac(_)) { p.size.y = Size::Pixels(12.0); }
+            if matches!(p.size.y, Size::Frac(_)) { p.size.y = Size::Pixels(Lu::px(12)); }
             p
         };
         let mut tree = LayoutTree::<()>::new();

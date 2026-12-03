@@ -240,7 +240,7 @@ impl GridMemo {
     pub(super) fn prepare_output(
         &mut self,
         window: Xy<Num>,
-        scale: Option<f32>,
+        scale: Option<Num>,
     ) -> Option<GridOutput<'_>> {
         let index = self.output_index.take()?;
         if scale.is_some() || !window.x.is_finite() || !window.y.is_finite() {
@@ -367,5 +367,5 @@ fn finite(rectangle: XyRect) -> bool {
     [rectangle.x, rectangle.y]
         .into_iter()
         .flatten()
-        .all(f32::is_finite)
+        .all(Num::is_finite)
 }

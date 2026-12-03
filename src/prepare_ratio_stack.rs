@@ -36,9 +36,9 @@ fn no_bounds(params: &LayoutParams) -> bool {
 pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
     let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
-    let spacing = T::Float::length(spacing);
+    let spacing = spacing;
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
-    let (width, height) = (T::Float::length(width), T::Float::length(height));
+    let (width, height) = ((width), (height));
     if !no_bounds(params) || !T::Float::finite(width) || !T::Float::finite(height) { return None; }
     let first = tree.first(parent)?;
     let available = match axis {
@@ -94,7 +94,7 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         let unsupported = params.disabled | params.free_placement | params.reframed() | !no_bounds(params)
             | !crate::arrangement::lineless(&params.children_layout);
         if unsupported || tree.first(child).is_some() { return None; }
-        let cross_size = T::Float::scale(available, fraction);
+        let cross_size = T::Float::multiply(available, fraction);
         let main_size = aspect_size::<T::Float>(main, cross_size, ratio);
         if !T::Float::finite(cross_size) | !T::Float::finite(main_size) { return None; }
         if crate::declarations::grid_searched(params) { flags |= NodeFlags::GRID_SPANS; }

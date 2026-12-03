@@ -162,12 +162,12 @@ fn next_child<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opt
 ))]
 fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) -> Option<&LayoutParams> {
     let p = tree.params(child);
-    if UNIT && T::Float::declared_bits(p.fill_weight) != T::Float::declared_bits(1.0) { return None; }
+    if UNIT && T::Float::bits(p.fill_weight) != T::Float::bits(Num::ONE) { return None; }
     if p.disabled || p.free_placement || p.reframed() || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
         || !no_bounds(p) || !zero_margins(p)
         || !crate::arrangement::lineless(&p.children_layout)
         || crate::declarations::grid_searched(p)
-        || (!UNIT && !T::Float::positive(T::Float::length(p.fill_weight)))
+        || (!UNIT && !T::Float::positive(p.fill_weight))
         || tree.first(child).is_some()
     {
         return None;
@@ -423,14 +423,14 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
 #[cfg_attr(verus_keep_ghost, verus_spec(size =>
     ensures size.is_some() ==> aligned_leaf(*params, cross),
         size.is_some() ==> match (params.size.x, params.size.y) {
-        (Size::Pixels(x), Size::Pixels(y)) => size == Some([F::length_value(x), F::length_value(y)]),
+        (Size::Pixels(x), Size::Pixels(y)) => size == Some([(x), (y)]),
         _ => false,
     },
     no_unwind
 ))]
 fn fixed_size<F: FrameFloat>(params: &LayoutParams, cross: Axis) -> Option<[Num; 2]> {
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
-    let (width, height) = (F::length(width), F::length(height));
+    let (width, height) = ((width), (height));
     if params.disabled || params.free_placement || params.reframed() || !no_bounds(params) || !zero_margins(params)
         || !crate::arrangement::lineless(&params.children_layout)
         || crate::declarations::grid_searched(params)
@@ -608,8 +608,8 @@ fn prepare_two<T: Records + ?Sized>(
         assert(second != first);
         assert(exact_pair(tree.order(), parent));
     }
-    let aw = T::Float::length(a.fill_weight);
-    let bw = T::Float::length(b.fill_weight);
+    let aw = a.fill_weight;
+    let bw = b.fill_weight;
     let total = T::Float::add(T::Float::add(Num::ZERO, aw), bw);
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, Num::ZERO, total);
@@ -642,14 +642,14 @@ fn prepare_two<T: Records + ?Sized>(
 pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
     let ChildrenLayout::Sequence { axis, spacing, arrange, lines: None } = params.children_layout else { return None; };
-    let spacing = T::Float::length(spacing);
+    let spacing = spacing;
     let forward = !params.children_origin_flipped.x && !params.children_origin_flipped.y
         && matches!(arrange, Arrange::Start);
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
-    let (width, height) = (T::Float::length(width), T::Float::length(height));
+    let (width, height) = ((width), (height));
     let [left, right] = params.padding.x;
     let [top, bottom] = params.padding.y;
-    if !T::Float::is_zero(spacing) || left != 0.0 || right != 0.0 || top != 0.0 || bottom != 0.0 || !no_bounds(params)
+    if !T::Float::is_zero(spacing) || left.0 != 0 || right.0 != 0 || top.0 != 0 || bottom.0 != 0 || !no_bounds(params)
         || !T::Float::positive(width) || !T::Float::positive(height) || !T::Float::finite(width) || !T::Float::finite(height)
     {
         return None;
@@ -706,7 +706,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
         decreases remaining(tree.order(), parent, next),
     ))]
     while let Some(child) = next {
-        let weight = T::Float::length(eligible_leaf::<T, false>(tree, child)?.fill_weight);
+        let weight = eligible_leaf::<T, false>(tree, child)?.fill_weight;
         count = count.saturating_add(1);
         total = T::Float::add(total, weight);
         max_weight = T::Float::max(max_weight, weight);
@@ -746,7 +746,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
             }
         }
         let params = tree.params(child);
-        let value = T::Float::multiply(share, T::Float::length(params.fill_weight));
+        let value = T::Float::multiply(share, params.fill_weight);
         pair = pair && matches!(*params.position.component(cross_axis), Pos::Start);
         let mut data = base;
         data.publish_axis(axis, value, value, 3);
@@ -793,7 +793,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
 #[cfg(all(test, not(verus_keep_ghost)))]
 #[test]
 fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
-    use crate::{LayoutData, Kernel, Xy, XyRect, place::Place, sizing_pass, vec_memory::RustVec};
+    use crate::{Lu, LayoutData, Kernel, Xy, XyRect, place::Place, sizing_pass, vec_memory::RustVec};
 
     const LEAVES: usize = 128;
 
@@ -802,11 +802,11 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
         params: [LayoutParams; 2],
         records: Vec<NodeLayoutData>,
         layout: LayoutData<usize>,
-        writes: Vec<(usize, [u32; 4], [u32; 4])>,
+        writes: Vec<(usize, [u64; 4], [u64; 4])>,
     }
 
-    fn words(rect: XyRect) -> [u32; 4] {
-        [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(f32::to_bits)
+    fn words(rect: XyRect) -> [u64; 4] {
+        [rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(Num::to_bits)
     }
 
     impl Kernel for Fixture {
@@ -826,14 +826,14 @@ fn uniform_leaf_queue_preserves_order_and_both_rectangles() {
 
     for (axis, fixed) in [(X, false), (Y, false), (X, true), (Y, true)] {
         let parent = LayoutParams {
-            size: Xy::new(Size::Pixels(95.0), Size::Pixels(103.25)),
-            children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: -0.0, lines: None },
-            padding: Xy::new_symm([-0.0, 0.0]),
+            size: Xy::new(Size::Pixels(Lu::px(95)), Size::Pixels(Lu::from_px(103.25))),
+            children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+            padding: Xy::new_symm([Lu::ZERO, Lu::ZERO]),
             ..LayoutParams::DEFAULT
         };
         let leaf = LayoutParams {
             position: Xy::new_symm(Pos::Start),
-            size: if fixed { Xy::new(Size::Pixels(-0.0), Size::Pixels(5.75)) } else { Xy::new_symm(Size::Fill) },
+            size: if fixed { Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::from_px(5.75))) } else { Xy::new_symm(Size::Fill) },
             ..LayoutParams::DEFAULT
         };
         let mut tree = Fixture {

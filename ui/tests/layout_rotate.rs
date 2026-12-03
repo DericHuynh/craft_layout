@@ -86,9 +86,9 @@ fn an_arbitrary_rotation_takes_its_footprint_and_is_hit_on_its_shape() {
     });
     app.check_frames();
     app.frame(0.0);
-    let linear = craft_layout::Linear::rotation(30.0);
-    let fx = craft_layout::footprint(craft_layout::Outline::Rect, linear, [100.0, 20.0], false);
-    let fy = craft_layout::footprint(craft_layout::Outline::Rect, linear, [100.0, 20.0], true);
+    let linear = craft_layout::Linear::rotation(craft_layout::Lu::px(30));
+    let fx = craft_layout::footprint(craft_layout::Outline::Rect, linear, [craft_layout::Lu::px(100), craft_layout::Lu::px(20)], false).to_px() as f32;
+    let fy = craft_layout::footprint(craft_layout::Outline::Rect, linear, [craft_layout::Lu::px(100), craft_layout::Lu::px(20)], true).to_px() as f32;
     let after = app.harness().bounds(Ids::After);
     assert!((after.x - fx).abs() < 0.51, "the next sibling follows the footprint: {} vs {fx}", after.x);
     let t = app.harness().bounds(Ids::Turned);
@@ -132,10 +132,10 @@ fn a_scale_fit_rotates_fixed_aspect_content_into_its_parent() {
     });
     app.check_frames();
     app.frame(0.0);
-    let linear = craft_layout::Linear::rotation(30.0);
-    let [w, h] = craft_layout::aspect_area(linear, 2.0, [200.0, 100.0]);
-    let fx = craft_layout::footprint(craft_layout::Outline::Rect, linear, [w, h], false);
-    let fy = craft_layout::footprint(craft_layout::Outline::Rect, linear, [w, h], true);
+    let linear = craft_layout::Linear::rotation(craft_layout::Lu::px(30));
+    let [w, h] = craft_layout::aspect_area(linear, craft_layout::Lu::px(2), [craft_layout::Lu::px(200), craft_layout::Lu::px(100)]);
+    let fx = craft_layout::footprint(craft_layout::Outline::Rect, linear, [w, h], false).to_px() as f32;
+    let fy = craft_layout::footprint(craft_layout::Outline::Rect, linear, [w, h], true).to_px() as f32;
     let t = app.harness().bounds(Ids::Turned);
     assert!((t.width - fx).abs() < 1.01 && (t.height - fy).abs() < 1.01, "shown over its footprint: {t:?} vs [{fx}, {fy}]");
     assert!(t.width <= 200.5 && t.height <= 100.5, "inside its parent: {t:?}");

@@ -46,3 +46,16 @@ pub(crate) fn atan2(y: f32, x: f32) -> f32 {
 pub(crate) fn cos64(x: f64) -> f64 {
     libm::cos(x)
 }
+
+/// A UI length (pixels, as the style and paint code keep them) as a layout
+/// length, at the nearest unit; NaN is zero.
+#[inline(always)]
+pub(crate) fn lu(px: f32) -> craft_layout::Lu {
+    craft_layout::Lu::from_px(px as f64)
+}
+
+/// A layout length in UI pixels.
+#[inline(always)]
+pub(crate) fn px(length: craft_layout::Lu) -> f32 {
+    length.to_px() as f32
+}

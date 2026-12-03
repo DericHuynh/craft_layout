@@ -12,6 +12,8 @@
 //! measurement keeps that true.
 #![allow(unexpected_cfgs)]
 
+#[allow(unused_imports)]
+use crate::Lu;
 use crate::measurement::{Request, SizeBits};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -161,11 +163,11 @@ pub(super) fn key(input: &ContentMeasureInput) -> Request {
 
 #[cfg(not(verus_keep_ghost))]
 impl Entries {
-    pub(super) fn find(&self, request: Request) -> Option<Xy<f32>> {
-        self.lookup(request).map(|size| Xy::new(f32::from_bits(size.x), f32::from_bits(size.y)))
+    pub(super) fn find(&self, request: Request) -> Option<Xy<Lu>> {
+        self.lookup(request).map(|size| Xy::new(Lu::from_bits(size.x), Lu::from_bits(size.y)))
     }
 
-    pub(super) fn remember(&mut self, request: Request, size: Xy<f32>) {
+    pub(super) fn remember(&mut self, request: Request, size: Xy<Lu>) {
         self.insert(request, SizeBits { x: size.x.to_bits(), y: size.y.to_bits() });
     }
 }

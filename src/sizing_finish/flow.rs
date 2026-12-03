@@ -714,13 +714,13 @@ proof fn cross_extent_ignores_old_words<A: FlowShareModel + ?Sized>(
 
 pub(crate) proof fn matching_wrap_flow<A: FlowShareModel + ?Sized>(
     numeric: &A, full: &A, numeric_after: &A, full_after: &A,
-    slot: Request<A::Id>, axis: Axis, gap: f32, numeric_extent: Num, full_extent: Num,
+    slot: Request<A::Id>, axis: Axis, gap: Num, numeric_extent: Num, full_extent: Num,
 )
     requires same_cross_inputs(numeric, full, slot, axis),
         cross_writes_from(numeric, numeric_after, slot, axis, None),
         cross_writes_from(full, full_after, slot, axis, None),
-        cross_extent_and_words(numeric, numeric_after, slot, A::Float::length_value(gap), numeric_extent),
-        cross_extent_and_words(full, full_after, slot, A::Float::length_value(gap), full_extent),
+        cross_extent_and_words(numeric, numeric_after, slot, (gap), numeric_extent),
+        cross_extent_and_words(full, full_after, slot, (gap), full_extent),
     ensures numeric_extent == full_extent,
         numeric.wrap_words() == full.wrap_words() ==> numeric_after.wrap_words() == full_after.wrap_words(),
         numeric_after.wrap_effects().skip(numeric.wrap_effects().len() as int)
@@ -731,7 +731,7 @@ pub(crate) proof fn matching_wrap_flow<A: FlowShareModel + ?Sized>(
     let first = sizing_requests::child_at(cache_rows(numeric, slot), 0);
     if cache_rows(numeric, slot).len() > 0 { assert(sizing_requests::child_at(cache_rows(numeric, slot), 0) == first); }
     matching_cross_traces(numeric, full, slot, axis, first, left, right);
-    cross_extent_ignores_old_words::<A>(cache_rows(numeric, slot), numeric.wrap_words(), full.wrap_words(), left, A::Float::length_value(gap));
+    cross_extent_ignores_old_words::<A>(cache_rows(numeric, slot), numeric.wrap_words(), full.wrap_words(), left, (gap));
 }
 
 pub(crate) closed spec fn segment_fill_rows<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, axis: Axis,
@@ -747,7 +747,7 @@ pub(crate) closed spec fn segment_fill_rows<A: FlowShareModel + ?Sized>(access: 
             Some(fill::ChildTerms {
                 margins: [fill::FillNumber::new(A::MetricFloat::margin_value(margins[0])),
                           fill::FillNumber::new(A::MetricFloat::margin_value(margins[1]))],
-                terms: sizing_child::inputs_fill_terms::<A::ShareFloat>(inputs, vertical, A::Float::length_value(inputs.layout.fill_weight)),
+                terms: sizing_child::inputs_fill_terms::<A::ShareFloat>(inputs, vertical, (inputs.layout.fill_weight)),
             })
         }
     })
@@ -781,7 +781,7 @@ pub(crate) proof fn segment_rows_local<A: FlowShareModel + ?Sized>(a: &A, b: &A,
         if row.1 {
             let (x, y) = (child_inputs(a, row.0), child_inputs(b, row.0));
             assert(child_fill_data(a, b, row.0, vertical));
-            sizing_child::fill_terms_local::<A::ShareFloat>(x, y, vertical, A::Float::length_value(x.layout.fill_weight));
+            sizing_child::fill_terms_local::<A::ShareFloat>(x, y, vertical, (x.layout.fill_weight));
         }
     }
     assert(segment_fill_rows(a, slot, axis, first, stop) =~= segment_fill_rows(b, slot, axis, first, stop));
@@ -1663,8 +1663,8 @@ proof fn share_frame_rows<A: FlowShareModel + ?Sized>(before: &A, after: &A, slo
         ),
         match old(access).finish_layout(slot.node).children_layout {
             ChildrenLayout::Sequence { spacing, lines: Some(_), .. } => share_trace(old(access), slot, slot.axis(), share_inner(old(access), slot),
-                break_limit(old(access), slot, slot.axis(), sizing_requests::child_at(cache_rows(old(access), slot), 0), share_inner(old(access), slot), A::Float::length_value(spacing)),
-                A::Float::length_value(spacing),
+                break_limit(old(access), slot, slot.axis(), sizing_requests::child_at(cache_rows(old(access), slot), 0), share_inner(old(access), slot), (spacing)),
+                (spacing),
                 sizing_requests::child_at(cache_rows(old(access), slot), 0),
                 final(access).wrap_effects().skip(old(access).wrap_effects().len() as int), None),
             _ => true,
@@ -1685,7 +1685,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
     #[cfg(verus_keep_ghost)]
     proof! { empty_extension(access.wrap_effects(), |event| is_share_write(event)); }
     if let ChildrenLayout::Sequence { spacing, lines: Some(_), .. } = access.flow_layout(slot.node) {
-        let spacing = A::Float::length(spacing);
+        let spacing = spacing;
         let limit = line_limit(access, slot, axis, first, own, spacing);
         let mut first = first;
         #[cfg(verus_keep_ghost)]
@@ -1771,7 +1771,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
         match old(access).finish_layout(slot.node).children_layout {
             ChildrenLayout::Sequence { axis, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
                 &&& cross_writes_from(old(access), final(access), slot, axis, None)
-                &&& cross_extent_and_words(old(access), final(access), slot, A::Float::length_value(line_spacing), extent)
+                &&& cross_extent_and_words(old(access), final(access), slot, (line_spacing), extent)
                 &&& same_channel(old(access).wrap_words(), final(access).wrap_words(), wrap_metrics::Metric::Share)
             },
             _ => true,
@@ -1783,7 +1783,7 @@ pub(super) fn measure_flow<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
     proof! { empty_extension(access.wrap_effects(), |event| is_cross_write(event)); }
     match access.flow_layout(slot.node) {
         ChildrenLayout::Sequence { axis, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
-            let (spacing, line_spacing) = (A::Float::length(spacing), A::Float::length(line_spacing));
+            let (spacing, line_spacing) = ((spacing), (line_spacing));
             #[cfg(verus_keep_ghost)]
             proof! {
                 let share = target(slot.node, axis is Y, Kind::EvenShare);

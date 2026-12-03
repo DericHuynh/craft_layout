@@ -7,13 +7,13 @@ use crate::{Geometry, Key, RectBits, replay_publication};
 
 verus! {
 
-pub(crate) type NativeEdges = crate::placement_adapter::Edges<f32>;
+pub(crate) type NativeEdges = crate::placement_adapter::Edges<crate::Lu>;
 pub(crate) type NativeOutputs<I> = Map<I, (NativeEdges, NativeEdges)>;
 pub(crate) type NativeWrite<I> = (I, NativeEdges, NativeEdges);
 
 pub(crate) open spec fn edge_words<F: crate::prepare_frame::FrameFloat>(edges: NativeEdges) -> RectBits {
     let [[left, right], [top, bottom]] = edges;
-    (F::declared_word(left), F::declared_word(right), F::declared_word(top), F::declared_word(bottom))
+    (F::word(left), F::word(right), F::word(top), F::word(bottom))
 }
 
 pub(crate) open spec fn callback_words<F: crate::prepare_frame::FrameFloat>(edges: (NativeEdges, NativeEdges)) -> Geometry {

@@ -385,7 +385,7 @@ struct LocalChild<I> {
 ))]
 fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Axis) -> Option<LocalChild<A::Id>> {
     let params = tree.params(node);
-    if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(A::Float::length(params.fill_weight)) || params.custom_size_rule()
+    if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(params.fill_weight) || params.custom_size_rule()
         || params.containment.avoids_corners()
         || !crate::arrangement::lineless(&params.children_layout)
     {
@@ -418,12 +418,12 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
             if flags.check_state(axis, Kind::Regular) != UNSOLVED { return None; }
             let min = match min {
                 None => None,
-                Some(Size::Pixels(value)) if A::Float::finite(A::Float::length(value)) => Some(A::Float::length(value)),
+                Some(Size::Pixels(value)) if A::Float::finite(value) => Some(value),
                 _ => return None,
             };
             let max = match max {
                 None => None,
-                Some(Size::Pixels(value)) if A::Float::finite(A::Float::length(value)) => Some(A::Float::length(value)),
+                Some(Size::Pixels(value)) if A::Float::finite(value) => Some(value),
                 _ => return None,
             };
             if matches!((min, max), (Some(a), Some(b)) if a.0 > b.0) { return None; }
@@ -431,7 +431,7 @@ fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Ax
         }
         _ => return None,
     };
-    Some(LocalChild { node, size, weight: A::Float::length(params.fill_weight), margins: margins::<A::Float>(params, axis) })
+    Some(LocalChild { node, size, weight: (params.fill_weight), margins: margins::<A::Float>(params, axis) })
 }
 
 #[inline(always)]
@@ -600,7 +600,7 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
 #[cfg_attr(verus_keep_ghost, verus_spec(requires live(tree, node), no_unwind))]
 fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
     let ChildrenLayout::Sequence { axis: main, spacing, arrange: _, lines: _ } = tree.params(node).children_layout else { return Num::ZERO; };
-    let spacing = A::Float::length(spacing);
+    let spacing = spacing;
     if main.index() != axis.index() { return Num::ZERO; }
     let n = Num::count_wide(tree.record(node).n_placed_children as u128);
     spacing.mul(A::Float::max(n.sub(Num::ONE), Num::ZERO))
@@ -616,7 +616,7 @@ fn stack_gaps<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis) -> Num {
 fn seed_bound<A: Access + ?Sized>(tree: &mut A, node: A::Id, axis: Axis, kind: Kind, bound: Option<Size>) -> bool {
     let Some(bound) = bound else { return true; };
     let Size::Pixels(pixels) = bound else { return false; };
-    let pixels = A::Float::length(pixels);
+    let pixels = pixels;
     let data = tree.edit(node);
     let index = slot_index(axis, kind);
     data.publish_slot(index, pixels);
@@ -672,7 +672,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
         } else {
             let [start, end] = margins::<A::Float>(params, axis);
             budget = fill_budget::charge(budget, start.add(end));
-            total_weight = total_weight.add(A::Float::length(params.fill_weight));
+            total_weight = total_weight.add(params.fill_weight);
         }
     }
 
@@ -688,7 +688,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     while let Some(child) = next {
         next = following(tree, node, child);
         if tree.params(child).disabled { continue; }
-        let regular = A::Float::multiply(share, A::Float::length(tree.params(child).fill_weight));
+        let regular = A::Float::multiply(share, tree.params(child).fill_weight);
         let (min, max) = if PIXEL_BOUNDS {
             (bound(tree, child, axis, Kind::Min), bound(tree, child, axis, Kind::Max))
         } else { (None, None) };
@@ -751,7 +751,7 @@ pub(crate) fn children<A: Access + ?Sized>(tree: &mut A, node: A::Id) -> bool {
         // Equal rows only: a row template sizes rows apart (the general path).
         ChildrenLayout::Grid { columns: MainAxisCellSize::Count(_), spacing_x, spacing_y, main_axis: _, backfill: _, lanes: _ }
             if tree.params(node).grid_rows.is_none() && !tree.params(node).subgrid_rows => {
-            return grid(tree, node, Xy::new(A::Float::length(spacing_x), A::Float::length(spacing_y)));
+            return grid(tree, node, Xy::new(spacing_x, spacing_y));
         }
         _ => return false,
     };

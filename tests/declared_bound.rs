@@ -23,7 +23,7 @@ fn a_declared_size_bounds_the_box() {
     for seed in 0..600 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut tree = random_tree(&mut rng);
-        tree.solve_layout_with_measure(Xy::new(800.0, 600.0), measure).unwrap();
+        tree.solve_layout_with_measure(Xy::new(Lu::px(800), Lu::px(600)), measure).unwrap();
         for node in reachable(&tree) {
             let params = *tree.params(&node).unwrap();
             if params.disabled { continue; }
@@ -32,7 +32,7 @@ fn a_declared_size_bounds_the_box() {
                 let bound = declared_bound(&params, axis);
                 if bound.is_finite() {
                     bounded += 1;
-                    assert!(extent <= bound + 1e-3 * bound.abs().max(1.0), "seed {seed}: {axis:?} extent {extent} past its bound {bound}: {params:?}");
+                    assert!(extent <= bound + Lu::from_px(1e-3) * bound.abs().max(Lu::ONE), "seed {seed}: {axis:?} extent {extent} past its bound {bound}: {params:?}");
                 }
             }
         }
@@ -49,36 +49,36 @@ fn the_bound_holds_where_it_is_declared_and_is_absent_elsewhere() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(120.0), Size::Pixels(300.0)),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0, lines: None },
+        size: Xy::new(Size::Pixels(Lu::px(120)), Size::Pixels(Lu::px(300))),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: None },
         ..base
     }).unwrap();
     let declared = [
-        LayoutParams { size: Xy::new(Size::Pixels(80.0), Size::Pixels(40.0)), max_size: Xy::new(Some(Size::Fill), None), ..base },
-        LayoutParams { size: Xy::new(Size::Pixels(80.0), Size::Pixels(40.0)), max_size: Xy::new(Some(Size::Fill), None), ..base },
-        LayoutParams { size: Xy::new(Size::Pixels(10.0), Size::Pixels(20.0)), min_size: Xy::new(Some(Size::Pixels(30.0)), Some(Size::Pixels(25.0))), ..base },
-        LayoutParams { size: Xy::new(Size::Pixels(30.0), Size::Pixels(50.0)), turned: true, ..base },
-        LayoutParams { size: Xy::new(Size::Pixels(30.0), Size::Pixels(50.0)), transform: Some(LayoutTransform { linear: Linear::rotation(30.0), fit: Fit::MaxArea }), ..base },
+        LayoutParams { size: Xy::new(Size::Pixels(Lu::px(80)), Size::Pixels(Lu::px(40))), max_size: Xy::new(Some(Size::Fill), None), ..base },
+        LayoutParams { size: Xy::new(Size::Pixels(Lu::px(80)), Size::Pixels(Lu::px(40))), max_size: Xy::new(Some(Size::Fill), None), ..base },
+        LayoutParams { size: Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(20))), min_size: Xy::new(Some(Size::Pixels(Lu::px(30))), Some(Size::Pixels(Lu::px(25)))), ..base },
+        LayoutParams { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Pixels(Lu::px(50))), turned: true, ..base },
+        LayoutParams { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Pixels(Lu::px(50))), transform: Some(LayoutTransform { linear: Linear::rotation(Lu::px(30)), fit: Fit::MaxArea }), ..base },
     ];
     let nodes: Vec<NodeId> = declared.iter().map(|p| tree.add_node(&root, *p).unwrap().into()).collect();
-    tree.solve_layout(Xy::new(800.0, 600.0)).unwrap();
+    tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600))).unwrap();
     for (node, params) in nodes.iter().zip(&declared) {
         let r = tree.layout(node).unwrap();
         for (axis, extent) in [(Axis::X, r.x[1] - r.x[0]), (Axis::Y, r.y[1] - r.y[0])] {
             let bound = declared_bound(params, axis);
-            assert!(bound.is_finite() && extent <= bound + 1e-3, "{axis:?}: {extent} past {bound}: {params:?}");
+            assert!(bound.is_finite() && extent <= bound + Lu::from_px(1e-3), "{axis:?}: {extent} past {bound}: {params:?}");
         }
     }
     // No bound: content and parent-relative sizes, other minimums, a stretched base.
     let unbounded = [
         LayoutParams { size: Xy::new(Size::FitContent, Size::Fill), ..base },
-        LayoutParams { size: Xy::new(Size::Pixels(10.0), Size::Pixels(10.0)), min_size: Xy::new(Some(Size::Fill), Some(Size::MinContent)), ..base },
+        LayoutParams { size: Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(10))), min_size: Xy::new(Some(Size::Fill), Some(Size::MinContent)), ..base },
     ];
     for params in unbounded {
         assert!(declared_bound(&params, Axis::X).is_infinite() && declared_bound(&params, Axis::Y).is_infinite(), "{params:?}");
     }
     let mut stretched = base;
-    stretched.size = Xy::new(Size::Pixels(10.0), Size::Pixels(10.0));
+    stretched.size = Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(10)));
     stretched.size_rule.x.base = SizeBase::Maximum;
-    assert!(declared_bound(&stretched, Axis::X).is_infinite() && declared_bound(&stretched, Axis::Y) == 10.0);
+    assert!(declared_bound(&stretched, Axis::X).is_infinite() && declared_bound(&stretched, Axis::Y) == Lu::px(10));
 }

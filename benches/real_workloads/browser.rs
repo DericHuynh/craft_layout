@@ -4,6 +4,7 @@ use craft_layout::{
 };
 
 use super::Case;
+use craft_layout::Lu;
 
 pub(super) fn cases() -> Vec<Case> {
     vec![article(), catalog()]
@@ -18,7 +19,7 @@ fn wrapping_text(width: Size) -> LayoutParams {
     }
 }
 
-fn stack(axis: Axis, spacing: f32, size: Xy<Size>) -> LayoutParams {
+fn stack(axis: Axis, spacing: Lu, size: Xy<Size>) -> LayoutParams {
     LayoutParams {
         size,
         position: Xy::new_symm(Pos::Start),
@@ -41,7 +42,7 @@ fn add_text(
     tree.add_node_with_context(parent, params, text).unwrap()
 }
 
-fn margin(value: f32) -> Margin {
+fn margin(value: Lu) -> Margin {
     Margin::px(value).unwrap()
 }
 
@@ -79,13 +80,13 @@ fn article() -> Case {
     ];
     const ORIGINAL: &str = "The first station count covered three workdays. A second count will follow once the market reopens.";
     const UPDATED: &str = "The first station count covered three workdays. Since then, the team added a weekend count and compared the boarding totals with the last full month before construction. The Saturday figures showed that most visitors arrived between ten and noon, while weekday arrivals were spread across both directions of travel. The city will repeat the count when the market reopens and publish a separate table for riders using the accessible entrance. That will help distinguish a change in the service from the shorter route to the platform.";
-    const FRAMES: [(f32, bool); 6] = [
-        (1080.0, true),
-        (1080.0, false),
-        (412.0, false),
-        (412.0, true),
-        (768.0, true),
-        (1080.0, false),
+    const FRAMES: [(Lu, bool); 6] = [
+        (Lu::px(1080), true),
+        (Lu::px(1080), false),
+        (Lu::px(412), false),
+        (Lu::px(412), true),
+        (Lu::px(768), true),
+        (Lu::px(1080), false),
     ];
 
     let mut tree = LayoutTree::with_capacity(1 + 6 + SECTIONS.len() * 5).unwrap();
@@ -93,7 +94,7 @@ fn article() -> Case {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
             ..LayoutParams::DEFAULT
         },
     )
@@ -105,7 +106,7 @@ fn article() -> Case {
         &mut tree,
         &root,
         LayoutParams {
-            padding: Xy::new([20.0; 2], [14.0; 2]),
+            padding: Xy::new([Lu::px(20); 2], [Lu::px(14); 2]),
             ..wrapping_text(Size::Fill)
         },
         "City transport journal  /  Local reporting".into(),
@@ -115,10 +116,10 @@ fn article() -> Case {
             &root,
             LayoutParams {
                 size: Xy::new(Size::Fill, Size::FitContent),
-                max_size: Xy::new(Some(Size::Pixels(760.0)), None),
-                margin: Xy::new([Margin::ZERO; 2], [margin(18.0), margin(32.0)]),
-                padding: Xy::new([24.0; 2], [16.0; 2]),
-                children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+                max_size: Xy::new(Some(Size::Pixels(Lu::px(760))), None),
+                margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(18)), margin(Lu::px(32))]),
+                padding: Xy::new([Lu::px(24); 2], [Lu::px(16); 2]),
+                children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -129,7 +130,7 @@ fn article() -> Case {
         &mut tree,
         &article,
         LayoutParams {
-            padding: Xy::new([0.0; 2], [8.0; 2]),
+            padding: Xy::new([Lu::ZERO; 2], [Lu::px(8); 2]),
             ..wrapping_text(Size::Fill)
         },
         "How a new crossing changed the journey across town".into(),
@@ -144,8 +145,8 @@ fn article() -> Case {
     tree.add_node(
         &article,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(220.0)),
-            margin: Xy::new([Margin::ZERO; 2], [margin(16.0); 2]),
+            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(220))),
+            margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(16)); 2]),
             ..LayoutParams::DEFAULT
         },
     )
@@ -158,8 +159,8 @@ fn article() -> Case {
                 &article,
                 LayoutParams {
                     size: Xy::new(Size::Fill, Size::FitContent),
-                    margin: Xy::new([Margin::ZERO; 2], [margin(15.0), margin(10.0)]),
-                    children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+                    margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(15)), margin(Lu::px(10))]),
+                    children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
                     ..LayoutParams::DEFAULT
                 },
             )
@@ -169,7 +170,7 @@ fn article() -> Case {
             &mut tree,
             &section,
             LayoutParams {
-                padding: Xy::new([0.0; 2], [5.0; 2]),
+                padding: Xy::new([Lu::ZERO; 2], [Lu::px(5); 2]),
                 ..wrapping_text(Size::Fill)
             },
             (*heading).into(),
@@ -185,7 +186,7 @@ fn article() -> Case {
                 &mut tree,
                 &section,
                 LayoutParams {
-                    margin: Xy::new([Margin::ZERO; 2], [margin(8.0), margin(10.0)]),
+                    margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(8)), margin(Lu::px(10))]),
                     ..wrapping_text(Size::Fill)
                 },
                 text.into(),
@@ -199,7 +200,7 @@ fn article() -> Case {
         &mut tree,
         &article,
         LayoutParams {
-            margin: Xy::new([Margin::ZERO; 2], [margin(18.0), Margin::ZERO]),
+            margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(18)), Margin::ZERO]),
             ..wrapping_text(Size::Fill)
         },
         "The next passenger count will appear in the June edition.".into(),
@@ -212,7 +213,7 @@ fn article() -> Case {
         name: "browser/article_reflow",
         period: FRAMES.len(),
         tree,
-        viewport: Xy::new(1080.0, 900.0),
+        viewport: Xy::new(Lu::px(1080), Lu::px(900)),
         edit: Box::new(move |tree, frame| {
             let (width, next_revision) = FRAMES[frame % FRAMES.len()];
             if revised != next_revision {
@@ -221,7 +222,7 @@ fn article() -> Case {
                     .unwrap();
                 revised = next_revision;
             }
-            Xy::new(width, 900.0)
+            Xy::new(width, Lu::px(900))
         }),
     }
 }
@@ -292,13 +293,13 @@ fn catalog() -> Case {
             "A shallow glazed dish for jewellery, coins or a set of spare keys.",
         ),
     ];
-    const FRAMES: [(f32, bool); 6] = [
-        (1280.0, true),
-        (1280.0, false),
-        (768.0, false),
-        (768.0, true),
-        (412.0, true),
-        (1280.0, false),
+    const FRAMES: [(Lu, bool); 6] = [
+        (Lu::px(1280), true),
+        (Lu::px(1280), false),
+        (Lu::px(768), false),
+        (Lu::px(768), true),
+        (Lu::px(412), true),
+        (Lu::px(1280), false),
     ];
 
     let mut tree = LayoutTree::with_capacity(5 + FILTERS.len() + PRODUCT_COUNT * 7).unwrap();
@@ -306,8 +307,8 @@ fn catalog() -> Case {
     tree.update_node_params(
         &root,
         LayoutParams {
-            padding: Xy::new([24.0; 2], [16.0; 2]),
-            ..stack(Axis::Y, 16.0, Xy::new_symm(Size::Fill))
+            padding: Xy::new([Lu::px(24); 2], [Lu::px(16); 2]),
+            ..stack(Axis::Y, Lu::px(16), Xy::new_symm(Size::Fill))
         },
     )
     .unwrap();
@@ -315,7 +316,7 @@ fn catalog() -> Case {
         &mut tree,
         &root,
         LayoutParams {
-            padding: Xy::new([0.0; 2], [10.0; 2]),
+            padding: Xy::new([Lu::ZERO; 2], [Lu::px(10); 2]),
             ..wrapping_text(Size::Fill)
         },
         "Birch & Clay  /  Home and desk collection".into(),
@@ -328,16 +329,16 @@ fn catalog() -> Case {
                 children_layout: ChildrenLayout::Sequence {
                     axis: Axis::X,
                     arrange: Arrange::Start,
-                    spacing: 8.0,
-                    lines: Some(craft_layout::Lines::new(8.0)),
+                    spacing: Lu::px(8),
+                    lines: Some(craft_layout::Lines::new(Lu::px(8))),
                 },
                 ..LayoutParams::DEFAULT
             },
         )
         .unwrap();
     let badge = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(30.0)),
-        padding: Xy::new([9.0; 2], [0.0; 2]),
+        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(30))),
+        padding: Xy::new([Lu::px(9); 2], [Lu::ZERO; 2]),
         text: TextContent::Fixed,
         position: Xy::new_symm(Pos::Start),
         ..LayoutParams::DEFAULT
@@ -358,9 +359,9 @@ fn catalog() -> Case {
                 size: Xy::new(Size::Fill, Size::FitContent),
                 children_layout: ChildrenLayout::Grid {
                     main_axis: Axis::X,
-                    columns: MainAxisCellSize::Width(214.0),
-                    spacing_x: 14.0,
-                    spacing_y: 14.0,
+                    columns: MainAxisCellSize::Width(Lu::px(214)),
+                    spacing_x: Lu::px(14),
+                    spacing_y: Lu::px(14),
                     backfill: false, lanes: false
                 },
                 position: Xy::new_symm(Pos::Start),
@@ -369,8 +370,8 @@ fn catalog() -> Case {
         )
         .unwrap();
     let card_style = LayoutParams {
-        padding: Xy::new([12.0; 2], [12.0; 2]),
-        ..stack(Axis::Y, 8.0, Xy::new(Size::Fill, Size::FitContent))
+        padding: Xy::new([Lu::px(12); 2], [Lu::px(12); 2]),
+        ..stack(Axis::Y, Lu::px(8), Xy::new(Size::Fill, Size::FitContent))
     };
     let mut unavailable = Vec::with_capacity(PRODUCT_COUNT / 3);
     for index in 0..PRODUCT_COUNT {
@@ -379,7 +380,7 @@ fn catalog() -> Case {
         tree.add_node(
             &card,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::Pixels(126.0 + (index % 3) as f32 * 12.0)),
+                size: Xy::new(Size::Fill, Size::Pixels(Lu::px(126) + Lu::px((index % 3) as i32) * Lu::px(12))),
                 ..LayoutParams::DEFAULT
             },
         )
@@ -395,12 +396,12 @@ fn catalog() -> Case {
             .add_node(
                 &card,
                 LayoutParams {
-                    size: Xy::new(Size::Fill, Size::Pixels(22.0)),
+                    size: Xy::new(Size::Fill, Size::Pixels(Lu::px(22))),
                     position: Xy::new_symm(Pos::Start),
                     children_layout: ChildrenLayout::Sequence {
                         axis: Axis::X,
                         arrange: Arrange::SpaceBetween,
-                        spacing: 8.0,
+                        spacing: Lu::px(8),
                         lines: None,
                     },
                     ..LayoutParams::DEFAULT
@@ -408,7 +409,7 @@ fn catalog() -> Case {
             )
             .unwrap();
         let price_style = LayoutParams {
-            size: Xy::new(Size::FitContent, Size::Pixels(22.0)),
+            size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(22))),
             text: TextContent::Fixed,
             ..LayoutParams::DEFAULT
         };
@@ -435,7 +436,7 @@ fn catalog() -> Case {
         name: "browser/product_catalog",
         period: FRAMES.len(),
         tree,
-        viewport: Xy::new(1280.0, 840.0),
+        viewport: Xy::new(Lu::px(1280), Lu::px(840)),
         edit: Box::new(move |tree, frame| {
             let (width, in_stock_only) = FRAMES[frame % FRAMES.len()];
             if filtered != in_stock_only {
@@ -458,7 +459,7 @@ fn catalog() -> Case {
                     .unwrap();
                 filtered = in_stock_only;
             }
-            Xy::new(width, 840.0)
+            Xy::new(width, Lu::px(840))
         }),
     }
 }

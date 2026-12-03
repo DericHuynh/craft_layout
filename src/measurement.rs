@@ -26,16 +26,16 @@ pub enum Request {
     /// Text height with an optional width constraint.
     TextHeight {
         /// Width bits, or `None` for unwrapped text.
-        wrap_width: Option<u32>,
+        wrap_width: Option<u64>,
     },
     /// Intrinsic content-box measurement.
     Content {
         /// The requested dimension.
         axis: Axis,
         /// Known dimension bits in X, Y order.
-        known_dimensions: [Option<u32>; 2],
+        known_dimensions: [Option<u64>; 2],
         /// Explicit maximum bits in X, Y order.
-        max_size: [Option<u32>; 2],
+        max_size: [Option<u64>; 2],
     },
 }
 
@@ -63,7 +63,7 @@ impl Request {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (a == b), no_unwind))]
-fn same_word(a: Option<u32>, b: Option<u32>) -> bool {
+fn same_word(a: Option<u64>, b: Option<u64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a == b,
         (None, None) => true,
@@ -74,7 +74,7 @@ fn same_word(a: Option<u32>, b: Option<u32>) -> bool {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (a == b), no_unwind))]
-fn same_dimensions(a: [Option<u32>; 2], b: [Option<u32>; 2]) -> bool {
+fn same_dimensions(a: [Option<u64>; 2], b: [Option<u64>; 2]) -> bool {
     let same = same_word(a[0], b[0]) && same_word(a[1], b[1]);
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -89,9 +89,9 @@ fn same_dimensions(a: [Option<u32>; 2], b: [Option<u32>; 2]) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SizeBits {
     /// Width bits.
-    pub x: u32,
+    pub x: u64,
     /// Height bits.
-    pub y: u32,
+    pub y: u64,
 }
 
 #[cfg(verus_keep_ghost)]

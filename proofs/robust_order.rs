@@ -61,6 +61,7 @@ pub mod cycle_model;
 pub mod capture_order;
 #[path = "../src/units.rs"]
 pub mod units;
+pub(crate) use units::Lu;
 #[path = "../src/cycle_cut.rs"]
 pub mod cycle_cut;
 #[path = "../src/measurement.rs"]

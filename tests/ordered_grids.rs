@@ -6,10 +6,10 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 fn grid(columns: u32, rows: bool) -> LayoutParams {
     // Five and over: a grid by column width, of that many pixels times ten.
-    let columns = if columns >= 5 { MainAxisCellSize::Width(columns as f32 * 10.0) } else { MainAxisCellSize::Count(columns) };
+    let columns = if columns >= 5 { MainAxisCellSize::Width(Lu::px(columns as i32) * Lu::px(10)) } else { MainAxisCellSize::Count(columns) };
     LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Grid { columns, spacing_x: 4.0, spacing_y: 2.5, main_axis: if rows { Axis::X } else { Axis::Y }, backfill: false, lanes: false },
+        children_layout: ChildrenLayout::Grid { columns, spacing_x: Lu::px(4), spacing_y: Lu::from_px(2.5), main_axis: if rows { Axis::X } else { Axis::Y }, backfill: false, lanes: false },
         ..LayoutParams::DEFAULT
     }
 }
@@ -18,7 +18,7 @@ fn item(rng: &mut StdRng) -> LayoutParams {
     let size = |rng: &mut StdRng| match rng.random_range(0..4) {
         0 => Size::Fill,
         1 => Size::FitContent,
-        _ => Size::Pixels(rng.random_range(8..60) as f32 + 0.25),
+        _ => Size::Pixels(Lu::px(rng.random_range(8..60) as i32) + Lu::from_px(0.25)),
     };
     LayoutParams { size: Xy::new(size(rng), size(rng)), ..LayoutParams::DEFAULT }
 }
@@ -40,14 +40,14 @@ fn a_frame_with_a_count_grid_is_ordered() {
     let root = tree.root();
     let column = LayoutParams {
         size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         ..LayoutParams::DEFAULT
     };
     let col = NodeId::from(tree.add_node(&root, column).unwrap());
     let g = NodeId::from(tree.add_node(&col, grid(3, true)).unwrap());
     let mut rng = StdRng::seed_from_u64(1);
     for _ in 0..7 { tree.add_node(&g, item(&mut rng)).unwrap(); }
-    let stats = tree.solve_layout(Xy::new(300.0, 400.0)).unwrap();
+    let stats = tree.solve_layout(Xy::new(Lu::px(300), Lu::px(400))).unwrap();
     assert!(stats.ordered, "{stats:?}");
 }
 
@@ -60,13 +60,13 @@ fn a_frame_with_a_width_grid_is_still_scheduled() {
     let g = NodeId::from(tree.add_node(&root, grid(8, true)).unwrap());
     let mut rng = StdRng::seed_from_u64(2);
     for _ in 0..9 { tree.add_node(&g, item(&mut rng)).unwrap(); }
-    let stats = tree.solve_layout(Xy::new(300.0, 400.0)).unwrap();
+    let stats = tree.solve_layout(Xy::new(Lu::px(300), Lu::px(400))).unwrap();
     assert!(!stats.ordered, "{stats:?}");
 }
 
 #[test]
 fn count_grids_under_random_edits_match_the_scheduler() {
-    let window = Xy::new(320.0, 500.0);
+    let window = Xy::new(Lu::px(320), Lu::px(500));
     let mut ordered_frames = 0;
     for seed in 0..30u64 {
         let mut rng = StdRng::seed_from_u64(seed);
@@ -76,11 +76,11 @@ fn count_grids_under_random_edits_match_the_scheduler() {
         // ordered region.
         let column = LayoutParams {
             size: Xy::new(Size::Fill, Size::FitContent),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 3.0, lines: None },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(3), lines: None },
             ..LayoutParams::DEFAULT
         };
         let col = NodeId::from(tree.add_node(&root, column).unwrap());
-        tree.add_node(&col, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(20.0)), ..LayoutParams::DEFAULT }).unwrap();
+        tree.add_node(&col, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT }).unwrap();
         let g = NodeId::from(tree.add_node(&col, grid(rng.random_range(1..5), rng.random_bool(0.5))).unwrap());
         let mut items: Vec<ChildId> = (0..rng.random_range(3..20)).map(|_| tree.add_node(&g, item(&mut rng)).unwrap()).collect();
         tree.solve_layout(window).unwrap();

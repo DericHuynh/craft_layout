@@ -23,12 +23,12 @@ impl DeepTree {
         data.n_placed_children = 2;
         let layouts = [
             ChildrenLayout::Free,
-            ChildrenLayout::Sequence { axis: X, arrange: Arrange::Center, spacing: 0.25, lines: None },
-            ChildrenLayout::Sequence { axis: Y, arrange: Arrange::Start, spacing: 0.5, lines: Some(crate::declarations::Lines::new(0.75)) },
-            ChildrenLayout::Grid { columns: MainAxisCellSize::Count(1), main_axis: X, spacing_x: 0.5, spacing_y: 0.5, backfill: false, lanes: false },
+            ChildrenLayout::Sequence { axis: X, arrange: Arrange::Center, spacing: Lu::from_px(0.25), lines: None },
+            ChildrenLayout::Sequence { axis: Y, arrange: Arrange::Start, spacing: Lu::HALF, lines: Some(crate::declarations::Lines::new(Lu::from_px(0.75))) },
+            ChildrenLayout::Grid { columns: MainAxisCellSize::Count(1), main_axis: X, spacing_x: Lu::HALF, spacing_y: Lu::HALF, backfill: false, lanes: false },
         ];
         let params = layouts.map(|children_layout| LayoutParams {
-            children_layout, size: Xy::new_symm(Size::Pixels(8.0)), ..LayoutParams::DEFAULT
+            children_layout, size: Xy::new_symm(Size::Pixels(Lu::px(8))), ..LayoutParams::DEFAULT
         });
         Self { depth, params, data: vec![data; depth * 2 + 1], layout: LayoutData::new(), order: Vec::new() }
     }
@@ -60,13 +60,13 @@ fn deep_placement_keeps_preorder_on_a_small_thread_stack() {
     std::thread::Builder::new().stack_size(128 * 1024).spawn(|| {
         let depth = 10_000;
         let mut tree = DeepTree::new(depth);
-        tree.layout.set_pixel_scale(Some(PixelScale::new(1.5).unwrap()));
+        tree.layout.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.5)).unwrap()));
         let expected: Vec<_> = (0..=depth).chain((depth + 1..=2 * depth).rev()).collect();
         tree.place_nodes_with::<false>(false);
         assert_eq!(tree.order, expected);
 
         tree.order.clear();
-        tree.place_free_placed_subtree(1, Xy::new_symm([0.0, 8.0])).unwrap();
+        tree.place_free_placed_subtree(1, Xy::new_symm([Lu::ZERO, Lu::px(8)])).unwrap();
         // The root and its last child are outside this subtree.
         assert_eq!(tree.order, expected[1..expected.len() - 1]);
 

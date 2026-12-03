@@ -108,7 +108,7 @@ impl Program {
         if !crate::arrangement::greedy(&wrap.lines) {
             return None;
         }
-        let (axis, spacing, line_spacing) = (wrap.axis, wrap.spacing, crate::units::from_px(wrap.lines.gap));
+        let (axis, spacing, line_spacing) = (wrap.axis, wrap.spacing, (wrap.lines.gap));
         let cross = axis.other();
         let share = operation(frame, parent, axis, Kind::EvenShare)?;
         let flow = operation(frame, parent, cross, Kind::Flow)?;
@@ -132,16 +132,16 @@ impl Program {
             let Size::Pixels(main) = params.size[axis] else {
                 return None;
             };
-            let main = crate::units::from_px(main);
+            let main = main;
             if !constant(frame, row, axis, Kind::Final, main) {
                 return None;
             }
             let rise = match params.size[cross] {
                 Size::Pixels(rise)
-                    if constant(frame, row, cross, Kind::Regular, crate::units::from_px(rise))
-                        && constant(frame, row, cross, Kind::Final, crate::units::from_px(rise)) =>
+                    if constant(frame, row, cross, Kind::Regular, rise)
+                        && constant(frame, row, cross, Kind::Final, rise) =>
                 {
-                    crate::units::from_px(rise)
+                    rise
                 }
                 Size::Fill => {
                     let regular = operation(frame, row, cross, Kind::Regular)?;
@@ -174,7 +174,7 @@ impl Program {
         self.runs.push(Run {
             parent,
             axis,
-            spacing: crate::units::from_px(spacing),
+            spacing: (spacing),
             line_spacing,
             start,
             end: self.leaves.len(),

@@ -206,23 +206,21 @@ mod length_tests {
     use crate::units::Lu;
 
     /// The lines and balanced width of items in pixels, on any length type.
-    fn run<L: Length>(items: &[f32], limit: f32, gap: f32) -> (usize, f32) {
-        let ext: Vec<L> = items.iter().map(|&x| L::from_px(x)).collect();
-        let lines = count_lines(&ext, L::from_px(limit), L::from_px(gap));
-        (lines, L::to_px(balanced_limit(&ext, L::from_px(limit), L::from_px(gap))))
+    fn run<L: Length>(items: &[Num], limit: Num, gap: Num) -> (usize, Num) {
+        let ext: Vec<L> = items.iter().map(|&x| L::from_lu(x)).collect();
+        let lines = count_lines(&ext, L::from_lu(limit), L::from_lu(gap));
+        (lines, L::to_lu(balanced_limit(&ext, L::from_lu(limit), L::from_lu(gap))))
     }
 
     #[test]
     fn balancing_agrees_on_both_length_types_and_keeps_the_lines() {
-        let items = [40.0, 30.0, 50.0, 20.0, 60.0, 10.0, 45.0];
-        for (limit, gap) in [(120.0, 4.0), (200.0, 0.0), (75.5, 2.5)] {
+        let items = [Lu::px(40), Lu::px(30), Lu::px(50), Lu::px(20), Lu::px(60), Lu::px(10), Lu::px(45)];
+        for (limit, gap) in [(Lu::px(120), Lu::px(4)), (Lu::px(200), Lu::ZERO), (Lu::from_px(75.5), Lu::from_px(2.5))] {
             let float = run::<Fl<RustFloat>>(&items, limit, gap);
             let units = run::<Lu>(&items, limit, gap);
-            assert_eq!(float.0, units.0, "the same lines at {limit}");
-            assert!((float.1 - units.1).abs() <= 2.0 / crate::units::PER_PX as f32, "{limit}: {float:?} vs {units:?}");
+            assert_eq!(float, units, "the same lines and width at {limit}");
             // Balanced: no more lines than at the full width.
-            let ext: Vec<Lu> = items.iter().map(|&x| Lu::from_px(x)).collect();
-            assert!(count_lines(&ext, Lu::from_px(units.1), Lu::from_px(gap)) <= units.0);
+            assert!(count_lines(&items.to_vec(), units.1, gap) <= units.0);
         }
     }
 }

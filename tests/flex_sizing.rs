@@ -3,6 +3,7 @@
 //! Every scenario also re-solves from scratch, with and without ordered
 //! frames, and compares the exact bits, so the incremental, batch and
 //! ordered paths agree.
+use craft_layout::Lu;
 
 use craft_layout::{
     measure_monospace_text, Anchor, Arrange, Axis, ChildId, ChildrenLayout, FillUnit, LayoutParams, LayoutTree, NodeId, Pos, Size,
@@ -11,8 +12,8 @@ use craft_layout::{
 
 type Tree = LayoutTree<&'static str>;
 
-const WINDOW: Xy<f32> = Xy { x: 800.0, y: 600.0 };
-const CHAR: f32 = 7.2;
+const WINDOW: Xy<Lu> = Xy { x: Lu::px(800), y: Lu::px(600) };
+const CHAR: Lu = Lu::from_px(7.2);
 
 fn solve(tree: &mut Tree) {
     tree.solve_layout_with_measure(WINDOW, measure_monospace_text).unwrap();
@@ -27,35 +28,35 @@ fn solve(tree: &mut Tree) {
     }
 }
 
-fn view(tree: &Tree) -> Vec<[u32; 4]> {
+fn view(tree: &Tree) -> Vec<[i64; 4]> {
     let mut out = Vec::new();
     let mut next = vec![tree.root()];
     while let Some(node) = next.pop() {
         let r = tree.layout(&node).unwrap();
-        out.push([r.x[0].to_bits(), r.x[1].to_bits(), r.y[0].to_bits(), r.y[1].to_bits()]);
+        out.push([r.x[0].units(), r.x[1].units(), r.y[0].units(), r.y[1].units()]);
         next.extend(tree.children(&node).unwrap().map(NodeId::from));
     }
     out
 }
 
-fn width(tree: &Tree, node: &NodeId) -> f32 {
+fn width(tree: &Tree, node: &NodeId) -> Lu {
     let r = tree.layout(node).unwrap();
     r.x[1] - r.x[0]
 }
 
 #[track_caller]
-fn assert_widths(tree: &Tree, nodes: &[&ChildId], expected: &[f32]) {
-    let actual: Vec<f32> = nodes.iter().map(|node| width(tree, node)).collect();
-    let close = actual.iter().zip(expected).all(|(a, e)| (a - e).abs() < 1e-3);
+fn assert_widths(tree: &Tree, nodes: &[&ChildId], expected: &[Lu]) {
+    let actual: Vec<Lu> = nodes.iter().map(|node| width(tree, node)).collect();
+    let close = actual.iter().zip(expected).all(|(a, e)| (*a - *e).abs() < Lu::from_px(1e-3));
     assert!(close, "expected {expected:?}, got {actual:?}");
 }
 
-fn row(width: f32) -> LayoutParams {
+fn row(width: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(width), Size::Pixels(40.0)),
+        size: Xy::new(Size::Pixels(width), Size::Pixels(Lu::px(40))),
         position: Xy::new(Pos::Start, Pos::Start),
         anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         ..LayoutParams::DEFAULT
     }
 }
@@ -72,12 +73,12 @@ fn shrinking(basis: Size, by_content: bool) -> LayoutParams {
 
 #[test]
 fn equal_shares_by_default_and_shares_by_content_when_asked() {
-    for (by_content, expected) in [(false, [100.0, 100.0]), (true, [150.0, 50.0])] {
+    for (by_content, expected) in [(false, [Lu::px(100), Lu::px(100)]), (true, [Lu::px(150), Lu::px(50)])] {
         let mut tree = Tree::new();
         let root = tree.root();
-        let bar = tree.add_node(&root, row(200.0)).unwrap();
-        let wide = tree.add_node(&bar, shrinking(Size::Pixels(300.0), by_content)).unwrap();
-        let narrow = tree.add_node(&bar, shrinking(Size::Pixels(100.0), by_content)).unwrap();
+        let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
+        let wide = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(300)), by_content)).unwrap();
+        let narrow = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(100)), by_content)).unwrap();
         solve(&mut tree);
         assert_widths(&tree, &[&wide, &narrow], &expected);
     }
@@ -87,24 +88,24 @@ fn equal_shares_by_default_and_shares_by_content_when_asked() {
 fn items_that_fit_keep_their_size_and_a_frozen_item_gives_the_rest() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(500.0)).unwrap();
-    let wide = tree.add_node(&bar, shrinking(Size::Pixels(300.0), true)).unwrap();
-    let narrow = tree.add_node(&bar, shrinking(Size::Pixels(100.0), true)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(500))).unwrap();
+    let wide = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(300)), true)).unwrap();
+    let narrow = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(100)), true)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&wide, &narrow], &[300.0, 100.0]);
+    assert_widths(&tree, &[&wide, &narrow], &[Lu::px(300), Lu::px(100)]);
     // Shrink the row: in proportion again.
-    tree.update_node_params(&bar, row(100.0)).unwrap();
+    tree.update_node_params(&bar, row(Lu::px(100))).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&wide, &narrow], &[75.0, 25.0]);
+    assert_widths(&tree, &[&wide, &narrow], &[Lu::px(75), Lu::px(25)]);
     // A fixed floor on the narrow one: it stops at 40 and the wide one takes the rest.
-    tree.update_node_params(&narrow, LayoutParams { min_size: Xy::new(Some(Size::Pixels(40.0)), None), ..shrinking(Size::Pixels(100.0), true) }).unwrap();
+    tree.update_node_params(&narrow, LayoutParams { min_size: Xy::new(Some(Size::Pixels(Lu::px(40))), None), ..shrinking(Size::Pixels(Lu::px(100)), true) }).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&wide, &narrow], &[60.0, 40.0]);
+    assert_widths(&tree, &[&wide, &narrow], &[Lu::px(60), Lu::px(40)]);
     // Turning it off goes back to equal shares.
-    tree.update_node_params(&wide, shrinking(Size::Pixels(300.0), false)).unwrap();
-    tree.update_node_params(&narrow, shrinking(Size::Pixels(100.0), false)).unwrap();
+    tree.update_node_params(&wide, shrinking(Size::Pixels(Lu::px(300)), false)).unwrap();
+    tree.update_node_params(&narrow, shrinking(Size::Pixels(Lu::px(100)), false)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&wide, &narrow], &[50.0, 50.0]);
+    assert_widths(&tree, &[&wide, &narrow], &[Lu::px(50), Lu::px(50)]);
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn content_sized_text_shrinks_in_proportion() {
     // "aaaa" is 4 chars and "bbbbbbbbbbbb" 12 at 7.2 px: 28.8 and 86.4.
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(57.6)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::from_px(57.6))).unwrap();
     let text = |tree: &mut Tree, words| {
         tree.add_node_with_context(&bar, LayoutParams { text: TextContent::Wrapping, ..shrinking(Size::FitContent, true) }, words).unwrap()
     };
@@ -120,14 +121,14 @@ fn content_sized_text_shrinks_in_proportion() {
     let long = text(&mut tree, "bbbbbbbbbbbb");
     solve(&mut tree);
     // Half the room: each at half its content.
-    assert_widths(&tree, &[&short, &long], &[2.0 * CHAR, 6.0 * CHAR]);
+    assert_widths(&tree, &[&short, &long], &[Lu::px(2) * CHAR, Lu::px(6) * CHAR]);
 }
 
 #[test]
 fn min_content_keeps_the_longest_word_whole() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(50.0)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(50))).unwrap();
     let label = |floor: Option<Size>| LayoutParams {
         text: TextContent::Wrapping,
         min_size: Xy::new(floor, None),
@@ -139,25 +140,25 @@ fn min_content_keeps_the_longest_word_whole() {
     solve(&mut tree);
     // The floored one stops at its longest word (43.2) and the share
     // solve gives the free one the rest.
-    assert_widths(&tree, &[&free, &floored], &[50.0 - 6.0 * CHAR, 6.0 * CHAR]);
+    assert_widths(&tree, &[&free, &floored], &[Lu::px(50) - Lu::px(6) * CHAR, Lu::px(6) * CHAR]);
     // Room for both: each at its content.
-    tree.update_node_params(&bar, row(200.0)).unwrap();
+    tree.update_node_params(&bar, row(Lu::px(200))).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&free, &floored], &[9.0 * CHAR, 9.0 * CHAR]);
+    assert_widths(&tree, &[&free, &floored], &[Lu::px(9) * CHAR, Lu::px(9) * CHAR]);
 }
 
 #[test]
 fn min_content_of_a_container_is_its_childrens() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(10.0)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(10))).unwrap();
     // A row of two labels inside the item: their min-contents add up.
     let item = tree.add_node(&bar, LayoutParams {
         size: Xy::new(Size::FitContent, Size::FitContent),
         min_size: Xy::new(Some(Size::MinContent), None),
         max_size: Xy::new(Some(Size::Fill), None),
-        padding: Xy::new([2.0, 3.0], [0.0, 0.0]),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0, lines: None },
+        padding: Xy::new([Lu::px(2), Lu::px(3)], [Lu::ZERO, Lu::ZERO]),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let label = LayoutParams {
@@ -172,59 +173,59 @@ fn min_content_of_a_container_is_its_childrens() {
     solve(&mut tree);
     // 3 + 4 chars, the gap and the padding.
     // Summed in layout units: within one unit (1/64 px) of the exact sum.
-    assert!((width(&tree, &item) - (7.0 * CHAR + 4.0 + 5.0)).abs() <= 1.0 / 64.0, "{}", width(&tree, &item));
-    assert_widths(&tree, &[&a, &b], &[3.0 * CHAR, 4.0 * CHAR]);
+    assert!((width(&tree, &item) - (Lu::px(7) * CHAR + Lu::px(4) + Lu::px(5))).abs() <= Lu::ONE / Lu::px(64), "{}", width(&tree, &item));
+    assert_widths(&tree, &[&a, &b], &[Lu::px(3) * CHAR, Lu::px(4) * CHAR]);
     // A child that changes its text moves the container's floor.
     tree.update_node_context(&b, Some("zzzzzz w")).unwrap();
     solve(&mut tree);
-    assert!((width(&tree, &item) - (9.0 * CHAR + 4.0 + 5.0)).abs() <= 1.0 / 64.0, "{}", width(&tree, &item));
+    assert!((width(&tree, &item) - (Lu::px(9) * CHAR + Lu::px(4) + Lu::px(5))).abs() <= Lu::ONE / Lu::px(64), "{}", width(&tree, &item));
 }
 
 #[test]
 fn min_content_of_a_wrap_is_its_widest_item() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(10.0)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(10))).unwrap();
     let tags = tree.add_node(&bar, LayoutParams {
         size: Xy::new(Size::FitContent, Size::FitContent),
         min_size: Xy::new(Some(Size::MinContent), None),
         max_size: Xy::new(Some(Size::Fill), None),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 4.0, lines: Some(craft_layout::Lines::new(2.0)) },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: Some(craft_layout::Lines::new(Lu::px(2))) },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    for width in [30.0, 50.0, 20.0] {
-        tree.add_node(&tags, LayoutParams { size: Xy::new(Size::Pixels(width), Size::Pixels(10.0)), ..LayoutParams::DEFAULT }).unwrap();
+    for width in [Lu::px(30), Lu::px(50), Lu::px(20)] {
+        tree.add_node(&tags, LayoutParams { size: Xy::new(Size::Pixels(width), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
     }
     solve(&mut tree);
     // Each tag on a line of its own: as wide as the widest.
-    assert!((width(&tree, &tags) - 50.0).abs() < 1e-3, "{}", width(&tree, &tags));
+    assert!((width(&tree, &tags) - Lu::px(50)).abs() < Lu::from_px(1e-3), "{}", width(&tree, &tags));
     let r = tree.layout(&tags).unwrap();
-    assert!((r.y[1] - r.y[0] - 34.0).abs() < 1e-3, "three lines: {r:?}");
+    assert!((r.y[1] - r.y[0] - Lu::px(34)).abs() < Lu::from_px(1e-3), "three lines: {r:?}");
 }
 
 #[test]
 fn floors_that_overflow_leave_the_others_nothing_not_less() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(20.0)).unwrap();
-    let floored = tree.add_node(&bar, LayoutParams { min_size: Xy::new(Some(Size::Pixels(50.0)), None), ..shrinking(Size::Pixels(80.0), true) }).unwrap();
-    let other = tree.add_node(&bar, shrinking(Size::Pixels(40.0), true)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(20))).unwrap();
+    let floored = tree.add_node(&bar, LayoutParams { min_size: Xy::new(Some(Size::Pixels(Lu::px(50))), None), ..shrinking(Size::Pixels(Lu::px(80)), true) }).unwrap();
+    let other = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(40)), true)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&floored, &other], &[50.0, 0.0]);
+    assert_widths(&tree, &[&floored, &other], &[Lu::px(50), Lu::ZERO]);
 }
 
 #[test]
 fn an_empty_item_does_not_take_the_share_from_the_others() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(300.0)).unwrap();
-    let label = tree.add_node(&bar, shrinking(Size::Pixels(50.0), true)).unwrap();
-    let empty = tree.add_node(&bar, shrinking(Size::Pixels(0.0), true)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(300))).unwrap();
+    let label = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(50)), true)).unwrap();
+    let empty = tree.add_node(&bar, shrinking(Size::Pixels(Lu::ZERO), true)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&label, &empty], &[50.0, 0.0]);
-    tree.update_node_params(&bar, row(20.0)).unwrap();
+    assert_widths(&tree, &[&label, &empty], &[Lu::px(50), Lu::ZERO]);
+    tree.update_node_params(&bar, row(Lu::px(20))).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&label, &empty], &[20.0, 0.0]);
+    assert_widths(&tree, &[&label, &empty], &[Lu::px(20), Lu::ZERO]);
 }
 
 /// Without the content rule as well: a `Fill` item frozen at a floor that
@@ -234,12 +235,12 @@ fn an_empty_item_does_not_take_the_share_from_the_others() {
 fn a_fill_sibling_of_an_overflowing_floor_is_zero_wide() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(30.0)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(30))).unwrap();
     let fill = |min: Option<Size>| LayoutParams { size: Xy::new(Size::Fill, Size::Fill), min_size: Xy::new(min, None), ..LayoutParams::DEFAULT };
-    let floored = tree.add_node(&bar, fill(Some(Size::Pixels(50.0)))).unwrap();
+    let floored = tree.add_node(&bar, fill(Some(Size::Pixels(Lu::px(50))))).unwrap();
     let free = tree.add_node(&bar, fill(None)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&floored, &free], &[50.0, 0.0]);
+    assert_widths(&tree, &[&floored, &free], &[Lu::px(50), Lu::ZERO]);
 }
 
 fn column() -> LayoutParams {
@@ -247,7 +248,7 @@ fn column() -> LayoutParams {
         size: Xy::new(Size::FitContent, Size::FitContent),
         position: Xy::new(Pos::Start, Pos::Start),
         anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         ..LayoutParams::DEFAULT
     }
 }
@@ -255,7 +256,7 @@ fn column() -> LayoutParams {
 /// Content counted toward the parent, then the parent's space as the size.
 fn stretched(min: Option<Size>) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(10.0)),
+        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(10))),
         min_size: Xy::new(min, None),
         max_size: Xy::new(Some(Size::Fill), None),
         size_rule: Xy::new(SizeRule { base: SizeBase::Maximum, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
@@ -273,8 +274,8 @@ fn a_stretched_child_takes_its_parents_space_and_still_sizes_it() {
     let long = tree.add_node_with_context(&col, stretched(None), "abcdefghij").unwrap();
     solve(&mut tree);
     // The column fits the longer text, and both take its width.
-    assert_widths(&tree, &[&short, &long], &[10.0 * CHAR, 10.0 * CHAR]);
-    assert!((width(&tree, &col) - 10.0 * CHAR).abs() < 1e-3);
+    assert_widths(&tree, &[&short, &long], &[Lu::px(10) * CHAR, Lu::px(10) * CHAR]);
+    assert!((width(&tree, &col) - Lu::px(10) * CHAR).abs() < Lu::from_px(1e-3));
     // The same as content held between Fill and Fill, the older form.
     let mut old = Tree::new();
     let root = old.root();
@@ -292,38 +293,38 @@ fn a_stretched_child_takes_its_parents_space_and_still_sizes_it() {
 fn a_stretched_child_keeps_its_minimum_for_min_content() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(20.0)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(20))).unwrap();
     // A floored item holding a column of two stretched labels.
     let item = tree.add_node(&bar, LayoutParams {
         min_size: Xy::new(Some(Size::MinContent), None),
         max_size: Xy::new(Some(Size::Fill), None),
         size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: 0.0, lines: None },
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let short = tree.add_node_with_context(&item, stretched(Some(Size::MinContent)), "ab cd").unwrap();
     let long = tree.add_node_with_context(&item, stretched(Some(Size::MinContent)), "xx abcdefg yy").unwrap();
     solve(&mut tree);
     // The item stops at the longest word (7 chars); both labels stretch to it.
-    assert!((width(&tree, &item) - 7.0 * CHAR).abs() < 1e-3, "{}", width(&tree, &item));
-    assert_widths(&tree, &[&short, &long], &[7.0 * CHAR, 7.0 * CHAR]);
+    assert!((width(&tree, &item) - Lu::px(7) * CHAR).abs() < Lu::from_px(1e-3), "{}", width(&tree, &item));
+    assert_widths(&tree, &[&short, &long], &[Lu::px(7) * CHAR, Lu::px(7) * CHAR]);
     // With room, the item fits the longer label's content and both stretch to it.
-    tree.update_node_params(&bar, row(400.0)).unwrap();
+    tree.update_node_params(&bar, row(Lu::px(400))).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&short, &long], &[13.0 * CHAR, 13.0 * CHAR]);
+    assert_widths(&tree, &[&short, &long], &[Lu::px(13) * CHAR, Lu::px(13) * CHAR]);
 }
 
 #[test]
 fn changing_only_the_fill_unit_resizes() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let bar = tree.add_node(&root, row(200.0)).unwrap();
-    let wide = tree.add_node(&bar, shrinking(Size::Pixels(300.0), true)).unwrap();
-    let narrow = tree.add_node(&bar, shrinking(Size::Pixels(100.0), true)).unwrap();
+    let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
+    let wide = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(300)), true)).unwrap();
+    let narrow = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(100)), true)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&wide, &narrow], &[150.0, 50.0]);
-    tree.update_node_params(&narrow, shrinking(Size::Pixels(100.0), false)).unwrap();
-    tree.update_node_params(&wide, shrinking(Size::Pixels(300.0), false)).unwrap();
+    assert_widths(&tree, &[&wide, &narrow], &[Lu::px(150), Lu::px(50)]);
+    tree.update_node_params(&narrow, shrinking(Size::Pixels(Lu::px(100)), false)).unwrap();
+    tree.update_node_params(&wide, shrinking(Size::Pixels(Lu::px(300)), false)).unwrap();
     solve(&mut tree);
-    assert_widths(&tree, &[&wide, &narrow], &[100.0, 100.0]);
+    assert_widths(&tree, &[&wide, &narrow], &[Lu::px(100), Lu::px(100)]);
 }

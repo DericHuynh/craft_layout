@@ -29,11 +29,13 @@ fn a_rounded_card_keeps_its_content_off_its_corners() {
     assert!((card.right() - content.right() - inset).abs() < 0.51 && (card.bottom() - content.bottom() - inset).abs() < 0.51);
     let hug = app.harness().bounds(Ids::Hug);
     let inner = app.harness().bounds(Ids::Inner);
-    let outline = craft_layout::Outline::Rounded([24.0; 4]);
+    use craft_layout::Lu;
+    let outline = craft_layout::Outline::Rounded([Lu::px(24); 4]);
     // Content-sized on both axes: no declared bound across.
-    let pads = [[2.0; 2]; 2];
-    assert!((hug.width - craft_layout::contain(outline, pads, 100.0, f32::INFINITY, false)).abs() < 0.51, "grows to hold its content: {hug:?}");
-    assert!((hug.height - craft_layout::contain(outline, pads, 40.0, f32::INFINITY, true)).abs() < 0.51);
+    let pads = [[Lu::px(2); 2]; 2];
+    let contain = |content: i32, vertical: bool| craft_layout::contain(outline, pads, Lu::px(content), Lu::INFINITY, vertical).to_px() as f32;
+    assert!((hug.width - contain(100, false)).abs() < 0.51, "grows to hold its content: {hug:?}");
+    assert!((hug.height - contain(40, true)).abs() < 0.51);
     assert!(inner.x >= hug.x + inset - 0.51 && inner.right() <= hug.right() + 0.01);
 }
 

@@ -174,7 +174,7 @@ pub trait NodeModel<I> {
     type PublicationFloat: FrameFloat;
     spec fn solved_size(&self, node: I) -> [Num; 2];
     spec fn start_aligned(&self) -> spec_fn(I, bool) -> bool;
-    spec fn configured_scale(&self) -> Option<f32>;
+    spec fn configured_scale(&self) -> Option<Num>;
     spec fn mark(&self, node: I) -> Option<PlacementWork>;
     spec fn links(&self) -> PlacementLinks<I>;
     spec fn hidden(&self) -> spec_fn(I) -> bool;

@@ -1,10 +1,10 @@
 //! The number type layout computes in (`FRAMEWORK.md` §7.4, route A).
 //!
-//! Kernels move from concrete `f32` (`FrameFloat`) to this trait one module
-//! at a time, while the engine still runs on `f32`. Two instances implement
+//! Kernels move from concrete `Lu` (`FrameFloat`) to this trait one module
+//! at a time, while the engine still runs on `Lu`. Two instances implement
 //! it:
 //!
-//! - `Fl<F>`, today's `f32` arithmetic through a `FrameFloat` `F`, with
+//! - `Fl<F>`, today's `Lu` arithmetic through a `FrameFloat` `F`, with
 //!   `F`'s specs (uninterpreted: Verus has no floats). Unported modules call
 //!   a ported kernel with `Fl<F>`, and their proofs still connect: its specs
 //!   are theirs;
@@ -12,7 +12,7 @@
 //!   arithmetic proved in `units.rs`.
 //!
 //! A ported kernel runs on both, and tests compare them. When every kernel
-//! is ported, storage switches to `Lu` and the `f32` instance goes.
+//! is ported, storage switches to `Lu` and the `Lu` instance goes.
 //!
 //! Verified with Verus (`proofs/view.rs`): the `Lu` instance meets each
 //! operation's spec.
@@ -87,15 +87,17 @@ pub(crate) trait Length: Copy + core::fmt::Debug + PartialEq {
     fn is_before(a: Self, b: Self) -> bool;
     /// `a <= b`.
     fn at_most(a: Self, b: Self) -> bool;
-    /// Neither infinite nor (for `f32`) NaN.
+    /// Neither infinite nor (for `Lu`) NaN.
     fn is_finite(a: Self) -> bool;
     /// `a · num / den` (`0 < den ≤ u32::MAX`, `0 ≤ num ≤ u32::MAX`): ratios,
     /// percentages, weights as rationals.
     fn scale(a: Self, num: i64, den: i64) -> Self;
-    /// From `f32` pixels: the engine's edge.
-    fn from_px(px: f32) -> Self;
-    /// To `f32` pixels: the engine's edge.
-    fn to_px(a: Self) -> f32;
+    /// From a length (tests compare the instances through it).
+    #[cfg(not(verus_keep_ghost))]
+    fn from_lu(length: Lu) -> Self;
+    /// As a length.
+    #[cfg(not(verus_keep_ghost))]
+    fn to_lu(a: Self) -> Lu;
 }
 
 #[cfg(verus_keep_ghost)]
@@ -145,12 +147,10 @@ impl Length for Lu {
     fn scale(a: Lu, num: i64, den: i64) -> Lu { a.scaled(num, den) }
 
     #[cfg(not(verus_keep_ghost))]
-    fn from_px(px: f32) -> Lu { crate::units::from_px(px) }
+    fn from_lu(length: Lu) -> Lu { length }
 
     #[cfg(not(verus_keep_ghost))]
-    fn to_px(a: Lu) -> f32 {
-        if a == Lu::INFINITY { f32::INFINITY } else if a == Lu::NEG_INFINITY { f32::NEG_INFINITY } else { crate::units::to_px(a) as f32 }
-    }
+    fn to_lu(a: Lu) -> Lu { a }
 }
 
 /// The engine's length computed through the `FrameFloat` `F`, whose
@@ -235,10 +235,10 @@ impl<F: FrameFloat> Length for Fl<F> {
     }
     #[cfg(not(verus_keep_ghost))]
     #[inline(always)]
-    fn from_px(px: f32) -> Fl<F> { fl(crate::units::from_px(px)) }
+    fn from_lu(length: Lu) -> Fl<F> { fl(length) }
     #[cfg(not(verus_keep_ghost))]
     #[inline(always)]
-    fn to_px(a: Fl<F>) -> f32 { crate::units::to_f32(a.0) }
+    fn to_lu(a: Fl<F>) -> Lu { a.0 }
 }
 
 #[cfg(test)]
@@ -250,20 +250,20 @@ mod tests {
         L::max(L::add(L::add(size, padding[0]), padding[1]), at_least)
     }
 
-    /// The two instances agree, within one unit, on a generic kernel.
+    /// The two instances agree on a generic kernel.
     type F32 = Fl<crate::placement_geometry::RustFloat>;
 
     #[test]
     fn instances_agree_on_a_kernel() {
-        let cases = [(12.5f32, [3.0, 4.25], 0.0), (100.0, [0.5, 0.5], 150.0), (7.0 / 3.0, [1.0 / 3.0, 0.0], 1.0)];
+        let cases = [(12.5, [3.0, 4.25], 0.0), (100.0, [0.5, 0.5], 150.0), (7.0 / 3.0, [1.0 / 3.0, 0.0], 1.0)];
         for (size, padding, at_least) in cases {
-            let float = F32::to_px(padded::<F32>(F32::from_px(size), padding.map(F32::from_px), F32::from_px(at_least)));
-            let units = padded::<Lu>(Lu::from_px(size), padding.map(Lu::from_px), Lu::from_px(at_least));
-            let delta = (Lu::to_px(units) - float).abs();
-            assert!(delta <= 2.0 / crate::units::PER_PX as f32, "{size} {padding:?}: {float} vs {}", Lu::to_px(units));
+            let [size, at_least] = [size, at_least].map(Lu::from_px);
+            let padding = padding.map(Lu::from_px);
+            let through = F32::to_lu(padded::<F32>(F32::from_lu(size), padding.map(F32::from_lu), F32::from_lu(at_least)));
+            assert_eq!(through, padded::<Lu>(size, padding, at_least), "{size} {padding:?}");
         }
         assert_eq!(padded::<Lu>(Lu::infinity(), [Lu::zero(); 2], Lu::zero()), Lu::infinity());
-        assert_eq!(F32::to_px(padded::<F32>(F32::infinity(), [F32::zero(); 2], F32::zero())), f32::INFINITY);
+        assert_eq!(F32::to_lu(padded::<F32>(F32::infinity(), [F32::zero(); 2], F32::zero())), Lu::INFINITY);
     }
 }
 

@@ -56,7 +56,7 @@ fn same_rules(a: &LayoutParams, b: &LayoutParams) -> bool {
 
 // On a fixed rule, these are the direct layout inputs to each axis's inner
 // size. A width or spacing edit to a grid can change the opposite track count.
-fn track_inputs(layout: ChildrenLayout, axis: Axis) -> [u32; 3] {
+fn track_inputs(layout: ChildrenLayout, axis: Axis) -> [u64; 3] {
     match layout {
         ChildrenLayout::Free => [0; 3],
         ChildrenLayout::Sequence { axis: main, spacing, lines: None, .. } => [if axis == main { spacing.to_bits() } else { 0 }, 0, 0],
@@ -64,7 +64,7 @@ fn track_inputs(layout: ChildrenLayout, axis: Axis) -> [u32; 3] {
             [if axis == main { spacing } else { line_spacing }.to_bits(), 0, 0],
         ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. } => [
             match columns {
-                MainAxisCellSize::Count(n) => n,
+                MainAxisCellSize::Count(n) => u64::from(n),
                 MainAxisCellSize::Width(w) | MainAxisCellSize::FitWidth(w) => w.to_bits(),
                 // Never reported: `same_rules` is false for these.
                 MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid => 0,
@@ -79,8 +79,8 @@ fn track_inputs(layout: ChildrenLayout, axis: Axis) -> [u32; 3] {
 /// size, raised by a finite pixel minimum, when its base is its size and it
 /// has no other minimum; infinite otherwise. A corner-avoiding node's
 /// content region across `axis` reads it.
-fn bound(p: &LayoutParams, axis: Axis) -> u32 {
-    let unbounded = f32::INFINITY.to_bits();
+fn bound(p: &LayoutParams, axis: Axis) -> u64 {
+    let unbounded = Lu::INFINITY.to_bits();
     let Size::Pixels(size) = p.size[axis] else { return unbounded };
     if !size.is_finite() || p.size_rule[axis].base != SizeBase::Regular {
         return unbounded;

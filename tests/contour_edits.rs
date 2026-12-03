@@ -9,7 +9,7 @@
 //! ```
 use craft_layout::*;
 
-const WINDOW: Xy<f32> = Xy { x: 640.0, y: 400.0 };
+const WINDOW: Xy<Lu> = Xy { x: Lu::px(640), y: Lu::px(400) };
 
 fn build(contour: bool, second: Pos) -> (LayoutTree, Vec<NodeId>) {
     let mut tree: LayoutTree = LayoutTree::new();
@@ -18,29 +18,29 @@ fn build(contour: bool, second: Pos) -> (LayoutTree, Vec<NodeId>) {
     // A content-sized row: a big circle, then two small ones that nestle
     // into its curve.
     let row: NodeId = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(100.0)),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 10.0, lines: None },
+        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(100))),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(10), lines: None },
         contour_spacing: contour,
         ..LayoutParams::DEFAULT
     }).unwrap().into();
     let mut nodes = vec![root, row.clone()];
-    for (i, d) in [80.0f32, 20.0, 20.0].into_iter().enumerate() {
+    for (i, d) in [Lu::px(80), Lu::px(20), Lu::px(20)].into_iter().enumerate() {
         let position = if i == 1 { Xy::new(Pos::Start, second) } else { Xy::new_symm(Pos::Start) };
         nodes.push(tree.add_node(&row, circle(d, position)).unwrap().into());
     }
     (tree, nodes)
 }
 
-fn circle(d: f32, position: Xy<Pos>) -> LayoutParams {
+fn circle(d: Lu, position: Xy<Pos>) -> LayoutParams {
     LayoutParams { size: Xy::new(Size::Pixels(d), Size::Pixels(d)), position, anchor: Xy::new(Anchor::Start, Anchor::Start), outline: Outline::Capsule, ..LayoutParams::DEFAULT }
 }
 
-fn frame(tree: &mut LayoutTree, nodes: &[NodeId]) -> Vec<[[u32; 2]; 2]> {
+fn frame(tree: &mut LayoutTree, nodes: &[NodeId]) -> Vec<[[i64; 2]; 2]> {
     tree.solve_layout(WINDOW).unwrap();
-    nodes.iter().map(|node| { let r = tree.layout(node).unwrap(); [r.x.map(f32::to_bits), r.y.map(f32::to_bits)] }).collect()
+    nodes.iter().map(|node| { let r = tree.layout(node).unwrap(); [r.x.map(Lu::units), r.y.map(Lu::units)] }).collect()
 }
 
-fn width(tree: &mut LayoutTree, nodes: &[NodeId]) -> f32 {
+fn width(tree: &mut LayoutTree, nodes: &[NodeId]) -> Lu {
     tree.solve_layout(WINDOW).unwrap();
     let r = tree.layout(&nodes[1]).unwrap();
     r.x[1] - r.x[0]
@@ -56,12 +56,12 @@ fn moving_a_child_across_sizes_a_contour_spaced_sequence_again() {
     // Off the start across, the middle child saves nothing.
     let (mut tree, nodes) = build(true, Pos::Start);
     frame(&mut tree, &nodes);
-    let moved = circle(20.0, Xy::new(Pos::Start, Pos::Center));
+    let moved = circle(Lu::px(20), Xy::new(Pos::Start, Pos::Center));
     tree.update_node_params(&nodes[3], moved).unwrap();
     let (mut fresh, fresh_nodes) = build(true, Pos::Center);
     assert_eq!(frame(&mut tree, &nodes), frame(&mut fresh, &fresh_nodes), "after the edit, as a fresh tree");
     // And back.
-    let back = circle(20.0, Xy::new_symm(Pos::Start));
+    let back = circle(Lu::px(20), Xy::new_symm(Pos::Start));
     tree.update_node_params(&nodes[3], back).unwrap();
     let (mut fresh, fresh_nodes) = build(true, Pos::Start);
     assert_eq!(frame(&mut tree, &nodes), frame(&mut fresh, &fresh_nodes), "undone, as a fresh tree");
@@ -78,18 +78,18 @@ fn toggling_scroll_alone_sizes_a_node_again() {
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
         let row: NodeId = tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Pixels(100.0), Size::Pixels(50.0)),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None },
+            size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(50))),
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
             ..LayoutParams::DEFAULT
         }).unwrap().into();
         let item: NodeId = tree.add_node(&row, LayoutParams {
             size: Xy::new(Size::Fill, Size::Fill),
             min_size: Xy::new_symm(Some(Size::Automatic)),
             scrolls: Xy::new(scrolls, false),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: 0.0, lines: None },
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
             ..LayoutParams::DEFAULT
         }).unwrap().into();
-        let wide: NodeId = tree.add_node(&item, LayoutParams { size: Xy::new(Size::Pixels(300.0), Size::Pixels(20.0)), ..LayoutParams::DEFAULT }).unwrap().into();
+        let wide: NodeId = tree.add_node(&item, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT }).unwrap().into();
         (tree, vec![root, row, item, wide])
     };
     let (mut tree, nodes) = build(false);

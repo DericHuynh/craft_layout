@@ -4,13 +4,13 @@
 use crate::craft_layout_helpers::{axis, count, params, CraftLayoutTree};
 use crate::pangui_template::LayoutNode;
 use craft_layout::{
-    Axis, BatchLayoutError, BatchLayoutStats, LayoutTree, NodeId, Xy,
+    Axis, BatchLayoutError, BatchLayoutStats, LayoutTree, Lu, NodeId, Xy,
 };
 use std::hint::black_box;
 
 pub struct OwnedCraftLayoutTree {
     tree: LayoutTree,
-    window: Xy<f32>,
+    window: Xy<Lu>,
     node_count: usize,
 }
 
@@ -22,7 +22,7 @@ impl OwnedCraftLayoutTree {
         add(&mut tree, &root, template, None)?;
         Some(Self {
             tree,
-            window: Xy::new(width, height),
+            window: Xy::new(Lu::from_px(f64::from(width)), Lu::from_px(f64::from(height))),
             node_count,
         })
     }
@@ -45,12 +45,12 @@ impl OwnedCraftLayoutTree {
     }
 
     /// The viewport first, followed by the template in document order.
-    pub fn rectangle_bits(&self) -> Vec<[u32; 4]> {
+    pub fn rectangle_bits(&self) -> Vec<[i64; 4]> {
         let mut result = Vec::with_capacity(self.node_count + 1);
         let mut pending = vec![self.tree.root()];
         while let Some(node) = pending.pop() {
             let rect = self.tree.layout(&node).expect("missing template rectangle");
-            result.push([rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(f32::to_bits));
+            result.push([rect.x[0], rect.x[1], rect.y[0], rect.y[1]].map(Lu::units));
             let first_child = pending.len();
             pending.extend(
                 self.tree

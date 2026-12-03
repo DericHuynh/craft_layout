@@ -2,17 +2,19 @@
 //! engine's former block flow kernel: positions are offsets in the column,
 //! which here count every item's height as zero.
 
+use craft_layout::Lu;
+
 /// A collapsed margin: the largest positive margin and the most negative
 /// one meeting there.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Collapsed {
-    positive: f32,
-    negative: f32,
+    positive: Lu,
+    negative: Lu,
 }
 
 impl Collapsed {
-    pub(crate) fn new(value: f32) -> Self {
-        if value >= 0.0 { Self { positive: value, negative: 0.0 } } else { Self { positive: 0.0, negative: value } }
+    pub(crate) fn new(value: Lu) -> Self {
+        if value >= Lu::ZERO { Self { positive: value, negative: Lu::ZERO } } else { Self { positive: Lu::ZERO, negative: value } }
     }
 
     fn merge(&mut self, other: Self) {
@@ -20,7 +22,7 @@ impl Collapsed {
         self.negative = self.negative.min(other.negative);
     }
 
-    fn size(self) -> f32 {
+    fn size(self) -> Lu {
         self.positive + self.negative
     }
 }
@@ -46,7 +48,7 @@ impl BlockItem {
     /// Its own margins, merged with those passing out of its children
     /// (`nested`); it lets them through when nothing separates its edges and
     /// its children all do (or it has none).
-    pub(crate) fn new(top: f32, bottom: f32, adjoins: bool, children_empty: bool, nested: Option<BlockMargins>) -> Self {
+    pub(crate) fn new(top: Lu, bottom: Lu, adjoins: bool, children_empty: bool, nested: Option<BlockMargins>) -> Self {
         let mut before = Collapsed::new(top);
         let mut after = Collapsed::new(bottom);
         let children_through = match nested {
@@ -63,7 +65,7 @@ impl BlockItem {
 
 /// The flow of one container's items.
 pub(crate) struct Flow {
-    end: f32,
+    end: Lu,
     pending: Collapsed,
     outgoing: BlockMargins,
     collapse_top: bool,
@@ -74,14 +76,14 @@ impl Flow {
     /// A container whose top and bottom edges let margins through.
     pub(crate) fn new(collapse_top: bool, collapse_bottom: bool) -> Self {
         let blank = Collapsed::default();
-        Self { end: 0.0, pending: blank, outgoing: BlockMargins { before: blank, after: blank, all_through: true }, collapse_top, collapse_bottom }
+        Self { end: Lu::ZERO, pending: blank, outgoing: BlockMargins { before: blank, after: blank, all_through: true }, collapse_top, collapse_bottom }
     }
 
     /// Place `item`: where it starts.
-    pub(crate) fn push(&mut self, item: BlockItem) -> f32 {
+    pub(crate) fn push(&mut self, item: BlockItem) -> Lu {
         self.pending.merge(item.before);
         let top_adjoins_parent = self.outgoing.all_through && self.collapse_top;
-        let start = self.end + if top_adjoins_parent { 0.0 } else { self.pending.size() };
+        let start = self.end + if top_adjoins_parent { Lu::ZERO } else { self.pending.size() };
         if item.through {
             self.pending.merge(item.after);
         } else {
@@ -96,7 +98,7 @@ impl Flow {
     }
 
     /// Where the content ends, and the margins passing out.
-    pub(crate) fn finish(mut self) -> (f32, BlockMargins) {
+    pub(crate) fn finish(mut self) -> (Lu, BlockMargins) {
         if self.outgoing.all_through && self.collapse_top {
             self.outgoing.before = self.pending;
         } else if self.collapse_bottom {

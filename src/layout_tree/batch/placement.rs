@@ -300,6 +300,7 @@ fn mark_subtree(nodes: &[Option<Node>], records: &mut [NodeLayoutData], node: us
 
 #[cfg(test)]
 mod tests {
+    use crate::Lu;
     #[allow(unused_imports)]
     use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
     use super::*;
@@ -310,18 +311,18 @@ mod tests {
 
     fn fixed() -> LayoutParams {
         LayoutParams {
-            size: Xy::new(Size::Pixels(26.375), Size::Pixels(17.125)),
+            size: Xy::new(Size::Pixels(Lu::from_px(26.375)), Size::Pixels(Lu::from_px(17.125))),
             position: Xy::new_symm(Pos::Start),
             ..LayoutParams::DEFAULT
         }
     }
 
-    fn capture_batch(tree: &mut LayoutTree, viewport: Xy<f32>) {
+    fn capture_batch(tree: &mut LayoutTree, viewport: Xy<Num>) {
         // The first solve captures the scheduler's graph.
         assert!(tree.solve_layout(viewport).unwrap().rebuilt_graph);
     }
 
-    fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<f32>) {
+    fn assert_fresh_bits(tree: &LayoutTree, viewport: Xy<Num>) {
         let mut fresh = tree.clone();
         fresh.invalidate();
         fresh.solve_layout(viewport).unwrap();
@@ -332,7 +333,7 @@ mod tests {
                 output.push(
                     tree.layout(&node)
                         .ok()
-                        .map(|rect| [rect.x.map(f32::to_bits), rect.y.map(f32::to_bits)]),
+                        .map(|rect| [rect.x.map(Num::to_bits), rect.y.map(Num::to_bits)]),
                 );
                 let first = pending.len();
                 pending.extend(tree.children(&node).unwrap().map(crate::NodeId::from));
@@ -349,32 +350,32 @@ mod tests {
             ChildrenLayout::Free,
             ChildrenLayout::Sequence {
                 axis: Axis::Y,
-                spacing: 1.375,
+                spacing: Lu::from_px(1.375),
                 arrange: Arrange::Center,
                 lines: None,
             },
             ChildrenLayout::Sequence {
                 axis: Axis::X,
-                spacing: 1.75,
+                spacing: Lu::from_px(1.75),
                 arrange: Arrange::End,
-                lines: Some(crate::declarations::Lines::new(2.625)),
+                lines: Some(crate::declarations::Lines::new(Lu::from_px(2.625))),
             },
             ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Count(2),
-                spacing_x: 3.125,
-                spacing_y: 2.375,
+                spacing_x: Lu::from_px(3.125),
+                spacing_y: Lu::from_px(2.375),
                 main_axis: Axis::X,
                 backfill: false, lanes: false
             },
         ] {
             let mut tree = LayoutTree::<()>::new();
             let root = tree.root();
-            tree.set_pixel_scale(Some(PixelScale::try_from(1.25).unwrap()));
+            tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
             tree.update_node_params(
                 &root,
                 LayoutParams {
                     children_layout: mode,
-                    padding: Xy::new_symm([1.375, 2.625]),
+                    padding: Xy::new_symm([Lu::from_px(1.375), Lu::from_px(2.625)]),
                     ..LayoutParams::DEFAULT
                 },
             )
@@ -387,7 +388,7 @@ mod tests {
                         children_layout: ChildrenLayout::Sequence {
                             axis: Axis::X,
                             arrange: Arrange::Start,
-                            spacing: 1.75,
+                            spacing: Lu::from_px(1.75),
                             lines: None,
                         },
                         ..fixed()
@@ -397,7 +398,7 @@ mod tests {
             tree.add_node(
                 &branch,
                 LayoutParams {
-                    size: Xy::new_symm(Size::Pixels(6.125)),
+                    size: Xy::new_symm(Size::Pixels(Lu::from_px(6.125))),
                     ..fixed()
                 },
             )
@@ -411,7 +412,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let viewport = Xy::new(74.25, 83.75);
+            let viewport = Xy::new(Lu::from_px(74.25), Lu::from_px(83.75));
             capture_batch(&mut tree, viewport);
 
             let mut style = *tree.params(&branch).unwrap();
@@ -419,7 +420,7 @@ mod tests {
             style.children_origin_flipped.x = true;
             tree.update_node_params(&branch, style).unwrap();
             let mut style = *tree.params(&free).unwrap();
-            style.position.x = Pos::Pixels(99.25);
+            style.position.x = Pos::Pixels(Lu::from_px(99.25));
             style.anchor.x = Anchor::Center;
             style.window_overflow.x = WindowOverflow::Clamp;
             tree.update_node_params(&free, style).unwrap();
@@ -436,7 +437,7 @@ mod tests {
         let left = tree.add_node(&root, fixed()).unwrap();
         let right = tree.add_node(&root, fixed()).unwrap();
         let child = tree.add_node(&left, fixed()).unwrap();
-        let viewport = Xy::new(120.0, 200.0);
+        let viewport = Xy::new(Lu::px(120), Lu::px(200));
         capture_batch(&mut tree, viewport);
         tree.move_node(&left, Destination::LastChildOf(&root))
             .unwrap();
@@ -445,7 +446,7 @@ mod tests {
         assert_eq!(tree.children(&root).unwrap().next(), Some(right));
 
         let mut style = *tree.params(&child).unwrap();
-        style.position = Xy::new(Pos::End, Pos::Pixels(7.5));
+        style.position = Xy::new(Pos::End, Pos::Pixels(Lu::from_px(7.5)));
         tree.update_node_params(&child, style).unwrap();
         tree.solve_layout(viewport).unwrap();
         assert_fresh_bits(&tree, viewport);
@@ -455,15 +456,15 @@ mod tests {
     fn visibility_edits_reflow_siblings_and_publish_newly_enabled_children() {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        let viewport = Xy::new(120.0, 200.0);
-        tree.set_pixel_scale(Some(PixelScale::try_from(1.25).unwrap()));
+        let viewport = Xy::new(Lu::px(120), Lu::px(200));
+        tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
         tree.update_node_params(
             &root,
             LayoutParams {
                 children_layout: ChildrenLayout::Sequence {
                     axis: Axis::Y,
                     arrange: Arrange::Start,
-                    spacing: 3.25,
+                    spacing: Lu::from_px(3.25),
                     lines: None,
                 },
                 ..LayoutParams::DEFAULT
@@ -489,7 +490,7 @@ mod tests {
         // visibility as a pending change for the enclosing Stack.
         style.disabled = true;
         tree.update_node_params(&branch, style).unwrap();
-        style.position.x = Pos::Pixels(48.375);
+        style.position.x = Pos::Pixels(Lu::from_px(48.375));
         tree.update_node_params(&branch, style).unwrap();
         assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
         assert_ne!(tree.layout(&sibling).unwrap(), baseline);
@@ -500,11 +501,11 @@ mod tests {
     fn a_placement_edit_followed_by_hiding_can_be_published_when_reenabled() {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        let viewport = Xy::new(120.0, 200.0);
+        let viewport = Xy::new(Lu::px(120), Lu::px(200));
         let mut style = fixed();
         let child = tree.add_node(&root, style).unwrap();
         capture_batch(&mut tree, viewport);
-        style.position.x = Pos::Pixels(15.5);
+        style.position.x = Pos::Pixels(Lu::from_px(15.5));
         tree.update_node_params(&child, style).unwrap();
         style.disabled = true;
         tree.update_node_params(&child, style).unwrap();
@@ -521,8 +522,8 @@ mod tests {
     fn visibility_and_placement_edits_share_the_retained_order() {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        let viewport = Xy::new(120.5, 200.25);
-        tree.set_pixel_scale(PixelScale::new(1.5));
+        let viewport = Xy::new(Lu::from_px(120.5), Lu::from_px(200.25));
+        tree.set_pixel_scale(PixelScale::new(Lu::from_px(1.5)));
         let mut style = LayoutParams {
             disabled: true,
             ..fixed()
@@ -533,7 +534,7 @@ mod tests {
         assert!(tree.layout(&popup).is_err());
 
         style.disabled = false;
-        style.position = Xy::new(Pos::Pixels(110.75), Pos::Pixels(19.375));
+        style.position = Xy::new(Pos::Pixels(Lu::from_px(110.75)), Pos::Pixels(Lu::from_px(19.375)));
         style.window_overflow.x = WindowOverflow::Clamp;
         tree.update_node_params(&popup, style).unwrap();
         assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
@@ -542,7 +543,7 @@ mod tests {
 
         style.disabled = true;
         tree.update_node_params(&popup, style).unwrap();
-        style.position.y = Pos::Pixels(58.625);
+        style.position.y = Pos::Pixels(Lu::from_px(58.625));
         tree.update_node_params(&popup, style).unwrap();
         style.disabled = false;
         tree.update_node_params(&popup, style).unwrap();
@@ -555,12 +556,12 @@ mod tests {
     fn a_free_parent_can_still_read_visible_child_sizes() {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        let viewport = Xy::new(120.5, 200.25);
+        let viewport = Xy::new(Lu::from_px(120.5), Lu::from_px(200.25));
         let parent = tree
             .add_node(
                 &root,
                 LayoutParams {
-                    size: Xy::new(Size::FitContent, Size::Pixels(60.0)),
+                    size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(60))),
                     ..LayoutParams::DEFAULT
                 },
             )
@@ -570,7 +571,7 @@ mod tests {
         tree.add_node(
             &parent,
             LayoutParams {
-                size: Xy::new(Size::Pixels(8.0), Size::Pixels(6.0)),
+                size: Xy::new(Size::Pixels(Lu::px(8)), Size::Pixels(Lu::px(6))),
                 ..fixed()
             },
         )
@@ -588,7 +589,7 @@ mod tests {
     fn a_parked_free_branch_reuses_sizes_until_inputs_change() {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        let viewport = Xy::new(120.5, 200.25);
+        let viewport = Xy::new(Lu::from_px(120.5), Lu::from_px(200.25));
         let mut style = fixed();
         let popup = tree.add_node(&root, style).unwrap();
         let label = tree
@@ -602,7 +603,7 @@ mod tests {
             )
             .unwrap();
         let measure = |_, content: Option<&mut ()>, _| {
-            Xy::new(if content.is_some() { 40.0 } else { 23.0 }, 12.0)
+            Xy::new(if content.is_some() { Lu::px(40) } else { Lu::px(23) }, Lu::px(12))
         };
         let captured = tree
             .solve_layout_with_measure(viewport, measure)
@@ -635,13 +636,13 @@ mod tests {
             .unwrap();
         assert!(!stats.rebuilt_graph && stats.computed > 0);
         let rect = tree.layout(&label).unwrap();
-        assert_eq!(rect.x[1] - rect.x[0], 40.0);
+        assert_eq!(rect.x[1] - rect.x[0], Lu::px(40));
     }
 
     #[test]
     fn stack_reorder_keeps_the_order_and_updates_sibling_geometry() {
-        for scale in [None, PixelScale::new(1.3)] {
-            let viewport = Xy::new_symm(122.375);
+        for scale in [None, PixelScale::new(Lu::from_px(1.3))] {
+            let viewport = Xy::new_symm(Lu::from_px(122.375));
             let mut tree = LayoutTree::<()>::new();
             tree.set_pixel_scale(scale);
             let root = tree.root();
@@ -653,7 +654,7 @@ mod tests {
                         position: Xy::new_symm(Pos::Start),
                         children_layout: ChildrenLayout::Sequence {
                             axis: Axis::X,
-                            spacing: 1.375,
+                            spacing: Lu::from_px(1.375),
                             arrange: Arrange::Start,
                             lines: None,
                         },
@@ -676,28 +677,28 @@ mod tests {
 
     #[test]
     fn stack_reorder_recomputes_share_in_the_new_sibling_order() {
-        let viewport = Xy::new(16_777_216.0, 200.0);
+        let viewport = Xy::new(Lu::px(16777216), Lu::px(200));
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         let mut style = *tree.params(&root).unwrap();
         style.children_layout = ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
-            spacing: 0.0,
+            spacing: Lu::ZERO,
             lines: None,
         };
         tree.update_node_params(&root, style).unwrap();
         let child = |size| LayoutParams {
-            size: Xy::new(size, Size::Pixels(12.0)),
+            size: Xy::new(size, Size::Pixels(Lu::px(12))),
             ..fixed()
         };
         let fill = tree.add_node(&root, child(Size::Fill)).unwrap();
         let large = tree
-            .add_node(&root, child(Size::Pixels(8_388_608.0)))
+            .add_node(&root, child(Size::Pixels(Lu::px(8388608))))
             .unwrap();
         let small = [
-            tree.add_node(&root, child(Size::Pixels(0.5))).unwrap(),
-            tree.add_node(&root, child(Size::Pixels(0.5))).unwrap(),
+            tree.add_node(&root, child(Size::Pixels(Lu::HALF))).unwrap(),
+            tree.add_node(&root, child(Size::Pixels(Lu::HALF))).unwrap(),
         ];
         capture_batch(&mut tree, viewport);
         let before = tree.layout(&fill).unwrap();

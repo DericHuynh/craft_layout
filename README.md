@@ -63,6 +63,10 @@ The trait-based API assumes that you already have a tree of UI elements, and tha
 
 Then, you can call the trait's `solve_layout()` method to calculate the layout and write all the output sizes.
 
+### Lengths
+
+Every length in the API is a `Lu`: an `i64` count of 1/65536 px. `Lu::px(12)` is twelve pixels, `Lu::from_px(12.5)` the nearest length to a fractional one, and `"12.5".parse::<Lu>()` reads one. `Lu::INFINITY` stands for an unbounded length. Factors (fractions, aspect ratios, fill weights, the pixel scale) are `Lu`s too, with `Lu::ONE` as one. Sums saturate at the infinities, and products and quotients round half to even. The arithmetic is verified, so a layout gives the same units on every machine. `to_px()` converts to `f64` pixels for drawing.
+
 ### `LayoutTree` API
 
 Create a `LayoutTree`, then insert nodes into the layout tree to match the structure of your UI tree, run `tree.solve_layout()`, then use `tree.layout()` on each node to extract the results and use them to update the corresponding UI node.
@@ -77,8 +81,8 @@ use craft_layout::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let mut tree: LayoutTree = LayoutTree::new();
 let row = tree.add_node(&tree.root(), LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT })?;
-let item = tree.add_node(&row, LayoutParams { size: Xy::new(Size::Pixels(100.0), Size::Pixels(20.0)), ..LayoutParams::DEFAULT })?;
-tree.solve_layout(Xy::new(800.0, 600.0));
+let item = tree.add_node(&row, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT })?;
+tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600)));
 // Read the output rect for the "item" node
 let rect = tree.layout(&item)?;
 // Draw the layout rectangles as SVG to inspect the layout
@@ -99,9 +103,7 @@ Set `LayoutParams::content_measure` to `ContentMeasure::Independent`, `HeightFor
 
 Call `set_pixel_scale(Some(PixelScale::ONE))` on `LayoutData` or `LayoutTree` for whole-pixel output. Use `PixelScale::try_from(device_scale)` to validate a device scale for a higher-density grid. Craft snaps absolute edges and derives local rectangles from those same edges, so shared boundaries stay aligned. Measurements and positioning use unrounded dimensions. Pass `None` to disable rounding.
 
-Pixel snapping uses the CPU features reported usable by Rust. On x86-64, the scale-1.0 path rounds all four edges in binary32. Builds with SSE4.1 enabled use packed floating-point truncation. Portable x86-64 builds reuse the packed kernel for powers of two with normal binary32 reciprocals and can use AVX-512, AVX2, or SSE2 at other scales. When AVX2 is enabled for the whole build, the scaled AVX kernels can inline. Enabling both AVX2 and FMA selects the fused kernel when both features are usable. Other architectures use the scalar implementation. Rust 1.89 or newer is required to compile the AVX-512 kernel. [Dispatch and arithmetic proofs](proofs/README.md)
-
-Stack placement groups in-flow leaf rectangles when a runtime-dispatched AVX kernel can round them together. Each batch fits on the stack, shares the scale constants, and publishes rectangles in sibling order. AVX-512 rounds two complete rectangles per vector.
+Pixel snapping is integer arithmetic on layout units: each edge goes to its nearest device pixel (ties away from zero), and back to the nearest unit (ties to even). The scale is a `Lu` too, so the result does not depend on the CPU.
 
 ## Incremental Relayout
 

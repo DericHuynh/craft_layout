@@ -8,7 +8,7 @@ mod owned_adapter;
 
 use harness_common::pangui_template::{self, LayoutNode};
 use harness_common::{NodeOutput, Solver, extent};
-use craft_layout::{BatchLayoutStats, LayoutTree, NodeId, TreeError, Xy, measure_monospace_text};
+use craft_layout::{BatchLayoutStats, LayoutTree, Lu, NodeId, TreeError, Xy, measure_monospace_text};
 use craft_layout_helpers::CraftLayoutTree;
 use owned_adapter::OwnedCraftLayoutTree;
 
@@ -16,7 +16,7 @@ struct Dense(CraftLayoutTree);
 struct Owned(OwnedCraftLayoutTree, bool);
 struct Real(Case, bool);
 
-fn output(edges: impl IntoIterator<Item = [u32; 4]>) -> Vec<NodeOutput> {
+fn output(edges: impl IntoIterator<Item = [i64; 4]>) -> Vec<NodeOutput> {
     edges
         .into_iter()
         .map(|bits| NodeOutput(Some(bits), 0))
@@ -94,7 +94,7 @@ impl Solver for Real {
                 Ok(rect) => {
                     let edges = [rect.x[0], rect.x[1], rect.y[0], rect.y[1]];
                     assert!(edges.iter().all(|edge| edge.is_finite()));
-                    Some(edges.map(f32::to_bits))
+                    Some(edges.map(Lu::units))
                 }
                 Err(TreeError::LayoutUnavailable) => None,
                 Err(error) => panic!("{id:?}: {error}"),
@@ -135,13 +135,13 @@ pub fn names() -> Vec<&'static str> {
     cases().map(|case| case.name).collect()
 }
 
-type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<f32>;
+type Edit = dyn FnMut(&mut LayoutTree<String>, usize) -> Xy<Lu>;
 
 struct Case {
     name: &'static str,
     period: usize,
     tree: LayoutTree<String>,
-    viewport: Xy<f32>,
+    viewport: Xy<Lu>,
     edit: Box<Edit>,
 }
 

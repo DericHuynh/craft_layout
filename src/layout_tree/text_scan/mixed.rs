@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::Lu;
 use super::{LineWidths, NativeBitLanes, WrappedWords, Xy, whitespace_avx2};
 use super::windows::{MixedBlockWidth, WINDOW, append_character_tail, lookahead_vector, pad_mixed_tail, scan_mixed_windows};
 use super::windows::native::{load_avx, pack_lanes};
@@ -8,7 +10,7 @@ use core::arch::x86_64::*;
 /// Calling it needs AVX2, POPCNT and BMI2 on the executing CPU and
 /// operating system (it is a `target_feature` function).
 #[target_feature(enable = "avx2,popcnt,bmi2")]
-pub(in crate::layout_tree) fn measure_mixed_avx2(text: &str, lines: LineWidths) -> Xy<f32> {
+pub(in crate::layout_tree) fn measure_mixed_avx2(text: &str, lines: LineWidths) -> Xy<Lu> {
     let mut scan = WrappedWords::new(lines);
     let (base, tail) = scan_mixed_windows(text.as_bytes(), &mut Avx2Words(&mut scan));
     let base = append_character_tail(tail, base, &mut scan.lines, &mut scan.word_start, &mut scan.previous_space);
