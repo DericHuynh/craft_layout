@@ -482,7 +482,10 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
         let count = rows.len();
         let mut root = div().look(&look(DescriptionListPart::Root));
         for (index, cells) in rows.into_iter().enumerate() {
-            let mut row = crate::rx::row().items_start();
+            // Cells wrap when a row has no room for them side by side (a
+            // phone): each keeps its label and a readable value, and a cell
+            // on a line of its own fills it.
+            let mut row = crate::rx::row().items_start().flex_wrap();
             if index + 1 < count { row = row.look(&look(DescriptionListPart::Row)); }
             for (text, value, span) in cells {
                 let Some(text) = text else {
@@ -491,14 +494,18 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
                 };
                 let span = span.unwrap_or(columns).min(columns);
                 let name = div().look(&look(DescriptionListPart::Label)).child(label(&text));
-                let mut shown = div().min_w_0().look(&look(DescriptionListPart::Value));
+                // A value wraps between words, never inside one.
+                let mut shown = div().min_w_content().look(&look(DescriptionListPart::Value));
                 if let Some(v) = value { shown = shown.child(v); }
                 let cell = if vertical {
                     div().gap_1().child(name).item(shown, |it| it.flex_1())
                 } else {
                     crate::rx::row().items_start().gap_3().item(name.w(crate::style::px(label_width)), |it| it.flex_shrink_0()).item(shown, |it| it.flex_1())
                 };
-                row = row.child(div().w(crate::style::relative(span as f32 / columns as f32)).look(&look(DescriptionListPart::Cell)).child(cell));
+                // At least its label and its value's longest word, so a
+                // row that cannot hold its cells side by side wraps them.
+                let cell = div().min_w_content().look(&look(DescriptionListPart::Cell)).child(cell);
+                row = row.item(cell, |it| it.grow(span as f32).flex_basis(crate::style::relative(span as f32 / columns as f32)));
             }
             root = root.child(row);
         }

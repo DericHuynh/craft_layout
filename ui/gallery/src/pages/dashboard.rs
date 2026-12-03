@@ -96,12 +96,15 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .child(Button::message(M::Shuffle).id(Ids::Shuffle).icon(IconName::Refresh).primary().on_click(move |cx| cx[seed] += 1)),
         )
         .child(tiles)
+        // The chart beside the deploys card, or above it when the two do
+        // not fit side by side (a phone): each then fills its line.
         .child(
-            rx::row().items_center()
+            rx::row()
                 .gap_4()
                 .items_start()
-                .item(card().child(card_title(M::MonthlyVolume, Tag::message(M::TwelveMonths).info())).child(chart(series)), |it| it.flex_1())
-                .child(dark_card()),
+                .flex_wrap()
+                .item(card().child(card_title(M::MonthlyVolume, Tag::message(M::TwelveMonths).info())).child(chart(series)), |it| it.grow(3.0).flex_basis(px(320.0)))
+                .item(rx::div().child(dark_card()), |it| it.flex_1().flex_basis(px(288.0))),
         )
         .into()
 }
@@ -156,7 +159,6 @@ fn dark_card<'b>() -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Kbd, Tag};
     let mut c = card()
-        .w_72()
         .child(card_title(M::Deploys, Tag::message(M::Healthy).success()))
         .child(caption(rx::msg(M::OwnTheme)));
     for service in [M::Api, M::Web, M::Worker] {

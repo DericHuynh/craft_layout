@@ -842,7 +842,8 @@ impl Styleable for Toolbar {
 
 impl Recipe<Toolbar> for Kit {
     fn look(&self, vertical: &bool, look: Look) -> Look {
-        if *vertical { look.flex_col().items_stretch().gap_1() } else { look.flex_row().items_center().gap_1() }
+        // Across, its controls wrap onto another line where they do not fit.
+        if *vertical { look.flex_col().items_stretch().gap_1() } else { look.flex_row().items_center().flex_wrap().gap_1() }
     }
 }
 
@@ -944,7 +945,7 @@ impl Recipe<Stepper> for Kit {
         let c = colors();
         match o.part {
             StepperPart::Item if o.vertical => look.flex_col().items_start(),
-            StepperPart::Item => look.flex_row().items_center().gap_1p5(),
+            StepperPart::Item => look.flex_row().items_center(),
             StepperPart::Step => look.flex_row().items_center().gap_2().p_1().rounded_md().hover(|s| s.bg(c.accent)).disabled(|s| s.cursor_not_allowed()),
             StepperPart::Marker => {
                 let look = look.size_7().rounded_full().flex_row().items_center().justify_center().text_xs().font_semibold().border_1();
@@ -960,7 +961,7 @@ impl Recipe<Stepper> for Kit {
             StepperPart::Title => look.text_sm().font_medium().text_color(c.foreground),
             StepperPart::Description => look.text_xs().text_color(c.muted_foreground),
             StepperPart::Line => {
-                let look = if o.vertical { look.w(crate::style::px(1.0)).h_6().translate_x(17.5) } else { look.h(crate::style::px(1.0)).min_w(crate::style::px(8.0)) };
+                let look = if o.vertical { look.w(crate::style::px(1.0)).h_6().translate_x(17.5) } else { look.h(crate::style::px(1.0)).min_w(crate::style::px(12.0)) };
                 look.bg(if o.phase == StepPhase::Done { c.primary } else { c.border })
             }
         }

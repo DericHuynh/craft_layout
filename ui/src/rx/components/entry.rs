@@ -149,7 +149,10 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
             let count = steps.len();
             // A toolbar's row, its items sharing the width when across.
-            let mut bar = roving(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled);
+            // The toolbar's look down; across, one line that never wraps (a line
+            // between steps would dangle at a line's end).
+            let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_center().gap_1() };
+            let mut bar = roving(cx, row.role(Role::Toolbar), vertical, disabled);
             for (at, step) in steps.into_iter().enumerate() {
                 let phase = move |cx: &Ctx| { let now = cx[current]; if at < now { StepPhase::Done } else if at == now { StepPhase::Current } else { StepPhase::Next } };
                 let off = step.disabled;
@@ -179,13 +182,18 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                         .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
                         .on_click(move |cx| if !disabled.holds(cx.cx()) { set(cx, at) });
                 }
-                let mut item = div().look(&look(StepperPart::Item, StepPhase::Next)).child(button);
-                // A line to the next step, done once this one is.
-                if at + 1 < count {
-                    let line = div().look(&look(StepperPart::Line, StepPhase::Next)).style_with(move |cx, s| { let mut s = s; if cx[current] > at { s.refine(&look(StepperPart::Line, StepPhase::Done).base); } s });
-                    item = if vertical { item.child(line) } else { item.item(line, |it| it.flex_1()) };
+                // A line to the next step, done once this one is: below the
+                // step when down; across, between the steps, the lines
+                // sharing the room the steps leave equally.
+                let line = (at + 1 < count).then(|| div().look(&look(StepperPart::Line, StepPhase::Next)).style_with(move |cx, s| { let mut s = s; if cx[current] > at { s.refine(&look(StepperPart::Line, StepPhase::Done).base); } s }));
+                if vertical {
+                    let mut item = div().look(&look(StepperPart::Item, StepPhase::Next)).child(button);
+                    if let Some(line) = line { item = item.child(line); }
+                    bar = bar.child(item);
+                } else {
+                    bar = bar.child(button);
+                    if let Some(line) = line { bar = bar.item(line, |it| it.flex_1()); }
                 }
-                bar = if vertical || at + 1 == count { bar.child(item) } else { bar.item(item, |it| it.flex_1()) };
             }
             // Where even whole words do not fit, it scrolls sideways
             // rather than spill over its neighbors.

@@ -412,7 +412,8 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                 }
             },
         );
-        let mut root = crate::rx::row().items_center().gap_1().role(Role::Navigation);
+        // Its controls wrap onto another line where they do not fit.
+        let mut root = crate::rx::row().items_center().gap_1().flex_wrap().role(Role::Navigation);
         // Its landmark's name: the app's, else the kit's message.
         root = match name.as_deref() { Some(name) => root.aria_label(name), None => root.aria_label_message(KitMessage::Pagination) };
         root = root.child(nav(true));

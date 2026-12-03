@@ -1306,9 +1306,21 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         let max = if axis == Axis::X { style.max_w } else { style.max_h };
         params.min_size[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
         params.max_size[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
-        // A growing item with a basis takes at least its basis.
+        // A growing item with a basis takes at least its basis: its size is
+        // the basis, and its minimum its share of the line.
         if main && basis.is_some() && style.grow > 0.0 && params.min_size[axis].is_none() {
             params.min_size[axis] = Some(Size::Fill);
+        } else if main && style.grow > 0.0 && let Some(from) = basis && let Some(own) = params.min_size[axis] {
+            // With a minimum of its own the minimum slot is taken, so it
+            // grows from nothing (its share, `Fill`) and keeps the larger of
+            // its basis and its minimum as its floor, as CSS's
+            // `clamp(min, basis + share, max)` does; a content minimum
+            // (`min_w_content`) stays the floor.
+            params.size[axis] = Size::Fill;
+            params.min_size[axis] = Some(match (from, own) {
+                (Size::Pixels(b), Size::Pixels(m)) => Size::Pixels(if b > m { b } else { m }),
+                (_, own) => own,
+            });
         }
         // Whether it shrinks with its line: its own `flex_shrink`, or the
         // rule for its parent's axis when it has no size of its own (a

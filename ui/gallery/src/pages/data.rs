@@ -168,14 +168,14 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .into(),
             Some(Err(error)) => rx::div().gap_2()
                 .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(&error))))
-                .child(Button::message(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1))
+                .child(rx::row().child(Button::message(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
                 .into(),
         }
     });
     card()
         .child(card_title(M::Flaky, Tag::message(M::HalfErrors).warning()))
         .child(body)
-        .child(Button::message(M::RequestAgain).id(Ids::Fail).ghost().with_size(Size::Small).on_click(move |cx| cx[attempt] += 1))
+        .child(rx::row().child(Button::message(M::RequestAgain).id(Ids::Fail).ghost().with_size(Size::Small).on_click(move |cx| cx[attempt] += 1)))
 }
 
 /// An optimistic like: the count moves at once, and settles on the

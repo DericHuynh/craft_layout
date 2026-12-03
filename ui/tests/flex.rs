@@ -292,3 +292,27 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
         assert!(app.bounds(Ids::A).width < 30.0, "off: an item shrinks past its content ({})", app.bounds(Ids::A).width);
     }
 }
+
+/// A growing item with a basis and a minimum of its own still grows into
+/// its line (CSS: `clamp(min, basis + share, max)`), wrapped or not, and a
+/// content minimum keeps its words whole while it does.
+#[test]
+fn a_growing_item_with_its_own_minimum_still_grows() {
+    for wrap in [false, true] {
+        let app = Harness::rx(300.0, 300.0, move |_| {
+            let r = row().w(px(300.0));
+            let r = if wrap { r.flex_wrap() } else { r };
+            r.item(div().id(Ids::A).h(px(10.0)).min_w(px(260.0)), |it| it.grow(1.0).flex_basis(px(150.0))).into()
+        });
+        assert_eq!(app.bounds(Ids::A).width, 300.0, "wrap {wrap}: past its minimum to the line");
+    }
+    let app = Harness::rx(300.0, 300.0, |_| {
+        row().w(px(300.0)).flex_wrap()
+            .item(div().id(Ids::A).min_w_content().child(label("Supercalifragilisticexpialidocious and more")), |it| it.grow(1.0).flex_basis(relative(0.5)))
+            .item(div().id(Ids::B).min_w_content().child(label("Unbelievably-long-hyphenless-word")), |it| it.grow(1.0).flex_basis(relative(0.5)))
+            .into()
+    });
+    let (a, b) = (app.bounds(Ids::A), app.bounds(Ids::B));
+    assert!(b.y >= a.bottom(), "the two do not fit side by side, so they wrap: {a:?} {b:?}");
+    assert_eq!((a.width, b.width), (300.0, 300.0), "each fills its own line");
+}

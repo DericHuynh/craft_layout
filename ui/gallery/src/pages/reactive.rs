@@ -233,7 +233,7 @@ fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(rx::row().items_center().gap_2()
                 .child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626)))
                 .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone()))))
-            .child(Button::message(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1))
+            .child(rx::row().child(Button::message(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1)))
             .into(),
     );
     card()

@@ -792,6 +792,16 @@ mod display {
         assert!((email.x - name.x - 200.0).abs() < 1.0, "a one-column item takes a third");
     }
 
+    /// Where a row cannot hold its cells side by side (a phone), they wrap,
+    /// each filling its line, and values keep their words whole.
+    #[test]
+    fn description_items_wrap_where_they_do_not_fit() {
+        let app = Harness::rx(325.0, 300.0, |_| DescriptionList::new().columns(2).item("Name", "Ada Lovelace", 1).item("Role", "Administrator", 1).into());
+        let (name, role, value) = (app.bounds("Name"), app.bounds("Role"), app.bounds("Ada Lovelace"));
+        assert!(role.y > name.y, "Role wraps under Name: {name:?} {role:?}");
+        assert_eq!(value.height, 20.0, "the value fits on one line once its cell fills the row: {value:?}");
+    }
+
     // gpui-component: empty.rs
     #[test]
     fn test_empty_builder() {
