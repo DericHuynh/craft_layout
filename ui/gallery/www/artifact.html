@@ -2331,8 +2331,14 @@ export async function run(canvas, source, options = {}) {
     k.craft_wheel(...point(e), e.deltaX * scale, e.deltaY * scale, modifiers(e));
   }, { passive: false });
   canvas.addEventListener('keydown', (e) => {
+    // A key the input method is handling (confirming a word with Enter,
+    // moving within its candidates) is the input method's.
+    if (e.isComposing || e.keyCode === 229) return;
     const named = NAMED_KEYS[e.key];
     if (named) {
+      // A composition the input method left open (a phone keyboard
+      // mid-word) is committed before the key acts, as in a native field.
+      if (composing && finishComposition) finishComposition();
       k.craft_key(named, modifiers(e));
       openRequested();
       e.preventDefault();
@@ -2469,6 +2475,7 @@ export async function run(canvas, source, options = {}) {
   };
   let ime = null;
   let editContext = null;
+  let finishComposition = null;
   let editing = false;
   // Follow whether the app edits text now. Called inside input events too,
   // so a tap that puts the caret in a field opens the keyboard within the
@@ -2490,16 +2497,23 @@ export async function run(canvas, source, options = {}) {
     // with an edit context is editable, and on a phone focusing it opens the
     // virtual keyboard, which every tap on a button would do.
     editContext = context;
-    context.addEventListener('textupdate', (e) => {
-      const text = context.text.slice(0, e.selectionEnd);
-      composing = true;
-      sendText(text, k.craft_compose);
+    // The context holds only what the input method has not handed over
+    // yet: outside a composition each update is typed text, committed at
+    // once and cleared; inside one (compositionstart to compositionend) the
+    // context's text is the word being composed, shown as a preedit.
+    const clear = () => { context.updateText(0, context.text.length, ''); context.updateSelection(0, 0); };
+    context.addEventListener('compositionstart', () => { composing = true; });
+    context.addEventListener('textupdate', () => {
+      if (composing) { sendText(context.text, k.craft_compose); return; }
+      if (context.text) sendText(context.text, k.craft_commit);
+      clear();
     });
-    context.addEventListener('compositionend', () => {
+    finishComposition = () => {
       composing = false;
-      sendText(context.text, k.craft_commit);
-      context.updateText(0, context.text.length, '');
-    });
+      if (context.text) sendText(context.text, k.craft_commit);
+      clear();
+    };
+    context.addEventListener('compositionend', () => finishComposition());
     context.addEventListener('textformatupdate', () => {});
     context.addEventListener('characterboundsupdate', () => {
       const rect = caretRect();
@@ -2514,8 +2528,23 @@ export async function run(canvas, source, options = {}) {
     document.body.appendChild(area);
     area.addEventListener('compositionstart', () => { composing = true; });
     area.addEventListener('compositionupdate', (e) => sendText(e.data || '', k.craft_compose));
-    area.addEventListener('compositionend', (e) => { composing = false; sendText(e.data || '', k.craft_commit); area.value = ''; canvas.focus(); });
-    area.addEventListener('keydown', (e) => { if (!composing) canvas.dispatchEvent(new KeyboardEvent('keydown', e)); });
+    area.addEventListener('compositionend', (e) => { composing = false; sendText(e.data || '', k.craft_commit); area.value = ''; });
+    finishComposition = () => { composing = false; if (area.value) sendText(area.value, k.craft_commit); area.value = ''; };
+    // Text typed outside a composition (a phone keyboard's insert, an
+    // autocorrection, dictation): committed as it comes.
+    area.addEventListener('input', (e) => {
+      if (composing || e.isComposing) return;
+      if (area.value) sendText(area.value, k.craft_commit);
+      area.value = '';
+    });
+    area.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      // The canvas handler commits a composition left open before the key.
+      const forwarded = new KeyboardEvent('keydown', { key: e.key, code: e.code, keyCode: e.keyCode, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, repeat: e.repeat, cancelable: true });
+      canvas.dispatchEvent(forwarded);
+      // Handled by the app: the area must not take the key as text too.
+      if (forwarded.defaultPrevented) e.preventDefault();
+    });
     ime = {
       place() {
         const rect = caretRect();

@@ -87,3 +87,27 @@ fn composition_and_graphemes() {
     web.key_down(Key::Backspace, none());
     assert_eq!(value(&mut web), "hi 日本 ", "one Backspace, one family");
 }
+
+/// Enter submits what the field shows: a composition the input method left
+/// open (a phone keyboard mid-word) is committed first, as in a native
+/// field, and only once.
+#[test]
+fn enter_commits_an_open_composition_before_submitting() {
+    let submitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let s = submitted.clone();
+    let mut web = WebApp::rx(400.0, 200.0, move |cx| {
+        let s = s.clone();
+        let value = cx.input(String::new());
+        column().id(Ids::Root).p_4()
+            .child(TextInput::new(value).id(Ids::Field).on_submit(move |cx| { s.borrow_mut().push(cx[value].clone()); cx[value] = String::new(); }))
+            .child(div().id(Ids::Value).child(text(move |cx| cx[value].clone())))
+            .into()
+    });
+    web.frame(16.0);
+    web.harness().click(Ids::Field);
+    web.compose("Eggs");
+    web.key_down(Key::Enter, none());
+    assert_eq!(*submitted.borrow(), ["Eggs"]);
+    assert_eq!(value(&mut web), "", "cleared by the submit");
+    assert!(!web.harness().texts().iter().any(|t| t.contains("Eggs")), "no composition left behind: {:?}", web.harness().texts());
+}

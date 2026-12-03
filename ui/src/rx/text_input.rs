@@ -313,7 +313,14 @@ fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: 
                     ed.set_caret(cx.ctx(), to, m.shift);
                     true
                 }
-                Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
+                Key::Enter if submit.is_some() => {
+                    // As a native field: text still being composed is
+                    // committed before the form submits.
+                    let pending = cx[ed.preedit].clone();
+                    if !pending.is_empty() { ed.insert(cx.ctx(), &pending); }
+                    if let Some(f) = &submit { f(cx) }
+                    true
+                }
                 Key::Home => { ed.set_caret(cx.ctx(), 0, m.shift); true }
                 Key::End => { let len = cx[value].len(); ed.set_caret(cx.ctx(), len, m.shift); true }
                 _ => false,
