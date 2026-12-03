@@ -732,6 +732,26 @@ The `FrameFloat` kernels stay as they are, proved over `f32` words. What is new:
   - 1/64 at `i64`, as Chrome rounds: chosen first, then replaced by 1/65536 (above).
   - 1/65535: not a power of two, so conversions would need true division.
 
+**Route A in practice (2026-12-03):**
+- **`src/length.rs`:** the `Length` trait, the number type kernels move to. Its operations are `zero`, `infinity`, `add`, `sub`, `max`, `min`, `is_before`, `at_most`, `is_finite`, `scale` (a non-negative rational), and `from_px`/`to_px` at the edge.
+- **Instances:**
+  - `Lu`, whose specs are `units.rs`'s integer arithmetic;
+  - `Fl<F>`, an `f32` computed with a `FrameFloat` `F`, whose specs are `F`'s.
+- **How a module is ported:**
+  1. Its kernels and specs become generic over `L: Length` / `L: LengthSpec`.
+  2. Unported callers instantiate `Fl<F>`, so their proofs connect unchanged. Values cross with `fl` and `.0`, and vectors with the verified `fls`.
+  3. A unit test runs the kernel on both `Fl<RustFloat>` and `Lu` and compares.
+  4. Each port is one commit, with the full proof root (both configurations) and the engine and ui suites green.
+- **Ported so far:**
+  - `lanes.rs`, used by sizing (`intrinsic.rs`) and placement. For the latter, `placement_modes`' cursor (`Chain`, `Siblings`) gained the float type `M`.
+  - `wrap_balance.rs`, used by `flow.rs`.
+- **Next:** the remaining `FrameFloat` users, smallest and most self-contained first:
+  1. `packed_stack_leaf`, `layout_facts`, `wrap_metrics`, `stack_fit`, `warm/ratio`, `prepare_leaf`;
+  2. `grid_content`, `grid_template`, `prepare_pair`, `prepare_fill_stack`, `sizing_fill`;
+  3. the large ones: `geometry`, `placement_geometry`, `sizing_finish` with `intrinsic` and `flow`, `placement_modes`, `prepare_frame`, `solve`.
+
+  Then U1c: storage in `Lu` and the `Fl` instance removed.
+
 **U0 is done (2026-12-02):** `src/units.rs`, 34 items verified in `proofs/view.rs` (`--verify-module units`).
 - `add`, `sub`, `max` and `min` are proved against `clamp`.
 - `scaled` is proved against `round_div` (half to even).
