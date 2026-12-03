@@ -90,6 +90,8 @@ mod attribute_grammar;
 mod sum_tree;
 #[allow(dead_code)]
 pub(crate) mod units;
+#[allow(dead_code)]
+pub(crate) mod length;
 mod arrangement;
 mod model;
 pub use model::{Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place, Sequence, SequenceItem};

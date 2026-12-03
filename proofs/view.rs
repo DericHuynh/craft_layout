@@ -38,6 +38,8 @@ pub mod wrap_balance;
 pub mod attribute_grammar;
 #[path = "../src/units.rs"]
 pub mod units;
+#[path = "../src/length.rs"]
+pub mod length;
 #[path = "../src/arrangement.rs"]
 pub mod arrangement;
 #[path = "../src/incremental/readers.rs"]
