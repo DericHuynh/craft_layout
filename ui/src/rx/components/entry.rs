@@ -148,10 +148,10 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
             let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
             let count = steps.len();
-            // A toolbar's row, its items sharing the width when across.
-            // The toolbar's look down; across, one line that never wraps (a line
-            // between steps would dangle at a line's end).
-            let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_center().gap_1() };
+            // The toolbar's look down; across, one line that never wraps (a
+            // line between steps would dangle at a line's end), the lines
+            // level with the markers' middles.
+            let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
             let mut bar = roving(cx, row.role(Role::Toolbar), vertical, disabled);
             for (at, step) in steps.into_iter().enumerate() {
                 let phase = move |cx: &Ctx| { let now = cx[current]; if at < now { StepPhase::Done } else if at == now { StepPhase::Current } else { StepPhase::Next } };

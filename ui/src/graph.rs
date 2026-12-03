@@ -2452,16 +2452,29 @@ impl Graph {
         let Some(data) = self.data(el) else { return (0.0, 0.0) };
         let mut right = own.right();
         let mut bottom = own.bottom();
+        // The padding and border after the last child: the scrollport is
+        // the padding box, so the content scrolls fully clear of the border.
+        let end = (data.style.padding[1] + data.style.border[1].max(0.0), data.style.padding[2] + data.style.border[2].max(0.0));
+        self.reach(el, end, &mut right, &mut bottom);
+        (right - own.x, bottom - own.y)
+    }
+
+    /// Widen `right` and `bottom` to what `el`'s content reaches, plus
+    /// `end`: its children, and what overflows a child that does not clip
+    /// (CSS's scrollable overflow counts descendants, so a row stretched to
+    /// its scroller whose items run past it still scrolls). Only a child
+    /// whose content overflows it (`facts().overflowing`) is looked into.
+    fn reach(&self, el: El, end: (f32, f32), right: &mut f32, bottom: &mut f32) {
         for child in self.children(el) {
-            if let Some(rect) = self.layout_rect(child) {
-                // The padding and border after the last child: the
-                // scrollport is the padding box, so the content scrolls
-                // fully clear of the border.
-                right = right.max(rect.right() + data.style.padding[1] + data.style.border[1].max(0.0));
-                bottom = bottom.max(rect.bottom() + data.style.padding[2] + data.style.border[2].max(0.0));
+            let Some(rect) = self.layout_rect(child) else { continue };
+            *right = right.max(rect.right() + end.0);
+            *bottom = bottom.max(rect.bottom() + end.1);
+            let clips = self.data(child).is_none_or(|data| data.style.clip || data.scroll().is_some());
+            let overflows = self.facts_word(child) & 0b11 != 0;
+            if !clips && overflows {
+                self.reach(child, end, right, bottom);
             }
         }
-        (right - own.x, bottom - own.y)
     }
 
     /// A reactive accessor for `el`'s bounds, updated after every layout.

@@ -68,11 +68,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         let query = cx[query].to_lowercase();
         (0..ROWS).filter(|&n| query.is_empty() || title(n).to_lowercase().contains(&query)).collect::<Vec<u32>>()
     });
-    let list = rx::virtual_list(cx, move |cx| cx[matches].len(), 40.0, move |row| {
-        let index = row.cx.ctx()[row.item];
-        let n = row.cx.ctx()[matches].get(index).copied().unwrap_or(0);
-        list_row(n)
-    })
+    // Keyed by ticket: a row is its ticket's, so narrowing the filter
+    // moves rows with their tickets instead of leaving a stale one at its
+    // old place.
+    let list = rx::virtual_list_by(cx, move |cx| cx[matches].clone(), 40.0, move |row| list_row(row.cx.ctx()[row.item]))
     .id(Ids::Tickets)
     .h(px(460.0))
     .rounded_md()

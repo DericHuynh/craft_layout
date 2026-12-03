@@ -946,7 +946,10 @@ impl Recipe<Stepper> for Kit {
         match o.part {
             StepperPart::Item if o.vertical => look.flex_col().items_start(),
             StepperPart::Item => look.flex_row().items_center(),
-            StepperPart::Step => look.flex_row().items_center().gap_2().p_1().rounded_md().hover(|s| s.bg(c.accent)).disabled(|s| s.cursor_not_allowed()),
+            // Down, the text beside the marker; across, under it, so steps
+            // stay narrow enough for a phone.
+            StepperPart::Step if o.vertical => look.flex_row().items_center().gap_2().p_1().rounded_md().hover(|s| s.bg(c.accent)).disabled(|s| s.cursor_not_allowed()),
+            StepperPart::Step => look.flex_col().items_center().text_center().gap_1().p_1().rounded_md().hover(|s| s.bg(c.accent)).disabled(|s| s.cursor_not_allowed()),
             StepperPart::Marker => {
                 let look = look.size_7().rounded_full().flex_row().items_center().justify_center().text_xs().font_semibold().border_1();
                 match o.phase {
@@ -957,11 +960,12 @@ impl Recipe<Stepper> for Kit {
             }
             // A step's text wraps between words, never inside one; the
             // lines between steps give first.
-            StepperPart::Text => look.flex_col().min_w_content(),
+            StepperPart::Text if o.vertical => look.flex_col().min_w_content(),
+            StepperPart::Text => look.flex_col().items_center().min_w_content(),
             StepperPart::Title => look.text_sm().font_medium().text_color(c.foreground),
             StepperPart::Description => look.text_xs().text_color(c.muted_foreground),
             StepperPart::Line => {
-                let look = if o.vertical { look.w(crate::style::px(1.0)).h_6().translate_x(17.5) } else { look.h(crate::style::px(1.0)).min_w(crate::style::px(12.0)) };
+                let look = if o.vertical { look.w(crate::style::px(1.0)).h_6().translate_x(17.5) } else { look.h(crate::style::px(1.0)).min_w(crate::style::px(12.0)).translate_y(17.5) };
                 look.bg(if o.phase == StepPhase::Done { c.primary } else { c.border })
             }
         }

@@ -2107,6 +2107,44 @@ mod stepper {
         assert_eq!(shown(&app), "0");
     }
 
+    /// Across, a step's text sits under its marker, so four steps fit a
+    /// phone's card without scrolling.
+    #[test]
+    fn four_steps_fit_a_phone_width() {
+        let app = Harness::rx(330.0, 300.0, |cx| {
+            let current = cx.input(1usize);
+            column().p_4()
+                .child(Stepper::new(current).id(Ids::Tabs).steps([Step::new("Account").description("Your details"), Step::new("Plan"), Step::new("Payment"), Step::new("Confirm")]))
+                .into()
+        });
+        let bar = app.bounds(Ids::Tabs);
+        let last = app.bounds("Confirm");
+        assert!(last.right() <= bar.right() + 0.5, "the last step shows: {last:?} in {bar:?}");
+        let (account, plan) = (app.bounds("Account"), app.bounds("Plan"));
+        assert!(plan.x > account.right(), "steps side by side: {account:?} {plan:?}");
+    }
+
+    /// Narrower still, it scrolls sideways under a finger to its last step.
+    #[test]
+    fn a_stepper_too_wide_scrolls_to_its_last_step_under_a_finger() {
+        let mut web = craft_ui::web::WebApp::rx(240.0, 300.0, |cx| {
+            let current = cx.input(1usize);
+            column().p_4()
+                .child(Stepper::new(current).id(Ids::Tabs).steps([Step::new("Account").description("Your details"), Step::new("Plan"), Step::new("Payment"), Step::new("Confirm")]))
+                .into()
+        });
+        web.frame(0.0);
+        let bar = web.harness().bounds(Ids::Tabs);
+        assert!(web.harness().bounds("Confirm").right() > bar.right() + 1.0, "it does not fit: {bar:?}");
+        let (x, y, mut t) = (bar.x + bar.width - 20.0, bar.y + 20.0, 0.0);
+        web.touch(1, x, y, t);
+        for step in 1..=10 { t += 16.0; web.touch(0, x - step as f32 * 30.0, y, t); }
+        web.touch(2, x - 300.0, y, t + 300.0);
+        web.frame(t + 400.0);
+        let last = web.harness().bounds("Confirm");
+        assert!(last.right() <= bar.right() + 0.5, "the last step scrolled into view: {last:?} in {bar:?}");
+    }
+
     #[test]
     fn a_vertical_stepper_runs_down() {
         let app = stepper(|s| s.vertical());

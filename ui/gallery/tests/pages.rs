@@ -108,6 +108,27 @@ fn ten_thousand_rows_mount_a_window_and_filter() {
     step(&mut app, 32.0);
 }
 
+/// Every row the list shows is one the filter keeps, through typing and
+/// deleting: a row is its ticket's, not a place a stale ticket stays in.
+#[test]
+fn the_filtered_list_shows_only_matching_tickets() {
+    let mut app = app();
+    app.harness().click("#Page::Lists");
+    app.harness().click("#Ids::Filter");
+    let shown = |app: &mut WebApp| app.harness().texts().into_iter().filter(|t| t.starts_with("Ticket #")).collect::<Vec<_>>();
+    for (typed, want) in [("g", "g"), ("r", "gr"), ("\u{8}", "g")] {
+        if typed == "\u{8}" { app.harness().press(craft_ui::events::Key::Backspace); } else { app.harness().type_text(typed); }
+        step(&mut app, 32.0);
+        let rows = shown(&mut app);
+        assert!(!rows.is_empty(), "rows for {want:?}");
+        for row in &rows {
+            assert!(row.to_lowercase().contains(want), "{row:?} shown for the filter {want:?}");
+        }
+    }
+    // The first row is the first match.
+    assert_eq!(shown(&mut app)[0], "Ticket #00001 — Design");
+}
+
 /// No text is drawn over other text, on any page, from a narrow window to a
 /// wide one: where glyphs are drawn (not just the boxes, which a line that
 /// does not wrap can overrun), every pair of runs is apart.
