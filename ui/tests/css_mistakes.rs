@@ -90,17 +90,20 @@ fn m36_an_ellipsis_does_not_depend_on_clipping() {
 }
 
 /// 37: an explicit width is inflexible (it does not shrink with its line
-/// unless asked); an auto width shrinks.
+/// unless asked); an auto width shrinks, down to its longest word.
 #[test]
 fn m37_an_explicit_width_is_inflexible() {
     let app = Harness::rx(400.0, 100.0, |_| {
         column()
             .child(row().w(px(100.0)).child(column().id(Ids::A).w(px(80.0)).h(px(10.0))).child(column().w(px(80.0)).h(px(10.0))))
             .child(row().w(px(100.0)).child(text(|_| "auto width text here".into()).id(Ids::B)).child(column().w(px(80.0)).h(px(10.0))))
+            .child(row().child(text(|_| "width".into()).id(Ids::C)))
             .into()
     });
     assert_eq!(app.bounds(Ids::A).width, 80.0, "an explicit width keeps its size");
-    assert!(app.bounds(Ids::B).width <= 20.0 + 0.5, "an auto width shrinks to the line: {:?}", app.bounds(Ids::B));
+    let b = app.bounds(Ids::B).width;
+    assert!(b < 60.0, "an auto width shrinks: {b}");
+    assert!(b >= app.bounds(Ids::C).width - 0.5, "but not inside a word: {b}");
 }
 
 /// 41: sizes are border boxes: padding and borders are inside the width.

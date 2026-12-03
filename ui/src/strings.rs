@@ -322,8 +322,11 @@ pub fn pseudo(english: &str) -> String {
         letters += 1;
         out.push(accented);
     }
+    // The padding comes in words, as a longer translation does: one run
+    // that never wraps would be a test of the padding, not of the layout.
     out.push(' ');
-    for _ in 0..(letters * 2).div_ceil(5).max(1) {
+    for i in 0..(letters * 2).div_ceil(5).max(1) {
+        if i > 0 && i % 6 == 0 { out.push(' '); }
         out.push('~');
     }
     out.push(']');

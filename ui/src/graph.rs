@@ -1306,7 +1306,7 @@ impl Graph {
         let context = ParamsContext { kind, viewport: self.viewport, hidden: false, no_wrap: false, parent_fit, parent_floor, defaults: self.layout_defaults, scroll: [false; 2] };
         let params = layout_params(&style, parent_style.as_deref(), &context);
         let mut node = Node::new(kind, style.clone());
-        node.floor = crate::style::content_floor(&style, &params, &context);
+        node.floor = crate::style::content_floor(&params);
         node.rtl = context.defaults.dir == crate::style::Dir::Rtl;
         let child = self.tree.add_node_with_context(&parent, params, node).ok()?;
         if let Some(before) = before.and_then(|before| before.as_child()) {
@@ -2132,7 +2132,7 @@ impl Graph {
         let scroll = data.scroll().map_or([false; 2], |scroll| [scroll.x, scroll.y]);
         let context = ParamsContext { kind: data.kind, viewport: self.viewport, hidden: false, no_wrap, parent_fit, parent_floor, defaults, scroll };
         let mut params = layout_params(&data.style, parent_style.as_deref(), &context);
-        let floor = crate::style::content_floor(&data.style, &params, &context);
+        let floor = crate::style::content_floor(&params);
         if let Some((x, y)) = data.anchor_position() {
             params.free_placement = true;
             params.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
@@ -2564,9 +2564,8 @@ impl Graph {
                     let shown = node.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
                     Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
                 },
-                // At min-content a line that does not wrap stays whole,
-                // words stay whole under `min_w_content`, and otherwise
-                // text breaks inside words, down to its widest glyph.
+                // At min-content a line that does not wrap stays whole, and
+                // wrapping text keeps its longest word (CSS's min-content).
                 |_, node| {
                     let Some(node) = node else { return craft_layout::Lu::ZERO };
                     let Some(block) = node.block() else { return craft_layout::Lu::ZERO };
@@ -2575,10 +2574,8 @@ impl Graph {
                         craft_layout::Lu::ZERO
                     } else if node.text_style().no_wrap {
                         crate::math::lu(block.measure(None).0)
-                    } else if node.floor == crate::style::ContentFloor::Words {
-                        crate::math::lu(block.min_content_width())
                     } else {
-                        crate::math::lu(block.widest_glyph())
+                        crate::math::lu(block.min_content_width())
                     }
                 },
             );

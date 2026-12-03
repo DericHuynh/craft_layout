@@ -9,6 +9,7 @@ enum Ids {
     A,
     B,
     Word,
+    Long,
     Label,
 }
 impl IdKey for Ids {}
@@ -127,7 +128,7 @@ fn min_w_content_keeps_the_longest_word_whole() {
         assert!((floored - word).abs() < 0.5, "the floored item is as wide as its longest word: {floored} vs {word}");
         assert!((app.bounds(Ids::Label).width - word).abs() < 0.5, "and so is the label inside it, which takes the floor");
         let b = app.bounds(Ids::B).width;
-        assert!(b > 4.0 && b < 16.0, "without the floor its words break: the item keeps only its widest glyph ({b})");
+        assert!((b - word).abs() < 0.5, "a shrinking row item keeps its longest word anyway: {b} vs {word}");
         assert!(app.bounds(Ids::Label).height > app.bounds(Ids::Word).height * 2.5, "the label wraps around the long word");
     }
 }
@@ -252,7 +253,7 @@ fn layout_defaults_are_explicit_and_replaceable() {
 /// By default a shrinking row item stops at what its content cannot give
 /// up, so nothing it holds spills over its neighbor: a box that does not
 /// shrink keeps its width, a line that does not wrap stays whole, and
-/// wrapping text gives up all but its widest glyph. Off
+/// wrapping text gives up all but its longest word. Off
 /// (`row_items_keep_content(false)`), the items shrink past their content.
 #[test]
 fn shrinking_items_keep_what_their_content_cannot_give_up() {
@@ -260,6 +261,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
         let app = Harness::rx(1000.0, 400.0, |cx| {
                 let view: View<'_> = column()
             .child(row().items_center().child(column().id(Ids::Word).child("Previous")))
+            .child(row().items_center().child(column().id(Ids::Long).child("Supercalifragilistic")))
             .child(
                 row().items_center()
                     .w(px(40.0))
@@ -274,7 +276,8 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
         assert_eq!(app.bounds(Ids::A).width, 30.0, "a box that does not shrink keeps its width");
         assert!((app.bounds(Ids::B).width - line).abs() < 0.5, "a line that does not wrap stays whole: {} vs {line}", app.bounds(Ids::B).width);
         let label = app.bounds(Ids::Label).width;
-        assert!(label > 4.0 && label < 16.0, "wrapping text keeps its widest glyph ({label})");
+        let long = app.bounds(Ids::Long).width;
+        assert!((label - long).abs() < 0.5, "wrapping text keeps its longest word: {label} vs {long}");
         let a = app.bounds(Ids::A);
         let b = app.bounds(Ids::B);
         assert!(a.x + a.width <= b.x + 0.01, "nothing overlaps its neighbor");

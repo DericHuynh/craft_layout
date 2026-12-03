@@ -224,18 +224,24 @@ fn sizes_include_padding_and_border() {
     assert_eq!((a.width, a.height), (64.0, 64.0));
 }
 
-/// A long word in a fixed-width row shrinks with its item instead of
-/// pushing the sibling out (no CSS `min-width: auto` floor; no `min-w-0`
-/// needed).
+/// A long word in a fixed-width row stays whole, as CSS's `min-width:
+/// auto` keeps it; `min_w_0()` lets its item shrink past it instead, so the
+/// sibling stays in the row.
 #[test]
-fn a_long_word_does_not_push_a_sibling_out_of_a_row() {
-    let app = Harness::rx(400.0, 300.0, |_| {
-        row().items_center().id(Ids::Row).w(px(100.0)).child(column().id(Ids::T).child("Supercalifragilisticexpialidocious")).child(column().id(Ids::B).w_4().h_4()).into()
-    });
-    let row = app.bounds(Ids::Row);
-    let b = app.bounds(Ids::B);
-    assert_eq!(row.width, 100.0);
-    assert!(b.x + b.width <= row.x + row.width + 0.01, "the sibling was pushed out: {b:?} in {row:?}");
+fn a_long_word_stays_whole_unless_its_item_says_min_w_0() {
+    for squeeze in [false, true] {
+        let app = Harness::rx(400.0, 300.0, move |_| {
+            let t = column().id(Ids::T).child("Supercalifragilisticexpialidocious");
+            let t = if squeeze { t.min_w_0().overflow_hidden() } else { t };
+            row().items_center().id(Ids::Row).w(px(100.0)).child(t).child(column().id(Ids::B).w_4().h_4()).into()
+        });
+        let row = app.bounds(Ids::Row);
+        let b = app.bounds(Ids::B);
+        assert_eq!(row.width, 100.0);
+        let inside = b.x + b.width <= row.x + row.width + 0.01;
+        assert_eq!(inside, squeeze, "squeeze {squeeze}: {b:?} in {row:?}");
+        if !squeeze { assert!(app.bounds(Ids::T).width > 100.0, "the word is whole"); }
+    }
 }
 
 /// Text in a row item wraps at the item's share of the row.

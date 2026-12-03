@@ -1268,7 +1268,7 @@ impl TextBlock {
     }
 
     /// The lines for `wrap` (no wrapping when `None`), greedy at the break
-    /// opportunities; a word wider than the line breaks between glyphs.
+    /// opportunities; a word wider than the line overflows it, whole.
     pub(crate) fn lines(&self, wrap: Option<f32>) -> Rc<[Line]> {
         let key = wrap.map_or(u32::MAX, f32::to_bits);
         if let Some((cached, lines)) = &*self.lines.borrow()
@@ -1310,13 +1310,12 @@ impl TextBlock {
                 let (end, next) = match fit {
                     Some(fit) if fit.end > start => (fit.end, fit.next),
                     _ => {
-                        // No break fits: break inside the word, keeping at
-                        // least one glyph on the line.
-                        let mut end = start + 1;
-                        while end < count && paragraph.visible_width(start, end + 1) <= limit {
-                            end += 1;
+                        // No break fits: the word stays whole and overflows
+                        // the line (CSS's `overflow-wrap: normal`).
+                        match breaks.peek() {
+                            Some(&&word) if word.end > start => (word.end, word.next),
+                            _ => (count, count),
                         }
-                        (end, end)
                     }
                 };
                 lines.push(Line { paragraph: paragraph_index, start, end, width: paragraph.visible_width(start, end), shape: None });
@@ -1475,18 +1474,6 @@ impl TextBlock {
             Some((width, scale)) => self.lines_within(width, scale),
             None => self.lines(None),
         }
-    }
-
-    /// The width of the widest glyph: the narrowest the text wraps to when
-    /// lines may break inside words (`lines` keeps a glyph on each line).
-    pub(crate) fn widest_glyph(&self) -> f32 {
-        let mut widest = 0.0f32;
-        for paragraph in &self.paragraphs {
-            for g in 0..paragraph.shaped.len() as u32 {
-                widest = widest.max(paragraph.visible_width(g, g + 1));
-            }
-        }
-        widest
     }
 
     /// The width of the longest run between break opportunities: the
@@ -2032,12 +2019,17 @@ mod tests {
     }
 
     #[test]
-    fn a_word_wider_than_the_line_breaks_inside() {
+    fn a_word_wider_than_the_line_overflows_it_whole() {
         let mut system = TextSystem::new();
         let block = system.layout("abcdefghijklmnop", format());
         let lines = block.lines(Some(30.0));
-        assert!(lines.len() > 2);
-        assert!(lines.iter().all(|line| line.width <= 30.01 || line.end - line.start == 1));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].width > 30.0);
+        // Its own line: the words around it wrap away from it.
+        let block = system.layout("ab abcdefghijklmnop cd", format());
+        let lines = block.lines(Some(30.0));
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].width <= 30.01 && lines[2].width <= 30.01 && lines[1].width > 30.0);
     }
 
     #[test]

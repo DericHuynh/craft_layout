@@ -783,8 +783,8 @@ pub struct LayoutDefaults {
     pub row_items: Shrink,
     /// A shrinking row item stops at what its content cannot give up: text
     /// that does not wrap keeps its line, boxes that do not shrink keep
-    /// their size, and wrapping text gives up all but its widest glyph (it
-    /// breaks inside words before anything overlaps). Without it an item
+    /// their size, and wrapping text gives up all but its longest word (CSS's
+    /// min-content). Without it an item
     /// shrinks past such content, which then spills over its neighbors.
     pub row_items_keep_content: bool,
     /// The same along a column (`None`: items keep their content height, so
@@ -1012,22 +1012,18 @@ pub(crate) enum ContentFloor {
     /// No floor.
     #[default]
     None,
-    /// Wrapping text gives up all but its widest glyph: it breaks inside
-    /// words rather than overflow (`row_items_keep_content`).
-    Glyphs,
-    /// Words stay whole (`min_w_content`, and everything inside it).
+    /// Words stay whole: wrapping text gives up all but its longest word
+    /// (CSS's min-content).
     Words,
 }
 
-/// The floor of an element laid out with `params` (from `layout_params`
-/// with `context`), for its text and its children's `parent_floor`.
-pub(crate) fn content_floor(style: &Style, params: &LayoutParams, context: &ParamsContext) -> ContentFloor {
+/// The floor of an element laid out with `params` (from `layout_params`),
+/// for its text and its children's `parent_floor`.
+pub(crate) fn content_floor(params: &LayoutParams) -> ContentFloor {
     if params.min_size.x != Some(Size::MinContent) {
         ContentFloor::None
-    } else if style.min_w == Some(Length::MinContent) || context.parent_floor == ContentFloor::Words {
-        ContentFloor::Words
     } else {
-        ContentFloor::Glyphs
+        ContentFloor::Words
     }
 }
 
