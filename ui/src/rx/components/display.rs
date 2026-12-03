@@ -212,7 +212,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
 
 /// A progress bar, after the kit's `Progress`: a share of 0 to 100 that
 /// follows cells, or indeterminate (`None`).
-pub struct Progress<'b> { value: Rc<dyn Fn(&Ctx) -> Option<f32> + 'b>, label: Option<String>, style: StyleRefinement }
+pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<String>, style: StyleRefinement }
 
 impl Styled for Progress<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -221,7 +221,7 @@ impl Styled for Progress<'_> {
 impl<'b> Progress<'b> {
     /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
     /// share from 0 to 1 use [`fraction`](Self::fraction).
-    pub fn new(value: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress { value: Rc::new(value), label: None, style: StyleRefinement::default() } }
+    pub fn new(value: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress { value: Box::new(value), label: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
@@ -231,16 +231,19 @@ fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 
 
 impl<'b> From<Progress<'b>> for View<'b> {
     fn from(p: Progress<'b>) -> View<'b> {
-        let (v1, v2) = (p.value.clone(), p.value);
-        let mut bar = div().role(Role::ProgressBar).look(&kit::<crate::looks::Progress>(&false))
-            .aria_value(move |cx| v1(cx).map(|v| [share(v) * 100.0, 0.0, 100.0]))
-            .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| match v2(cx) {
-                Some(v) => s.w(crate::style::relative(share(v))),
-                None => s.w(crate::style::relative(1.0 / 3.0)),
-            }));
-        if let Some(label) = p.label { bar = bar.aria_label(&label); }
-        bar.style.refine(&p.style);
-        bar.into()
+        let Progress { value, label, style } = p;
+        crate::rx::view(move |cx| {
+            let value = cx.derive(value);
+            let mut bar = div().role(Role::ProgressBar).look(&kit::<crate::looks::Progress>(&false))
+                .aria_value(move |cx| cx[value].map(|v| [share(v) * 100.0, 0.0, 100.0]))
+                .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| match cx[value] {
+                    Some(v) => s.w(crate::style::relative(share(v))),
+                    None => s.w(crate::style::relative(1.0 / 3.0)),
+                }));
+            if let Some(label) = label { bar = bar.aria_label(&label); }
+            bar.style.refine(&style);
+            bar.into()
+        })
     }
 }
 

@@ -55,7 +55,7 @@ enum Entry<'b, K> {
     Content(usize, Rc<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>),
     /// A matching case's content: given the switch's key, which case is
     /// active, and its own index, the view that shows it.
-    Matched(usize, Box<dyn FnOnce(Rc<dyn Fn(&Ctx) -> K + 'b>, &'b craft_reactive::Derived<'static, Option<usize>>, usize) -> View<'b> + 'b>),
+    Matched(usize, Box<dyn FnOnce(&'b craft_reactive::Derived<'static, K>, &'b craft_reactive::Derived<'static, Option<usize>>, usize) -> View<'b> + 'b>),
 }
 
 /// A place whose arrangement or content follows `key` ([`switch`]).
@@ -126,7 +126,7 @@ impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {
         self.cases.push((Box::new(move |k| test(k).is_some()), StyleRefinement::default(), Kind::Sequence));
         self.entries.push(Entry::Matched(index, Box::new(move |key, active, me| {
             super::keyed(
-                move |cx| if cx[active] == Some(me) { select(&key(cx)).map(|p| (p.clone(), p)) } else { None },
+                move |cx| if cx[active] == Some(me) { select(&cx[key]).map(|p| (p.clone(), p)) } else { None },
                 move |super::Row { cx, item }| { let p = cx.ctx().untracked(item).clone(); content(cx, p) },
             )
         })));
@@ -151,21 +151,19 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
     fn from(s: Switch<'b, K>) -> View<'b> {
         super::view(move |cx| {
             let Switch { key, cases, default, entries, unmount_hidden, style, id } = s;
-            let key: Rc<dyn Fn(&Ctx) -> K + 'b> = Rc::from(key);
+            // The key, and which case it picks: what every case reads.
+            let key = cx.derive(key);
             let mut tests = Vec::new();
             let mut looks = Vec::new();
             for (test, style, kind) in cases { tests.push(test); looks.push((style, kind)); }
-            let k = key.clone();
-            let active = cx.derive(move |cx| { let k = k(cx); tests.iter().position(|t| t(&k)).or(default) });
-            let looks: Rc<Vec<(StyleRefinement, Kind)>> = Rc::new(looks);
-            let l1 = looks.clone();
-            let mut root = div().style_with(move |cx, s| match cx[active] { Some(i) => { let mut s = s; s.refine(&l1[i].0); s } None => s });
+            let active = cx.derive(move |cx| { let k = &cx[key]; tests.iter().position(|t| t(k)).or(default) });
+            let looks: &'b [(StyleRefinement, Kind)] = cx.alloc(looks);
+            let mut root = div().style_with(move |cx, s| match cx[active] { Some(i) => { let mut s = s; s.refine(&looks[i].0); s } None => s });
             root.style.refine(&style);
             root.id = id;
             for entry in entries {
                 root = match entry {
                     Entry::Shared(child, slots) => {
-                        let looks = looks.clone();
                         root.child(child.style_with(move |cx, s| {
                             let kind = cx[active].map_or(Kind::Sequence, |i| looks[i].1);
                             let mut s = s;
@@ -179,7 +177,7 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
                     // Built once, at mount, and kept: hidden while another
                     // case shows.
                     Entry::Content(index, make) => root.child(super::show(|_| true, move |cx| make(cx)).hidden_unless(move |cx| cx[active] == Some(index))),
-                    Entry::Matched(index, make) => root.child(make(key.clone(), active, index)),
+                    Entry::Matched(index, make) => root.child(make(key, active, index)),
                 };
             }
             root.into()

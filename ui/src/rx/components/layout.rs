@@ -59,8 +59,8 @@ enum TabContent<'b> { Text(String), View(View<'b>), Icon(crate::components::Icon
 /// disabled tabs; the chosen tab is the bar's one Tab stop.
 pub struct TabBar<'b, V> {
     tabs: Vec<(V, TabContent<'b>, bool)>,
-    get: Rc<dyn Fn(&Ctx) -> V + 'b>,
-    set: Rc<dyn Fn(&mut Ui<'b>, V) + 'b>,
+    get: Rule<'b, V>,
+    set: Box<dyn Fn(&mut Ui<'b>, V) + 'b>,
     variant: crate::components::TabVariant,
     /// Before and after the tabs, in the bar.
     prefix: Option<View<'b>>,
@@ -75,7 +75,7 @@ impl<V> Styled for TabBar<'_, V> {
 
 impl<'b, V: Clone + PartialEq + 'b> TabBar<'b, V> {
     pub fn new<H: craft_reactive::PlaceMut<'static, Value = V> + ?Sized>(selected: &'b H) -> Self {
-        TabBar { tabs: Vec::new(), get: Rc::new(move |cx: &Ctx| cx[selected].clone()), set: Rc::new(move |cx: &mut Ui<'b>, v: V| cx[selected] = v), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
+        TabBar { tabs: Vec::new(), get: Box::new(move |cx: &Ctx| cx[selected].clone()), set: Box::new(move |cx: &mut Ui<'b>, v: V| cx[selected] = v), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
     }
     pub fn tab(mut self, value: V, label: &str) -> Self { self.tabs.push((value, TabContent::Text(String::from(label)), false)); self }
     /// Shown in the bar before the tabs.
@@ -104,41 +104,42 @@ fn tab_bar<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -
     let TabBar { tabs, get, set, variant, prefix, suffix, id, style } = bar;
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
     let tab_look = look(TabPart::Tab);
-    let values: Rc<Vec<V>> = Rc::new(tabs.iter().map(|(v, _, _)| v.clone()).collect());
-    let disabled: Rc<Vec<bool>> = Rc::new(tabs.iter().map(|(_, _, off)| *off).collect());
-    let refs: Rc<Vec<_>> = Rc::new(tabs.iter().map(|_| cx.node_ref()).collect());
-    let index_of = { let (get, values) = (get.clone(), values.clone()); Rc::new(move |cx: &Ctx| { let v = get(cx); values.iter().position(|x| *x == v).unwrap_or(0) }) };
+    let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, _, _)| v.clone()).collect::<Vec<V>>());
+    let disabled: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off)| *off).collect::<Vec<bool>>());
+    let refs: Vec<_> = tabs.iter().map(|_| cx.node_ref()).collect();
+    let refs: &'b [_] = cx.alloc(refs);
+    let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(set);
+    // The chosen tab: what every tab reads.
+    let chosen = cx.derive(move |cx| { let v = get(cx); values.iter().position(|x| *x == v).unwrap_or(0) });
     // The next enabled tab from `from` in `step`'s direction, wrapping.
-    let next_enabled = { let disabled = disabled.clone(); move |from: usize, step: isize| -> Option<usize> {
+    let next_enabled = move |from: usize, step: isize| -> Option<usize> {
         let count = disabled.len() as isize;
         (1..=count).map(|k| (from as isize + step * k).rem_euclid(count) as usize).find(|&i| !disabled[i])
-    } };
-    let (k_index, k_set, k_values, k_refs, k_count) = (index_of.clone(), set.clone(), values.clone(), refs.clone(), tabs.len());
+    };
+    let count = tabs.len();
     let mut list = crate::rx::row().items_center().role(Role::TabList).look(&look(TabPart::List))
         .on_key_down(move |cx, event| {
-            if k_count == 0 { return; }
-            let current = k_index(cx.cx()).min(k_count - 1);
+            if count == 0 { return; }
+            let current = cx[chosen].min(count - 1);
             let next = match event.kit_action() {
                 Some(crate::keymap::KitAction::Left) => next_enabled(current, -1),
                 Some(crate::keymap::KitAction::Right) => next_enabled(current, 1),
-                Some(crate::keymap::KitAction::First) => next_enabled(k_count - 1, 1),
+                Some(crate::keymap::KitAction::First) => next_enabled(count - 1, 1),
                 Some(crate::keymap::KitAction::Last) => next_enabled(0, -1),
                 _ => return,
             };
             if let Some(next) = next {
-                k_set(cx, k_values[next].clone());
-                if let Some(el) = cx[k_refs[next]] { el.focus(); }
+                set(cx, values[next].clone());
+                if let Some(el) = cx[refs[next]] { el.focus(); }
             }
             event.stop_propagation();
         });
-    for (index, (value, content, off)) in tabs.into_iter().enumerate() {
-        let (i1, i2, i3, set) = (index_of.clone(), index_of.clone(), index_of.clone(), set.clone());
+    for (index, (_, content, off)) in tabs.into_iter().enumerate() {
         let selected_style = tab_look.selected.clone();
         let mut tab = crate::rx::row().items_center().role(Role::Tab).node_ref(refs[index]).look(&tab_look)
-            .state(State::Selected, move |cx| i1(cx) == index)
-            .tab_stop(move |cx| i2(cx) == index)
-            .style_with(move |cx, s| { let mut s = s; if i3(cx) == index { s.refine(&selected_style) } s })
-            ;
+            .state(State::Selected, move |cx| cx[chosen] == index)
+            .tab_stop(move |cx| cx[chosen] == index)
+            .style_with(move |cx, s| { let mut s = s; if cx[chosen] == index { s.refine(&selected_style) } s });
         tab = match content {
             TabContent::Text(text) => tab.child(label(&text)),
             TabContent::View(view) => tab.child(view),
@@ -148,7 +149,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -
             tab = tab.state(State::Disabled, |_| true);
             tab.style.refine(&tab_look.disabled);
         } else {
-            tab = tab.focusable().cursor_pointer().on_click(move |cx| set(cx, value.clone()));
+            tab = tab.focusable().cursor_pointer().on_click(move |cx| set(cx, values[index].clone()));
         }
         list = list.item(tab, |it| it.flex_shrink_0());
     }
@@ -259,8 +260,8 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
 /// one at a time unless `multiple`. Each open body is built in its own
 /// scope.
 pub struct Accordion<'b, V> {
-    get: Rc<dyn Fn(&Ctx) -> Vec<V> + 'b>,
-    set: Rc<dyn Fn(&mut Ui<'b>, Vec<V>) + 'b>,
+    get: Rule<'b, Vec<V>>,
+    set: Box<dyn Fn(&mut Ui<'b>, Vec<V>) + 'b>,
     sections: Vec<(V, String, bool, Option<Part<'b>>)>,
     multiple: bool,
     bordered: bool,
@@ -273,7 +274,7 @@ impl<V> Styled for Accordion<'_, V> {
 
 impl<'b, V: Clone + PartialEq + 'b> Accordion<'b, V> {
     pub fn new<H: craft_reactive::PlaceMut<'static, Value = Vec<V>> + ?Sized>(open: &'b H) -> Self {
-        Accordion { get: Rc::new(move |cx: &Ctx| cx[open].clone()), set: Rc::new(move |cx: &mut Ui<'b>, v: Vec<V>| cx[open] = v), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
+        Accordion { get: Box::new(move |cx: &Ctx| cx[open].clone()), set: Box::new(move |cx: &mut Ui<'b>, v: Vec<V>| cx[open] = v), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
     }
     pub fn section(mut self, value: V, title: &str, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, String::from(title), false, Some(Box::new(content)))); self }
     pub fn disabled_section(mut self, value: V, title: &str) -> Self { self.sections.push((value, String::from(title), true, None)); self }
@@ -286,6 +287,7 @@ impl<'b, V: Clone + PartialEq + 'b> From<Accordion<'b, V>> for View<'b> {
         crate::rx::view(move |cx| {
             use crate::looks::{AccordionOptions, AccordionPart};
             let Accordion { get, set, sections, multiple, bordered, style } = a;
+            let (open, set) = (cx.derive(get), cx.alloc(set));
             let look = |part| kit::<crate::looks::Accordion>(&AccordionOptions { bordered, part });
             let header_look = look(AccordionPart::Header);
             let count = sections.len();
@@ -293,26 +295,23 @@ impl<'b, V: Clone + PartialEq + 'b> From<Accordion<'b, V>> for View<'b> {
             for (index, (value, title, disabled, content)) in sections.into_iter().enumerate() {
                 let value: &'b V = cx.alloc(value);
                 let content: &'b Option<Part<'b>> = cx.alloc(content);
-                let is_open = { let get = get.clone(); Rc::new(move |cx: &Ctx| get(cx).contains(value)) };
-                let (o1, o2, o3) = (is_open.clone(), is_open.clone(), is_open);
+                let is_open = cx.derive(move |cx| cx[open].contains(value));
                 let mut header = crate::rx::row().items_center().role(Role::Button).look(&header_look)
-                    .state(State::Expanded, move |cx| o1(cx));
+                    .state(State::Expanded, move |cx| cx[is_open]);
                 if disabled {
                     header = header.state(State::Disabled, |_| true);
                     header.style.refine(&header_look.disabled);
                 } else {
-                    let (get, set) = (get.clone(), set.clone());
                     header = header.focusable().cursor_pointer().on_click(move |cx| {
-                        let mut open = get(cx.cx());
-                        if open.contains(value) { open.retain(|v| v != value); } else { if !multiple { open.clear(); } open.push(value.clone()); }
-                        set(cx, open);
+                        let mut now = cx[open].clone();
+                        if now.contains(value) { now.retain(|v| v != value); } else { if !multiple { now.clear(); } now.push(value.clone()); }
+                        set(cx, now);
                     });
                 }
                 header = header.item(div().child(label(&title)), |it| it.flex_1())
-                    .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| o2(cx), |_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !o3(cx), |_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
+                    .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| cx[is_open], |_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !cx[is_open], |_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
                 let body_look = cx.alloc(look(AccordionPart::Body));
-                let shown = { let get = get.clone(); move |cx: &Ctx| get(cx).contains(value) };
-                let mut section = div().child(header).child(crate::rx::show(shown, move |cx| {
+                let mut section = div().child(header).child(crate::rx::show(move |cx| cx[is_open], move |cx| {
                     let inner = match content { Some(f) => f(cx), None => View::empty() };
                     div().look(body_look).child(inner).into()
                 }));
@@ -329,8 +328,8 @@ impl<'b, V: Clone + PartialEq + 'b> From<Accordion<'b, V>> for View<'b> {
 /// current page (from 1), after the kit's `Pagination`. Long runs of pages
 /// fold into an ellipsis that jumps to the nearest hidden page.
 pub struct Pagination<'b> {
-    get: Rc<dyn Fn(&Ctx) -> usize + 'b>,
-    set: Rc<dyn Fn(&mut Ui<'b>, usize) + 'b>,
+    get: Rule<'b, usize>,
+    set: Box<dyn Fn(&mut Ui<'b>, usize) + 'b>,
     total_pages: usize,
     visible_pages: usize,
     label: Option<String>,
@@ -345,7 +344,7 @@ impl Styled for Pagination<'_> {
 
 impl<'b> Pagination<'b> {
     pub fn new<H: craft_reactive::PlaceMut<'static, Value = usize> + ?Sized>(page: &'b H, total_pages: usize) -> Self {
-        Pagination { get: Rc::new(move |cx: &Ctx| cx[page]), set: Rc::new(move |cx: &mut Ui<'b>, v: usize| cx[page] = v), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
+        Pagination { get: Box::new(move |cx: &Ctx| cx[page]), set: Box::new(move |cx: &mut Ui<'b>, v: usize| cx[page] = v), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
     }
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
@@ -369,48 +368,43 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         let focus_to: &'b craft_reactive::Input<'static, Option<usize>> = cx.input(None);
         use crate::strings::{KitMessage, text as msg};
         let Pagination { get, set, total_pages, visible_pages, label: name, compact, id, style } = p;
-        let state = { let get = get.clone(); Rc::new(move |cx: &Ctx| PaginationState::new(get(cx), total_pages).visible_pages(visible_pages)) };
+        let state = cx.derive(move |cx| PaginationState::new(get(cx), total_pages).visible_pages(visible_pages));
+        let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
         let nav = |previous: bool| {
-            let (s1, s2, set) = (state.clone(), state.clone(), set.clone());
             let target = move |s: PaginationState| if previous { s.previous_page() } else { s.next_page() };
             let words = msg(if previous { &KitMessage::Previous } else { &KitMessage::Next });
             let icon = if previous { crate::components::IconName::ChevronLeft } else { crate::components::IconName::ChevronRight };
             let button = if compact { Button::new("").icon(icon).tooltip(&words) } else { Button::new(&words).icon(icon) };
             button.ghost().compact()
-                .disabled(move |cx| target(s1(cx)).is_none())
-                .on_click(move |cx| if let Some(page) = target(s2(cx.cx())) { set(cx, page) })
+                .disabled(move |cx| target(cx[state]).is_none())
+                .on_click(move |cx| if let Some(page) = target(cx[state]) { set(cx, page) })
         };
-        let (s_items, s_cur, set_page) = (state.clone(), state.clone(), set.clone());
         let pages = crate::rx::each(
-            move |cx| s_items(cx).items(),
+            move |cx| cx[state].items(),
             |item: &PaginationItem| match item { PaginationItem::Page(p) => (0u8, *p), PaginationItem::Ellipsis(r) => (1u8, r.start) },
             move |row| {
                 let item = row.cx.ctx()[row.item].clone();
-                let (set, s_cur) = (set_page.clone(), s_cur.clone());
                 match item {
                     PaginationItem::Page(page) => {
-                        let s2 = s_cur.clone();
                         let slot = row.cx.node_ref();
                         row.cx.effect(move |cx| cx[focus_to] == Some(page) && cx[slot].is_some(), move |cx, now| if now {
                             if let Some(el) = cx[slot] { el.focus(); }
                             crate::rx::enter(cx.ctx(), this, move |cx| cx[focus_to] = None);
                         });
                         Button::new(&page.to_string()).compact().ghost().node_ref(slot)
-                            .selected(move |cx| s2(cx).current_page() == page)
-                            .on_click(move |cx| { let set = set.clone(); crate::rx::enter(cx.ctx(), this, move |cx| set(cx, page)); }).into()
+                            .selected(move |cx| cx[state].current_page() == page)
+                            .on_click(move |cx| { crate::rx::enter(cx.ctx(), this, move |cx| set(cx, page)); }).into()
                     }
                     PaginationItem::Ellipsis(hidden) => {
-                        let s2 = s_cur.clone();
                         let slot = row.cx.node_ref();
                         // Named by the page it jumps to.
-                        let to = { let current = s_cur(row.cx.ctx()).current_page(); if hidden.start > current { hidden.start } else { hidden.end - 1 } };
+                        let to = { let current = row.cx.ctx()[state].current_page(); if hidden.start > current { hidden.start } else { hidden.end - 1 } };
                         Button::new("").icon(crate::components::IconName::Ellipsis).part(crate::name::Part::Ellipsis(hidden.start as u32, hidden.end as u32))
                             .tooltip(&crate::strings::strip_isolates(&crate::strings::text(&crate::strings::KitMessage::Page(to))).0)
                             .node_ref(slot)
                             .compact().ghost().on_click(move |cx| {
-                            let current = s2(cx.cx()).current_page();
+                            let current = cx[state].current_page();
                             let jump = if hidden.start > current { hidden.start } else { hidden.end - 1 };
-                            let set = set.clone();
                             let focused = cx[slot].is_some_and(|el| el.is_focused());
                             crate::rx::enter(cx.ctx(), this, move |cx| { set(cx, jump); if focused { cx[focus_to] = Some(jump); } });
                         }).into()

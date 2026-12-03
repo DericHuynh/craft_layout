@@ -40,15 +40,15 @@ pub struct Button<'b> {
     /// A tooltip; an icon button's name.
     tooltip: Option<String>,
     /// While it holds: a spinner in place of the icon, and not clickable.
-    loading: Option<Rc<dyn Fn(&Ctx) -> bool + 'b>>,
+    loading: Option<Rule<'b, bool>>,
     /// A label that follows cells.
     label_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>,
     variant: ButtonVariant,
     outline: bool,
     size: Size,
     compact: bool,
-    disabled: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
-    selected: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    disabled: Option<Rule<'b, bool>>,
+    selected: Option<Rule<'b, bool>>,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b>>,
     /// A part of its component (`<id> / Part::..`).
     part: Option<crate::name::Part>,
@@ -85,7 +85,7 @@ impl<'b> Button<'b> {
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.icon = Some(crate::components::Glyph::of(&icon)); self }
     /// While `f` holds, a spinner in place of its icon, and it does not
     /// click (an action in flight).
-    pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(Rc::new(f)); self }
+    pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
     /// A label that follows cells: `label_with(|cx| t(if cx[more] { Less } else { More }))`.
     pub fn label_with(mut self, f: impl Fn(&Ctx) -> String + 'b) -> Self { self.label_with = Some(Box::new(f)); self }
     /// A chevron after the label: the button opens a menu.
@@ -114,65 +114,58 @@ impl<'b> Button<'b> {
 impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
         let Button { label: text, message, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, part, node_ref, id, made_at, style } = button;
-        let icon_only = icon.is_some() && text.is_empty() && message.is_none() && label_with.is_none();
-        let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
-        let look: Look = kit::<crate::looks::Button>(&options);
-        let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
-        // The states, shared by the style, assistive technology and the
-        // click; `None` is never.
-        let never = || -> Rc<dyn Fn(&Ctx) -> bool + 'b> { Rc::new(|_: &Ctx| false) };
-        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = disabled.map_or_else(never, Rc::from);
-        // Loading counts as disabled.
-        let disabled: Rc<dyn Fn(&Ctx) -> bool + 'b> = match loading.clone() { Some(l) => Rc::new(move |cx: &Ctx| disabled(cx) || l(cx)), None => disabled };
-        let selected: Rc<dyn Fn(&Ctx) -> bool + 'b> = selected.map_or_else(never, Rc::from);
-        let (d1, d2, d3, s1, s2) = (disabled.clone(), disabled.clone(), disabled, selected.clone(), selected);
-        let mut root: Element<'b> = div()
-            .made_at(made_at)
-            .role(Role::Button)
-            .focusable()
-            .look(&look)
-            .style_with(move |cx, s| {
-                let mut s = s;
-                if d1(cx) { s.refine(&when_disabled) }
-                if s1(cx) { s.refine(&when_selected) }
-                s
-            })
-            .state(State::Disabled, move |cx| d2(cx))
-            .state(State::Selected, move |cx| s2(cx))
-            ;
-        let icon_name = icon.as_ref().map(|g| g.label.text_and_key());
-        let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
-        match (drawn, loading) {
-            (Some((path, mirrored)), Some(l)) => {
-                let l2 = l.clone();
-                root = root.child(crate::rx::show(move |cx| l(cx), |_| spinner().into())).child(crate::rx::show(move |cx| !l2(cx), move |_| crate::rx::glyph(path, mirrored).into()));
+        crate::rx::view(move |cx| {
+            let icon_only = icon.is_some() && text.is_empty() && message.is_none() && label_with.is_none();
+            let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
+            let look: Look = kit::<crate::looks::Button>(&options);
+            let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
+            // The states, shared by the style, assistive technology and the
+            // click. Loading counts as disabled.
+            let (loading, disabled, selected) = (cx.flag(loading), cx.flag(disabled), cx.flag(selected));
+            let off = move |cx: &Ctx| disabled.holds(cx) || loading.holds(cx);
+            let mut root: Element<'b> = div()
+                .made_at(made_at)
+                .role(Role::Button)
+                .focusable()
+                .look(&look)
+                .style_with(move |cx, s| {
+                    let mut s = s;
+                    if off(cx) { s.refine(&when_disabled) }
+                    if selected.holds(cx) { s.refine(&when_selected) }
+                    s
+                })
+                .state(State::Disabled, off)
+                .state(State::Selected, move |cx| selected.holds(cx));
+            let icon_name = icon.as_ref().map(|g| g.label.text_and_key());
+            let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
+            let spinning = loading.0.is_some();
+            if spinning { root = root.child(crate::rx::show(move |cx| loading.holds(cx), |_| spinner().into())); }
+            if let Some((path, mirrored)) = drawn {
+                root = root.child(if spinning { crate::rx::show(move |cx| !loading.holds(cx), move |_| crate::rx::glyph(path, mirrored).into()) } else { crate::rx::glyph(path, mirrored).into() });
             }
-            (Some((path, mirrored)), None) => root = root.child(crate::rx::glyph(path, mirrored)),
-            (None, Some(l)) => root = root.child(crate::rx::show(move |cx| l(cx), |_| spinner().into())),
-            (None, None) => {}
-        }
-        // The label keeps to one line, as the old button's.
-        if let Some(message) = message { root = root.child(div().text_no_wrap().child(message)); }
-        else if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
-        else if !text.is_empty() { root = root.child(div().text_no_wrap().child(label(&text))); }
-        if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
-        // An icon button always has a name: its tooltip's, else its icon's.
-        match (icon_only, &tooltip, icon_name) {
-            (true, Some(tip), _) => root = root.aria_label(tip),
-            (true, None, Some((name, key))) => { root = root.aria_label(&crate::strings::strip_isolates(&name).0); root.semantics_part().label_message = key; }
-            _ => {}
-        }
-        root.style.refine(&style);
-        if let Some(part) = part { root = root.part(part); }
-        if let Some(slot) = node_ref { root = root.node_ref(slot); }
-        if let Some(id) = id { root.id = Some(id); }
-        if let Some(click) = on_click {
-            root = root.on_click_event(move |cx, event| if !d3(cx.cx()) { click(cx, event) });
-        }
-        match tooltip {
-            Some(tip) => with_tooltip(root, &tip),
-            None => root.into(),
-        }
+            // The label keeps to one line, as the old button's.
+            if let Some(message) = message { root = root.child(div().text_no_wrap().child(message)); }
+            else if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
+            else if !text.is_empty() { root = root.child(div().text_no_wrap().child(label(&text))); }
+            if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
+            // An icon button always has a name: its tooltip's, else its icon's.
+            match (icon_only, &tooltip, icon_name) {
+                (true, Some(tip), _) => root = root.aria_label(tip),
+                (true, None, Some((name, key))) => { root = root.aria_label(&crate::strings::strip_isolates(&name).0); root.semantics_part().label_message = key; }
+                _ => {}
+            }
+            root.style.refine(&style);
+            if let Some(part) = part { root = root.part(part); }
+            if let Some(slot) = node_ref { root = root.node_ref(slot); }
+            if let Some(id) = id { root.id = Some(id); }
+            if let Some(click) = on_click {
+                root = root.on_click_event(move |cx, event| if !off(cx.cx()) { click(cx, event) });
+            }
+            match tooltip {
+                Some(tip) => with_tooltip(root, &tip),
+                None => root.into(),
+            }
+        })
     }
 }
 
@@ -202,7 +195,7 @@ impl<'b> From<Toggle<'b>> for View<'b> {
 /// the chosen button selected.
 pub struct ButtonGroup<'b, V> {
     buttons: Vec<(Option<V>, Button<'b>)>,
-    selected: Option<(Rc<dyn Fn(&Ctx) -> V + 'b>, Rc<dyn Fn(&mut Ui<'b>, V) + 'b>)>,
+    selected: Option<(Rule<'b, V>, Box<dyn Fn(&mut Ui<'b>, V) + 'b>)>,
     variant: Option<ButtonVariant>,
     outline: bool,
     compact: bool,
@@ -219,7 +212,7 @@ impl<'b, V: Clone + PartialEq + 'b> ButtonGroup<'b, V> {
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
     pub fn selected<H: craft_reactive::PlaceMut<'static, Value = V> + ?Sized>(mut self, cell: &'b H) -> Self {
-        self.selected = Some((Rc::new(move |cx: &Ctx| cx[cell].clone()), Rc::new(move |cx: &mut Ui<'b>, v: V| cx[cell] = v)));
+        self.selected = Some((Box::new(move |cx: &Ctx| cx[cell].clone()), Box::new(move |cx: &mut Ui<'b>, v: V| cx[cell] = v)));
         self
     }
     pub fn primary(mut self) -> Self { self.variant = Some(ButtonVariant::Primary); self }
@@ -236,27 +229,31 @@ impl<'b, V: Clone + PartialEq + 'b> Default for ButtonGroup<'b, V> {
 impl<'b, V: Clone + PartialEq + 'b> From<ButtonGroup<'b, V>> for View<'b> {
     fn from(g: ButtonGroup<'b, V>) -> View<'b> {
         let ButtonGroup { buttons, selected, variant, outline, compact, id, style } = g;
-        let count = buttons.len();
-        let mut row = crate::rx::row().items_center();
-        for (index, (value, mut button)) in buttons.into_iter().enumerate() {
-            if let Some(variant) = variant { button.variant = variant; }
-            button.outline |= outline;
-            button.compact |= compact;
-            if let (Some(value), Some((get, set))) = (value, selected.clone()) {
-                let inner = button.on_click.take();
-                let v2 = value.clone();
-                button = button.selected(move |cx| get(cx) == v2).on_click_event(move |cx, event| {
-                    set(cx, value.clone());
-                    if let Some(inner) = &inner { inner(cx, event); }
-                });
+        crate::rx::view(move |cx| {
+            // The chosen value, read by every option's button; and its setter.
+            let selected = selected.map(|(get, set)| (cx.derive(get), &*cx.alloc(set)));
+            let count = buttons.len();
+            let mut row = crate::rx::row().items_center();
+            for (index, (value, mut button)) in buttons.into_iter().enumerate() {
+                if let Some(variant) = variant { button.variant = variant; }
+                button.outline |= outline;
+                button.compact |= compact;
+                if let (Some(value), Some((chosen, set))) = (value, selected) {
+                    let inner = button.on_click.take();
+                    let value: &'b V = cx.alloc(value);
+                    button = button.selected(move |cx| cx[chosen] == *value).on_click_event(move |cx, event| {
+                        set(cx, value.clone());
+                        if let Some(inner) = &inner { inner(cx, event); }
+                    });
+                }
+                let (first, last) = (index == 0, index + 1 == count);
+                if !first { button = button.rounded_l_none(); }
+                if !last { button = button.rounded_r_none(); }
+                row = if first { row.child(button) } else { row.item(div().child(button), |it| it.ml_neg_px()) };
             }
-            let (first, last) = (index == 0, index + 1 == count);
-            if !first { button = button.rounded_l_none(); }
-            if !last { button = button.rounded_r_none(); }
-            row = if first { row.child(button) } else { row.item(div().child(button), |it| it.ml_neg_px()) };
-        }
-        row.style.refine(&style);
-        row.id = id;
-        row.into()
+            row.style.refine(&style);
+            row.id = id;
+            row.into()
+        })
     }
 }

@@ -14,6 +14,28 @@ use crate::style::{ContainerStyle, StyleRefinement, Styled};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 
+/// A reactive prop a component keeps until it mounts. When the view reads
+/// it in more than one place, the component makes it a cell once
+/// (`cx.derive(rule)`): the handle is `Copy`, so every closure captures it
+/// without an `Rc` or a clone, and the rule runs once per change.
+pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx) -> T + 'b>;
+
+/// A yes-or-no prop as the view reads it: unset (never, and no cell) or a
+/// cell of this scope. `Copy`, so any number of closures read it.
+#[derive(Clone, Copy)]
+pub(crate) struct Flag<'b>(Option<&'b craft_reactive::Derived<'static, bool>>);
+
+impl<'b> Flag<'b> {
+    /// Whether it holds now.
+    #[inline]
+    pub(crate) fn holds(self, cx: &Ctx) -> bool { self.0.is_some_and(|cell| cx[cell]) }
+}
+
+impl<'b> Ui<'b> {
+    /// `rule` as a [`Flag`]: a cell when set, nothing when not.
+    pub(crate) fn flag(&mut self, rule: Option<Rule<'b, bool>>) -> Flag<'b> { Flag(rule.map(|rule| self.derive(rule))) }
+}
+
 mod button;
 mod display;
 mod forms;
