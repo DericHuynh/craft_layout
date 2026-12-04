@@ -288,23 +288,45 @@ empty states as part of the list.
 
 ### 3.4 Elements: `.style`, `.when`, `.on`, `.place` (F6, F7, F8)
 
-**Style.** The Tailwind names stay (they are how people write it), but
-they become thin, generated aliases over a small typed core, all on one
-trait:
+**Style.** The default style API is compositional: one setter per
+property, taking which sides or corners it applies to and a typed value.
+The Tailwind names become a Cargo feature, `tailwind`, whose every method
+is a one-line call into that core (decided 2026-12-03).
+
+Today everything already lowers to a private `Op` enum, and a few typed
+setters exist (`w`, `h`, `p(Length)`, `rounded(Length)`, `inset`, `top`),
+but the core is incomplete and private, it shares traits with the named
+methods, and some setters drop values they do not handle (`p` and
+`rounded` ignore anything but pixels, so `p(relative(0.5))` does
+nothing). The core:
 
 ```rust
-el.p(4)              // = p_4; spacing scale steps as numbers
-el.p(px(13.0))       // arbitrary
-el.mt(-2.5)          // = mt_neg_2p5
-el.rounded(Radius::Lg)
+// Which edges or corners: composable sets.
+el.padding(Sides::ALL, space(4))            // 16 px: the spacing scale
+  .padding(Sides::X, px(12.0))
+  .margin(Sides::TOP, -space(2.5))
+  .margin(Sides::X, Margin::Auto)
+  .border(Sides::BOTTOM, px(1.0), colors().border)
+  .radius(Corners::TOP, Radius::Lg)
+  .inset(Sides::ALL, Length::ZERO)
+  .size(Axes::BOTH, Length::Fill)
+  .min_size(Axes::X, Length::ZERO)
+  .gap(Axes::BOTH, space(2))
+  .font(Font::size(Text::Sm).weight(Weight::MEDIUM))
+  .shadow(Shadow::Md)
 ```
 
-The core is about 80 property setters taking typed values (`Space`,
-`Length`, `Radius`, `Color`, ...); the 2,000 named methods are generated
-in one `tailwind` extension trait that a project may leave out of its
-prelude. Item builders (`.item(child, |it| ..)`) keep their own small
-traits (`Grows`, `Spans`, `Aligns`, `Insets`) since what an item can say
-depends on its parent's arrangement.
+About 40 setters, each total over its value type (a value the property
+cannot take is a type error, not a silent no-op). Scales are values
+(`space(n)`, `Radius::Lg`, `Text::Sm`), so a design system defines its own
+by defining values, and code can compute a style (`space(level * 2)`),
+which no fixed method name allows. With the `tailwind` feature, `p_4` is
+`self.padding(Sides::ALL, space(4))` and `rounded_t_lg` is
+`self.radius(Corners::TOP, Radius::Lg)`, generated from the same suffix
+tables as now, all `#[inline(always)]` so constant chains still fold.
+Item builders (`.item(child, |it| ..)`) keep their own small traits
+(`Grows`, `Spans`, `Aligns`, `Insets`), compositional in the same way,
+since what an item can say depends on its parent's arrangement.
 
 **Conditions.** One method, `.when(condition, |s| ..)`, where a
 `Condition` is any of:
@@ -363,6 +385,10 @@ impl Event for RemoveRow { const BUBBLES: bool = true; }
 // in a row:   cx.emit(RemoveRow(id));
 // in a list:  list.on(Listen::<RemoveRow>, |cx, e| cx.remove(rows, &e.0));
 ```
+
+An event bubbles through the element tree; from inside a portal (a
+dialog, a menu) it bubbles to the element that mounted the portal, its
+logical parent, not the overlay layer it draws in.
 
 New: app events that bubble through the element tree, which removes most
 callback threading and the `handler`/`HandlerId` plumbing from app code.
@@ -495,9 +521,8 @@ reference plus a key; for nested models, the same with a longer path).
 **One lifetime.** Child scopes allocate in their parent's arena under the
 same `'ui` lifetime (they are freed by scope, which the engine already
 tracks), so `View<'ui>`, `Element<'ui>`, `Row<'r, T>` carry one lifetime
-and recursive views need no second one. Open decision (section 6):
-whether to go further, to generational handles with no lifetime, trading
-compile-time "used after its scope" errors for run-time ones.
+and recursive views need no second one. Handles keep their compile-time
+lifetime (section 6).
 
 ## 4. Use cases the new structure opens
 
@@ -523,7 +548,7 @@ compile-time "used after its scope" errors for run-time ones.
 | `show`, `when`, `errored`, `presence`, `switch`, `Switch`, `Collapsible`'s body | `show(..)`, `switch(..)` with `.presence` | 3.3 |
 | `each`, `keyed`, `each_of`, `repeat`, `Element::each`, `virtual_list`, `virtual_list_by`, `Row`, `EntryRow`, `Ui::{keyed, filter, sort_by, first, select}` | `for_each(source)` with `.key`, `.virtualized`, `.presence`, `.empty`; sources unchanged | 3.3 |
 | `hover`, `focus`, `active`, `when_state`, `when_pref`, `when_container`, `group`, `peer`, `group_*`, `container`, `style_with` | `.when(Condition, ..)`, `.style(..)` | 3.4 |
-| Eleven style traits, 2,000 named methods | core setters + generated `tailwind` names | 3.4 |
+| Eleven style traits, 2,000 named methods | about 40 compositional setters; the named methods behind the `tailwind` feature, lowering into them | 3.4 |
 | `overlay`, `out_of_flow`, `placed_with`, `anchored`, `anchored_at`, `centered`, `portal`, `modal` | `.place(At)`, `.layer`, `.modal` | 3.4 |
 | `on_*` (14), `drag_data`, `on_drop`, `on_action`, component `on_*`, `handler`, `HandlerId` | `.on(Event, ..)`, `cx.emit`, `Listen` | 3.4 |
 | `provide`, `provide_with`, `context`, `with_*` (8), `Inherit`, `set_*` (22), `keymap::*`, `rx::env` | `EnvKey`, `provide`, `cx.env` | 3.5 |
@@ -542,27 +567,27 @@ submodules and the submodules go private (`components::button` and
 `components::Button` become `kit::Button`; `style::traits` folds into
 `style`; `view::arrange` into `view`; `theme::scale` into `theme`). One
 prelude, `craft_ui::prelude`, with the view layer, the values, the core
-style setters and `Key`; `craft_ui::prelude::tailwind` adds the named
-style methods.
+style setters and `Key`; with the `tailwind` feature it also brings the
+named style methods.
 
-## 6. Decisions to make
+## 6. Decisions (2026-12-03)
 
-1. **Lifetimes or generational handles (3.9).** One lifetime keeps
-   compile-time scope safety and makes signatures simpler; generational
-   handles (`Copy`, `'static`, checked at run time like Leptos or Solid)
-   make them simplest and allow storing handles anywhere, at the cost of
-   panics where today there are compile errors.
-2. **`&str` and `Text` (3.2).** Refusing `&str` makes every literal a
-   choice between a message and data. It is the strict reading of
-   "messages are enums"; the cost is `Text::data` at call sites that show
-   user data.
-3. **Tailwind names in the prelude or opt-in (3.4).** Opt-in shrinks docs
-   and compile times; most gallery code uses them.
-4. **The `Prop::Rule` box (3.1).** A rule option is boxed once per option,
-   as most are now.
-5. **Bubbling app events (3.4).** Bubbling follows the element tree, which
-   portals cut across. Proposal: a portal's events bubble to the element
-   that mounted it (its logical parent), as React's portals do.
+1. **Compile-time lifetimes stay (3.9).** Handles keep their scope's
+   lifetime, so using one after its scope ends is a compile error. The
+   simplification is one lifetime instead of several: child scopes
+   allocate under their parent's `'ui`, so recursive views need no second
+   lifetime. Generational handles are not adopted.
+2. **No plain strings (3.2).** `&str` is not `Into<Text>`: a literal is a
+   message or `Text::data`, and the type says which.
+3. **Tailwind names are a feature (3.4).** The default style API is the
+   compositional core; the `tailwind` Cargo feature adds the named
+   methods, each lowering into the core.
+4. **A portal's events bubble to the element that mounted it (3.4),** its
+   logical parent, not the overlay layer it draws in, as React's portals
+   do.
+
+Still open: whether a `Prop::Rule` option's box (3.1) is worth avoiding
+for options that are almost always constant; measure when 3.1 lands.
 
 ## 7. Order of work
 
@@ -583,11 +608,16 @@ framework is never half-moved:
 7. **Regions** (3.3): `for_each` over today's region machinery
    (`region_erased` is already the shared core), then presence and
    virtualization as modifiers.
-8. **Element `.when`, `.place`, `.on`** (3.4), keeping the old names as
+8. **The style core and the `tailwind` feature** (3.4): the
+   compositional setters, total over their values, then the named methods
+   regenerated as calls into them behind the feature; the gallery turns
+   the feature on, the kit's own components use the core.
+9. **Element `.when`, `.place`, `.on`** (3.4), keeping the old names as
    sugar until the gallery is ported, then removing them.
-9. **Cells by value and one reactive surface** (3.9): engine work in
-   craft_reactive with its fuzzers and Miri; the lifetime decision first.
-10. **Hosts on `Input`** (3.8): `Harness` and `WebApp` over `send`, then
+10. **Cells by value and one reactive surface** (3.9): engine work in
+    craft_reactive with its fuzzers and Miri, keeping compile-time
+    lifetimes with one `'ui` for a tree.
+11. **Hosts on `Input`** (3.8): `Harness` and `WebApp` over `send`, then
     record and replay.
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
