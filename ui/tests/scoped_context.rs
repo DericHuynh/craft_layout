@@ -15,7 +15,7 @@ enum Ids {
     Add,
 }
 
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Deep inside the tree, a button pushes a notification through the
 /// handle it was given.

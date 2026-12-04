@@ -4,7 +4,7 @@
 //!
 //! - [`Name`] is blanket-implemented for every small `'static` type with
 //!   equality, hashing and debug output. The roles a name plays are opt-in
-//!   traits ([`IdKey`], …), so an id can't be used as something else by
+//!   traits ([`Names<kind::Id>`], …), so an id can't be used as something else by
 //!   mistake.
 //! - Names are interned per UI runtime as `(type, value)`: two libraries'
 //!   `Row` variants are different names, and comparing names compares
@@ -14,15 +14,15 @@
 //!   element with an id.
 //!
 //! ```
-//! use craft_ui::name::{Id, IdKey, Part};
+//! use craft_ui::name::{Id, Names, kind, Part};
 //!
 //! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 //! enum Page { Issues }
-//! impl IdKey for Page {}
+//! impl Names<kind::Id> for Page {}
 //!
 //! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 //! enum Issues { Row(u32) }
-//! impl IdKey for Issues {}
+//! impl Names<kind::Id> for Issues {}
 //!
 //! let close = Id::new(Page::Issues).child(Issues::Row(42)).child(Part::Close);
 //! assert_eq!(close.get::<Issues>(), Some(Issues::Row(42)));
@@ -46,13 +46,47 @@ pub trait Name: Clone + Eq + Hash + Debug + 'static {}
 
 impl<T: Clone + Eq + Hash + Debug + 'static> Name for T {}
 
-/// A name that identifies an element (its [`Id`] path's segments).
-pub trait IdKey: Name {}
+/// A type whose values name one kind of thing (`K`, from [`kind`]): an
+/// element's id (`Names<kind::Id>`), a group, a state, a preference, a
+/// container, a grid area, a notification, a peer, a design token. An
+/// app's enum says which kinds it names with one line each
+/// (`impl Names<kind::Id> for Ids {}`); an API asks for the kind it takes
+/// (`impl Names<kind::Group>`), so a misspelled name, or one of another
+/// kind, is a compile error, and two libraries' names never match each
+/// other.
+pub trait Names<K: ?Sized>: Name {}
 
-/// A group's name: descendants style themselves by the group's hover and
-/// press (`group_hover(Card::Row, …)`). A misspelled group is a compile
-/// error, and two libraries' groups never match each other.
-pub trait GroupKey: Name {}
+/// The kinds of thing a [`Names`] type names.
+pub mod kind {
+    use core::marker::PhantomData;
+    /// An element's id: the segments of its [`Id`](super::Id) path.
+    pub enum Id {}
+    /// A group: descendants style themselves by the group's hover and press
+    /// (`group_hover(Card::Row, …)`).
+    pub enum Group {}
+    /// A state an element can be in, for styles to ask about (`when_state`):
+    /// the kit's [`State`](crate::a11y::State), or an app's own
+    /// (`enum Drop { Over }`, set with `.state(Drop::Over, hovering)`).
+    pub enum State {}
+    /// A preference the whole UI follows: the kit's
+    /// [`Pref`](crate::condition::Pref) (dark, reduced motion, …), or an
+    /// app's own (`enum Density { Comfortable, Compact }`), one value of
+    /// which is chosen at a time.
+    pub enum Pref {}
+    /// A container: elements inside style themselves by its size
+    /// (`when_container(Sidebar::Nav.width_below(240.0), …)`).
+    pub enum Container {}
+    /// A named grid area (`GridAreas`, `.area(key)`).
+    pub enum Area {}
+    /// A notification: pushing another with the same name replaces it, and
+    /// `dismiss` closes it by name.
+    pub enum Notification {}
+    /// A peer: an element styles itself by a sibling's state.
+    pub enum Peer {}
+    /// A design token for one family of values (`V`: colors, lengths,
+    /// fonts): `ColorToken` is a `Names<kind::Token<Rgba>>`.
+    pub struct Token<V: ?Sized>(PhantomData<fn() -> V>, core::convert::Infallible);
+}
 
 /// A message: a key for text the UI shows, typed so that tests, scripts and
 /// translations name it rather than its English (`STYLING.md` §4.10). The
@@ -136,35 +170,12 @@ pub(crate) fn name_text(name: NameId) -> String {
     })
 }
 
-/// A state an element can be in, for styles to ask about (`when_state`):
-/// the kit's [`State`](crate::a11y::State), or an app's own
-/// (`enum Drop { Over }`, set with `.state(Drop::Over, hovering)`).
-pub trait StateKey: Name {}
 
-/// A preference the whole UI follows: the kit's
-/// [`Pref`](crate::condition::Pref) (dark, reduced motion, …), set by the
-/// host, or an app's own (`enum Density { Comfortable, Compact }`), one
-/// value of which is chosen at a time.
-pub trait PrefKey: Name {}
 
-/// A container's name: elements inside style themselves by its size
-/// (`when_container(Sidebar::Nav.width_below(240.0), …)`).
-pub trait ContainerKey: Name {}
 
-/// A named grid area (`GridAreas`, `.area(key)`).
-pub trait AreaKey: Name {}
 
-/// A design token's name, for one family of values (`V`: colors, lengths,
-/// fonts): `ColorToken::Ring` is a `TokenKey<Rgba>`.
-pub trait TokenKey<V>: Name {}
 
-/// A notification's name: pushing another with the same name replaces it,
-/// and `dismiss` closes it by name.
-pub trait NotificationKey: Name {}
 
-/// A peer's name: an element styles itself by a sibling's state (the
-/// conditions of `STYLING.md` §4.2).
-pub trait PeerKey: Name {}
 
 crate::open_enum! {
 /// The kit's names for the parts of its components, nested under the
@@ -196,7 +207,7 @@ pub enum Part in part_views {
 }
 }
 
-impl IdKey for Part {}
+impl Names<kind::Id> for Part {}
 
 /// A name of any type, as the interner keeps it.
 trait AnyName {
@@ -267,7 +278,7 @@ pub(crate) fn intern<T: Name>(value: &T) -> NameId {
     })
 }
 
-/// An element's identity: a path of [`IdKey`] names, interned per UI
+/// An element's identity: a path of [`Names<kind::Id>`] names, interned per UI
 /// runtime (4 bytes; `Option<Id>` too). Make one with [`Id::new`] or `From`
 /// a key, and extend it with [`Id::child`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -275,12 +286,12 @@ pub struct Id(NonZeroU32);
 
 impl Id {
     /// The one-segment path `key`.
-    pub fn new(key: impl IdKey) -> Id {
+    pub fn new(key: impl Names<kind::Id>) -> Id {
         Id::under(None, intern(&key))
     }
 
     /// This path followed by `key`.
-    pub fn child(self, key: impl IdKey) -> Id {
+    pub fn child(self, key: impl Names<kind::Id>) -> Id {
         Id::under(Some(self), intern(&key))
     }
 
@@ -335,13 +346,13 @@ impl Id {
     }
 
     /// The last segment, if it is a `K`.
-    pub fn last<K: IdKey>(self) -> Option<K> {
+    pub fn last<K: Names<kind::Id>>(self) -> Option<K> {
         name_as::<K>(self.node().1)
     }
 
     /// The innermost segment that is a `K`, if any: what delegation matches
     /// on (`id.get::<Part>()`, `id.get::<Issues>()`).
-    pub fn get<K: IdKey>(self) -> Option<K> {
+    pub fn get<K: Names<kind::Id>>(self) -> Option<K> {
         let mut at = Some(self);
         while let Some(id) = at {
             let (parent, name) = id.node();
@@ -366,11 +377,11 @@ impl Id {
     }
 }
 
-fn name_as<K: IdKey>(name: NameId) -> Option<K> {
+fn name_as<K: Names<kind::Id>>(name: NameId) -> Option<K> {
     INTERNER.with(|interner| interner.borrow().names[name.0 as usize].as_any().downcast_ref::<K>().cloned())
 }
 
-impl<K: IdKey> From<K> for Id {
+impl<K: Names<kind::Id>> From<K> for Id {
     fn from(key: K) -> Id {
         Id::new(key)
     }
@@ -409,13 +420,13 @@ mod tests {
         Row(u32),
         Close,
     }
-    impl IdKey for Mine {}
+    impl Names<kind::Id> for Mine {}
 
     #[derive(Clone, PartialEq, Eq, Hash, Debug)]
     enum Theirs {
         Close,
     }
-    impl IdKey for Theirs {}
+    impl Names<kind::Id> for Theirs {}
 
     #[test]
     fn equal_paths_are_one_handle() {

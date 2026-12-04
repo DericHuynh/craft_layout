@@ -11,7 +11,7 @@ enum Ids {
     T,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 static INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");

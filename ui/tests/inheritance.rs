@@ -32,7 +32,7 @@ fn probe<T: 'static>(build: impl for<'b> FnOnce(&mut Ui<'b>, Rc<RefCell<Option<T
 fn a_theme_edit_changes_what_it_inherits_and_follows_switches_above() {
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     enum Ids { Edited, Plain }
-    impl IdKey for Ids {}
+    impl Names<kind::Id> for Ids {}
     set_theme(Theme::light());
     let mut app = Harness::rx(200.0, 100.0, |_| {
         column()

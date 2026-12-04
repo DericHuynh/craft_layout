@@ -7,7 +7,7 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::graph;
-use crate::name::{Id, IdKey};
+use crate::name::{Id, Names, kind};
 use crate::events::{self, Key, Modifiers, MouseButton};
 use crate::paint::{Bounds, Scene, to_svg};
 
@@ -99,7 +99,7 @@ impl From<Id> for Target<'_> {
     }
 }
 
-impl<K: IdKey> From<K> for Target<'_> {
+impl<K: Names<kind::Id>> From<K> for Target<'_> {
     /// The element whose id is the one-segment path `key`.
     fn from(key: K) -> Self {
         Target::Id(Id::new(key))

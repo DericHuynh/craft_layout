@@ -19,7 +19,7 @@ impl<'b> Field<'b> {
     pub fn new(label: &str, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: String::from(label), input, description: None, id: None } }
     /// Help under the control, muted.
     pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Field<'b>> for View<'b> {
@@ -86,7 +86,7 @@ impl<'b> Checkbox<'b> {
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
     pub fn disabled(mut self, disabled: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(disabled)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
@@ -140,7 +140,7 @@ impl<'b> Switch<'b> {
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: &str) -> Self { self.inner = self.inner.accessibility_label(text); self }
     pub fn disabled(mut self, disabled: impl Fn(&Ctx) -> bool + 'b) -> Self { self.inner = self.inner.disabled(disabled); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.inner = self.inner.id(key); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.inner = self.inner.id(key); self }
 }
 
 impl<'b> From<Switch<'b>> for View<'b> {
@@ -207,7 +207,7 @@ impl<'b, V: Clone + PartialEq + 'b> RadioGroup<'b, V> {
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     /// No choosing, and no focus, while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b, V: Clone + PartialEq + 'b> From<RadioGroup<'b, V>> for View<'b> {
@@ -291,7 +291,7 @@ impl<'b> Radio<'b> {
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Radio<'b>> for View<'b> {
@@ -346,7 +346,7 @@ impl<'b> Slider<'b> {
     pub fn step(mut self, step: f32) -> Self { self.step = step; self }
     /// Takes no pointer, keys or focus while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Slider<'b>> for View<'b> {
@@ -468,7 +468,7 @@ impl<'b, T: Clone + PartialEq + 'b> Select<'b, T> {
     /// Does not open, or take focus, while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     pub fn placeholder(mut self, text: &str) -> Self { self.placeholder = String::from(text); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b, T: Clone + PartialEq + 'b> From<Select<'b, T>> for View<'b> {
@@ -650,7 +650,7 @@ impl<'b> NumberInput<'b> {
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
     /// Its accessible name.
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 /// The region's decimal mark and grouping mark, read from how it writes a

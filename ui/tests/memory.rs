@@ -4,7 +4,7 @@ use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Row(u32);
-impl IdKey for Row {}
+impl Names<kind::Id> for Row {}
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 

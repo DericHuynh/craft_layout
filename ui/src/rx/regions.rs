@@ -15,7 +15,7 @@ pub fn view<'b>(component: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b
 
 /// `view` with every id inside it under `key` (`Page::Issues / Issues::Row(42)`):
 /// what a page or feature mounts in, so it composes without knowing where.
-pub fn id_scope<'b>(key: impl crate::name::IdKey, view: impl IntoView<'b>) -> View<'b> {
+pub fn id_scope<'b>(key: impl crate::name::Names<crate::name::kind::Id>, view: impl IntoView<'b>) -> View<'b> {
     View(Inner::IdScope(crate::name::intern(&key), Box::new(view.into_view())))
 }
 

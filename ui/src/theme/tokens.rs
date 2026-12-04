@@ -115,7 +115,7 @@ pub enum ColorToken in color_token_views {
 }
 }
 
-impl crate::name::TokenKey<crate::style::Rgba> for ColorToken {}
+impl crate::name::Names<crate::name::kind::Token<crate::style::Rgba>> for ColorToken {}
 
 impl ColorToken {
     /// Every token, in table order.

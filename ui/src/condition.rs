@@ -2,7 +2,7 @@
 //! method, `when_state(condition, f)`, over keys rather than strings.
 //!
 //! - the element's own state: `State::Hover`, `State::Checked`, an app's
-//!   own `StateKey`;
+//!   own `Names<kind::State>`;
 //! - a group's or a peer's state: `State::group(Row::Card, State::Hover)`,
 //!   `State::peer(Field::Email, State::Invalid)`;
 //! - its subtree's: `State::has(State::Invalid)` (in that state, or any
@@ -31,7 +31,7 @@
 use crate::alloc_prelude::*;
 use alloc::rc::Rc;
 use crate::a11y::State;
-use crate::name::{ContainerKey, GroupKey, NameId, PeerKey, PrefKey, StateKey};
+use crate::name::{Names, kind, NameId};
 use core::any::TypeId;
 use core::cell::RefCell;
 
@@ -62,7 +62,7 @@ pub(crate) enum Kind {
     Container { name: Option<NameId>, horizontal: bool, below: bool, px: f32 },
 }
 
-impl<K: StateKey> From<K> for Condition {
+impl<K: Names<kind::State>> From<K> for Condition {
     fn from(key: K) -> Self {
         Condition(Kind::Own(state_bit(&key)))
     }
@@ -100,19 +100,19 @@ impl From<ContainerQuery> for Condition {
 impl State {
     /// `state` on the nearest ancestor in group `group` (Tailwind's
     /// `group-hover:` and friends).
-    pub fn group(group: impl GroupKey, state: impl StateKey) -> Condition {
+    pub fn group(group: impl Names<kind::Group>, state: impl Names<kind::State>) -> Condition {
         Condition(Kind::Group(crate::name::intern(&group), state_bit(&state)))
     }
 
     /// `state` on the nearest earlier sibling named as peer `peer`
     /// (`.peer(Field::Email)`), or an ancestor's earlier sibling.
-    pub fn peer(peer: impl PeerKey, state: impl StateKey) -> Condition {
+    pub fn peer(peer: impl Names<kind::Peer>, state: impl Names<kind::State>) -> Condition {
         Condition(Kind::Peer(crate::name::intern(&peer), state_bit(&state)))
     }
 
     /// The element is in `state`, or any descendant is: `:has()`, for
     /// states. The graph keeps it as states change.
-    pub fn has(state: impl StateKey) -> Condition {
+    pub fn has(state: impl Names<kind::State>) -> Condition {
         Condition(Kind::Has(state_bit(&state)))
     }
 }
@@ -125,7 +125,7 @@ impl Condition {
     }
 
     /// A preference is on (see [`set_pref`] and [`choose_pref`]).
-    pub fn pref(key: impl PrefKey) -> Condition {
+    pub fn pref(key: impl Names<kind::Pref>) -> Condition {
         Condition(Kind::Pref(pref_signal(&key).0))
     }
 
@@ -189,7 +189,7 @@ impl Condition {
 
 /// The bit of a state: the kit's are fixed; an app's get one of the bits
 /// above them the first time they are used.
-pub(crate) fn state_bit<K: StateKey>(key: &K) -> u32 {
+pub(crate) fn state_bit<K: Names<kind::State>>(key: &K) -> u32 {
     if let Some(state) = (key as &dyn core::any::Any).downcast_ref::<State>() {
         return state.bit();
     }
@@ -254,10 +254,10 @@ pub enum Pref in pref_views {
 }
 }
 
-impl PrefKey for Pref {}
+impl Names<kind::Pref> for Pref {}
 
 /// Preference `key`'s slot, made the first time it is used.
-fn pref_signal<K: PrefKey>(key: &K) -> (NameId, Rc<core::cell::Cell<bool>>) {
+fn pref_signal<K: Names<kind::Pref>>(key: &K) -> (NameId, Rc<core::cell::Cell<bool>>) {
     let name = crate::name::intern(key);
     PREFS.with(|prefs| {
         let mut prefs = prefs.borrow_mut();
@@ -271,7 +271,7 @@ fn pref_signal<K: PrefKey>(key: &K) -> (NameId, Rc<core::cell::Cell<bool>>) {
 }
 
 /// Turn preference `key` on or off.
-pub fn set_pref(key: impl PrefKey, on: bool) {
+pub fn set_pref(key: impl Names<kind::Pref>, on: bool) {
     let (_, slot) = pref_signal(&key);
     if slot.get() != on {
         slot.set(on);
@@ -281,7 +281,7 @@ pub fn set_pref(key: impl PrefKey, on: bool) {
 
 /// Choose `key` among its enum's values: it turns on and the others off
 /// (`choose_pref(Density::Compact)`).
-pub fn choose_pref<K: PrefKey>(key: K) {
+pub fn choose_pref<K: Names<kind::Pref>>(key: K) {
     let (name, _) = pref_signal(&key);
     let family = TypeId::of::<K>();
     let others: Vec<(NameId, Rc<core::cell::Cell<bool>>)> = PREFS.with(|prefs| prefs.borrow().iter().filter(|slot| slot.family == family).map(|slot| (slot.name, slot.on.clone())).collect());
@@ -292,11 +292,11 @@ pub fn choose_pref<K: PrefKey>(key: K) {
 }
 
 /// Whether preference `key` is on (`rx::pref` follows it).
-pub fn pref(key: impl PrefKey) -> bool {
+pub fn pref(key: impl Names<kind::Pref>) -> bool {
     pref_signal(&key).1.get()
 }
 
-/// A size condition on a container: built from a [`ContainerKey`]
+/// A size condition on a container: built from a [`Names<kind::Container>`]
 /// (`Pane::Sidebar.width_below(240.0)`) or [`AnyContainer`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContainerQuery {
@@ -307,7 +307,7 @@ pub struct ContainerQuery {
 }
 
 /// Size conditions on the nearest container named by this key.
-pub trait ContainerQueries: ContainerKey {
+pub trait ContainerQueries: Names<kind::Container> {
     fn width_below(&self, px: f32) -> ContainerQuery {
         ContainerQuery { name: Some(crate::name::intern(self)), horizontal: true, below: true, px }
     }
@@ -325,7 +325,7 @@ pub trait ContainerQueries: ContainerKey {
     }
 }
 
-impl<K: ContainerKey> ContainerQueries for K {}
+impl<K: Names<kind::Container>> ContainerQueries for K {}
 
 /// The nearest container of any name.
 #[derive(Clone, Copy, Debug)]

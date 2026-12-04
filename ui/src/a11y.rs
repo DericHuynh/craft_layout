@@ -253,7 +253,7 @@ impl State {
     }
 }
 
-impl crate::name::StateKey for State {}
+impl crate::name::Names<crate::name::kind::State> for State {}
 
 impl Semantics {
     pub(crate) fn set(&mut self, state: State, on: bool) {

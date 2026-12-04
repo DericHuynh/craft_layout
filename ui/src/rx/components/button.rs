@@ -116,7 +116,7 @@ impl<'b> Button<'b> {
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Button<'b>> for View<'b> {
@@ -188,7 +188,7 @@ impl<'b> Toggle<'b> {
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.button.message = Some(crate::rx::msg(message).into()); self }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
     pub fn outline(mut self) -> Self { self.button.outline = true; self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.button = self.button.id(key); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.button = self.button.id(key); self }
 }
 
 impl<'b> From<Toggle<'b>> for View<'b> {
@@ -227,7 +227,7 @@ impl<'b, V: Clone + PartialEq + 'b> ButtonGroup<'b, V> {
     pub fn ghost(mut self) -> Self { self.variant = Some(ButtonVariant::Ghost); self }
     pub fn outline(mut self) -> Self { self.outline = true; self }
     pub fn compact(mut self) -> Self { self.compact = true; self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b, V: Clone + PartialEq + 'b> Default for ButtonGroup<'b, V> {

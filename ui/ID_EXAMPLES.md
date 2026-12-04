@@ -42,17 +42,17 @@ pub enum Issues {
     Row(IssueId),          // data-carrying: one id per issue, no format!
     Assignee(IssueId),
 }
-impl IdKey for Issues {}
+impl Names<kind::Id> for Issues {}
 
 // app/src/detail/ids.rs
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Detail { Dialog, Title, Status, Comment, Save }
-impl IdKey for Detail {}
+impl Names<kind::Id> for Detail {}
 
 // app/src/settings/ids.rs
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Settings { Theme, Density, Notifications, SignOut }
-impl IdKey for Settings {}
+impl Names<kind::Id> for Settings {}
 ```
 
 ### The root says where each feature is mounted
@@ -65,7 +65,7 @@ id inside gets the scope's key as its first path segment. This is the one additi
 // app/src/ids.rs
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page { Issues, Settings }
-impl IdKey for Page {}
+impl Names<kind::Id> for Page {}
 
 // app/src/main.rs
 fn app<'a>(cx: Cx<'a>) -> View<'a> {
@@ -98,7 +98,7 @@ will grow. Its parts nest under whatever id the app gives the component.
 craft_ui::open_enum! {
     pub enum ToolbarPart { Overflow, OverflowMenu, Item(u16) }
 }
-impl IdKey for ToolbarPart {}
+impl Names<kind::Id> for ToolbarPart {}
 
 impl<'a> IntoView<'a> for Toolbar<'a> {
     fn into_view(self) -> View<'a> {
@@ -322,7 +322,7 @@ A team can make the paths short with a helper per feature:
 
 ```rust
 // app/tests/support.rs
-pub fn issues(rest: impl IdKey) -> Id { Id::from(Page::Issues).child(rest) }
+pub fn issues(rest: impl Names<kind::Id>) -> Id { Id::from(Page::Issues).child(rest) }
 // app.click(issues(Issues::NewIssue));
 ```
 

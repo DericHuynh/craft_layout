@@ -58,7 +58,7 @@ impl Message for AppMessage {
 enum Issues {
     Row(u32),
 }
-impl IdKey for Issues {}
+impl Names<kind::Id> for Issues {}
 
 fn issues<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let mut list = column().child(Button::message(IssueMsg::NewIssue));

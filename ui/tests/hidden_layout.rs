@@ -6,7 +6,7 @@ use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Row, Below, Grow }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn build(big: HostCell<bool>, shown: HostCell<bool>, label: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
     move |_| column().size_full()

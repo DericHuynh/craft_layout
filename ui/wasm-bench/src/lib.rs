@@ -11,7 +11,7 @@ use alloc::format;
 use craft_ui::web::wasm_bindgen::prelude::wasm_bindgen;
 use alloc::vec::Vec;
 use craft_ui::events::{Modifiers, MouseButton};
-use craft_ui::prelude::IdKey;
+use craft_ui::prelude::{Names, kind};
 use craft_ui::prelude::*;
 use craft_ui::rx::button;
 use craft_ui::style::rgb;
@@ -28,7 +28,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// The toolbar button's id.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Bump;
-impl IdKey for Bump {}
+impl Names<kind::Id> for Bump {}
 
 static APP: Global<Option<WebApp>> = Global::new(|| None);
 // The two values the driver changes without input: host state the UI reads.

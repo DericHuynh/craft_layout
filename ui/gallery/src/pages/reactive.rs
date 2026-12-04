@@ -28,7 +28,7 @@ pub enum Rx {
     Measured,
 }
 
-impl craft_ui::name::IdKey for Rx {}
+impl Names<kind::Id> for Rx {}
 
 craft_ui::messages! {
 /// What the Reactivity page says.

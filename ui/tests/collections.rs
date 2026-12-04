@@ -8,7 +8,7 @@ use craft_ui::rx::Row;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { More, Row(u32), Done(u32), Bump(u32) }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, PartialEq, Debug)]
 struct Task { id: u32, title: &'static str, done: bool }

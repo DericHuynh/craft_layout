@@ -53,7 +53,7 @@ pub enum Ds {
     Live(usize),
 }
 
-impl craft_ui::name::IdKey for Ds {}
+impl Names<kind::Id> for Ds {}
 
 craft_ui::messages! {
 /// What the Design page says.

@@ -40,7 +40,7 @@ impl<'b> Rating<'b> {
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
     /// Its accessible name ("Your rating").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Rating<'b>> for View<'b> {
@@ -140,7 +140,7 @@ impl<'b> Stepper<'b> {
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     /// No step can be chosen while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Stepper<'b>> for View<'b> {
@@ -241,7 +241,7 @@ impl<'b> OtpInput<'b> {
     pub fn on_complete(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.complete = Some(Box::new(f)); self }
     /// Its accessible name ("Verification code").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 /// The digits of `text`, at most `length`: ASCII and full-width digits.

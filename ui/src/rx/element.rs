@@ -92,7 +92,7 @@ pub struct Element<'b> {
     pub(crate) text: Option<TextFn<'b>>,
     /// Properties eased when they change, and over what.
     pub(crate) transition: Option<(crate::motion::Props, crate::motion::Motion)>,
-    /// The app's own states (`StateKey`) by bit, and when each is on.
+    /// The app's own states (`Names<kind::State>`) by bit, and when each is on.
     pub(crate) app_states: Vec<(u32, Box<dyn Fn(&Ctx) -> bool + 'b>)>,
     /// How it arranges its children (`grid()`: a grid), for a switch.
     pub(crate) arrangement: crate::view::arrange::Kind,
@@ -464,11 +464,11 @@ impl<'b> Element<'b> {
     pub fn children<V: IntoView<'b>>(mut self, children: impl IntoIterator<Item = V>) -> Self { self.children.extend(children.into_iter().map(IntoView::into_view)); self }
     /// Its id: `key` under the id scope it mounts in ([`id_scope`]), so a
     /// component's ids do not collide when it mounts twice.
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
     /// A kit part's id (`Part::Close`): named under the component that owns
     /// it, the nearest ancestor with an id (in a portal, the portal's
     /// owner), so `<dialog id> / Part::Close` finds a dialog's close button.
-    pub fn part(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self.part = true; self }
+    pub fn part(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self.part = true; self }
     /// Runs `f` when it is clicked (or activated from the keyboard).
     pub fn on_click(self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click_event(move |cx, _| f(cx)) }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
@@ -589,20 +589,20 @@ impl<'b> Element<'b> {
     /// A style while the nearest container passes `query`.
     pub fn when_container(self, query: crate::condition::ContainerQuery, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(query, f) }
     /// Names a group, whose states its descendants can style with.
-    pub fn group(mut self, name: impl crate::name::GroupKey) -> Self { self.names[0] = Some(crate::name::intern(&name)); self }
+    pub fn group(mut self, name: impl crate::name::Names<crate::name::kind::Group>) -> Self { self.names[0] = Some(crate::name::intern(&name)); self }
     /// Names a peer: later siblings style themselves by its states.
-    pub fn peer(mut self, name: impl crate::name::PeerKey) -> Self { self.names[1] = Some(crate::name::intern(&name)); self }
+    pub fn peer(mut self, name: impl crate::name::Names<crate::name::kind::Peer>) -> Self { self.names[1] = Some(crate::name::intern(&name)); self }
     /// Names a container, for container conditions.
-    pub fn container(mut self, name: impl crate::name::ContainerKey) -> Self { self.names[2] = Some(crate::name::intern(&name)); self }
+    pub fn container(mut self, name: impl crate::name::Names<crate::name::kind::Container>) -> Self { self.names[2] = Some(crate::name::intern(&name)); self }
     /// A style while the pointer is over the nearest ancestor in group `name`.
-    pub fn group_hover(self, name: impl crate::name::GroupKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Hover), f) }
+    pub fn group_hover(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Hover), f) }
     /// A style while focus is in the nearest ancestor in group `name`.
-    pub fn group_focus_within(self, name: impl crate::name::GroupKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::FocusWithin), f) }
+    pub fn group_focus_within(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::FocusWithin), f) }
     /// A style while the nearest ancestor in group `name` is pressed.
-    pub fn group_active(self, name: impl crate::name::GroupKey, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Pressed), f) }
+    pub fn group_active(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Pressed), f) }
     /// A style while preference `key` is on (`choose_pref`):
     /// `.when_pref(Density::Compact, |s| s.py_1())`.
-    pub fn when_pref<K: crate::name::PrefKey + Copy + 'b>(self, key: K, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+    pub fn when_pref<K: crate::name::Names<crate::name::kind::Pref> + Copy + 'b>(self, key: K, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         // A condition on the graph's state, as the old API's: the frame
         // re-checks it after each settle.
         self.when_state(crate::condition::Condition::pref(key), f)
@@ -711,9 +711,9 @@ impl<'b> Element<'b> {
     /// A state (`Disabled`, `Selected`, `Checked`…) that follows `f`: what
     /// assistive technology reads, and state styles match.
     /// In state `key` while `f` holds: a kit state (`State::Checked`, which
-    /// assistive technology also hears) or the app's own (`impl StateKey`),
+    /// assistive technology also hears) or the app's own (`impl Names<kind::State>`),
     /// for `when_state` conditions here and in groups and peers.
-    pub fn state(mut self, key: impl crate::name::StateKey + 'static, f: impl Fn(&Ctx) -> bool + 'b) -> Self {
+    pub fn state(mut self, key: impl crate::name::Names<crate::name::kind::State> + 'static, f: impl Fn(&Ctx) -> bool + 'b) -> Self {
         match (&key as &dyn core::any::Any).downcast_ref::<crate::a11y::State>() {
             Some(state) => self.flags.push((*state, Box::new(f))),
             None => self.app_states.push((crate::condition::state_bit(&key), Box::new(f))),

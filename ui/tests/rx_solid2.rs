@@ -19,7 +19,7 @@ enum Ids {
     Panel,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// A row's index follows the list as rows move, and only rows whose place
 /// changed re-run what reads it.

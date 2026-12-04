@@ -423,22 +423,31 @@ in another language; a sandboxed widget with its own shortcuts); reactive
 provided values for app types; tests that need no global resets, since
 each `Harness` window has its own root.
 
-### 3.6 Names: one `Key` (F9)
+### 3.6 Names: one `Names<K>` (F9)
 
-One derive, with the kind as a type parameter where it matters:
+One trait, with the kind as a type parameter:
 
 ```rust
-#[derive(Key)] enum Ids { Search, Row(u32) }          // ids
-#[derive(Key)] #[key(group)] enum Groups { Card }      // a group name
-#[derive(Key)] #[key(state)] enum AppState { Dragging }
+impl Names<kind::Id> for Ids {}            // ids
+impl Names<kind::Group> for Groups {}      // a group name
+impl Names<kind::State> for AppState {}    // an app's own state
+impl Names<kind::Token<Rgba>> for Brand {} // a design token family
 ```
 
-The ten marker traits become `Key<Kind>` with `Kind` one of `Id`,
-`Group`, `State`, `Pref`, `Container`, `Area`, `Token`, `Notification`,
-`Peer`; APIs ask for `impl Key<Id>`, so a group name still cannot be
-passed where an id belongs. `exhaustive::*` view types move behind
-`#[key(exhaustive)]`, generated only where an app matches on another
-crate's open enum.
+The nine marker traits (`IdKey`, `GroupKey`, `StateKey`, `PrefKey`,
+`ContainerKey`, `AreaKey`, `TokenKey<V>`, `NotificationKey`, `PeerKey`)
+become `Names<K>` with `K` one of `kind::{Id, Group, State, Pref,
+Container, Area, Notification, Peer, Token<V>}`; APIs ask for
+`impl Names<kind::Id>`, so a group name still cannot be passed where an id
+belongs. It is called `Names` rather than `Key` because `Key` is the
+keyboard's key in the prelude, and it reads as what it says: `Ids` names
+ids. It stays a one-line `impl`: a derive would need a proc-macro crate to
+save nothing.
+
+The `exhaustive` view types stay as they are: they are how an app, or a
+translator matching `KitMessageRef`, matches the kit's open enums
+exhaustively, which is their purpose. Views that `messages!` and
+`open_enum!` make for an app's own enums go unused and compile away.
 
 ### 3.7 Kit: `Control` and looks (F10)
 
@@ -449,7 +458,7 @@ implements:
 pub trait Control<'b>: Sized {
     fn common(&mut self) -> &mut Common<'b>;   // id, part, node_ref, disabled, label,
                                                // description, tooltip, size, variant
-    fn id(mut self, k: impl Key<Id>) -> Self { self.common().id = Some(k.intern()); self }
+    fn id(mut self, k: impl Names<kind::Id>) -> Self { self.common().id = Some(k.intern()); self }
     fn disabled(mut self, p: impl Into<Prop<'b, bool>>) -> Self { .. }
     fn label(mut self, t: impl Into<Text<'b>>) -> Self { .. }
     // ...
@@ -552,7 +561,7 @@ lifetime (section 6).
 | `overlay`, `out_of_flow`, `placed_with`, `anchored`, `anchored_at`, `centered`, `portal`, `modal` | `.place(At)`, `.layer`, `.modal` | 3.4 |
 | `on_*` (14), `drag_data`, `on_drop`, `on_action`, component `on_*`, `handler`, `HandlerId` | `.on(Event, ..)`, `cx.emit`, `Listen` | 3.4 |
 | `provide`, `provide_with`, `context`, `with_*` (8), `Inherit`, `set_*` (22), `keymap::*`, `rx::env` | `EnvKey`, `provide`, `cx.env` | 3.5 |
-| `IdKey` and eight other marker traits, `exhaustive::*` | `Key<Kind>`, `#[key(exhaustive)]` | 3.6 |
+| `IdKey` and eight other marker traits | `Names<kind::X>`; `exhaustive::*` stays | 3.6 |
 | per-component `id`, `disabled`, `size`, `variant`, `tooltip`, `node_ref`, `part`; 30 looks with options and parts | `Control`, `Common`, `Look<C>` | 3.7 |
 | `Harness`, `Within`, `WebApp`, `web::host`, `events::*` injectors, `input::Input`, `remote::respond`, `export_app!` | `Host` + `Input`; `Harness` sugar over it | 3.8 |
 | `damage`, `tiles`, `soft`, `shape`, `text::outline`, `text::sweep`, `web::op`, `paint::{Scene, PaintOp, Backend}`, `Frame`, `LayerFrame`, `Composite`, `LayerTransform` | `craft_ui::render` | 3.8 |
@@ -567,7 +576,7 @@ submodules and the submodules go private (`components::button` and
 `components::Button` become `kit::Button`; `style::traits` folds into
 `style`; `view::arrange` into `view`; `theme::scale` into `theme`). One
 prelude, `craft_ui::prelude`, with the view layer, the values, the core
-style setters and `Key`; with the `tailwind` feature it also brings the
+style setters and `Names`; with the `tailwind` feature it also brings the
 named style methods.
 
 ## 6. Decisions (2026-12-03)
@@ -613,7 +622,9 @@ framework is never half-moved:
    `take_warnings`); `Bounds` and `Canvas` are in `view`. `web::op` stays
    with the web host until step 11. Every item now has one path outside
    the prelude.
-3. **`Key<Kind>`** (3.6): a derive and a sweep of `impl IdKey for ..`.
+3. **`Names<K>`** (3.6): one trait and a sweep of `impl IdKey for ..`.
+   *Done 2026-12-03:* `name::Names<K>` with `name::kind::*`, both in the
+   prelude; every impl and bound rewritten.
 4. **`Prop` and `Model`** (3.1), then **`Control`** (3.7) on top, component
    by component; `library_state.rs` already covers binding from outside.
 5. **`Text`** (3.2): with the identity test switched from scanning pages

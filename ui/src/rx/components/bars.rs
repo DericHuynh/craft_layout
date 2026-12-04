@@ -33,7 +33,7 @@ impl<'b> Toolbar<'b> {
     pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     /// Its accessible name ("Formatting").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> Default for Toolbar<'b> {
@@ -111,7 +111,7 @@ impl<'b> StatusBar<'b> {
     pub fn left(mut self, item: impl IntoView<'b>) -> Self { self.left.push(item.into_view()); self }
     pub fn right(mut self, item: impl IntoView<'b>) -> Self { self.right.push(item.into_view()); self }
     pub fn child(mut self, item: impl IntoView<'b>) -> Self { self.children.push(item.into_view()); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> Default for StatusBar<'b> {

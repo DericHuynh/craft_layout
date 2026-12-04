@@ -17,7 +17,7 @@ enum Ids {
     Child,
     After,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn app(view: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> WebApp {
     let mut app = WebApp::rx(400.0, 300.0, view);
@@ -238,7 +238,7 @@ enum Rows {
     List,
     Row(u32),
 }
-impl IdKey for Rows {}
+impl Names<kind::Id> for Rows {}
 
 /// A scrolling list inside a rotated card scrolls along the card's axis:
 /// rows move with the turned list, are hit and repaint where they show.
@@ -449,7 +449,7 @@ enum Frames {
     Card,
     Badge,
 }
-impl IdKey for Frames {}
+impl Names<kind::Id> for Frames {}
 
 /// An element's own frame maps to the window as it is painted and hit
 /// (`ElementRef::to_window`, `from_window`): its corners land on its

@@ -16,7 +16,7 @@ enum Ids {
     Hide,
 }
 
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[test]
 fn a_self_feeding_effect_cannot_hang_a_settle() {

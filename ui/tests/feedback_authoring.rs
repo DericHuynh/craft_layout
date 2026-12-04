@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Card, Title, Close, Actions, Tool(u8), Outside, Warn, Hover(u8), Press, Accent, Plain, Value, Open }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// The box painted for `id`: its background and border.
 fn quad(app: &Harness, id: Ids) -> (Option<Rgba>, [f32; 4], Rgba) {

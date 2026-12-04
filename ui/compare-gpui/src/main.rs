@@ -28,7 +28,7 @@ enum Ids {
     Target,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 const WIDTH: f32 = 1024.0;

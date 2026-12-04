@@ -8,7 +8,7 @@ use craft_ui::rx::{self, Row, Ui, View, div, each, label, show, text, when};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, Count, Plus, Toggle, Branch, BranchCount, BranchPlus, Row(u32), Delete(u32), List }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
@@ -79,7 +79,7 @@ fn rows_remove_themselves_and_free_their_elements() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum More { Root, Bar, Grow, Keys, Typed, Hover }
-impl IdKey for More {}
+impl Names<kind::Id> for More {}
 
 fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let wide = cx.input(false);
@@ -114,7 +114,7 @@ fn styles_follow_cells_and_every_handler_kind_reaches_its_closure() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Route { Root, Open(u32), Detail, Back, Load, Loaded }
-impl IdKey for Route {}
+impl Names<kind::Id> for Route {}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Screen { List, Item(u32) }
@@ -154,7 +154,7 @@ fn a_branch_gets_its_payload_and_a_handler_starts_scoped_work() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum States { Root, Card, Other }
-impl IdKey for States {}
+impl Names<kind::Id> for States {}
 
 #[test]
 fn hover_focus_and_active_styles_follow_the_pointer_and_focus() {
@@ -177,7 +177,7 @@ fn hover_focus_and_active_styles_follow_the_pointer_and_focus() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Anim { Root, Bar, Open }
-impl IdKey for Anim {}
+impl Names<kind::Id> for Anim {}
 
 /// `engine_claims::a_transition_eases_and_lands_exactly`, on the new API.
 #[test]
@@ -209,7 +209,7 @@ fn a_transition_eases_and_lands_exactly() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Page { Root, A, B }
-impl IdKey for Page {}
+impl Names<kind::Id> for Page {}
 
 #[test]
 fn a_component_mounted_twice_under_id_scopes_keeps_its_ids_apart() {
@@ -230,7 +230,7 @@ fn a_component_mounted_twice_under_id_scopes_keeps_its_ids_apart() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Calc { Root, Header, Plot, Keypad }
-impl IdKey for Calc {}
+impl Names<kind::Id> for Calc {}
 
 /// Sheet row 31 (`developer_feedback.rs`) on the new API: a growing item
 /// between a fixed header and a content-sized keypad.
@@ -254,7 +254,7 @@ fn a_growing_item_takes_what_is_left() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Query { Root, Box, Mode }
-impl IdKey for Query {}
+impl Names<kind::Id> for Query {}
 
 /// Layout outputs are cells: a rule reading an element's bounds follows
 /// layout, so a container query is an ordinary rule.
@@ -275,7 +275,7 @@ fn a_rule_follows_an_elements_laid_out_bounds() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Gone { Root, Closer, Log }
-impl IdKey for Gone {}
+impl Names<kind::Id> for Gone {}
 
 /// Handlers are engine nodes the graph calls by id: when one of an
 /// element's handlers ends the element's scope (the mouse-down closes it),
@@ -303,7 +303,7 @@ fn a_handler_that_removes_its_element_leaves_the_rest_stale() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Order { Root, Insert, Reverse, Item(u32) }
-impl IdKey for Order {}
+impl Names<kind::Id> for Order {}
 
 /// A keyed region's rows follow the items' order: a new key mounts at its
 /// place, not last, and moved items move their rows (keeping their state).
@@ -331,7 +331,7 @@ fn keyed_rows_follow_the_items_order() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Said { Root, Text }
-impl IdKey for Said {}
+impl Names<kind::Id> for Said {}
 
 /// A message keeps its key: found by it, shown as text, and shown as its
 /// key in the identity locale.
@@ -351,11 +351,11 @@ fn a_message_is_found_by_its_key() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Density { Comfortable, Compact }
-impl craft_ui::name::PrefKey for Density {}
+impl Names<kind::Pref> for Density {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Prefs { Root, Row, Toggle }
-impl IdKey for Prefs {}
+impl Names<kind::Id> for Prefs {}
 
 /// A row styles itself by an app preference, chosen from a handler here.
 #[test]
@@ -385,7 +385,7 @@ fn a_style_follows_a_preference() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Data { Root, Shown, Next, Reload, Like, Likes }
-impl IdKey for Data {}
+impl Names<kind::Id> for Data {}
 
 /// Server state: a resource follows its key, a newer fetch cancels the one
 /// in flight, the last value stays while the next loads, and reload fetches
@@ -444,7 +444,7 @@ fn a_resource_follows_its_key_and_a_like_is_optimistic() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Themes { Root, Page, Dark, Row, Fixed, Add }
-impl IdKey for Themes {}
+impl Names<kind::Id> for Themes {}
 
 /// Styles that use theme tokens follow the window's theme; a subtree with
 /// its own theme keeps it, rows mounted into it later too; fixed colors
@@ -488,7 +488,7 @@ fn styles_follow_the_theme_and_a_subtree_keeps_its_own() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Flat { Root, A, B, C }
-impl IdKey for Flat {}
+impl Names<kind::Id> for Flat {}
 
 /// A region takes no part in layout: its rows are laid out as children of
 /// its parent, and a hidden branch adds no gap.
@@ -511,15 +511,15 @@ fn a_region_adds_no_box_of_its_own() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Cond { Root, Row, Delete, Away, Box, Wide }
-impl IdKey for Cond {}
+impl Names<kind::Id> for Cond {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum G { Row }
-impl craft_ui::name::GroupKey for G {}
+impl Names<kind::Group> for G {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Pane { Main }
-impl craft_ui::name::ContainerKey for Pane {}
+impl Names<kind::Container> for Pane {}
 
 /// Style conditions on the graph's state: a child styles itself by its
 /// group's hover, and a box by its container's width.
@@ -553,7 +553,7 @@ fn conditions_follow_a_groups_hover_and_a_containers_width() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Later { Dark, Bump }
-impl IdKey for Later {}
+impl Names<kind::Id> for Later {}
 
 /// A rule that runs again after mounting runs under the context it was
 /// built in: in a dark subtree of a light window, it still reads the

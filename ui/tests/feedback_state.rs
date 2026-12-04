@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Mute, Indicator, Row(u32), Remove(u32), Archive(u32), Panel, Open, Close, Field(u32), Count(u32), Badge(u32), Save, Status, Run, Result, Menu, Item, Field0 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Sheet row 17, "Handle a simple local edit in ordinary Rust": mute is a
 /// cell written in the click handler; the indicator reads it. No message

@@ -395,7 +395,7 @@ developer_feedback, conditions, strings, motion, engine_claims,
 transforms, repaint, kit.
 
 Then conditions. `Element::state` takes any state key: a kit state (also
-announced) or the app's own (`StateKey`, sent as a state bit), with
+announced) or the app's own (`Names<kind::State>`, sent as a state bit), with
 `checked`/`selected`/`expanded`/`disabled` shorthands; `when_pref` is a
 graph condition again (re-checked after each settle, named in the
 inspector); the inspector's layers are recorded (`base`, `reactive n`,

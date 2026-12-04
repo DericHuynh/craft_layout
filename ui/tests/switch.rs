@@ -15,7 +15,7 @@ enum Ids {
     Count,
     Bump,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Width {

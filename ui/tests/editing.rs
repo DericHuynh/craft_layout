@@ -14,7 +14,7 @@ enum Ids {
     Value,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 /// A field over a cell starting at `initial`, the cell shown beside it

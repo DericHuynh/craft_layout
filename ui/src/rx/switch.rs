@@ -144,7 +144,7 @@ impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {
     /// Unmount a case's own children while it is hidden (built again when
     /// it shows), instead of keeping them.
     pub fn unmount_hidden(mut self) -> Self { self.unmount_hidden = true; self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {

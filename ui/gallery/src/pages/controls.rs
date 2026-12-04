@@ -55,7 +55,7 @@ enum Ids {
     Size,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// The page's commands, bound to keys in the keymap.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

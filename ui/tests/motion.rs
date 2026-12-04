@@ -23,7 +23,7 @@ enum Ids {
     Custom,
     Field,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 const ENTRANCES: [DialogEntrance; 4] = [DialogEntrance::SlideDown, DialogEntrance::Fade, DialogEntrance::FadeSlide, DialogEntrance::None];
 

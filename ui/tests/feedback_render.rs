@@ -12,7 +12,7 @@ use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Doc, Shell, Status, Spinner, Toggle, Text, Field, Row(u32), Badge(u32), Menu, Popup, Moving }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Sheet row 71, "Keep mature custom canvases reusable": a document
 /// renderer that paints itself and takes pointer input in its own

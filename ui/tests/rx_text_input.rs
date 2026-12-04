@@ -10,7 +10,7 @@ use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, Field, Value }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn none() -> Modifiers { Modifiers::default() }
 fn ctrl() -> Modifiers { Modifiers { control: true, ..Modifiers::default() } }

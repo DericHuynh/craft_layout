@@ -15,7 +15,7 @@ enum Ids {
     Corner,
     After,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[test]
 fn a_quarter_turn_takes_its_turned_box_and_is_drawn_and_hit_turned() {

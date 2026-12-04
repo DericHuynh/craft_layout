@@ -9,7 +9,7 @@ use craft_ui::strings::{self, MessagePart, Strings};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { A, B, C }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 craft_ui::messages! {
     /// What a task list says.

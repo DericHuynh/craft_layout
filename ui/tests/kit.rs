@@ -65,7 +65,7 @@ enum Ids {
     Third,
 }
 
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// A counter the app's handlers bump and the test reads.
 fn counter() -> Rc<Cell<u32>> { Rc::new(Cell::new(0)) }
@@ -1477,7 +1477,7 @@ enum Toast {
     Disk,
 }
 
-impl craft_ui::name::NotificationKey for Toast {}
+impl Names<kind::Notification> for Toast {}
 
 /// What a test does to the toasts from outside the app.
 enum Op {
@@ -1734,7 +1734,7 @@ mod focus_within {
     enum Row {
         Row,
     }
-    impl craft_ui::name::GroupKey for Row {}
+    impl Names<kind::Group> for Row {}
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     enum Within {
@@ -1742,7 +1742,7 @@ mod focus_within {
         Reveal,
         Other,
     }
-    impl IdKey for Within {}
+    impl Names<kind::Id> for Within {}
 
     /// A row action hidden until hover shows while the keyboard is on it,
     /// and hides again when focus leaves the row.

@@ -22,7 +22,7 @@ enum Ids {
     Elsewhere,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 #[test]

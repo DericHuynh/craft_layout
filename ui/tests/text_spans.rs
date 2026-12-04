@@ -10,7 +10,7 @@ use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { T, Plain }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// One painted glyph run: its font, color and slant, and where its glyphs
 /// start and end on the x axis and their baseline.

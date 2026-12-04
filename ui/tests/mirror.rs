@@ -19,7 +19,7 @@ enum Ids {
     Cell(u8),
     Label,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn app(dir: Dir, view: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> WebApp {
     let mut app = WebApp::rx(300.0, 300.0, move |cx| column().size_full().dir(dir).child(view(cx)).into());

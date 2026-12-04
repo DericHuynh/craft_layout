@@ -7,7 +7,7 @@ use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Big, Small }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[test]
 fn a_small_badge_nestles_into_a_round_avatars_curve() {
@@ -34,7 +34,7 @@ fn a_small_badge_nestles_into_a_round_avatars_curve() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Stack { Row, Last }
-impl IdKey for Stack {}
+impl Names<kind::Id> for Stack {}
 
 /// A content-sized row of avatars with contour spacing hugs their contour
 /// advances (`GEOMETRY.md` §5): it ends at its last avatar, with no room

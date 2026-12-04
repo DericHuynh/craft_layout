@@ -14,7 +14,7 @@ enum Ids {
     Title(u8),
     Row(u8),
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn app(view: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> WebApp {
     let mut app = WebApp::rx(300.0, 400.0, view);

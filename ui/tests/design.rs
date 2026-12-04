@@ -11,7 +11,7 @@ enum Ids {
     B(u8),
     Probe,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// A 200-wide row of two content-sized items, 300 and 100 wide.
 /// Two items in a row too narrow for them, which may shrink past their

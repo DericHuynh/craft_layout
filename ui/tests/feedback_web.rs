@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Panel, Save, Special, Plain, Query, Result, Status }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Sheet row 100, "Retain the productivity of existing web UI skills": a
 /// settings panel written the way a Tailwind and React developer would

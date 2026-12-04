@@ -6,7 +6,7 @@ use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { List, Last }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn app() -> Harness {
     Harness::rx(300.0, 300.0, |_| column().p_4()

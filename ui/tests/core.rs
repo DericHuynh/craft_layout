@@ -18,7 +18,7 @@ enum Ids {
     Box,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 #[derive(Clone, PartialEq, Debug)]

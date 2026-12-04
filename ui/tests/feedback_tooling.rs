@@ -12,7 +12,7 @@ use craft_ui::rx::components::TextInput;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Field, Open, Panel, List, Row(u32), Selected, Name, Status, Missing, Saved }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Sheet row 82, "Hot-reload changes while keeping the current
 /// interaction": what can change while the app runs (the theme, a recipe,

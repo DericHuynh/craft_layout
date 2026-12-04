@@ -57,7 +57,7 @@ impl<'b> TextInput<'b> {
     pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
     /// Its accessible name (else the placeholder's).
     pub fn label(mut self, text: &str) -> Self { self.options.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.options.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.options.id = Some(crate::name::intern(&key)); self }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
     /// A hint assistive technology reads after the field's name, on the

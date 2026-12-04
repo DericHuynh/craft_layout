@@ -7,7 +7,7 @@ use craft_ui::text::FontFeature;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { A, B }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// The widths of two texts set alike, and their first glyph ids.
 fn pair(a: &'static str, b: &'static str, style: for<'b> fn(Element<'b>) -> Element<'b>) -> ((f32, u32), (f32, u32)) {

@@ -32,7 +32,7 @@ pub enum Motion in motion_views {
 }
 }
 
-impl crate::name::TokenKey<f64> for Motion {}
+impl crate::name::Names<crate::name::kind::Token<f64>> for Motion {}
 
 /// A theme's motion: durations in milliseconds, distances in pixels. The
 /// defaults are GPUI-Kit's (and Sonner's for toasts).

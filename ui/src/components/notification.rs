@@ -67,7 +67,7 @@ impl Notification {
     }
 
     /// A key: pushing another with the same id replaces this one.
-    pub fn id(mut self, key: impl crate::name::NotificationKey) -> Self {
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Notification>) -> Self {
         self.id = Some(crate::name::Id::under(None, crate::name::intern(&key)));
         self
     }
@@ -91,11 +91,11 @@ pub enum ToastId {
     Named(crate::name::Id),
 }
 
-impl crate::name::IdKey for ToastId {}
+impl crate::name::Names<crate::name::kind::Id> for ToastId {}
 
 impl ToastId {
     /// The id of a notification pushed with `.id(key)`.
-    pub fn named(key: impl crate::name::NotificationKey) -> Self {
+    pub fn named(key: impl crate::name::Names<crate::name::kind::Notification>) -> Self {
         ToastId::Named(crate::name::Id::under(None, crate::name::intern(&key)))
     }
 }

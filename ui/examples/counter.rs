@@ -12,7 +12,7 @@ enum Ids {
     Dec,
 }
 
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
     let count = cx.input(initial);

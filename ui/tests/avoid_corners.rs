@@ -8,7 +8,7 @@ use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Card, Content, Hug, Inner }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[test]
 fn a_rounded_card_keeps_its_content_off_its_corners() {
@@ -41,7 +41,7 @@ fn a_rounded_card_keeps_its_content_off_its_corners() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Rows { First, Middle, Last }
-impl IdKey for Rows {}
+impl Names<kind::Id> for Rows {}
 
 #[test]
 fn only_the_end_rows_of_a_rounded_list_clear_its_corners() {
@@ -62,7 +62,7 @@ fn only_the_end_rows_of_a_rounded_list_clear_its_corners() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Tiles { Top, Centre }
-impl IdKey for Tiles {}
+impl Names<kind::Id> for Tiles {}
 
 fn tile<'a>(id: Option<Tiles>) -> Element<'a> {
     let t = column().bg(rgb(0x38bdf8));

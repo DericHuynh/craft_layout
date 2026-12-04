@@ -19,7 +19,7 @@ enum Ids {
     Plain,
     Agree,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// French for every kit message. Matched exhaustively: when the kit adds a
 /// message, this stops compiling until it is translated.
@@ -197,7 +197,7 @@ struct Settings {
 fn one_component_with_a_cell_a_field_and_controlled() {
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     enum Shown { Value }
-    impl IdKey for Shown {}
+    impl Names<kind::Id> for Shown {}
     // A cell: the checkbox writes it.
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let agreed = cx.input(false);
@@ -276,7 +276,7 @@ enum IconIds {
     Home,
     Plain,
 }
-impl IdKey for IconIds {}
+impl Names<kind::Id> for IconIds {}
 
 #[test]
 fn icons_are_the_apps_or_a_set_and_always_named() {
@@ -301,7 +301,7 @@ enum TokenIds {
     Roomy,
     Plain,
 }
-impl IdKey for TokenIds {}
+impl Names<kind::Id> for TokenIds {}
 
 /// A recipe in tokens: its padding is the theme's `SpaceToken::Xl`.
 struct Spaced;

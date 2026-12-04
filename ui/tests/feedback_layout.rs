@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Menu, List, Row(u32), Cell(u32), Sort, Draft, Pane(u8), Target, Label, Popup, Status }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Sheet row 36, "Keep overlays usable at window and display edges": a
 /// menu opened at the window's bottom-right corner, its long submenu flipped
@@ -171,8 +171,8 @@ fn row35_jump_to_a_result_then_back_to_the_newest() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Pane { Window }
-impl craft_ui::name::IdKey for Pane {}
-impl craft_ui::name::ContainerKey for Pane {}
+impl Names<kind::Id> for Pane {}
+impl Names<kind::Container> for Pane {}
 
 /// Sheet row 37, "Adapt to compact and wide windows in the same app": a
 /// two-pane conversation narrowed to one pane and widened again; the draft

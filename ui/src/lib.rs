@@ -193,7 +193,7 @@ pub mod prelude {
     pub use crate::a11y::{Role, Semantic, State};
     pub use crate::condition::{AnyContainer, ContainerQueries, Fact, Pref, choose_pref, pref, set_pref};
     pub use crate::keymap::{Action, KitAction, Shortcut};
-    pub use crate::name::{AreaKey, ContainerKey, GroupKey, Id, IdKey, Message, NotificationKey, Part, PeerKey, PrefKey, StateKey};
+    pub use crate::name::{Names, kind, Id, Message, Part};
     pub use crate::strings::{KitMessage, Strings};
     pub use crate::graph::{Placement, viewport};
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};

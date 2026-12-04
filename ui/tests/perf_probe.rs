@@ -47,7 +47,7 @@ struct Task { title: String, rank: u32, done: bool }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Go { Edit, Add, Write }
-impl IdKey for Go {}
+impl Names<kind::Id> for Go {}
 
 /// The list scenarios: `rows_each` (a computed `each` over a range),
 /// `rows_of` (`each_of` over a selection, sorted by rank), `rows_shared`

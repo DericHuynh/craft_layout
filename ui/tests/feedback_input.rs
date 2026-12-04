@@ -11,7 +11,7 @@ use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Field, Value, Name, Row(u32), Cell(u32), List, Status, Other, Save(u8), Panel }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn ctrl() -> Modifiers { Modifiers { control: true, ..Modifiers::default() } }
 

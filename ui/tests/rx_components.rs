@@ -13,7 +13,7 @@ use craft_ui::rx::{self, components::Button};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, New, Count, Lock, Locked }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// What the old kit measured for `key`; `FREEZE=1` records `got` instead.
 fn frozen(key: &str, got: impl core::fmt::Debug) {
@@ -61,7 +61,7 @@ fn a_button_looks_like_the_old_one_clicks_and_disables() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Small { New, NewLabel, NewKbd, NewTag, NewSep }
-impl IdKey for Small {}
+impl Names<kind::Id> for Small {}
 
 /// Label, Kbd, Tag and a labeled Separator: each the same size as the old
 /// one, side by side in the same column.
@@ -90,7 +90,7 @@ craft_reactive::model! {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Boxes { Root, Email, Sms, Lock, State }
-impl IdKey for Boxes {}
+impl Names<kind::Id> for Boxes {}
 
 #[test]
 fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
@@ -119,7 +119,7 @@ fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Choice { Root, NewSwitch, Group, State }
-impl IdKey for Choice {}
+impl Names<kind::Id> for Choice {}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Plan { Free, Pro, Team }
@@ -154,7 +154,7 @@ fn a_switch_and_a_radio_group_choose_and_are_announced() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Badges { Root, New, Add, Many, Clear }
-impl IdKey for Badges {}
+impl Names<kind::Id> for Badges {}
 
 #[test]
 fn a_badge_follows_its_count_and_matches_the_old_one() {
@@ -181,7 +181,7 @@ fn a_badge_follows_its_count_and_matches_the_old_one() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Pop { Root, Trigger, Panel, Bump, Count, Outside }
-impl IdKey for Pop {}
+impl Names<kind::Id> for Pop {}
 
 #[test]
 fn a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger() {
@@ -222,7 +222,7 @@ fn a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Dlg { Root, Open, Panel, Bump, Count }
-impl IdKey for Dlg {}
+impl Names<kind::Id> for Dlg {}
 
 #[test]
 fn a_dialog_opens_centered_traps_focus_and_closes_three_ways() {
@@ -267,7 +267,7 @@ fn a_dialog_opens_centered_traps_focus_and_closes_three_ways() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum More { New, NewAlert, NewEmpty, NewGroup, NewAvatar, NewBar, Half }
-impl IdKey for More {}
+impl Names<kind::Id> for More {}
 
 /// Alert, Empty, GroupBox, Avatar and Progress: each the same size and
 /// text as the old one; the bar follows its cell and is announced as a
@@ -304,7 +304,7 @@ enum Section { General, Billing, Team, Danger }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum TabIds { Root, State }
-impl IdKey for TabIds {}
+impl Names<kind::Id> for TabIds {}
 
 #[test]
 fn a_tab_bar_chooses_by_click_and_arrows_skipping_disabled_tabs() {
@@ -333,7 +333,7 @@ fn a_tab_bar_chooses_by_click_and_arrows_skipping_disabled_tabs() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Nav { Root, NewCrumbs, Page, Toggle, Details }
-impl IdKey for Nav {}
+impl Names<kind::Id> for Nav {}
 
 #[test]
 fn a_breadcrumb_matches_the_old_one_and_a_collapsible_toggles() {
@@ -369,7 +369,7 @@ fn a_breadcrumb_matches_the_old_one_and_a_collapsible_toggles() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Tips { Root, Target, Away, Volume, State }
-impl IdKey for Tips {}
+impl Names<kind::Id> for Tips {}
 
 #[test]
 fn a_tooltip_waits_then_shows_above_and_a_slider_moves() {
@@ -409,7 +409,7 @@ fn a_tooltip_waits_then_shows_above_and_a_slider_moves() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Menus { Root, Trigger, Log }
-impl IdKey for Menus {}
+impl Names<kind::Id> for Menus {}
 
 #[test]
 fn a_dropdown_menu_moves_focus_skips_disabled_items_runs_and_closes() {
@@ -451,7 +451,7 @@ fn a_dropdown_menu_moves_focus_skips_disabled_items_runs_and_closes() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Picks { Root, Trigger, State }
-impl IdKey for Picks {}
+impl Names<kind::Id> for Picks {}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Fruit { Apple, Banana, Cherry, Durian }
@@ -493,7 +493,7 @@ fn a_select_opens_moves_over_enabled_options_and_chooses() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ctx2 { Root, Area, Log }
-impl IdKey for Ctx2 {}
+impl Names<kind::Id> for Ctx2 {}
 
 #[test]
 fn a_context_menu_opens_at_the_pointer_and_runs_its_item() {
@@ -523,7 +523,7 @@ enum Faq { Shipping, Returns, Warranty }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Acc { Root, New }
-impl IdKey for Acc {}
+impl Names<kind::Id> for Acc {}
 
 #[test]
 fn an_accordion_opens_one_section_at_a_time_and_matches_the_old_one() {
@@ -555,7 +555,7 @@ fn an_accordion_opens_one_section_at_a_time_and_matches_the_old_one() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Pages { Root, State }
-impl IdKey for Pages {}
+impl Names<kind::Id> for Pages {}
 
 #[test]
 fn pagination_moves_between_pages_and_folds_long_runs() {
@@ -586,7 +586,7 @@ fn pagination_moves_between_pages_and_folds_long_runs() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Desc { Root, New }
-impl IdKey for Desc {}
+impl Names<kind::Id> for Desc {}
 
 #[test]
 fn a_description_list_matches_the_old_one() {
@@ -607,7 +607,7 @@ fn a_description_list_matches_the_old_one() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Toast { Root, Save, Fail, Count }
-impl IdKey for Toast {}
+impl Names<kind::Id> for Toast {}
 
 #[test]
 fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
@@ -646,7 +646,7 @@ fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Spin { Root }
-impl IdKey for Spin {}
+impl Names<kind::Id> for Spin {}
 
 /// The new spinner paints exactly what the old one does at the same
 /// moment, and turns as the clock moves.
@@ -671,7 +671,7 @@ fn a_spinner_paints_like_the_old_one_and_turns() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Grp { Root, NewGroup, NewToggle, State, NewIcon }
-impl IdKey for Grp {}
+impl Names<kind::Id> for Grp {}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Filter { All, Open, Done }
@@ -708,7 +708,7 @@ fn a_button_group_chooses_a_toggle_toggles_and_both_match_the_old_ones() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Over { Root, Open, Person, Away, Body }
-impl IdKey for Over {}
+impl Names<kind::Id> for Over {}
 
 #[test]
 fn a_sheet_slides_from_its_edge_and_a_hover_card_waits() {
@@ -743,7 +743,7 @@ fn a_sheet_slides_from_its_edge_and_a_hover_card_waits() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum TabIds2 { Root, NewBar }
-impl IdKey for TabIds2 {}
+impl Names<kind::Id> for TabIds2 {}
 
 /// Message and icon tabs, as the gallery's settings page uses them: found
 /// by key, named, and the same size as the old bar.
@@ -769,7 +769,7 @@ impl craft_ui::keymap::Action for EditAction {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Act { Root, Page, Trigger, Log, Field }
-impl IdKey for Act {}
+impl Names<kind::Id> for Act {}
 
 /// A menu item naming an action shows its shortcut and runs it; the
 /// shortcut runs it too, on the element handling it.

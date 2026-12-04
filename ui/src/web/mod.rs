@@ -738,7 +738,7 @@ mod tests {
         Count,
     }
 
-    impl crate::name::IdKey for Ids {}
+    impl crate::name::Names<crate::name::kind::Id> for Ids {}
 
     use super::{WebApp, op};
     use crate::prelude::*;

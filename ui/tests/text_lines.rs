@@ -8,7 +8,7 @@ use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { T }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// What one mounted text shows.
 struct Shown {

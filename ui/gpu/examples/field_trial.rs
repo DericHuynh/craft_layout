@@ -16,7 +16,7 @@ use craft_ui_gpu::{Gpu, save_png};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum D { Card, Row(u8), Label(u8), Photos, Photo(u8), Chip(u8), Text(u8), Avatar(u8), Initials(u8) }
-impl IdKey for D {}
+impl Names<kind::Id> for D {}
 
 /// 1. An iOS-style grouped list: a 14 px rounded card with
 /// `avoid_corners_by_item()`, rows 44 px tall with 16 px side padding.

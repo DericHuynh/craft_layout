@@ -37,7 +37,7 @@
 //! ```
 //! use craft_ui::prelude::*;
 //! #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)] enum Ids { Banner }
-//! impl IdKey for Ids {}
+//! impl Names<kind::Id> for Ids {}
 //! let app = Harness::rx(200.0, 100.0, |_| column().into());
 //! // Before: assert_eq!(app.text(Ids::Banner), "");
 //! assert_eq!(app.try_text(Ids::Banner), None);

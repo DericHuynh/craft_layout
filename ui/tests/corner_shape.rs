@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Round, Squircle }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[test]
 fn a_squircle_is_hit_on_its_fuller_corners() {
@@ -40,7 +40,7 @@ fn a_squircle_is_hit_on_its_fuller_corners() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Concave { Scoop, Notch, Card, Inner }
-impl IdKey for Concave {}
+impl Names<kind::Id> for Concave {}
 
 /// Concave corners (`corner_shape` below 0): a scoop cuts a quarter circle
 /// from each corner and a notch its square, from hits as from paint; and a

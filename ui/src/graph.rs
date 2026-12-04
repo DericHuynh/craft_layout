@@ -96,7 +96,7 @@ pub(crate) const OPEN: u32 = 1 << 10;
 pub(crate) const INVALID: u32 = 1 << 11;
 pub(crate) const PLACEHOLDER_SHOWN: u32 = 1 << 12;
 pub(crate) const DRAGGING: u32 = 1 << 13;
-/// The first bit apps' `StateKey`s get (`crate::condition`).
+/// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
 pub(crate) const FIRST_APP_STATE: u32 = 14;
 
 pub(crate) use crate::held::{ElementText, Held};
@@ -997,7 +997,7 @@ pub(crate) enum Command {
     ScrollTo(El, (f32, f32)),
     /// A state assistive technology reads.
     State(El, crate::a11y::State, bool),
-    /// An app's state (`StateKey`), as its bit.
+    /// An app's state (`Names<kind::State>`), as its bit.
     StateBit(El, u32, bool),
     /// The style layers that resolve an element's style and what each
     /// sets, in resolution order, for the inspector.
@@ -2799,7 +2799,7 @@ mod tests {
         D(u32),
     }
 
-    impl crate::name::IdKey for Ids {}
+    impl crate::name::Names<crate::name::kind::Id> for Ids {}
 
     use crate::app::Harness;
     use crate::prelude::*;

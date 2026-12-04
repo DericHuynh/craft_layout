@@ -14,7 +14,7 @@ enum Ids {
     T(u32),
 }
 
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, PartialEq, Debug)]
 struct Todo {

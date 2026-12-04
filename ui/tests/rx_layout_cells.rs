@@ -12,7 +12,7 @@ const VIEW: f32 = 200.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, List, Offset, Jump, Far, Row(u32), Older }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Rows `0..100` in a 200 px scroll container whose offset is a cell.
 #[test]
@@ -99,7 +99,7 @@ fn prepending_keeps_the_anchored_row_in_place() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Card { Root, Card, Mode }
-impl IdKey for Card {}
+impl Names<kind::Id> for Card {}
 
 /// A responsive layout reads its own size like any other cell (what a
 /// container query did): the card lays out in a row when wide and a column

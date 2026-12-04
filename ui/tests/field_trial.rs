@@ -7,7 +7,7 @@ use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum D { Card, Row(u8), Label(u8), Photos, Photo(u8), Chip(u8), Text(u8), Avatar(u8), Initials(u8) }
-impl IdKey for D {}
+impl Names<kind::Id> for D {}
 
 fn app(w: f32, h: f32, scene: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> WebApp {
     let mut app = WebApp::rx(w, h, scene);

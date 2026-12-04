@@ -11,7 +11,7 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use crate::name::{AreaKey, NameId, intern, name_text};
+use crate::name::{Names, kind, NameId, intern, name_text};
 
 /// One area's cell and spans, from 0 (column, row, columns, rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,16 +50,16 @@ impl core::fmt::Display for AreaError {
 
 impl GridAreas {
     /// Areas from rows of keys, every cell named.
-    pub fn new<A: AreaKey, const C: usize, const R: usize>(rows: [[A; C]; R]) -> Result<Self, AreaError> {
+    pub fn new<A: Names<kind::Area>, const C: usize, const R: usize>(rows: [[A; C]; R]) -> Result<Self, AreaError> {
         Self::from_cells(C, rows.iter().flat_map(|row| row.iter().map(Some)))
     }
 
     /// Areas from rows of keys, `None` for a cell no area covers (CSS's `.`).
-    pub fn with_gaps<A: AreaKey, const C: usize, const R: usize>(rows: [[Option<A>; C]; R]) -> Result<Self, AreaError> {
+    pub fn with_gaps<A: Names<kind::Area>, const C: usize, const R: usize>(rows: [[Option<A>; C]; R]) -> Result<Self, AreaError> {
         Self::from_cells(C, rows.iter().flat_map(|row| row.iter().map(Option::as_ref)))
     }
 
-    fn from_cells<'k, A: AreaKey + 'k>(columns: usize, cells: impl Iterator<Item = Option<&'k A>>) -> Result<Self, AreaError> {
+    fn from_cells<'k, A: Names<kind::Area> + 'k>(columns: usize, cells: impl Iterator<Item = Option<&'k A>>) -> Result<Self, AreaError> {
         let cells: Vec<Option<&A>> = cells.collect();
         if columns == 0 || columns >= u16::MAX as usize || cells.len() / columns >= u16::MAX as usize {
             return Err(AreaError::TooLarge);
@@ -90,7 +90,7 @@ impl GridAreas {
     pub fn columns(&self) -> u16 { self.columns }
 
     /// The area `key` covers, if the template has it.
-    pub fn get<A: AreaKey>(&self, key: A) -> Option<AreaRect> {
+    pub fn get<A: Names<kind::Area>>(&self, key: A) -> Option<AreaRect> {
         self.find(intern(&key))
     }
 

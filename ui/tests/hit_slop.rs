@@ -14,7 +14,7 @@ enum Ids {
     Round,
     After,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn click(app: &mut WebApp, at: (f32, f32), count: &Rc<Cell<u32>>) -> bool {
     let before = count.get();

@@ -29,7 +29,7 @@ static A: Counting = Counting;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Header, Plus, Count }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// The display, as RGB565 rows a driver would push (kept here only to
 /// check them).

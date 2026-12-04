@@ -8,7 +8,7 @@ use craft_ui::recipe::{Kit, Look, Recipe};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Branded, Plain }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// One brand for all four: everything it styles is 50 px tall.
 struct Tall;

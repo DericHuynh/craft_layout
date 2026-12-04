@@ -18,7 +18,7 @@ impl Action for Edit {}
 enum Ids {
     Field,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// A page that renames on `Edit::Rename`, with a menu offering it.
 fn page(log: Rc<RefCell<Vec<&'static str>>>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {

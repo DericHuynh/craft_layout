@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Panel, Anchored, Header, Plot, Keypad, Field, Other, List, Row(u32), Name(u32), Menu, Open, Bump(u8), Save, Value }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn ctrl() -> Modifiers { Modifiers { control: true, ..Modifiers::default() } }
 fn shift_ctrl() -> Modifiers { Modifiers { control: true, shift: true, ..Modifiers::default() } }

@@ -12,7 +12,7 @@ enum Ids {
     Long,
     Label,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn widths(app: &Harness) -> [f32; 2] {
     [app.bounds(Ids::A).width, app.bounds(Ids::B).width]
@@ -188,7 +188,7 @@ enum Items {
     Row,
     Item(u8),
 }
-impl IdKey for Items {}
+impl Names<kind::Id> for Items {}
 
 #[test]
 fn order_moves_the_layout_and_keeps_reading_in_source_order() {

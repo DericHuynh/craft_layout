@@ -12,7 +12,7 @@ use craft_ui::rx::{Shared, dark, switch};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Count, Row, Col, Page, Go(u32), Title, Shown, Query, Field, Status, Dark, Mark, Done(u32), Name(u32) }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Cmd { Bump }
@@ -171,7 +171,7 @@ fn unused(_: Ids) { let _ = Ids::Mark; }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum More { Chip, Pick, Recent(u32), Bar, Load }
-impl IdKey for More {}
+impl Names<kind::Id> for More {}
 
 /// A stretched child's explicit minimum is a floor under its content, not a
 /// replacement for it: a fit-content parent fits the content.

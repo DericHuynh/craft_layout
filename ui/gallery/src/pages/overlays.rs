@@ -18,7 +18,7 @@ enum Ids {
     Code,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 craft_ui::messages! {
 /// What the Overlays page says.

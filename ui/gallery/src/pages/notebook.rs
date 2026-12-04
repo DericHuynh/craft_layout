@@ -39,7 +39,7 @@ pub enum Nb {
     Status,
 }
 
-impl craft_ui::name::IdKey for Nb {}
+impl Names<kind::Id> for Nb {}
 
 craft_ui::messages! {
 /// What the Notebook page says.

@@ -6318,7 +6318,7 @@ pub trait Spans: ItemOps {
 
     /// The named area this item fills, from its grid's `grid_areas`.
     #[inline(always)]
-    fn area<A: crate::name::AreaKey>(self, area: A) -> Self { self.op(Op::Area(crate::name::intern(&area))) }
+    fn area<A: crate::name::Names<crate::name::kind::Area>>(self, area: A) -> Self { self.op(Op::Area(crate::name::intern(&area))) }
 }
 
 /// Where an item goes among its siblings for layout and paint.

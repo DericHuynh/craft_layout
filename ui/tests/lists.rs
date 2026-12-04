@@ -10,7 +10,7 @@ use craft_ui::rx::{Row, View};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Add, Row(u32), Done(u32), Bump(u32), Range(u32), More }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, PartialEq, Debug)]
 struct Task { id: u32, title: String, done: bool }
@@ -178,7 +178,7 @@ fn removing_an_entry_drops_its_row() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Shuffled { Row(u32) }
-impl IdKey for Shuffled {}
+impl Names<kind::Id> for Shuffled {}
 
 /// A region keeps its rows in the items' order through random reorders,
 /// inserts and removals (it moves only the rows out of order: the check

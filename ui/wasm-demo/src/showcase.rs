@@ -6,7 +6,7 @@
 
 use alloc::format;
 use craft_ui::components::IconName;
-use craft_ui::prelude::IdKey;
+use craft_ui::prelude::{Names, kind};
 use craft_ui::rx::components::{Avatar, Button, Kbd, Separator, Tag};
 use craft_ui::prelude::*;
 use craft_ui::theme::colors;
@@ -28,7 +28,7 @@ enum Ids {
     List,
 }
 
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {

@@ -9,7 +9,7 @@ enum Ids {
     Item(u8),
     Grid,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Page {
@@ -19,7 +19,7 @@ enum Page {
     Footer,
     Missing,
 }
-impl AreaKey for Page {}
+impl Names<kind::Area> for Page {}
 
 fn cell<'a>(n: u8) -> Element<'a> {
     column().id(Ids::Item(n)).h(px(10.0))

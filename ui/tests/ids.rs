@@ -10,20 +10,20 @@ enum Page {
     Issues,
     Settings,
 }
-impl IdKey for Page {}
+impl Names<kind::Id> for Page {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Issues {
     NewIssue,
     Row(u32),
 }
-impl IdKey for Issues {}
+impl Names<kind::Id> for Issues {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Detail {
     Dialog,
 }
-impl IdKey for Detail {}
+impl Names<kind::Id> for Detail {}
 
 #[test]
 fn an_id_scope_prefixes_every_id_inside() {
@@ -118,13 +118,13 @@ fn scripts_name_ids_by_their_text_form() {
 enum Card {
     Row,
 }
-impl GroupKey for Card {}
+impl Names<kind::Group> for Card {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Other {
     Row,
 }
-impl GroupKey for Other {}
+impl Names<kind::Group> for Other {}
 
 #[test]
 fn a_group_is_matched_by_its_key_and_type() {

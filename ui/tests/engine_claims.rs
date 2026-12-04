@@ -41,7 +41,7 @@ enum Ids {
     Go,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 
 /// Every damage rectangle lies inside `area`, in device pixels at scale 1.

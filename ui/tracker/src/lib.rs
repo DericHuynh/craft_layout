@@ -31,7 +31,7 @@ pub enum Ids {
     // New issue dialog
     NewTitle, NewProjectPick, CreateIssue,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// The screens the sidebar lists (a route without its parameters).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -58,7 +58,7 @@ impl Action for Command {}
 /// The app's preferences.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Density { Compact }
-impl PrefKey for Density {}
+impl Names<kind::Pref> for Density {}
 
 /// Bind the app's keys (once per process).
 pub fn bind_keys() {

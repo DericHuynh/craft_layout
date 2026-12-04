@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { List, Row(u32) }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn app(clicks: Rc<Cell<u32>>) -> WebApp {
     WebApp::rx(300.0, 400.0, move |_| {

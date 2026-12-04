@@ -17,7 +17,7 @@ enum Ids {
     Content,
 }
 
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 craft_ui::messages! {
 /// What the shell says beside the pages' titles: the product and settings.
@@ -46,7 +46,7 @@ macro_rules! pages {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Page { $($page),* }
 
-        impl craft_ui::name::IdKey for Page {}
+        impl Names<kind::Id> for Page {}
 
         craft_ui::messages! {
             /// The pages' titles.

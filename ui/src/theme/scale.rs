@@ -1,6 +1,6 @@
 //! Token families beyond color (`STYLING.md` §4.2): spacing, radii, the
 //! type scale and fonts, each an `open_enum!` naming a theme value
-//! (`TokenKey<V>`), so a misspelled token is a compile error and a theme
+//! (`Names<kind::Token<V>>`), so a misspelled token is a compile error and a theme
 //! restyles them all at once. Motion's family is [`crate::motion::Motion`].
 //!
 //! ```
@@ -31,7 +31,7 @@ pub enum SpaceToken in space_token_views {
 }
 }
 
-impl crate::name::TokenKey<f32> for SpaceToken {}
+impl crate::name::Names<crate::name::kind::Token<f32>> for SpaceToken {}
 
 crate::open_enum! {
 /// A corner radius, in pixels.
@@ -50,7 +50,7 @@ pub enum RadiusToken in radius_token_views {
 }
 }
 
-impl crate::name::TokenKey<f32> for RadiusToken {}
+impl crate::name::Names<crate::name::kind::Token<f32>> for RadiusToken {}
 
 /// A step of the type scale: a font size and its line height, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,7 +78,7 @@ pub enum TextToken in text_token_views {
 }
 }
 
-impl crate::name::TokenKey<TypeStep> for TextToken {}
+impl crate::name::Names<crate::name::kind::Token<TypeStep>> for TextToken {}
 
 /// A font family: the faces to try, in order. Data a theme holds; the text
 /// engine shapes with the build's compiled font until it loads others.
@@ -96,7 +96,7 @@ pub enum FontToken in font_token_views {
 }
 }
 
-impl crate::name::TokenKey<FontStack> for FontToken {}
+impl crate::name::Names<crate::name::kind::Token<FontStack>> for FontToken {}
 
 /// A theme's values for every family here.
 #[derive(Clone, Debug, PartialEq)]

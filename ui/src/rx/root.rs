@@ -136,7 +136,7 @@ pub(crate) fn animating() -> bool {
 
 /// Whether preference `key` is on (`choose_pref`), tracked: a style or rule
 /// reading it follows the choice.
-pub fn pref(cx: &Ctx, key: impl crate::name::PrefKey) -> bool {
+pub fn pref(cx: &Ctx, key: impl crate::name::Names<crate::name::kind::Pref>) -> bool {
     super::env::track(cx, super::env::Env::Prefs);
     crate::condition::pref(key)
 }

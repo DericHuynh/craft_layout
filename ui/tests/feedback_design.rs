@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { List, Row(u32), Cell(u32), Draft, Field, Value, Code, Mention, Modal, Panel, Query, Result, Split, Main, Caret, Docs, Toggle }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn focused(app: &Harness) -> Option<craft_ui::a11y::A11yNode> { app.accessibility().into_iter().find(|n| n.focused) }
 

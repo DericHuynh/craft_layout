@@ -6,7 +6,7 @@ use craft_ui::rx::{self, components::Button, div, text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, List, Jump, Row(usize), Offset }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// 10,000 rows, a few dozen mounted; scrolling mounts what comes into view;
 /// scroll-to-row is a write of its top (sheet row 35).

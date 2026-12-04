@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
+Items: 252 function, 202 struct, 112 enum, 33 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-643 items at 795 paths; 0 reachable at more than one path outside the prelude.
+644 items at 798 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -80,7 +80,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **enum** `ExhaustiveLabel` — variants: Message, None
 - **enum** `Label` — variants: Message, Text, Unknown, None; methods (2): try_into_exhaustive, message
 - **enum** `Role` — variants: Button, Link, Heading, Text, TextInput, Checkbox, Switch, List, ListItem, Image, Dialog, AlertDialog, Alert, Radio, RadioGroup, Slider, ProgressBar, Tab, TabList, TabPanel, Navigation, Menu, MenuItem, Listbox, Option, Combobox, Table, Row, Cell, Tree, TreeItem, Separator, Region, ScrollRegion, Group, Presentation, Status, MenuBar, Toolbar; methods (7): into_exhaustive, as_exhaustive, named_by_content, from_aria, aria, named, labeled *(also: `craft_ui::prelude::Role`)*
-- **enum** `State` — variants: Checked, Selected, Expanded, Disabled, Hover, Pressed, Focus, FocusVisible, FocusWithin, Indeterminate, Open, Invalid, Placeholder, Dragging; methods (5): group, peer, has, into_exhaustive, as_exhaustive; implements: StateKey *(also: `craft_ui::prelude::State`)*
+- **enum** `State` — variants: Checked, Selected, Expanded, Disabled, Hover, Pressed, Focus, FocusVisible, FocusWithin, Indeterminate, Open, Invalid, Placeholder, Dragging; methods (5): group, peer, has, into_exhaustive, as_exhaustive; implements: Names *(also: `craft_ui::prelude::State`)*
 - **enum** `Untyped` — variants: Text, Unknown
 - **function** `to_json` — (nodes)
 - **struct** `A11yNode` — fields: id, parent, role, name, description, bounds, focusable, skip_tab, focused, checked, selected, expanded, disabled, value, value_text, href, live
@@ -113,7 +113,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **enum** `PaginationItem` — variants: Page, Ellipsis
 - **enum** `Size` — variants: XSmall, Small, Medium, Large; methods (6): into_exhaustive, as_exhaustive, height, padding_x, text, icon
 - **enum** `TabVariant` — variants: Underline, Pill, Segmented, Outline; methods (2): into_exhaustive, as_exhaustive
-- **enum** `ToastId` — variants: Auto, Named; methods (1): named; implements: IdKey
+- **enum** `ToastId` — variants: Auto, Named; methods (1): named; implements: Names
 - **enum** `ToastTransitionStatus` — variants: Starting, Present, Ending; methods (2): into_exhaustive, as_exhaustive
 - **function** `ellipsis_menu_pages` — (hidden, current_page)
 - **function** `tooltip_delay` — ()
@@ -129,7 +129,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 ### `craft_ui::condition`
 
 - **enum** `Fact` — variants: Overflowing, Wrapped, FirstInLine, LastInLine, Line; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::prelude::Fact`)*
-- **enum** `Pref` — variants: Dark, ReducedMotion, HighContrast, CoarsePointer, Print; methods (2): into_exhaustive, as_exhaustive; implements: PrefKey *(also: `craft_ui::prelude::Pref`)*
+- **enum** `Pref` — variants: Dark, ReducedMotion, HighContrast, CoarsePointer, Print; methods (2): into_exhaustive, as_exhaustive; implements: Names *(also: `craft_ui::prelude::Pref`)*
 - **function** `choose_pref` — (key) *(also: `craft_ui::prelude::choose_pref`)*
 - **function** `pref` — (key) *(also: `craft_ui::prelude::pref`)*
 - **function** `set_pref` — (key, on) *(also: `craft_ui::prelude::set_pref`)*
@@ -313,7 +313,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::motion`
 
-- **enum** `Motion` — variants: Instant, Fast, Normal, Slow, Dialog, ToastEnter, ToastExit, TooltipDelay; methods (4): into_exhaustive, as_exhaustive, ms, is_delay; implements: TokenKey *(also: `craft_ui::prelude::Motion`)*
+- **enum** `Motion` — variants: Instant, Fast, Normal, Slow, Dialog, ToastEnter, ToastExit, TooltipDelay; methods (4): into_exhaustive, as_exhaustive, ms, is_delay; implements: Names *(also: `craft_ui::prelude::Motion`)*
 - **function** `reduced_motion` — ()
 - **function** `set_reduced_motion` — (reduced)
 - **struct** `MotionTokens` — fields: fast, normal, slow, dialog, toast_enter, toast_exit, tooltip_delay, distance_short; methods (1): duration
@@ -321,19 +321,23 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::name`
 
-- **enum** `Part` — variants: Trigger, Content, Close, Ok, Cancel, List, Search, Item, Page, Previous, Next, Ellipsis, Toaster; methods (2): into_exhaustive, as_exhaustive; implements: IdKey *(also: `craft_ui::prelude::Part`)*
+- **enum** `Part` — variants: Trigger, Content, Close, Ok, Cancel, List, Search, Item, Page, Previous, Next, Ellipsis, Toaster; methods (2): into_exhaustive, as_exhaustive; implements: Names *(also: `craft_ui::prelude::Part`)*
 - **struct** `Id` — methods (7): new, child, within, parent, last, get, starts_with; implements: Display, From *(also: `craft_ui::prelude::Id`)*
-- **trait** `AreaKey` — items (0):  *(also: `craft_ui::prelude::AreaKey`)*
-- **trait** `ContainerKey` — items (0):  *(also: `craft_ui::prelude::ContainerKey`)*
-- **trait** `GroupKey` — items (0):  *(also: `craft_ui::prelude::GroupKey`)*
-- **trait** `IdKey` — items (0):  *(also: `craft_ui::prelude::IdKey`)*
 - **trait** `Message` — items (5): english, english_part, encode, decode, from_message *(also: `craft_ui::prelude::Message`)*
 - **trait** `Name` — items (0): 
-- **trait** `NotificationKey` — items (0):  *(also: `craft_ui::prelude::NotificationKey`)*
-- **trait** `PeerKey` — items (0):  *(also: `craft_ui::prelude::PeerKey`)*
-- **trait** `PrefKey` — items (0):  *(also: `craft_ui::prelude::PrefKey`)*
-- **trait** `StateKey` — items (0):  *(also: `craft_ui::prelude::StateKey`)*
-- **trait** `TokenKey` — items (0): 
+- **trait** `Names` — items (0):  *(also: `craft_ui::prelude::Names`)*
+
+### `craft_ui::name::kind`
+
+- **enum** `Area` — variants:  *(also: `craft_ui::prelude::kind::Area`)*
+- **enum** `Container` — variants:  *(also: `craft_ui::prelude::kind::Container`)*
+- **enum** `Group` — variants:  *(also: `craft_ui::prelude::kind::Group`)*
+- **enum** `Id` — variants: ; implements: Names *(also: `craft_ui::prelude::kind::Id`)*
+- **enum** `Notification` — variants:  *(also: `craft_ui::prelude::kind::Notification`)*
+- **enum** `Peer` — variants:  *(also: `craft_ui::prelude::kind::Peer`)*
+- **enum** `Pref` — variants: ; implements: Names *(also: `craft_ui::prelude::kind::Pref`)*
+- **enum** `State` — variants: ; implements: Names *(also: `craft_ui::prelude::kind::State`)*
+- **struct** `Token` — implements: Names *(also: `craft_ui::prelude::kind::Token`)*
 
 ### `craft_ui::platform`
 
@@ -651,7 +655,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **struct** `Oklch` — fields: l, c, h, a; methods (1): to_rgba
 - **struct** `ResolvedRule` — fields: width, color, inset, extent
 - **struct** `ResolvedText` — fields: size, line_height, weight, color, align, italic, decoration, transform, tracking, no_wrap, ellipsis, line_clamp, wrap, middle, fit, font, features, stretch
-- **struct** `Rgba` — fields: r, g, b, a; methods (11): to_oklab, to_oklch, mix, luminance, contrast_ratio, over, WHITE, BLACK, TRANSPARENT, with_alpha, hex; implements: From, TokenKey *(also: `craft_ui::prelude::Rgba`)*
+- **struct** `Rgba` — fields: r, g, b, a; methods (11): to_oklab, to_oklch, mix, luminance, contrast_ratio, over, WHITE, BLACK, TRANSPARENT, with_alpha, hex; implements: From *(also: `craft_ui::prelude::Rgba`)*
 - **struct** `ScopeRules`
 - **struct** `Shadow` — fields: x, y, blur, spread, color, inset; methods (1): drop
 - **struct** `Style` — fields: display, direction, reverse, wrap, grid_columns, grid_rows, col_span, grid_place, grid_areas, lanes, subgrid_rows, wrap_lines, position, inset, center_anchor, width, height, min_w, min_h, max_w, max_h, aspect, padding, margin, gap, justify, items, align_x, align_y, self_align, grow, order, reading_order, gap_rules, layout, layout_edit, layout_for_children, shrink, basis, z, bg, border, border_color, dashed, radius, corners, concentric, shadows, transform, layout_linear, layout_fit, containment, contour_spacing, sticky, outline, outline_offset, outline_color, outline_dashed, opacity, clip, text, cursor_pointer, pointer_events, hit_slop, visible
@@ -698,11 +702,11 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::theme`
 
-- **enum** `ColorToken` — variants: Accent, AccentForeground, Accordion, Background, BaseBlue, BaseBlueLight, BaseCyan, BaseCyanLight, BaseGreen, BaseGreenLight, BaseMagenta, BaseMagentaLight, BaseRed, BaseRedLight, BaseYellow, BaseYellowLight, Border, Caret, Chart1, Chart2, Chart3, Chart4, Chart5, ChartBearish, ChartBullish, ChartGrid, Danger, DangerForeground, DescriptionListLabelForeground, DragBorder, DropTarget, Foreground, GroupBox, GroupBoxForeground, Info, InfoForeground, InputBorder, LinkActiveForeground, LinkForeground, LinkHoverForeground, ListActive, ListActiveBorder, List, ListEven, ListHead, ListHighlightForeground, ListHover, Muted, MutedForeground, Overlay, Popover, PopoverForeground, PrimaryActive, Primary, PrimaryForeground, PrimaryHover, ProgressBar, Ring, Scrollbar, ScrollbarThumb, ScrollbarThumbHover, SecondaryActive, Secondary, SecondaryForeground, SecondaryHover, Selection, SidebarAccent, SidebarAccentForeground, Sidebar, SidebarBorder, SidebarForeground, SidebarPrimary, SidebarPrimaryForeground, Skeleton, SliderBar, SliderThumb, StatusBar, StatusBarBorder, Success, SuccessForeground, Switch, TabActive, TabActiveForeground, Tab, TabForeground, TabBar, TabBarSegmented, TableActive, TableActiveBorder, Table, TableEven, TableHead, TableHeadForeground, TableHover, TableRowBorder, TitleBar, TitleBarBorder, Warning, WarningForeground, WindowBorder; methods (8): into_exhaustive, as_exhaustive, ALL, name, Card, CardForeground, Destructive, DestructiveForeground; implements: From, TokenKey *(also: `craft_ui::prelude::ColorToken`)*
-- **enum** `FontToken` — variants: Sans, Mono; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
-- **enum** `RadiusToken` — variants: Sm, Md, Lg, Xl, Full; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
-- **enum** `SpaceToken` — variants: Xs, Sm, Md, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
-- **enum** `TextToken` — variants: Xs, Sm, Base, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
+- **enum** `ColorToken` — variants: Accent, AccentForeground, Accordion, Background, BaseBlue, BaseBlueLight, BaseCyan, BaseCyanLight, BaseGreen, BaseGreenLight, BaseMagenta, BaseMagentaLight, BaseRed, BaseRedLight, BaseYellow, BaseYellowLight, Border, Caret, Chart1, Chart2, Chart3, Chart4, Chart5, ChartBearish, ChartBullish, ChartGrid, Danger, DangerForeground, DescriptionListLabelForeground, DragBorder, DropTarget, Foreground, GroupBox, GroupBoxForeground, Info, InfoForeground, InputBorder, LinkActiveForeground, LinkForeground, LinkHoverForeground, ListActive, ListActiveBorder, List, ListEven, ListHead, ListHighlightForeground, ListHover, Muted, MutedForeground, Overlay, Popover, PopoverForeground, PrimaryActive, Primary, PrimaryForeground, PrimaryHover, ProgressBar, Ring, Scrollbar, ScrollbarThumb, ScrollbarThumbHover, SecondaryActive, Secondary, SecondaryForeground, SecondaryHover, Selection, SidebarAccent, SidebarAccentForeground, Sidebar, SidebarBorder, SidebarForeground, SidebarPrimary, SidebarPrimaryForeground, Skeleton, SliderBar, SliderThumb, StatusBar, StatusBarBorder, Success, SuccessForeground, Switch, TabActive, TabActiveForeground, Tab, TabForeground, TabBar, TabBarSegmented, TableActive, TableActiveBorder, Table, TableEven, TableHead, TableHeadForeground, TableHover, TableRowBorder, TitleBar, TitleBarBorder, Warning, WarningForeground, WindowBorder; methods (8): into_exhaustive, as_exhaustive, ALL, name, Card, CardForeground, Destructive, DestructiveForeground; implements: From, Names *(also: `craft_ui::prelude::ColorToken`)*
+- **enum** `FontToken` — variants: Sans, Mono; methods (2): into_exhaustive, as_exhaustive; implements: Names
+- **enum** `RadiusToken` — variants: Sm, Md, Lg, Xl, Full; methods (2): into_exhaustive, as_exhaustive; implements: Names
+- **enum** `SpaceToken` — variants: Xs, Sm, Md, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: Names
+- **enum** `TextToken` — variants: Xs, Sm, Base, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: Names
 - **function** `colors` — () *(also: `craft_ui::prelude::colors`)*
 - **function** `radius` — (token)
 - **function** `set_dark` — (on)
@@ -711,13 +715,13 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **function** `text_step` — (token)
 - **function** `theme` — () *(also: `craft_ui::prelude::theme`)*
 - **function** `toggle_dark` — () *(also: `craft_ui::prelude::toggle_dark`)*
-- **struct** `FontStack` — implements: TokenKey
+- **struct** `FontStack`
 - **struct** `Scales`
 - **struct** `Theme` — fields: name, dark, radius, motion; methods (14): space, radius_of, text_step, font, with_space, with_radius, with_text, with_font, light, wireframe, dark, color, with, with_accent *(also: `craft_ui::prelude::Theme`)*
 - **struct** `ThemeColors` — fields: accent, accent_foreground, accordion, background, blue, blue_light, cyan, cyan_light, green, green_light, magenta, magenta_light, red, red_light, yellow, yellow_light, border, caret, chart_1, chart_2, chart_3, chart_4, chart_5, chart_bearish, chart_bullish, chart_grid, danger, danger_foreground, description_list_label_foreground, drag_border, drop_target, foreground, group_box, group_box_foreground, info, info_foreground, input, link_active, link, link_hover, list_active, list_active_border, list, list_even, list_head, list_highlight_foreground, list_hover, muted, muted_foreground, overlay, popover, popover_foreground, primary_active, primary, primary_foreground, primary_hover, progress_bar, ring, scrollbar, scrollbar_thumb, scrollbar_thumb_hover, secondary_active, secondary, secondary_foreground, secondary_hover, selection, sidebar_accent, sidebar_accent_foreground, sidebar, sidebar_border, sidebar_foreground, sidebar_primary, sidebar_primary_foreground, skeleton, slider_bar, slider_thumb, status_bar, status_bar_border, success, success_foreground, switch, tab_active, tab_active_foreground, tab, tab_foreground, tab_bar, tab_bar_segmented, table_active, table_active_border, table, table_even, table_head, table_head_foreground, table_hover, table_row_border, title_bar, title_bar_border, warning, warning_foreground, window_border
 - **struct** `ThemeEdit` — fields: colors, radius, dark, motion, inherit, offers; methods (8): new, color, radius, dark, motion, inherit, offers, apply; implements: From *(also: `craft_ui::prelude::ThemeEdit`)*
 - **struct** `ThemeRef`
-- **struct** `TypeStep` — fields: size, line_height; implements: TokenKey
+- **struct** `TypeStep` — fields: size, line_height
 
 ### `craft_ui::url`
 

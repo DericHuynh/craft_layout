@@ -14,7 +14,7 @@ use craft_ui::rx::model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ids { Open, Close, Shown, Field, Trigger, Area, Card }
-impl craft_ui::name::IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 model! {
     /// The app's model: what its overlays show lives here, not in them.

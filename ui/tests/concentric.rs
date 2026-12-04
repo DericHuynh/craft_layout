@@ -13,7 +13,7 @@ enum Ids {
     Card,
     Image,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// The corner radii `id`'s background is painted with.
 fn painted_radii(app: &mut WebApp, id: Ids) -> [f32; 4] {
@@ -97,7 +97,7 @@ enum Dots {
     Avatar,
     Dot,
 }
-impl IdKey for Dots {}
+impl Names<kind::Id> for Dots {}
 
 /// An overlay anchored to a point of its trigger's outline sits on the
 /// outline, not on the bounding box's corner: a status dot on a circular

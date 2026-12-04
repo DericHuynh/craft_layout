@@ -118,7 +118,7 @@ impl Styled for VirtualList<'_> {
 }
 
 impl<'b> VirtualList<'b> {
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.container = self.container.id(key); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.container = self.container.id(key); self }
 }
 
 impl<'b> From<VirtualList<'b>> for View<'b> {
@@ -289,7 +289,7 @@ pub enum Align {
 }
 
 impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.container = self.container.id(key); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.container = self.container.id(key); self }
     /// Keeps the last row showing in place instead of the first (a chat
     /// timeline): content growing or arriving above it pushes what is
     /// above up, and a list scrolled to its end stays at its end.

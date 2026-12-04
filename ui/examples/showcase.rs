@@ -37,25 +37,25 @@ use craft_ui::window::{open_window, take_window_requests};
 /// `Board::Right / Ids::Add` are different elements.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Title, Status, Draft, Add, Count, Done(u32), Up(u32), Task(u32), Name(u32), Handle(u32), Tick(u32), Inspect }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Board { Left, Right }
-impl IdKey for Board {}
+impl Names<kind::Id> for Board {}
 
 /// A group: a row's children style themselves on the row's hover.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Card { Row }
-impl GroupKey for Card {}
+impl Names<kind::Group> for Card {}
 
 /// An app preference: set once, every window follows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Density { Compact }
-impl PrefKey for Density {}
+impl Names<kind::Pref> for Density {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Inspector { Status, Set }
-impl IdKey for Inspector {}
+impl Names<kind::Id> for Inspector {}
 
 /// A task, as the app keeps it.
 #[derive(Clone, PartialEq, Debug)]

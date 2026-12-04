@@ -9,7 +9,7 @@ use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { A, B, C, Parent, Text, Child }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// 1 and 3: line wrapping is one setting of its own (`text_wrap`,
 /// `text_balance`, `text_pretty`, `text_no_wrap`), the last call winning:

@@ -10,7 +10,7 @@ enum Ids {
     Short,
     End,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn cells<'a>(grid: Element<'a>) -> View<'a> {
     grid.grid_cols(3)

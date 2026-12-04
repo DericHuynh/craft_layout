@@ -11,7 +11,7 @@ enum Ids {
     B,
     Parent,
 }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn height(app: &Harness, id: Ids) -> f32 {
     app.bounds(id).height
@@ -31,7 +31,7 @@ fn a_kit_state_set_on_the_element() {
 enum Drop {
     Over,
 }
-impl StateKey for Drop {}
+impl Names<kind::State> for Drop {}
 
 #[test]
 fn an_apps_own_state() {
@@ -49,7 +49,7 @@ fn an_apps_own_state() {
 enum Card {
     Row,
 }
-impl GroupKey for Card {}
+impl Names<kind::Group> for Card {}
 
 #[test]
 fn a_groups_state() {
@@ -65,7 +65,7 @@ fn a_groups_state() {
 enum Field {
     Email,
 }
-impl PeerKey for Field {}
+impl Names<kind::Peer> for Field {}
 
 #[test]
 fn a_peers_state() {
@@ -117,7 +117,7 @@ enum Density {
     Comfortable,
     Compact,
 }
-impl PrefKey for Density {}
+impl Names<kind::Pref> for Density {}
 
 #[test]
 fn an_apps_preference_one_value_at_a_time() {
@@ -135,7 +135,7 @@ fn an_apps_preference_one_value_at_a_time() {
 enum Pane {
     Sidebar,
 }
-impl ContainerKey for Pane {}
+impl Names<kind::Container> for Pane {}
 
 #[test]
 fn a_named_containers_size() {

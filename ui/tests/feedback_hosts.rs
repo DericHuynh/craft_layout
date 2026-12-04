@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Docs, Pane(u8), File(u32), Draft, Area, Rect, Status, Editor }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// Sheet row 60, "Integrate external files and deep links with a running
 /// app": with a document open, a document opened from the desktop and then

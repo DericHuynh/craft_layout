@@ -20,4 +20,4 @@ pub enum Density {
     Compact,
 }
 
-impl craft_ui::name::PrefKey for Density {}
+impl craft_ui::name::Names<craft_ui::name::kind::Pref> for Density {}

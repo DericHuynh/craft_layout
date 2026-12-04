@@ -12,7 +12,7 @@ use craft_ui_gpu::Gpu;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Picture, Video, Menu }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn pixel(rgba: &[u8], width: u32, x: f32, y: f32) -> [u8; 4] {
     let at = ((y as u32 * width + x as u32) * 4) as usize;

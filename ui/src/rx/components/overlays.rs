@@ -29,7 +29,7 @@ impl<'b> Popover<'b> {
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether it is open, in a cell the app also writes.
     pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl Default for Popover<'_> {
@@ -133,7 +133,7 @@ impl<'b> Dialog<'b> {
     pub fn on_close_request(mut self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { self.on_close_request = Some(Rc::new(f)); self }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Dialog<'b>> for View<'b> {
@@ -270,7 +270,7 @@ impl<'b> Toasts<'b> {
         for key in keys { self.dismiss(cx, key); }
     }
     /// Closes the toast pushed with `.id(key)`, if one shows.
-    pub fn dismiss_named(&self, cx: &mut Ctx, key: impl crate::name::NotificationKey) {
+    pub fn dismiss_named(&self, cx: &mut Ctx, key: impl crate::name::Names<crate::name::kind::Notification>) {
         let crate::components::ToastId::Named(id) = crate::components::ToastId::named(key) else { return };
         let found: Vec<u64> = cx[self.list].iter().filter(|(_, n)| n.id == Some(id)).map(|(k, _)| *k).collect();
         for k in found { self.dismiss(cx, k); }
@@ -358,7 +358,7 @@ impl<'b> Sheet<'b> {
     pub fn description(self, text: &str) -> Self { Sheet(self.0.description(text)) }
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
-    pub fn id(self, key: impl crate::name::IdKey) -> Self { Sheet(self.0.id(key)) }
+    pub fn id(self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { Sheet(self.0.id(key)) }
     /// See [`Dialog::on_close_request`].
     pub fn on_close_request(self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { Sheet(self.0.on_close_request(f)) }
     /// A press on the backdrop does not close it.
@@ -450,7 +450,7 @@ impl<'b> AlertDialog<'b> {
     pub fn on_cancel(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_cancel = Some(Rc::new(f)); self }
     /// Whether Escape cancels it (it does by default).
     pub fn keyboard(mut self, on: bool) -> Self { self.dialog = self.dialog.keyboard(on); self }
-    pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.dialog = self.dialog.id(key); self }
+    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.dialog = self.dialog.id(key); self }
 }
 
 impl<'b> From<AlertDialog<'b>> for View<'b> {

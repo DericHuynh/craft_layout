@@ -7,7 +7,7 @@ use craft_ui::rx::style;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Card, Plain, Title }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 /// A design system's card: a plain value, applied with `refine_style`.
 fn card() -> StyleRefinement {
@@ -42,7 +42,7 @@ fn a_token_follows_the_theme() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Density { Compact }
-impl PrefKey for Density {}
+impl Names<kind::Pref> for Density {}
 
 /// The precedence `Element` documents: a condition written after `.hover`
 /// still sits under it.
@@ -74,7 +74,7 @@ fn hover_wins_over_a_condition_written_after_it() {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Field { A, B }
-impl IdKey for Field {}
+impl Names<kind::Id> for Field {}
 
 /// The harness answers focus and computed style directly.
 #[test]

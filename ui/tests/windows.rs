@@ -8,7 +8,7 @@ use craft_ui::rx::components::TextInput;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Count, Plus, Field, Value }
-impl IdKey for Ids {}
+impl Names<kind::Id> for Ids {}
 
 fn counter(start: u32) -> Harness {
     Harness::rx(300.0, 200.0, move |cx| {
@@ -51,7 +51,7 @@ fn an_app_opens_a_window_whose_close_hooks_are_its_own() {
     use craft_ui::window::{open_window, take_window_requests};
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     enum Win { Open, Dirty }
-    impl IdKey for Win {}
+    impl Names<kind::Id> for Win {}
     let mut main = WebApp::rx(300.0, 200.0, |cx| {
         let dirty = cx.input(false);
         cx.on_close_request(move |cx| !cx.ctx()[dirty]);
