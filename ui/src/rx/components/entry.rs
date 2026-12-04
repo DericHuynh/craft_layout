@@ -286,7 +286,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             // The field itself, invisible over the boxes: it takes the keys,
             // the input method and the clipboard, and is what assistive
             // technology reads.
-            let mut root = cells.overlay(div().opacity(0.0).overflow_hidden().child(input), |at| at.inset_0());
+            let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(input).place(crate::rx::At::overlay(|at| at.inset_0())));
             root.style.refine(&style);
             root.id = id;
             root.into()

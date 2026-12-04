@@ -39,7 +39,7 @@ fn rows<'a>() -> View<'a> {
         .child(row().items_center().child(column().id(Ids::A).w(px(50.0)).h(px(10.0))).child(column().id(Ids::B).w(px(50.0)).h(px(10.0))).child(column().id(Ids::C).w(px(50.0)).h(px(10.0))))
         .child(row().items_center().pl(px(12.0)).child(column().id(Ids::Boxed).w(px(40.0)).h(px(10.0))))
         .child(column().items_start().child(column().id(Ids::Pushed).w(px(30.0)).h(px(10.0))))
-        .child(column().h(px(40.0)).overlay(column().id(Ids::Placed).w(px(20.0)).h(px(10.0)), |at| at.left(px(7.0)).top(px(0.0))))
+        .child(column().h(px(40.0)).child(column().id(Ids::Placed).w(px(20.0)).h(px(10.0)).place(At::overlay(|at| at.left(px(7.0)).top(px(0.0))))))
         .child(grid().grid_cols(3u16).w(px(300.0)).child(column().id(Ids::Cell(0)).h(px(10.0))).child(column().id(Ids::Cell(1)).h(px(10.0))))
         .into()
 }

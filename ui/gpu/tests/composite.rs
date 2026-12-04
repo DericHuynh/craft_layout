@@ -201,7 +201,7 @@ fn a_sleeping_scroll_layer_keeps_up_with_changes() {
                 }))))
             // A translucent group: it cannot be an overlap layer (that needs
             // opacity 1), so the page's layer sleeps while it shows.
-            .overlay(column().bg(rgb(0x000000).with_alpha(128.0 / 255.0)).opacity(0.9).style_with(move |cx, s| if open.get(cx) { s } else { s.hidden() }), |at| at.inset_0())
+            .child(column().bg(rgb(0x000000).with_alpha(128.0 / 255.0)).opacity(0.9).style_with(move |cx, s| if open.get(cx) { s } else { s.hidden() }).place(At::overlay(|at| at.inset_0())))
             .into()
     });
     app.set_pixel_scale(scale);
@@ -366,7 +366,7 @@ fn a_button_over_a_scrolling_list_gets_a_layer_of_its_own() {
         column().size_full()
             .child(column().size_full().overflow_y_scroll().bg(rgb(0xf5f5f5))
                 .child(column().p_4().gap_2().children((0..60).map(|i| row().h(px(40.0)).px_3().items_center().bg(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(&format!("Row {i}"))))))))
-            .overlay(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child(text(move |cx| Text::data(format!("New item {}", n.get(cx))))), |at| at.right(px(16.0)).bottom(px(16.0)))
+            .child(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child(text(move |cx| Text::data(format!("New item {}", n.get(cx))))).place(At::overlay(|at| at.right(px(16.0)).bottom(px(16.0)))))
             .into()
     });
     app.set_pixel_scale(scale);
@@ -440,9 +440,9 @@ fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f
     let mut app = WebApp::rx(w, h, move |_| {
         column().size_full().bg(rgb(0xf0f0f0)).p_4().gap_2()
             .children((0..6).map(|i| row().h(px(40.0)).px_3().items_center().bg(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(&format!("Row {i}"))))))
-            .overlay(column().w(px(240.0)).p_4().gap_2().rounded_lg().bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x3355aa))
+            .child(column().w(px(240.0)).p_4().gap_2().rounded_lg().bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x3355aa))
                 .child(craft_ui::rx::Text::fixed("Moving card")).child(craft_ui::rx::Text::fixed("Second line of text"))
-                .style_with(move |cx, s| apply(s, v.get(cx))), |at| at.left(px(80.0)).top(px(300.0)))
+                .style_with(move |cx, s| apply(s, v.get(cx))).place(At::overlay(|at| at.left(px(80.0)).top(px(300.0)))))
             .into()
     });
     app.set_pixel_scale(scale);

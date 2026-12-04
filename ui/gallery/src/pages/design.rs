@@ -473,7 +473,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
     env.live[0].set(env.live[0].get() + 1);
     cx.on_cleanup(move |_| env.live[0].set(env.live[0].get() - 1));
     let mut el = rx::div().id(Ds::Shape(id as usize)).cursor_pointer().focusable()
-        .placed_with(move |cx, at| { env.bump(0); use craft_ui::style::Insets; at.left(px(read!(cx, env, s.x))).top(px(read!(cx, env, s.y))) })
+        .place(At::overlay_with(move |cx, at| { env.bump(0); use craft_ui::style::Insets; at.left(px(read!(cx, env, s.x))).top(px(read!(cx, env, s.y))) }))
         .style_with(move |cx, st| { env.bump(0); st.w(px(read!(cx, env, s.w))).h(px(read!(cx, env, s.h))) })
         .style_with(move |cx, st| {
             env.bump(0);
@@ -521,7 +521,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
     let handle = rx::div().id(Ds::Handle(id as usize)).w(px(10.0)).h(px(10.0)).bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x2563eb))
         .style_with(move |cx, st| if is_selected(cx, env, id) { st } else { st.hidden() })
         .on(Drag, move |cx, d| dragged(cx, env, s, true, d));
-    el.overlay(handle, |at| at.right(px(0.0)).bottom(px(0.0))).into()
+    el.child(handle.place(At::overlay(|at| at.right(px(0.0)).bottom(px(0.0))))).into()
 }
 
 // ---------------------------------------------------------------- layers

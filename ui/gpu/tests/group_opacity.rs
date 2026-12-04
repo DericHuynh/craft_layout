@@ -15,7 +15,7 @@ fn the_gpu_fades_a_group_as_one_layer() {
             .h(px(20.0))
             .opacity(0.5)
             .child(column().w(px(20.0)).h(px(20.0)).bg(rgb(0xff0000)))
-            .overlay(column().w(px(20.0)).h(px(20.0)).bg(rgb(0x0000ff)), |at| at.top(px(0.0)).left(px(10.0)))
+            .child(column().w(px(20.0)).h(px(20.0)).bg(rgb(0x0000ff)).place(At::overlay(|at| at.top(px(0.0)).left(px(10.0)))))
             .into()
     });
     app.frame(0.0);

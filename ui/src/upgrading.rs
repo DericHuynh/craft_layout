@@ -89,6 +89,19 @@
 //! and `State::Pressed` hold only while the element is enabled, as
 //! `.hover` and `.active` did.
 //!
+//! ## Placement is `.place(At)`
+//!
+//! An element says where it goes; the parent no longer places a child.
+//!
+//! | Before | After |
+//! |---|---|
+//! | `parent.overlay(child, \|at\| ..)` | `parent.child(child.place(At::overlay(\|at\| ..)))` |
+//! | `out_of_flow(el, \|at\| ..)` | `el.place(At::overlay(\|at\| ..))` |
+//! | `.placed_with(\|cx, at\| ..)` | `.place(At::overlay_with(\|cx, at\| ..))` |
+//! | `.anchored(trigger, placement, 4.0)` | `.place(At::anchored(trigger, placement).gap(px(4.0)))` |
+//! | `.anchored_at(point, placement)` | `.place(At::at_point(point, placement))` |
+//! | `.centered()` on an element | `.place(At::window_center())` |
+//!
 //! ## Element events are `.on(event, ..)`
 //!
 //! An element hears every event through one method; the event says what

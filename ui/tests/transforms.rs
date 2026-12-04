@@ -468,7 +468,7 @@ fn own_frames_map_to_the_window_through_rotations() {
             .child(column().h(px(120.0)).overflow_y_scroll().child(column().h(px(40.0))).child(
                 column().id(Frames::Card).w(px(120.0)).h(px(60.0)).bg(rgb(0x334155)).translate(10.0, 0.0).visual_rotate(30.0).node_ref(card).on(Click, move |_, _| seen.set(seen.get() + 1)),
             ).child(column().h(px(200.0))))
-            .child(portal(column().id(Frames::Badge).w(px(10.0)).h(px(10.0)).bg(rgb(0x22c55e)).anchored(card, Placement::OutlineTopRight, 0.0)))
+            .child(portal(column().id(Frames::Badge).w(px(10.0)).h(px(10.0)).bg(rgb(0x22c55e)).place(At::anchored(card, Placement::OutlineTopRight))))
             .into()
     });
     let element = app.harness().element(Frames::Card).expect("mounted");

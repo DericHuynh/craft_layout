@@ -230,7 +230,7 @@ fn row38_a_world_anchored_label_under_a_screen_space_menu() {
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("View")).id(Ids::Popup)).menu(move |m| (0..12).fold(m, |m, i| m.item(Text::data(&format!("Layer {i}")), move |_| {})).item(Text::fixed("Reset camera"), move |_| c1.set(Some("menu")))))
             .child(craft_ui::rx::portal(craft_ui::rx::button().id(Ids::Label).px(px(8.0)).py(px(4.0)).bg(rgb(0x111827)).text_color(rgb(0xffffff)).child(Text::fixed("Tower"))
                 .on(Click, move |_, _| c2.set(Some("label")))
-                .anchored_at(point, craft_ui::Placement::Top)))
+                .place(At::at_point(point, craft_ui::Placement::Top))))
             .into()
     });
     let at0 = app.bounds(Ids::Label);

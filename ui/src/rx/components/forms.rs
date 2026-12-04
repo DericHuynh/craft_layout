@@ -372,8 +372,8 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .child(div().look(&look(SliderPart::Track)).child(div().look(&look(SliderPart::Fill)).style_with(move |cx, s| s.w(crate::style::relative(cx[share])))));
             // The thumb, centered on the value along the track's middle.
             let thumb = div().look(&look(SliderPart::Thumb)).translate_x(-8.0)
-                .placed_with(move |cx, at| { at.left(crate::style::relative(cx[share])) });
-            root = root.overlay(thumb, |at| at.top(crate::style::relative(0.5)).translate_center_y());
+                .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
+            root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_y())));
             root.style.refine(&style);
             root.id = id;
             root.into()
@@ -531,7 +531,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         let width = cx.ctx()[anchor].map_or(180.0, |el| el.bounds().width);
         let mut list = div().part(crate::name::Part::List).role(Role::Listbox).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1().gap_1()
             .min_w(crate::style::px(width))
-            .anchored(anchor, crate::graph::Placement::BottomStart, 4.0)
+            .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
             .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
             .on(crate::rx::KeyDown, move |cx, event| {
                 let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));

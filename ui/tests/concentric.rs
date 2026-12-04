@@ -110,7 +110,7 @@ fn outline_placements_sit_on_the_triggers_outline() {
             column()
                 .p_8()
                 .child(column().id(Dots::Avatar).w(px(size)).h(px(size)).rounded_full().bg(rgb(0x7c3aed)).node_ref(avatar))
-                .child(portal(column().id(Dots::Dot).w(px(10.0)).h(px(10.0)).rounded_full().bg(rgb(0x22c55e)).anchored(avatar, Placement::OutlineBottomRight, 0.0)))
+                .child(portal(column().id(Dots::Dot).w(px(10.0)).h(px(10.0)).rounded_full().bg(rgb(0x22c55e)).place(At::anchored(avatar, Placement::OutlineBottomRight))))
                 .into()
         });
         let avatar = app.bounds(Dots::Avatar);

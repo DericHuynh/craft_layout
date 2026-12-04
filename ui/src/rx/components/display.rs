@@ -178,7 +178,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
         // into a pill.
         let mut holder = div().w_fit();
         holder.children.push(mark);
-        root = root.overlay(holder, |at| at.top(crate::style::px(offset)).right(crate::style::px(offset)));
+        root = root.child(holder.place(crate::rx::At::overlay(|at| at.top(crate::style::px(offset)).right(crate::style::px(offset)))));
         root.style.refine(&style);
         root.into()
     }
@@ -401,7 +401,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -
         let tip = cx.alloc(tip);
         let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
         div().child(element).child(crate::rx::show(move |cx| cx[open]).then(move |_| {
-            crate::rx::portal(div().pointer_events_none().anchored(anchor, crate::graph::Placement::Top, 6.0)
+            crate::rx::portal(div().pointer_events_none().place(crate::rx::At::anchored(anchor, crate::graph::Placement::Top).gap(crate::style::px(6.0)))
                 .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(tip.element())))
         })).into()
     })

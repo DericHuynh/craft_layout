@@ -417,9 +417,6 @@ impl<'b> Element<'b> {
         self.children.push(child.into());
         self
     }
-    /// Places this overlay element next to the element in `to` (a
-    /// [`Ui::node_ref`]), on `placement`'s side, `gap` pixels away.
-    pub fn anchored(mut self, to: &'b Input<'static, Option<crate::view::ElementRef>>, placement: crate::graph::Placement, gap: f32) -> Self { self.overlay_part().anchor = Some((Some(to), placement, gap)); self }
     /// Paint this element with `paint`, given its size; it repaints when a
     /// cell it reads changes (read [`time`] to animate).
     pub fn paint(mut self, paint: impl Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self { self.drawing_part().canvas = Some(Box::new(paint)); self }
@@ -465,10 +462,6 @@ impl<'b> Element<'b> {
     /// content allows, the clamped offset written back). Scroll-to-item is
     /// a write of the item's offset.
     pub fn scroll_offset(mut self, cell: &'b Input<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
-    /// Place this overlay element at a point (a context menu's), following
-    /// the cell.
-    pub fn anchored_at(mut self, point: &'b Input<'static, (f32, f32)>, placement: crate::graph::Placement) -> Self { self.overlay_part().anchor = Some((None, placement, 0.0)); self.overlay_part().anchor_point = Some(point); self }
-    pub fn centered(mut self) -> Self { self.overlay_part().anchor = Some((None, crate::graph::Placement::Center, 0.0)); self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
     pub fn modal(mut self) -> Self { self.overlay_part().modal = Some(true); self }
@@ -587,15 +580,6 @@ impl<'b> Element<'b> {
         self.set_state_style(ACTIVE, some(&look.active));
         self
     }
-    /// Adds `child` out of the flow, placed by its insets
-    /// (`.overlay(mark, |at| at.top(px(-8.0)).right(px(-8.0)))`).
-    pub fn overlay(mut self, mut child: Element<'b>, f: impl FnOnce(crate::view::arrange::OverlayItem<'static>) -> crate::view::arrange::OverlayItem<'static>) -> Self {
-        use crate::view::arrange::ItemBuilder;
-        let spec = f(crate::view::arrange::OverlayItem::out_of_flow()).into_spec();
-        child.style.refine(&spec.base);
-        self.children.push(child.into());
-        self
-    }
 
     /// Set (or, with `None`, clear) the hover, focus or pressed style: a
     /// condition on the graph's state bit, one per slot (setting it again
@@ -614,15 +598,6 @@ impl<'b> Element<'b> {
         self.reactive.push(Box::new(f));
         self
     }
-    /// Out of its parent's flow, at insets that follow cells: a shape on a
-    /// canvas, a pinned row, a slider's thumb
-    /// (`placed_with(move |cx, at| at.left(px(cx[x])).top(px(cx[y])))`).
-    /// `.overlay` places a child the parent adds; this places the element
-    /// itself, wherever it is a child (a list's row).
-    pub fn placed_with(self, f: impl Fn(&Ctx, crate::view::arrange::OverlayItem<'static>) -> crate::view::arrange::OverlayItem<'static> + 'b) -> Self {
-        use crate::view::arrange::{ItemBuilder, OverlayItem};
-        self.style_with(move |cx, mut s| { s.refine(&f(cx, OverlayItem::out_of_flow()).into_spec().base); s })
-    }
 }
 
 impl<'b> From<Element<'b>> for View<'b> {
@@ -634,15 +609,6 @@ impl<'b> From<super::Text> for View<'b> {
     fn from(text: super::Text) -> Self { text.element().into() }
 }
 
-/// `element` taken out of its parent's flow and placed by `at`'s insets
-/// against the nearest positioned box (in a [`portal`]: the window):
-/// `out_of_flow(toast, |at| at.right(px(16.0)).bottom(px(16.0)))`.
-pub fn out_of_flow<'b>(element: Element<'b>, at: impl FnOnce(crate::view::arrange::OverlayItem<'static>) -> crate::view::arrange::OverlayItem<'static>) -> Element<'b> {
-    use crate::view::arrange::{ItemBuilder, OverlayItem};
-    let mut element = element;
-    element.style.refine(&at(OverlayItem::out_of_flow()).into_spec().base);
-    element
-}
 
 // Each view type is a child (`IntoView`), named one by one so that a
 // type that is not gets the trait's own message.

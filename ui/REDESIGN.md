@@ -921,6 +921,13 @@ framework is never half-moved:
    `when_pref` and the three `group_*` methods are gone, callers
    migrated. `style_with` keeps its name: `.style(..)` would shadow
    `Styled::style`, the builder trait's own accessor.
+   *9c done 2026-12-04:* `.place(At)`: `At::overlay(|at| ..)`,
+   `At::overlay_with(|cx, at| ..)`, `At::anchored(to, placement).gap(px)`,
+   `At::at_point(point, placement)`, `At::window_center()`; flow is no
+   call. A child places itself, so `parent.overlay(child, ..)` is
+   `parent.child(child.place(At::overlay(..)))`. `overlay`, `placed_with`,
+   `anchored`, `anchored_at`, `centered` and `out_of_flow` are gone,
+   callers migrated. Step 9 is done; no old names remain.
 10. **Cells by value and one reactive surface** (3.9): engine work in
     craft_reactive with its fuzzers and Miri, keeping compile-time
     lifetimes with one `'ui` for a tree.

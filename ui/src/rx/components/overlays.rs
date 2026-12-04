@@ -57,7 +57,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut panel = div().look(&surface).p_3().anchored(anchor, placement, 4.0).on(crate::rx::Dismiss, move |cx, _| {
+                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(4.0))).on(crate::rx::Dismiss, move |cx, _| {
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
                 });
@@ -179,7 +179,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
                         .on(crate::rx::Click, move |cx, _| close(cx.ctx(), CloseReason::CloseButton));
-                    panel = panel.overlay(close, |at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)));
+                    panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)))));
                 }
                 panel.style.refine(style);
                 panel.id = id;
@@ -206,8 +206,8 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
                     .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.ctx(), CloseReason::Escape) })
-                    .overlay(backdrop, |at| at.inset_0())
-                    .overlay(panel, move |at| match sheet {
+                    .child(backdrop.place(crate::rx::At::overlay(|at| at.inset_0())))
+                    .child(panel.place(crate::rx::At::overlay(move |at| match sheet {
                         None => match top {
                             Some(top) => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::px(top)),
                             None => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::relative(0.5)).translate_center_y(),
@@ -216,7 +216,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         Some((Edge::Right, _)) => at.right(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
                         Some((Edge::Top, _)) => at.top(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                         Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
-                    });
+                    })));
                 crate::rx::portal(layer)
             }).into()
         })
@@ -396,7 +396,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
             let (content, style) = (cx.alloc(content), cx.alloc(style));
             let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard));
             div().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut card = div().look(surface).p_4().w_64().anchored(anchor, placement, 6.0).child(content(cx));
+                let mut card = div().look(surface).p_4().w_64().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0))).child(content(cx));
                 card.style.refine(style);
                 crate::rx::portal(card)
             })).into()

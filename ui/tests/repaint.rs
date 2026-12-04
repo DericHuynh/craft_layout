@@ -102,10 +102,10 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .border_1()
                 .style_with(move |cx, s| if cx[clipped] { s.overflow_hidden() } else { s })
                 // Under the layers until raised above them.
-                .overlay(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_order(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
+                .child(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_order(5) } else { s }).place(At::overlay(|at| at.top(px(30.0)).left(px(40.0)))))
                 .child(for_each(move |cx| layers.get(cx)).key(|layer: &usize| *layer).row(|row| {
                     let layer = row.cx.ctx()[row.item];
-                    out_of_flow(column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])), |at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32))).into()
+                    column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])).place(At::overlay(|at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32)))).into()
                 })))
         .child(
             row().items_center()
@@ -124,7 +124,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .w_64()
                 .child(text(move |cx| Text::data(format!("Under the cover {}", cx[ticker]))).text_sm())
                 .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
-                .child(show(move |cx| cx[cover]).then(|_| out_of_flow(column().w_32().h_16().rounded_md().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(24.0))).into())))
+                .child(show(move |cx| cx[cover]).then(|_| column().w_32().h_16().rounded_md().bg(rgb(0x334155)).place(At::overlay(|at| at.top(px(0.0)).left(px(24.0)))).into())))
         .child(
             column()
                 .gap_1()
@@ -553,7 +553,7 @@ fn frames_repaint_only_what_shows_a_change() {
                     .h_16()
                     .child(text(move |cx| Text::data(format!("Ticker {}", cx[ticker]))))
                     .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
-                    .overlay(column().w_full().h_full().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(0.0))))
+                    .child(column().w_full().h_full().bg(rgb(0x334155)).place(At::overlay(|at| at.top(px(0.0)).left(px(0.0))))))
             .child(column().h_8().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(cx[width]))))
             .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new(Text::fixed("Hover me")).id(Ids::B).outline()))
             .child(text(move |cx| Text::data(format!("Total: {}", cx[label]))))

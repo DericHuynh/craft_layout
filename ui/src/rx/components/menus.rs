@@ -210,9 +210,9 @@ fn menu_panel<'c, 'p, 'b: 'c>(
             event.stop_propagation();
         });
     panel = match anchor {
-        MenuAnchor::Element(to) => panel.anchored(to, crate::graph::Placement::BottomStart, 4.0),
-        MenuAnchor::Point(at) => panel.anchored_at(at, crate::graph::Placement::BottomStart),
-        MenuAnchor::Beside(to) => panel.anchored(to, crate::graph::Placement::RightStart, 4.0),
+        MenuAnchor::Element(to) => panel.place(crate::rx::At::anchored(to, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0))),
+        MenuAnchor::Point(at) => panel.place(crate::rx::At::at_point(at, crate::graph::Placement::BottomStart)),
+        MenuAnchor::Beside(to) => panel.place(crate::rx::At::anchored(to, crate::graph::Placement::RightStart).gap(crate::style::px(4.0))),
     };
     // A menu taller than the window fits it and scrolls: its last item
     // stays reachable.

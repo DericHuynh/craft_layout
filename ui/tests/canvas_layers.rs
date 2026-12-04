@@ -70,7 +70,7 @@ fn a_scrolling_page_sends_its_layers_to_the_canvas_host() {
         column().size_full()
             .child(column().size_full().overflow_y_scroll().bg(rgb(0xf5f5f5))
                 .child(column().p_4().gap_2().children((0..60).map(|i| row().h(px(40.0)).px_3().items_center().rounded_md().shadow_sm().bg(rgb(0xffffff)).child(Text::data(format!("Row {i}")))))))
-            .overlay(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child(Text::fixed("New item")), |at| at.right(px(16.0)).bottom(px(16.0)))
+            .child(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child(Text::fixed("New item")).place(At::overlay(|at| at.right(px(16.0)).bottom(px(16.0)))))
             .into()
     });
     app.set_pixel_scale(2.0);

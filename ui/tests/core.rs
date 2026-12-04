@@ -123,7 +123,7 @@ fn portals_anchor_to_their_trigger() {
         column()
             .p_8()
             .child(rx::button().id(Ids::Trigger).w(px(80.)).h(px(30.)).node_ref(anchor).child(Text::fixed("open")))
-            .child(portal(column().id(Ids::Menu).w(px(120.)).h(px(60.)).bg(colors().popover).anchored(anchor, Placement::BottomStart, 4.0)))
+            .child(portal(column().id(Ids::Menu).w(px(120.)).h(px(60.)).bg(colors().popover).place(At::anchored(anchor, Placement::BottomStart).gap(px(4.0)))))
             .into()
     });
     let trigger = app.bounds(Ids::Trigger);

@@ -11,7 +11,7 @@
 //! row()
 //!     .child(icon)                                     // the default item
 //!     .item(search, |it| it.grow(1.0))                 // it: SequenceItem
-//!     .overlay(close, |at| at.top_2().right_2())       // out of the flow, in any container
+//!     .child(close.place(At::overlay(|at| at.top_2().right_2())))  // out of the flow, in any container
 //! grid().grid_cols(3).item(chart, |it| it.span(2, 1)) // it: GridItem
 //! row().item(search, |it| it.span(2, 1));              // error: no `span` on `SequenceItem`
 //! ```

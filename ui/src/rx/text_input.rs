@@ -366,19 +366,19 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) });
             }
         })
-        .overlay(div().look(&look(TextInputPart::Selection)).style_with(move |cx, s| match selection(cx) {
+        .child(div().look(&look(TextInputPart::Selection)).style_with(move |cx, s| match selection(cx) {
             Some((x, y, w, h)) => at(s.w(px(w)).h(px(h)), x, y),
             None => s.invisible().w(px(0.0)).h(px(0.0)),
-        }), |at| at)
+        }).place(crate::rx::At::overlay(|at| at)))
         // One line tall even while empty; the placeholder overlays it.
         .child(div().text_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
-        .overlay(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
+        .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
-            .child(options.placeholder.element()), |at| at.left(px(0.0)).top(px(0.0)))
-        .overlay(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && !read_only, caret_place(cx)) {
+            .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))
+        .child(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && !read_only, caret_place(cx)) {
             (true, Some((x, y, h))) => at(s.h(px(h)), x, y),
             _ => s.invisible().h(px(0.0)),
-        }), |at| at);
+        }).place(crate::rx::At::overlay(|at| at)));
     if let Some(name) = name { root = root.aria_label(name.clone()); }
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.

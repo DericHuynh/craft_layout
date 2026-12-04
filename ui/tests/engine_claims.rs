@@ -356,9 +356,9 @@ fn margins_never_collapse() {
 fn z_index_orders_siblings_and_never_escapes_the_parent() {
     let app = Harness::rx(200.0, 200.0, |_| {
         column()
-            .overlay(column().id(Ids::Low).size_16().bg(rgb(0xff0000)).z_order(1)
-                .overlay(column().id(Ids::Deep).size_8().bg(rgb(0x0000ff)).z_order(100), |at| at.top(px(0.0)).left(px(0.0))), |at| at.top(px(0.0)).left(px(0.0)))
-            .overlay(column().id(Ids::High).size_16().bg(rgb(0x00ff00)).z_order(2), |at| at.top(px(0.0)).left(px(0.0)))
+            .child(column().id(Ids::Low).size_16().bg(rgb(0xff0000)).z_order(1)
+                .child(column().id(Ids::Deep).size_8().bg(rgb(0x0000ff)).z_order(100).place(At::overlay(|at| at.top(px(0.0)).left(px(0.0))))).place(At::overlay(|at| at.top(px(0.0)).left(px(0.0)))))
+            .child(column().id(Ids::High).size_16().bg(rgb(0x00ff00)).z_order(2).place(At::overlay(|at| at.top(px(0.0)).left(px(0.0)))))
             .child(column().id(Ids::Plain).size_4().bg(rgb(0x111111)).z_order(3)).into()
     });
     let fills: Vec<String> = app.paint().ops.iter().map(|op| format!("{op:?}")).collect();

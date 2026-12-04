@@ -130,7 +130,7 @@ fn m43_one_value_sets_both_axes() {
 fn m46_opposite_insets_stretch() {
     let app = Harness::rx(400.0, 200.0, |_| {
         row().child(column().id(Ids::Parent).w(px(200.0)).h(px(100.0))
-            .overlay(column().id(Ids::A).bg(rgb(0x00ff00)), |at| at.top(px(10.0)).bottom(px(10.0)).left(px(20.0)).right(px(20.0))))
+            .child(column().id(Ids::A).bg(rgb(0x00ff00)).place(At::overlay(|at| at.top(px(10.0)).bottom(px(10.0)).left(px(20.0)).right(px(20.0))))))
             .into()
     });
     let (parent, a) = (app.bounds(Ids::Parent), app.bounds(Ids::A));
