@@ -754,6 +754,22 @@ named style methods.
 5. **Rule options stay boxed (3.1).** Boxing a rule option costs little
    (measured earlier: one indirect call per run, within noise).
 
+6. **After the outside review (2026-12-04), three things stay as they
+   are.** The review's other points were adopted (tuple children,
+   `spacer`, `Button::action`, composable queries, `Table` over a
+   collection, keys per subtree, the untranslated check).
+   - *Charts keep a closure of rows.* A chart plots a series computed
+     from data (counts per priority, a price per day), rarely the
+     entries themselves; a table or a list shows entries and takes the
+     collection. A chart of entries is `|cx| sel.keys(cx)` mapped.
+   - *`Text::data` owns its words.* Shown text is kept by the element it
+     is drawn in; borrowing from a cell would put a lifetime on every
+     `Text`. A rule's copy is made only when the cell changes.
+   - *The kit ships English only.* Its own words are messages
+     (`KitMessage`) an app translates like its own (`Strings<KitMessage>`);
+     `strings::untranslated` reports them where an app is translated and
+     they are not. Shipping translations is content, not API.
+
 ## 7. Order of work
 
 Each step lands with its tests green and the gallery ported, so the
