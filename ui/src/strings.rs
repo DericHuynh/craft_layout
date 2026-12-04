@@ -1270,6 +1270,9 @@ pub enum KitMessage in kit_message_views {
     Lightness => "Lightness",
     Opacity => "Opacity",
     HexCode => "Hex code",
+    /// A carousel's name, and a slide's.
+    Carousel => "Carousel",
+    SlideOf(usize, usize) => "Slide {0} of {1}",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

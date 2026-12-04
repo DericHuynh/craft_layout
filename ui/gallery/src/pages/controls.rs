@@ -166,6 +166,13 @@ pub enum ControlsMsg in controls_msg_views {
     PreferencesTitle => "Settings",
     DatesTitle => "Dates & times",
     ColorTitle => "Color",
+    CarouselTitle => "Carousel",
+    CarouselHint => "Swipe, use the arrows, or focus it and press Left and Right.",
+    Highlights => "Highlights",
+    SlideAurora => "Aurora over the fjord",
+    SlideDunes => "Dunes at first light",
+    SlideReef => "A reef from above",
+    SlideCity => "The city after rain",
     ColorHint => "Hover the palette to preview; Enter takes a hex code.",
     LabelColor => "Label color",
     /// A color's hex code.
@@ -283,6 +290,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(preferences(cx))
         .child(dates(cx))
         .child(color(cx))
+        .child(slides(cx))
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -479,6 +487,24 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A carousel of four slides.
+fn slides<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::Carousel;
+    let at = cx.input(0usize);
+    let slide = |from: u32, to: u32, title: M| rx::column().size_full().justify_end().p_4()
+        .bg(linear_gradient(135.0, rgb(from), rgb(to)))
+        .child(rx::div().text_lg().font_semibold().text_color(rgb(0xffffff)).child(rx::label(title)));
+    card()
+        .child(card_title(M::CarouselTitle, caption(rx::label(M::CarouselHint))))
+        .child(rx::div().h(px(240.0)).rounded_lg().overflow_hidden()
+            .child(Carousel::new(at).label(M::Highlights).looping()
+                .slide(slide(0x0f766e, 0x065f46, M::SlideAurora))
+                .slide(slide(0xb45309, 0x9a3412, M::SlideDunes))
+                .slide(slide(0x1e40af, 0x3730a3, M::SlideReef))
+                .slide(slide(0x475569, 0x0f172a, M::SlideCity))))
+}
+
 /// A color picker beside the color it holds.
 fn color<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};

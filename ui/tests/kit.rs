@@ -3372,3 +3372,112 @@ mod color_picker {
         assert!(open(&app));
     }
 }
+
+mod carousel {
+    //! GPUI's `Carousel` (carousel/): stepping and landing are unit tests
+    //! in `rx::components::carousel`.
+    use super::*;
+
+    fn carousel(vertical: bool, looping: bool, changes: Rc<std::cell::RefCell<Vec<usize>>>, outer: Rc<Cell<u32>>) -> (HostCell<Option<usize>>, Harness) {
+        let set = HostCell::new(None);
+        let s = set.clone();
+        let app = Harness::rx(500.0, 400.0, move |cx| {
+            let index = cx.input(0usize);
+            cx.effect(move |cx| s.get(cx), move |cx, to| if let Some(to) = to { cx[index] = to });
+            let (c, o) = (changes.clone(), outer.clone());
+            let mut carousel = Carousel::new(index).label(Text::fixed("Photos")).on_change(move |_, i| c.borrow_mut().push(i));
+            for name in ["One", "Two", "Three"] { carousel = carousel.slide(div().size_full().child(label(Text::fixed(name)))); }
+            if vertical { carousel = carousel.vertical(); }
+            if looping { carousel = carousel.looping(); }
+            column().on(KeyDown, move |_, _| o.set(o.get() + 1))
+                .child(div().w(px(300.0)).h(px(200.0)).child(carousel))
+                .child(text(move |cx| Text::data(cx[index].to_string())).id(Ids::Value))
+                .into()
+        });
+        (set, app)
+    }
+
+    /// `horizontal_carousel_dispatches_contextual_navigation_keys` and
+    /// `unhandled_navigation_keys_reach_ancestors`.
+    #[test]
+    fn arrows_along_its_axis_move_and_others_pass_on() {
+        let outer = Rc::new(Cell::new(0));
+        let (_, mut app) = carousel(false, false, Default::default(), outer.clone());
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Photos"));
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "1");
+        app.press(Key::End);
+        assert_eq!(shown(&app), "2");
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "2", "it stops at the end");
+        app.press(Key::Home);
+        assert_eq!(shown(&app), "0");
+        assert_eq!(outer.get(), 0);
+        app.press(Key::Down);
+        assert_eq!(outer.get(), 1, "the other axis's arrow passes on");
+    }
+
+    /// `vertical_carousel_dispatches_contextual_navigation_keys`.
+    #[test]
+    fn a_vertical_carousel_takes_up_and_down() {
+        let (_, mut app) = carousel(true, false, Default::default(), Default::default());
+        app.press(Key::Tab);
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "1");
+        app.press(Key::Up);
+        assert_eq!(shown(&app), "0");
+    }
+
+    /// `user_navigation_emits_once_and_programmatic_changes_stay_silent`.
+    #[test]
+    fn the_user_s_moves_are_reported_the_app_s_are_not() {
+        let changes: Rc<std::cell::RefCell<Vec<usize>>> = Default::default();
+        let (set, mut app) = carousel(false, false, changes.clone(), Default::default());
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Next));
+        app.click(Role::Button.labeled("Slide 3 of 3"));
+        set.set(Some(0));
+        assert_eq!(shown(&app), "0");
+        assert_eq!(*changes.borrow(), [1, 2]);
+    }
+
+    /// `looping_boundaries_emit_one_event_and_advance_motion_revision`.
+    #[test]
+    fn looping_goes_around_the_ends() {
+        let changes: Rc<std::cell::RefCell<Vec<usize>>> = Default::default();
+        let (_, mut app) = carousel(false, true, changes.clone(), Default::default());
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Previous));
+        assert_eq!(shown(&app), "2");
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Next));
+        assert_eq!(shown(&app), "0");
+        assert_eq!(*changes.borrow(), [2, 0], "one report each");
+    }
+
+    /// `pointer_drag_locks_to_the_primary_axis` and
+    /// `finishing_a_drag_keeps_the_offset_as_the_snap_animation_origin`.
+    #[test]
+    fn a_drag_past_a_fifth_of_a_slide_moves_to_the_next() {
+        let (_, mut app) = carousel(false, false, Default::default(), Default::default());
+        app.drag_by("One", (-30.0, 0.0));
+        app.advance(1000.0);
+        assert_eq!(shown(&app), "0", "a short drag snaps back");
+        app.drag_by("One", (-120.0, 40.0));
+        app.advance(1000.0);
+        assert_eq!(shown(&app), "1");
+        assert!(app.bounds("Two").x < 20.0, "the next slide shows: {:?}", app.bounds("Two"));
+    }
+
+    /// `non_looping_navigation_stops_at_both_boundaries`: the arrows say
+    /// when they cannot go further.
+    #[test]
+    fn the_arrows_are_disabled_at_the_ends() {
+        let (_, app) = carousel(false, false, Default::default(), Default::default());
+        let previous = app.accessibility().into_iter().find(|n| n.name == "Previous").unwrap();
+        assert!(previous.disabled);
+        let slides: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Group).map(|n| n.name).collect();
+        assert_eq!(slides, ["Slide 1 of 3", "Slide 2 of 3", "Slide 3 of 3"]);
+        // A slide fills the carousel, less the dots under it.
+        let one = app.bounds("One");
+        assert!(app.accessibility().into_iter().find(|n| n.name == "Slide 1 of 3").unwrap().bounds.height > 150.0, "{one:?}");
+    }
+}

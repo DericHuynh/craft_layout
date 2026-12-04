@@ -52,6 +52,8 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::Lightness => "Luminosité".into(),
             exhaustive::KitMessageRef::Opacity => "Opacité".into(),
             exhaustive::KitMessageRef::HexCode => "Code hexadécimal".into(),
+            exhaustive::KitMessageRef::Carousel => "Carrousel".into(),
+            exhaustive::KitMessageRef::SlideOf(n, of) => format!("Diapositive {n} sur {of}"),
             exhaustive::KitMessageRef::Ok => "Valider".into(),
             exhaustive::KitMessageRef::Cancel => "Annuler".into(),
             exhaustive::KitMessageRef::Previous => "Précédent".into(),
