@@ -8,17 +8,18 @@
 //! |-------------------------------|----------------------------------------------------|
 //! | Text: typed messages, no strings | `Msg` (`messages!`), `German` (`translations!`) |
 //! | Names: enums, never strings   | `Ids`, `Act`                                       |
-//! | State: cells, rules, effects  | `app`: `cx.input`, `cx.derive`, `cx.effect`, `cx[h]` |
-//! | Models and collections        | `Issue` (`model!`), `cx.keyed`, `cx.entry`, `cx.filter` |
+//! | State: cells, rules, effects  | `Tracker::new`: `cx.input`, `cx.effect`, `cx[h]`   |
+//! | Models and collections        | `Issue` (`model!`), `cx.keyed`, `cx.entry`, `cx.filter`, `cx.count` |
 //! | Views and regions             | `for_each_in`, `show(..).then(..)`                 |
 //! | Styling and conditions        | Tailwind names, `.when(State::Hover, ..)`, tokens  |
-//! | Components                    | `TextInput`, `Select` (one and many), `Table`, `Chart`, `Dialog`, `CommandPalette` |
-//! | Keys and actions              | `Act` (`keymap::bind`), `.on(Act::NewIssue, ..)`   |
-//! | Environment                   | `env::refine(env::Messages::<Msg>::KEY, German, ..)` |
+//! | Components                    | `TextInput`, `Select` (one and many), `Table` (field columns), `Chart`, `Dialog`, `CommandPalette` |
+//! | Keys and actions              | `Act` (`keymap::bind`, `NamedAction`), `.on(Act::NewIssue, ..)`, `Button::of`, `Command::of` |
+//! | Environment                   | `env::refine(env::Translation, German, ..)` (`language_pack!`) |
 //! | Organizing a feature          | `Tracker`: a `Copy` struct of handles with methods |
 //! | Testing                       | `main`: `Harness`, roles, accessibility tree       |
 
 use craft_ui::keymap::{self, Action};
+use craft_ui::rx::NamedAction;
 use craft_ui::prelude::*;
 use craft_ui::rx::components::{Button, Chart, Command, CommandPalette, Dialog, Select, Table, TextInput};
 
@@ -49,7 +50,7 @@ craft_ui::messages! {
 pub enum Prio in prio_views { Low => "Low", High => "High", Urgent => "Urgent" }
 }
 
-craft_ui::translations! { pub German for Msg as "de" {
+craft_ui::translations! { pub GermanMsg for Msg as "de" {
     terms { Tracker: "Tracker" }
     Msg::Title => "{-Tracker}",
     Msg::Open { count: n } => plural!(n, one: "{n} offen", other: "{n} offen"),
@@ -71,6 +72,10 @@ craft_ui::translations! { pub GermanPrio for Prio as "de" {
     Prio::Urgent => "Dringend",
 }}
 
+// One language's translations, provided together (and checked at compile
+// time to be one language).
+craft_ui::language_pack! { pub German = GermanMsg, GermanPrio }
+
 // --- Names and actions --------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -78,9 +83,13 @@ enum Ids { New, Draft, Table, Count, Palette }
 impl Names<kind::Id> for Ids {}
 
 /// What a key can do, bound in the keymap and handled where it applies.
+/// It names itself, so a button or a command made from it shows its words.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Act { NewIssue, Commands }
 impl Action for Act {}
+impl NamedAction for Act {
+    fn label(&self) -> Text { match self { Act::NewIssue => Msg::NewIssue.into(), Act::Commands => Msg::Commands.into() } }
+}
 
 // --- App data -----------------------------------------------------------------
 
@@ -98,17 +107,17 @@ const PRIOS: [Prio; 3] = [Prio::Low, Prio::High, Prio::Urgent];
 /// made once in `new`, its logic and views are ordinary methods.
 #[derive(Clone, Copy)]
 struct Tracker<'b> {
-    issues: &'b Keyed<'static, u32, Issue>,
+    issues: KeyedRef<'b, u32, Issue>,
     /// The open ones, following the collection entry by entry.
-    shown: &'b Selection<'b, u32, Issue>,
-    open: &'b Derived<'static, usize>,
-    next: &'b Input<'static, u32>,
-    draft: &'b Input<'static, String>,
-    prio: &'b Input<'static, Option<Prio>>,
-    labels: &'b Input<'static, Vec<Prio>>,
-    selected: &'b Input<'static, Option<u32>>,
-    adding: &'b Input<'static, bool>,
-    palette: &'b Input<'static, bool>,
+    shown: SelectionRef<'b, u32, Issue>,
+    open: DerivedRef<'b, usize>,
+    next: InputRef<'b, u32>,
+    draft: InputRef<'b, String>,
+    prio: InputRef<'b, Option<Prio>>,
+    labels: InputRef<'b, Vec<Prio>>,
+    selected: InputRef<'b, Option<u32>>,
+    adding: InputRef<'b, bool>,
+    palette: InputRef<'b, bool>,
 }
 
 impl<'b> Tracker<'b> {
@@ -121,11 +130,12 @@ impl<'b> Tracker<'b> {
         // An effect: runs after what it reads settles (here, keeps the
         // selection on an open issue).
         cx.effect(move |cx| cx[selected].filter(|id| cx.get(issues, id).is_some_and(|i| i.open)), move |cx, still| if cx[selected] != still { cx[selected] = still });
+        let shown = cx.filter(issues, |_, i| i.open);
         Tracker {
             issues,
-            shown: cx.filter(issues, |_, i| i.open),
-            // A rule: recomputed when what it read changes, and only then.
-            open: cx.derive(move |cx| cx.iter(issues).filter(|(_, i)| i.open).count()),
+            shown,
+            // Kept per changed entry, not counted again on each change.
+            open: cx.count(shown),
             next: cx.input(4),
             draft: cx.input(String::new()),
             prio: cx.input(Some(Prio::High)),
@@ -137,7 +147,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// A new issue from the dialog's fields; nothing without a title.
-    /// Called from the button and from Enter in the field alike. A handler
+    /// Called from the button and from the dialog's Enter alike. A handler
     /// is one transaction: readers see the issue, the cleared draft and the
     /// closed dialog together.
     fn create(self, cx: &mut Ctx) {
@@ -162,85 +172,81 @@ impl<'b> Tracker<'b> {
         for id in ids { self.close(cx, id); }
     }
 
-    fn header(self) -> View<'b> {
-        row().items_center().gap_3()
-            .child(label(Msg::Title).text_2xl().font_bold())
-            .child(text(move |cx| Msg::Open { count: cx[self.open] }).text_sm().text_color(ColorToken::MutedForeground).id(Ids::Count))
-            .child(spacer())
-            .child(Button::new(Msg::NewIssue).primary().id(Ids::New).action(Act::NewIssue))
-            .into()
+    fn header(self) -> impl IntoView<'b> {
+        row().items_center().gap_3().children((
+            label(Msg::Title).text_2xl().font_bold(),
+            text(move |cx| Msg::Open { count: cx[self.open] }).text_sm().text_color(ColorToken::MutedForeground).id(Ids::Count),
+            spacer(),
+            // Named by its action, run through it.
+            Button::of(Act::NewIssue).primary().id(Ids::New),
+        ))
     }
 
     /// The open issues, straight from the selection: rows keyed by id,
     /// each cell following its own entry, sortable columns, Enter closes.
-    fn table(self) -> View<'b> {
+    fn table(self) -> impl IntoView<'b> {
         div().h(px(220.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.shown)
                 .label(Msg::Title).id(Ids::Table).selected(self.selected)
                 .on_activate(move |cx, id| self.close(cx, *id))
-                // User data is shown as data, not through a message.
-                .column(|c| c.text(Msg::IssueTitle, |_, i: &Issue| Text::data(i.title.clone())).sort_by_key(|i: &Issue| i.title.clone()).width(px(240.0)))
-                .column(|c| c.text(Msg::Priority, |_, i: &Issue| i.prio.clone()).sort_by_key(|i: &Issue| PRIOS.iter().position(|p| *p == i.prio)).width(px(140.0))))
-            .into()
+                // A field column: each cell follows that field alone.
+                .column(|c| c.field(Msg::IssueTitle, |issue| issue.title).sortable().width(px(240.0)))
+                .column(|c| c.text(Msg::Priority, |_, i| i.prio.clone()).sort_by_key(|i| PRIOS.iter().position(|p| *p == i.prio)).width(px(140.0))))
     }
 
     /// Open issues per priority, counted in one pass.
-    fn chart(self) -> View<'b> {
+    fn chart(self) -> impl IntoView<'b> {
         let counts = move |cx: &Ctx| {
             let mut n = [0.0f32; 3];
             for (_, i) in cx.iter(self.issues).filter(|(_, i)| i.open) { n[PRIOS.iter().position(|p| *p == i.prio).unwrap_or(0)] += 1.0; }
             PRIOS.iter().cloned().zip(n).collect::<Vec<_>>()
         };
-        div().h(px(180.0)).child(Chart::bar(counts, |_, (p, _): &(Prio, f32)| p.clone(), |&(_, n)| n).label(Msg::ByPriority)).into()
+        div().h(px(180.0)).child(Chart::bar(counts, |_, (p, _): &(Prio, f32)| p.clone(), |&(_, n)| n).label(Msg::ByPriority))
     }
 
     /// A row per open issue, each reading its own entry's title alone.
-    fn list(self) -> View<'b> {
+    fn list(self) -> impl IntoView<'b> {
         column().gap_1().child(for_each_in(self.shown).row(move |row| {
             let issue = row.cx.entry(self.issues, *row.item.key());
             text(move |cx| Text::data(cx[issue.title].clone()))
                 .px_2().rounded_md().when(State::Hover, |s| s.bg(ColorToken::Accent)).into()
-        })).into()
+        }))
     }
 
-    fn dialog(self) -> View<'b> {
+    /// Enter in the title creates, as the Create button does.
+    fn dialog(self) -> impl IntoView<'b> {
         Dialog::new(self.adding).title(Msg::NewIssue)
-            .content(move |_| column().gap_3()
-                .child(TextInput::new(self.draft).label(Msg::IssueTitle).id(Ids::Draft).on_submit(move |cx| self.create(cx)))
-                .child(Select::labeled(self.prio, |_, p: &Prio| p.clone()).items(PRIOS).placeholder(Msg::Priority))
-                .child(Select::labeled(self.labels, |_, p: &Prio| p.clone()).items(PRIOS).clearable().placeholder(Msg::Labels))
-                .into())
-            .footer(move |_| row().gap_2()
-                .child(Button::new(Msg::Cancel).outline().on_click(move |cx| cx[self.adding] = false))
-                .child(Button::new(Msg::Create).primary().disabled(move |cx| cx[self.draft].trim().is_empty()).on_click(move |cx| self.create(cx)))
-                .into())
-            .into()
+            .on_submit(move |cx| self.create(cx))
+            .content(move |_| column().gap_3().children((
+                TextInput::new(self.draft).label(Msg::IssueTitle).id(Ids::Draft),
+                // Message enums are items as they are: one, or many.
+                Select::new(self.prio).items(PRIOS).placeholder(Msg::Priority),
+                Select::new(self.labels).items(PRIOS).clearable().placeholder(Msg::Labels),
+            )).into())
+            .footer(move |_| row().gap_2().children((
+                Button::new(Msg::Cancel).outline().on_click(move |cx| cx[self.adding] = false),
+                Button::new(Msg::Create).primary().disabled(move |cx| cx[self.draft].trim().is_empty()).on_click(move |cx| self.create(cx)),
+            )).into())
     }
 
     /// A command palette: actions and closures, searched by name.
-    fn palette(self) -> View<'b> {
+    fn palette(self) -> impl IntoView<'b> {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
-            Command::action(Msg::NewIssue, Act::NewIssue),
+            Command::of(Act::NewIssue),
             Command::new(Msg::CloseAll, move |cx| self.close_all(cx)),
-        ]).into()
+        ])
     }
 
-    fn view(self) -> View<'b> {
+    fn view(self) -> impl IntoView<'b> {
         column().p_6().gap_4()
             // Keys bound in the keymap, handled here.
             .on(Act::NewIssue, move |cx, _| cx[self.adding] = true)
             .on(Act::Commands, move |cx, _| cx[self.palette] = true)
-            .child(self.header())
-            .child(self.table())
-            .child(self.chart())
-            .child(self.list())
-            .child(self.dialog())
-            .child(self.palette())
-            .into()
+            .children((self.header(), self.table(), self.chart(), self.list(), self.dialog(), self.palette()))
     }
 }
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> { Tracker::new(cx).view() }
+fn app<'b>(cx: &mut Ui<'b>) -> View<'b> { Tracker::new(cx).view().into_view() }
 
 // --- Checked, headless --------------------------------------------------------
 
@@ -275,8 +281,7 @@ fn main() {
     assert_eq!(ui.text(Ids::Count), "0 open");
 
     // The same app in German: the environment, not the code, changes.
-    // Each message enum is refined with its own translation.
-    let german = Harness::rx(900.0, 700.0, |_| env::refine(env::Messages::<Msg>::KEY, German, |_| env::refine(env::Messages::<Prio>::KEY, GermanPrio, app)));
+    let german = Harness::rx(900.0, 700.0, |_| env::refine(env::Translation, German, app));
     assert_eq!(german.text(Ids::Count), "3 offen");
     assert!(german.exists("Tracker"));
     assert!(german.exists("Dringend"));
