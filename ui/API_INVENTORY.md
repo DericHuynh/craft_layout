@@ -62,7 +62,7 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 Items: 237 struct, 233 function, 122 enum, 43 trait, 24 constant, 13 type_alias, 7 macro, 1 static.
 
-680 items at 866 paths; 1 reachable at more than one path outside the prelude.
+680 items at 865 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -630,7 +630,7 @@ Items: 237 struct, 233 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **function** `stale` — (strings)
 - **function** `text` — (message)
 - **struct** `Arg` — fields: text, quantity, name; methods (2): of, named
-- **struct** `Catalog` — fields: problems; methods (4): load, load_migrating, entry, version; implements: Strings *(also: `craft_ui::strings::catalog::Catalog`)*
+- **struct** `Catalog` — fields: problems; methods (4): load, load_migrating, entry, version; implements: Strings
 - **struct** `English` — implements: Strings
 - **struct** `Schema` — fields: name, arity, names, english, stamp, attributes, parts; methods (2): note, line
 - **trait** `MessageArg` — items (4): english, quantity, encode, decode

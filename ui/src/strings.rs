@@ -700,7 +700,7 @@ pub const fn stamp(english: &str, arity: usize, names: &[&str]) -> u32 {
 #[cfg(feature = "std")]
 pub mod lock;
 /// Translations loaded at run time, migrated as they load.
-pub mod catalog;
+mod catalog;
 pub use catalog::Catalog;
 /// Catalogs to and from XLIFF, for a translation vendor.
 pub mod xliff;
