@@ -120,7 +120,7 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
             rx::row().items_center()
                 .justify_between()
                 .child(caption(rx::label(metric.label.clone())))
-                .child(rx::icon(metric.icon).size(px(16.0)).text_color(colors().muted_foreground)),
+                .child(rx::icon(metric.icon).size(Axes::BOTH, px(16.0)).text_color(colors().muted_foreground)),
         )
         .child(rx::div().text_2xl().font_bold().child(rx::text(move |cx| (metric.unit)((cx[eased] * metric.goal + 0.5) as u32))))
         .child(rx::div().h_2().w_full().rounded_full().bg(colors().muted).child(rx::div().h_full().rounded_full().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0x22d3ee))).style_with(move |cx, s| s.w(relative(cx[eased])))))
@@ -128,8 +128,8 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
             rx::row().items_center()
                 .gap_1()
                 .style_with(move |cx, s| s.text_color(if rising(cx) { colors().success } else { colors().danger }))
-                .child(rx::show(move |cx| rising(cx)).then(|_| rx::icon(IconName::TrendingUp).size(px(14.0)).into()))
-                .child(rx::show(move |cx| !rising(cx)).then(|_| rx::icon(IconName::TrendingDown).size(px(14.0)).into()))
+                .child(rx::show(move |cx| rising(cx)).then(|_| rx::icon(IconName::TrendingUp).size(Axes::BOTH, px(14.0)).into()))
+                .child(rx::show(move |cx| !rising(cx)).then(|_| rx::icon(IconName::TrendingDown).size(Axes::BOTH, px(14.0)).into()))
                 .child(rx::div().text_xs().child(rx::text(move |cx| if rising(cx) { M::AboveTarget } else { M::BelowTarget }))),
         )
 }

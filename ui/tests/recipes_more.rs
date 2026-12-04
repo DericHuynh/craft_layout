@@ -17,7 +17,7 @@ struct Tall;
 impl Recipe<looks::Avatar> for Tall {
     fn look(&self, o: &AvatarOptions, look: Look) -> Look {
         let look = Recipe::<looks::Avatar>::look(&Kit, o, look);
-        if o.kind == AvatarKind::Initials { look.size(px(50.0)) } else { look }
+        if o.kind == AvatarKind::Initials { look.size(Axes::BOTH, px(50.0)) } else { look }
     }
 }
 impl Recipe<looks::DescriptionList> for Tall {

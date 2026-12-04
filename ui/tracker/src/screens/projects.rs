@@ -28,7 +28,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
         .child(for_each_in(store.projects).row(move |EntryRow { cx, item, .. }| {
             let project = *item.key();
             let open = cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| i.project == project && i.status != Status::Done).count());
-            row().id(Ids::ProjectRow(project)).gap_4().p_4().rounded_lg().border_1().border_color(ColorToken::Border)
+            row().id(Ids::ProjectRow(project)).gap_4().p_4().rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border)
                 .child(text(move |cx| craft_ui::rx::Text::data(cx[item].key.clone())).font_bold().w(px(48.0)))
                 .item(column()
                     .child(text(move |cx| craft_ui::rx::Text::data(cx[item].name.clone())).font_semibold())

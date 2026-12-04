@@ -117,7 +117,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .style_with(move |cx, s| s.opacity(if cx[pending] { 0.5 } else { 1.0 }))
         .child(for_each(move |cx| cx[value].clone().unwrap_or_default()).key(|person: &Person| person.name.clone()).row(|row| person_row(row.cx.ctx()[row.item].clone(), row.item)));
     card()
-        .child(card_title(M::Contributors, rx::show(move |cx| cx[pending]).then(|_| spinner().size(px(14.0)).into())))
+        .child(card_title(M::Contributors, rx::show(move |cx| cx[pending]).then(|_| spinner().size(Axes::BOTH, px(14.0)).into())))
         .child(fallback)
         .child(list)
         .child(
@@ -160,13 +160,13 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let case = |v: &Option<Result<Text, Text>>| match v { None => 0u8, Some(Ok(_)) => 1, Some(Err(_)) => 2 };
     let body = for_each(move |cx| { let v = cx[value].clone(); vec![(case(&v), v)] }).pairs().row(move |row| {
         match row.cx.ctx()[row.item].clone() {
-            None => rx::row().items_center().gap_2().child(spinner().size(px(14.0))).child(caption(rx::label(M::Requesting))).into(),
+            None => rx::row().items_center().gap_2().child(spinner().size(Axes::BOTH, px(14.0))).child(caption(rx::label(M::Requesting))).into(),
             Some(Ok(_)) => rx::row().items_center().gap_2()
-                .child(rx::icon(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a)))
+                .child(rx::icon(IconName::CircleCheck).size(Axes::BOTH, px(16.0)).text_color(rgb(0x16a34a)))
                 .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => Text::default() })))
                 .into(),
             Some(Err(error)) => rx::div().gap_2()
-                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(error))))
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(error))))
                 .child(rx::row().child(Button::new(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
                 .into(),
         }

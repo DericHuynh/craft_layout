@@ -42,8 +42,8 @@ fn layout_cases_rearrange_the_shared_children() {
     let w = width.clone();
     let app = Harness::rx(400.0, 400.0, move |_| {
         switch(move |cx| w.get(cx))
-            .case(Width::Wide, grid().grid_cols(2).gap(px(10.0)).item(boxed(Ids::Summary), |it| it.col_span(2)))
-            .case(Width::Narrow, column().gap(px(4.0)).child(boxed(Ids::Compact)))
+            .case(Width::Wide, grid().grid_cols(2).gap(Axes::BOTH, px(10.0)).item(boxed(Ids::Summary), |it| it.col_span(2)))
+            .case(Width::Narrow, column().gap(Axes::BOTH, px(4.0)).child(boxed(Ids::Compact)))
             .w(px(210.0))
             .child(boxed(Ids::Title))
             .item(boxed(Ids::Chart), |it| it.on::<Grid>(|g| g.col_span(2)).on::<Sequence>(|s| s.self_end()))
@@ -137,8 +137,8 @@ fn a_bool_switches_between_two_branches() {
     let w = wide.clone();
     let app = Harness::rx(400.0, 400.0, move |_| {
         switch(move |cx| w.get(cx))
-            .case(true, row().gap(px(10.0)))
-            .case(false, column().gap(px(10.0)))
+            .case(true, row().gap(Axes::BOTH, px(10.0)))
+            .case(false, column().gap(Axes::BOTH, px(10.0)))
             .child(boxed(Ids::Title).w(px(30.0)))
             .child(boxed(Ids::Chart).w(px(30.0)))
             .into()

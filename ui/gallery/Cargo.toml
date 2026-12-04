@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]
 gpu = ["dep:craft_ui_gpu"]
 
 [dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen"] }
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen", "tailwind"] }
 craft_ui_gpu = { path = "../gpu", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -26,7 +26,7 @@ craft_ui_gpu = { path = "../gpu", optional = true }
 dlmalloc = { version = "0.2", features = ["global"] }
 
 [dev-dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "std"] }
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "std", "tailwind"] }
 
 [profile.release]
 # Debug sections only: wasm-bindgen reads the target_features section.

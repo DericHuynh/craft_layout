@@ -71,7 +71,7 @@ fn row05_reordering_parts_leaves_the_decoration_alone() {
 struct Toolbar;
 impl Recipe<looks::Button> for Toolbar {
     fn look(&self, options: &looks::ButtonOptions, look: Look) -> Look {
-        Recipe::<looks::Button>::look(&Kit, options, look).border(px(2.0)).border_color(rgb(0x7c3aed))
+        Recipe::<looks::Button>::look(&Kit, options, look).border(Sides::ALL, px(2.0)).border_color(Sides::ALL, rgb(0x7c3aed))
     }
 }
 
@@ -100,7 +100,7 @@ fn row06_one_definition_restyles_every_toolbar_button() {
 #[test]
 fn row07_a_one_off_style_is_traced_to_where_it_was_written() {
     let app = Harness::rx(400.0, 200.0, |_| column()
-        .child(row().id(Ids::Warn).bg(rgb(0xfef3c7)).border_1().border_color(rgb(0xd97706)).p(px(8.0)).child(Text::fixed("Disk almost full")))
+        .child(row().id(Ids::Warn).bg(rgb(0xfef3c7)).border_1().border_color(Sides::ALL, rgb(0xd97706)).p(px(8.0)).child(Text::fixed("Disk almost full")))
         .into());
     assert_eq!(quad(&app, Ids::Warn).0, Some(rgb(0xfef3c7).into()));
     let report = app.inspect(Ids::Warn);
@@ -237,7 +237,7 @@ struct Square;
 impl Recipe<looks::Choice> for Square {
     fn look(&self, part: &looks::ChoicePart, look: Look) -> Look {
         let look = Recipe::<looks::Choice>::look(&Kit, part, look);
-        if *part == looks::ChoicePart::Box { look.rounded(px(0.0)).border_color(rgb(0x7c3aed)) } else { look }
+        if *part == looks::ChoicePart::Box { look.rounded(px(0.0)).border_color(Sides::ALL, rgb(0x7c3aed)) } else { look }
     }
 }
 

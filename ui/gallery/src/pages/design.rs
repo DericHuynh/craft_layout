@@ -269,8 +269,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(heading(M::Title, M::Subtitle))
         .child(card()
             .child(card_title(M::AppTitle, rx::div()))
-            .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
-                .child(rx::div().p_1().border_b_1().border_color(colors().border).child(toolbar(env)))
+            .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+                .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(env)))
                 .child(rx::row().flex_wrap().items_stretch()
                     .item(layers(env), |it| it.flex_basis(px(180.0)).grow(1.0))
                     .item(canvas(env), |it| it.flex_basis(px(440.0)).grow(4.0))
@@ -480,7 +480,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
             let (fill, radius, opacity) = (read!(cx, env, s.fill), read!(cx, env, s.radius), read!(cx, env, s.opacity));
             let mut st = st.opacity(opacity);
             st = match kind { Kind::Ellipse => st.rounded_full(), Kind::Text => st, _ => st.rounded(px(radius)) };
-            st = if cx[env.doc.prefs.outlines] { st.border_1().border_color(colors().foreground) }
+            st = if cx[env.doc.prefs.outlines] { st.border_1().border_color(Sides::ALL, colors().foreground) }
                 else if kind == Kind::Text { st.text_color(rgb(FILLS[fill as usize])) }
                 else { st.bg(rgb(FILLS[fill as usize])) };
             if kind == Kind::Frame { st.overflow_hidden().shadow_sm() } else { st }
@@ -518,7 +518,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
         el = el.child(shapes(env, move |cx| read!(cx, env, s.children)));
     }
     // The resize handle, on the selection's corner.
-    let handle = rx::div().id(Ds::Handle(id as usize)).w(px(10.0)).h(px(10.0)).bg(rgb(0xffffff)).border_1().border_color(rgb(0x2563eb))
+    let handle = rx::div().id(Ds::Handle(id as usize)).w(px(10.0)).h(px(10.0)).bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x2563eb))
         .style_with(move |cx, st| if is_selected(cx, env, id) { st } else { st.hidden() })
         .on_drag(move |cx, d| dragged(cx, env, s, true, d));
     el.overlay(handle, |at| at.right(px(0.0)).bottom(px(0.0))).into()
@@ -527,7 +527,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
 // ---------------------------------------------------------------- layers
 
 fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
-    rx::div().p_2().gap_1().border_r_1().border_color(colors().border).min_w_0()
+    rx::div().p_2().gap_1().border_r_1().border_color(Sides::ALL, colors().border).min_w_0()
         .child(rx::div().px_2().py_1().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Layers)))
         .child(layer_rows(env, 0, move |cx| cx[env.doc.roots].clone()))
 }
@@ -581,7 +581,7 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
         let id = row.cx.ctx()[row.item];
         panel(row.cx, env, id)
     });
-    rx::div().p_3().gap_3().border_l_1().border_color(colors().border).min_w_0()
+    rx::div().p_3().gap_3().border_l_1().border_color(Sides::ALL, colors().border).min_w_0()
         .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Inspector)))
         .child(rx::show(move |cx| cx[env.doc.selected] == 0).then(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NothingSelected)).into()))
         .child(panel)
@@ -601,7 +601,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(m));
     let mut fills = rx::row().gap_2().flex_wrap();
     for (i, fill) in FILLS.into_iter().enumerate() {
-        fills = fills.child(rx::div().id(Ds::Fill(i)).w(px(22.0)).h(px(22.0)).rounded_full().bg(rgb(fill)).cursor_pointer().border_1().border_color(colors().border)
+        fills = fills.child(rx::div().id(Ds::Fill(i)).w(px(22.0)).h(px(22.0)).rounded_full().bg(rgb(fill)).cursor_pointer().border_1().border_color(Sides::ALL, colors().border)
             .style_with(move |cx, st| { env.bump(2); if read!(cx, env, s.fill) == i as u32 { st.outline(2.0, colors().foreground) } else { st } })
             .on_click(move |cx| if cx[s.fill] != i as u32 { checkpoint(cx.cx(), env); cx[s.fill] = i as u32 }));
     }
@@ -634,7 +634,7 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
         cx.task(sleep(500.0), move |cx, ()| { cx[tick] += 1; refresh(cx, tick); });
     }
     refresh(cx, tick);
-    let tile = move |name: M, id: Ds, cell: &'b Cell<u32>| rx::div().p_3().gap_1().rounded_md().border_1().border_color(colors().border).min_w(px(110.0))
+    let tile = move |name: M, id: Ds, cell: &'b Cell<u32>| rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(110.0))
         .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
         .child(rx::div().text_lg().font_semibold().id(id).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Count(cell.get())) })));
     let mut runs = rx::row().flex_wrap().gap_3();

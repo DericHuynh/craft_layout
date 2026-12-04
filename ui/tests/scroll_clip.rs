@@ -10,7 +10,7 @@ impl Names<kind::Id> for Ids {}
 
 fn app() -> Harness {
     Harness::rx(300.0, 300.0, |_| column().p_4()
-        .child(column().id(Ids::List).h(px(120.0)).border_4().border_color(rgb(0x0000ff)).rounded(px(16.0)).overflow_y_scroll()
+        .child(column().id(Ids::List).h(px(120.0)).border_4().border_color(Sides::ALL, rgb(0x0000ff)).rounded(px(16.0)).overflow_y_scroll()
             .children((0..10).map(|i| {
                 let row = row().h(px(40.0)).bg(rgb(0xff0000));
                 if i == 9 { row.id(Ids::Last) } else { row }

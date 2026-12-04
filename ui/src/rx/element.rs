@@ -312,7 +312,6 @@ pub fn column<'b>() -> Element<'b> { div() }
 /// A row: children left to right.
 #[track_caller]
 pub fn row<'b>() -> Element<'b> {
-    use crate::style::SequenceStyle;
     div().flex_row()
 }
 
@@ -607,7 +606,6 @@ impl<'b> Element<'b> {
     /// size is the image's until set otherwise. An update to the image
     /// repaints this element alone.
     pub fn image(mut self, image: crate::image::ImageId) -> Self {
-        use crate::style::Styled as _;
         if let Some((w, h)) = crate::image::size(image) {
             if self.style.width.is_none() { self = self.w(crate::style::px(w as f32)); }
             if self.style.height.is_none() { self = self.h(crate::style::px(h as f32)); }

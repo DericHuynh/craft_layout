@@ -24,7 +24,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
         ))
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
-            row().items_center().gap_2().px_3().py_1().border_b_1().border_color(rgb(0xe5e5e5))
+            row().items_center().gap_2().px_3().py_1().border_b_1().border_color(Sides::ALL, rgb(0xe5e5e5))
                 .item(column().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
                 .child(text(move |cx| Text::data(format!("{}", cx[own]))))
                 .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::fixed("tag"))))

@@ -1261,7 +1261,7 @@ mod menu {
     fn context_menu_opens_at_the_pointer() {
         let log: Log = Rc::new(RefCell::new(Vec::new()));
         let l = log.clone();
-        let mut app = Harness::rx(600.0, 400.0, move |_| ContextMenu::new().id(Ids::Canvas).menu(move |menu| menu.item(Text::fixed("Paste"), move |_| l.borrow_mut().push("paste"))).child(div().id(Ids::Area).size(px(300.0)).bg(craft_ui::theme::colors().muted)).into());
+        let mut app = Harness::rx(600.0, 400.0, move |_| ContextMenu::new().id(Ids::Canvas).menu(move |menu| menu.item(Text::fixed("Paste"), move |_| l.borrow_mut().push("paste"))).child(div().id(Ids::Area).size(Axes::BOTH, px(300.0)).bg(craft_ui::theme::colors().muted)).into());
         app.right_click((120.0, 80.0));
         let menu = app.bounds(Id::new(Ids::Canvas).child(Part::Content));
         assert_eq!((menu.x, menu.y), (120.0, 80.0));

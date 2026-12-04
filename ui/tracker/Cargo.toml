@@ -8,7 +8,7 @@ description = "A multi-screen issue tracker built on craft_ui's public API, to f
 [workspace]
 
 [dependencies]
-craft_ui = { path = "..", features = ["font-inter"] }
+craft_ui = { path = "..", features = ["font-inter", "tailwind"] }
 
 [dev-dependencies]
 craft_ui_desktop = { path = "../desktop" }

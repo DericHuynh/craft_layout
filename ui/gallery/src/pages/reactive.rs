@@ -143,13 +143,13 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         let on_server = move |cx: &rx::Ctx| cx[list.value].as_ref().is_some_and(|items| items.contains(&cx[item]));
         rx::row().items_center().gap_2().py_1()
             .style_with(move |cx, s| s.opacity(if on_server(cx) { 1.0 } else { 0.5 }))
-            .child(rx::icon(IconName::Check).size(px(14.0)).style_with(move |cx, s| if on_server(cx) { s.text_color(rgb(0x16a34a)) } else { s.text_color(colors().muted_foreground) }))
+            .child(rx::icon(IconName::Check).size(Axes::BOTH, px(14.0)).style_with(move |cx, s| if on_server(cx) { s.text_color(rgb(0x16a34a)) } else { s.text_color(colors().muted_foreground) }))
             .child(rx::div().text_sm().child(rx::text(move |cx| Text::data(cx[item].clone()))))
             .into()
     }));
     card()
         .child(card_title(M::ActionTitle, rx::row().items_center().gap_2()
-            .child(rx::show(move |cx| cx[saving]).then(|_| spinner().size(px(14.0)).into()))
+            .child(rx::show(move |cx| cx[saving]).then(|_| spinner().size(Axes::BOTH, px(14.0)).into()))
             .child(caption(rx::text(move |cx| if cx[saving] { M::Saving } else { M::Synced })))))
         .child(rows)
         .child(rx::row().items_end().gap_2()
@@ -157,7 +157,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(Button::new(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
         .child(Switch::new(fails).id(Rx::Fails).label(M::ServerFails))
         .child(rx::show(move |cx| cx[rejected].is_some()).then(move |_| rx::row().items_center().gap_2()
-            .child(rx::icon(IconName::CircleAlert).size(px(14.0)).text_color(rgb(0xdc2626)))
+            .child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(14.0)).text_color(rgb(0xdc2626)))
             .child(rx::div().text_sm().child(rx::text(move |cx| M::Rejected(cx[rejected].clone().unwrap_or_default()))))
             .into()))
         .child(caption(rx::label(M::ActionNote)))
@@ -211,7 +211,7 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
             .aria_label(M::Rating(i + 1))
             .on_click(move |cx| cx[rating] = i + 1)
-            .child(rx::icon(IconName::Star).size(px(22.0))
+            .child(rx::icon(IconName::Star).size(Axes::BOTH, px(22.0))
                 .style_with(move |cx, s| if i < cx[rating] { s.text_color(rgb(0xf59e0b)) } else { s.text_color(colors().border) }))
             .into()
     }));
@@ -242,16 +242,16 @@ fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     });
     let pending = profile.pending;
     let body = rx::show(move |cx| cx[profile.value].clone().unwrap_or_else(|| Ok(Text::from(M::Fetching)))).then(|rx::Row { item, .. }| rx::row().items_center().gap_2()
-            .child(rx::icon(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a)))
+            .child(rx::icon(IconName::CircleCheck).size(Axes::BOTH, px(16.0)).text_color(rgb(0x16a34a)))
             .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone())))
             .into()).otherwise(move |rx::Row { item, .. }| rx::div().gap_2()
             .child(rx::row().items_center().gap_2()
-                .child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626)))
+                .child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(16.0)).text_color(rgb(0xdc2626)))
                 .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone()))))
             .child(rx::row().child(Button::new(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1)))
             .into());
     card()
-        .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending]).then(|_| spinner().size(px(14.0)).into())))
+        .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending]).then(|_| spinner().size(Axes::BOTH, px(14.0)).into())))
         .child(body)
         .child(Switch::new(broken).id(Rx::Break).label(M::BreakServer))
         .child(caption(rx::label(M::ErroredNote)))

@@ -89,7 +89,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .p_2()
                 .rounded_md()
                 .border_1()
-                .style_with(move |cx, s| if cx[accent] { s.bg(rgb(0xdbeafe)).border_color(rgb(0x2563eb)).shadow_md() } else { s.bg(rgb(0xffffff)) })
+                .style_with(move |cx, s| if cx[accent] { s.bg(rgb(0xdbeafe)).border_color(Sides::ALL, rgb(0x2563eb)).shadow_md() } else { s.bg(rgb(0xffffff)) })
                 .style_with(move |cx, s| if cx[wide] { s.w_full() } else { s.w_64() })
                 .child(text(move |cx| Text::data(format!("Accent {} wide {}", cx[accent], cx[wide]))).text_sm()),
         )
@@ -129,7 +129,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
             column()
                 .gap_1()
                 .child(column().id(Ids::Bar).h_3().rounded_md().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(40.0 + 13.0 * cx[bar] as f32))))
-                .child(column().h_4().border_2().border_color(rgb(0x1e293b)).bg(rgb(0x9333ea)).style_with(move |cx, s| s.w(px(30.0 + 9.0 * cx[bar] as f32))))
+                .child(column().h_4().border_2().border_color(Sides::ALL, rgb(0x1e293b)).bg(rgb(0x9333ea)).style_with(move |cx, s| s.w(px(30.0 + 9.0 * cx[bar] as f32))))
                 // A solid box moved (by a wrapper's padding).
                 .child(column().style_with(move |cx, s| s.pl(px(7.0 * cx[bar] as f32))).child(column().h_3().w_12().bg(rgb(0x9333ea))))
                 // Text overflowing a narrow box: its ancestors' extents grow.
@@ -858,7 +858,7 @@ fn moved_rows_repaint_exactly() {
         let order = rx::HostCell::new(core::iter::once(1000u32).chain(0..30).collect::<Vec<_>>());
         let o = order.clone();
         let mut app = WebApp::rx(360.0, 640.0, move |_| {
-            column().gap(px(3.0)).p(px(5.5)).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(|rx::Row { cx, item, .. }| {
+            column().gap(Axes::BOTH, px(3.0)).p(px(5.5)).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(|rx::Row { cx, item, .. }| {
                 let id = cx[item];
                 if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
                 rx::row().h(px(17.0 + (id % 3) as f32)).px(px(4.0)).bg(rgb(0x306090 + id * 0x050000)).rounded(px(3.0))
@@ -925,7 +925,7 @@ fn rows_moved_by_whole_pixels_keep_their_segments() {
         let (o, t) = (order.clone(), tall.clone());
         let mut app = WebApp::rx(360.0, 640.0, move |cx| {
             let tall = cx.derive(move |cx| t.get(cx));
-            column().gap(px(3.0)).p(px(4.0)).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(move |rx::Row { cx, item, .. }| {
+            column().gap(Axes::BOTH, px(3.0)).p(px(4.0)).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(move |rx::Row { cx, item, .. }| {
                 let id = cx[item];
                 if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
                 rx::row().id(Ids::Row(id)).style_with(move |cx, s| if cx[tall] == Some(id) { s.h(px(30.0)) } else { s.h(px(18.0)) }).px(px(4.0)).bg(rgb(0x306090)).rounded(px(3.0))

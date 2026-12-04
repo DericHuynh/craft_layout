@@ -33,7 +33,7 @@ pub fn sidebar<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> Element<'b> {
         .p_3()
         .gap_1()
         .border_r_1()
-        .border_color(ColorToken::Border)
+        .border_color(Sides::ALL, ColorToken::Border)
         .child(row().items_center().gap_2().px_3().py_3().child(label(Text::fixed("Tracker")).text_lg().font_bold()))
         .child(entry("Dashboard", Screen::Dashboard, Route::Dashboard, None))
         .child(entry("Issues", Screen::Issues, Route::Issues, Some(open)))
@@ -51,7 +51,7 @@ pub fn topbar<'b>(store: &'b Store<'b>, creating: &'b Input<'static, bool>) -> E
         .gap_3()
         .items_center()
         .border_b_1()
-        .border_color(ColorToken::Border)
+        .border_color(Sides::ALL, ColorToken::Border)
         .child(Button::new(Text::fixed("←")).ghost().compact().id(Ids::Back).disabled(move |cx| cx[store.history].is_empty()).on_click(move |cx| back(cx, store)))
         .item(text(move |cx| craft_ui::rx::Text::data(match cx[store.route] {
             Route::Dashboard => "Dashboard".to_string(),

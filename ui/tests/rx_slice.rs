@@ -500,7 +500,7 @@ impl Names<kind::Id> for Flat {}
 fn a_region_adds_no_box_of_its_own() {
     let mut app = Harness::rx(400.0, 200.0, |_| craft_ui::rx::column().id(Flat::Root).items_start().child(craft_ui::rx::view(|cx| {
         let shown = cx.input(false);
-        rx::row().gap(px(10.0))
+        rx::row().gap(Axes::BOTH, px(10.0))
             .child(div().id(Flat::A).w(px(20.0)).h(px(20.0)).on_click(move |cx| cx[shown] = !cx[shown]))
             .child(show(move |cx| cx[shown]).then(|_| div().id(Flat::B).w(px(20.0)).h(px(20.0)).into()))
             .child(div().id(Flat::C).w(px(20.0)).h(px(20.0)))

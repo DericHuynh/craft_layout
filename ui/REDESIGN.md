@@ -873,6 +873,32 @@ framework is never half-moved:
    compositional setters, total over their values, then the named methods
    regenerated as calls into them behind the feature; the gallery turns
    the feature on, the kit's own components use the core.
+   *Done 2026-12-04:* `style::values` (`Sides`, `Corners`, `Axes`, `Px`,
+   `Relative`, `space(n)`, `Radius`, `BorderStyle`, `Visibility`,
+   `FontStyle`, `WhiteSpace`, `TextOverflow`, `Cursor`) and the core
+   setters on `Styled`, `SequenceStyle`, `GridStyle`, `ContainerStyle`,
+   `Margins`, `Insets` and `Grows` (101 methods: `padding`, `margin`,
+   `border`, `border_color`, `radius`, `gap`, `inset`, `size`, `min_size`,
+   `max_size`, `display`, `visibility`, `font_size`, `line_height`,
+   `font_style`, `text_decoration`, `text_transform`, `letter_spacing`,
+   `text_align`, `text_wrap_style`, `white_space`, `text_overflow`,
+   `cursor`, `clip`, `direction`, `wrap_children`, `justify_content`,
+   `align_items`, `center_anchor`, `shrink`, ...). Each is total: `px` and
+   `relative` return `Px` and `Relative`, and a property that takes only
+   pixels takes `Px`. The 2,000 Tailwind names moved to `style::tailwind`'s
+   traits (`Tailwind`, `TailwindSequence`, `TailwindGrid`,
+   `TailwindContainer`, `TailwindMargins`, `TailwindInsets`,
+   `TailwindGrows`, `TailwindAligns`, `TailwindSpans`), public with the
+   `tailwind` feature; their typed shorthands (`p`, `w`, `mt`, `top`,
+   `rounded`) are total too. `StyledExt` is gone; the setters that
+   silently dropped values (`p(Length)`, `border(Length)`, `gap(Length)`)
+   are gone, callers migrated. The gallery, tracker, examples and tests
+   turn the feature on (the crate's own tests through a dev-dependency on
+   itself). Changed from the plan: the kit keeps writing Tailwind's names
+   inside the crate, where the module is crate-visible without the
+   feature. They set what the core sets, and the public API without the
+   feature is the core alone; rewriting 3,000 kit calls into the longer
+   form would change no behaviour and no public surface.
 9. **Element `.when`, `.place`, `.on`** (3.4), keeping the old names as
    sugar until the gallery is ported, then removing them.
 10. **Cells by value and one reactive surface** (3.9): engine work in

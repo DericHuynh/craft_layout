@@ -12,7 +12,7 @@ impl Names<kind::Id> for Ids {}
 
 /// A design system's card: a plain value, applied with `refine_style`.
 fn card() -> StyleRefinement {
-    style().p_4().rounded_xl().border_1().bg(ColorToken::Secondary).border_color(ColorToken::Border)
+    style().p_4().rounded_xl().border_1().bg(ColorToken::Secondary).border_color(Sides::ALL, ColorToken::Border)
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn a_shared_style_and_tokens_apply_like_inline_ones() {
     let app = Harness::rx(300.0, 200.0, |_| {
         column()
             .child(column().id(Ids::Card).refine_style(card()).gap_2())
-            .child(column().id(Ids::Plain).p_4().rounded_xl().border_1().bg(colors().secondary).border_color(colors().border).gap_2())
+            .child(column().id(Ids::Plain).p_4().rounded_xl().border_1().bg(colors().secondary).border_color(Sides::ALL, colors().border).gap_2())
             .child(label(Text::data(format!("{} tasks", 3))).id(Ids::Title))
             .into()
     });

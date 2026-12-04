@@ -16,12 +16,21 @@ mod refinement;
 #[doc(hidden)]
 pub use refinement::{base_color_views, color_views, fill_views, font_choice_views};
 mod styled;
+mod values;
+pub use values::{Axes, BorderStyle, Corners, Cursor, FontStyle, Px, Radius, Relative, Sides, TextOverflow, Visibility, WhiteSpace, px, relative, space};
 
 pub use refinement::{BaseColor, Color, Fill, FontChoice, FontWeight, InsetValue, StyleRefinement, conic_gradient, linear_gradient, radial_gradient};
 pub(crate) use refinement::{ALL, B, BL, BR, L, R, T, TL, TR};
 #[doc(hidden)]
 pub use refinement::Op;
-pub use styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
+pub use styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled};
+/// Tailwind's names over the core (the `tailwind` feature). Without the
+/// feature the kit still uses them inside the crate.
+#[cfg(feature = "tailwind")]
+pub mod tailwind;
+#[cfg(not(feature = "tailwind"))]
+#[allow(dead_code)] // The names the kit itself does not write are for the feature.
+pub(crate) mod tailwind;
 
 /// Every builder trait of styles and items, for `use crate::style::traits::*`.
 pub(crate) mod color;
@@ -153,15 +162,6 @@ pub enum ReadingOrder {
     Visual,
 }
 
-/// A length in logical pixels, as GPUI's `px`.
-pub const fn px(value: f32) -> Length {
-    Length::Px(value)
-}
-
-/// A fraction of the parent, as GPUI's `relative`.
-pub const fn relative(fraction: f32) -> Length {
-    Length::Frac(fraction)
-}
 
 /// How a wrapping container breaks and arranges its lines beyond the greedy
 /// default (`flex_wrap_balance`, `wrap_last_line`); the line gap comes from

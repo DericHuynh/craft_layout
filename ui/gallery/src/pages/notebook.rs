@@ -184,8 +184,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(heading(M::Title, M::Subtitle))
         .child(card()
             .child(card_title(M::AppTitle, rx::div()))
-            .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
-                .child(rx::div().p_1().border_b_1().border_color(colors().border).child(toolbar(nb, whole, counts)))
+            .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+                .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(nb, whole, counts)))
                 .child(rx::row().flex_wrap().items_stretch()
                     .item(sidebar(nb, notes, whole, counts), |it| it.flex_basis(px(220.0)).grow(1.0))
                     .item(editor(nb, notes, whole, counts), |it| it.flex_basis(px(320.0)).grow(3.0)))
@@ -270,7 +270,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
             }))
             .into()
     });
-    rx::div().p_3().gap_2().border_r_1().border_color(colors().border)
+    rx::div().p_3().gap_2().border_r_1().border_color(Sides::ALL, colors().border)
         .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
         .child(TextInput::new(nb.view.search).placeholder(M::Search).label(M::Search).id(Nb::Search))
         .child(rx::div().gap_1().child(list)
@@ -339,7 +339,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
             .right(rx::text(move |cx| M::Checked(cx[state].2)))
             .into()
     });
-    rx::div().border_t_1().border_color(colors().border).child(bar).into()
+    rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar).into()
 }
 
 fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
@@ -364,7 +364,7 @@ fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     refresh(cx, tick);
     let mut grid = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
-        grid = grid.item(rx::div().p_3().gap_1().rounded_md().border_1().border_color(colors().border).min_w(px(120.0))
+        grid = grid.item(rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(120.0))
             .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(panel)))
             .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Runs(counts.0[i].get())) }))),
             |it| it.flex_1().flex_basis(px(120.0)));

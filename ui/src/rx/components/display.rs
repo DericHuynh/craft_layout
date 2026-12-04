@@ -372,7 +372,7 @@ impl<'b> From<Avatar> for View<'b> {
         let kind = if name.is_empty() { AvatarKind::Placeholder } else { AvatarKind::Initials };
         let mut root = crate::rx::row().look(&kit::<crate::looks::Avatar>(&AvatarOptions { kind, size: a.size, tint: (hash % 8) as u8 }));
         root = if name.is_empty() {
-            root.child(crate::rx::icon(crate::components::IconName::User).size(crate::style::px(side * 0.55)))
+            root.child(crate::rx::icon(crate::components::IconName::User).size(crate::style::Axes::BOTH, crate::style::px(side * 0.55)))
         } else {
             root.child(crate::rx::label(crate::strings::KitMessage::Initials(crate::components::avatar::initials(&name))))
         };

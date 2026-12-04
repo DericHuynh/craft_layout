@@ -246,7 +246,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
             }
             root = root.child(step);
             if !last {
-                root = root.child(div().look(&separator_look).child(crate::rx::icon(crate::components::IconName::ChevronRight).size(crate::style::px(14.0))));
+                root = root.child(div().look(&separator_look).child(crate::rx::icon(crate::components::IconName::ChevronRight).size(crate::style::Axes::BOTH, crate::style::px(14.0))));
             }
         }
         root.style.refine(&b.style);

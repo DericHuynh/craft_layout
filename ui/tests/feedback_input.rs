@@ -368,8 +368,8 @@ fn row53_a_launcher_search_is_heard_without_looking() {
 /// other column; the directions undo each other.
 #[test]
 fn row55_right_from_save_lands_beside_it() {
-    let mut app = Harness::rx(700.0, 500.0, |_| craft_ui::rx::row().arrow_navigation().size_full().p(px(20.0)).gap(px(200.0))
-        .child(column().gap(px(40.0))
+    let mut app = Harness::rx(700.0, 500.0, |_| craft_ui::rx::row().arrow_navigation().size_full().p(px(20.0)).gap(Axes::BOTH, px(200.0))
+        .child(column().gap(Axes::BOTH, px(40.0))
             .child(Button::new(Text::fixed("Volume")).id(Ids::Save(0)))
             .child(Button::new(Text::fixed("Brightness")).id(Ids::Save(1)))
             .child(Button::new(Text::fixed("Language")).id(Ids::Save(2)))

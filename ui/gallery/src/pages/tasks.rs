@@ -165,7 +165,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                 )
                 .child(Separator::horizontal())
                 .child(rx::show(move |cx| cx[shown].is_empty()).then(|_| {
-                    rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::label(M::NothingHere))).into()
+                    rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(Axes::BOTH, px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::label(M::NothingHere))).into()
                 }))
                 .child(list)
                 .child(
@@ -213,9 +213,9 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .style_with(move |cx, s| if done(cx) { s.bg(colors().primary).border_color(colors().primary).text_color(colors().primary_foreground) } else { s.border_color(colors().border) })
+                .style_with(move |cx, s| if done(cx) { s.bg(colors().primary).border_color(Sides::ALL, colors().primary).text_color(colors().primary_foreground) } else { s.border_color(Sides::ALL, colors().border) })
                 .on_click(move |cx| edit(cx.ctx(), |task| task.done = !task.done))
-                .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(px(12.0)).into())),
+                .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(Axes::BOTH, px(12.0)).into())),
         )
         .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))), |it| it.flex_1())
         .child(rx::components::with_tooltip(

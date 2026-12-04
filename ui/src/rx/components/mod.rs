@@ -10,7 +10,7 @@ use super::{Ctx, Element, IntoView, Ui, View, div};
 use crate::a11y::{Role, State};
 use crate::components::{ButtonVariant, Size};
 use crate::recipe::{Kit, Look, Recipe};
-use crate::style::{ContainerStyle, StyleRefinement, Styled};
+use crate::style::{StyleRefinement, Styled};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 

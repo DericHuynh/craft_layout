@@ -49,7 +49,9 @@ pub(crate) mod alloc_prelude {
     pub(crate) use alloc::string::{String, ToString};
     pub(crate) use alloc::vec::Vec;
     // The builder traits of containers and items (`LAYOUT.md` §2.3).
-    pub(crate) use crate::style::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
+    pub(crate) use crate::style::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled};
+    // The kit writes Tailwind's names, with or without the feature.
+    pub(crate) use crate::style::tailwind::{Tailwind, TailwindAligns, TailwindContainer, TailwindGrid, TailwindGrows, TailwindInsets, TailwindMargins, TailwindSequence, TailwindSpans};
     pub(crate) use crate::view::FluentBuilder;
 }
 
@@ -201,8 +203,11 @@ pub mod prelude {
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};
     pub use crate::inherit::{Inherit, Lookup, Terminal};
-    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, LayoutDefaults, LayoutEdit, Shrink, Dir, layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, tw};
+    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, LayoutDefaults, LayoutEdit, Shrink, Dir, layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, tw};
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
+    pub use crate::style::{Axes, BorderStyle, Corners, Cursor, FontStyle, Px, Radius, Relative, Sides, TextOverflow, Visibility, WhiteSpace, space};
+    #[cfg(feature = "tailwind")]
+    pub use crate::style::tailwind::{Tailwind, TailwindAligns, TailwindContainer, TailwindGrid, TailwindGrows, TailwindInsets, TailwindMargins, TailwindSequence, TailwindSpans};
     pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
     pub use crate::motion::{Motion, Props};
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};

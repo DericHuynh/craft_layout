@@ -201,8 +201,9 @@ impl super::Theme {
     }
 }
 
-/// `token`'s spacing in the current theme, as a length: `.p(space(SpaceToken::Md))`.
-pub fn space(token: SpaceToken) -> crate::style::Length {
+/// `token`'s spacing in the current theme, in pixels:
+/// `.padding(Sides::ALL, theme::space(SpaceToken::Md))`.
+pub fn space(token: SpaceToken) -> crate::style::Px {
     crate::style::px(super::theme().space(token))
 }
 

@@ -12,7 +12,7 @@ impl Names<kind::Id> for Ids {}
 #[test]
 fn a_small_badge_nestles_into_a_round_avatars_curve() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
-        row().gap(px(10.0)).contour_spacing().items_start()
+        row().gap(Axes::BOTH, px(10.0)).contour_spacing().items_start()
             .child(column().id(Ids::Big).w(px(80.0)).h(px(80.0)).rounded_full().bg(rgb(0x6366f1)))
             .child(column().id(Ids::Small).w(px(20.0)).h(px(20.0)).rounded_full().bg(rgb(0xf43f5e)))
             .into()
@@ -43,7 +43,7 @@ impl Names<kind::Id> for Stack {}
 fn a_hugging_avatar_row_ends_at_its_last_avatar() {
     let mut app = WebApp::rx(400.0, 200.0, |_| {
         column().items_start()
-            .child(row().id(Stack::Row).gap(px(6.0)).contour_spacing().items_start().p(px(2.0)).bg(rgb(0xe2e8f0))
+            .child(row().id(Stack::Row).gap(Axes::BOTH, px(6.0)).contour_spacing().items_start().p(px(2.0)).bg(rgb(0xe2e8f0))
                 .child(column().w(px(48.0)).h(px(48.0)).rounded_full().bg(rgb(0x6366f1)))
                 .child(column().w(px(16.0)).h(px(16.0)).rounded_full().bg(rgb(0xf43f5e)))
                 .child(column().id(Stack::Last).w(px(32.0)).h(px(32.0)).rounded_full().bg(rgb(0x22c55e))))

@@ -14,7 +14,7 @@ impl Names<kind::Id> for Ids {}
 #[test]
 fn a_rounded_card_keeps_its_content_off_its_corners() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
-        column().gap(px(10.0))
+        column().gap(Axes::BOTH, px(10.0))
             .child(column().id(Ids::Card).w(px(200.0)).h(px(100.0)).rounded(px(24.0)).p(px(2.0)).bg(rgb(0x1e293b)).avoid_corners()
                 .child(column().id(Ids::Content).size_full().bg(rgb(0x38bdf8)).child(Text::fixed("Content"))))
             .child(row().child(row().id(Ids::Hug).rounded(px(24.0)).p(px(2.0)).bg(rgb(0x1e293b)).avoid_corners()
@@ -47,7 +47,7 @@ impl Names<kind::Id> for Rows {}
 #[test]
 fn only_the_end_rows_of_a_rounded_list_clear_its_corners() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
-        column().w(px(220.0)).h(px(140.0)).rounded(px(28.0)).p(px(2.0)).gap(px(6.0)).bg(rgb(0x1e293b)).avoid_corners_by_item()
+        column().w(px(220.0)).h(px(140.0)).rounded(px(28.0)).p(px(2.0)).gap(Axes::BOTH, px(6.0)).bg(rgb(0x1e293b)).avoid_corners_by_item()
             .child(column().id(Rows::First).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child(Text::fixed("First")))
             .child(column().id(Rows::Middle).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child(Text::fixed("Middle")))
             .child(column().id(Rows::Last).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child(Text::fixed("Last")))
@@ -71,7 +71,7 @@ fn tile<'a>(id: Option<Tiles>) -> Element<'a> {
 }
 
 fn tile_grid<'a>(by_item: bool) -> View<'a> {
-    let g = grid().grid_cols(3).gap(px(6.0)).w(px(240.0)).h(px(180.0)).rounded(px(36.0)).p(px(2.0)).bg(rgb(0x1e293b));
+    let g = grid().grid_cols(3).gap(Axes::BOTH, px(6.0)).w(px(240.0)).h(px(180.0)).rounded(px(36.0)).p(px(2.0)).bg(rgb(0x1e293b));
     let g = if by_item { g.avoid_corners_by_item() } else { g.avoid_corners() };
     g.child(tile(None)).child(tile(Some(Tiles::Top))).child(tile(None))
         .child(tile(None)).child(tile(Some(Tiles::Centre))).child(tile(None))

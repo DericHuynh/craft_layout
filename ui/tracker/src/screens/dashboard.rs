@@ -9,7 +9,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx::style;
 
 fn card() -> StyleRefinement {
-    style().p_4().gap_1().rounded_lg().border_1().border_color(ColorToken::Border).bg(ColorToken::Card)
+    style().p_4().gap_1().rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).bg(ColorToken::Card)
 }
 
 pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {

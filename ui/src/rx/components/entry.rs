@@ -163,8 +163,8 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                 let marker = div().look(&look(StepperPart::Marker, StepPhase::Next))
                     .style_with(move |cx, s| match phase(cx) { StepPhase::Next => s, now => { let mut s = s; s.refine(&look(StepperPart::Marker, now).base); s } })
                     .child(match step.icon {
-                        Some(icon) => crate::rx::icon(icon).size(crate::style::px(14.0)).into_view(),
-                        None => crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(14.0)).into()).into_view(),
+                        Some(icon) => crate::rx::icon(icon).size(crate::style::Axes::BOTH, crate::style::px(14.0)).into_view(),
+                        None => crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(14.0)).into()).into_view(),
                     })
                     .child(if step.icon.is_none() {
                         crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()).into_view()

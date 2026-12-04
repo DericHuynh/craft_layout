@@ -9,6 +9,8 @@
 //! `virtual_window::anchored_offset` (verified) moves the offset by as
 //! much, so the first visible row stays where the reader sees it.
 
+#[allow(unused_imports)]
+use crate::style::tailwind::*;
 use super::{Ctx, Element, Row, Ui, View, div, keyed};
 use crate::style::{Styled, px};
 use crate::virtual_window::{UNIT, anchored_offset, window};
@@ -142,7 +144,6 @@ pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
             .style_with(move |cx, s| match &cx[pinned_place] {
                 Some((k, top)) if *k == k3 => {
                     use crate::view::arrange::{ItemBuilder, OverlayItem};
-                    use crate::style::Insets;
                     let mut s = s;
                     s.refine(&OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0)).top(px(*top)).into_spec().base);
                     s

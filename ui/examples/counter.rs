@@ -43,7 +43,7 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
         .p_6()
         .rounded_xl()
         .border_1()
-        .border_color(colors().border)
+        .border_color(Sides::ALL, colors().border)
         .bg(colors().background)
         .shadow_md()
         .child(label(Text::fixed("Counter")).text_lg().font_semibold())

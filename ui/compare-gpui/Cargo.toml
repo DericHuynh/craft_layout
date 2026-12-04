@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-craft_ui = { path = ".." }
+craft_ui = { path = "..", features = ["tailwind"] }
 gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["test-support"] }
 # GPUI's Linux text system (cosmic-text), for real shaping on GPUI's side.
 gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12" }

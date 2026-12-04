@@ -8,7 +8,7 @@
 use crate::alloc_prelude::*;
 use crate::components::{ButtonVariant, Size};
 use crate::recipe::{Kit, Look, Recipe, Styleable};
-use crate::style::{Styled, StyledExt, px};
+use crate::style::{Styled, px};
 use crate::theme::colors;
 use crate::view::FluentBuilder;
 
@@ -52,7 +52,7 @@ impl Recipe<Button> for Kit {
             .when(o.icon_only, |s| s.w(px(height)).px_0())
             .when(variant == ButtonVariant::Text || variant == ButtonVariant::Link, |s| s.px_0().h_auto())
             .when(!outline, |s| s.when_some(bg, |s, bg| s.bg(bg)))
-            .when(outline, |s| s.border_1().border_color(border))
+            .when(outline, |s| s.border_1().border_color(crate::style::Sides::ALL, border))
             .when(variant == ButtonVariant::Secondary && !outline, |s| s.shadow_xs())
             .hover(|s| match (variant, hover) {
                 (ButtonVariant::Link, _) => s.underline(),
@@ -105,10 +105,10 @@ impl Recipe<Surface> for Kit {
                 .bg(c.background)
                 .text_color(c.foreground)
                 .border_1()
-                .border_color(c.border)
+                .border_color(crate::style::Sides::ALL, c.border)
                 .shadow_lg()
                 .when(*kind == SurfaceKind::Dialog, |s| s.rounded_lg()),
-            SurfaceKind::Toast => look.rounded_lg().border_1().border_color(c.border).bg(c.popover).text_color(c.popover_foreground).shadow_lg(),
+            SurfaceKind::Toast => look.rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border).bg(c.popover).text_color(c.popover_foreground).shadow_lg(),
             SurfaceKind::Tooltip => look.popover_style().rounded_md().shadow_md(),
             _ => look.popover_style(),
         }
@@ -152,7 +152,7 @@ impl Recipe<Alert> for Kit {
         if o.icon {
             return look.pt_0p5().text_color(color);
         }
-        look.items_start().gap_3().px_4().py_3().rounded_lg().border_1().border_color(color.opacity(0.4)).bg(color.opacity(0.08))
+        look.items_start().gap_3().px_4().py_3().rounded_lg().border_1().border_color(crate::style::Sides::ALL, color.opacity(0.4)).bg(color.opacity(0.08))
     }
 }
 
@@ -181,7 +181,7 @@ impl Recipe<Tag> for Kit {
             Size::XSmall | Size::Small => look.py_0().text_xs(),
             _ => look.py_0p5().text_xs(),
         };
-        let look = if o.outline { look.border_color(bg).text_color(bg) } else { look.bg(bg).border_color(bg).text_color(fg) };
+        let look = if o.outline { look.border_color(crate::style::Sides::ALL, bg).text_color(bg) } else { look.bg(bg).border_color(crate::style::Sides::ALL, bg).text_color(fg) };
         if o.rounded_full { look.rounded_full() } else { look.rounded_md() }
     }
 }
@@ -196,7 +196,7 @@ impl Styleable for Kbd {
 impl Recipe<Kbd> for Kit {
     fn look(&self, _: &(), look: Look) -> Look {
         let c = colors();
-        look.px_1().h_5().min_w_5().justify_center().rounded_sm().border_1().border_color(c.border).bg(c.muted).text_color(c.muted_foreground).text_xs()
+        look.px_1().h_5().min_w_5().justify_center().rounded_sm().border_1().border_color(crate::style::Sides::ALL, c.border).bg(c.muted).text_color(c.muted_foreground).text_xs()
     }
 }
 
@@ -307,8 +307,8 @@ impl Recipe<Choice> for Kit {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .border_color(c.input)
-                .selected(|s| s.bg(c.primary).border_color(c.primary).text_color(c.primary_foreground)),
+                .border_color(crate::style::Sides::ALL, c.input)
+                .selected(|s| s.bg(c.primary).border_color(crate::style::Sides::ALL, c.primary).text_color(c.primary_foreground)),
             ChoicePart::Track => look.w_9().h_5().p(px(2.0)).rounded_full().bg(c.input).selected(|s| s.bg(c.primary)),
             ChoicePart::Thumb => look.size_4().rounded_full().bg(c.background).shadow_xs().translate_x(0.0).selected(|s| s.translate_x(16.0)),
             ChoicePart::Circle => look
@@ -318,8 +318,8 @@ impl Recipe<Choice> for Kit {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .border_color(c.input)
-                .selected(|s| s.border_color(c.primary)),
+                .border_color(crate::style::Sides::ALL, c.input)
+                .selected(|s| s.border_color(crate::style::Sides::ALL, c.primary)),
             ChoicePart::Dot => look.size_2().rounded_full().bg(c.primary),
         }
     }
@@ -359,7 +359,7 @@ impl Recipe<Tabs> for Kit {
         let c = colors();
         let clear = crate::style::Color::Fixed(crate::style::Rgba::TRANSPARENT);
         match o.part {
-            TabPart::Bar => look.items_center().gap_2().when(o.variant == TabVariant::Underline, |bar| bar.border_b_1().border_color(c.border)),
+            TabPart::Bar => look.items_center().gap_2().when(o.variant == TabVariant::Underline, |bar| bar.border_b_1().border_color(crate::style::Sides::ALL, c.border)),
             TabPart::List => look
                 .items_center()
                 .when(o.variant == TabVariant::Segmented, |list| list.p_1().gap_1().rounded_lg().bg(c.muted))
@@ -367,10 +367,10 @@ impl Recipe<Tabs> for Kit {
             TabPart::Tab => {
                 let look = look.items_center().justify_center().gap_1p5().h_8().px_3().text_sm().disabled(|s| s.opacity(0.5).cursor_not_allowed());
                 match o.variant {
-                    TabVariant::Underline => look.text_color(c.muted_foreground).border_b_2().border_color(clear).selected(|s| s.text_color(c.foreground).border_b_2().border_color(c.primary).font_medium()),
+                    TabVariant::Underline => look.text_color(c.muted_foreground).border_b_2().border_color(crate::style::Sides::ALL, clear).selected(|s| s.text_color(c.foreground).border_b_2().border_color(crate::style::Sides::ALL, c.primary).font_medium()),
                     TabVariant::Pill => look.rounded_full().text_color(c.muted_foreground).selected(|s| s.rounded_full().bg(c.primary).text_color(c.primary_foreground)),
                     TabVariant::Segmented => look.h_7().rounded_md().text_color(c.muted_foreground).selected(|s| s.h_7().rounded_md().bg(c.background).shadow_xs().text_color(c.foreground)),
-                    TabVariant::Outline => look.rounded_md().border_1().border_color(clear).text_color(c.muted_foreground).selected(|s| s.rounded_md().border_1().border_color(c.border).bg(c.background).text_color(c.foreground)),
+                    TabVariant::Outline => look.rounded_md().border_1().border_color(crate::style::Sides::ALL, clear).text_color(c.muted_foreground).selected(|s| s.rounded_md().border_1().border_color(crate::style::Sides::ALL, c.border).bg(c.background).text_color(c.foreground)),
                 }
             }
         }
@@ -410,8 +410,8 @@ impl Recipe<Accordion> for Kit {
     fn look(&self, o: &AccordionOptions, look: Look) -> Look {
         let c = colors();
         match o.part {
-            AccordionPart::Root => look.when(o.bordered, |root| root.px_4().rounded_lg().border_1().border_color(c.border)),
-            AccordionPart::Divider => look.when(o.bordered, |section| section.border_b_1().border_color(c.border)),
+            AccordionPart::Root => look.when(o.bordered, |root| root.px_4().rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border)),
+            AccordionPart::Divider => look.when(o.bordered, |section| section.border_b_1().border_color(crate::style::Sides::ALL, c.border)),
             AccordionPart::Header => look.items_center().gap_2().py_3().text_sm().font_medium().disabled(|s| s.opacity(0.5).cursor_not_allowed()),
             AccordionPart::Chevron => look.text_color(c.muted_foreground),
             AccordionPart::Body => look.pb_3().text_sm(),
@@ -447,7 +447,7 @@ impl Recipe<Slider> for Kit {
             SliderPart::Track => look.w_full().h_1p5().rounded_full().bg(c.muted),
             SliderPart::Fill => look.h_full().rounded_full().bg(c.primary),
             // The slider places it on the track's middle, at its value.
-            SliderPart::Thumb => look.size_4().rounded_full().border_2().border_color(c.primary).bg(c.background).shadow_xs(),
+            SliderPart::Thumb => look.size_4().rounded_full().border_2().border_color(crate::style::Sides::ALL, c.primary).bg(c.background).shadow_xs(),
         }
     }
 }
@@ -487,7 +487,7 @@ impl Recipe<GroupBox> for Kit {
             GroupBoxPart::Body => match o.variant {
                 GroupBoxVariant::Normal => look.gap_3(),
                 GroupBoxVariant::Fill => look.gap_3().p_4().rounded_lg().bg(c.group_box),
-                GroupBoxVariant::Outline => look.gap_3().p_4().rounded_lg().border_1().border_color(c.border),
+                GroupBoxVariant::Outline => look.gap_3().p_4().rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border),
             },
         }
     }
@@ -590,7 +590,7 @@ impl Recipe<Select> for Kit {
     fn look(&self, part: &SelectPart, look: Look) -> Look {
         let c = colors();
         match part {
-            SelectPart::Trigger => look.items_center().justify_between().gap_2().h_9().px_3().min_w(px(180.0)).rounded_md().border_1().border_color(c.input).bg(c.background).text_sm().shadow_xs().disabled(|s| s.opacity(0.5).cursor_not_allowed()),
+            SelectPart::Trigger => look.items_center().justify_between().gap_2().h_9().px_3().min_w(px(180.0)).rounded_md().border_1().border_color(crate::style::Sides::ALL, c.input).bg(c.background).text_sm().shadow_xs().disabled(|s| s.opacity(0.5).cursor_not_allowed()),
             SelectPart::Placeholder => look.text_color(c.muted_foreground),
             SelectPart::Chevron => look.text_color(c.muted_foreground),
         }
@@ -620,7 +620,7 @@ impl Recipe<TextInput> for Kit {
     fn look(&self, part: &TextInputPart, look: Look) -> Look {
         let c = colors();
         match part {
-            TextInputPart::Field => look.px_3().py_2().text_sm().line_height(px(20.0)).border_1().rounded_md().border_color(c.input).bg(c.background),
+            TextInputPart::Field => look.px_3().py_2().text_sm().line_height(px(20.0)).border_1().rounded_md().border_color(crate::style::Sides::ALL, c.input).bg(c.background),
             TextInputPart::Selection => look.bg(c.selection),
             TextInputPart::Placeholder => look.text_color(c.muted_foreground),
             TextInputPart::Caret => look.w(px(1.0)).bg(c.caret),
@@ -683,7 +683,7 @@ impl Recipe<Separator> for Kit {
     fn look(&self, part: &SeparatorPart, look: Look) -> Look {
         let c = colors();
         match part {
-            SeparatorPart::Line => look.border_color(c.border),
+            SeparatorPart::Line => look.border_color(crate::style::Sides::ALL, c.border),
             SeparatorPart::Labeled => look.w_full().gap_2().text_xs().text_color(c.muted_foreground),
         }
     }
@@ -737,7 +737,7 @@ impl Recipe<Avatar> for Kit {
     fn look(&self, o: &AvatarOptions, look: Look) -> Look {
         let c = colors();
         let side = avatar_side(o.size);
-        let look = look.size(px(side)).rounded_full().items_center().justify_center().overflow_hidden();
+        let look = look.size(crate::style::Axes::BOTH, px(side)).rounded_full().items_center().justify_center().overflow_hidden();
         match o.kind {
             AvatarKind::Initials => look.bg(crate::style::rgb(AVATAR_TINTS[usize::from(o.tint % 8)])).text_color(crate::style::rgb(0xffffff)).font_semibold().text_size(px(side * 0.4)),
             AvatarKind::Placeholder => look.bg(c.muted).text_color(c.muted_foreground),
@@ -781,8 +781,8 @@ impl Recipe<DescriptionList> for Kit {
     fn look(&self, o: &DescriptionListOptions, look: Look) -> Look {
         let c = colors();
         match o.part {
-            DescriptionListPart::Root => look.text_sm().when(o.bordered, |s| s.rounded_lg().border_1().border_color(c.border)),
-            DescriptionListPart::Row => look.when(o.bordered, |s| s.border_b_1().border_color(c.border)),
+            DescriptionListPart::Root => look.text_sm().when(o.bordered, |s| s.rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border)),
+            DescriptionListPart::Row => look.when(o.bordered, |s| s.border_b_1().border_color(crate::style::Sides::ALL, c.border)),
             DescriptionListPart::Cell => look.px_3().py_2(),
             DescriptionListPart::Label => look.text_color(c.muted_foreground),
             DescriptionListPart::Value => look,
@@ -857,7 +857,7 @@ impl Styleable for StatusBar {
 impl Recipe<StatusBar> for Kit {
     fn look(&self, _: &(), look: Look) -> Look {
         let c = colors();
-        look.w_full().items_center().gap_3().px_3().py_1().text_xs().text_color(c.muted_foreground).bg(c.background).border_t_1().border_color(c.border)
+        look.w_full().items_center().gap_3().px_3().py_1().text_xs().text_color(c.muted_foreground).bg(c.background).border_t_1().border_color(crate::style::Sides::ALL, c.border)
     }
 }
 
@@ -953,9 +953,9 @@ impl Recipe<Stepper> for Kit {
             StepperPart::Marker => {
                 let look = look.size_7().rounded_full().flex_row().items_center().justify_center().text_xs().font_semibold().border_1();
                 match o.phase {
-                    StepPhase::Done => look.bg(c.primary).border_color(c.primary).text_color(c.primary_foreground),
-                    StepPhase::Current => look.bg(c.background).border_color(c.primary).text_color(c.primary),
-                    _ => look.bg(c.background).border_color(c.border).text_color(c.muted_foreground),
+                    StepPhase::Done => look.bg(c.primary).border_color(crate::style::Sides::ALL, c.primary).text_color(c.primary_foreground),
+                    StepPhase::Current => look.bg(c.background).border_color(crate::style::Sides::ALL, c.primary).text_color(c.primary),
+                    _ => look.bg(c.background).border_color(crate::style::Sides::ALL, c.border).text_color(c.muted_foreground),
                 }
             }
             // A step's text wraps between words, never inside one; the
@@ -996,8 +996,8 @@ impl Recipe<Otp> for Kit {
         let c = colors();
         match part {
             OtpPart::Root => look.flex_row().items_center().gap_2().cursor_text(),
-            OtpPart::Cell => look.size_10().flex_row().items_center().justify_center().rounded_md().border_1().border_color(c.input).bg(c.background).text_lg().font_medium().text_color(c.foreground)
-                .selected(|s| s.border_color(c.ring).border_2()),
+            OtpPart::Cell => look.size_10().flex_row().items_center().justify_center().rounded_md().border_1().border_color(crate::style::Sides::ALL, c.input).bg(c.background).text_lg().font_medium().text_color(c.foreground)
+                .selected(|s| s.border_color(crate::style::Sides::ALL, c.ring).border_2()),
         }
     }
 }

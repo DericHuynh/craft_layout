@@ -205,7 +205,7 @@ fn the_smaller_conveniences() {
             .child(for_each_in(first_two).row(|EntryRow { cx: _, item, .. }| { let id = *item.key(); text(move |cx| Text::data(cx[item].name.to_string())).id(More::Recent(id)).into() }))
             .child(div().id(More::Bar).w(px(200.0)).child(craft_ui::rx::components::Progress::fraction(|_| Some(0.5))))
             .child(text(move |cx| Text::data(match fetch.loaded(cx) { Some(n) => n.to_string(), None => "loading".into() })).id(More::Load))
-            .child(div().bg(ColorToken::Card).border_color(ColorToken::Destructive))
+            .child(div().bg(ColorToken::Card).border_color(Sides::ALL, ColorToken::Destructive))
             .child(craft_ui::rx::components::Tag::new(Text::fixed("x")).with_variant(craft_ui::components::TagVariant::Danger))
             .into()
     });

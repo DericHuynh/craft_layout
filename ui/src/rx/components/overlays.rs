@@ -284,7 +284,6 @@ impl<'b> Toasts<'b> {
 /// bottom, above dialogs.
 pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
-    use crate::style::Insets;
     let limit = toasts.limit;
     let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item));
     let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on_hover(move |cx, over| cx[toasts.paused] = over).child(rows);

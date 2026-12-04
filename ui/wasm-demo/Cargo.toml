@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen"] }
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen", "tailwind"] }
 # A general allocator: the page runs indefinitely.
 dlmalloc = { version = "0.2", features = ["global"] }
 

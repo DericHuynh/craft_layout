@@ -72,6 +72,30 @@
 //! });
 //! ```
 //!
+//! ## Styles: the core by default, Tailwind's names behind a feature
+//!
+//! The default style API is the core: one setter per property, with the
+//! sides, corners or axes it applies to and a value its property can take
+//! (`padding(Sides::X, space(3.0))`, `radius(Corners::TOP, Radius::Theme)`,
+//! `size(Axes::X, relative(0.5))`, `border(Sides::BOTTOM, px(1.0))`).
+//! Tailwind's names (`p_4`, `rounded_lg`, `items_center`) are the
+//! `tailwind` feature's traits (`Tailwind`, `TailwindContainer`, ..., in
+//! the prelude with the feature). `px` and `relative` return `Px` and
+//! `Relative`, which convert to `Length` where a property takes any
+//! length; a padding, border, gap or radius takes `Px`, so a fraction
+//! there is a compile error instead of nothing.
+//!
+//! | Before | After |
+//! |---|---|
+//! | `.p_4()`, `.rounded_lg()` (no feature) | `craft_ui = { features = ["tailwind"] }`, or `.padding(Sides::ALL, space(4.0))`, `.radius(Corners::ALL, px(8.0))` |
+//! | `.border_color(c)` | `.border_color(Sides::ALL, c)` |
+//! | `.size(l)`, `.min_size(l)`, `.max_size(l)` | `.size(Axes::BOTH, l)`, ... |
+//! | `.gap(l)` | `.gap(Axes::BOTH, l)` |
+//! | `.border(l)`, `.outline_width(w)` | `.border(Sides::ALL, l)`, `.outline_width(Sides::ALL, w)` |
+//! | `.inset(l)` on an item | `.inset(Sides::ALL, l)` |
+//! | `.p(relative(..))` (did nothing) | does not compile |
+//! | `StyledExt` | gone: its names are `Tailwind`'s, its outline setters `Styled`'s |
+//!
 //! ## `label` and `description` are traits
 //!
 //! Components share `.label(..)` through `Labeled` and `.description(..)`

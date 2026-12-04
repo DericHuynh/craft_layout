@@ -184,7 +184,7 @@ fn a_cards_parts_line_up_on_the_parents_rows() {
             .child(column().id(Ids::Item(20 + n)).w_full().h_full())
             .child(column().id(Ids::Item(30 + n)).w_full().h_full());
                 let view: View<'_> = grid().id(Ids::Grid).grid_cols(2).grid_rows(&[Track::px(craft_layout::Lu::px(30)), Track::px(craft_layout::Lu::px(50)), Track::px(craft_layout::Lu::px(20))])
-            .gap(px(10.0)).w(px(210.0))
+            .gap(Axes::BOTH, px(10.0)).w(px(210.0))
             .item(card(0), |it| it.row_span(3)).item(card(1), |it| it.row_span(3))
             .into();
                 view

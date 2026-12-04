@@ -166,7 +166,7 @@ fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, V
                 cx[page] = this;
                 if !cx[visited].contains(&this) { cx[visited].push(this); }
             })
-            .child(rx::icon(this.icon()).size(px(16.0)))
+            .child(rx::icon(this.icon()).size(Axes::BOTH, px(16.0)))
             // In the strip, a label keeps to one line.
             .item(rx::div().style_with(move |cx, s| if cx[narrow] { s.text_no_wrap() } else { s }).child(rx::label(this.title())), |it| it.flex_1());
         if this == Page::Tasks {
@@ -186,7 +186,7 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
         .p_4()
         .gap_1()
         .border_r_1()
-        .border_color(colors().border)
+        .border_color(Sides::ALL, colors().border)
         .bg(colors().background)
         .style_with(move |cx, s| if cx[narrow] { s.w_full().flex_row().flex_wrap().items_center().justify_between().px_3().py_2().gap_2().border_r_0().border_b_1() } else { s })
         .child(
@@ -195,7 +195,7 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
                 .px_2()
                 .pb_4()
                 .style_with(move |cx, s| if cx[narrow] { s.pb_0() } else { s })
-                .child(rx::row().size_8().rounded_lg().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).items_center().justify_center().child(rx::icon(IconName::Palette).size(px(16.0)).text_color(rgb(0xffffff))))
+                .child(rx::row().size_8().rounded_lg().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).items_center().justify_center().child(rx::icon(IconName::Palette).size(Axes::BOTH, px(16.0)).text_color(rgb(0xffffff))))
                 .child(rx::div().child(rx::div().text_sm().font_bold().child(rx::label(ShellMsg::Product))).child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery)))),
         )
         // The pages: a list down the sidebar, or, in the top bar, a strip

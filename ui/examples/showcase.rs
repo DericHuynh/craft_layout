@@ -68,7 +68,7 @@ struct Task { title: String, rank: i32, done: bool }
 /// Colors are theme tokens, resolved when the style applies, so they follow
 /// theme changes.
 fn panel_style() -> StyleRefinement {
-    style().p_4().gap_3().rounded_xl().border_1().border_color(ColorToken::Border).bg(ColorToken::Background)
+    style().p_4().gap_3().rounded_xl().border_1().border_color(Sides::ALL, ColorToken::Border).bg(ColorToken::Background)
 }
 
 // --- Components ----------------------------------------------------------------

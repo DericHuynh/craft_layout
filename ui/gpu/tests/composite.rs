@@ -440,7 +440,7 @@ fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f
     let mut app = WebApp::rx(w, h, move |_| {
         column().size_full().bg(rgb(0xf0f0f0)).p_4().gap_2()
             .children((0..6).map(|i| row().h(px(40.0)).px_3().items_center().bg(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(&format!("Row {i}"))))))
-            .overlay(column().w(px(240.0)).p_4().gap_2().rounded_lg().bg(rgb(0xffffff)).border_1().border_color(rgb(0x3355aa))
+            .overlay(column().w(px(240.0)).p_4().gap_2().rounded_lg().bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x3355aa))
                 .child(craft_ui::rx::Text::fixed("Moving card")).child(craft_ui::rx::Text::fixed("Second line of text"))
                 .style_with(move |cx, s| apply(s, v.get(cx))), |at| at.left(px(80.0)).top(px(300.0)))
             .into()

@@ -23,7 +23,7 @@ fn ruled_grid(span: bool) -> WebApp {
     let mut app = WebApp::rx(400.0, 300.0, move |_| {
         grid()
             .w(px(320.0))
-            .gap(px(10.0))
+            .gap(Axes::BOTH, px(10.0))
             .grid_cols(3)
             .column_rules(GapRule::new(2.0).color(rgb(RED)))
             .row_rules(GapRule::new(2.0).color(rgb(BLUE)).inset(5.0))
@@ -54,12 +54,12 @@ fn full_rules_cross_spans_and_stack_rules_sit_between_items() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
         column()
             .child(
-                grid().w(px(320.0)).gap(px(10.0)).grid_cols(3)
+                grid().w(px(320.0)).gap(Axes::BOTH, px(10.0)).grid_cols(3)
                     .column_rules(GapRule::new(2.0).color(rgb(RED)).full())
                     .item(column().h(px(20.0)), |it| it.col_span(3)),
             )
             .child(
-                row().items_center().gap(px(20.0)).h(px(30.0)).column_rules(GapRule::new(4.0).color(rgb(BLUE)))
+                row().items_center().gap(Axes::BOTH, px(20.0)).h(px(30.0)).column_rules(GapRule::new(4.0).color(rgb(BLUE)))
                     .children((0..3).map(|_| column().w(px(40.0)).h(px(10.0)))),
             )
             .into()
@@ -77,7 +77,7 @@ fn rules_repaint_when_children_change() {
         let more = cx.input(false);
         grid()
             .w(px(320.0))
-            .gap(px(10.0))
+            .gap(Axes::BOTH, px(10.0))
             .grid_cols(3)
             .row_rules(GapRule::new(2.0).color(rgb(BLUE)))
             .child(column().h(px(20.0)).on_click(move |cx| cx[more] = !cx[more]))

@@ -111,7 +111,7 @@ fn a_layer_matches_its_members_drawn_translucent() {
     let (width, height, scale) = (420u32, 220u32, 1.5f32);
     fn group<'a>(layered: bool) -> View<'a> {
         let (box_bg, ink) = if layered { (rgb(0x0ea5e9), rgb(0x111827)) } else { (rgb(0x0ea5e9).with_alpha(128.0 / 255.0), rgb(0x111827).with_alpha(128.0 / 255.0)) };
-        let row = row().items_center().gap(px(9.0)).items_center()
+        let row = row().items_center().gap(Axes::BOTH, px(9.0)).items_center()
             .child(column().w(px(37.0)).h(px(21.0)).rounded_full().bg(box_bg))
             .child(column().text_color(ink).child(label(craft_ui::rx::Text::fixed("Managed by your organization"))));
         let row = if layered { row.opacity(128.0 / 255.0) } else { row };

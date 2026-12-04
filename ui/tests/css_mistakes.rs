@@ -63,8 +63,8 @@ fn m18_m24_m39_z_order_works_on_any_element() {
     let mut app = Harness::rx(200.0, 200.0, |cx| {
         let hit = cx.input("none");
         grid().grid_cols(1)
-            .item(column().id(Ids::A).size(px(100.0)).bg(rgb(0xff0000)).z_order(1).on_click(move |cx| cx[hit] = "first"), |it| it.grid_cell(1, 1))
-            .item(column().id(Ids::B).size(px(100.0)).bg(rgb(0x0000ff)).on_click(move |cx| cx[hit] = "second"), |it| it.grid_cell(1, 1))
+            .item(column().id(Ids::A).size(Axes::BOTH, px(100.0)).bg(rgb(0xff0000)).z_order(1).on_click(move |cx| cx[hit] = "first"), |it| it.grid_cell(1, 1))
+            .item(column().id(Ids::B).size(Axes::BOTH, px(100.0)).bg(rgb(0x0000ff)).on_click(move |cx| cx[hit] = "second"), |it| it.grid_cell(1, 1))
             .child(text(move |cx| Text::data(cx[hit].to_string())).id(Ids::Text))
             .into()
     });
@@ -117,7 +117,7 @@ fn m41_sizes_are_border_boxes() {
 /// 43: a one-value size or scale sets both axes.
 #[test]
 fn m43_one_value_sets_both_axes() {
-    let app = Harness::rx(400.0, 200.0, |_| row().child(column().id(Ids::A).size(px(30.0)).visual_scale(2.0)).into());
+    let app = Harness::rx(400.0, 200.0, |_| row().child(column().id(Ids::A).size(Axes::BOTH, px(30.0)).visual_scale(2.0)).into());
     // Its drawn footprint, scaled the same along both axes.
     assert_eq!((app.bounds(Ids::A).width, app.bounds(Ids::A).height), (60.0, 60.0));
     let t = app.computed_style(Ids::A).transform.expect("a scale");
@@ -143,8 +143,8 @@ fn m46_opposite_insets_stretch() {
 fn m48_alignment_by_axis_whatever_the_direction() {
     let app = Harness::rx(400.0, 400.0, |_| {
         column()
-            .child(row().id(Ids::A).w(px(200.0)).h(px(100.0)).align_x(Align::Center).align_y(Align::End).child(column().id(Ids::B).size(px(20.0))))
-            .child(column().id(Ids::Parent).w(px(200.0)).h(px(100.0)).align_x(Align::Center).align_y(Align::End).child(column().id(Ids::C).size(px(20.0))))
+            .child(row().id(Ids::A).w(px(200.0)).h(px(100.0)).align_x(Align::Center).align_y(Align::End).child(column().id(Ids::B).size(Axes::BOTH, px(20.0))))
+            .child(column().id(Ids::Parent).w(px(200.0)).h(px(100.0)).align_x(Align::Center).align_y(Align::End).child(column().id(Ids::C).size(Axes::BOTH, px(20.0))))
             .into()
     });
     let (row_box, in_row) = (app.bounds(Ids::A), app.bounds(Ids::B));

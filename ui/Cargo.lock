@@ -83,6 +83,7 @@ version = "0.1.0"
 dependencies = [
  "craft_layout",
  "craft_reactive",
+ "craft_ui",
  "fixed_decimal",
  "harfrust",
  "hashbrown 0.16.1",

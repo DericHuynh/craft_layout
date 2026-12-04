@@ -298,9 +298,9 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(Button::new(M::Redo).id(Ids::Redo).ghost().with_size(Size::Small).on_click(move |cx| cx[edits] += 1)));
     card()
         .child(card_title(M::Editing, rx::div()))
-        .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
+        .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
             .child(rx::div().p_1().child(bar))
-            .child(rx::div().p_2().border_t_1().border_color(colors().border)
+            .child(rx::div().p_2().border_t_1().border_color(Sides::ALL, colors().border)
                 .child(rx::components::TextInput::new(draft).caret(caret).label(M::DraftLabel).id(Ids::Draft)))
             .child(StatusBar::new()
                 .left(rx::text(move |cx| {
@@ -504,7 +504,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .menu(move |menu| menu
                     .item(M::Paste, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::Pasted))); })
                     .item(M::SelectAll, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::SelectedAll))); }))
-                .child(rx::row().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(colors().border).items_center().justify_center().child(caption(rx::label(M::RightClick)))),
+                .child(rx::row().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(Sides::ALL, colors().border).items_center().justify_center().child(caption(rx::label(M::RightClick)))),
         )
         .child(
             Dialog::new(edit).id(Ids::EditDialog)

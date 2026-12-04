@@ -170,7 +170,7 @@ fn grid_cols_take_a_track_template() {
         let tracks = GridTemplate::list(&[Track::px(craft_layout::Lu::px(100)), Track::fr(craft_layout::Lu::ONE), Track::fr(craft_layout::Lu::px(3))]).unwrap();
                 let view: View<'_> = grid()
             .w(px(500.0))
-            .gap(px(10.0))
+            .gap(Axes::BOTH, px(10.0))
             .grid_cols(tracks)
             .child(column().id(Ids::A).h(px(10.0)))
             .child(column().id(Ids::B).h(px(10.0)))

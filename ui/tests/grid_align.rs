@@ -46,7 +46,7 @@ fn grid_rows_size_the_rows() {
         grid()
             .grid_cols(2)
             .grid_rows(&[Track::px(craft_layout::Lu::px(20)), Track::fr(craft_layout::Lu::ONE)])
-            .gap(px(10.0))
+            .gap(Axes::BOTH, px(10.0))
             .w(px(300.0))
             .h(px(130.0))
             .child(column().id(Ids::Tall))

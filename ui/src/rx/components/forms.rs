@@ -105,8 +105,8 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                 .on_click(move |cx| if !disabled.holds(cx.cx()) { let next = !cx[on]; toggle(cx, next) })
                 .child(div().look(&box_look)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
-                    .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(12.0)).into()))
-                    .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::px(12.0)).into())));
+                    .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
+                    .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
             root.style.refine(&style);
@@ -207,7 +207,6 @@ impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
 
 fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
     use crate::looks::ChoicePart;
-    use crate::style::SequenceStyle;
     let RadioGroup { options, value, vertical, disabled, id, style } = g;
     let value = cx.place(value);
     let get = move |cx: &Ctx| cx[value].clone();
@@ -373,7 +372,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .child(div().look(&look(SliderPart::Track)).child(div().look(&look(SliderPart::Fill)).style_with(move |cx, s| s.w(crate::style::relative(cx[share])))));
             // The thumb, centered on the value along the track's middle.
             let thumb = div().look(&look(SliderPart::Thumb)).translate_x(-8.0)
-                .placed_with(move |cx, at| { use crate::style::Insets; at.left(crate::style::relative(cx[share])) });
+                .placed_with(move |cx, at| { at.left(crate::style::relative(cx[share])) });
             root = root.overlay(thumb, |at| at.top(crate::style::relative(0.5)).translate_center_y());
             root.style.refine(&style);
             root.id = id;

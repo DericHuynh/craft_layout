@@ -9,7 +9,7 @@ pub mod rx {
 
     /// A surface: rounded, bordered, raised a little.
     pub fn card<'b>() -> Element<'b> {
-        div().gap_3().p_5().rounded_xl().border_1().border_color(colors().border).bg(colors().background).text_color(colors().foreground).shadow_sm()
+        div().gap_3().p_5().rounded_xl().border_1().border_color(Sides::ALL, colors().border).bg(colors().background).text_color(colors().foreground).shadow_sm()
     }
 
     /// A page's title and what it shows.

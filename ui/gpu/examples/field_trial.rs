@@ -26,7 +26,7 @@ fn grouped_list<'b>(_: &mut Ui<'b>) -> View<'b> {
         .bg(rgb(0xffffff))
         .child(label(craft_ui::rx::Text::data(name)).id(D::Label(i)).text_sm()).child(label(craft_ui::rx::Text::data(value)).text_sm().text_color(rgb(0x64748b)));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
-        .child(column().id(D::Card).w(px(320.0)).rounded(px(14.0)).avoid_corners_by_item().gap(px(1.0)).bg(rgb(0xe2e8f0))
+        .child(column().id(D::Card).w(px(320.0)).rounded(px(14.0)).avoid_corners_by_item().gap(Axes::BOTH, px(1.0)).bg(rgb(0xe2e8f0))
             .child(line(0, "Wi-Fi", "Home"))
             .child(line(1, "Bluetooth", "On"))
             .child(line(2, "Cellular", ""))
@@ -39,7 +39,7 @@ fn grouped_list<'b>(_: &mut Ui<'b>) -> View<'b> {
 fn photo_stack<'b>(_: &mut Ui<'b>) -> View<'b> {
     let photo = |i: u8, c: u32| column().id(D::Photo(i)).w_full().h(px(40.0)).bg(rgb(c));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
-        .child(column().id(D::Photos).w(px(120.0)).rounded(px(24.0)).avoid_corners_by_item().gap(px(4.0)).bg(rgb(0x1e293b))
+        .child(column().id(D::Photos).w(px(120.0)).rounded(px(24.0)).avoid_corners_by_item().gap(Axes::BOTH, px(4.0)).bg(rgb(0x1e293b))
             .child(photo(0, 0xf97316)).child(photo(1, 0x22c55e)).child(photo(2, 0x3b82f6)).child(photo(3, 0xa855f7)))
         .into()
 }
@@ -50,7 +50,7 @@ fn chips<'b>(_: &mut Ui<'b>) -> View<'b> {
     let chip = |i: u8, name: &'static str| row().id(D::Chip(i)).items_center().rounded_full().avoid_corners().px(px(4.0)).py(px(6.0))
         .bg(rgb(0xe0e7ff)).text_color(rgb(0x3730a3)).child(label(craft_ui::rx::Text::data(name)).id(D::Text(i)).text_sm());
     column().p(px(16.0)).bg(rgb(0xffffff))
-        .child(row().gap(px(8.0)).child(chip(0, "Design")).child(chip(1, "Engineering")).child(chip(2, "Q3")).child(chip(3, "Quarterly planning review")))
+        .child(row().gap(Axes::BOTH, px(8.0)).child(chip(0, "Design")).child(chip(1, "Engineering")).child(chip(2, "Q3")).child(chip(3, "Quarterly planning review")))
         .into()
 }
 
@@ -59,7 +59,7 @@ fn chips<'b>(_: &mut Ui<'b>) -> View<'b> {
 fn avatars<'b>(_: &mut Ui<'b>) -> View<'b> {
     let avatar = |i: u8, name: &'static str| column().id(D::Avatar(i)).rounded_full().avoid_corners().items_center().justify_center()
         .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(name)).id(D::Initials(i)).font_bold());
-    row().p(px(16.0)).gap(px(16.0)).items_center().bg(rgb(0xffffff))
+    row().p(px(16.0)).gap(Axes::BOTH, px(16.0)).items_center().bg(rgb(0xffffff))
         .child(column().w(px(48.0)).h(px(48.0)).rounded_full().avoid_corners().items_center().justify_center().bg(rgb(0x0ea5e9))
             .child(label(craft_ui::rx::Text::fixed("JD")).text_color(rgb(0xffffff)).font_bold()))
         .child(avatar(0, "JD"))

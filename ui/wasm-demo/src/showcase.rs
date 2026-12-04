@@ -133,17 +133,17 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .h_12()
                 .child(text(move |cx| Text::data(format!("Ticks under the cover: {}", cx[tick]))).text_sm())
                 .item(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))), |it| it.mt_1())
-                .child(show(move |cx| cx[covered]).then(|_| out_of_flow(column().w_48().h_12().rounded_lg().border_2().border_color(rgb(0x0f172a)).bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(64.0))).into())))
+                .child(show(move |cx| cx[covered]).then(|_| out_of_flow(column().w_48().h_12().rounded_lg().border_2().border_color(Sides::ALL, rgb(0x0f172a)).bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(64.0))).into())))
         .child(
             // Solid fills resized and moved repaint only the strips that
             // change.
-            column().h_5().rounded_md().border_2().border_color(rgb(0x14532d)).bg(rgb(0x22c55e)).style_with(move |cx, s| s.w(px(60.0 + (cx[tick] * 37).rem_euclid(220) as f32))),
+            column().h_5().rounded_md().border_2().border_color(Sides::ALL, rgb(0x14532d)).bg(rgb(0x22c55e)).style_with(move |cx, s| s.w(px(60.0 + (cx[tick] * 37).rem_euclid(220) as f32))),
         )
         // Moved by a wrapper's padding.
         .child(column().style_with(move |cx, s| s.pl(px((cx[tick] * 23).rem_euclid(240) as f32))).child(column().h_3().w_16().rounded_sm().bg(rgb(0x9333ea))))
         // Square corners and whole-pixel edges: only the strips that change
         // repaint.
-        .child(column().h_4().border_2().border_color(rgb(0x1e3a8a)).bg(rgb(0x60a5fa)).style_with(move |cx, s| s.w(px(40.0 + (cx[tick] * 29).rem_euclid(260) as f32))))
+        .child(column().h_4().border_2().border_color(Sides::ALL, rgb(0x1e3a8a)).bg(rgb(0x60a5fa)).style_with(move |cx, s| s.w(px(40.0 + (cx[tick] * 29).rem_euclid(260) as f32))))
         .into()
 }
 

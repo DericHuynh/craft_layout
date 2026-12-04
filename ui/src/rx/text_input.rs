@@ -16,7 +16,7 @@ use crate::a11y::Role;
 use crate::editing::{next_boundary, prev_boundary, word_after, word_before};
 use crate::events::{Key, MouseButton};
 use crate::paint::Bounds;
-use crate::style::{Styled, px};
+use crate::style::px;
 use alloc::boxed::Box;
 use core::cell::RefCell;
 use craft_reactive::Input;
@@ -393,7 +393,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
 /// so they are refined into the style rather than set on the item).
 fn at(mut style: crate::style::StyleRefinement, x: f32, y: f32) -> crate::style::StyleRefinement {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
-    use crate::style::Insets;
     style.refine(&OverlayItem::out_of_flow().left(px(x)).top(px(y)).into_spec().base);
     style
 }

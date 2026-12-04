@@ -75,7 +75,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     .h(px(460.0))
     .rounded_md()
     .border_1()
-    .border_color(colors().border);
+    .border_color(Sides::ALL, colors().border);
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -101,7 +101,7 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
         .px_4()
         .gap_1()
         .border_b_1()
-        .border_color(colors().border)
+        .border_color(Sides::ALL, colors().border)
         .py_3()
         .when_pref(Density::Compact, |s| s.py_1())
         .hover(|s| s.bg(colors().list_hover))

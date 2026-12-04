@@ -26,6 +26,9 @@ compact = ["craft_layout/compact"]
 # (built without std). The module is then built with the `wasm-bindgen`
 # CLI, at the version in Cargo.lock.
 bindgen = ["dep:wasm-bindgen"]
+# Tailwind's names (`p_4`, `rounded_lg`, `items_center`) over the style
+# core (`padding(Sides::ALL, space(4.0))`), as `style::tailwind`'s traits.
+tailwind = []
 
 [dependencies]
 craft_layout = { path = "..", default-features = false }
@@ -55,6 +58,8 @@ icu_list = "2.4"
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 
 [dev-dependencies]
+# The tests and examples write Tailwind's names.
+craft_ui = { path = ".", features = ["tailwind"] }
 # Compile-error snapshots: a mistake in a view names itself (`tests/errors`).
 trybuild = "1.0.115"
 

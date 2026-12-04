@@ -24,10 +24,10 @@ fn scene<'a>() -> View<'a> {
         .size_full()
         .bg(rgb(0xf4f4f5))
         .p(px(12.0))
-        .gap(px(14.0))
+        .gap(Axes::BOTH, px(14.0))
         .child(
             row().items_center()
-                .gap(px(14.0))
+                .gap(Axes::BOTH, px(14.0))
                 .child(tile().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0xec4899))))
                 .child(tile().bg(radial_gradient(rgb(0xfde047), rgb(0x16a34a))))
                 .child(tile().bg(conic_gradient([(0.0, rgb(0xef4444).into()), (0.5, rgb(0x3b82f6).into()), (1.0, rgb(0xef4444).into())])))
@@ -35,30 +35,30 @@ fn scene<'a>() -> View<'a> {
         )
         .child(
             row().items_center()
-                .gap(px(18.0))
+                .gap(Axes::BOTH, px(18.0))
                 .child(tile().bg(rgb(0xffffff)).shadows([Shadow::drop(6.0, 10.0, 0.35), Shadow { x: -4.0, y: 0.0, blur: 4.0, spread: 2.0, color: rgb(0xff0000).with_alpha(153.0 / 255.0), inset: false }]))
                 .child(tile().bg(rgb(0xffffff)).shadows([Shadow { x: 0.0, y: 3.0, blur: 6.0, spread: 1.0, color: rgb(0x000000).with_alpha(128.0 / 255.0), inset: true }]))
                 .child(tile().bg(rgb(0x0ea5e9)).outline(2.0, rgb(0x111827)).outline_offset(3.0).outline_t(4.0))
-                .child(tile().bg(rgb(0xa855f7)).squircle().border_1().border_color(rgb(0x111827)))
+                .child(tile().bg(rgb(0xa855f7)).squircle().border_1().border_color(Sides::ALL, rgb(0x111827)))
                 .child(tile().bg(rgb(0x8b5cf6)).translate(6.0, 4.0).visual_scale(0.8)),
         )
         .child(
             row().items_center()
-                .gap(px(14.0))
+                .gap(Axes::BOTH, px(14.0))
                 .child(column().w(px(100.0)).h(px(50.0)).rounded_xl().overflow_hidden().bg(rgb(0xfef3c7)).child(column().w(px(160.0)).h(px(20.0)).bg(rgb(0xb45309))))
                 .child(column().w(px(100.0)).h(px(50.0)).opacity(0.5).bg(rgb(0x14b8a6)).child(column().w(px(50.0)).h(px(30.0)).bg(rgb(0x111827))))
-                .child(column().w(px(50.0)).h(px(30.0)).rounded_md().bg(rgb(0xdb2777)).border_2().border_color(rgb(0x1e3a8a)).visual_rotate(25.0))
+                .child(column().w(px(50.0)).h(px(30.0)).rounded_md().bg(rgb(0xdb2777)).border_2().border_color(Sides::ALL, rgb(0x1e3a8a)).visual_rotate(25.0))
                 // A pill: radii past half its height, a spread shadow and a
                 // border, each corner's radius from `paint::corner_radii`.
-                .child(column().w(px(44.0)).h(px(18.0)).rounded_full().bg(rgb(0xfde68a)).border_2().border_color(rgb(0x92400e)).shadows([Shadow { x: 0.0, y: 2.0, blur: 4.0, spread: 3.0, color: rgb(0x000000).with_alpha(102.0 / 255.0), inset: false }]))
+                .child(column().w(px(44.0)).h(px(18.0)).rounded_full().bg(rgb(0xfde68a)).border_2().border_color(Sides::ALL, rgb(0x92400e)).shadows([Shadow { x: 0.0, y: 2.0, blur: 4.0, spread: 3.0, color: rgb(0x000000).with_alpha(102.0 / 255.0), inset: false }]))
                 .child(column().w(px(40.0)).h(px(40.0)).rounded_lg().overflow_hidden().bg(rgb(0xfef9c3)).visual_rotate(-35.0).child(column().w(px(80.0)).h(px(12.0)).bg(linear_gradient(90.0, rgb(0x7c3aed), rgb(0x0ea5e9))))),
         )
         .child(
             // Concave corners (`corner_shape` below 0): a scoop with a
             // border, a notch, and a scooped clip.
             row().items_center()
-                .gap(px(14.0))
-                .child(tile().rounded(px(16.0)).scoop().bg(rgb(0x22c55e)).border_2().border_color(rgb(0x14532d)))
+                .gap(Axes::BOTH, px(14.0))
+                .child(tile().rounded(px(16.0)).scoop().bg(rgb(0x22c55e)).border_2().border_color(Sides::ALL, rgb(0x14532d)))
                 .child(tile().rounded(px(14.0)).notch().bg(rgb(0xf97316)))
                 .child(tile().rounded(px(18.0)).scoop().overflow_hidden().bg(rgb(0xe0e7ff)).child(column().w(px(90.0)).h(px(20.0)).bg(rgb(0x4338ca)))),
         )
