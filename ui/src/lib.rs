@@ -171,6 +171,8 @@ mod pipeline;
 pub use graph::{Placement, viewport};
 pub mod render;
 pub mod debug;
+#[allow(unsafe_code)]
+pub mod env;
 
 #[doc(hidden)]
 pub mod __private {
@@ -208,5 +210,6 @@ pub mod prelude {
     pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, each, errored, grid, id_scope, keyed, label, lens, msg, msg_part, msg_text, out_of_flow, portal, presence, Presence, repeat, row, show, switch, text, text_spans, view, when};
     pub use crate::rx::components::{Binding, Control, Disable};
     pub use crate::rx::Text;
+    pub use crate::env;
     pub use crate::rx::{context, look, provide, provide_with, with_design, with_icons, with_icons_as, with_layout, with_region, with_strings, with_strings_as, with_theme, with_theme_edits};
 }

@@ -157,7 +157,7 @@ pub fn with_theme_edits<'b>(edit: impl Into<crate::theme::ThemeEdit>, children: 
 
 /// The subtree theme where an element mounts: a maker, `None` for the
 /// window's.
-pub(super) fn subtree_theme() -> Option<crate::theme::RxTheme> { context::<crate::theme::RxTheme>().map(|t| (*t).clone()) }
+pub(crate) fn subtree_theme() -> Option<crate::theme::RxTheme> { context::<crate::theme::RxTheme>().map(|t| (*t).clone()) }
 
 /// `view` with its own theme, whatever the window's is (a dark card on a
 /// light page): `with_theme(Theme::dark, card)`.

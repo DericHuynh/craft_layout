@@ -158,6 +158,7 @@ pub fn set_locale(locale: Locale) {
         crate::log::warn(alloc::format!("the {locale:?} locale is active: messages show keys or pseudo-text, not translations"));
     }
     LOCALE.with(|cell| cell.set(locale));
+    crate::rx::env::changed(crate::rx::env::Env::Settings);
 }
 
 /// The locale messages are shown in.

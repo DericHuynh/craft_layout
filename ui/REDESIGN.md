@@ -797,6 +797,21 @@ framework is never half-moved:
    gallery's identity test asserts none ships.
 6. **Environment** (3.5): theme first (already reactive through
    `rx::env`), then strings, region, prefs, keymap, layout defaults.
+   *Done 2026-12-04:* `craft_ui::env` (in the prelude): `EnvKey` (a value
+   type and a default), `env::get(cx, Key)` (the nearest value, tracked),
+   `env::set` (the window's, applied on the next settle), `env::provide`
+   (a subtree's) and `env::provide_rule` (a subtree's that follows a
+   cell). An app's keys get all four by implementing `EnvKey`. The kit's
+   keys are `env::{Theme, Locale, Region, Layout, ReducedMotion, Pref(K)}`
+   over their subsystems; the locale, reduced motion and preferences are
+   window-wide (`EnvKey::SUBTREE = false`, so providing one is a compile
+   error), and the locale and layout defaults now re-run their readers
+   when set. `set_theme`, `with_theme`, `set_region`, `with_region`,
+   `set_locale`, `set_layout_defaults`, `with_layout`,
+   `set_reduced_motion` and `set_pref` stay as shorthands for the keys.
+   Left: the locale, preferences and the keymap per subtree (what reads
+   them today reads the window's), and the platform and font sources as
+   keys.
 7. **Regions** (3.3): `for_each` over today's region machinery
    (`region_erased` is already the shared core), then presence and
    virtualization as modifiers.

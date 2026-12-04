@@ -1,0 +1,63 @@
+//! The environment (`craft_ui::env`, REDESIGN 3.5): typed values a window
+//! has and a subtree may override, read in rules and followed.
+
+use craft_ui::env::{self, EnvKey};
+use craft_ui::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Ids { Outer, Inner, Deep, Bump }
+impl Names<kind::Id> for Ids {}
+
+/// An app's own key.
+struct Density;
+impl EnvKey for Density {
+    type Value = u8;
+    fn default() -> u8 { 1 }
+}
+
+fn shown<'b>(id: Ids) -> Element<'b> { text(|cx| format!("{}", env::get(cx, Density))).id(id) }
+
+#[test]
+fn a_key_reads_its_default_the_windows_value_and_the_nearest_provided() {
+    let mut app = Harness::rx(300.0, 200.0, |_| column()
+        .child(shown(Ids::Outer))
+        .child(env::provide(Density, 3, |_| column()
+            .child(shown(Ids::Inner))
+            .child(env::provide(Density, 5, |_| shown(Ids::Deep).into()))
+            .into()))
+        .into());
+    assert_eq!((app.text(Ids::Outer), app.text(Ids::Inner), app.text(Ids::Deep)), ("1".into(), "3".into(), "5".into()), "the default, then the nearest provided");
+    env::set(Density, 2);
+    app.advance(16.0);
+    assert_eq!((app.text(Ids::Outer), app.text(Ids::Inner)), ("2".into(), "3".into()), "the window's value follows; a provided one stays");
+}
+
+#[test]
+fn a_provided_rule_is_followed_below() {
+    let mut app = Harness::rx(300.0, 200.0, |cx| {
+        let level = cx.input(4u8);
+        column()
+            .child(column().id(Ids::Bump).w(px(40.0)).h(px(20.0)).on_click(move |cx| cx[level] += 1))
+            .child(env::provide_rule(Density, move |cx| cx[level], |_| shown(Ids::Inner).into()))
+            .into()
+    });
+    assert_eq!(app.text(Ids::Inner), "4");
+    app.click(Ids::Bump);
+    assert_eq!(app.text(Ids::Inner), "5", "readers below run again");
+}
+
+#[test]
+fn the_kits_keys_follow_their_shorthands() {
+    let mut app = Harness::rx(300.0, 200.0, |_| column()
+        .child(text(|cx| format!("{}", env::get(cx, env::Theme).dark)).id(Ids::Outer))
+        .child(text(|cx| format!("{:?}", env::get(cx, env::Locale))).id(Ids::Inner))
+        .into());
+    assert_eq!(app.text(Ids::Outer), "false");
+    set_theme(Theme::dark());
+    app.advance(16.0);
+    assert_eq!(app.text(Ids::Outer), "true", "set_theme is env::set(Theme, ..)");
+    env::set(env::Theme, std::rc::Rc::new(Theme::light()));
+    app.advance(16.0);
+    assert_eq!(app.text(Ids::Outer), "false");
+    assert_eq!(app.text(Ids::Inner), "Translated");
+}

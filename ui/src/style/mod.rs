@@ -964,6 +964,7 @@ pub fn layout_defaults() -> LayoutDefaults {
 /// laid out again.
 pub fn set_layout_defaults(defaults: LayoutDefaults) {
     crate::graph::with(|graph| graph.set_layout_defaults(defaults));
+    crate::rx::env::changed(crate::rx::env::Env::Settings);
 }
 
 /// What a `with_layout` scope provides in the view scope.

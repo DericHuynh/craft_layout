@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
+Items: 256 function, 209 struct, 114 enum, 37 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-650 items at 808 paths; 0 reachable at more than one path outside the prelude.
+661 items at 830 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -159,6 +159,20 @@ Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **function** `cut_text` — ()
 - **function** `ime_rect` — ()
 - **function** `paste` — (text)
+
+### `craft_ui::env`
+
+- **function** `get` — (cx, key) *(also: `craft_ui::prelude::env::get`)*
+- **function** `provide` — (key, value, children) *(also: `craft_ui::prelude::env::provide`)*
+- **function** `provide_rule` — (_key, rule, children) *(also: `craft_ui::prelude::env::provide_rule`)*
+- **function** `set` — (key, value) *(also: `craft_ui::prelude::env::set`)*
+- **struct** `Layout` — implements: EnvKey *(also: `craft_ui::prelude::env::Layout`)*
+- **struct** `Locale` — implements: EnvKey *(also: `craft_ui::prelude::env::Locale`)*
+- **struct** `Pref` — implements: EnvKey *(also: `craft_ui::prelude::env::Pref`)*
+- **struct** `ReducedMotion` — implements: EnvKey *(also: `craft_ui::prelude::env::ReducedMotion`)*
+- **struct** `Region` — implements: EnvKey *(also: `craft_ui::prelude::env::Region`)*
+- **struct** `Theme` — implements: EnvKey *(also: `craft_ui::prelude::env::Theme`)*
+- **trait** `EnvKey` — items (3): Value, default, SUBTREE *(also: `craft_ui::prelude::env::EnvKey`)*
 
 ### `craft_ui::events`
 

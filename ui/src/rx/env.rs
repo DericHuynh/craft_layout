@@ -20,9 +20,13 @@ pub(crate) enum Env {
     Theme,
     /// The formatting region (`intl::set_region`).
     Region,
+    /// The locale, the layout defaults or reduced motion.
+    Settings,
+    /// An app's own environment value (`craft_ui::env::set`).
+    App,
 }
 
-const COUNT: usize = 4;
+const COUNT: usize = 6;
 
 crate::local::ui_local! {
     /// How many times each value changed: app-wide, shared by every window.
