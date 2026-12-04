@@ -3572,3 +3572,117 @@ mod table {
         assert_eq!(width(&app, "Age"), 20.0, "its minimum");
     }
 }
+
+mod chart {
+    //! GPUI's charts (chart/, plot/): ticks, bands and labels are unit
+    //! tests in `rx::components::chart`; these hover and read them.
+    use super::*;
+
+    const MONTHS: [(&str, f32); 4] = [("Jan", 12.0), ("Feb", 30.5), ("Mar", 22.0), ("Apr", 40.0)];
+
+    fn chart(make: fn() -> Chart<'static, (&'static str, f32)>) -> Harness {
+        Harness::rx(500.0, 400.0, move |_| column().child(div().w(px(400.0)).h(px(240.0)).child(make().label(Text::fixed("Sales")).id(Ids::Area))).into())
+    }
+
+    fn bars() -> Chart<'static, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
+
+    /// `test_plot_hover_readers` and `the_tooltip_reads_the_painted_bar_frame`:
+    /// the row under the pointer shows in a tooltip, and leaving hides it.
+    #[test]
+    fn hovering_a_bar_shows_its_row() {
+        let mut app = chart(bars);
+        let b = app.bounds(Ids::Area);
+        // The plot starts 44 pixels in; four bands share the rest.
+        let band = (400.0 - 44.0 - 8.0) / 4.0;
+        app.hover(Target::Point(b.x + 44.0 + band * 1.5, b.y + 100.0));
+        assert!(app.exists("Feb") && app.exists("30.5"), "{:?}", app.texts());
+        app.hover(Target::Point(b.x + 44.0 + band * 3.5, b.y + 100.0));
+        assert!(app.exists("Apr") && app.exists("40"));
+        app.hover(Target::Point(b.x + 2.0, b.y + 300.0));
+        assert!(!app.exists("Apr"), "gone when the pointer leaves");
+    }
+
+    /// `stores_an_explicit_accessibility_label`: a chart is an image named
+    /// by the app, its rows read as its value.
+    #[test]
+    fn a_chart_is_a_named_image_whose_value_reads_its_rows() {
+        let app = chart(bars);
+        let image = node(&app, Role::Image);
+        assert_eq!(image.name, "Sales");
+        assert_eq!(image.value_text.as_deref(), Some("Jan 12, Feb 30.5, Mar 22, and Apr 40"));
+    }
+
+    /// `test_pie_chart_inner_radius_ratio_follows_the_ring` and the
+    /// legend: a donut's hole is not a slice.
+    #[test]
+    fn a_donut_has_a_legend_and_a_hole() {
+        let mut app = chart(|| Chart::pie(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1).inner_radius(0.6));
+        assert!(["Jan", "Feb", "Mar", "Apr"].iter().all(|m| app.exists(*m)), "a legend entry per slice");
+        let b = app.bounds(Ids::Area);
+        let pie = app.accessibility().into_iter().find(|n| n.role == Role::Image).unwrap().bounds;
+        let _ = b;
+        // The pie's center: no slice there.
+        let center = (pie.x + pie.width / 2.0, pie.y + (pie.height - 24.0) / 2.0);
+        app.hover(Target::Point(center.0, center.1));
+        assert!(!app.exists("30.5"));
+        // Just right of the center, out in the ring: the first slice clockwise
+        // from the top is Jan (12 of 104.5, to about 41 degrees).
+        app.hover(Target::Point(center.0 + 40.0, center.1 - 60.0));
+        assert!(app.exists("12"), "{:?}", app.texts());
+    }
+
+    #[test]
+    fn a_line_and_an_area_show_the_row_under_the_pointer() {
+        for make in [(|| Chart::line(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1)) as fn() -> Chart<'static, (&'static str, f32)>,
+                     || Chart::area(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1)] {
+            let mut app = chart(make);
+            let b = app.bounds(Ids::Area);
+            app.hover(Target::Point(b.x + 44.0 + 87.0 * 2.5, b.y + 100.0));
+            assert!(app.exists("Mar") && app.exists("22"));
+        }
+    }
+}
+
+mod chart_more {
+    //! GPUI's candlestick, radar and sankey charts.
+    use super::*;
+
+    #[test]
+    fn a_candlestick_reads_each_day_and_paints_up_and_down_days() {
+        const DAYS: [(&str, [f32; 4]); 3] = [("Mon", [100.0, 110.0, 95.0, 108.0]), ("Tue", [108.0, 112.0, 101.0, 102.0]), ("Wed", [102.0, 120.0, 100.0, 118.0])];
+        let mut app = Harness::rx(500.0, 400.0, |_| column().child(div().w(px(400.0)).h(px(240.0)).child(
+            Chart::candlestick(|_| DAYS.to_vec(), |_, d: &(&str, [f32; 4])| Text::data(d.0), |d| d.1).label(Text::fixed("Prices")).id(Ids::Area))).into());
+        assert_eq!(node(&app, Role::Image).value_text.as_deref(), Some("Mon 108, Tue 102, and Wed 118"), "each day's close");
+        let b = app.bounds(Ids::Area);
+        app.hover(Target::Point(b.x + 44.0 + 116.0 * 1.5, b.y + 100.0));
+        assert!(app.exists("Tue") && app.exists("102"));
+    }
+
+    /// `test_radar_chart_builder` and `test_radar_chart_hovered_index`.
+    #[test]
+    fn a_radar_reads_the_spoke_nearest_the_pointer() {
+        const SKILLS: [(&str, f32); 4] = [("Speed", 80.0), ("Power", 60.0), ("Range", 40.0), ("Armor", 90.0)];
+        let mut app = Harness::rx(500.0, 400.0, |_| column().child(div().w(px(300.0)).h(px(300.0)).child(
+            Chart::radar(|_| SKILLS.to_vec(), |_, s: &(&str, f32)| Text::data(s.0), |s| s.1).label(Text::fixed("Skills")).id(Ids::Area))).into());
+        let b = app.bounds(Ids::Area);
+        let (cx, cy) = (b.x + 150.0, b.y + 150.0 - 0.0);
+        // The first spoke points up, the second right.
+        app.hover(Target::Point(cx + 3.0, cy - 60.0));
+        assert!(app.exists("Speed") && app.exists("80"), "{:?}", app.texts());
+        app.hover(Target::Point(cx + 60.0, cy + 3.0));
+        assert!(app.exists("Power") && app.exists("60"));
+    }
+
+    #[test]
+    fn a_sankey_reads_its_flows_and_a_node_under_the_pointer() {
+        let mut app = Harness::rx(600.0, 400.0, |_| column().child(div().w(px(500.0)).h(px(240.0)).child(
+            Sankey::new(|_| vec![("Visits", "Signups", 30.0f32), ("Visits", "Bounced", 70.0), ("Signups", "Paid", 12.0)], |_, n: &&str| Text::data(*n)).label(Text::fixed("Funnel")).id(Ids::Area))).into());
+        let image = node(&app, Role::Image);
+        assert_eq!(image.name, "Funnel");
+        assert_eq!(image.value_text.as_deref(), Some("Visits → Signups 30, Visits → Bounced 70, and Signups → Paid 12"));
+        let b = app.bounds(Ids::Area);
+        // The first node stands at the left of the plot, the whole height.
+        app.hover(Target::Point(b.x + 72.0 + 6.0, b.y + 120.0));
+        assert!(app.exists("Visits") && app.exists("100"), "{:?}", app.texts());
+    }
+}

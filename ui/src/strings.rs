@@ -1276,6 +1276,8 @@ pub enum KitMessage in kit_message_views {
     /// How a table's column sorts, read with its heading.
     SortedAscending => "sorted ascending",
     SortedDescending => "sorted descending",
+    /// A chart's name unless the app gives one.
+    Chart => "Chart",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

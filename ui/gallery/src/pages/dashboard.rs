@@ -40,6 +40,21 @@ pub enum DashboardMsg in dashboard_msg_views {
     Api => "api",
     Web => "web",
     Worker => "worker",
+    Signups => "Signups",
+    Sources => "Traffic sources",
+    ThisMonth => "This month",
+    Search => "Search",
+    Direct => "Direct",
+    Social => "Social",
+    Referral => "Referral",
+    Stock => "Share price",
+    ThisWeek => "This week",
+    Health => "Service health",
+    Funnel => "Signup funnel",
+    Visits => "Visits",
+    Trials => "Trials",
+    Paid => "Paid",
+    Left => "Left",
 }
 }
 
@@ -105,6 +120,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .item(card().child(card_title(M::MonthlyVolume, Tag::new(M::TwelveMonths).info())).child(chart(series)), |it| it.grow(3.0).flex_basis(px(320.0)))
                 .item(rx::div().child(dark_card()), |it| it.flex_1().flex_basis(px(288.0))),
         )
+        .child(trends(series))
+        .child(more_charts())
         .into()
 }
 
@@ -134,23 +151,49 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
         )
 }
 
-/// Bars painted from the series; they repaint when it or the size change.
+/// The series as bars, a month each; they redraw when it or the size
+/// change, and the pointer reads a month.
 fn chart<'b>(series: &'b rx::Derived<'static, Vec<f32>>) -> rx::Element<'b> {
-    rx::div().h_48().w_full().paint(move |cx, c, bounds| {
-        let values = &cx[series];
-        let gap = 8.0;
-        let width = (bounds.width - gap * (values.len() as f32 - 1.0)) / values.len() as f32;
-        for (i, value) in values.iter().enumerate() {
-            let height = bounds.height * value / 100.0;
-            let x = i as f32 * (width + gap);
-            c.move_to(x, bounds.height)
-                .line_to(x, bounds.height - height)
-                .line_to(x + width, bounds.height - height)
-                .line_to(x + width, bounds.height)
-                .close()
-                .fill(if i % 3 == 2 { rgb(0xec4899) } else { rgb(0x6366f1) });
-        }
-    })
+    use rx::components::Chart;
+    rx::div().h_48().w_full().child(Chart::bar(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| (v * 10.0).round() / 10.0)
+        .color(|&(month, _)| if month % 3 == 2 { rgb(0xec4899).into() } else { rgb(0x6366f1).into() })
+        .label(M::MonthlyVolume))
+}
+
+/// The name of month `index` (from 0) of a year, the region's way.
+fn month_name(index: usize) -> Text {
+    let day = craft_ui::intl::Date::new(2026, index as u8 + 1, 1).unwrap_or_else(|| unreachable!("a month of 2026"));
+    Text::from(craft_ui::strings::KitMessage::Formatted(craft_ui::intl::date_part(day, craft_ui::intl::DatePart::Month { short: true })))
+}
+
+/// A week of prices, the service's health and the signup funnel.
+fn more_charts<'b>() -> rx::Element<'b> {
+    use crate::ui::rx::{card, card_title};
+    use rx::components::{Chart, Sankey, Tag};
+    let days: [(u8, [f32; 4]); 5] = [(0, [120.0, 128.0, 118.0, 126.0]), (1, [126.0, 131.0, 121.0, 123.0]), (2, [123.0, 125.0, 112.0, 115.0]), (3, [115.0, 124.0, 113.0, 122.0]), (4, [122.0, 133.0, 121.0, 131.0])];
+    // 2026-01-05 was a Monday.
+    let weekday = |d: u8| Text::from(craft_ui::strings::KitMessage::Formatted(craft_ui::intl::date_part(craft_ui::intl::Date::new(2026, 1, 5 + d).unwrap_or_else(|| unreachable!("a January day")), craft_ui::intl::DatePart::Weekday)));
+    let health = [(M::Revenue, 72.0f32), (M::ActiveUsers, 88.0), (M::ResponseTime, 64.0), (M::Uptime, 96.0)];
+    let funnel = [(M::Visits, M::Trials, 420.0f32), (M::Visits, M::Left, 580.0), (M::Trials, M::Paid, 160.0), (M::Trials, M::Left, 260.0)];
+    rx::row().gap_4().flex_wrap().items_start()
+        .item(card().child(card_title(M::Stock, Tag::new(M::ThisWeek).info()))
+            .child(rx::div().h_48().w_full().child(Chart::candlestick(move |_| days.to_vec(), move |_, &(d, _): &(u8, [f32; 4])| weekday(d), |&(_, ohlc)| ohlc).label(M::Stock))), |it| it.flex_1().flex_basis(px(288.0)))
+        .item(card().child(card_title(M::Health, Tag::new(M::ThisMonth).info()))
+            .child(rx::div().h(px(240.0)).w_full().child(Chart::radar(move |_| health.to_vec(), |_, (m, _): &(M, f32)| m.clone(), |&(_, v)| v).label(M::Health))), |it| it.flex_1().flex_basis(px(288.0)))
+        .item(card().child(card_title(M::Funnel, Tag::new(M::ThisMonth).info()))
+            .child(rx::div().h(px(240.0)).w_full().child(Sankey::new(move |_| funnel.to_vec(), |_, m: &M| m.clone()).label(M::Funnel))), |it| it.grow(2.0).flex_basis(px(360.0)))
+}
+
+/// Signups over the year, and where visitors came from.
+fn trends<'b>(series: &'b rx::Derived<'static, Vec<f32>>) -> rx::Element<'b> {
+    use crate::ui::rx::{card, card_title};
+    use rx::components::{Chart, Tag};
+    let sources = [(M::Search, 46.0f32), (M::Direct, 28.0), (M::Social, 16.0), (M::Referral, 10.0)];
+    rx::row().gap_4().flex_wrap().items_start()
+        .item(card().child(card_title(M::Signups, Tag::new(M::TwelveMonths).info()))
+            .child(rx::div().h_48().w_full().child(Chart::area(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| ((100.0 - v) * 4.0).round()).label(M::Signups))), |it| it.grow(3.0).flex_basis(px(320.0)))
+        .item(card().child(card_title(M::Sources, Tag::new(M::ThisMonth).info()))
+            .child(rx::div().h(px(220.0)).w_full().child(Chart::pie(move |_| sources.to_vec(), |_, (source, _): &(M, f32)| source.clone(), |&(_, share)| share).inner_radius(0.6).label(M::Sources))), |it| it.flex_1().flex_basis(px(288.0)))
 }
 
 /// A subtree with its own theme: dark here whatever the window's is.
