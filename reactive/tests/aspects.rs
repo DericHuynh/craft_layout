@@ -157,7 +157,7 @@ fn an_entrys_field_is_tracked_alone() {
 /// An entry's cells from a `Scratch` write a field alone, as a row's own
 /// cells would, and make no nodes.
 #[test]
-fn an_entry_from_scratch_writes_its_field_alone() {
+fn an_entry_asked_for_again_writes_its_field_alone() {
     let (title_runs, body_runs) = (Cell::new(0), Cell::new(0));
     root(|cx| {
         let notes = cx.keyed::<u32, Note>();
@@ -168,12 +168,28 @@ fn an_entry_from_scratch_writes_its_field_alone() {
         let _ = (cx[title].clone(), cx[body]);
         let before = cx.__node_count();
         for _ in 0..3 {
-            let scratch = craft_reactive::Scratch::new();
-            let n = scratch.entry(notes, 1);
+            let n = cx.entry(notes, 1);
             cx[n.body].push_str("ab");
         }
         assert_eq!((cx[title].clone(), cx[body]), ("Groceries".into(), 6));
         assert_eq!((title_runs.get(), body_runs.get()), (1, 2), "the body's reader alone");
-        assert_eq!(cx.__node_count(), before, "scratch cells make no nodes");
+        assert_eq!(cx.__node_count(), before, "an entry's cells make no nodes");
+    });
+}
+
+#[test]
+fn an_entry_s_cells_are_made_once_and_asked_for_anywhere() {
+    root(|cx| {
+        let notes = cx.keyed::<u32, Note>();
+        cx.insert(notes, 1, note("Groceries"));
+        let first = cx.entry(notes, 1);
+        let again = cx.entry(notes, 1);
+        assert!(core::ptr::eq(first, again), "the same cells each time");
+        // In a rule, where the context only reads.
+        let title = cx.derive(move |cx| cx[cx.entry(notes, 1).title].clone());
+        assert_eq!(cx[title], "Groceries");
+        cx[first.title] = "Errands".into();
+        assert_eq!(cx[title], "Errands");
+        assert_eq!(cx[first].title, "Errands", "the whole entry, as a place");
     });
 }

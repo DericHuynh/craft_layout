@@ -328,8 +328,7 @@ fn set_children(cx: &mut rx::Ctx, env: &Env, parent: u32, f: impl FnOnce(&mut Ve
         f(&mut cx[env.doc.roots]);
     } else if cx.get(env.shapes, &parent).is_some() {
         // The parent's children alone: its other fields' rules do not run.
-        let scratch = rx::Scratch::new();
-        let p = scratch.entry(env.shapes, parent);
+        let p = cx.entry(env.shapes, parent);
         f(&mut cx[p.children]);
     }
 }

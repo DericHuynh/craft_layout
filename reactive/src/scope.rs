@@ -485,18 +485,9 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
     /// ([`Cx::model`]): its fields are handles of their own.
     pub fn model<T: crate::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, crate::Input<'s, T>> {
         let whole = self.input(value);
-        let mut arena = crate::Arena::new(&mut self.rec().owned);
-        let cells = T::cells(whole, &mut arena);
-        arena.keep(cells)
-    }
-
-    /// A collection entry as its model's cells, owned by this scope
-    /// ([`Cx::entry`]): a list row's handles to its own record's fields.
-    pub fn entry<K: Ord + Clone + 's, V: crate::Model + 's>(&mut self, keyed: &'b crate::Keyed<'s, K, V>, key: K) -> &'b V::Cells<'b, crate::Entry<'b, 's, K, V>> {
-        let mut arena = crate::Arena::new(&mut self.rec().owned);
-        let entry = arena.keep(crate::Entry::new(keyed, key));
-        let cells = V::cells(entry, &mut arena);
-        arena.keep(cells)
+        let mut store = crate::Store::new(&mut self.rec().owned);
+        let cells = T::cells(whole, &mut store);
+        store.keep(cells)
     }
 
     /// A value owned by this scope, handed out as `&'b`: a closure or

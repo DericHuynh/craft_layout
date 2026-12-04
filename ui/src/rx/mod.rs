@@ -115,7 +115,7 @@ use alloc::rc::Rc;
 use core::ptr::NonNull;
 use craft_reactive::{Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
-pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, Scratch, lens, model};
+pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens, model};
 /// Which key is chosen, read per key ([`Ui::selector`]).
 pub type Selector<'b, K> = craft_reactive::Selector<'b, 'static, K>;
 

@@ -948,15 +948,19 @@ framework is never half-moved:
     list ends (a virtual list scrolled through 100,000 rows), or free it
     while a parent cell may still hold a row's handle; the per-scope brand
     is what makes disposal safe (section 6: compile-time lifetimes).
-    *Left: cells by value.* Model cells are `Copy` already; what holds
-    them to an arena is that a field handle is a reference into its place
-    (`&Part<Entry, F>`), and `cx[handle]` is `Index<&H>` for every handle.
-    By-value field handles need indexing over one `AsPlace` trait (a
-    reference to a cell, or a part by value) on `Cx`, `Scoped` and `Ui`,
-    and an entry by value needs `K: Copy` to stay `Copy` (it holds its
-    key; a slot index would go stale when a key is removed and its slot
-    reused). With that, `cx.entry` works in a rule or a handler and
-    `Scratch` and `Arena` go.
+    *Cells done 2026-12-04, not by value:* by-value field handles were
+    built and backed out. A second `Index` impl on `Cx` stops the compiler
+    reborrowing `&*cell`, so `cx.derive(|cx| cx[a])` (no `move`) no longer
+    compiles, and reading a whole model needed a `.whole` field that could
+    alias an app's own field (the design page has one). Instead a
+    collection keeps one place per key it hands out (`Keyed::entry`, the
+    same `&Entry` each time) and makes that key's model cells once, kept
+    with the place and freed with the collection. So `cx.entry(notes, id)`
+    takes `&self` and works in a rule, a handler or a row, returns the same
+    `&Cells` each time, and allocates once per key, not per row; `Scratch`
+    is gone (the design page's handler uses `cx.entry`); `cx[app]` and
+    `cx[note]` still read the whole. The store that keeps nested cells is
+    internal (`Store`, doc-hidden). Tests: `reactive/tests/aspects.rs`.
 11. **Hosts on `Input`** (3.8): `Harness` and `WebApp` over `send`, then
     record and replay.
     *Done 2026-12-04:* `input::Input` gained a device's inputs

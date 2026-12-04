@@ -748,6 +748,7 @@ pub struct Part<P, F> {
     _field: PhantomData<fn() -> F>,
 }
 
+
 impl<'s, T: 's, P: Place<'s, Value = T>, F: FieldOf<T>> Place<'s> for Part<P, F> {
     type Value = F::Value;
     fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a F::Value { self.read_aspects(cx, __aspect_range(Place::aspect_base(self), F::WIDTH)) }
@@ -769,8 +770,10 @@ impl<'s, T: 's, P: PlaceMut<'s, Value = T>, F: FieldOf<T>> PlaceMut<'s> for Part
 }
 
 /// A handle whose fields can be projected: a cell's into [`Field`]s, a
-/// place's (a collection entry) into [`Part`]s. [`model!`]'s cells are
-/// built over either.
+/// place's (a collection entry) into [`Part`]s. Each projection is the
+/// handle itself seen as its field (both are `repr(transparent)`), so it
+/// costs nothing and needs no storage. [`model!`]'s cells are built over
+/// either.
 pub trait Project {
     /// This handle's field `F`.
     type Proj<F>: Project;
@@ -889,70 +892,6 @@ fn select<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Inp
     *PlaceMut::write_in(&Masked { handle: chosen, aspects: bits }, cx) = new;
 }
 
-/// Short-lived handles: an entry's cells kept until this drops, for code
-/// that holds no handle to a record (a handler editing one field of a
-/// parent by its key). The cells borrow it, so they cannot outlive it, and
-/// it frees them when it goes, where [`Cx::entry`] keeps its cells as
-/// long as the scope.
-///
-/// ```
-/// # use craft_reactive::{model, root, Scratch};
-/// # model! { #[derive(Clone, PartialEq)] pub struct Note: NoteCells { pub title: String, pub tags: Vec<String> } }
-/// root(|cx| {
-///     let notes = cx.keyed::<u32, Note>();
-///     cx.insert(notes, 1, Note { title: "Ideas".into(), tags: vec![] });
-///     let scratch = Scratch::new();
-///     let note = scratch.entry(notes, 1);
-///     cx[note.tags].push("draft".into()); // the tags' readers alone
-///     assert_eq!(cx[note.tags], ["draft"]);
-/// });
-/// ```
-#[derive(Default)]
-pub struct Scratch { owned: core::cell::RefCell<Vec<Owned>> }
-
-impl Scratch {
-    /// An empty one.
-    pub fn new() -> Self { Scratch::default() }
-    /// Entry `key` of `keyed` as its model's cells, as [`Cx::entry`] gives
-    /// them.
-    pub fn entry<'h, 's: 'h, K: Ord + Clone + 's, V: Model + 's>(&'h self, keyed: &'h Keyed<'s, K, V>, key: K) -> V::Cells<'h, Entry<'h, 's, K, V>> {
-        let mut owned = self.owned.borrow_mut();
-        let mut arena: Arena<'_, 'h> = Arena::new(&mut owned);
-        let entry = arena.keep(Entry::new(keyed, key));
-        V::cells(entry, &mut arena)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // Newest first, as a scope frees what it kept.
-        for o in core::mem::take(self.owned.get_mut()).into_iter().rev() {
-            // SAFETY: each was boxed by `Arena::keep` and is dropped once;
-            // the cells pointing into them borrowed `self`, so they are gone.
-            unsafe { (o.drop)(o.ptr) }
-        }
-    }
-}
-
-/// Where a model's cells are kept: with the root or the scope that made
-/// them ([`Cx::model`], [`Scoped::model`](crate::Scoped::model)).
-pub struct Arena<'a, 'h> {
-    owned: &'a mut Vec<Owned>,
-    _h: PhantomData<&'h ()>,
-}
-
-impl<'a, 'h> Arena<'a, 'h> {
-    pub(crate) fn new(owned: &'a mut Vec<Owned>) -> Self { Arena { owned, _h: PhantomData } }
-    /// `value`, kept as long as `'h`.
-    pub fn keep<X: 'h>(&mut self, value: X) -> &'h X {
-        let ptr = Box::into_raw(Box::new(value));
-        self.owned.push(Owned { ptr: ptr as *mut u8, drop: drop_box::<X> });
-        // SAFETY: freed with the root or scope that owns `owned`, which
-        // outlives `'h`.
-        unsafe { &*ptr }
-    }
-}
-
 /// Declares a struct as a model: `cx.model(value)` makes a cell of it
 /// whose fields are handles of their own: `cx[app.title]` reads the title
 /// and tracks it alone, `cx[app.count] += 1` marks only `count`, and
@@ -1029,9 +968,9 @@ macro_rules! model {
         impl $crate::Model for $name {
             const LEAVES: u32 = $crate::__sum($name::__FIELD_WIDTHS);
             type Cells<'h, C: $crate::Project + 'h> = $cells<'h, C> where Self: 'h;
-            fn cells<'h, C: $crate::Project + 'h>(whole: &'h C, arena: &mut $crate::Arena<'_, 'h>) -> $cells<'h, C> where Self: 'h {
-                let _ = &arena;
-                $cells { $($field: $crate::__model_make!([$($kind)?] whole, arena, $name, $ty, $field),)* __whole: whole }
+            fn cells<'h, C: $crate::Project + 'h>(whole: &'h C, store: &mut $crate::Store<'_, 'h>) -> $cells<'h, C> where Self: 'h {
+                let _ = &store;
+                $cells { $($field: $crate::__model_make!([$($kind)?] whole, store, $name, $ty, $field),)* __whole: whole }
             }
         }
 
@@ -1046,6 +985,7 @@ macro_rules! model {
             fn write_in<'a, 'env>(&self, cx: &'a mut $crate::Cx<'s, 'env>) -> &'a mut $name { $crate::PlaceMut::write_in(self.__whole, cx) }
             fn write_aspects<'a, 'env>(&self, cx: &'a mut $crate::Cx<'s, 'env>, aspects: $crate::Aspects) -> &'a mut $name { $crate::PlaceMut::write_aspects(self.__whole, cx, aspects) }
         }
+
     };
 }
 
@@ -1070,13 +1010,12 @@ macro_rules! __model_cell {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_make {
-    ([] $whole:ident, $arena:ident, $name:ident, $ty:ty, $field:ident) => {
+    ([] $whole:ident, $store:ident, $name:ident, $ty:ty, $field:ident) => {
         $crate::Project::project::<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole)
     };
-    ([model] $whole:ident, $arena:ident, $name:ident, $ty:ty, $field:ident) => {{
-        let field = $crate::Project::project::<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole);
-        let inner = <$ty as $crate::Model>::cells(field, $arena);
-        $arena.keep(inner)
+    ([model] $whole:ident, $store:ident, $name:ident, $ty:ty, $field:ident) => {{
+        let inner = <$ty as $crate::Model>::cells($crate::Project::project::<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole), $store);
+        $store.keep(inner)
     }};
 }
 
@@ -1088,8 +1027,30 @@ pub trait Model: Sized {
     /// The handles: one per field (a nested model's, its cells), and the
     /// whole, over a cell or field `C` of the model.
     type Cells<'h, C: Project + 'h>: Copy where Self: 'h;
-    /// The handles of `whole`, nested cells kept in `arena`.
-    fn cells<'h, C: Project + 'h>(whole: &'h C, arena: &mut Arena<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
+    /// The handles of `whole`: a reference to each field's handle (which
+    /// is `whole` itself seen as that field), nested models' cells kept in
+    /// `store` with their parent's.
+    fn cells<'h, C: Project + 'h>(whole: &'h C, store: &mut Store<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
+}
+
+/// Where a model's cells are kept: with the cell's scope ([`Cx::model`]),
+/// or with a collection's place for the key ([`Cx::entry`]).
+#[doc(hidden)]
+pub struct Store<'a, 'h> {
+    owned: &'a mut Vec<Owned>,
+    _h: PhantomData<&'h ()>,
+}
+
+impl<'a, 'h> Store<'a, 'h> {
+    pub(crate) fn new(owned: &'a mut Vec<Owned>) -> Self { Store { owned, _h: PhantomData } }
+    /// `value`, kept as long as `'h`.
+    pub fn keep<X: 'h>(&mut self, value: X) -> &'h X {
+        let ptr = Box::into_raw(Box::new(value));
+        self.owned.push(owned_box(ptr));
+        // SAFETY: freed with the scope or place that owns `owned`, which
+        // outlives `'h`.
+        unsafe { &*ptr }
+    }
 }
 
 /// A handle that can be written: [`Input`], [`Writable`], and their
@@ -1256,6 +1217,9 @@ pub struct Keyed<'s, K, V> {
     /// Which slots changed when, kept once someone asks
     /// ([`Cx::changed_since`]).
     log: RefCell<Option<ChangeLog>>,
+    /// The places handed out for keys ([`Keyed::entry`]): one per key,
+    /// boxed so each stays where it is, freed with the collection.
+    places: RefCell<BTreeMap<K, Box<EntryPlace<K>>>>,
     _brand: Invariant<'s>,
 }
 
@@ -1316,7 +1280,7 @@ impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {
 impl<'s, K, V> Keyed<'s, K, V> {
     fn empty(structure: u32, changes: u32) -> Self {
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
-        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), _brand: PhantomData }
+        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), _brand: PhantomData }
     }
 }
 
@@ -1329,6 +1293,43 @@ impl<'s, K, V> OwnedNodes for Keyed<'s, K, V> {
         nodes.extend(self.absent.borrow().values().copied());
         nodes.extend(self.driver);
         nodes
+    }
+}
+
+impl<'s, K: Ord + Clone, V> Keyed<'s, K, V> {
+    /// Entry `key` as a place that stays put: the same one each time it is
+    /// asked for, so its model's cells ([`Cx::entry`]) are references to it
+    /// and need nothing kept for them. One per key asked for, freed with
+    /// the collection (a key removed keeps its place, which then panics
+    /// when read, as any entry of an absent key does).
+    pub fn entry<'h>(&'h self, key: K) -> &'h Entry<'h, 's, K, V> {
+        let mut places = self.places.borrow_mut();
+        let place: *const EntryPlace<K> = &**places.entry(key.clone()).or_insert_with(|| Box::new(EntryPlace { keyed: self as *const Self as *const u8, key, cells: core::cell::Cell::new(core::ptr::null()), owned: RefCell::new(Vec::new()) }));
+        // SAFETY: an `EntryPlace` has an `Entry`'s layout (both `repr(C)`,
+        // a pointer where the reference is), and its pointer is this
+        // collection. It is boxed and never removed or moved until the
+        // collection drops, which `'h` ends before.
+        unsafe { &*(place as *const Entry<'h, 's, K, V>) }
+    }
+}
+
+impl<'s, K: Ord + Clone, V: Model> Keyed<'s, K, V> {
+    /// Entry `key`'s model cells, made the first time and kept with its
+    /// place ([`Cx::entry`]).
+    pub(crate) fn cells<'h>(&'h self, key: K) -> &'h V::Cells<'h, Entry<'h, 's, K, V>> where V: 'h {
+        let entry = self.entry(key);
+        // SAFETY: an `Entry` handed out by `entry` is its `EntryPlace`.
+        let place = unsafe { &*(entry as *const Entry<'h, 's, K, V> as *const EntryPlace<K>) };
+        if place.cells.get().is_null() {
+            let mut owned = place.owned.borrow_mut();
+            let mut store = Store::new(&mut owned);
+            let cells = V::cells(entry, &mut store);
+            let kept: *const V::Cells<'h, Entry<'h, 's, K, V>> = store.keep(cells);
+            place.cells.set(kept as *const u8);
+        }
+        // SAFETY: made for this key's place with this `V` (a collection has
+        // one), kept until the collection drops, which `'h` ends before.
+        unsafe { &*(place.cells.get() as *const V::Cells<'h, Entry<'h, 's, K, V>>) }
     }
 }
 
@@ -1972,20 +1973,21 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// own: `cx[app.title]` tracks the title alone; `cx[app]` is the whole.
     pub fn model<T: Model + 's>(&mut self, value: T) -> &'s T::Cells<'s, Input<'s, T>> {
         let whole = self.input(value);
-        let mut arena = Arena::new(&mut self.owned);
-        let cells = T::cells(whole, &mut arena);
-        arena.keep(cells)
+        let mut store = Store::new(&mut self.owned);
+        let cells = T::cells(whole, &mut store);
+        store.keep(cells)
     }
 
     /// Entry `key` of `keyed`, whose values are a [`model!`] struct, as
     /// that model's cells: `cx[note.title]` reads that note's title and
     /// tracks it alone; `cx[note.title] = ..` marks it alone. Indexing it
     /// with the key absent panics, as an [`Entry`].
-    pub fn entry<K: Ord + Clone + 's, V: Model + 's>(&mut self, keyed: &'s Keyed<'s, K, V>, key: K) -> &'s V::Cells<'s, Entry<'s, 's, K, V>> {
-        let mut arena = Arena::new(&mut self.owned);
-        let entry = arena.keep(Entry::new(keyed, key));
-        let cells = V::cells(entry, &mut arena);
-        arena.keep(cells)
+    ///
+    /// Asked for anywhere (a rule, a handler, a row): the collection makes
+    /// a key's cells once, the first time, and keeps them with that key's
+    /// place ([`Keyed::entry`]), so asking again costs a lookup.
+    pub fn entry<'h, K: Ord + Clone + 's, V: Model + 's>(&self, keyed: &'h Keyed<'s, K, V>, key: K) -> &'h V::Cells<'h, Entry<'h, 's, K, V>> {
+        keyed.cells(key)
     }
 
     /// The key `source` chooses, read per key ([`Selector`]): a list's
@@ -2708,7 +2710,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let (changes, changes_flag) = self.new_flag(driver);
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
         let flags = UnsafeCell::new(alloc::vec![structure_flag, changes_flag]);
-        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), _brand: PhantomData });
+        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), _brand: PhantomData });
         // SAFETY: as in `input`.
         (driver, unsafe { &*ptr })
     }
@@ -3798,10 +3800,35 @@ impl<'s, H: Write<'s> + ?Sized> PlaceMut<'s> for H {
 /// write it (as [`Cx::get_mut`]). Indexing an entry whose key is absent
 /// panics: an entry is for something that knows its key is there (a list
 /// row, kept while its key is).
+#[repr(C)]
 pub struct Entry<'h, 's, K, V> {
     keyed: &'h Keyed<'s, K, V>,
     key: K,
 }
+
+/// An [`Entry`] as its collection keeps it ([`Keyed::entry`]): the same
+/// layout, with no lifetimes for the collection's type to carry.
+#[repr(C)]
+struct EntryPlace<K> {
+    keyed: *const u8,
+    key: K,
+    /// The key's model cells once asked for ([`Cx::entry`]), and what they
+    /// keep, freed with the place.
+    cells: core::cell::Cell<*const u8>,
+    owned: RefCell<Vec<Owned>>,
+}
+
+impl<K> Drop for EntryPlace<K> {
+    fn drop(&mut self) {
+        // Newest first, as a scope frees what it kept.
+        for o in core::mem::take(self.owned.get_mut()).into_iter().rev() {
+            // SAFETY: each was boxed by `Store::keep` and is dropped once;
+            // the cells pointing into them go with the collection.
+            unsafe { (o.drop)(o.ptr) }
+        }
+    }
+}
+
 
 impl<'h, 's, K, V> Entry<'h, 's, K, V> {
     /// The entry `key` of `keyed`.
@@ -3877,6 +3904,8 @@ impl<'a, 's, 'env, H: PlaceMut<'s> + ?Sized> IndexMut<&'a H> for Cx<'s, 'env> {
     #[inline]
     fn index_mut(&mut self, place: &H) -> &mut H::Value { place.write_in(self) }
 }
+
+
 
 impl<'s, 'env> Drop for Cx<'s, 'env> {
     fn drop(&mut self) {
