@@ -4,6 +4,7 @@ pub mod controls;
 pub mod dashboard;
 pub mod data;
 pub mod lists;
+pub mod notebook;
 pub mod overlays;
 pub mod reactive;
 pub mod tasks;

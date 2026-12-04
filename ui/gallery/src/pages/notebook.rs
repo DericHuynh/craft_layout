@@ -1,0 +1,351 @@
+//! A notes app on one nested model (`model!`): the notes, the editor's
+//! settings, the sync state and the view, each a field the app's
+//! components bind to directly (`Toggle::new(nb.editor.wrap)`,
+//! `Dialog::new(nb.view.settings)`). Beside it, an inspector counts how
+//! often each panel's rule runs, reading fields (`cx[nb.sync.pending]`) or,
+//! switched over, the whole model (`cx[nb].sync.pending`): the case for
+//! field tracking, measured.
+
+use crate::ui::t;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::Cell;
+use craft_ui::components::{IconName, Size};
+use craft_ui::prelude::*;
+use craft_ui::rx;
+use craft_ui::rx::model;
+use craft_ui::tasks::sleep;
+
+/// The ids this file names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[allow(dead_code)]
+pub enum Nb {
+    Search,
+    Note(usize),
+    NewNote,
+    Title,
+    Body,
+    Preview,
+    Wrap,
+    Spellcheck,
+    Sidebar,
+    Size,
+    Settings,
+    Online,
+    Whole,
+    Runs(usize),
+    Status,
+}
+
+impl craft_ui::name::IdKey for Nb {}
+
+craft_ui::messages! {
+/// What the Notebook page says.
+pub enum NotebookMsg in notebook_msg_views {
+    Title => "Notebook",
+    Subtitle => "A notes app on one nested model: every control binds to a field of it, and each panel reads only the fields it shows.",
+    AppTitle => "Notes",
+    Search => "Search notes",
+    NewNote => "New note",
+    Untitled => "Untitled",
+    NoteTitle => "Title",
+    NoteBody => "Note",
+    Empty => "Nothing written yet.",
+    NoMatches => "No notes match.",
+    Wrap => "Wrap",
+    Spellcheck => "Spellcheck",
+    Sidebar => "Sidebar",
+    Settings => "Settings",
+    SettingsNote => "Each setting below is a field of the notebook's model; the toolbar and the status bar follow it.",
+    Online => "Sync online",
+    TextSize => "Text size",
+    SizeOf(u32) => "{0} px",
+    Wrapping => "wrapping",
+    OneLine => "one line",
+    Words(usize) => "{0} words",
+    Unsaved(u32) => "{0} unsaved",
+    Saved(u32) => "{0} saved",
+    Offline => "Offline",
+    Checked(u32) => "Checked {0}×",
+    SpellOn => "Spellcheck on",
+    Inspector => "Rule runs",
+    InspectorNote => "How often each panel's rule has run. Read by field, typing in the search runs the list alone, and the sync check every 1.2 s the status bar alone. Read as a whole model, every write to it runs every panel.",
+    ReadWhole => "Read the whole model",
+    ListPanel => "List",
+    EditorPanel => "Preview",
+    ToolbarPanel => "Toolbar",
+    StatusPanel => "Status bar",
+    Runs(u32) => "{0}",
+    Reset => "Reset counts",
+    // Starter notes.
+    Groceries => "Groceries",
+    GroceriesBody => "Eggs, flour, two lemons and something green for Sunday.",
+    Ideas => "Talk ideas",
+    IdeasBody => "Fine-grained reactivity without proxies: fields as handles, models nested inside models, and what it costs when you read the whole thing.",
+    Trip => "Trip to Lisbon",
+    TripBody => "Tram 28 early, before the crowds. Pastéis in Belém. Book the fado place on Thursday.",
+}
+}
+
+use NotebookMsg as M;
+
+model! {
+    /// How the editor shows a note.
+    #[derive(Clone, PartialEq)]
+    pub struct Editor: EditorCells { pub wrap: bool, pub size: f32, pub spellcheck: bool }
+}
+
+model! {
+    /// The notebook's sync with its server: edits not yet saved, saves, and
+    /// how many times it has checked.
+    #[derive(Clone, PartialEq)]
+    pub struct Sync: SyncCells { pub pending: u32, pub saved: u32, pub checked: u32, pub online: bool }
+}
+
+model! {
+    /// What the window shows.
+    #[derive(Clone, PartialEq)]
+    pub struct Window: WindowCells { pub search: String, pub sidebar: bool, pub settings: bool }
+}
+
+model! {
+    /// The whole app's state.
+    #[derive(Clone, PartialEq)]
+    pub struct Notebook: NotebookCells {
+        pub notes: Vec<Note>,
+        pub selected: usize,
+        #[model] pub editor: Editor,
+        #[model] pub sync: Sync,
+        #[model] pub view: Window,
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Note { pub title: String, pub body: String }
+
+fn starter() -> Notebook {
+    let note = |title, body| Note { title: t(title), body: t(body) };
+    Notebook {
+        notes: alloc::vec![note(M::Ideas, M::IdeasBody), note(M::Groceries, M::GroceriesBody), note(M::Trip, M::TripBody)],
+        selected: 0,
+        editor: Editor { wrap: true, size: 15.0, spellcheck: false },
+        sync: Sync { pending: 0, saved: 0, checked: 0, online: true },
+        view: Window { search: String::new(), sidebar: true, settings: false },
+    }
+}
+
+/// How often the sync checks in, milliseconds.
+const SYNC_EVERY: f64 = 1200.0;
+
+/// The model's cells, as the page holds them.
+type Cells<'b> = NotebookCells<'b, rx::Input<'static, Notebook>>;
+
+/// The panels the inspector counts.
+const PANELS: [M; 4] = [M::ListPanel, M::EditorPanel, M::ToolbarPanel, M::StatusPanel];
+
+/// Each panel's run count (plain counters: counting must not itself be a
+/// change the panels hear).
+struct Counts([Cell<u32>; 4]);
+
+impl Counts {
+    fn bump(&self, panel: usize) { self.0[panel].set(self.0[panel].get() + 1); }
+}
+
+pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::{caption, card, card_title, heading};
+    let nb: &'b Cells<'b> = cx.model(starter());
+    // Read the whole model instead of fields: the inspector's switch.
+    let whole = cx.input(false);
+    let counts: &'b Counts = cx.alloc(Counts(Default::default()));
+    sync_loop(cx, nb);
+    // Edits are unsaved until the next sync: any change to the notes counts.
+    let first = cx.alloc(Cell::new(true));
+    cx.effect(move |cx| cx[nb.notes].clone(), move |cx, _| if !first.replace(false) { cx.ctx()[nb.sync.pending] += 1 });
+    rx::div()
+        .gap_6()
+        .child(heading(M::Title, M::Subtitle))
+        .child(card()
+            .child(card_title(M::AppTitle, rx::div()))
+            .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
+                .child(rx::div().p_1().border_b_1().border_color(colors().border).child(toolbar(nb, whole, counts)))
+                .child(rx::row().flex_wrap().items_stretch()
+                    .item(sidebar(nb, whole, counts), |it| it.flex_basis(px(220.0)).grow(1.0))
+                    .item(editor(nb, whole, counts), |it| it.flex_basis(px(320.0)).grow(3.0)))
+                .child(status(nb, whole, counts)))
+            .child(settings(nb)))
+        .child(card()
+            .child(card_title(M::Inspector, rx::components::Switch::new(whole).message(M::ReadWhole).id(Nb::Whole)))
+            .child(inspector(cx, counts))
+            .child(caption(rx::msg(M::InspectorNote))))
+        .into()
+}
+
+/// Reads `field` of the notebook: through its own handle, or (`whole`)
+/// through the whole model, as an app reading `cx[nb]` would.
+macro_rules! read {
+    ($cx:ident, $nb:ident, $whole:ident, $($path:ident).+) => {
+        if $cx[$whole] { $cx[$nb].$($path).+.clone() } else { $cx[$nb.$($path).+].clone() }
+    };
+}
+
+/// The sync: every `SYNC_EVERY` ms it checks in, and saves what is pending
+/// while online. It writes the sync fields alone.
+fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: &'b Cells<'b>) {
+    cx.task(sleep(SYNC_EVERY), move |cx, ()| {
+        cx[nb.sync.checked] += 1;
+        if cx[nb.sync.online] && cx[nb.sync.pending] > 0 {
+            let pending = cx[nb.sync.pending];
+            cx[nb.sync.saved] += pending;
+            cx[nb.sync.pending] = 0;
+        }
+        sync_loop(cx, nb);
+    });
+}
+
+fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
+    use rx::components::{Button, Separator, Toggle, Toolbar};
+    Toolbar::new().label(&t(M::Settings))
+        .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).message(M::Sidebar).id(Nb::Sidebar))
+        .child(Separator::vertical())
+        .child(Toggle::new(nb.editor.wrap).message(M::Wrap).id(Nb::Wrap))
+        .child(Toggle::new(nb.editor.spellcheck).message(M::Spellcheck).id(Nb::Spellcheck))
+        .child(Separator::vertical())
+        .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).w(px(96.0)))
+        .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| {
+            counts.bump(2);
+            let size = read!(cx, nb, whole, editor.size);
+            let wrap = read!(cx, nb, whole, editor.wrap);
+            alloc::format!("{} · {}", t(M::SizeOf(size as u32)), t(if wrap { M::Wrapping } else { M::OneLine }))
+        })))
+        .child(Separator::vertical())
+        .child(Button::message(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
+        .into()
+}
+
+fn sidebar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
+    use rx::components::Button;
+    use rx::text_input::TextInput;
+    // The notes the search keeps: their places in the list.
+    let shown = move |cx: &rx::Ctx| -> Vec<(usize, String)> {
+        counts.bump(0);
+        let query = read!(cx, nb, whole, view.search).to_lowercase();
+        let notes = read!(cx, nb, whole, notes);
+        notes.iter().enumerate()
+            .filter(|(_, n)| query.is_empty() || n.title.to_lowercase().contains(&query) || n.body.to_lowercase().contains(&query))
+            .map(|(i, n)| (i, if n.title.is_empty() { t(M::Untitled) } else { n.title.clone() }))
+            .collect()
+    };
+    let list = rx::keyed(move |cx| shown(cx).into_iter().map(|(i, title)| (i, (i, title))), move |row| {
+        let (i, title) = row.cx.ctx()[row.item].clone();
+        rx::div().id(Nb::Note(i)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
+            .hover(|s| s.bg(colors().accent))
+            .style_with(move |cx, s| if cx[nb.selected] == i { s.bg(colors().accent).font_medium() } else { s })
+            .on_click(move |cx| cx[nb.selected] = i)
+            .child(rx::label(&title))
+            .into()
+    });
+    rx::div().p_3().gap_2().border_r_1().border_color(colors().border)
+        .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
+        .child(TextInput::new(nb.view.search).placeholder(&t(M::Search)).label(&t(M::Search)).id(Nb::Search))
+        .child(rx::div().gap_1().child(list)
+            .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx[nb.notes].iter().any(|n| {
+                let q = cx[nb.view.search].to_lowercase();
+                n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
+            }), |_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NoMatches)).into())))
+        .child(rx::row().child(Button::message(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
+            cx[nb.notes].push(Note { title: String::new(), body: String::new() });
+            let last = cx[nb.notes].len() - 1;
+            cx[nb.selected] = last;
+            cx[nb.view.search].clear();
+        })))
+}
+
+fn editor<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
+    use rx::text_input::TextInput;
+    // The selected note's fields, remade when the selection moves: a lens
+    // into the notes field, so typing writes `notes` and nothing else.
+    let fields = rx::keyed(move |cx| { let i = cx[nb.selected]; [(i, i)] }, move |row| {
+        let i = row.cx.ctx()[row.item];
+        let title = row.cx.alloc(rx::lens(nb.notes, move |v: &Vec<Note>| &v[i].title, move |v: &mut Vec<Note>| &mut v[i].title));
+        let body = row.cx.alloc(rx::lens(nb.notes, move |v: &Vec<Note>| &v[i].body, move |v: &mut Vec<Note>| &mut v[i].body));
+        rx::div().gap_2()
+            .child(TextInput::new(title).placeholder(&t(M::Untitled)).label(&t(M::NoteTitle)).id(Nb::Title))
+            .child(TextInput::new(body).placeholder(&t(M::Empty)).label(&t(M::NoteBody)).id(Nb::Body))
+            .into()
+    });
+    // The preview, at the editor's size, wrapping or on one line.
+    let preview = rx::text(move |cx| {
+        counts.bump(1);
+        let notes = read!(cx, nb, whole, notes);
+        let at = read!(cx, nb, whole, selected);
+        notes.get(at).map(|n| n.body.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| t(M::Empty))
+    });
+    rx::div().p_4().gap_3().min_w_0()
+        .child(fields)
+        // One line scrolls sideways; wrapped, it fits the width.
+        .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
+            .style_with(move |cx, s| {
+                let s = s.text_size(px(cx[nb.editor.size]));
+                if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
+            })
+            .child(preview))
+}
+
+fn status<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
+    use rx::components::StatusBar;
+    let words = move |cx: &rx::Ctx| {
+        counts.bump(3);
+        let notes = read!(cx, nb, whole, notes);
+        let at = read!(cx, nb, whole, selected);
+        let words = notes.get(at).map_or(0, |n| n.body.split_whitespace().count());
+        let (pending, saved, checked, online) = (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online));
+        let spell = read!(cx, nb, whole, editor.spellcheck);
+        (words, pending, saved, checked, online, spell)
+    };
+    // One rule for the bar (counted once a run), its parts read from it.
+    let bar = rx::view(move |cx| {
+        let state = cx.derive(words);
+        StatusBar::new().id(Nb::Status)
+            .left(rx::text(move |cx| t(M::Words(cx[state].0))))
+            .child(rx::show(move |cx| cx[state].5, |_| rx::msg(M::SpellOn).into()))
+            .right(rx::text(move |cx| { let s = cx[state]; if !s.4 { t(M::Offline) } else if s.1 > 0 { t(M::Unsaved(s.1)) } else { t(M::Saved(s.2)) } }))
+            .right(rx::text(move |cx| t(M::Checked(cx[state].3))))
+            .into()
+    });
+    rx::div().border_t_1().border_color(colors().border).child(bar).into()
+}
+
+fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
+    use rx::components::{Dialog, Slider, Switch};
+    Dialog::new(nb.view.settings).title(&t(M::Settings)).description(&t(M::SettingsNote))
+        .content(move |_| rx::div().gap_4()
+            .child(Switch::new(nb.editor.spellcheck).message(M::Spellcheck))
+            .child(Switch::new(nb.sync.online).message(M::Online).id(Nb::Online))
+            .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::msg(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0)))
+            .into())
+        .into()
+}
+
+/// The run counts, refreshed twice a second (reading counters is not a
+/// change the panels hear).
+fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
+    use rx::components::Button;
+    let tick = cx.input(0u32);
+    fn refresh<'b>(cx: &mut rx::Ui<'b>, tick: &'b rx::Input<'static, u32>) {
+        cx.task(sleep(500.0), move |cx, ()| { cx[tick] += 1; refresh(cx, tick); });
+    }
+    refresh(cx, tick);
+    let mut grid = rx::row().flex_wrap().gap_3();
+    for (i, panel) in PANELS.into_iter().enumerate() {
+        grid = grid.item(rx::div().p_3().gap_1().rounded_md().border_1().border_color(colors().border).min_w(px(120.0))
+            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::msg(panel)))
+            .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; t(M::Runs(counts.0[i].get())) }))),
+            |it| it.flex_1().flex_basis(px(120.0)));
+    }
+    rx::div().gap_3()
+        .child(grid)
+        .child(rx::row().child(Button::message(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
+            for c in &counts.0 { c.set(0); }
+            cx[tick] += 1;
+        })))
+}

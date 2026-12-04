@@ -30,6 +30,7 @@ pub enum ShellMsg in shell_msg_views {
     Overlays => "Overlays",
     VirtualList => "Virtual list",
     Reactivity => "Reactivity",
+    Notebook => "Notebook",
     Controls => "Controls",
     Product => "craft_ui",
     PatternGallery => "Pattern gallery",
@@ -53,6 +54,7 @@ craft_ui::message_root! {
         Team(crate::pages::lists::Team),
         Controls(crate::pages::controls::ControlsMsg),
         Reactive(crate::pages::reactive::ReactiveMsg),
+        Notebook(crate::pages::notebook::NotebookMsg),
     }
 }
 
@@ -68,11 +70,12 @@ pub enum Page {
     Lists,
     Controls,
     Reactive,
+    Notebook,
 }
 
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Dashboard, Page::Tasks, Page::Controls, Page::Data, Page::Reactive, Page::Overlays, Page::Lists];
+    pub const ALL: [Page; 8] = [Page::Dashboard, Page::Tasks, Page::Notebook, Page::Controls, Page::Data, Page::Reactive, Page::Overlays, Page::Lists];
 
     fn title(self) -> ShellMsg {
         match self {
@@ -83,6 +86,7 @@ impl Page {
             Page::Lists => ShellMsg::VirtualList,
             Page::Controls => ShellMsg::Controls,
             Page::Reactive => ShellMsg::Reactivity,
+            Page::Notebook => ShellMsg::Notebook,
         }
     }
 
@@ -95,6 +99,7 @@ impl Page {
             Page::Lists => IconName::ChartBar,
             Page::Controls => IconName::Settings,
             Page::Reactive => IconName::Clock,
+            Page::Notebook => IconName::BookOpen,
         }
     }
 }
@@ -146,6 +151,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             Page::Lists => pages::lists::page(cx),
             Page::Controls => pages::controls::page(cx, toasts),
             Page::Reactive => pages::reactive::page(cx),
+            Page::Notebook => pages::notebook::page(cx),
         });
         content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(mounted));
     }

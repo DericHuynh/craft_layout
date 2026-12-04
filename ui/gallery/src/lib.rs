@@ -25,6 +25,7 @@ mod ui;
 
 pub use app::{GalleryMessage, Page, ShellMsg, app};
 pub use pages::controls::ControlsMsg;
+pub use pages::notebook::Nb;
 
 /// Lookups over the gallery's semantic tree, shared by its Rust tests and
 /// its `craft_ui_script` scripts: the same function finds the same element

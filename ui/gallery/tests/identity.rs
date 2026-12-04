@@ -29,7 +29,7 @@ fn every_page_shows_only_messages() {
     let mut app = WebApp::rx(1280.0, 820.0, craft_ui_gallery::app);
     app.frame(0.0);
     let mut literals = Vec::new();
-    for page in ["Dashboard", "Tasks", "Controls", "Data", "Overlays", "Lists"] {
+    for page in ["Dashboard", "Tasks", "Notebook", "Controls", "Data", "Overlays", "Lists"] {
         app.harness().click(format!("#Page::{page}").as_str());
         app.harness().advance(1000.0);
         app.frame(16.0);

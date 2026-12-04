@@ -307,3 +307,46 @@ fn the_status_bar_follows_the_fields_caret() {
     step(&mut app, 16.0);
     assert!(app.harness().exists("Ln 1, Col 19"));
 }
+
+/// The Notebook page's case for field tracking, measured: one session
+/// (a search, six sync checks, wrap, typing in the note), read by field and
+/// as a whole model. Reading by field, the sync runs the status bar alone
+/// and the search the list alone.
+#[test]
+fn the_notebook_runs_fewer_rules_reading_fields() {
+    fn session(whole: bool) -> Vec<u32> {
+        let mut app = WebApp::rx(1280.0, 820.0, gallery);
+        app.frame(0.0);
+        app.harness().click(craft_ui_gallery::Page::Notebook);
+        app.harness().advance(100.0);
+        if whole { app.harness().click("#Nb::Whole"); }
+        app.harness().click("Reset counts");
+        // As a person types: a key, then a frame.
+        let typing = |app: &mut WebApp, text: &str| for ch in text.chars() {
+            app.harness().type_text(&ch.to_string());
+            app.harness().advance(16.0);
+        };
+        app.harness().click("#Nb::Search");
+        typing(&mut app, "lis");
+        app.harness().advance(6.0 * 1200.0 + 600.0);
+        app.harness().click("#Nb::Wrap");
+        app.harness().click("#Nb::Body");
+        typing(&mut app, " Bring a coat");
+        app.harness().advance(600.0);
+        assert!(app.harness().exists("Trip to Lisbon"), "the search kept the trip");
+        (0..4).map(|i| {
+            let text = app.harness().text(craft_ui_gallery::Nb::Runs(i));
+            text.parse().unwrap()
+        }).collect()
+    }
+    let (fields, whole) = (session(false), session(true));
+    eprintln!("runs by panel [list, preview, toolbar, status]: fields {fields:?}, whole {whole:?}");
+    let (f, w): (u32, u32) = (fields.iter().sum(), whole.iter().sum());
+    // Measured 2026-12-03: fields [16, 13, 1, 20], whole [24, 24, 24, 24].
+    assert!(f * 10 < w * 6, "field reads run well under the whole model's: {f} vs {w}");
+    assert_eq!(fields[2], 1, "the toolbar's rule runs for wrap alone: {fields:?}");
+    assert!(whole.iter().all(|&n| n == whole[0]), "read whole, every panel runs for every write: {whole:?}");
+    // The list reads the notes field, a Vec: typing in a note's body runs
+    // it too. Field tracking stops at a model's fields.
+    assert!(fields[0] > 13, "{fields:?}");
+}
