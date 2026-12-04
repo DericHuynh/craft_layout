@@ -10,9 +10,10 @@
 //!   `[offset, offset + height)` widened by `overscan` on each side, and
 //!   no row that misses the widened viewport (`window_is_exact`).
 //! - `anchored_offset` returns the scroll offset that keeps the anchor row
-//!   at the same place in the viewport after heights change: the anchor's
-//!   new top minus the offset equals its old top minus the old offset
-//!   (`anchor_stays`), unless the content can no longer scroll that far.
+//!   at the same place in the viewport after heights change or rows move
+//!   (the anchor at index `was` before and `now` after): its new top minus
+//!   the offset equals its old top minus the old offset (`anchor_stays`),
+//!   unless the content can no longer scroll that far.
 #![allow(unexpected_cfgs)]
 
 #[cfg(verus_keep_ghost)]
@@ -120,21 +121,23 @@ pub fn window(tops: &[i64], offset: i64, height: i64, overscan: i64) -> (usize, 
     (first, end)
 }
 
-/// The offset that keeps row `anchor` where it was in the viewport, after
-/// row starts change from `old` to `new`, clamped to `[0, max]`.
+/// The offset that keeps the anchor row where it was in the viewport,
+/// after row starts change from `old` to `new` and the row moves from
+/// index `was` to index `now` (a sort, an insert above it), clamped to
+/// `[0, max]`.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    requires anchor < old@.len(), anchor < new@.len(), 0 <= max <= 4503599627370496i64,
+    requires was < old@.len(), now < new@.len(), 0 <= max <= 4503599627370496i64,
         -(4503599627370496i64) <= offset <= 4503599627370496i64,
         valid_tops(old@), valid_tops(new@),
     ensures
         0 <= r <= max,
-        0 <= offset + new@[anchor as int] - old@[anchor as int] <= max ==>
-            new@[anchor as int] - r == old@[anchor as int] - offset,
+        0 <= offset + new@[now as int] - old@[was as int] <= max ==>
+            new@[now as int] - r == old@[was as int] - offset,
     no_unwind
 ))]
-pub fn anchored_offset(old: &[i64], new: &[i64], anchor: usize, offset: i64, max: i64) -> i64 {
-    let wanted = offset + (new[anchor] - old[anchor]);
+pub fn anchored_offset(old: &[i64], new: &[i64], was: usize, now: usize, offset: i64, max: i64) -> i64 {
+    let wanted = offset + (new[now] - old[was]);
     if wanted < 0 { 0 } else if wanted > max { max } else { wanted }
 }
 
@@ -143,10 +146,10 @@ verus! {
 /// The reader's place holds: the anchor sits at the same distance from the
 /// viewport's top after the correction, whenever the content can scroll
 /// that far.
-pub proof fn anchor_stays(old: Seq<i64>, new: Seq<i64>, anchor: int, offset: int, r: int, max: int)
-    requires 0 <= anchor < old.len(), anchor < new.len(),
-        r == offset + new[anchor] - old[anchor], 0 <= r <= max,
-    ensures new[anchor] - r == old[anchor] - offset,
+pub proof fn anchor_stays(old: Seq<i64>, new: Seq<i64>, was: int, now: int, offset: int, r: int, max: int)
+    requires 0 <= was < old.len(), 0 <= now < new.len(),
+        r == offset + new[now] - old[was], 0 <= r <= max,
+    ensures new[now] - r == old[was] - offset,
 {
 }
 } // verus!

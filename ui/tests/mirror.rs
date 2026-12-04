@@ -70,7 +70,7 @@ fn boxes<'a>(seen: std::rc::Rc<std::cell::Cell<u32>>) -> View<'a> {
 }
 
 fn label<'b>(_: &mut Ui<'b>) -> View<'b> {
-    column().w(px(300.0)).child(column().id(Ids::Label).child(craft_ui::rx::Text::fixed("Short"))).into()
+    column().w(px(300.0)).child(column().id(Ids::Label).child(Text::fixed("Short"))).into()
 }
 
 #[test]
@@ -104,6 +104,6 @@ fn right_to_left_text_starts_at_the_right_and_a_scope_can_turn_back() {
     let r = ink(&mut app(Dir::Rtl, label));
     assert_eq!(l.x, 0.0);
     assert!((r.x + r.width - 300.0).abs() < 0.5, "right to left, its line ends at the right: {r:?}");
-    let mut back = app(Dir::Rtl, |_| column().dir(Dir::Ltr).w(px(300.0)).child(column().id(Ids::Label).child(craft_ui::rx::Text::fixed("Short"))).into());
+    let mut back = app(Dir::Rtl, |_| column().dir(Dir::Ltr).w(px(300.0)).child(column().id(Ids::Label).child(Text::fixed("Short"))).into());
     assert_eq!(ink(&mut back).x, 0.0, "a left-to-right scope inside runs left to right");
 }

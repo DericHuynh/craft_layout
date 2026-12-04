@@ -147,9 +147,9 @@ impl<'b> From<Button<'b>> for View<'b> {
             let icon_name = icon.as_ref().map(|g| g.label.text_and_key());
             let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
             let spinning = loading.0.is_some();
-            if spinning { root = root.child(crate::rx::show(move |cx| loading.holds(cx), |_| spinner().into())); }
+            if spinning { root = root.child(crate::rx::show(move |cx| loading.holds(cx)).then(|_| spinner().into())); }
             if let Some((path, mirrored)) = drawn {
-                root = root.child(if spinning { crate::rx::show(move |cx| !loading.holds(cx), move |_| crate::rx::glyph(path, mirrored).into()) } else { crate::rx::glyph(path, mirrored).into() });
+                root = root.child(if spinning { View::from(crate::rx::show(move |cx| !loading.holds(cx)).then(move |_| crate::rx::glyph(path, mirrored).into())) } else { View::from(crate::rx::glyph(path, mirrored)) });
             }
             // The label keeps to one line, as the old button's.
             if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }

@@ -1,0 +1,124 @@
+//! `for_each`: the one list (`REDESIGN.md` 3.3). A row per item of a rule,
+//! by position or by key, with an empty state, rows that ease in and out,
+//! and virtualization as options of the same builder:
+//!
+//! ```ignore
+//! for_each(move |cx| cx[tasks].clone())
+//!     .key(|t| t.id)
+//!     .empty(|_| label(Msg::NoTasks).into())
+//!     .presence(Motion::Fast)
+//!     .row(|Row { cx, item, presence, .. }| text(move |cx| cx[item].title.clone()).into())
+//! ```
+//!
+//! [`for_each_in`] is the same over a keyed collection or a selection of
+//! one, its rows getting each entry's cells.
+
+#[allow(unused_imports)]
+use super::*;
+use crate::motion::Motion;
+
+/// A row per item of `items` (any iterator: a `Vec`, a range, a filtered
+/// `iter()`), by position until [`key`](ForEach::key) keys it; finished by
+/// [`row`](ForEach::row).
+pub fn for_each<'b, T: PartialEq + Clone + 'static, I: IntoIterator<Item = T>>(items: impl Fn(&Ctx) -> I + 'b) -> ForEach<'b, T, usize> {
+    ForEach { items: Box::new(move |cx| items(cx).into_iter().enumerate().collect()), empty: None, presence: None }
+}
+
+/// A list being built ([`for_each`]).
+pub struct ForEach<'b, T, K> {
+    /// Each row's key and item, in order: by position until keyed.
+    items: Box<dyn Fn(&Ctx) -> Vec<(K, T)> + 'b>,
+    empty: Option<Branch<'b>>,
+    presence: Option<Motion>,
+}
+
+/// A branch's builder.
+type Branch<'b> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>;
+
+impl<'b, T: PartialEq + Clone + 'static> ForEach<'b, T, usize> {
+    /// Keys rows by `key`: a row keeps its scope and state while its key
+    /// stays in the list, wherever it moves.
+    pub fn key<K: Ord + Clone + 'static>(self, key: impl Fn(&T) -> K + 'b) -> ForEach<'b, T, K> {
+        let items = self.items;
+        ForEach { items: Box::new(move |cx| items(cx).into_iter().map(|(_, t)| (key(&t), t)).collect()), empty: self.empty, presence: self.presence }
+    }
+}
+
+impl<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static> ForEach<'b, (K, V), usize> {
+    /// Items that are `(key, value)` pairs: rows keyed by the key, each
+    /// getting the value as its item.
+    pub fn pairs(self) -> ForEach<'b, V, K> {
+        let items = self.items;
+        ForEach { items: Box::new(move |cx| items(cx).into_iter().map(|(_, pair)| pair).collect()), empty: self.empty, presence: self.presence }
+    }
+}
+
+impl<'b, T: PartialEq + Clone + 'static, K: Ord + Clone + PartialEq + 'static> ForEach<'b, T, K> {
+    /// Shown while there are no items (an empty state).
+    pub fn empty(mut self, view: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.empty = Some(Box::new(view)); self }
+    /// Rows ease in when they come and ease out before they go, over
+    /// `motion`'s duration (none under reduced motion); a row reads its
+    /// progress from [`Row::presence`].
+    pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
+    /// The list, each row built by `row`.
+    pub fn row(self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b) -> View<'b> {
+        let ForEach { items, empty, presence } = self;
+        match empty {
+            None => regions::region(move |cx| regions::counted(items(cx)), row, presence),
+            Some(empty) => view(move |cx| {
+                // Computed once, read by the rows and the empty state.
+                let all = cx.derive(items);
+                View(Inner::Many(alloc::vec![
+                    regions::region(move |cx| regions::counted(cx[all].iter().cloned()), row, presence),
+                    show(move |cx| cx[all].is_empty()).then(move |row| empty(row.cx)).into(),
+                ]))
+            }),
+        }
+    }
+}
+
+impl<'b, K: Ord + Clone + PartialEq + 'static> ForEach<'b, K, K> {
+    /// Only the rows in view mount, each `estimate` tall until measured:
+    /// for lists of thousands. The items are the rows' keys (ids); a list
+    /// by position of `0..n` is keyed by index. Returns the list, with its
+    /// scroll offset and a handle to scroll and focus rows.
+    pub fn virtualized(self, cx: &mut Ui<'b>, estimate: f32, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, K>) -> View<'c> + 'b) -> KeyedVirtualList<'b, K> {
+        let items = self.items;
+        virtual_list::virtual_list_by(cx, move |cx| items(cx).into_iter().map(|(k, _)| k).collect(), estimate, row)
+    }
+}
+
+/// A row per entry a keyed collection or a selection of one shows, in its
+/// order, each getting the entry ([`EntryRow`]): an edit of one entry
+/// re-runs only what reads that key; an entry coming into view or leaving
+/// adds or drops its row.
+pub fn for_each_in<'b, K: Ord + Clone + 'static, V: 'static>(shown: impl Shown<'b, K, V> + 'b) -> ForEachIn<'b, K, V> {
+    ForEachIn { source: shown.source(), keys: Box::new(move |cx| shown.keys(cx)), empty: None, presence: None }
+}
+
+/// A list of entries being built ([`for_each_in`]).
+pub struct ForEachIn<'b, K: 'static, V: 'static> {
+    source: &'b Keyed<'static, K, V>,
+    keys: Box<dyn Fn(&Ctx) -> Vec<K> + 'b>,
+    empty: Option<Branch<'b>>,
+    presence: Option<Motion>,
+}
+
+impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
+    /// Shown while there are no entries.
+    pub fn empty(mut self, view: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.empty = Some(Box::new(view)); self }
+    /// Rows ease in and out ([`ForEach::presence`]).
+    pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
+    /// The list, each row built by `row`.
+    pub fn row(self, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
+        let ForEachIn { source, keys, empty, presence } = self;
+        let mut list = for_each(keys).key(|k: &K| k.clone());
+        list.empty = empty;
+        list.presence = presence;
+        list.row(move |Row { cx, item, index, presence }| {
+            let key = cx.ctx().untracked(item).clone();
+            let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
+            row(EntryRow { cx, item: entry, index, presence })
+        })
+    }
+}

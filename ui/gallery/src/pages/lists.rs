@@ -71,7 +71,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // Keyed by ticket: a row is its ticket's, so narrowing the filter
     // moves rows with their tickets instead of leaving a stale one at its
     // old place.
-    let list = rx::virtual_list_by(cx, move |cx| cx[matches].clone(), 40.0, move |row| list_row(row.cx.ctx()[row.item]))
+    let list = for_each(move |cx| cx[matches].clone()).key(|k| *k).virtualized(cx, 40.0, move |row| list_row(row.cx.ctx()[row.item]))
     .id(Ids::Tickets)
     .h(px(460.0))
     .rounded_md()
@@ -109,7 +109,7 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
         .child(
             rx::row().items_center()
                 .gap_3()
-                .item(rx::div().text_sm().child(rx::label(craft_ui::rx::Text::data(&title(n)))), |it| it.flex_1())
+                .item(rx::div().text_sm().child(rx::label(Text::data(&title(n)))), |it| it.flex_1())
                 .child(match n % 4 {
                     0 => Tag::new(M::Done).success(),
                     1 => Tag::new(M::Open).info(),

@@ -25,8 +25,8 @@ fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx) -> String + 'c, d
     row()
         .id(Ids::Row(id))
         .child(text(move |cx| format!("{} {}", title(cx), cx[clicks])))
-        .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
-        .child(Button::new(craft_ui::rx::Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| done(cx)))
+        .child(Button::new(Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
+        .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| done(cx)))
         .into()
 }
 
@@ -47,15 +47,11 @@ fn each_with_a_closure() {
     check(Harness::rx(400.0, 400.0, |cx| {
         let tasks = cx.input(starting());
         column()
-            .child(Button::new(craft_ui::rx::Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
-            .each(
-                move |cx| cx[tasks].iter().filter(|t| !t.done).cloned().collect::<Vec<_>>(),
-                |t| t.id,
-                move |Row { cx, item, .. }| {
+            .child(Button::new(Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
+            .child(for_each(move |cx| cx[tasks].iter().filter(|t| !t.done).cloned().collect::<Vec<_>>()).key(|t| t.id).row(move |Row { cx, item, .. }| {
                     let id = cx[item].id;
                     task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| if let Some(t) = cx[tasks].iter_mut().find(|t| t.id == id) { t.done = true })
-                },
-            )
+                }))
             .into()
     }));
 }
@@ -69,12 +65,12 @@ fn each_of_a_filtered_collection() {
         // The open tasks, following the collection per key.
         let open = cx.filter(tasks, |_, t| !t.done);
         column()
-            .child(Button::new(craft_ui::rx::Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.ctx().len(tasks) as u32 + 1; cx.ctx().insert(tasks, id, task(id, "New")); }))
-            .each_of(open, |EntryRow { cx, item, .. }| {
+            .child(Button::new(Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.ctx().len(tasks) as u32 + 1; cx.ctx().insert(tasks, id, task(id, "New")); }))
+            .child(for_each_in(open).row(|EntryRow { cx, item, .. }| {
                 let id = *item.key();
                 // Through the filter, the row writes its task.
                 task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| cx[item].done = true)
-            })
+            }))
             .into()
     }));
 }
@@ -86,10 +82,10 @@ fn a_row_writes_its_entry() {
         let tasks = cx.keyed::<u32, Task>();
         for t in starting() { cx.ctx().insert(tasks, t.id, t); }
         column()
-            .each_of(tasks, |EntryRow { cx, item, .. }| {
+            .child(for_each_in(tasks).row(|EntryRow { cx, item, .. }| {
                 let id = *item.key();
                 task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| cx[item].title.push('!'))
-            })
+            }))
             .into()
     });
     app.click(Ids::Done(2));
@@ -102,8 +98,8 @@ fn each_takes_a_range() {
     let mut app = Harness::rx(300.0, 300.0, move |cx| {
         let n = cx.input(2u32);
         column()
-            .child(Button::new(craft_ui::rx::Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
-            .each(move |cx| 0..cx[n], |i| *i, |Row { cx, item, .. }| label(craft_ui::rx::Text::data(format!("row {}", cx[item]))).id(Ids::Range(cx[item])).into())
+            .child(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+            .child(for_each(move |cx| 0..cx[n]).key(|i| *i).row(|Row { cx, item, .. }| label(Text::data(format!("row {}", cx[item]))).id(Ids::Range(cx[item])).into()))
             .into()
     });
     app.click(Ids::More);
@@ -133,17 +129,17 @@ fn select_filters_and_orders() {
         for (id, title, rank) in [(1, "a", 30), (2, "b", 10), (3, "c", 20)] { cx.ctx().insert(tasks, id, Ranked { title: title.into(), rank, done: false }); }
         let open = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
         column()
-            .each_of(open, move |EntryRow { cx: _, item, .. }| {
+            .child(for_each_in(open).row(move |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
                 let r = r.clone();
                 row()
                     .id(Ids::Row(id))
                     .child(text(move |cx| { r.set(r.get() + 1); cx[item].title.clone() }))
-                    .child(Button::new(craft_ui::rx::Text::fixed("up")).id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
-                    .child(Button::new(craft_ui::rx::Text::fixed("edit")).id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
-                    .child(Button::new(craft_ui::rx::Text::fixed("x")).id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
+                    .child(Button::new(Text::fixed("up")).id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
+                    .child(Button::new(Text::fixed("edit")).id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
+                    .child(Button::new(Text::fixed("x")).id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
                     .into()
-            })
+            }))
             .into()
     });
     let ids = [1, 2, 3];
@@ -167,10 +163,10 @@ fn removing_an_entry_drops_its_row() {
         for t in starting() { cx.ctx().insert(tasks, t.id, t); }
         let open = cx.filter(tasks, |_, t| !t.done);
         column()
-            .each_of(open, move |EntryRow { cx, item, .. }| {
+            .child(for_each_in(open).row(move |EntryRow { cx, item, .. }| {
                 let id = *item.key();
                 task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| { cx.ctx().remove(tasks, &id); })
-            })
+            }))
             .into()
     });
     app.click(Ids::Done(2));
@@ -189,10 +185,10 @@ fn rows_follow_random_reorders_inserts_and_removals() {
     let order = craft_ui::rx::HostCell::new((0..12u32).collect::<Vec<_>>());
     let o = order.clone();
     let mut app = craft_ui::app::Harness::rx(300.0, 2000.0, move |_| {
-        column().each(move |cx| o.get(cx), |id: &u32| *id, |Row { cx, item, .. }| {
+        column().child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(|Row { cx, item, .. }| {
             let id = cx[item];
             row().id(Shuffled::Row(id)).h(px(10.0)).into()
-        }).into()
+        })).into()
     });
     let mut seed = 0x2545_f491_u64;
     let mut rand = move |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };

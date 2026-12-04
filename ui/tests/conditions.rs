@@ -91,7 +91,7 @@ fn has_follows_any_descendant() {
             .id(Ids::Parent)
             .min_h(px(10.0))
             .when_state(State::has(State::Invalid), |s| s.min_h(px(60.0)))
-            .child(column().child(show(move |cx| sh.get(cx), move |_| { let i = i.clone(); column().h(px(5.0)).state(State::Invalid, move |cx| i.get(cx)).into() })))
+            .child(column().child(show(move |cx| sh.get(cx)).then(move |_| { let i = i.clone(); column().h(px(5.0)).state(State::Invalid, move |cx| i.get(cx)).into() })))
             .into()
     });
     assert_eq!(height(&app, Ids::Parent), 10.0);

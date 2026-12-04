@@ -256,7 +256,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
     };
     // A row per note: its title through its own entry, so a note's row
     // runs again for its title alone.
-    let list = rx::keyed(move |cx| shown(cx).into_iter().map(|id| (id, id)), move |row| {
+    let list = for_each(move |cx| shown(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx.ctx()[row.item];
         let note = row.cx.entry(notes, id);
         rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
@@ -277,7 +277,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
             .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
                 let q = cx[nb.view.search].to_lowercase();
                 n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
-            }), |_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NoMatches)).into())))
+            })).then(|_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NoMatches)).into())))
         .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
             let id = cx[nb.next];
             cx[nb.next] += 1;
@@ -291,7 +291,7 @@ fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
     use rx::components::TextInput;
     // The open note, remade when the selection moves: its fields are
     // handles of their own, bound straight to the fields and the preview.
-    let open = rx::keyed(move |cx| { let id = cx[nb.selected]; [(id, id)] }, move |row| {
+    let open = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
         let id = row.cx.ctx()[row.item];
         let note = row.cx.entry(notes, id);
         let preview = rx::text(move |cx| {
@@ -321,7 +321,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
         (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online), read!(cx, nb, whole, editor.spellcheck))
     };
     // The open note's words, through its entry.
-    let words = rx::keyed(move |cx| { let id = cx[nb.selected]; [(id, id)] }, move |row| {
+    let words = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
         let id = row.cx.ctx()[row.item];
         let note = row.cx.entry(notes, id);
         rx::text(move |cx| {
@@ -334,7 +334,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
         let state = cx.derive(sync);
         StatusBar::new().id(Nb::Status)
             .left(words)
-            .child(rx::show(move |cx| cx[state].4, |_| rx::msg(M::SpellOn).into()))
+            .child(rx::show(move |cx| cx[state].4).then(|_| rx::msg(M::SpellOn).into()))
             .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { t(M::Offline) } else if s.0 > 0 { t(M::Unsaved(s.0)) } else { t(M::Saved(s.1)) } }))
             .right(rx::text(move |cx| t(M::Checked(cx[state].2))))
             .into()

@@ -815,6 +815,25 @@ framework is never half-moved:
 7. **Regions** (3.3): `for_each` over today's region machinery
    (`region_erased` is already the shared core), then presence and
    virtualization as modifiers.
+   *Done 2026-12-04:* `for_each(items)` with `.key`, `.pairs`, `.empty`,
+   `.presence(motion)` (rows ease in and out, `Row::presence`; a key that
+   returns while leaving keeps its row) and `.virtualized(cx, estimate,
+   row)`; `for_each_in(collection)` for entries. `show(when)` is the one
+   branch builder over `bool`, `Option<T>` (the payload as the row's item)
+   or `Result<T, E>`, with `.then(row)`, `.otherwise(row)` and
+   `.presence(motion)`, on the same region core as `for_each`. Removed:
+   `each`, `keyed` (now internal), `repeat`, `each_of`,
+   `Element::each`/`each_of`, `virtual_list` and its `VirtualList` (the
+   keyed list has `tops`/`top_of`), `virtual_list_by`, the two-argument
+   `show`, `when`, `presence` and `errored`; every caller was migrated.
+   `Row::presence` is a `Presence` value, always there (a row of a region
+   without motion is always in), and a leaving row goes when its progress
+   lands, on the animation clock. The keyed virtual list anchors with the
+   verified `virtual_window::anchored_offset`, generalized to a row that
+   moved (`was`, `now`). `switch` stays (cases by an enum's variants).
+   Collections stay a separate entry point (`for_each_in`): a source
+   trait over closures and collections loses closure inference, as `Prop`
+   did.
 8. **The style core and the `tailwind` feature** (3.4): the
    compositional setters, total over their values, then the named methods
    regenerated as calls into them behind the feature; the gallery turns

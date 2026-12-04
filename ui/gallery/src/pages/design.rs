@@ -425,7 +425,7 @@ fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 
 /// The shapes `list` names, each in a scope of its own.
 fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c) -> rx::View<'c> {
-    rx::keyed(move |cx| list(cx).into_iter().map(|id| (id, id)), move |row| {
+    for_each(move |cx| list(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx.ctx()[row.item];
         shape_view(row.cx, env, id)
     })
@@ -536,7 +536,7 @@ fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 /// A row per shape `list` names, children indented under their frame,
 /// each row a scope of its own.
 fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c) -> rx::View<'c> {
-    rx::keyed(move |cx| list(cx).into_iter().rev().map(|id| (id, id)), move |row| {
+    for_each(move |cx| list(cx).into_iter().rev().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx.ctx()[row.item];
         layer_row(row.cx, env, depth, id)
     })
@@ -550,9 +550,9 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
     cx.on_cleanup(move |_| env.live[1].set(env.live[1].get() - 1));
     let visible = cx.derive(move |cx| { env.bump(1); read!(cx, env, s.visible) });
     let eye = rx::view(move |_| rx::div()
-        .child(rx::show(move |cx| cx[visible], move |_| Button::icon_only(IconName::Eye, M::Hide).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
+        .child(rx::show(move |cx| cx[visible]).then(move |_| Button::icon_only(IconName::Eye, M::Hide).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
             .on_click(move |cx| { checkpoint(cx.cx(), env); cx[s.visible] = false; }).into()))
-        .child(rx::show(move |cx| !cx[visible], move |_| Button::icon_only(IconName::EyeOff, M::Show).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
+        .child(rx::show(move |cx| !cx[visible]).then(move |_| Button::icon_only(IconName::EyeOff, M::Show).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
             .on_click(move |cx| { checkpoint(cx.cx(), env); cx[s.visible] = true; }).into()))
         .into());
     let line = rx::row().id(Ds::Layer(id as usize)).items_center().gap_2().pr_1().rounded_md().cursor_pointer().text_sm()
@@ -578,13 +578,13 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
 fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     // The selection's inspector, made again when the selection moves: a
     // scope that owns the selection's cells and its fields.
-    let panel = rx::keyed(move |cx| { let id = cx[env.doc.selected]; (id != 0).then_some((id, id)) }, move |row| {
+    let panel = for_each(move |cx| { let id = cx[env.doc.selected]; (id != 0).then_some((id, id)) }).pairs().row(move |row| {
         let id = row.cx.ctx()[row.item];
         panel(row.cx, env, id)
     });
     rx::div().p_3().gap_3().border_l_1().border_color(colors().border).min_w_0()
         .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::msg(M::Inspector)))
-        .child(rx::show(move |cx| cx[env.doc.selected] == 0, |_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NothingSelected)).into()))
+        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NothingSelected)).into()))
         .child(panel)
 }
 

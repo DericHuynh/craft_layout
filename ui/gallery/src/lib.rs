@@ -5,7 +5,7 @@
 //! - **Tasks**: a store edited in place, a keyed list, derived counts and
 //!   filters, and an input that adds on Enter.
 //! - **Data**: async values behind `loading`, refetches shown with
-//!   `is_pending`, a failing request caught by `errored`, and an optimistic
+//!   `is_pending`, a failing request caught by `show` over a `Result`, and an optimistic
 //!   action.
 //! - **Overlays**: a popover menu, tooltips and a hover card.
 //! - **Lists**: 10,000 rows in a virtual list, filtered as you type, laid

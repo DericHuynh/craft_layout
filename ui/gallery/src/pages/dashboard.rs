@@ -129,8 +129,8 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
             rx::row().items_center()
                 .gap_1()
                 .style_with(move |cx, s| s.text_color(if rising(cx) { colors().success } else { colors().danger }))
-                .child(rx::show(move |cx| rising(cx), |_| rx::icon(IconName::TrendingUp).size(px(14.0)).into()))
-                .child(rx::show(move |cx| !rising(cx), |_| rx::icon(IconName::TrendingDown).size(px(14.0)).into()))
+                .child(rx::show(move |cx| rising(cx)).then(|_| rx::icon(IconName::TrendingUp).size(px(14.0)).into()))
+                .child(rx::show(move |cx| !rising(cx)).then(|_| rx::icon(IconName::TrendingDown).size(px(14.0)).into()))
                 .child(rx::div().text_xs().child(rx::text(move |cx| t(if rising(cx) { M::AboveTarget } else { M::BelowTarget })))),
         )
 }
@@ -166,7 +166,7 @@ fn dark_card<'b>() -> rx::View<'b> {
             .gap_2()
             .child(rx::div().size_2().rounded_full().bg(rgb(0x22c55e)))
             .item(rx::div().text_sm().child(rx::msg(service)), |it| it.flex_1())
-            .child(Kbd::new(craft_ui::rx::Text::data(&craft_ui::shortcut!("cmd-enter").symbols()))));
+            .child(Kbd::new(Text::data(&craft_ui::shortcut!("cmd-enter").symbols()))));
     }
     rx::with_theme(Theme::dark, move |_| c.into())
 }

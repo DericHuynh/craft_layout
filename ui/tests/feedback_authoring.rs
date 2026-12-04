@@ -50,13 +50,13 @@ fn row05_reordering_parts_leaves_the_decoration_alone() {
     let mut app = Harness::rx(400.0, 300.0, move |_| {
         fn part<'b>(id: Ids) -> View<'b> {
             match id {
-                Ids::Title => label(craft_ui::rx::Text::fixed("Rename file")).id(Ids::Title).into(),
-                Ids::Close => Button::new(craft_ui::rx::Text::fixed("Close")).ghost().id(Ids::Close).into(),
-                _ => row().id(Ids::Actions).gap_2().child(Button::new(craft_ui::rx::Text::fixed("Cancel"))).child(Button::new(craft_ui::rx::Text::fixed("Rename")).primary()).into(),
+                Ids::Title => label(Text::fixed("Rename file")).id(Ids::Title).into(),
+                Ids::Close => Button::new(Text::fixed("Close")).ghost().id(Ids::Close).into(),
+                _ => row().id(Ids::Actions).gap_2().child(Button::new(Text::fixed("Cancel"))).child(Button::new(Text::fixed("Rename")).primary()).into(),
             }
         }
         column().id(Ids::Card).w(px(320.0)).p(px(16.0)).gap_2().bg(rgb(0xffffff)).border_1().rounded(px(8.0))
-            .child(each(move |cx| o.get(cx), |id: &Ids| *id, move |row| part(row.cx.ctx()[row.item])))
+            .child(for_each(move |cx| o.get(cx)).key(|id: &Ids| *id).row(move |row| part(row.cx.ctx()[row.item])))
             .into()
     });
     let card = quad(&app, Ids::Card);
@@ -81,11 +81,11 @@ impl Recipe<looks::Button> for Toolbar {
 fn row06_one_definition_restyles_every_toolbar_button() {
     let app = Harness::rx(500.0, 200.0, |_| column()
         .child(with_recipe::<looks::Button>(Toolbar, |_| row().gap_1()
-            .child(Button::new(craft_ui::rx::Text::fixed("Cut")).id(Ids::Tool(0)))
-            .child(Button::new(craft_ui::rx::Text::fixed("Copy")).ghost().id(Ids::Tool(1)))
-            .child(Button::new(craft_ui::rx::Text::fixed("Paste")).primary().id(Ids::Tool(2)))
+            .child(Button::new(Text::fixed("Cut")).id(Ids::Tool(0)))
+            .child(Button::new(Text::fixed("Copy")).ghost().id(Ids::Tool(1)))
+            .child(Button::new(Text::fixed("Paste")).primary().id(Ids::Tool(2)))
             .into()))
-        .child(Button::new(craft_ui::rx::Text::fixed("Elsewhere")).id(Ids::Outside))
+        .child(Button::new(Text::fixed("Elsewhere")).id(Ids::Outside))
         .into());
     for i in 0..3 {
         let (_, border, color) = quad(&app, Ids::Tool(i));
@@ -100,7 +100,7 @@ fn row06_one_definition_restyles_every_toolbar_button() {
 #[test]
 fn row07_a_one_off_style_is_traced_to_where_it_was_written() {
     let app = Harness::rx(400.0, 200.0, |_| column()
-        .child(row().id(Ids::Warn).bg(rgb(0xfef3c7)).border_1().border_color(rgb(0xd97706)).p(px(8.0)).child(craft_ui::rx::Text::fixed("Disk almost full")))
+        .child(row().id(Ids::Warn).bg(rgb(0xfef3c7)).border_1().border_color(rgb(0xd97706)).p(px(8.0)).child(Text::fixed("Disk almost full")))
         .into());
     assert_eq!(quad(&app, Ids::Warn).0, Some(rgb(0xfef3c7).into()));
     let report = app.inspect(Ids::Warn);
@@ -117,10 +117,10 @@ fn row12_an_unusual_accent_keeps_text_legible() {
         let fg = theme.color(ColorToken::PrimaryForeground);
         assert!(fg.contrast_ratio(theme.color(ColorToken::Primary)) >= 4.5, "text on the accent {accent:?}: {fg:?}");
         let app = Harness::rx(400.0, 200.0, move |_| with_theme(move || Theme::light().with_accent(accent.into()), |_| column()
-            .child(label(craft_ui::rx::Text::fixed("Ordinary text")))
-            .child(Button::new(craft_ui::rx::Text::fixed("Selected")).selected(|_| true).id(Ids::Accent))
-            .child(Button::new(craft_ui::rx::Text::fixed("Save")).primary())
-            .child(Button::new(craft_ui::rx::Text::fixed("Disabled")).primary().disabled(|_| true))
+            .child(label(Text::fixed("Ordinary text")))
+            .child(Button::new(Text::fixed("Selected")).selected(|_| true).id(Ids::Accent))
+            .child(Button::new(Text::fixed("Save")).primary())
+            .child(Button::new(Text::fixed("Disabled")).primary().disabled(|_| true))
             .into()));
         for c in app.text_contrasts() {
             let need = if c.text == "Disabled" { 3.0 } else if c.large { 3.0 } else { 4.5 };
@@ -197,7 +197,7 @@ fn row11_disabling_mid_press_then_enabling_leaves_a_plain_button() {
     let clicks = Rc::new(Cell::new(0u32));
     let (d, c) = (disabled.clone(), clicks.clone());
     let mut web = WebApp::rx(400.0, 200.0, move |_| column().p(px(20.0))
-        .child(Button::new(craft_ui::rx::Text::fixed("Send")).primary().id(Ids::Press).disabled(move |cx| d.get(cx)).on_click(move |_| c.set(c.get() + 1)))
+        .child(Button::new(Text::fixed("Send")).primary().id(Ids::Press).disabled(move |cx| d.get(cx)).on_click(move |_| c.set(c.get() + 1)))
         .into());
     web.frame(0.0);
     let idle = quad_opacity(web.harness(), Ids::Press);
@@ -226,7 +226,7 @@ fn row11_disabling_mid_press_then_enabling_leaves_a_plain_button() {
 /// kit's, so it focuses, shows the ring and takes Space like them.
 fn swatch<'b>(cx: &mut Ui<'b>, id: Ids) -> View<'b> {
     let hue = cx.input(0u32);
-    button().id(id).w(px(28.0)).h(px(28.0)).rounded(px(14.0)).aria_label(craft_ui::rx::Text::fixed("Accent color"))
+    button().id(id).w(px(28.0)).h(px(28.0)).rounded(px(14.0)).aria_label(Text::fixed("Accent color"))
         .style_with(move |cx, s| s.bg(match cx[hue] % 3 { 0 => rgb(0xef4444), 1 => rgb(0x22c55e), _ => rgb(0x3b82f6) }))
         .on_click(move |cx| cx[hue] += 1)
         .into()
@@ -261,7 +261,7 @@ fn row14_a_skinned_checkbox_and_a_new_control_share_focus_behavior() {
         let on = cx.input(false);
         cx.effect(move |cx| cx[on], move |_, v| c.set(v));
         row().gap_4().p(px(20.0))
-            .child(with_recipe::<looks::Choice>(Square, move |_| Checkbox::new(on).label(craft_ui::rx::Text::fixed("Notify me")).id(Ids::Plain).into()))
+            .child(with_recipe::<looks::Choice>(Square, move |_| Checkbox::new(on).label(Text::fixed("Notify me")).id(Ids::Plain).into()))
             .child(view(|cx| swatch(cx, Ids::Accent)))
             .into()
     });
@@ -286,9 +286,9 @@ fn row14_a_skinned_checkbox_and_a_new_control_share_focus_behavior() {
 fn row15_a_header_places_back_title_and_actions_in_their_slots() {
     use craft_ui::rx::components::Header;
     let app = Harness::rx(600.0, 200.0, |_| Header::new()
-        .start(Button::new(craft_ui::rx::Text::fixed("Back")).ghost().id(Ids::Close))
-        .title(craft_ui::rx::Text::fixed("Settings"))
-        .end(row().id(Ids::Actions).gap_2().child(Button::new(craft_ui::rx::Text::fixed("Reset"))).child(Button::new(craft_ui::rx::Text::fixed("Save changes")).primary()))
+        .start(Button::new(Text::fixed("Back")).ghost().id(Ids::Close))
+        .title(Text::fixed("Settings"))
+        .end(row().id(Ids::Actions).gap_2().child(Button::new(Text::fixed("Reset"))).child(Button::new(Text::fixed("Save changes")).primary()))
         .id(Ids::Card)
         .into());
     let (header, back, actions) = (app.bounds(Ids::Card), app.bounds(Ids::Close), app.bounds(Ids::Actions));
@@ -318,13 +318,13 @@ fn row16_a_complete_editable_dialog_from_the_kit() {
         let save = move |cx: &mut Ui<'_>| { *s.borrow_mut() = Some((cx.ctx()[name].clone(), cx.ctx()[public])); cx.ctx()[open] = false; };
         let save: &dyn Fn(&mut Ui<'_>) = cx.alloc(save);
         column()
-            .child(Button::new(craft_ui::rx::Text::fixed("Edit profile")).id(Ids::Open).on_click(move |cx| cx.ctx()[open] = true))
-            .child(Dialog::new(open).title(craft_ui::rx::Text::fixed("Edit profile"))
+            .child(Button::new(Text::fixed("Edit profile")).id(Ids::Open).on_click(move |cx| cx.ctx()[open] = true))
+            .child(Dialog::new(open).title(Text::fixed("Edit profile"))
                 .content(move |_| column().gap_3()
-                    .child(Field::new(craft_ui::rx::Text::fixed("Display name"), TextInput::new(name).on_submit(move |cx| save(cx))).id(Ids::Title))
-                    .child(Checkbox::new(public).label(craft_ui::rx::Text::fixed("Show on my public page")))
+                    .child(Field::new(Text::fixed("Display name"), TextInput::new(name).on_submit(move |cx| save(cx))).id(Ids::Title))
+                    .child(Checkbox::new(public).label(Text::fixed("Show on my public page")))
                     .into())
-                .footer(move |_| row().gap_2().child(Button::new(craft_ui::rx::Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[open] = false)).child(Button::new(craft_ui::rx::Text::fixed("Save")).primary().on_click(move |cx| save(cx))).into()))
+                .footer(move |_| row().gap_2().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[open] = false)).child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| save(cx))).into()))
             .into()
     });
     app.click(Ids::Open);
@@ -362,7 +362,7 @@ fn row08_valid_values_are_an_enum_matched_exhaustively() {
     // No `_ =>` arm: a variant the kit adds stops this build, and every
     // value here is one an editor offers after `ButtonVariant::`.
     fn build<'b>(v: V) -> Button<'b> {
-        let b = Button::new(craft_ui::rx::Text::fixed("Go"));
+        let b = Button::new(Text::fixed("Go"));
         match v {
             V::Primary => b.primary(),
             V::Secondary => b,
@@ -387,8 +387,8 @@ fn row09_a_destructive_action_looks_the_same_on_a_page_and_in_a_dialog() {
     let app = Harness::rx(700.0, 500.0, |cx| {
         let open = cx.input(true);
         column().p(px(20.0))
-            .child(Button::new(craft_ui::rx::Text::fixed("Delete account")).danger().id(Ids::Close))
-            .child(AlertDialog::new(open).title(craft_ui::rx::Text::fixed("Delete account?")).ok_text(craft_ui::rx::Text::fixed("Delete")).danger())
+            .child(Button::new(Text::fixed("Delete account")).danger().id(Ids::Close))
+            .child(AlertDialog::new(open).title(Text::fixed("Delete account?")).ok_text(Text::fixed("Delete")).danger())
             .into()
     });
     let page = quad(&app, Ids::Close).0;

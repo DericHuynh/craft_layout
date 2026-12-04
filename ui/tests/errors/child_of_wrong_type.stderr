@@ -20,8 +20,8 @@ help: the trait `IntoView<'_>` is not implemented for `Invoice`
             KeyedVirtualList<'b, K>
             NumberInput<'b>
             OtpInput<'b>
+            Show<'b, C>
             Toggle<'b>
-            ToolbarGroup<'b>
           and $N others
 note: required by a bound in `craft_ui::rx::Element::<'b>::child`
  --> src/rx/element.rs

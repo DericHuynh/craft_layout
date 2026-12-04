@@ -55,12 +55,12 @@ fn repeated_keys_keep_their_own_rows() {
         let items = cx.input(vec![1, 1, 2]);
         let counted = counted.clone();
         column()
-            .child(column().id(Ids::L).child(each(move |cx| cx[items].clone(), |x: &i32| *x, move |row| {
+            .child(column().id(Ids::L).child(for_each(move |cx| cx[items].clone()).key(|x: &i32| *x).row(move |row| {
                 counted.set(counted.get() + 1);
                 let item = row.item;
                 text(move |cx| cx[item].to_string()).into()
             })))
-            .child(button().id(Ids::Add).on_click(move |cx| cx[items] = vec![2, 1, 1, 1]).child(craft_ui::rx::Text::fixed("go")))
+            .child(button().id(Ids::Add).on_click(move |cx| cx[items] = vec![2, 1, 1, 1]).child(Text::fixed("go")))
             .into()
     });
     assert_eq!(h.text(Ids::L), "1 1 2");
@@ -92,7 +92,7 @@ fn a_task_ends_with_its_component() {
         let shown = cx.input(true);
         let f = f.clone();
         column()
-            .child(show(move |cx| cx[shown], move |cx| {
+            .child(show(move |cx| cx[shown]).then(move |Row { cx, .. }| {
                 let local = cx.input(1);
                 let f = f.clone();
                 cx.task(craft_ui::tasks::sleep(50.0), move |cx, ()| {
@@ -101,7 +101,7 @@ fn a_task_ends_with_its_component() {
                 });
                 column().into()
             }))
-            .child(button().id(Ids::Hide).on_click(move |cx| cx[shown] = false).child(craft_ui::rx::Text::fixed("hide")))
+            .child(button().id(Ids::Hide).on_click(move |cx| cx[shown] = false).child(Text::fixed("hide")))
             .into()
     });
     h.advance(10.0);
@@ -124,7 +124,7 @@ fn a_handlers_writes_land_together() {
             cx[a] = 2;
             s2.borrow_mut().push((cx[a], -1));
             cx[b] = cx[a] * 10;
-        }).child(craft_ui::rx::Text::fixed("go")).into()
+        }).child(Text::fixed("go")).into()
     });
     h.click(Ids::Add);
     assert_eq!(*seen.borrow(), [(1, 1), (2, -1), (2, 20)], "the handler read its own write; the effect saw both writes, once");

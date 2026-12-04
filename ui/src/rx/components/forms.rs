@@ -108,8 +108,8 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                 .on_click(move |cx| if !disabled.holds(cx.cx()) { let next = !cx[on]; toggle(cx, next) })
                 .child(div().look(&box_look)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
-                    .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx), |_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(12.0)).into()))
-                    .child(crate::rx::show(move |cx| mixed.holds(cx), |_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::px(12.0)).into())));
+                    .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(12.0)).into()))
+                    .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::px(12.0)).into())));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
             root.style.refine(&style);
@@ -253,7 +253,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             .on_click(move |cx| set(cx, values[index].clone()))
             .child(div().look(&circle)
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen] == Some(index) { s.refine(&circle_on) } s })
-                .child(crate::rx::show(move |cx| cx[chosen] == Some(index), move |_| div().look(&dot).into())))
+                .child(crate::rx::show(move |cx| cx[chosen] == Some(index)).then(move |_| div().look(&dot).into())))
             .child(div().text_sm().child(text.element()));
         group = group.child(radio);
     }
@@ -300,7 +300,7 @@ impl<'b> From<Radio<'b>> for View<'b> {
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .child(div().look(&circle)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&circle_on) } s })
-                    .child(crate::rx::show(move |cx| cx[on], move |_| div().look(&dot).into())));
+                    .child(crate::rx::show(move |cx| cx[on]).then(move |_| div().look(&dot).into())));
             // Choosing the chosen one, or a disabled one, does nothing.
             if let Some(f) = on_click { root = root.on_click(move |cx| if !disabled.holds(cx.cx()) && !cx[on] { f(cx) }); }
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
@@ -510,7 +510,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     trigger.id = id;
     trigger.style.refine(&style);
-    crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open], move |cx| {
+    crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
         let option_look = cx.alloc(kit::<crate::looks::List>(&ListPart::Option));
         // The items as the list opened; the query narrows which show.
         let all = cx.ctx()[items].clone();

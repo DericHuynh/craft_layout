@@ -450,16 +450,6 @@ impl<'b> Element<'b> {
     /// the line inside the component that makes its element).
     pub(crate) fn made_at(mut self, site: &'static core::panic::Location<'static>) -> Self { self.made_at = site; self }
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
-    /// A child per element of `items`, keyed by `key` ([`each`]):
-    /// `column().each(move |cx| 0..cx[count], |i| *i, |Row { item, .. }| ..)`.
-    pub fn each<K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = V>>(
-        self,
-        items: impl Fn(&Ctx) -> I + 'b,
-        key: impl Fn(&V) -> K + 'b,
-        row: impl for<'a, 'c> Fn(crate::rx::Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
-    ) -> Self {
-        self.child(crate::rx::each(items, key, row))
-    }
     /// Each of `children`, in order.
     pub fn children<V: IntoView<'b>>(mut self, children: impl IntoIterator<Item = V>) -> Self { self.children.extend(children.into_iter().map(IntoView::into_view)); self }
     /// Its id: `key` under the id scope it mounts in ([`id_scope`]), so a

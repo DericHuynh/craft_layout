@@ -54,10 +54,10 @@ fn row78_a_touch_screen_drawn_line_by_line_within_budget() {
     let mut web = WebApp::rx(320.0, 240.0, |cx| {
         let count = cx.input(0u32);
         column().size_full()
-            .child(row().id(Ids::Header).h(px(40.0)).bg(rgb(0x1e3a8a)).px(px(12.0)).items_center().child(label(craft_ui::rx::Text::fixed("Thermostat")).text_color(rgb(0xffffff))))
+            .child(row().id(Ids::Header).h(px(40.0)).bg(rgb(0x1e3a8a)).px(px(12.0)).items_center().child(label(Text::fixed("Thermostat")).text_color(rgb(0xffffff))))
             .child(column().p(px(16.0)).gap_3()
                 .child(text(move |cx| format!("Setpoint {} C", 18 + cx[count])).id(Ids::Count).text_xl())
-                .child(Button::new(craft_ui::rx::Text::fixed("+")).primary().id(Ids::Plus).w(px(80.0)).on_click(move |cx| cx.ctx()[count] += 1)))
+                .child(Button::new(Text::fixed("+")).primary().id(Ids::Plus).w(px(80.0)).on_click(move |cx| cx.ctx()[count] += 1)))
             .into()
     });
     web.frame(0.0);

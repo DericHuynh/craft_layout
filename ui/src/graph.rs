@@ -2859,7 +2859,7 @@ mod tests {
         let (i, sh) = (inner.clone(), shown.clone());
         let mut h = Harness::rx(200.0, 200.0, move |cx| {
             let inner = cx.derive(move |cx| i.get(cx));
-            column().text_color(rgb(0x112233)).child(show(move |cx| sh.get(cx), move |_| {
+            column().text_color(rgb(0x112233)).child(show(move |cx| sh.get(cx)).then(move |_| {
                 column().id(Ids::D(0)).style_with(move |cx, s| match cx[inner] { Some(c) => s.text_color(rgb(c)), None => s })
                     .child(column().child(crate::rx::plain("deep").id(Ids::D(1))))
                     .into()
@@ -2906,7 +2906,7 @@ mod tests {
         }
         let (items, drops) = (HostCell::new(alloc::vec![1u32, 2, 3]), HostCell::new(0u32));
         let (i, d) = (items.clone(), drops.clone());
-        let mut h = Harness::rx(200.0, 200.0, move |_| each(move |cx| i.get(cx), |row: &u32| *row, move |row| {
+        let mut h = Harness::rx(200.0, 200.0, move |_| crate::rx::for_each(move |cx| i.get(cx)).key(|row: &u32| *row).row(move |row| {
             let item = row.item;
             let noisy: &Noisy = row.cx.alloc(Noisy(d.clone()));
             column().h_4().child(text(move |cx| alloc::format!("Row {}", cx[item]))).on_click(move |_| { let _ = noisy; }).into()
@@ -2931,13 +2931,13 @@ mod tests {
                 let depth = 20_000;
                 let shown = HostCell::new(true);
                 let s = shown.clone();
-                let mut h = Harness::rx(300.0, 200.0, move |_| show(move |cx| s.get(cx), move |_| {
+                let mut h = Harness::rx(300.0, 200.0, move |_| show(move |cx| s.get(cx)).then(move |_| {
                     let mut node = column().w_4().h_4().bg(rgb(0x2563eb)).on_click(|_| {});
                     for _ in 0..depth {
                         node = column().child(node);
                     }
                     node.into()
-                }));
+                }).into());
                 let _ = h.paint();
                 let _ = h.frame();
                 assert!(crate::graph::with(|graph| graph.hit(2.0, 2.0)).flatten().is_some());
@@ -2960,7 +2960,7 @@ mod tests {
             m.update(|c| *c += 1);
             column()
                 .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |cx| cx[n] = i).child(text(move |cx| alloc::format!("{}", cx[n])))))
-                .child(show(move |cx| cx[n] > 1, |_| column().child(crate::rx::Text::fixed("shown")).into()))
+                .child(show(move |cx| cx[n] > 1).then(|_| column().child(crate::rx::Text::fixed("shown")).into()))
                 .into()
         });
         assert!(h.element_count() > 100);
@@ -3004,7 +3004,7 @@ mod tests {
             .id(Ids::List)
             .h_64()
             .overflow_y_scroll()
-            .child(each(move |cx| (0..c.get(cx)).collect::<alloc::vec::Vec<_>>(), |i: &usize| *i, |row| {
+            .child(crate::rx::for_each(move |cx| (0..c.get(cx)).collect::<alloc::vec::Vec<_>>()).key(|i: &usize| *i).row(|row| {
                 let i = row.cx.ctx()[row.item];
                 column().h_6().child(crate::rx::plain(&alloc::format!("Row {i}"))).into()
             }))

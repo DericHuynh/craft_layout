@@ -33,7 +33,7 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
             .bg(colors().secondary)
             .hover(|s| s.bg(colors().secondary_hover))
             .active(|s| s.bg(colors().secondary_active))
-            .child(label(craft_ui::rx::Text::data(name)))
+            .child(label(Text::data(name)))
             .on_click(move |cx| cx[count] += delta)
     };
 
@@ -46,7 +46,7 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
         .border_color(colors().border)
         .bg(colors().background)
         .shadow_md()
-        .child(label(craft_ui::rx::Text::fixed("Counter")).text_lg().font_semibold())
+        .child(label(Text::fixed("Counter")).text_lg().font_semibold())
         .child(
             row().items_center()
                 .gap_3()
@@ -55,11 +55,8 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
                 .child(step("+", Ids::Inc, 1)),
         )
         .child(text(move |cx| format!("doubled: {}", cx[doubled])).text_color(colors().muted_foreground))
-        .child(show(
-            move |cx| cx[count] >= 3,
-            |_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(craft_ui::rx::Text::fixed("High score!")).into(),
-        ))
-        .child(show(move |cx| cx[count] < 3, |_| label(craft_ui::rx::Text::fixed("Click + three times")).text_xs().text_color(colors().muted_foreground).into()))
+        .child(show(move |cx| cx[count] >= 3).then(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::fixed("High score!")).into()))
+        .child(show(move |cx| cx[count] < 3).then(|_| label(Text::fixed("Click + three times")).text_xs().text_color(colors().muted_foreground).into()))
         .into()
 }
 

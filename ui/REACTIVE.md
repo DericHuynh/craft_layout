@@ -422,7 +422,7 @@ editing, with a read-only field mode and
 `rx::components::selectable_text` (select and copy, no caret, no edits).
 Fixed: a press or drag in a new-API text field never placed the caret
 or selected (the text's position was asked of its box, not its text
-node). Then motion, with `rx::presence(when, motion, |cx, shown| ..)`:
+node). Then motion, with `show(when).presence(motion).then(|Row { presence, .. }| ..)`:
 the branch stays mounted while it leaves, its `Presence` easing from 1 to
 0 over the motion token (none under reduced motion), `leaving(cx)` true
 from the moment it closes; showing it again turns it around where it is.
@@ -629,8 +629,8 @@ Checked against Solid 2.0's migration guide and cheatsheet:
 - **`Row::index`** (and `EntryRow::index`): where a row stands, a cell that
   moves with it, as `For`'s index. Rows re-run what reads it only when
   their own place changes.
-- **`repeat(count, row)`**: rows by position, no keys or diffing (`Repeat`).
-- **`errored(f, ok, failed)`**: a view boundary over a `Result` (`Errored`,
+- **`for_each(|_| 0..count).row(row)`**: rows by position, no keys (Solid's `Repeat`).
+- **`show(f).then(ok).otherwise(failed)`** with `f` giving a `Result`: a view boundary (`Errored`,
   errors as values); `Ui::catch` and `Ui::loading` are the value forms.
   Views side by side with no element of their own are `Inner::Many`.
 - **`Ui::on_settled(f)`**: once, after the settle that laid the component

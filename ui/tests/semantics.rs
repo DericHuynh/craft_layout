@@ -64,7 +64,7 @@ fn issues<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let mut list = column().child(Button::new(IssueMsg::NewIssue));
     for n in [1u32, 2] {
         let done = cx.input(false);
-        list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(done).label(IssueMsg::Done)).child(label(craft_ui::rx::Text::data(&format!("Issue {n}")))));
+        list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(done).label(IssueMsg::Done)).child(label(Text::data(&format!("Issue {n}")))));
     }
     list.child(rx::button().aria_label_message(SettingsMsg::SignOut).child(rx::icon(IconName::Close))).into()
 }
@@ -113,7 +113,7 @@ fn tests_target_role_and_typed_name_within_an_id() {
         let clicked = cx.input(None::<u32>);
         let mut list = column().child(Button::new(IssueMsg::NewIssue));
         for n in [1u32, 2] {
-            list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(Binding::split(|_| false, move |cx, _| cx[clicked] = Some(n))).label(IssueMsg::Done)).child(label(craft_ui::rx::Text::data(&format!("Issue {n}")))));
+            list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(Binding::split(|_| false, move |cx, _| cx[clicked] = Some(n))).label(IssueMsg::Done)).child(label(Text::data(&format!("Issue {n}")))));
         }
         list.child(row().id(Issues::Row(9)).child(text(move |cx| format!("{:?}", cx[clicked])))).into()
     });

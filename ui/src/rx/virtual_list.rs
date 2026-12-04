@@ -20,113 +20,9 @@ fn units(pixels: f32) -> i64 {
     if v.is_nan() { 0 } else { (v as i64).clamp(0, 1 << 40) }
 }
 
-fn tops_of(heights: &[f32]) -> Vec<i64> {
-    let mut tops = Vec::with_capacity(heights.len() + 1);
-    let mut at = 0i64;
-    tops.push(0);
-    for &h in heights {
-        at = (at + units(h)).min(1 << 50);
-        tops.push(at);
-    }
-    tops
-}
-
-/// A vertical list of `count` rows drawn by `row` (its item is the row's
-/// index), each about `estimate` pixels tall, mounting only the rows near
-/// its viewport. Its scroll offset is `offset`, a cell: write it to scroll
-/// (to a row: its top, from [`VirtualList::top_of`]). Give it a height.
-pub fn virtual_list<'b>(
-    cx: &mut Ui<'b>,
-    count: impl Fn(&Ctx) -> usize + 'b,
-    estimate: f32,
-    row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, usize>) -> View<'c> + 'b,
-) -> VirtualList<'b> {
-    let offset = cx.input((0.0f32, 0.0f32));
-    let viewport = cx.bounds_cell();
-    let heights: &'b Input<'static, Vec<f32>> = cx.input(Vec::new());
-    // Heights for the current count: measured, else the estimate; and the
-    // rows' tops in fixed-point units.
-    let tops = cx.derive(move |cx| {
-        let mut h = cx[heights].clone();
-        h.resize(count(cx), estimate);
-        tops_of(&h)
-    });
-    let shown = cx.derive(move |cx| {
-        let height = units(cx[viewport].height);
-        window(&cx[tops], units(cx[offset].1), height, height / 2)
-    });
-    // Anchoring: keep the first visible row in place when heights above it
-    // change.
-    let previous = cx.alloc(core::cell::RefCell::new(None::<Vec<i64>>));
-    cx.effect(move |cx| cx[tops].clone(), move |cx, new| {
-        let old = previous.borrow_mut().replace(new.clone());
-        let Some(old) = old else { return };
-        let at = units(cx[offset].1);
-        let (anchor, _) = window(&old, at, 0, 0);
-        if anchor >= new.len() || anchor >= old.len() { return; }
-        let content = new[new.len() - 1];
-        let max = (content - units(cx[viewport].height)).max(0);
-        let next = anchored_offset(&old, &new, anchor, at, max);
-        if next != at { cx[offset].1 = next as f32 / UNIT as f32; }
-    });
-    let row = cx.alloc(row);
-    let rows = keyed(move |cx| { let (a, b) = cx[shown]; (a..b).map(|i| (i, i)) }, move |r| {
-        let index = r.cx.ctx()[r.item];
-        // Its measured height, into the list's.
-        let size = r.cx.bounds_cell();
-        r.cx.effect(move |cx| cx[size].height, move |cx, h| {
-            if h > 0.0 {
-                let heights = &mut cx[heights];
-                if heights.len() <= index { heights.resize(index + 1, estimate); }
-                if heights[index] != h { heights[index] = h; }
-            }
-        });
-        // The item is its index in the whole list.
-        let view = row(Row { cx: &mut *r.cx, item: r.item, index: r.item });
-        div().bounds(size).child(view).into()
-    });
-    let container = div().scroll_offset(offset).bounds(viewport)
-        .child(div().style_with(move |cx, s| s.h(px(cx[tops][cx[shown].0] as f32 / UNIT as f32))))
-        .child(rows)
-        .child(div().style_with(move |cx, s| { let t = &cx[tops]; s.h(px((t[t.len() - 1] - t[cx[shown].1]) as f32 / UNIT as f32)) }));
-    VirtualList { container, offset, tops }
-}
-
-/// A list built by [`virtual_list`]: its container, to style and give an
-/// id, and its cells.
-pub struct VirtualList<'b> {
-    container: Element<'b>,
-    /// Its scroll offset: written as it scrolls; write it to scroll.
-    pub offset: &'b Input<'static, (f32, f32)>,
-    tops: &'b craft_reactive::Derived<'static, Vec<i64>>,
-}
-
-impl<'b> VirtualList<'b> {
-    /// Row `index`'s top in the list's content, from measured heights and
-    /// the estimate: `cx[list.offset] = (0.0, list.top_of(cx, 600))` scrolls
-    /// to it (sheet row 35).
-    pub fn top_of(&self, cx: &Ctx, index: usize) -> f32 {
-        let t = &cx[self.tops];
-        t[index.min(t.len() - 1)] as f32 / UNIT as f32
-    }
-    /// A handle to read positions from handlers after the list is built.
-    pub fn tops(&self) -> &'b craft_reactive::Derived<'static, Vec<i64>> { self.tops }
-}
-
-impl Styled for VirtualList<'_> {
-    fn style(&mut self) -> &mut crate::style::StyleRefinement { self.container.style() }
-}
-
-impl<'b> VirtualList<'b> {
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.container = self.container.id(key); self }
-}
-
-impl<'b> From<VirtualList<'b>> for View<'b> {
-    fn from(list: VirtualList<'b>) -> View<'b> { list.container.into() }
-}
 
 /// Row `index`'s top in pixels in a list's content, from its
-/// [`VirtualList::tops`]: `cx[list.offset] = (0.0, top(cx, tops, 600))`
+/// [`KeyedVirtualList::tops`]: `cx[list.offset] = (0.0, top(cx, tops, 600))`
 /// scrolls to it (sheet row 35).
 pub fn top(cx: &Ctx, tops: &craft_reactive::Derived<'static, Vec<i64>>, index: usize) -> f32 {
     let t = &cx[tops];
@@ -141,7 +37,7 @@ pub fn top(cx: &Ctx, tops: &craft_reactive::Derived<'static, Vec<i64>>, index: u
 /// their rows. When rows are inserted above, or rows above change height,
 /// the first visible row stays where the reader sees it (anchored by its
 /// key). Give it a height.
-pub fn virtual_list_by<'b, K: Ord + Clone + 'static>(
+pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
     cx: &mut Ui<'b>,
     keys: impl Fn(&Ctx) -> Vec<K> + 'b,
     estimate: f32,
@@ -193,8 +89,7 @@ pub fn virtual_list_by<'b, K: Ord + Clone + 'static>(
         let anchor = if end { last.saturating_sub(1).max(first) } else { first };
         let Some(key) = old_keys.get(anchor) else { return };
         let Some(now) = new_keys.iter().position(|k| k == key) else { return };
-        let into = at - old_tops[anchor];
-        let next = (new_tops[now] + into).clamp(0, max);
+        let next = anchored_offset(&old_tops, &new_tops, anchor, now, at, max);
         if next != at { cx[offset].1 = next as f32 / UNIT as f32; }
     });
     // The row holding focus stays mounted when it leaves the window (a
@@ -229,7 +124,7 @@ pub fn virtual_list_by<'b, K: Ord + Clone + 'static>(
         let index = r.cx.input(0usize);
         let k0 = key.clone();
         r.cx.effect(move |cx| cx[keys].iter().position(|k| *k == k0).unwrap_or(0), move |cx, at| cx.ctx().set(index, at));
-        let view = row(Row { cx: &mut *r.cx, item: r.item, index });
+        let view = row(Row { cx: &mut *r.cx, item: r.item, index, presence: super::regions::Presence::IN });
         let (k2, k3, k4) = (key.clone(), key.clone(), key);
         let slot = r.cx.node_ref();
         r.cx.effect(move |cx| cx[want].as_ref() == Some(&k4) && cx[slot].is_some(), move |cx, go| {
@@ -263,7 +158,7 @@ pub fn virtual_list_by<'b, K: Ord + Clone + 'static>(
     KeyedVirtualList { container, offset, tops, keys, viewport, anchor_end, want }
 }
 
-/// A list built by [`virtual_list_by`]: its container, to style and give
+/// A list built by [`ForEach::virtualized`](super::ForEach::virtualized): its container, to style and give
 /// an id, and the queries and moves a timeline or a grid needs (sheet
 /// row 35): which rows show, where a row is, and scrolling to one.
 pub struct KeyedVirtualList<'b, K: 'static> {
@@ -294,6 +189,12 @@ impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
     /// timeline): content growing or arriving above it pushes what is
     /// above up, and a list scrolled to its end stays at its end.
     pub fn anchor_end(self) -> Self { self.anchor_end.set(true); self }
+    /// Row `index`'s top in the list's content, from measured heights and
+    /// the estimate: `cx[list.offset] = (0.0, list.top_of(cx, 600))` scrolls
+    /// to it (sheet row 35).
+    pub fn top_of(&self, cx: &Ctx, index: usize) -> f32 { top(cx, self.tops, index) }
+    /// The rows' tops, to read positions from handlers after the list is built.
+    pub fn tops(&self) -> &'b craft_reactive::Derived<'static, Vec<i64>> { self.tops }
     /// A handle to query and move the list from handlers after it is built.
     pub fn handle(&self) -> ListHandle<'b, K> { ListHandle { offset: self.offset, tops: self.tops, keys: self.keys, viewport: self.viewport, want: self.want } }
 }
@@ -371,5 +272,4 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
 }
 
 use super::IntoView;
-impl<'b> IntoView<'b> for VirtualList<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b, K: 'static> IntoView<'b> for KeyedVirtualList<'b, K> { fn into_view(self) -> View<'b> { self.into() } }

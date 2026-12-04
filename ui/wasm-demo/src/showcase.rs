@@ -42,13 +42,13 @@ fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .border_1()
         .bg(colors().background)
         .shadow_md()
-        .child(column().text_lg().font_semibold().child(craft_ui::rx::Text::fixed("Counter")))
+        .child(column().text_lg().font_semibold().child(Text::fixed("Counter")))
         .child(
             row().items_center()
                 .gap_3()
-                .child(Button::new(craft_ui::rx::Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[count] -= 1))
+                .child(Button::new(Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[count] -= 1))
                 .child(column().w_12().text_center().text_2xl().font_bold().child(text(move |cx| format!("{}", cx[count])).id(Ids::Count)))
-                .child(Button::new(craft_ui::rx::Text::fixed("")).id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |cx| cx[count] += 1)),
+                .child(Button::new(Text::fixed("")).id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |cx| cx[count] += 1)),
         )
         .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| format!("Doubled, {} is {}.", cx[count], cx[count] * 2))))
         .into()
@@ -62,38 +62,38 @@ fn components<'b>() -> Element<'b> {
         .border_1()
         .bg(colors().background)
         .shadow_md()
-        .child(column().text_lg().font_semibold().child(craft_ui::rx::Text::fixed("Components")))
+        .child(column().text_lg().font_semibold().child(Text::fixed("Components")))
         .child(
             row().items_center()
                 .gap_2()
-                .child(Button::new(craft_ui::rx::Text::fixed("Primary")).id(Ids::Primary).primary())
-                .child(Button::new(craft_ui::rx::Text::fixed("Secondary")).id(Ids::Secondary))
-                .child(Button::new(craft_ui::rx::Text::fixed("Outline")).id(Ids::Outline).outline())
-                .child(Button::new(craft_ui::rx::Text::fixed("Ghost")).id(Ids::Ghost).ghost())
-                .child(Button::new(craft_ui::rx::Text::fixed("Delete")).id(Ids::Danger).icon(IconName::Close).danger()),
+                .child(Button::new(Text::fixed("Primary")).id(Ids::Primary).primary())
+                .child(Button::new(Text::fixed("Secondary")).id(Ids::Secondary))
+                .child(Button::new(Text::fixed("Outline")).id(Ids::Outline).outline())
+                .child(Button::new(Text::fixed("Ghost")).id(Ids::Ghost).ghost())
+                .child(Button::new(Text::fixed("Delete")).id(Ids::Danger).icon(IconName::Close).danger()),
         )
         .child(
             row().items_center()
                 .gap_2()
-                .child(Tag::new(craft_ui::rx::Text::fixed("New")).primary())
-                .child(Tag::new(craft_ui::rx::Text::fixed("Passing")).success())
-                .child(Tag::new(craft_ui::rx::Text::fixed("Draft")).warning())
-                .child(Tag::new(craft_ui::rx::Text::fixed("Failed")).danger())
-                .child(Tag::new(craft_ui::rx::Text::fixed("v0.1")).info().outline())
-                .child(Kbd::new(craft_ui::rx::Text::data(&craft_ui::shortcut!("cmd-shift-p").symbols())))
-                .child(Kbd::new(craft_ui::rx::Text::data(&craft_ui::shortcut!("ctrl-enter").symbols()))),
+                .child(Tag::new(Text::fixed("New")).primary())
+                .child(Tag::new(Text::fixed("Passing")).success())
+                .child(Tag::new(Text::fixed("Draft")).warning())
+                .child(Tag::new(Text::fixed("Failed")).danger())
+                .child(Tag::new(Text::fixed("v0.1")).info().outline())
+                .child(Kbd::new(Text::data(&craft_ui::shortcut!("cmd-shift-p").symbols())))
+                .child(Kbd::new(Text::data(&craft_ui::shortcut!("ctrl-enter").symbols()))),
         )
         .child(Separator::horizontal())
         .child(
             row().items_center()
                 .gap_3()
-                .child(Avatar::new().name(craft_ui::rx::Text::fixed("Ada Lovelace")))
-                .child(Avatar::new().name(craft_ui::rx::Text::fixed("Grace Hopper")))
-                .child(Avatar::new().name(craft_ui::rx::Text::fixed("Alan Turing")))
+                .child(Avatar::new().name(Text::fixed("Ada Lovelace")))
+                .child(Avatar::new().name(Text::fixed("Grace Hopper")))
+                .child(Avatar::new().name(Text::fixed("Alan Turing")))
                 .child(
                     column()
-                        .child(column().text_sm().font_medium().child(craft_ui::rx::Text::fixed("Three collaborators")))
-                        .child(column().text_xs().text_color(colors().muted_foreground).child(craft_ui::rx::Text::fixed("Shaped with kerning: AVA, Typography, “quotes” — 1,234.56"))),
+                        .child(column().text_sm().font_medium().child(Text::fixed("Three collaborators")))
+                        .child(column().text_xs().text_color(colors().muted_foreground).child(Text::fixed("Shaped with kerning: AVA, Typography, “quotes” — 1,234.56"))),
                 ),
         )
         .child(
@@ -101,7 +101,7 @@ fn components<'b>() -> Element<'b> {
                 .text_sm()
                 .text_color(colors().muted_foreground)
                 .child(
-                    craft_ui::rx::Text::fixed("This paragraph wraps at UAX #14 break opportunities. Every glyph is filled from Inter's outlines, \
+                    Text::fixed("This paragraph wraps at UAX #14 break opportunities. Every glyph is filled from Inter's outlines, \
                      so the canvas draws exactly the shapes the layout measured, at any zoom."),
                 ),
         )
@@ -123,9 +123,9 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(
             row().items_center()
                 .gap_2()
-                .item(column().text_lg().font_semibold().child(craft_ui::rx::Text::fixed("Repaint")), |it| it.flex_1())
-                .child(Button::new(craft_ui::rx::Text::fixed("Tick")).id(Ids::Tick).outline().on_click(move |cx| cx[tick] += 1))
-                .child(Button::new(craft_ui::rx::Text::fixed("Cover")).id(Ids::Cover).outline().on_click(move |cx| cx[covered] = !cx[covered])),
+                .item(column().text_lg().font_semibold().child(Text::fixed("Repaint")), |it| it.flex_1())
+                .child(Button::new(Text::fixed("Tick")).id(Ids::Tick).outline().on_click(move |cx| cx[tick] += 1))
+                .child(Button::new(Text::fixed("Cover")).id(Ids::Cover).outline().on_click(move |cx| cx[covered] = !cx[covered])),
         )
         .child(
             // Changes under an opaque cover repaint only where they show.
@@ -133,10 +133,7 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .h_12()
                 .child(text(move |cx| format!("Ticks under the cover: {}", cx[tick])).text_sm())
                 .item(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))), |it| it.mt_1())
-                .child(show(
-                    move |cx| cx[covered],
-                    |_| out_of_flow(column().w_48().h_12().rounded_lg().border_2().border_color(rgb(0x0f172a)).bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(64.0))).into(),
-                )))
+                .child(show(move |cx| cx[covered]).then(|_| out_of_flow(column().w_48().h_12().rounded_lg().border_2().border_color(rgb(0x0f172a)).bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(64.0))).into())))
         .child(
             // Solid fills resized and moved repaint only the strips that
             // change.
@@ -159,7 +156,7 @@ fn list<'b>() -> View<'b> {
         .border_1()
         .bg(colors().background)
         .shadow_md()
-        .child(column().text_lg().font_semibold().child(craft_ui::rx::Text::fixed("Scroll")))
+        .child(column().text_lg().font_semibold().child(Text::fixed("Scroll")))
         .child(
             column().id(Ids::List).h_32().overflow_y_scroll().border_1().rounded_md().bg(colors().background).children((0..40).map(|i| {
                 row().items_center()
@@ -169,8 +166,8 @@ fn list<'b>() -> View<'b> {
                     .items_center()
                     .border_b_1()
                     .hover(|s| s.bg(colors().muted))
-                    .item(column().text_sm().text_no_wrap().child(label(craft_ui::rx::Text::data(&format!("Row {i}: content moves")))), |it| it.flex_1())
-                    .child(Tag::new(craft_ui::rx::Text::data(&format!("{}", i * 7 % 50))).info())
+                    .item(column().text_sm().text_no_wrap().child(label(Text::data(&format!("Row {i}: content moves")))), |it| it.flex_1())
+                    .child(Tag::new(Text::data(&format!("{}", i * 7 % 50))).info())
             })),
         )
         .into()
@@ -186,11 +183,11 @@ pub fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(
             column()
                 .gap_1()
-                .child(column().text_3xl().font_bold().child(craft_ui::rx::Text::fixed("craft_ui on a canvas")))
+                .child(column().text_3xl().font_bold().child(Text::fixed("craft_ui on a canvas")))
                 .child(
                     column()
                         .text_color(colors().muted_foreground)
-                        .child(craft_ui::rx::Text::fixed("No DOM: layout by craft_layout's graph, text shaped with HarfBuzz rules, one <canvas>.")),
+                        .child(Text::fixed("No DOM: layout by craft_layout's graph, text shaped with HarfBuzz rules, one <canvas>.")),
                 ),
         )
         .child(row().gap_6().items_start().child(counter(cx)).item(components(), |it| it.flex_1()))

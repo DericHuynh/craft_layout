@@ -1,23 +1,23 @@
 //! Lists of rows over an app's data: a collection (`cx.keyed()`), shown
 //! whole or through a [`Selection`] (`cx.filter`, `cx.sort_by`,
-//! `cx.select`), a row per entry ([`each_of`]).
+//! `cx.select`), a row per entry ([`for_each_in`](super::for_each_in)).
 //!
 //! A row's item is the entry itself: `cx[item]` reads it, tracking that key
 //! only, and in a handler `cx[item].done = true` writes the collection,
 //! through a filter or an order too. An edit re-runs only what reads that
 //! entry; an entry coming into view or leaving adds or drops its row. For a
 //! list computed from other values (a range, a search result), use
-//! [`each`](super::each), whose rows get a copy of their item.
+//! [`for_each`](super::for_each), whose rows get a copy of their item.
 //!
 //! ```ignore
 //! let tasks = cx.keyed::<u32, Task>();
 //! let open = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
-//! column().each_of(open, |EntryRow { cx, item, .. }| {
+//! column().child(for_each_in(open).row(|EntryRow { cx, item, .. }| {
 //!     row()
 //!         .child(text(move |cx| cx[item].title.clone()))
 //!         .child(Button::new("Done").on_click(move |cx| cx[item].done = true))
 //!         .into()
-//! })
+//! }))
 //! ```
 
 #[allow(unused_imports)]
@@ -36,6 +36,8 @@ pub struct EntryRow<'a, 'c, 'b, K, V> {
     pub item: &'c Entry<'b, K, V>,
     /// Where the row stands among those shown, from 0 ([`Row::index`]).
     pub index: &'c Input<'static, usize>,
+    /// Its coming and going, when the list animates rows ([`Row::presence`]).
+    pub presence: Presence<'c>,
 }
 
 /// Which entries of a collection to show, in what order ([`Ui::filter`],
@@ -56,7 +58,7 @@ struct Order<K, S> {
     sorted: alloc::collections::BTreeSet<(S, K)>,
 }
 
-/// What [`each_of`] shows: a whole collection, in key order, or a
+/// What [`for_each_in`](super::for_each_in) shows: a whole collection, in key order, or a
 /// [`Selection`] of it.
 pub trait Shown<'b, K, V> {
     #[doc(hidden)]
@@ -75,23 +77,9 @@ impl<'b, K, V> Shown<'b, K, V> for &'b Selection<'b, K, V> {
     fn keys(&self, cx: &Ctx) -> Vec<K> { (self.keys)(cx, usize::MAX) }
 }
 
-/// A row per entry `shown` shows, in its order. An edit of one entry re-runs only
-/// what reads that key; an entry coming into view or leaving adds or drops
-/// its row.
-pub fn each_of<'b, K: Ord + Clone + 'static, V: 'static>(
-    shown: impl Shown<'b, K, V> + 'b,
-    row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b,
-) -> View<'b> {
-    let source = shown.source();
-    each(move |cx| shown.keys(cx), |k| k.clone(), move |Row { cx, item, index }| {
-        let key = cx.ctx().untracked(item).clone();
-        let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
-        row(EntryRow { cx, item: entry, index })
-    })
-}
 
 impl<'b> Ui<'b> {
-    /// A collection this scope owns: a cell per key ([`each_of`]).
+    /// A collection this scope owns: a cell per key ([`for_each_in`](super::for_each_in)).
     pub fn keyed<K: Ord + Clone + 'static, V: 'static>(&mut self) -> &'b Keyed<'static, K, V> { self.0.keyed() }
     /// The entries of `source` that `keep` keeps, in key order. `keep` gets
     /// the context too, so it can follow cells (a search box, a filter
@@ -141,9 +129,3 @@ impl<'b> Ui<'b> {
     }
 }
 
-impl<'b> Element<'b> {
-    /// A child row per entry `shown` shows ([`each_of`]).
-    pub fn each_of<K: Ord + Clone + 'static, V: 'static>(self, shown: impl Shown<'b, K, V> + 'b, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> Self {
-        self.child(each_of(shown, row))
-    }
-}

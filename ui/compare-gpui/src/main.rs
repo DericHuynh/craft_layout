@@ -71,7 +71,7 @@ mod craft {
             .border_color(rgb(0xe5e5e5))
             .bg(rgb(0xffffff))
             .shadow_md()
-            .child(div().h_7().text_lg().font_semibold().child(label(craft_ui::rx::Text::fixed("Counter"))))
+            .child(div().h_7().text_lg().font_semibold().child(label(Text::fixed("Counter"))))
             .child(
                 row().items_center()
                     .gap_3()
@@ -85,7 +85,7 @@ mod craft {
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
                             .hover(|s| s.bg(rgb(0xe4e4e7)))
-                            .child(label(craft_ui::rx::Text::fixed("-")))
+                            .child(label(Text::fixed("-")))
                             .on_click(move |_| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
                     )
                     .child(div().w_12().text_2xl().font_bold().child(text(move |cx| count.get(cx).to_string()).id(Ids::Count)))
@@ -99,7 +99,7 @@ mod craft {
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
                             .hover(|s| s.bg(rgb(0xe4e4e7)))
-                            .child(label(craft_ui::rx::Text::fixed("+")))
+                            .child(label(Text::fixed("+")))
                             .on_click(move |_| bump()),
                     ),
             )
@@ -120,7 +120,7 @@ mod craft {
                         .rounded_md()
                         .bg(rgb(0x18181b))
                         .text_color(rgb(0xffffff))
-                        .child(label(craft_ui::rx::Text::fixed("Bump")))
+                        .child(label(Text::fixed("Bump")))
                         .on_click(move |_| bump()),
                 ),
             )
@@ -148,9 +148,9 @@ mod craft {
             .py_1()
             .border_b_1()
             .border_color(rgb(0xe5e5e5))
-            .item(div().child(label(craft_ui::rx::Text::data(&format!("Item {i}")))), |it| it.flex_1())
+            .item(div().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
             .child(value_text)
-            .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(craft_ui::rx::Text::fixed("tag"))))
+            .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::fixed("tag"))))
     }
 }
 

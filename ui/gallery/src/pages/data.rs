@@ -1,6 +1,6 @@
 //! Async data, after Solid 2.0: a paginated fetch held by `loading` until
 //! its first page lands, refetches shown with `is_pending`, a flaky request
-//! caught by `errored` with a retry, and an optimistic "like".
+//! caught by `show(..).otherwise(..)` over a `Result`, with a retry, and an optimistic "like".
 
 use craft_ui::tasks::sleep;
 use crate::ui::t;
@@ -106,7 +106,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let people = cx.resource(move |cx| cx[page], fetch_people);
     let (value, pending) = (people.value, people.pending);
     // Until the first page lands: placeholders.
-    let fallback = rx::show(move |cx| cx[value].is_none(), |_| {
+    let fallback = rx::show(move |cx| cx[value].is_none()).then(|_| {
         let mut rows = rx::div().gap_3();
         for _ in 0..4 {
             rows = rows.child(rx::row().items_center().gap_3().child(skeleton().size_8().rounded_full()).item(skeleton().h_4(), |it| it.flex_1()));
@@ -116,9 +116,9 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let list = rx::div().gap_1()
         // A refetch keeps the old page on screen, dimmed.
         .style_with(move |cx, s| s.opacity(if cx[pending] { 0.5 } else { 1.0 }))
-        .child(rx::each(move |cx| cx[value].clone().unwrap_or_default(), |person: &Person| person.name.clone(), |row| person_row(row.cx.ctx()[row.item].clone(), row.item)));
+        .child(for_each(move |cx| cx[value].clone().unwrap_or_default()).key(|person: &Person| person.name.clone()).row(|row| person_row(row.cx.ctx()[row.item].clone(), row.item)));
     card()
-        .child(card_title(M::Contributors, rx::show(move |cx| cx[pending], |_| spinner().size(px(14.0)).into())))
+        .child(card_title(M::Contributors, rx::show(move |cx| cx[pending]).then(|_| spinner().size(px(14.0)).into())))
         .child(fallback)
         .child(list)
         .child(
@@ -141,8 +141,8 @@ fn person_row<'c>(person: Person, cell: &'c rx::Input<'static, Person>) -> rx::V
     rx::row().items_center()
         .gap_3()
         .py_1()
-        .child(Avatar::new().name(craft_ui::rx::Text::data(&person.name)).with_size(Size::Small))
-        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(craft_ui::rx::Text::data(&person.name)))).child(caption(rx::text(move |cx| t(M::Commits(cx[cell].commits))))), |it| it.flex_1())
+        .child(Avatar::new().name(Text::data(&person.name)).with_size(Size::Small))
+        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&person.name)))).child(caption(rx::text(move |cx| t(M::Commits(cx[cell].commits))))), |it| it.flex_1())
         .into()
 }
 
@@ -159,7 +159,7 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     // A row per case (waiting, succeeded, failed): rebuilt when the case
     // changes, its item following the value within a case.
     let case = |v: &Option<Result<String, String>>| match v { None => 0u8, Some(Ok(_)) => 1, Some(Err(_)) => 2 };
-    let body = rx::keyed(move |cx| { let v = cx[value].clone(); vec![(case(&v), v)] }, move |row| {
+    let body = for_each(move |cx| { let v = cx[value].clone(); vec![(case(&v), v)] }).pairs().row(move |row| {
         match row.cx.ctx()[row.item].clone() {
             None => rx::row().items_center().gap_2().child(spinner().size(px(14.0))).child(caption(rx::msg(M::Requesting))).into(),
             Some(Ok(_)) => rx::row().items_center().gap_2()
@@ -167,7 +167,7 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => String::new() })))
                 .into(),
             Some(Err(error)) => rx::div().gap_2()
-                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(craft_ui::rx::Text::data(&error)))))
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(Text::data(&error)))))
                 .child(rx::row().child(Button::new(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
                 .into(),
         }

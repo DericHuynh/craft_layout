@@ -5,7 +5,7 @@
 //! the app instead: a value made once (in `main`, a setup function) and
 //! cloned into each window's app. In a window, [`Ui::shared`] gives that
 //! window's live view of it, an ordinary collection (`Keyed`): rows over it
-//! (`each_of`), selections (`cx.select`) and entry writes
+//! (`for_each_in`), selections (`cx.select`) and entry writes
 //! (`cx[item].done = true`) all work, and a reader of one key re-runs only
 //! when that key changes, from any window.
 //!

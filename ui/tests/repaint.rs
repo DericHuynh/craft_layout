@@ -80,9 +80,9 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
         .child(
             row().items_center()
                 .gap_2()
-                .child(Button::new(craft_ui::rx::Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[pressed] -= 1))
+                .child(Button::new(Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[pressed] -= 1))
                 .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move |cx| format!("{}", cx[count]))))
-                .child(Button::new(craft_ui::rx::Text::fixed("Add")).id(Ids::Inc).primary().on_click(move |cx| cx[pressed] += 1)),
+                .child(Button::new(Text::fixed("Add")).id(Ids::Inc).primary().on_click(move |cx| cx[pressed] += 1)),
         )
         .child(
             column()
@@ -93,7 +93,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .style_with(move |cx, s| if cx[wide] { s.w_full() } else { s.w_64() })
                 .child(text(move |cx| format!("Accent {} wide {}", cx[accent], cx[wide])).text_sm()),
         )
-        .child(show(move |cx| !cx[hidden], |_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child(craft_ui::rx::Text::fixed("A panel that comes and goes")).into()))
+        .child(show(move |cx| !cx[hidden]).then(|_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child(Text::fixed("A panel that comes and goes")).into()))
         .child(
             column()
                 .id(Ids::Layers)
@@ -103,7 +103,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .style_with(move |cx, s| if cx[clipped] { s.overflow_hidden() } else { s })
                 // Under the layers until raised above them.
                 .overlay(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_order(5) } else { s }), |at| at.top(px(30.0)).left(px(40.0)))
-                .child(each(move |cx| layers.get(cx), |layer: &usize| *layer, |row| {
+                .child(for_each(move |cx| layers.get(cx)).key(|layer: &usize| *layer).row(|row| {
                     let layer = row.cx.ctx()[row.item];
                     out_of_flow(column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])), |at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32))).into()
                 })))
@@ -115,7 +115,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                     if cx[tinted] { s.text_color(rgb(0xdc2626)) } else { s.text_color(rgb(0x111827)) }
                 })
                 .child(rx::icon(IconName::Star))
-                .child(craft_ui::rx::Text::fixed("Inherits color and opacity")),
+                .child(Text::fixed("Inherits color and opacity")),
         )
         .child(
             column()
@@ -124,7 +124,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .w_64()
                 .child(text(move |cx| format!("Under the cover {}", cx[ticker])).text_sm())
                 .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
-                .child(show(move |cx| cx[cover], |_| out_of_flow(column().w_32().h_16().rounded_md().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(24.0))).into())))
+                .child(show(move |cx| cx[cover]).then(|_| out_of_flow(column().w_32().h_16().rounded_md().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(24.0))).into())))
         .child(
             column()
                 .gap_1()
@@ -145,7 +145,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .h_48()
                 .overflow_y_scroll()
                 .border_1()
-                .child(keyed(move |cx| rows.get(cx).into_iter().map(|row| (row.0, row)), |row| {
+                .child(for_each(move |cx| rows.get(cx).into_iter().map(|row| (row.0, row))).pairs().row(|row| {
                     let item = row.item;
                     let id = row.cx.ctx()[item].0;
                     rx::row().items_center()
@@ -155,7 +155,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                         .gap_2()
                         .hover(|s| s.bg(rgb(0xf4f4f5)))
                         .item(column().child(text(move |cx| cx[item].1.clone())), |it| it.flex_1())
-                        .child(Tag::new(craft_ui::rx::Text::fixed("tag")).info())
+                        .child(Tag::new(Text::fixed("tag")).info())
                         .into()
                 })),
         )
@@ -555,7 +555,7 @@ fn frames_repaint_only_what_shows_a_change() {
                     .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
                     .overlay(column().w_full().h_full().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(0.0))))
             .child(column().h_8().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(cx[width]))))
-            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new(craft_ui::rx::Text::fixed("Hover me")).id(Ids::B).outline()))
+            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new(Text::fixed("Hover me")).id(Ids::B).outline()))
             .child(text(move |cx| format!("Total: {}", cx[label])))
             .into()
     });
@@ -602,7 +602,7 @@ fn long_lists_repaint_exactly() {
         let tall = cx.derive(move |cx| t.get(cx));
         column()
             .p_2()
-            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(keyed(move |cx| r.get(cx).into_iter().map(|row| (row.0, row)), move |row| {
+            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(for_each(move |cx| r.get(cx).into_iter().map(|row| (row.0, row))).pairs().row(move |row| {
                 let item = row.item;
                 let id = row.cx.ctx()[item].0;
                 rx::row().items_center()
@@ -674,7 +674,7 @@ fn every_command<'b>(cx: &mut Ui<'b>, step: HostCell<i32>) -> View<'b> {
                 .style_with(move |cx, s| s.bg(linear_gradient(30.0 + 15.0 * cx[step] as f32, rgb(0x2563eb), rgb(0xdb2777)))),
         )
         .child(column().w_24().h_6().border_t_2().border_l_4().bg(rgb(0xf1f5f9)))
-        .child(button().p_1().rounded_md().style_with(move |cx, s| if cx[step] >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child(craft_ui::rx::Text::fixed("Focus me")))
+        .child(button().p_1().rounded_md().style_with(move |cx, s| if cx[step] >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child(Text::fixed("Focus me")))
         .child(rx::icon(IconName::Star))
         // An image (`IMAGE` on the wire).
         .child(div().w_8().h_8().image(craft_ui::image::add(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 128])))
@@ -858,13 +858,13 @@ fn moved_rows_repaint_exactly() {
         let order = rx::HostCell::new(core::iter::once(1000u32).chain(0..30).collect::<Vec<_>>());
         let o = order.clone();
         let mut app = WebApp::rx(360.0, 640.0, move |_| {
-            column().gap(px(3.0)).p(px(5.5)).each(move |cx| o.get(cx), |id: &u32| *id, |rx::Row { cx, item, .. }| {
+            column().gap(px(3.0)).p(px(5.5)).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(|rx::Row { cx, item, .. }| {
                 let id = cx[item];
                 if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
                 rx::row().h(px(17.0 + (id % 3) as f32)).px(px(4.0)).bg(rgb(0x306090 + id * 0x050000)).rounded(px(3.0))
-                    .child(label(craft_ui::rx::Text::data(format!("Row {id} — moved"))).text_color(rgb(0xffffff)))
+                    .child(label(Text::data(format!("Row {id} — moved"))).text_color(rgb(0xffffff)))
                     .into()
-            }).into()
+            })).into()
         });
         app.set_pixel_scale(scale);
         app.check_frames();
@@ -889,10 +889,10 @@ fn far_rows_paint_when_they_come_near() {
     for scale in [1.0f32, 1.5, 2.25] {
         let mut app = WebApp::rx(300.0, 400.0, |_| {
             column().id(Ids::List).w(px(280.0)).h(px(400.0)).overflow_y_scroll()
-                .each(|_| 0..300u32, |i| *i, |rx::Row { cx, item, .. }| {
+                .child(for_each(|_| 0..300u32).key(|i| *i).row(|rx::Row { cx, item, .. }| {
                     let i = cx[item];
-                    rx::row().h(px(20.0)).bg(rgb(0x204060 + i * 0x000101)).child(label(craft_ui::rx::Text::data(format!("Row {i}")))).into()
-                })
+                    rx::row().h(px(20.0)).bg(rgb(0x204060 + i * 0x000101)).child(label(Text::data(format!("Row {i}")))).into()
+                }))
                 .into()
         });
         app.set_pixel_scale(scale);
@@ -925,13 +925,13 @@ fn rows_moved_by_whole_pixels_keep_their_segments() {
         let (o, t) = (order.clone(), tall.clone());
         let mut app = WebApp::rx(360.0, 640.0, move |cx| {
             let tall = cx.derive(move |cx| t.get(cx));
-            column().gap(px(3.0)).p(px(4.0)).each(move |cx| o.get(cx), |id: &u32| *id, move |rx::Row { cx, item, .. }| {
+            column().gap(px(3.0)).p(px(4.0)).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(move |rx::Row { cx, item, .. }| {
                 let id = cx[item];
                 if id >= 1000 { return rx::row().h(px((id - 1000) as f32 / 4.0)).into(); }
                 rx::row().id(Ids::Row(id)).style_with(move |cx, s| if cx[tall] == Some(id) { s.h(px(30.0)) } else { s.h(px(18.0)) }).px(px(4.0)).bg(rgb(0x306090)).rounded(px(3.0))
-                    .child(label(craft_ui::rx::Text::data(format!("Row {id}"))).text_color(rgb(0xffffff)))
+                    .child(label(Text::data(format!("Row {id}"))).text_color(rgb(0xffffff)))
                     .into()
-            }).into()
+            })).into()
         });
         app.set_pixel_scale(scale);
         app.check_frames();

@@ -54,13 +54,13 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let failed = cx.derive(|_| Err::<String, String>(String::from("boom")));
     let value = count.value;
     column()
-        .child(rx::components::TextInput::new(draft).id(Ids::Draft).placeholder(craft_ui::rx::Text::fixed("New todo")))
+        .child(rx::components::TextInput::new(draft).id(Ids::Draft).placeholder(Text::fixed("New todo")))
         .child(rx::button().id(Ids::Add).on_click(move |cx| {
             let title = core::mem::take(&mut cx[draft]);
             let id = cx[todos].len() as u32 + 1;
             cx[todos].push(Todo { id, title, done: false });
-        }).child(craft_ui::rx::Text::fixed("Add")))
-        .child(each(move |cx| cx[todos].clone(), |todo: &Todo| todo.id, move |row| {
+        }).child(Text::fixed("Add")))
+        .child(for_each(move |cx| cx[todos].clone()).key(|todo: &Todo| todo.id).row(move |row| {
             let id = row.cx.ctx()[row.item].id;
             todo_row(row.item, todos, id)
         }))

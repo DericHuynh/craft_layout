@@ -33,6 +33,53 @@
 //! `Harness::fixed_texts()` lists the `Text::fixed` words on screen: an
 //! app's identity test asserts it is empty.
 //!
+//! ## Lists are `for_each`
+//!
+//! `each`, `keyed`, `repeat`, `each_of`, `Element::each`, `virtual_list`
+//! and `virtual_list_by` are one builder, with what they did as options:
+//!
+//! | Before | After |
+//! |---|---|
+//! | `each(items, key, row)`, `.each(items, key, row)` | `for_each(items).key(key).row(row)` |
+//! | `keyed(pairs, row)` | `for_each(pairs).pairs().row(row)` |
+//! | `repeat(count, row)` | `for_each(move \|cx\| 0..count(cx)).row(..)`, the index in `row.item` |
+//! | `each_of(shown, row)` | `for_each_in(shown).row(row)` |
+//! | `virtual_list_by(cx, keys, est, row)` | `for_each(keys).key(\|k\| *k).virtualized(cx, est, row)` |
+//! | `virtual_list(cx, count, est, row)` | `for_each(move \|cx\| 0..count(cx)).virtualized(cx, est, row)` |
+//!
+//! New: `.empty(view)`, and `.presence(motion)` for rows that ease in and
+//! out (`Row::presence`).
+//!
+//! ## Branches are `show(..).then(..)`
+//!
+//! `show`, `show_or`, `when`, `presence` and `errored` are one builder.
+//! `show` takes a rule giving a `bool`, an `Option` (the payload is the
+//! row's item) or a `Result` (`then` gets the value, `otherwise` the
+//! error); each branch is a row function, as in `for_each`:
+//!
+//! | Before | After |
+//! |---|---|
+//! | `show(cond, \|cx\| ..)` | `show(cond).then(\|Row { cx, .. }\| ..)` |
+//! | `show_or(cond, a, b)` | `show(cond).then(a).otherwise(b)` |
+//! | `when(f, row)` | `show(f).then(row)` |
+//! | `errored(f, ok, failed)` | `show(f).then(ok).otherwise(failed)` |
+//! | `presence(cond, motion, \|cx, p\| ..)` | `show(cond).presence(motion).then(\|Row { cx, presence: p, .. }\| ..)` |
+//!
+//! `show(..)` is a view by `.into()` where a `View` is expected (it is
+//! already one for `.child`). `Row::presence` is always there: a row of a
+//! region without `.presence(motion)` is always in.
+//!
+//! ```
+//! use craft_ui::prelude::*;
+//! # #[allow(deprecated)]
+//! let _ = Harness::rx(200.0, 100.0, |cx| {
+//!     let picked = cx.input(None::<u32>);
+//!     column().child(show(move |cx| cx[picked]).then(|Row { cx, item, .. }| {
+//!         text(move |cx| format!("#{}", cx[item])).into()
+//!     }).otherwise(|_| label(Text::fixed("Nothing picked")).into())).into()
+//! });
+//! ```
+//!
 //! ## A helper that takes a child takes `impl IntoView`
 //!
 //! `Element::child` and the components' slots take `impl IntoView<'b>`

@@ -133,15 +133,19 @@ element keeps is its graph `Node`.
 
 ## Lists (`src/rx/regions.rs`, `src/rx/lists.rs`)
 
-There are two ways to show a row per item. Both give each row its own scope,
-kept while its key is listed.
+`for_each` shows a row per item (`src/rx/for_each.rs`), with its options
+on one builder: `.key(f)` (else rows go by position), `.pairs()` (items
+that are `(key, value)`), `.empty(view)`, `.presence(motion)` (rows ease
+in and out, reading `Row::presence`) and `.virtualized(cx, estimate, row)`
+(only the rows in view mount). Each row has its own scope, kept while its
+key is listed. There are two sources:
 
-- `each(items, key, row)` is for lists computed from other values: a range,
+- `for_each(items).key(key).row(row)` is for lists computed from other values: a range,
   search results. The items closure returns any iterator, and each row gets
   a cell holding a copy of its item. An iterator that borrows `cx` has to
   `.collect::<Vec<_>>()`, a limit of Rust closure inference (no solver or
   borrow-checker flag lifts it; see the design study in the 2026-12 notes).
-- `each_of(shown, row)` is for app data held in a collection
+- `for_each_in(shown).row(row)` is for app data held in a collection
   (`cx.keyed::<K, V>()`), shown whole or through a `Selection`:
   `cx.filter(tasks, keep)`, `cx.sort_by(tasks, by)`, or
   `cx.select(tasks, |t| keep.then_some(rank))` for both. A row's item is the

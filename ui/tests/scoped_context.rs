@@ -21,7 +21,7 @@ impl Names<kind::Id> for Ids {}
 /// Deep inside the tree, a button pushes a notification through the
 /// handle it was given.
 fn deep_button<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
-    Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").autohide(None)); }).into()
+    Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").autohide(None)); }).into()
 }
 
 #[test]
@@ -55,8 +55,8 @@ fn the_nearest_provider_wins_and_absence_is_none() {
             .child(view(move |_| { read(&s1); View::empty() }))
             .child(provide(Section("inner"), column()
                 // Rows mounted later see what their region was built under.
-                .child(each(move |cx| 0..cx[rows], |i: &u32| *i, move |_| { read(&s2); View::empty() }))
-                .child(Button::new(craft_ui::rx::Text::fixed("add")).id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
+                .child(for_each(move |cx| 0..cx[rows]).key(|i: &u32| *i).row(move |_| { read(&s2); View::empty() }))
+                .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
     });
     app.click(Ids::Add);
     assert_eq!(*seen.borrow(), ["outer", "inner"]);

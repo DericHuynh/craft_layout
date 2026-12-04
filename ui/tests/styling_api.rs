@@ -21,7 +21,7 @@ fn a_shared_style_and_tokens_apply_like_inline_ones() {
         column()
             .child(column().id(Ids::Card).refine_style(card()).gap_2())
             .child(column().id(Ids::Plain).p_4().rounded_xl().border_1().bg(colors().secondary).border_color(colors().border).gap_2())
-            .child(label(craft_ui::rx::Text::data(format!("{} tasks", 3))).id(Ids::Title))
+            .child(label(Text::data(format!("{} tasks", 3))).id(Ids::Title))
             .into()
     });
     let layers = |id| app.inspect(id).lines().find(|l| l.contains("computed")).map(String::from).unwrap_or_else(|| app.inspect(id));
@@ -84,7 +84,7 @@ fn focus_and_computed_style_are_answers() {
     use craft_ui::style::Background;
     let mut app = Harness::rx(300.0, 100.0, |_| {
         row()
-            .child(Button::new(craft_ui::rx::Text::fixed("A")).id(Field::A))
+            .child(Button::new(Text::fixed("A")).id(Field::A))
             .child(column().id(Field::B).focusable().w(px(40.0)).h(px(20.0)).bg(rgb(0x0000ff)).focus(|s| s.bg(rgb(0xff0000))))
             .into()
     });

@@ -94,7 +94,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         .on_click(move |cx| { cx[chosen] = label; cx[open] = false; })
                         .child(rx::icon(icon).size(px(14.0)))
                         .item(rx::div().child(rx::msg(label)), |it| it.flex_1())
-                        .child(Kbd::new(craft_ui::rx::Text::data(&keys.symbols()))),
+                        .child(Kbd::new(Text::data(&keys.symbols()))),
                 );
             }
             list.into()
@@ -111,7 +111,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .flex_wrap()
                 .item(
                     card().min_w(px(220.0))
-                        .child(card_title(M::PopoverMenu, Kbd::new(craft_ui::rx::Text::data(&craft_ui::shortcut!("esc").symbols()))))
+                        .child(card_title(M::PopoverMenu, Kbd::new(Text::data(&craft_ui::shortcut!("esc").symbols()))))
                         .child(rx::row().items_center().child(menu))
                         .child(caption(rx::text(move |cx| t(M::Chose(cx[chosen]))))), |it| it.flex_1())
                 .item(

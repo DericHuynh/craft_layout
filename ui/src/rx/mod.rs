@@ -55,7 +55,9 @@ mod element;
 pub(crate) mod words;
 pub use words::Text;
 mod context;
-mod regions;
+pub(crate) mod regions;
+mod for_each;
+pub use for_each::{ForEach, ForEachIn, for_each, for_each_in};
 mod lists;
 mod shared;
 mod mount;
@@ -75,7 +77,7 @@ pub(crate) mod virtual_list;
 pub(crate) mod switch;
 pub use switch::{Switch, SwitchItem, switch};
 
-pub use virtual_list::{Align, KeyedVirtualList, ListHandle, VirtualList, top, virtual_list, virtual_list_by};
+pub use virtual_list::{Align, KeyedVirtualList, ListHandle, top};
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -264,7 +266,7 @@ impl<'b> Ui<'b> {
     pub fn loading<T: PartialEq + 'b>(&mut self, content: impl Fn(&Ctx) -> T + 'b, fallback: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.loading(rule(content), rule(fallback)) }
     /// An error boundary over a value (Solid's `Errored`, with errors as
     /// values): `content`'s value, or `fallback`'s for its error. Rules pass
-    /// an error up with `?`. For views, [`errored`].
+    /// an error up with `?`. For views, [`show`] over a `Result`.
     pub fn catch<T: PartialEq + 'b, E: 'b>(&mut self, content: impl Fn(&Ctx) -> Result<T, E> + 'b, fallback: impl Fn(&Ctx, &E) -> T + 'b) -> &'b Derived<'static, T> {
         self.0.catch(rule(content), move |cx, e| fallback(cx, e))
     }

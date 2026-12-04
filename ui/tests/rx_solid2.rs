@@ -31,11 +31,11 @@ fn a_row_index_follows_its_place() {
     let (l, r) = (list.clone(), reads.clone());
     let mut app = Harness::rx(300.0, 300.0, move |_| {
         let (l, r) = (l.clone(), r.clone());
-        column().each(move |cx| l.get(cx), |n| *n, move |Row { cx, item, index }| {
+        column().child(for_each(move |cx| l.get(cx)).key(|n| *n).row(move |Row { cx, item, index, .. }| {
             let id = *cx.ctx().untracked(item);
             let r = r.clone();
             text(move |cx| { r.set(r.get() + 1); format!("{}. {}", cx[index] + 1, id) }).id(Ids::Row(id)).into()
-        }).into()
+        })).into()
     });
     assert_eq!(app.text(Ids::Row(30)), "3. 30");
     let before = reads.get();
@@ -61,7 +61,7 @@ fn repeat_makes_rows_by_position() {
     let (c, b) = (count.clone(), built.clone());
     let mut app = Harness::rx(300.0, 300.0, move |_| {
         let (c, b) = (c.clone(), b.clone());
-        row().child(repeat(move |cx| c.get(cx), move |_, i| { b.set(b.get() + 1); label(craft_ui::rx::Text::fixed("*")).id(Ids::Star(i)).into() })).into()
+        row().child(for_each(move |cx| 0..c.get(cx)).row(move |r| { let i = *r.cx.ctx().untracked(r.item); b.set(b.get() + 1); label(Text::fixed("*")).id(Ids::Star(i)).into() })).into()
     });
     assert!(app.exists(Ids::Star(2)) && !app.exists(Ids::Star(3)));
     assert_eq!(built.get(), 3);
@@ -84,14 +84,10 @@ fn errored_shows_a_failure_and_recovers() {
             craft_ui::tasks::sleep(10.0).await;
             if n == 0 { Err(String::from("offline")) } else { Ok(format!("data {n}")) }
         });
-        column().child(errored(
-            move |cx| cx[result.value].clone().unwrap_or(Ok(String::from("…"))),
-            |Row { item, .. }| text(move |cx| cx[item].clone()).id(Ids::Shown).into(),
-            move |Row { item, .. }| column()
+        column().child(show(move |cx| cx[result.value].clone().unwrap_or(Ok(String::from("…")))).then(|Row { item, .. }| text(move |cx| cx[item].clone()).id(Ids::Shown).into()).otherwise(move |Row { item, .. }| column()
                 .child(text(move |cx| format!("failed: {}", cx[item])).id(Ids::Fail))
-                .child(Button::new(craft_ui::rx::Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
-                .into(),
-        )).into()
+                .child(Button::new(Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
+                .into())).into()
     });
     assert_eq!(app.text(Ids::Shown), "…");
     app.advance(10.0);
@@ -135,7 +131,7 @@ fn an_action_shows_its_optimistic_value_until_the_reload_lands() {
         cx.effect(move |cx| cx[shown].len(), move |_, n| log.borrow_mut().push(n));
         column()
             .child(text(move |cx| cx[shown].len().to_string()).id(Ids::Count))
-            .child(Button::new(craft_ui::rx::Text::fixed("add")).id(Ids::Add).on_click(move |cx| {
+            .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| {
                 let srv = srv.clone();
                 cx.action(move |cx| {
                     let mut next = cx.ctx()[shown].clone();

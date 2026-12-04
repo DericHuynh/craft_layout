@@ -1,5 +1,5 @@
 //! Solid 2.0's newer primitives on craft_ui: an action with optimistic
-//! values, a row's index, `repeat`, the `errored` boundary and
+//! values, a row's index, `for_each` over a range, the `show` error boundary and
 //! `on_settled`.
 
 use crate::ui::t;
@@ -138,7 +138,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             Err(why) => cx[rejected] = Some(why),
         });
     };
-    let rows = rx::div().gap_1().child(rx::each(move |cx| cx[shown].clone(), |item: &String| item.clone(), move |rx::Row { item, .. }| {
+    let rows = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|item: &String| item.clone()).row(move |rx::Row { item, .. }| {
         // Not on the server yet: dimmed.
         let on_server = move |cx: &rx::Ctx| cx[list.value].as_ref().is_some_and(|items| items.contains(&cx[item]));
         rx::row().items_center().gap_2().py_1()
@@ -149,14 +149,14 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     }));
     card()
         .child(card_title(M::ActionTitle, rx::row().items_center().gap_2()
-            .child(rx::show(move |cx| cx[saving], |_| spinner().size(px(14.0)).into()))
+            .child(rx::show(move |cx| cx[saving]).then(|_| spinner().size(px(14.0)).into()))
             .child(caption(rx::text(move |cx| t(if cx[saving] { M::Saving } else { M::Synced }))))))
         .child(rows)
         .child(rx::row().items_end().gap_2()
             .item(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(M::WhatToAdd).label(M::NewItem).on_submit(move |cx| add(cx))), |it| it.flex_1())
             .child(Button::new(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
         .child(Switch::new(fails).id(Rx::Fails).label(M::ServerFails))
-        .child(rx::show(move |cx| cx[rejected].is_some(), move |_| rx::row().items_center().gap_2()
+        .child(rx::show(move |cx| cx[rejected].is_some()).then(move |_| rx::row().items_center().gap_2()
             .child(rx::icon(IconName::CircleAlert).size(px(14.0)).text_color(rgb(0xdc2626)))
             .child(rx::div().text_sm().child(rx::text(move |cx| t(M::Rejected(cx[rejected].clone().unwrap_or_default())))))
             .into()))
@@ -183,14 +183,14 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         cx[players][last].1 = 900 + r % 90;
     };
     let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
-    let rows = rx::div().gap_1().child(rx::each(ranked, |p: &(String, u32)| p.0.clone(), move |rx::Row { cx, item, index }| {
+    let rows = rx::div().gap_1().child(for_each(ranked).key(|p: &(String, u32)| p.0.clone()).row(move |rx::Row { cx, item, index, .. }| {
         let name = cx.ctx().untracked(item).0.clone();
         rx::row().items_center().gap_3().py_1()
             .child(rx::div().w(px(28.0)).text_sm().font_bold()
                 .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
                 .child(rx::text(move |cx| alloc::format!("#{}", cx[index] + 1))))
-            .child(Avatar::new().name(craft_ui::rx::Text::data(&name)).with_size(Size::Small))
-            .item(rx::div().text_sm().font_medium().child(rx::label(craft_ui::rx::Text::data(&name))), |it| it.flex_1())
+            .child(Avatar::new().name(Text::data(&name)).with_size(Size::Small))
+            .item(rx::div().text_sm().font_medium().child(rx::label(Text::data(&name))), |it| it.flex_1())
             .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| t(M::Points(cx[item].1)))))
             .into()
     }));
@@ -200,13 +200,14 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(caption(rx::msg(M::IndexNote)))
 }
 
-/// A star rating and a skeleton list, both `repeat`.
+/// A star rating and a skeleton list, both lists by position (`for_each` over `0..n`).
 fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, skeleton};
     let rating = cx.input(3usize);
     let bars = cx.input(3usize);
-    let stars = rx::row().items_center().gap_1().child(rx::repeat(|_| 5, move |_, i| {
+    let stars = rx::row().items_center().gap_1().child(rx::for_each(|_| 0..5usize).row(move |rx::Row { cx, item, .. }| {
+        let i = *cx.ctx().untracked(item);
         rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
             .aria_label(M::Rating(i + 1))
             .on_click(move |cx| cx[rating] = i + 1)
@@ -214,7 +215,8 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .style_with(move |cx, s| if i < cx[rating] { s.text_color(rgb(0xf59e0b)) } else { s.text_color(colors().border) }))
             .into()
     }));
-    let skeletons = rx::div().gap_2().child(rx::repeat(move |cx| cx[bars], |_, i| {
+    let skeletons = rx::div().gap_2().child(rx::for_each(move |cx| 0..cx[bars]).row(|rx::Row { cx, item, .. }| {
+        let i = *cx.ctx().untracked(item);
         // Each a little shorter than the one above.
         skeleton().h_3().w(relative(1.0 - (i % 4) as f32 * 0.15)).into()
     }));
@@ -228,7 +230,7 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(caption(rx::msg(M::RepeatNote)))
 }
 
-/// A profile fetch behind `errored`, which a switch can break.
+/// A profile fetch behind `show` over a `Result`, which a switch can break.
 fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Switch, spinner};
@@ -239,21 +241,17 @@ fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         if broken { Err(t(M::Unavailable)) } else { Ok(t(M::Profile(attempt))) }
     });
     let pending = profile.pending;
-    let body = rx::errored(
-        move |cx| cx[profile.value].clone().unwrap_or_else(|| Ok(t(M::Fetching))),
-        |rx::Row { item, .. }| rx::row().items_center().gap_2()
+    let body = rx::show(move |cx| cx[profile.value].clone().unwrap_or_else(|| Ok(t(M::Fetching)))).then(|rx::Row { item, .. }| rx::row().items_center().gap_2()
             .child(rx::icon(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a)))
             .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone())))
-            .into(),
-        move |rx::Row { item, .. }| rx::div().gap_2()
+            .into()).otherwise(move |rx::Row { item, .. }| rx::div().gap_2()
             .child(rx::row().items_center().gap_2()
                 .child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626)))
                 .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone()))))
             .child(rx::row().child(Button::new(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1)))
-            .into(),
-    );
+            .into());
     card()
-        .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending], |_| spinner().size(px(14.0)).into())))
+        .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending]).then(|_| spinner().size(px(14.0)).into())))
         .child(body)
         .child(Switch::new(broken).id(Rx::Break).label(M::BreakServer))
         .child(caption(rx::msg(M::ErroredNote)))

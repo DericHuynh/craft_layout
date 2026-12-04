@@ -188,7 +188,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             let content = cx.alloc(content);
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
-            root = root.child(crate::rx::show(move |cx| cx[open], move |cx| match content { Some(f) => f(cx), None => View::empty() }));
+            root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| match content { Some(f) => f(cx), None => View::empty() }));
             root.style.refine(&style);
             root.into()
         })
@@ -312,9 +312,9 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                     });
                 }
                 header = header.item(div().child(title.element()), |it| it.flex_1())
-                    .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| cx[is_open], |_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !cx[is_open], |_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
+                    .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| cx[is_open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !cx[is_open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
                 let body_look = cx.alloc(look(AccordionPart::Body));
-                let mut section = div().child(header).child(crate::rx::show(move |cx| cx[is_open], move |cx| {
+                let mut section = div().child(header).child(crate::rx::show(move |cx| cx[is_open]).then(move |crate::rx::Row { cx, .. }| {
                     let inner = match content { Some(f) => f(cx), None => View::empty() };
                     div().look(body_look).child(inner).into()
                 }));
@@ -384,10 +384,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                 .disabled(move |cx| target(cx[state]).is_none())
                 .on_click(move |cx| if let Some(page) = target(cx[state]) { set(cx, page) })
         };
-        let pages = crate::rx::each(
-            move |cx| cx[state].items(),
-            |item: &PaginationItem| match item { PaginationItem::Page(p) => (0u8, *p), PaginationItem::Ellipsis(r) => (1u8, r.start) },
-            move |row| {
+        let pages = crate::rx::for_each(move |cx| cx[state].items()).key(|item: &PaginationItem| match item { PaginationItem::Page(p) => (0u8, *p), PaginationItem::Ellipsis(r) => (1u8, r.start) }).row(move |row| {
                 let item = row.cx.ctx()[row.item].clone();
                 match item {
                     PaginationItem::Page(page) => {
@@ -415,8 +412,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                         }).into()
                     }
                 }
-            },
-        );
+            });
         // Its controls wrap onto another line where they do not fit.
         let mut root = crate::rx::row().items_center().gap_1().flex_wrap().role(Role::Navigation);
         // Its landmark's name: the app's, else the kit's message.

@@ -58,11 +58,11 @@ fn row61_closing_with_unsaved_changes_asks_and_cancel_keeps_the_document() {
         });
         column()
             .child(text(move |cx| String::from(if cx[dirty] { "report.md (unsaved)" } else { "report.md" })).id(Ids::Docs))
-            .child(Dialog::new(properties).title(craft_ui::rx::Text::fixed("Properties")).content(|_| column().child(craft_ui::rx::Text::fixed("Size: 2 KB")).into()))
-            .child(Dialog::new(asking).title(craft_ui::rx::Text::fixed("Save changes to report.md?"))
+            .child(Dialog::new(properties).title(Text::fixed("Properties")).content(|_| column().child(Text::fixed("Size: 2 KB")).into()))
+            .child(Dialog::new(asking).title(Text::fixed("Save changes to report.md?"))
                 .footer(move |_| row().gap_2()
-                    .child(Button::new(craft_ui::rx::Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[asking] = false))
-                    .child(Button::new(craft_ui::rx::Text::fixed("Save")).primary().on_click(move |cx| { let cx = cx.ctx(); cx[dirty] = false; cx[asking] = false; }))
+                    .child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[asking] = false))
+                    .child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| { let cx = cx.ctx(); cx[dirty] = false; cx[asking] = false; }))
                     .into()))
             .into()
     });
@@ -91,7 +91,7 @@ fn row62_files_drag_between_panes_and_drop_in_from_the_desktop() {
             let g = g.clone();
             column().id(Ids::Pane(i)).w(px(280.0)).h(px(280.0)).p(px(8.0)).gap_1()
                 .on_drop(move |_, e| if let DragData::Files(paths) = &e.data { g.borrow_mut().push((i, paths.clone())) })
-                .children(files.iter().enumerate().map(move |(n, f)| column().id(Ids::File(i as u32 * 10 + n as u32)).h(px(24.0)).child(craft_ui::rx::Text::data(*f))
+                .children(files.iter().enumerate().map(move |(n, f)| column().id(Ids::File(i as u32 * 10 + n as u32)).h(px(24.0)).child(Text::data(*f))
                     .drag_data(move |_| DragData::Files(vec![format!("/data/{f}")]))))
         };
         row().gap_4().child(pane(0, &["a.txt", "b.txt"])).child(pane(1, &[])).into()
@@ -114,8 +114,8 @@ fn row63_a_file_browser_with_a_context_menu_clipboard_and_drag_data() {
         let path = format!("/home/ada/{name}");
         let p2 = path.clone();
         ContextMenu::new().id(Ids::File(i as u32))
-            .child(column().h(px(28.0)).child(craft_ui::rx::Text::data(*name)).drag_data(move |_| DragData::Files(vec![p2.clone()])))
-            .menu(move |m| { let path = path.clone(); m.item(craft_ui::rx::Text::fixed("Copy path"), move |_| craft_ui::platform::copy(&path)) })
+            .child(column().h(px(28.0)).child(Text::data(*name)).drag_data(move |_| DragData::Files(vec![p2.clone()])))
+            .menu(move |m| { let path = path.clone(); m.item(Text::fixed("Copy path"), move |_| craft_ui::platform::copy(&path)) })
     })).into());
     app.right_click("plan.md");
     app.click("Copy path");
@@ -164,7 +164,7 @@ fn row66_an_editor_opened_closed_and_reopened_by_its_host() {
     for round in 0..3 {
         let mut web = WebApp::rx(400.0, 300.0, |cx| {
             let gain = cx.input(String::from("0.5"));
-            column().child(TextInput::new(gain).label(craft_ui::rx::Text::fixed("Gain")).id(Ids::Editor)).child(text(move |cx| cx[gain].clone()).id(Ids::Status)).into()
+            column().child(TextInput::new(gain).label(Text::fixed("Gain")).id(Ids::Editor)).child(text(move |cx| cx[gain].clone()).id(Ids::Status)).into()
         });
         web.frame(0.0);
         web.resize(640.0, 360.0);
@@ -185,8 +185,8 @@ fn row66_an_editor_opened_closed_and_reopened_by_its_host() {
 fn row69_a_draft_survives_fold_split_and_density_changes() {
     let mut web = WebApp::rx(800.0, 600.0, |cx| {
         let draft = cx.input(String::new());
-        column().size_full().child(column().child(craft_ui::rx::Text::fixed("Conversation")))
-            .child(TextInput::new(draft).label(craft_ui::rx::Text::fixed("Message")).id(Ids::Draft))
+        column().size_full().child(column().child(Text::fixed("Conversation")))
+            .child(TextInput::new(draft).label(Text::fixed("Message")).id(Ids::Draft))
             .child(text(move |cx| cx[draft].clone()).id(Ids::Status))
             .into()
     });

@@ -163,12 +163,12 @@ impl<'b> From<Badge<'b>> for View<'b> {
             let n = count(cx);
             (n > 0).then(|| if n > max { format!("{max}+") } else { n.to_string() })
         };
-        let mark = crate::rx::when(shown, move |row| {
+        let mark = crate::rx::show(shown).then(move |row| {
             if dot { return div().look(&dot_look).into(); }
             if let Some(icon) = icon { return div().look(&icon_look).child(crate::rx::icon(icon).size_3()).into(); }
             let text = row.item;
             div().look(&count_look).text_center().child(crate::rx::text(move |cx| cx[text].clone())).into()
-        });
+        }).into();
         // As big as what it marks; the mark over its top-right corner,
         // further out the bigger it is.
         let offset = if dot { -2.0 } else if icon.is_some() { -6.0 } else { -8.0 };
@@ -403,7 +403,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -
         });
         let tip = cx.alloc(tip);
         let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
-        div().child(element).child(crate::rx::show(move |cx| cx[open], move |_| {
+        div().child(element).child(crate::rx::show(move |cx| cx[open]).then(move |_| {
             crate::rx::portal(div().pointer_events_none().anchored(anchor, crate::graph::Placement::Top, 6.0)
                 .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(tip.element())))
         })).into()

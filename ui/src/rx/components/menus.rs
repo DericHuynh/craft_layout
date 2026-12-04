@@ -129,7 +129,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
                 }
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
-            root = root.child(crate::rx::presence(move |cx| cx[open], crate::motion::Motion::Fast, move |cx, shown| {
+            root = root.child(crate::rx::show(move |cx| cx[open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = false);
                 crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor), open, dismissed_by, close, shown, None, None))
             }));
@@ -151,7 +151,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
     open: super::Bound<'c, bool>,
     dismissed_by: &'c craft_reactive::Input<'static, Option<u64>>,
     close: &'c dyn Fn(&mut Ui<'_>),
-    shown: &'c crate::rx::Presence<'c>,
+    shown: crate::rx::Presence<'c>,
     parent: Option<Parent<'c>>,
     sideways: Option<&'c dyn Fn(&mut Ui<'_>, isize)>,
 ) -> View<'c> {
@@ -229,7 +229,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 row.style.refine(&row_look.base);
                 if let Some(checked) = checked {
                     row = row.state(State::Checked, move |cx| checked(cx))
-                        .item(div().size_4().child(crate::rx::show(move |cx| checked(cx), |_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
+                        .item(div().size_4().child(crate::rx::show(move |cx| checked(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
                 }
                 if *disabled {
                     row = row.state(State::Disabled, |_| true);
@@ -286,7 +286,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 row.style.refine(&row_look.base);
                 row = row.item(div().text_no_wrap().child(text.element()), |it| it.flex_1())
                     .item(div().size_4().child(crate::rx::icon(crate::components::IconName::ChevronRight)), |it| it.flex_shrink_0().ml_4());
-                row = row.child(crate::rx::presence(move |cx| cx[sub_open], crate::motion::Motion::Fast, move |cx, shown| {
+                row = row.child(crate::rx::show(move |cx| cx[sub_open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                     // Choosing inside closes this submenu and every menu above.
                     let close_all: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| { cx[sub_open] = false; close(cx); });
                     crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item), sub_open, sub_dismissed, close_all, shown, Some(Parent { item, by_key }), None))
@@ -379,7 +379,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                     }
                 });
             for child in children { root = root.child(child); }
-            root = root.child(crate::rx::presence(move |cx| cx[open], crate::motion::Motion::Fast, move |cx, shown| {
+            root = root.child(crate::rx::show(move |cx| cx[open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = false);
                 crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point), open, dismissed_by, close, shown, None, None))
             }));
@@ -443,7 +443,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                         }
                     })
                     .child(title.element())
-                    .child(crate::rx::presence(move |cx| cx[shown], crate::motion::Motion::Fast, move |cx, presence| {
+                    .child(crate::rx::show(move |cx| cx[shown]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence, .. }| {
                         let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = None);
                         let sideways: &dyn Fn(&mut Ui<'_>, isize) = cx.alloc(move |cx: &mut Ui<'_>, step: isize| {
                             cx[open] = Some((i as isize + step).rem_euclid(count as isize) as usize);

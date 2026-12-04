@@ -56,7 +56,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 cx[open] = now;
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
-            root = root.child(crate::rx::show(move |cx| cx[open], move |cx| {
+            root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
                 let mut panel = div().look(&surface).p_3().anchored(anchor, placement, 4.0).on_dismiss(move |cx| {
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
@@ -154,7 +154,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
             let motion = if sheet.is_some() && entrance != DialogEntrance::None { crate::motion::Motion::Dialog } else { entrance.motion() };
             let (title, description, content, footer, style) = (cx.alloc(title), cx.alloc(description), cx.alloc(content), cx.alloc(footer), cx.alloc(style));
             let surface = cx.alloc(kit::<crate::looks::Surface>(&if sheet.is_some() { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Dialog }));
-            crate::rx::presence(move |cx| cx[open], motion, move |cx, shown| {
+            crate::rx::show(move |cx| cx[open]).presence(motion).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let mut header = div().gap_1p5();
                 if close_button { header = header.pr_6(); }
                 if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(t.element())); }
@@ -219,7 +219,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                     });
                 crate::rx::portal(layer)
-            })
+            }).into()
         })
     }
 }
@@ -287,11 +287,7 @@ pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
     use crate::style::Insets;
     let limit = toasts.limit;
-    let rows = crate::rx::each(
-        move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() },
-        |(key, _): &(u64, crate::components::Notification)| *key,
-        move |row| toast(row.cx, toasts, row.item),
-    );
+    let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item));
     let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on_hover(move |cx, over| cx[toasts.paused] = over).child(rows);
     root.style.refine(&OverlayItem::out_of_flow().bottom(crate::style::px(16.0)).right(crate::style::px(16.0)).into_spec().base);
     crate::rx::portal(root)
@@ -402,7 +398,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
             });
             let (content, style) = (cx.alloc(content), cx.alloc(style));
             let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard));
-            div().child(trigger).child(crate::rx::show(move |cx| cx[open], move |cx| {
+            div().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
                 let mut card = div().look(surface).p_4().w_64().anchored(anchor, placement, 6.0).child(content(cx));
                 card.style.refine(style);
                 crate::rx::portal(card)

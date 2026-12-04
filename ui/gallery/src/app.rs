@@ -125,7 +125,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // typed, where it scrolled) when you come back to it.
     let mut content = rx::div();
     for this in Page::ALL {
-        let mounted = rx::show(move |cx| cx[visited].contains(&this), move |cx| this.view(cx, &Shared { tasks, toasts }));
+        let mounted = rx::show(move |cx| cx[visited].contains(&this)).then(move |Row { cx, .. }| this.view(cx, &Shared { tasks, toasts }));
         content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(mounted));
     }
     rx::row().items_center()
@@ -199,7 +199,7 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
         )
         // The pages: a list down the sidebar, or, in the top bar, a strip
         // on a line of its own after the settings, scrolling sideways.
-        .child(rx::show(move |cx| !cx[narrow], move |_| nav(page, visited, tasks, narrow).into()))
+        .child(rx::show(move |cx| !cx[narrow]).then(move |_| nav(page, visited, tasks, narrow).into()))
         .item(rx::div().style_with(wide_only), |it| it.flex_1())
         .child(rx::div().style_with(wide_only).child(Separator::horizontal()))
         .child(
@@ -210,7 +210,7 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
                 .child(setting(ShellMsg::DarkTheme, Toggle::new(dark).id(Ids::Theme).icon(IconName::Moon), narrow))
                 .child(setting(ShellMsg::CompactRows, Toggle::new(compact).id(Ids::Density).icon(IconName::Menu), narrow)),
         )
-        .child(rx::show(move |cx| cx[narrow], move |_| nav(page, visited, tasks, narrow).into()))
+        .child(rx::show(move |cx| cx[narrow]).then(move |_| nav(page, visited, tasks, narrow).into()))
 }
 
 /// A setting: its label beside its control, or, in the top bar, the

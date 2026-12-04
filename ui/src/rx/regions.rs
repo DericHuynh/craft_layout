@@ -1,5 +1,5 @@
-//! Regions: views that come and go (`keyed`, `each`, `show`, `when`,
-//! `presence`), portals and components.
+//! Regions: views that come and go (`show`, and the region under
+//! `for_each`), portals and components.
 
 #[allow(unused_imports)]
 use super::*;
@@ -41,21 +41,25 @@ pub struct Row<'a, 'c, 'b, T: 'static> {
     /// list as rows move, and its readers re-run only when this row's place
     /// changes (`text(move |cx| format!("{}.", cx[index] + 1))`).
     pub index: &'c Input<'static, usize>,
+    /// Its coming and going: with `.presence(motion)` on the list or
+    /// branch, a row on its way out stays mounted while its progress eases
+    /// to 0; without, it is always in.
+    pub presence: Presence<'c>,
 }
 
 /// The one region primitive: a row per `(key, item)`, each its own scope,
 /// kept while its key is, getting its item as a cell that follows it. A key
 /// that repeats keeps a row per occurrence: the first 1 of `[1, 1, 2]` is
 /// the first 1 of `[2, 1, 1, 1]`.
-pub fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = (K, V)>>(
+pub(crate) fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = (K, V)>>(
     items: impl Fn(&Ctx) -> I + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
 ) -> View<'b> {
-    region(move |cx| counted(items(cx)), row)
+    region(move |cx| counted(items(cx)), row, None)
 }
 
 /// `(key, item)` pairs with each key's occurrence: the region's row keys.
-fn counted<K: Ord + Clone, V>(pairs: impl IntoIterator<Item = (K, V)>) -> Vec<((K, u32), V)> {
+pub(crate) fn counted<K: Ord + Clone, V>(pairs: impl IntoIterator<Item = (K, V)>) -> Vec<((K, u32), V)> {
     let mut seen: BTreeMap<K, u32> = BTreeMap::new();
     pairs.into_iter().map(|(key, value)| {
         let n = seen.entry(key.clone()).or_insert(0);
@@ -88,6 +92,13 @@ fn in_order(standing: &[usize]) -> Vec<bool> {
 struct RowState<V> {
     child: Child<'static>,
     set: craft_reactive::HandlerId<V>,
+    /// Opens and closes its presence, when the region animates rows.
+    open: Option<craft_reactive::HandlerId<bool>>,
+    /// On its way out: gone from the items, kept until its exit lands.
+    leaving: bool,
+    /// Its exit has landed (its progress reached 0 while leaving): the
+    /// region removes it on its next update.
+    landed: bool,
     /// Moves the row's index cell.
     place: craft_reactive::HandlerId<usize>,
     tops: Vec<El>,
@@ -104,14 +115,15 @@ type RowFn<'b, V> = Box<dyn for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b>
 /// `keyed`'s region, over items already keyed by occurrence. The closures
 /// are boxed here, so the region's code is one per key and item type, not
 /// one per call site.
-fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
+pub(crate) fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
     items: impl Fn(&Ctx) -> Vec<((K, u32), V)> + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
+    leave: Option<crate::motion::Motion>,
 ) -> View<'b> {
-    region_erased::<K, V>(Box::new(items), Box::new(row))
+    region_erased::<K, V>(Box::new(items), Box::new(row), leave)
 }
 
-fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(items: Items<'b, K, V>, row: RowFn<'b, V>) -> View<'b> {
+fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(items: Items<'b, K, V>, row: RowFn<'b, V>, leave: Option<crate::motion::Motion>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
         // Rows mount later, from the effect: under the id scope and the
@@ -125,9 +137,17 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
         // it last had, where it stood, and the update that last saw it.
         let rows: &'b RefCell<BTreeMap<(K, u32), RowState<V>>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let update: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
-        cx.rule_effect(move |cx| items(cx), move |cx, items| {
+        // Bumped by a row whose exit landed, so the region runs and removes
+        // it: removal follows the row's own progress, on the animation
+        // clock (at once under reduced motion), not a timer of its own.
+        let landed: &'b Input<'static, u64> = cx.input(0);
+        cx.rule_effect(move |cx| (items(cx), cx[landed]), move |cx, (items, _)| {
             let now = update.get() + 1;
             update.set(now);
+            let done: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
+            for key in done {
+                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); }
+            }
             // Whether rows must move: an existing row out of its old order,
             // or after a new one (new rows mount last, before the anchor).
             let (mut moved, mut last_at, mut new_seen) = (false, 0usize, false);
@@ -143,19 +163,38 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
             for (key, _) in items.iter() {
                 if let Some(row) = rows.borrow_mut().get_mut(key) { row.seen = now; }
             }
-            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now).map(|(k, _)| k.clone()).collect();
+            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now && !row.leaving).map(|(k, _)| k.clone()).collect();
             for key in gone {
-                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); }
+                match leave {
+                    // Animated: it eases out, then goes (when it lands),
+                    // unless it came back.
+                    Some(_) => {
+                        let open = {
+                            let mut rows = rows.borrow_mut();
+                            let row = rows.get_mut(&key).expect("a gone row is a row");
+                            row.leaving = true;
+                            row.open
+                        };
+                        if let Some(open) = open { cx.call(open, &false); }
+                    }
+                    None => if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); },
+                }
             }
             for (at, (key, value)) in items.iter().enumerate() {
                 let existing = rows.borrow_mut().get_mut(key).map(|row| {
+                    // Back while leaving: it stays, easing back in.
+                    if row.leaving {
+                        row.leaving = false;
+                        row.landed = false;
+                    }
                     let (was_at, changed) = (row.at, row.value != *value);
                     row.at = at;
                     if changed { row.value = value.clone(); }
-                    (row.set, row.place, was_at, changed)
+                    (row.set, row.place, was_at, changed, row.open)
                 });
                 match existing {
-                    Some((set, place, was_at, changed)) => {
+                    Some((set, place, was_at, changed, open)) => {
+                        if let Some(open) = open { cx.call(open, &true); }
                         standing.push(was_at);
                         if new_seen || was_at < last_at { moved = true; }
                         last_at = was_at;
@@ -172,18 +211,35 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                         // elements will be what comes between it and the
                         // anchor.
                         let before = graph::with(|g| g.prev_sibling(anchor)).flatten();
-                        let (child, (set, place)) = cx.scope_in(this, |scoped| {
+                        let (child, (set, place, open)) = cx.scope_in(this, |scoped| {
                             let item = scoped.input(value.clone());
                             let index = scoped.input(at);
                             let set = scoped.handler(move |cx, v: &V| if cx[item] != *v { cx[item] = v.clone() });
                             let place = scoped.handler(move |cx, at: &usize| cx.set(index, *at));
+                            let shown = leave.map(|_| scoped.input(true));
+                            let open = shown.map(|shown| scoped.handler(move |cx, on: &bool| if cx[shown] != *on { cx[shown] = *on }));
                             // SAFETY: as in `Sub::deref`.
                             let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
+                            // Rows that come after the first build ease in.
+                            let presence = match (leave, shown) {
+                                (Some(motion), Some(shown)) => {
+                                    let open = sub.derive(move |cx| cx[shown]);
+                                    let start = (now > 1).then_some(0.0);
+                                    let progress = sub.animated_from(start, move |cx| if cx[shown] { 1.0 } else { 0.0 }, move |_| motion.ms());
+                                    let key = key.clone();
+                                    sub.effect(move |cx| !cx[shown] && cx[progress] <= 0.0, move |cx, out| if out {
+                                        if let Some(row) = rows.borrow_mut().get_mut(&key) { row.landed = true; }
+                                        cx[landed] += 1;
+                                    });
+                                    Presence(Some((open, progress)))
+                                }
+                                _ => Presence(None),
+                            };
                             with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
-                                let view = row(Row { cx: &mut *sub, item, index });
+                                let view = row(Row { cx: &mut *sub, item, index, presence });
                                 with_insert(Some((parent, anchor)), || mount_view(sub, view, parent));
                             })));
-                            (set, place)
+                            (set, place, open)
                         });
                         // The row's top elements: the run it mounted just
                         // before the anchor, walked back from it (as long as
@@ -198,7 +254,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                             tops.reverse();
                             tops
                         }).unwrap_or_default();
-                        rows.borrow_mut().insert(key.clone(), RowState { child, set, place, tops, value: value.clone(), at, seen: now });
+                        rows.borrow_mut().insert(key.clone(), RowState { child, set, open, leaving: false, landed: false, place, tops, value: value.clone(), at, seen: now });
                     }
                 }
             }
@@ -224,99 +280,104 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
     })))
 }
 
-/// A branch while `f` gives `Some`, with its payload as the row's item; it
-/// is rebuilt only when it comes and goes.
-pub fn when<'b, T: PartialEq + Clone + 'static>(f: impl Fn(&Ctx) -> Option<T> + 'b, then: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b) -> View<'b> {
-    keyed(move |cx| f(cx).map(|t| ((), t)), then)
-}
-
-/// What a [`presence`] branch knows of its coming and going.
-pub struct Presence<'b> {
-    open: &'b Derived<'static, bool>,
-    progress: &'b Derived<'static, f32>,
-}
+/// What a [`Row::presence`] knows of a row's coming and going: whether it
+/// is in, and its progress, from the region's `.presence(motion)`. A row of
+/// a region without one is always in.
+#[derive(Clone, Copy)]
+pub struct Presence<'b>(Option<(&'b Derived<'static, bool>, &'b Derived<'static, f32>)>);
 
 impl Presence<'_> {
+    /// Always in: a row of a region that does not animate its rows.
+    pub(crate) const IN: Presence<'static> = Presence(None);
     /// 0 when out, 1 when in; eases between them over the motion token's
     /// duration.
-    pub fn progress(&self, cx: &Ctx) -> f32 { cx[self.progress] }
+    pub fn progress(&self, cx: &Ctx) -> f32 { self.0.map_or(1.0, |(_, progress)| cx[progress]) }
     /// Whether it is on its way out: still shown, but to be inert (no
     /// pointer, focus or reading).
-    pub fn leaving(&self, cx: &Ctx) -> bool { !cx[self.open] }
+    pub fn leaving(&self, cx: &Ctx) -> bool { self.0.is_some_and(|(open, _)| !cx[open]) }
 }
 
-/// Shows `children` while `when` holds, as [`show`], but keeps them mounted
-/// while they leave: their [`Presence`] eases from 1 to 0 over `motion`'s
-/// duration (none under reduced motion), and they unmount when it lands.
-/// Showing again while leaving keeps them, easing back in.
-pub fn presence<'b>(when: impl Fn(&Ctx) -> bool + 'b, motion: crate::motion::Motion, children: impl for<'c> Fn(&mut Sub<'c, 'b>, &'b Presence<'b>) -> View<'c> + 'b) -> View<'b> {
-    view(move |cx| {
-        let open = cx.derive(when);
-        let progress = cx.animated_with(move |cx| if cx[open] { 1.0 } else { 0.0 }, move || motion.ms());
-        let mounted = cx.derive(move |cx| cx[open] || cx[progress] > 0.0);
-        let presence: &'b Presence<'b> = cx.alloc(Presence { open, progress });
-        let children = cx.alloc(children);
-        show(move |cx| cx[mounted], move |cx| children(cx, presence))
-    })
+/// What [`show`] branches on: a `bool` (no payload), an `Option<T>` (the
+/// payload is `then`'s item) or a `Result<T, E>` (`then` gets the value,
+/// `otherwise` the error: an error boundary, errors as values).
+pub trait Branch: PartialEq + Clone + 'static {
+    /// `then`'s item.
+    type Then: PartialEq + Clone + 'static;
+    /// `otherwise`'s item.
+    type Else: PartialEq + Clone + 'static;
+    /// Which branch, with its item.
+    fn branch(&self) -> Result<Self::Then, Self::Else>;
 }
 
-/// An error boundary (Solid's `Errored`, with errors as values): `ok`'s view
-/// while `f` gives `Ok`, `failed`'s while it gives `Err`, each with the
-/// value as its row's item. Switching branch builds the other afresh, as a
-/// retry shows the content again; a new value within a branch updates its
-/// item. Rules pass an error up with `?`.
+impl Branch for bool {
+    type Then = ();
+    type Else = ();
+    fn branch(&self) -> Result<(), ()> { if *self { Ok(()) } else { Err(()) } }
+}
+
+impl<T: PartialEq + Clone + 'static> Branch for Option<T> {
+    type Then = T;
+    type Else = ();
+    fn branch(&self) -> Result<T, ()> { self.clone().ok_or(()) }
+}
+
+impl<T: PartialEq + Clone + 'static, E: PartialEq + Clone + 'static> Branch for Result<T, E> {
+    type Then = T;
+    type Else = E;
+    fn branch(&self) -> Result<T, E> { self.clone() }
+}
+
+/// A branch shown while `when` says so ([`Branch`]): `.then(row)` while it
+/// holds (is `Some`, is `Ok`), `.otherwise(row)` while it does not. A
+/// branch is built when it comes and its state goes when it hides; a new
+/// payload within a branch updates its row's item. With
+/// `.presence(motion)` a branch eases in and stays while it eases out
+/// ([`Row::presence`]).
 ///
 /// ```ignore
-/// errored(move |cx| cx[profile.value].clone().unwrap_or(Ok(Profile::default())),
-///     |Row { cx, item, .. }| text(move |cx| cx[item].name.clone()).into(),
-///     |Row { cx, item, .. }| row().child(text(move |cx| cx[item].to_string()))
-///         .child(Button::new("Retry").on_click(move |cx| profile.reload(cx.ctx()))).into())
+/// show(move |cx| cx[open]).then(|Row { cx, .. }| panel(cx))
+/// show(move |cx| cx[selected]).then(|Row { cx, item, .. }| details(cx, item))
+/// show(move |cx| cx[profile].clone()).then(ok_view).otherwise(|Row { item, .. }| error_view(item))
 /// ```
-pub fn errored<'b, T: PartialEq + Clone + 'static, E: PartialEq + Clone + 'static>(
-    f: impl Fn(&Ctx) -> Result<T, E> + 'b,
-    ok: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b,
-    failed: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, E>) -> View<'c> + 'b,
-) -> View<'b> {
-    view(move |cx| {
-        // Computed once, read by both branches.
-        let result = cx.derive(f);
-        View(Inner::Many(alloc::vec![
-            when(move |cx| cx[result].clone().ok(), ok),
-            when(move |cx| cx[result].clone().err(), failed),
-        ]))
-    })
+pub fn show<'b, C: Branch>(when: impl Fn(&Ctx) -> C + 'b) -> Show<'b, C> {
+    Show { when: Box::new(when), then: None, otherwise: None, presence: None }
 }
 
-/// `count` rows, the `i`-th built by `row(cx, i)` (Solid 2.0's `Repeat`):
-/// rows are by position, with no keys or diffing; a smaller count drops
-/// the last rows, a larger one adds rows after them (a skeleton list, a
-/// row of stars).
-pub fn repeat<'b>(count: impl Fn(&Ctx) -> usize + 'b, row: impl for<'c> Fn(&mut Sub<'c, 'b>, usize) -> View<'c> + 'b) -> View<'b> {
-    keyed(move |cx| (0..count(cx)).map(|i| (i, i)), move |Row { cx, item, .. }| {
-        let i = *cx.ctx().untracked(item);
-        row(cx, i)
-    })
+/// A branch being built ([`show`]).
+pub struct Show<'b, C: Branch> {
+    when: Box<dyn Fn(&Ctx) -> C + 'b>,
+    then: Option<RowFn<'b, C::Then>>,
+    otherwise: Option<RowFn<'b, C::Else>>,
+    presence: Option<crate::motion::Motion>,
 }
 
-/// `then` while `when` holds; its state goes when it hides.
-pub fn show<'b>(when_: impl Fn(&Ctx) -> bool + 'b, then: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> View<'b> {
-    when(move |cx| when_(cx).then_some(()), move |row| then(row.cx))
+impl<'b, C: Branch> Show<'b, C> {
+    /// Shown while `when` holds, its row's item the payload.
+    pub fn then(mut self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, C::Then>) -> View<'c> + 'b) -> Self { self.then = Some(Box::new(row)); self }
+    /// Shown while it does not, its row's item the error for a `Result`.
+    pub fn otherwise(mut self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, C::Else>) -> View<'c> + 'b) -> Self { self.otherwise = Some(Box::new(row)); self }
+    /// Each branch eases in when it comes and stays while it eases out,
+    /// over `motion`'s duration (none under reduced motion).
+    pub fn presence(mut self, motion: crate::motion::Motion) -> Self { self.presence = Some(motion); self }
 }
 
-/// A row per element of `items` (any iterator: a `Vec`, a range, a
-/// filtered `iter()`), keyed by `key`: a row keeps its scope and state
-/// while its key stays in the list. See [`Row`] for reading and editing
-/// the item.
-///
-/// ```ignore
-/// column().each(move |cx| cx[tasks].clone(), |t| t.id, |Row { cx, item, .. }| {
-///     text(move |cx| cx[item].title.clone()).into()
-/// })
-/// ```
-pub fn each<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = V>>(
-    items: impl Fn(&Ctx) -> I + 'b,
-    key: impl Fn(&V) -> K + 'b,
-    row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
-) -> View<'b> {
-    region(move |cx| counted(items(cx).into_iter().map(|v| (key(&v), v))), row)
+impl<'b, C: Branch> From<Show<'b, C>> for View<'b> {
+    fn from(s: Show<'b, C>) -> View<'b> {
+        let Show { when, then, otherwise, presence } = s;
+        view(move |cx| {
+            // Computed once, read by both branches.
+            let now = cx.derive(when);
+            let mut branches = Vec::new();
+            if let Some(then) = then {
+                branches.push(region_erased::<(), C::Then>(Box::new(move |cx| cx[now].branch().ok().map(|t| (((), 0), t)).into_iter().collect()), then, presence));
+            }
+            if let Some(otherwise) = otherwise {
+                branches.push(region_erased::<(), C::Else>(Box::new(move |cx| cx[now].branch().err().map(|e| (((), 0), e)).into_iter().collect()), otherwise, presence));
+            }
+            View(Inner::Many(branches))
+        })
+    }
 }
+
+impl<'b, C: Branch> IntoView<'b> for Show<'b, C> { fn into_view(self) -> View<'b> { self.into() } }
+

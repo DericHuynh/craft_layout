@@ -14,13 +14,13 @@ impl Names<kind::Id> for Ids {}
 #[test]
 fn ten_thousand_rows_mount_a_window_and_jump_to_a_row() {
     let mut app = Harness::rx(400.0, 400.0, |_| craft_ui::rx::column().id(Ids::Root).child(craft_ui::rx::view(|cx| {
-        let list = rx::virtual_list(cx, |_| 10_000, 30.0, |row| {
+        let list = for_each(|_| 0..10_000).virtualized(cx, 30.0, |row| {
             let i = row.cx.ctx()[row.item];
-            div().id(Ids::Row(i)).h(px(30.0)).child(rx::label(craft_ui::rx::Text::data(&format!("row {i}")))).into()
+            div().id(Ids::Row(i)).h(px(30.0)).child(rx::label(Text::data(&format!("row {i}")))).into()
         }).id(Ids::List).h(px(300.0));
         let (offset, tops) = (list.offset, list.tops());
         div()
-            .child(Button::new(craft_ui::rx::Text::fixed("jump")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx.cx(), tops, 6000))))
+            .child(Button::new(Text::fixed("jump")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx.cx(), tops, 6000))))
             .child(div().id(Ids::Offset).child(text(move |cx| format!("{}", cx[offset].1))))
             .child(list)
             .into()
@@ -42,10 +42,10 @@ fn ten_thousand_rows_mount_a_window_and_jump_to_a_row() {
 #[test]
 fn measured_rows_above_keep_the_visible_row_in_place() {
     let mut app = Harness::rx(400.0, 400.0, |_| craft_ui::rx::column().id(Ids::Root).child(craft_ui::rx::view(|cx| {
-        rx::virtual_list(cx, |_| 1000, 30.0, |row| {
+        for_each(|_| 0..1000).virtualized(cx, 30.0, |row| {
             let i = row.cx.ctx()[row.item];
             // Every tenth row is twice the estimate.
-            div().id(Ids::Row(i)).h(px(if i % 10 == 0 { 60.0 } else { 30.0 })).child(rx::label(craft_ui::rx::Text::data(&format!("row {i}")))).into()
+            div().id(Ids::Row(i)).h(px(if i % 10 == 0 { 60.0 } else { 30.0 })).child(rx::label(Text::data(&format!("row {i}")))).into()
         }).id(Ids::List).h(px(300.0)).into()
     })).into());
     app.scroll(Ids::List, 30.0 * 50.0);

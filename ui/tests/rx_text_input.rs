@@ -21,7 +21,7 @@ fn field(initial: &'static str) -> WebApp {
     let mut web = WebApp::rx(400.0, 200.0, move |cx| {
         let value = cx.input(String::from(initial));
         column().id(Ids::Root).p_4()
-            .child(TextInput::new(value).placeholder(craft_ui::rx::Text::fixed("Your name")).id(Ids::Field))
+            .child(TextInput::new(value).placeholder(Text::fixed("Your name")).id(Ids::Field))
             .child(div().id(Ids::Value).child(text(move |cx| cx[value].clone())))
             .into()
     });
@@ -157,7 +157,7 @@ fn a_number_field_takes_a_composed_number() {
         let s = s.clone();
         cx.effect(move |cx| cx[amount], move |_, v| s.set(v));
         column().p_4().gap_2()
-            .child(NumberInput::new(amount).label(craft_ui::rx::Text::fixed("Amount")).id(Ids::Field))
+            .child(NumberInput::new(amount).label(Text::fixed("Amount")).id(Ids::Field))
             .child(div().id(Ids::Value).child(text(|_| String::from("elsewhere"))))
             .into()
     });
@@ -177,7 +177,7 @@ fn a_select_search_takes_a_composed_query() {
     let mut web = WebApp::rx(500.0, 500.0, move |cx| {
         let value = cx.input(None::<&'static str>);
         column().p_4().gap_2()
-            .child(Select::new(value).id(Ids::Field).items(vec!["Apple", "Banana", "Cherry", "Durian", "Elderberry"]).placeholder(craft_ui::rx::Text::fixed("Pick a fruit")).searchable(true))
+            .child(Select::new(value).id(Ids::Field).items(vec!["Apple", "Banana", "Cherry", "Durian", "Elderberry"]).placeholder(Text::fixed("Pick a fruit")).searchable(true))
             .child(div().id(Ids::Value).child(text(move |cx| format!("{:?}", cx[value]))))
             .into()
     });

@@ -46,7 +46,7 @@ fn anchors_take_no_gap_after_an_ancestor_shows_again() {
         move |_| column().size_full()
         .child(column().style_with(move |cx, s| if shown.get(cx) { s } else { s.hidden() })
             .child(row().id(Ids::Row).gap_2()
-                .child(when(|_| Some(()), |_| column().w(px(16.0)).h(px(16.0)).into()))
+                .child(show(|_| Some(())).then(|_| column().w(px(16.0)).h(px(16.0)).into()))
                 .child(column().id(Ids::Grow).w(px(30.0)).h(px(16.0)))))
             .into()
     }

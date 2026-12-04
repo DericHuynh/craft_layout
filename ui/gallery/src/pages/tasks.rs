@@ -145,7 +145,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
         cx[draft] = String::new();
     };
     let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, this| group.option(this, Button::new(this.label())));
-    let list = rx::div().gap_1().child(rx::each(move |cx| cx[shown].clone(), |task: &Task| task.id, move |row| task_row(row.cx, tasks, row.item)));
+    let list = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|task: &Task| task.id).row(move |row| task_row(row.cx, tasks, row.item)));
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -165,7 +165,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                         .child(caption(rx::text(move |cx| t(M::DoneOf(cx[done], cx[tasks].len()))))),
                 )
                 .child(Separator::horizontal())
-                .child(rx::show(move |cx| cx[shown].is_empty(), |_| {
+                .child(rx::show(move |cx| cx[shown].is_empty()).then(|_| {
                     rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::msg(M::NothingHere))).into()
                 }))
                 .child(list)
@@ -216,13 +216,13 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
                 .justify_center()
                 .style_with(move |cx, s| if done(cx) { s.bg(colors().primary).border_color(colors().primary).text_color(colors().primary_foreground) } else { s.border_color(colors().border) })
                 .on_click(move |cx| edit(cx.ctx(), |task| task.done = !task.done))
-                .child(rx::show(move |cx| done(cx), |_| rx::icon(IconName::Check).size(px(12.0)).into())),
+                .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(px(12.0)).into())),
         )
         .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| cx[task].title.clone())), |it| it.flex_1())
         .child(rx::components::with_tooltip(
             rx::button().aria_label(M::ChangePriority)
                 .on_click(move |cx| edit(cx.ctx(), |task| task.priority = task.priority.next()))
-                .child(rx::keyed(move |cx| vec![(cx[task].priority as u8, ())], move |row| { let p = row.cx.ctx()[task].priority; p.tag().into() })),
+                .child(for_each(move |cx| vec![(cx[task].priority as u8, ())]).pairs().row(move |row| { let p = row.cx.ctx()[task].priority; p.tag().into() })),
             M::ChangePriority,
         ))
         .child(

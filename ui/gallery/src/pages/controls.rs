@@ -284,9 +284,9 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     // from translated words).
     let mut styles = rx::row().gap_2();
     for (cell, name) in [(bold, M::Bold), (italic, M::Italic), (underline, M::Underline)] {
-        styles = styles.child(rx::show(move |cx| cx[cell], move |_| rx::msg(name.clone()).into()));
+        styles = styles.child(rx::show(move |cx| cx[cell]).then(move |_| rx::msg(name.clone()).into()));
     }
-    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline], |_| rx::msg(M::Plain).into()));
+    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline]).then(|_| rx::msg(M::Plain).into()));
     let bar = Toolbar::new().label(M::Formatting).id(Ids::Editor)
         .child(ToolbarGroup::new(M::Formatting)
             .child(Toggle::new(bold).label(M::Bold).id(Ids::Bold))

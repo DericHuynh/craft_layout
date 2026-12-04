@@ -127,9 +127,9 @@ fn row47_names_in_any_script_find_a_font() {
     craft_ui::text::set_font_source(craft_ui::text::system_font_source);
     craft_ui::text::set_fallback_source(craft_ui::text::system_fallback_source);
     let app = Harness::rx(600.0, 200.0, |_| column()
-        .child(label(craft_ui::rx::Text::fixed("李小龍")).id(Ids::Row(0)))
-        .child(label(craft_ui::rx::Text::fixed("محمد علي")).id(Ids::Row(1)))
-        .child(label(craft_ui::rx::Text::fixed("⌀ 12 mm")).id(Ids::Row(2)))
+        .child(label(Text::fixed("李小龍")).id(Ids::Row(0)))
+        .child(label(Text::fixed("محمد علي")).id(Ids::Row(1)))
+        .child(label(Text::fixed("⌀ 12 mm")).id(Ids::Row(2)))
         .into());
     let scene = app.paint();
     let missing = (0..scene.glyphs.len()).filter(|&i| scene.glyphs.get(i).id == 0).count();
@@ -195,8 +195,8 @@ fn row49_the_field_itself_carries_its_name_and_hint() {
         let email = cx.input(String::new());
         let city = cx.input(String::new());
         column().gap_3()
-            .child(Field::new(craft_ui::rx::Text::fixed("Email"), TextInput::new(email).placeholder(craft_ui::rx::Text::fixed("name@example.com"))).description(craft_ui::rx::Text::fixed("We never share it")).id(Ids::Panel))
-            .child(TextInput::new(city).label(craft_ui::rx::Text::fixed("City")).placeholder(craft_ui::rx::Text::fixed("e.g. Lisbon")))
+            .child(Field::new(Text::fixed("Email"), TextInput::new(email).placeholder(Text::fixed("name@example.com"))).description(Text::fixed("We never share it")).id(Ids::Panel))
+            .child(TextInput::new(city).label(Text::fixed("City")).placeholder(Text::fixed("e.g. Lisbon")))
             .into()
     });
     let inputs: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::TextInput).collect();
@@ -213,16 +213,16 @@ fn row49_the_field_itself_carries_its_name_and_hint() {
 fn outline<'b>(cx: &mut Ui<'b>, rows: u32, cells: bool) -> View<'b> {
     let values = cx.input((0..rows).map(|i| format!("value {i}")).collect::<Vec<_>>());
     let current = cx.input(None::<u32>);
-    let list = craft_ui::rx::virtual_list_by(cx, move |_| (0..rows).collect(), 30.0, move |row| {
+    let list = for_each(move |_| 0..rows).key(|k| *k).virtualized(cx, 30.0, move |row| {
         let id = row.cx.ctx()[row.item];
         if cells {
             let start = row.cx.ctx()[values][id as usize].clone();
             let cell = row.cx.input(start);
             row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx.ctx(); if cx[values][id as usize] != v { cx[values][id as usize] = v; } });
             craft_ui::rx::row().h(px(30.0)).id(Ids::Row(id)).on_focus_within(move |cx, on| if on { cx.ctx()[current] = Some(id) })
-                .child(TextInput::new(cell).label(craft_ui::rx::Text::data(&format!("Cell {id}"))).id(Ids::Cell(id))).into()
+                .child(TextInput::new(cell).label(Text::data(&format!("Cell {id}"))).id(Ids::Cell(id))).into()
         } else {
-            craft_ui::rx::button().h(px(30.0)).id(Ids::Row(id)).aria_label(craft_ui::rx::Text::data(&format!("Item {id}"))).child(craft_ui::rx::Text::data(format!("Item {id}")))
+            craft_ui::rx::button().h(px(30.0)).id(Ids::Row(id)).aria_label(Text::data(&format!("Item {id}"))).child(Text::data(format!("Item {id}")))
                 .on_focus(move |cx, on| if on { cx.ctx()[current] = Some(id) }).into()
         }
     }).id(Ids::List).h(px(300.0));
@@ -288,9 +288,9 @@ fn row52_a_focused_cell_scrolled_away_keeps_focus_and_takes_typing() {
 #[test]
 fn row54_a_diagonal_drag_scrolls_the_code_block_not_the_list() {
     let mut web = WebApp::rx(400.0, 400.0, |_| column().id(Ids::List).h(px(400.0)).overflow_y_scroll()
-        .children((0..10u32).map(|i| column().h(px(80.0)).child(craft_ui::rx::Text::data(format!("Message {i}")))))
-        .child(column().id(Ids::Panel).h(px(120.0)).overflow_x_scroll().child(column().w(px(1600.0)).child(craft_ui::rx::Text::fixed("fn main() { let a_very_long_line_of_code = 1; }"))))
-        .children((10..20u32).map(|i| column().h(px(80.0)).child(craft_ui::rx::Text::data(format!("Message {i}")))))
+        .children((0..10u32).map(|i| column().h(px(80.0)).child(Text::data(format!("Message {i}")))))
+        .child(column().id(Ids::Panel).h(px(120.0)).overflow_x_scroll().child(column().w(px(1600.0)).child(Text::fixed("fn main() { let a_very_long_line_of_code = 1; }"))))
+        .children((10..20u32).map(|i| column().h(px(80.0)).child(Text::data(format!("Message {i}")))))
         .into());
     web.frame(0.0);
     // Bring the code block into view with a vertical drag.
@@ -342,7 +342,7 @@ fn row53_a_launcher_search_is_heard_without_looking() {
                     _ => return,
                 }
                 event.stop_propagation();
-            }).child(TextInput::new(query).label(craft_ui::rx::Text::fixed("Search files")).id(Ids::Field)))
+            }).child(TextInput::new(query).label(Text::fixed("Search files")).id(Ids::Field)))
             .child(text(move |cx| match results(cx).len() { 0 if cx[query].is_empty() => String::new(), 0 => String::from("No results"), 1 => String::from("1 result"), n => format!("{n} results") }).live())
             .child(text(move |cx| { let r = results(cx); r.get(cx[selected]).map_or(String::new(), |f| format!("{f}, {} of {}", cx[selected] + 1, r.len())) }).live())
             .into()
@@ -371,13 +371,13 @@ fn row53_a_launcher_search_is_heard_without_looking() {
 fn row55_right_from_save_lands_beside_it() {
     let mut app = Harness::rx(700.0, 500.0, |_| craft_ui::rx::row().arrow_navigation().size_full().p(px(20.0)).gap(px(200.0))
         .child(column().gap(px(40.0))
-            .child(Button::new(craft_ui::rx::Text::fixed("Volume")).id(Ids::Save(0)))
-            .child(Button::new(craft_ui::rx::Text::fixed("Brightness")).id(Ids::Save(1)))
-            .child(Button::new(craft_ui::rx::Text::fixed("Language")).id(Ids::Save(2)))
-            .child(Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Save(3))))
+            .child(Button::new(Text::fixed("Volume")).id(Ids::Save(0)))
+            .child(Button::new(Text::fixed("Brightness")).id(Ids::Save(1)))
+            .child(Button::new(Text::fixed("Language")).id(Ids::Save(2)))
+            .child(Button::new(Text::fixed("Save")).id(Ids::Save(3))))
         .child(column().justify_between().h(px(248.0))
-            .child(Button::new(craft_ui::rx::Text::fixed("Confirm")).id(Ids::Save(4)))
-            .child(Button::new(craft_ui::rx::Text::fixed("Cancel")).id(Ids::Save(5))))
+            .child(Button::new(Text::fixed("Confirm")).id(Ids::Save(4)))
+            .child(Button::new(Text::fixed("Cancel")).id(Ids::Save(5))))
         .into());
     let now = |app: &Harness| app.accessibility().into_iter().find(|n| n.focused).map(|n| n.name).unwrap_or_default();
     app.click(Ids::Save(3));
@@ -412,8 +412,8 @@ fn row57_a_partial_negative_and_a_decimal_comma_in_german() {
         let s = s.clone();
         cx.effect(move |cx| cx[amount], move |_, v| s.set(v));
         column().gap_2()
-            .child(NumberInput::new(amount).label(craft_ui::rx::Text::fixed("Amount")).id(Ids::Field))
-            .child(Button::new(craft_ui::rx::Text::fixed("Next")).id(Ids::Other))
+            .child(NumberInput::new(amount).label(Text::fixed("Amount")).id(Ids::Field))
+            .child(Button::new(Text::fixed("Next")).id(Ids::Other))
             .into()
     });
     app.click(Role::TextInput.labeled("Amount"));
@@ -454,10 +454,10 @@ fn row59_two_shortcuts_one_command_and_a_menu_bar() {
         let (r1, r2) = (r.clone(), r.clone());
         column().on_action(Edit::Redo, move |_| r1.set(r1.get() + 1))
             .child(MenuBar::new()
-                .menu(craft_ui::rx::Text::fixed("File"), |m| m.item(craft_ui::rx::Text::fixed("New"), |_| {}).item(craft_ui::rx::Text::fixed("Open"), |_| {}))
-                .menu(craft_ui::rx::Text::fixed("Edit"), move |m| m.item(craft_ui::rx::Text::fixed("Undo"), |_| {}).item(craft_ui::rx::Text::fixed("Redo"), move |_| r2.set(r2.get() + 1)))
-                .menu(craft_ui::rx::Text::fixed("View"), |m| m.item(craft_ui::rx::Text::fixed("Zoom in"), |_| {})))
-            .child(Button::new(craft_ui::rx::Text::fixed("Canvas")).id(Ids::Other))
+                .menu(Text::fixed("File"), |m| m.item(Text::fixed("New"), |_| {}).item(Text::fixed("Open"), |_| {}))
+                .menu(Text::fixed("Edit"), move |m| m.item(Text::fixed("Undo"), |_| {}).item(Text::fixed("Redo"), move |_| r2.set(r2.get() + 1)))
+                .menu(Text::fixed("View"), |m| m.item(Text::fixed("Zoom in"), |_| {})))
+            .child(Button::new(Text::fixed("Canvas")).id(Ids::Other))
             .into()
     });
     app.click(Ids::Other);
@@ -489,14 +489,14 @@ fn a_flick_coasts_like_a_browsers_in_lists_and_virtual_lists() {
     for virtual_list in [false, true] {
         let mut web = WebApp::rx(400.0, 800.0, move |cx| {
             if virtual_list {
-                let list = craft_ui::rx::virtual_list(cx, |_| 2000, 40.0, |row| {
+                let list = for_each(|_| 0..2000).virtualized(cx, 40.0, |row| {
                     let i = row.cx.ctx()[row.item];
-                    column().h(px(40.0)).child(craft_ui::rx::Text::data(format!("Row {i}"))).into()
+                    column().h(px(40.0)).child(Text::data(format!("Row {i}"))).into()
                 });
                 column().child(list.id(Ids::List).h(px(800.0))).into()
             } else {
                 column().id(Ids::List).h(px(800.0)).overflow_y_scroll()
-                    .children((0..2000u32).map(|i| column().h(px(40.0)).child(craft_ui::rx::Text::data(format!("Row {i}")))))
+                    .children((0..2000u32).map(|i| column().h(px(40.0)).child(Text::data(format!("Row {i}")))))
                     .into()
             }
         });

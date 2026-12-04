@@ -58,7 +58,7 @@ fn concave_corners_are_cut_from_hits_and_layout() {
             .child(column().id(Concave::Notch).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).notch().bg(rgb(0xea580c))
                 .on_click(move |_| { let [s, n] = b.get(); b.set([s, n + 1]) }))
             .child(column().id(Concave::Card).w(px(120.0)).h(px(80.0)).rounded(px(30.0)).scoop().p(px(2.0)).avoid_corners().bg(rgb(0x1e293b))
-                .child(column().id(Concave::Inner).size_full().bg(rgb(0x38bdf8)).child(craft_ui::rx::Text::fixed("Content"))))
+                .child(column().id(Concave::Inner).size_full().bg(rgb(0x38bdf8)).child(Text::fixed("Content"))))
             .into()
     });
     app.check_frames();

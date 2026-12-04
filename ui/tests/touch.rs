@@ -17,7 +17,7 @@ fn app(clicks: Rc<Cell<u32>>) -> WebApp {
         column().id(Ids::List).size_full().overflow_y_scroll()
             .children((0..100).map(move |i| {
                 let clicks = clicks.clone();
-                row().id(Ids::Row(i)).h(px(40.0)).min_h(px(40.0)).on_click(move |_| clicks.set(clicks.get() + 1)).child(craft_ui::rx::Text::data(format!("Row {i}")))
+                row().id(Ids::Row(i)).h(px(40.0)).min_h(px(40.0)).on_click(move |_| clicks.set(clicks.get() + 1)).child(Text::data(format!("Row {i}")))
             }))
             .into()
     })

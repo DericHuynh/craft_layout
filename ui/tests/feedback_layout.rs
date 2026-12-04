@@ -25,9 +25,9 @@ fn row36_a_long_submenu_at_the_bottom_right_corner_stays_usable() {
     let mut app = Harness::rx(600.0, 400.0, move |_| {
         let c = c.clone();
         column().size_full().justify_end().items_end()
-            .child(DropdownMenu::new().id(Ids::Menu).trigger(Button::new(craft_ui::rx::Text::fixed("File")))
-                .menu(move |m| m.item(craft_ui::rx::Text::fixed("New"), |_| {}).item(craft_ui::rx::Text::fixed("Open"), |_| {}).submenu(craft_ui::rx::Text::fixed("Recent"), move |sub| {
-                    (0..40u32).fold(sub, |sub, i| { let c = c.clone(); sub.item(craft_ui::rx::Text::data(&format!("Document {i}")), move |_| c.set(Some(i))) })
+            .child(DropdownMenu::new().id(Ids::Menu).trigger(Button::new(Text::fixed("File")))
+                .menu(move |m| m.item(Text::fixed("New"), |_| {}).item(Text::fixed("Open"), |_| {}).submenu(Text::fixed("Recent"), move |sub| {
+                    (0..40u32).fold(sub, |sub, i| { let c = c.clone(); sub.item(Text::data(&format!("Document {i}")), move |_| c.set(Some(i))) })
                 })))
             .into()
     });
@@ -74,9 +74,9 @@ fn row33_sorting_a_large_table_while_a_cell_is_edited_keeps_the_row() {
             let mut ids: Vec<(f64, u32)> = cx[table].iter().map(|(id, p)| (p.parse::<f64>().unwrap_or(0.0), *id)).collect();
             ids.sort_by(|a, b| a.partial_cmp(b).unwrap());
             if d.get(cx) { ids.reverse(); }
-            ids.into_iter().map(|(_, id)| id).collect()
+            ids.into_iter().map(|(_, id)| id).collect::<Vec<u32>>()
         };
-        let list = craft_ui::rx::virtual_list_by(cx, order, 28.0, move |row| {
+        let list = for_each(order).key(|k| *k).virtualized(cx, 28.0, move |row| {
             let id = row.cx.ctx()[row.item];
             // The cell's text, written back into its record.
             let start = row.cx.ctx()[table][id as usize].1.clone();
@@ -84,9 +84,9 @@ fn row33_sorting_a_large_table_while_a_cell_is_edited_keeps_the_row() {
             row.cx.effect(move |cx| cx[draft].clone(), move |cx, v| { let cx = cx.ctx(); if cx[table][id as usize].1 != v { cx[table][id as usize].1 = v; } });
             let touched = row.cx.input(0u32);
             craft_ui::rx::row().id(Ids::Row(id)).h(px(28.0)).gap_2()
-                .child(label(craft_ui::rx::Text::data(&format!("Item {id}"))))
+                .child(label(Text::data(&format!("Item {id}"))))
                 .child(TextInput::new(draft).id(Ids::Cell(id)))
-                .child(Button::new(craft_ui::rx::Text::fixed("·")).id(Ids::Sort).label_with(move |cx| format!("{}", cx[touched])).on_click(move |cx| cx.ctx()[touched] += 1))
+                .child(Button::new(Text::fixed("·")).id(Ids::Sort).label_with(move |cx| format!("{}", cx[touched])).on_click(move |cx| cx.ctx()[touched] += 1))
                 .into()
         }).id(Ids::List).h(px(400.0));
         column().child(list).into()
@@ -118,14 +118,14 @@ fn row34_the_reading_position_holds_through_prepends_and_images_above() {
     let (f, t) = (first.clone(), tall.clone());
     let mut app = Harness::rx(400.0, 400.0, move |cx| {
         let (f, t) = (f.clone(), t.clone());
-        let list = craft_ui::rx::virtual_list_by(cx, move |cx| (f.get(cx)..1_100).collect(), 40.0, move |row| {
+        let list = for_each(move |cx| f.get(cx)..1_100).key(|k| *k).virtualized(cx, 40.0, move |row| {
             let id = row.cx.ctx()[row.item];
             let t = t.clone();
             column().id(Ids::Row(id)).style_with(move |cx, s| s.h(px(if t.get(cx) == Some(id) { 300.0 } else { 40.0 })))
-                .child(label(craft_ui::rx::Text::data(&format!("Message {id}")))).into()
+                .child(label(Text::data(&format!("Message {id}")))).into()
         }).anchor_end().id(Ids::List).h(px(400.0));
         let handle = list.handle();
-        column().child(list).child(Button::new(craft_ui::rx::Text::fixed("Bottom")).id(Ids::Status).on_click(move |cx| handle.scroll_to_end(cx.ctx()))).into()
+        column().child(list).child(Button::new(Text::fixed("Bottom")).id(Ids::Status).on_click(move |cx| handle.scroll_to_end(cx.ctx()))).into()
     });
     app.click(Ids::Status);
     let anchor = Ids::Row(1_095);
@@ -147,15 +147,15 @@ fn row34_the_reading_position_holds_through_prepends_and_images_above() {
 #[test]
 fn row35_jump_to_a_result_then_back_to_the_newest() {
     let mut app = Harness::rx(400.0, 400.0, |cx| {
-        let list = craft_ui::rx::virtual_list_by(cx, |_| (0..10_000u32).collect(), 32.0, |row| {
+        let list = for_each(|_| 0..10_000u32).key(|k| *k).virtualized(cx, 32.0, |row| {
             let id = row.cx.ctx()[row.item];
-            column().id(Ids::Row(id)).h(px(32.0)).child(label(craft_ui::rx::Text::data(&format!("Message {id}")))).into()
+            column().id(Ids::Row(id)).h(px(32.0)).child(label(Text::data(&format!("Message {id}")))).into()
         }).id(Ids::List).h(px(320.0));
         let handle = list.handle();
         column()
             .child(list)
-            .child(Button::new(craft_ui::rx::Text::fixed("Find")).id(Ids::Target).on_click(move |cx| { handle.scroll_to(cx.ctx(), &4_321, craft_ui::rx::Align::Start); }))
-            .child(Button::new(craft_ui::rx::Text::fixed("Newest")).id(Ids::Label).on_click(move |cx| handle.scroll_to_end(cx.ctx())))
+            .child(Button::new(Text::fixed("Find")).id(Ids::Target).on_click(move |cx| { handle.scroll_to(cx.ctx(), &4_321, craft_ui::rx::Align::Start); }))
+            .child(Button::new(Text::fixed("Newest")).id(Ids::Label).on_click(move |cx| handle.scroll_to_end(cx.ctx())))
             .child(text(move |cx| { let v = handle.visible(cx); format!("{}..{} end {}", v.start, v.end, handle.at_end(cx)) }).id(Ids::Status))
             .into()
     });
@@ -185,8 +185,8 @@ fn row37_narrowing_to_one_pane_keeps_the_draft() {
     let mut app = Harness::rx(900.0, 500.0, |cx| {
         let draft = cx.input(String::new());
         craft_ui::rx::row().container(Pane::Window).size_full()
-            .child(column().id(Ids::Pane(0)).w(px(260.0)).child(craft_ui::rx::Text::fixed("Rooms")).when_container(Pane::Window.width_below(700.0), |s| s.hidden()))
-            .item(column().id(Ids::Pane(1)).child(craft_ui::rx::Text::fixed("Conversation")).child(TextInput::new(draft).id(Ids::Draft)), |it| it.flex_1())
+            .child(column().id(Ids::Pane(0)).w(px(260.0)).child(Text::fixed("Rooms")).when_container(Pane::Window.width_below(700.0), |s| s.hidden()))
+            .item(column().id(Ids::Pane(1)).child(Text::fixed("Conversation")).child(TextInput::new(draft).id(Ids::Draft)), |it| it.flex_1())
             .into()
     });
     app.click(Ids::Draft);
@@ -227,8 +227,8 @@ fn row38_a_world_anchored_label_under_a_screen_space_menu() {
         cx.effect(move |cx| a.get(cx), move |cx, angle| cx.ctx()[point] = project(angle));
         let (c1, c2) = (c1.clone(), c2.clone());
         column().size_full().items_end()
-            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("View")).id(Ids::Popup)).menu(move |m| (0..12).fold(m, |m, i| m.item(craft_ui::rx::Text::data(&format!("Layer {i}")), move |_| {})).item(craft_ui::rx::Text::fixed("Reset camera"), move |_| c1.set(Some("menu")))))
-            .child(craft_ui::rx::portal(craft_ui::rx::button().id(Ids::Label).px(px(8.0)).py(px(4.0)).bg(rgb(0x111827)).text_color(rgb(0xffffff)).child(craft_ui::rx::Text::fixed("Tower"))
+            .child(DropdownMenu::new().trigger(Button::new(Text::fixed("View")).id(Ids::Popup)).menu(move |m| (0..12).fold(m, |m, i| m.item(Text::data(&format!("Layer {i}")), move |_| {})).item(Text::fixed("Reset camera"), move |_| c1.set(Some("menu")))))
+            .child(craft_ui::rx::portal(craft_ui::rx::button().id(Ids::Label).px(px(8.0)).py(px(4.0)).bg(rgb(0x111827)).text_color(rgb(0xffffff)).child(Text::fixed("Tower"))
                 .on_click(move |_| c2.set(Some("label")))
                 .anchored_at(point, craft_ui::Placement::Top)))
             .into()

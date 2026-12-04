@@ -78,7 +78,7 @@ fn page(dialog: impl for<'b> FnOnce(&'b Input<'static, bool>) -> View<'b> + 'sta
 }
 
 fn dialog<'b>(open: &'b Input<'static, bool>, entrance: DialogEntrance) -> View<'b> {
-    Dialog::new(open).id(Ids::Dialog).title(craft_ui::rx::Text::fixed("Entrance")).entrance(entrance).content(|_| column().child(craft_ui::rx::Text::fixed("body")).into()).into()
+    Dialog::new(open).id(Ids::Dialog).title(Text::fixed("Entrance")).entrance(entrance).content(|_| column().child(Text::fixed("body")).into()).into()
 }
 
 fn top(app: &Harness) -> f32 {
@@ -215,7 +215,7 @@ fn closing_the_top_dialog_leaves_the_one_below_mounted() {
                 .child(view(move |cx| {
                     let cell = cx.input(false);
                     cx.effect(move |cx| host.get(cx), move |cx, on| cx[cell] = on);
-                    column().child(text(move |cx| format!("{}", cx[cell])).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(craft_ui::rx::Text::fixed("First"))).into()
+                    column().child(text(move |cx| format!("{}", cx[cell])).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::fixed("First"))).into()
                 }))
                 .child(dialog(open, DialogEntrance::SlideDown))
                 .into()
@@ -242,7 +242,7 @@ fn closing_dialog_does_not_block_input_beneath_it() {
     motion_on();
     let duration = Motion::Dialog.ms();
     {
-        let mut p = page(|open| Dialog::new(open).id(Ids::Dialog).title(craft_ui::rx::Text::fixed("Closing")).backdrop_keeps_open().into());
+        let mut p = page(|open| Dialog::new(open).id(Ids::Dialog).title(Text::fixed("Closing")).backdrop_keeps_open().into());
         p.set(true);
         p.app.advance(duration);
         let point = (100.0, 40.0);
@@ -262,7 +262,7 @@ fn alert_dialog_uses_the_same_entrance() {
     for entrance in ENTRANCES {
         motion_on();
         {
-            let mut p = page(move |open| AlertDialog::new(open).id(Ids::Dialog).title(craft_ui::rx::Text::fixed("Alert")).entrance(entrance).into());
+            let mut p = page(move |open| AlertDialog::new(open).id(Ids::Dialog).title(Text::fixed("Alert")).entrance(entrance).into());
             p.set(true);
             p.app.advance(0.0);
             assert!(opacity(&p.app) < 1.0 || entrance == DialogEntrance::None, "{entrance:?} enters");
@@ -328,9 +328,9 @@ fn exiting_content_rejects_clicks_focus_and_text_input() {
                     .child(text(move |cx| cx[value].clone()).id(Ids::Value))
                     .child(Dialog::new(open)
                         .id(Ids::Dialog)
-                        .title(craft_ui::rx::Text::fixed("Form"))
+                        .title(Text::fixed("Form"))
                         .content(move |_| TextInput::new(value).id(Ids::Field).into())
-                        .footer(move |_| { let counted = counted.clone(); Button::new(craft_ui::rx::Text::fixed("Custom action")).id(Ids::Custom).on_click(move |_| counted.set(counted.get() + 1)).into() }))
+                        .footer(move |_| { let counted = counted.clone(); Button::new(Text::fixed("Custom action")).id(Ids::Custom).on_click(move |_| counted.set(counted.get() + 1)).into() }))
                     .into()
             })
         });
@@ -363,7 +363,7 @@ fn a_menu_fades_out_and_is_inert_while_it_leaves() {
     {
         let chosen = Rc::new(Cell::new(0));
         let counted = chosen.clone();
-        let mut app = Harness::rx(400.0, 300.0, move |_| DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("Open"))).menu(move |menu| { let counted = counted.clone(); menu.item(craft_ui::rx::Text::fixed("One"), move |_| counted.set(counted.get() + 1)) }).into());
+        let mut app = Harness::rx(400.0, 300.0, move |_| DropdownMenu::new().trigger(Button::new(Text::fixed("Open"))).menu(move |menu| { let counted = counted.clone(); menu.item(Text::fixed("One"), move |_| counted.set(counted.get() + 1)) }).into());
         app.click("Open");
         app.advance(Motion::Fast.ms());
         app.press(Key::Escape);
@@ -393,7 +393,7 @@ fn a_sheet_slides_from_its_edge() {
     motion_on();
     let duration = Motion::Dialog.ms();
     {
-        let mut p = page(|open| craft_ui::rx::components::Sheet::new(open).id(Ids::Dialog).title(craft_ui::rx::Text::fixed("Filters")).into());
+        let mut p = page(|open| craft_ui::rx::components::Sheet::new(open).id(Ids::Dialog).title(Text::fixed("Filters")).into());
         p.set(true);
         p.app.advance(0.0);
         let start = p.app.bounds(Ids::Dialog).x;

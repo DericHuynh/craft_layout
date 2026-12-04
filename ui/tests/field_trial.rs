@@ -28,7 +28,7 @@ fn inside(b: Bounds, r: f32, x: f32, y: f32) -> bool {
 pub fn grouped_list<'b>(_: &mut Ui<'b>) -> View<'b> {
     let line = |i: u8, label: &'static str, value: &'static str| row().id(D::Row(i)).h(px(44.0)).px(px(16.0)).items_center().justify_between()
         .bg(rgb(0xffffff))
-        .child(craft_ui::rx::label(craft_ui::rx::Text::data(label)).id(D::Label(i)).text_sm()).child(craft_ui::rx::label(craft_ui::rx::Text::data(value)).text_sm().text_color(rgb(0x64748b)));
+        .child(craft_ui::rx::label(Text::data(label)).id(D::Label(i)).text_sm()).child(craft_ui::rx::label(Text::data(value)).text_sm().text_color(rgb(0x64748b)));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
         .child(column().id(D::Card).w(px(320.0)).rounded(px(14.0)).avoid_corners_by_item().gap(px(1.0)).bg(rgb(0xe2e8f0))
             .child(line(0, "Wi-Fi", "Home"))
@@ -85,7 +85,7 @@ fn full_width_photos_are_equal_and_flush() {
 /// padding and 6 px above and below, height left to their labels.
 pub fn chips<'b>(_: &mut Ui<'b>) -> View<'b> {
     let chip = |i: u8, label: &'static str| row().id(D::Chip(i)).items_center().rounded_full().avoid_corners().px(px(4.0)).py(px(6.0))
-        .bg(rgb(0xe0e7ff)).text_color(rgb(0x3730a3)).child(craft_ui::rx::label(craft_ui::rx::Text::data(label)).id(D::Text(i)).text_sm());
+        .bg(rgb(0xe0e7ff)).text_color(rgb(0x3730a3)).child(craft_ui::rx::label(Text::data(label)).id(D::Text(i)).text_sm());
     column().p(px(16.0)).bg(rgb(0xffffff))
         .child(row().gap(px(8.0)).child(chip(0, "Design")).child(chip(1, "Engineering")).child(chip(2, "Q3")).child(chip(3, "Quarterly planning review")))
         .into()
@@ -110,10 +110,10 @@ fn content_sized_pills_pad_their_ends_evenly() {
 /// `rounded_full().avoid_corners()` with no size, beside a fixed 48 px one.
 pub fn avatars<'b>(_: &mut Ui<'b>) -> View<'b> {
     let avatar = |i: u8, label: &'static str| column().id(D::Avatar(i)).rounded_full().avoid_corners().items_center().justify_center()
-        .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(craft_ui::rx::label(craft_ui::rx::Text::data(label)).id(D::Initials(i)).font_bold());
+        .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(craft_ui::rx::label(Text::data(label)).id(D::Initials(i)).font_bold());
     row().p(px(16.0)).gap(px(16.0)).items_center().bg(rgb(0xffffff))
         .child(column().w(px(48.0)).h(px(48.0)).rounded_full().avoid_corners().items_center().justify_center().bg(rgb(0x0ea5e9))
-            .child(label(craft_ui::rx::Text::fixed("JD")).text_color(rgb(0xffffff)).font_bold()))
+            .child(label(Text::fixed("JD")).text_color(rgb(0xffffff)).font_bold()))
         .child(avatar(0, "JD"))
         .child(avatar(1, "+128"))
         .child(avatar(2, "W"))

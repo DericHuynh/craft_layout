@@ -173,10 +173,10 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
                     }
                     // A case's own elements are built once: kept, hidden.
                     Entry::Own(index, view) => root.child(view.hidden_unless(move |cx| cx[active] == Some(index))),
-                    Entry::Content(index, make) if unmount_hidden => root.child(super::show(move |cx| cx[active] == Some(index), move |cx| make(cx))),
+                    Entry::Content(index, make) if unmount_hidden => root.child(super::show(move |cx| cx[active] == Some(index)).then(move |crate::rx::Row { cx, .. }| make(cx))),
                     // Built once, at mount, and kept: hidden while another
                     // case shows.
-                    Entry::Content(index, make) => root.child(super::show(|_| true, move |cx| make(cx)).hidden_unless(move |cx| cx[active] == Some(index))),
+                    Entry::Content(index, make) => root.child(View::from(super::show(|_| true).then(move |crate::rx::Row { cx, .. }| make(cx))).hidden_unless(move |cx| cx[active] == Some(index))),
                     Entry::Matched(index, make) => root.child(make(key, active, index)),
                 };
             }

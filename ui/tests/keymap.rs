@@ -26,8 +26,8 @@ fn page(log: Rc<RefCell<Vec<&'static str>>>) -> impl for<'b> FnOnce(&mut Ui<'b>)
     move |_| {
         column()
             .on_action(Edit::Rename, move |_| log.borrow_mut().push("rename"))
-            .child(Button::new(craft_ui::rx::Text::fixed("Field")).id(Ids::Field))
-            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("Actions"))).menu(|menu| menu.action_item(craft_ui::rx::Text::fixed("Rename"), Edit::Rename)))
+            .child(Button::new(Text::fixed("Field")).id(Ids::Field))
+            .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Actions"))).menu(|menu| menu.action_item(Text::fixed("Rename"), Edit::Rename)))
             .into()
     }
 }
@@ -83,7 +83,7 @@ fn rebinding_dismiss_changes_what_closes_a_dialog() {
     keymap::reset();
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let open = cx.input(true);
-        Dialog::new(open).title(craft_ui::rx::Text::fixed("Edit")).content(|_| column().child(craft_ui::rx::Text::fixed("Body")).into()).into()
+        Dialog::new(open).title(Text::fixed("Edit")).content(|_| column().child(Text::fixed("Body")).into()).into()
     });
     keymap::rebind(KitAction::Dismiss, [shortcut!("q")]);
     app.press(Key::Escape);
@@ -100,8 +100,8 @@ fn rebinding_the_arrows_moves_through_a_menu() {
     keymap::rebind(KitAction::Down, [shortcut!("j")]);
     let mut app = Harness::rx(400.0, 300.0, |_| {
         DropdownMenu::new()
-            .trigger(Button::new(craft_ui::rx::Text::fixed("Open")))
-            .menu(|menu| menu.item(craft_ui::rx::Text::fixed("One"), |_| {}).item(craft_ui::rx::Text::fixed("Two"), |_| {}))
+            .trigger(Button::new(Text::fixed("Open")))
+            .menu(|menu| menu.item(Text::fixed("One"), |_| {}).item(Text::fixed("Two"), |_| {}))
             .into()
     });
     app.click("Open");

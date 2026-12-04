@@ -34,7 +34,7 @@ fn translate_moves_drawing_hits_and_bounds_but_not_layout() {
     let mut app = app(move |_| {
         let seen = seen.clone();
         column()
-            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).bg(rgb(0xff0000)).role(Role::Button).aria_label(craft_ui::rx::Text::fixed("Moved")).translate(100.0, 20.0).on_click(move |_| seen.set(seen.get() + 1)).child(column().id(Ids::Child).w(px(10.0)).h(px(10.0)).bg(rgb(0x00ff00))))
+            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).bg(rgb(0xff0000)).role(Role::Button).aria_label(Text::fixed("Moved")).translate(100.0, 20.0).on_click(move |_| seen.set(seen.get() + 1)).child(column().id(Ids::Child).w(px(10.0)).h(px(10.0)).bg(rgb(0x00ff00))))
             .child(column().id(Ids::After).w(px(40.0)).h(px(40.0)))
             .into()
     });
@@ -74,7 +74,7 @@ fn a_changing_transform_repaints_exactly() {
         column()
             .w(px(300.0))
             .h(px(200.0))
-            .child(column().id(Ids::Box).w(px(60.0)).h(px(60.0)).rounded_lg().bg(rgb(0x3366ff)).shadow_md().style_with(move |cx, s| s.translate(cx[shift], cx[shift] / 2.0).visual_scale(1.0 + cx[shift] / 300.0)).child(label(craft_ui::rx::Text::fixed("moving"))))
+            .child(column().id(Ids::Box).w(px(60.0)).h(px(60.0)).rounded_lg().bg(rgb(0x3366ff)).shadow_md().style_with(move |cx, s| s.translate(cx[shift], cx[shift] / 2.0).visual_scale(1.0 + cx[shift] / 300.0)).child(label(Text::fixed("moving"))))
             .into()
     });
     // Each frame is compared with a full repaint (`check_frames`).
@@ -133,7 +133,7 @@ fn a_rotated_bar_is_hit_where_it_shows_not_across_its_bounds() {
         let seen = seen.clone();
         column()
             .p(px(100.0))
-            .child(column().id(Ids::Box).role(Role::Button).aria_label(craft_ui::rx::Text::fixed("Bar")).w(px(200.0)).h(px(20.0)).bg(rgb(0x334155)).visual_rotate(45.0).on_click(move |_| seen.set(seen.get() + 1)))
+            .child(column().id(Ids::Box).role(Role::Button).aria_label(Text::fixed("Bar")).w(px(200.0)).h(px(20.0)).bg(rgb(0x334155)).visual_rotate(45.0).on_click(move |_| seen.set(seen.get() + 1)))
             .into()
     });
     // A 200 x 20 bar centered at (200, 110), turned 45 degrees.
@@ -192,8 +192,8 @@ fn a_turning_element_repaints_exactly() {
                     .bg(rgb(0x2563eb))
                     .shadow_md()
                     .style_with(move |cx, s| s.visual_rotate(cx[step] as f32 * 17.0))
-                    .child(label(craft_ui::rx::Text::fixed("turning")))
-                    .child(show(move |cx| cx[step] < 5, |_| column().w(px(30.0)).h(px(10.0)).bg(rgb(0xfacc15)).into()))
+                    .child(label(Text::fixed("turning")))
+                    .child(show(move |cx| cx[step] < 5).then(|_| column().w(px(30.0)).h(px(10.0)).bg(rgb(0xfacc15)).into()))
                     .child(column().w(px(40.0)).h(px(40.0)).rounded_full().overflow_hidden().bg(rgb(0x16a34a)).child(column().w(px(80.0)).h(px(10.0)).bg(rgb(0x000000)))),
             )
             .child(column().w(px(50.0)).h(px(50.0)).bg(rgb(0xf97316)))
@@ -222,7 +222,7 @@ fn a_change_inside_a_still_rotated_element_repaints_exactly() {
                     .visual_rotate(30.0)
                     // A child that grows past its parent, moves and goes.
                     // (Moved by a wrapper's padding: a row's place is its own.)
-                    .child(column().style_with(move |cx, s| s.pl(px(10.0 * cx[step] as f32))).child(show(move |cx| cx[step] % 3 != 2, move |_| {
+                    .child(column().style_with(move |cx, s| s.pl(px(10.0 * cx[step] as f32))).child(show(move |cx| cx[step] % 3 != 2).then(move |_| {
                         column().style_with(move |cx, s| s.w(px(40.0 + 30.0 * cx[step] as f32)).h(px(20.0))).bg(rgb(0xdc2626)).into()
                     }))),
             )
@@ -418,7 +418,7 @@ fn a_rotated_rounded_button_is_not_hit_on_its_turned_corners() {
             .size_full()
             .p(px(100.0))
             .on_click(move |_| around.set(around.get() + 1))
-            .child(Button::new(craft_ui::rx::Text::fixed("Turned")).w(px(120.0)).h(px(60.0)).rounded_2xl().visual_rotate(30.0).on_click_event(move |_, event| {
+            .child(Button::new(Text::fixed("Turned")).w(px(120.0)).h(px(60.0)).rounded_2xl().visual_rotate(30.0).on_click_event(move |_, event| {
                 button.set(button.get() + 1);
                 event.stop_propagation();
             }))
