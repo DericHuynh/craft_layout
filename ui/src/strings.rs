@@ -1273,6 +1273,9 @@ pub enum KitMessage in kit_message_views {
     /// A carousel's name, and a slide's.
     Carousel => "Carousel",
     SlideOf(usize, usize) => "Slide {0} of {1}",
+    /// How a table's column sorts, read with its heading.
+    SortedAscending => "sorted ascending",
+    SortedDescending => "sorted descending",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

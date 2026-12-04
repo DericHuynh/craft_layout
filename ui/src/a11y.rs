@@ -50,6 +50,8 @@ pub enum Role in role_views {
     Combobox,
     Table,
     Row,
+    /// A table column's heading (`columnheader`).
+    ColumnHeader,
     Cell,
     Tree,
     TreeItem,
@@ -82,10 +84,10 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 41] = [
+        const ROLES: [Role; 42] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
-            Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
+            Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
@@ -127,6 +129,7 @@ impl Role {
             Role::Combobox => "combobox",
             Role::Table => "table",
             Role::Row => "row",
+            Role::ColumnHeader => "columnheader",
             Role::Cell => "cell",
             Role::Tree => "tree",
             Role::TreeItem => "treeitem",

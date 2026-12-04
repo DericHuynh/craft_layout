@@ -1159,10 +1159,14 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
             let decorated = resolved.decoration != Decoration::None
                 || runs.iter().any(|run| run.style.decoration.is_some_and(|decoration| decoration != Decoration::None));
             let cuts = crate::text::Cut { ellipsis, last: cut, middle: resolved.middle };
-            block.place(lines, content.x, content.y, content.width, align, cuts, glyphs, decorated.then_some(&mut spans));
+            // A box sized to its text is snapped to device pixels and may end
+            // a fraction of one short of it: that is no overflow, and does not
+            // cut the text (an ellipsis would take whole letters).
+            let room = if block.width > content.width && (block.width - content.width) * scale <= 1.0 { block.width } else { content.width };
+            block.place(lines, content.x, content.y, room, align, cuts, glyphs, decorated.then_some(&mut spans));
             let end = glyphs.len() as u32;
             let skew = if resolved.italic { 0.2 } else { 0.0 };
-            let placed = if runs.is_empty() { Vec::new() } else { block.placed(lines, content.width, cuts) };
+            let placed = if runs.is_empty() { Vec::new() } else { block.placed(lines, room, cuts) };
             if !runs.is_empty() && placed.len() as u32 == end - start {
                 // Rich text: each glyph takes its run's color, slant and
                 // decoration by the byte it starts at (an ellipsis takes the

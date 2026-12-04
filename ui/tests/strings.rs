@@ -54,6 +54,8 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::HexCode => "Code hexadécimal".into(),
             exhaustive::KitMessageRef::Carousel => "Carrousel".into(),
             exhaustive::KitMessageRef::SlideOf(n, of) => format!("Diapositive {n} sur {of}"),
+            exhaustive::KitMessageRef::SortedAscending => "tri croissant".into(),
+            exhaustive::KitMessageRef::SortedDescending => "tri décroissant".into(),
             exhaustive::KitMessageRef::Ok => "Valider".into(),
             exhaustive::KitMessageRef::Cancel => "Annuler".into(),
             exhaustive::KitMessageRef::Previous => "Précédent".into(),

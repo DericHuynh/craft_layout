@@ -17,6 +17,7 @@ enum Ids {
     Tickets,
     Teams,
     Files,
+    TicketTable,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -42,6 +43,14 @@ pub enum ListsMsg in lists_msg_views {
     Chosen => "Chosen",
     NoneChosen => "No team chosen",
     Files => "Files",
+    TableTitle => "Table",
+    TableHint => "Press a heading to sort; drag its edge to widen it; arrows move the selection.",
+    TicketColumn => "Ticket",
+    TeamColumn => "Team",
+    StatusColumn => "Status",
+    Tickets => "Tickets",
+    /// A ticket's number in the table.
+    Number(String) => "#{0}",
     /// A file's name, which is data.
     File(String) => "{0}",
     FilesHint => "Click or Enter opens a folder; Left and Right close and open it.",
@@ -91,6 +100,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
+        .child(table())
         .child(rx::row().gap_6().items_start()
             .item(rx::div().child(teams(cx)), |it| it.flex_1())
             .item(rx::div().child(files(cx)), |it| it.flex_1()))
@@ -125,6 +135,26 @@ fn teams<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(rx::div().max_w(px(360.0)).child(list))
         .child(caption(rx::text(move |cx| match cx[chosen].clone() { Some(team) => Text::from(team), None => Text::from(M::NoneChosen) })))
         .into()
+}
+
+/// A table of tickets: sortable columns, a selection, widths to drag.
+fn table<'b>() -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Column, Table, Tag};
+    let status = |n: u32| match n % 4 { 0 => M::Done, 1 => M::Open, 2 => M::Review, _ => M::Backlog };
+    let rows = |_: &rx::Ctx| (1..=24u32).collect::<Vec<_>>();
+    card()
+        .child(card_title(M::TableTitle, caption(rx::label(M::TableHint))))
+        .child(rx::div().h(px(320.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(Table::new(rows, |n: &u32| *n).label(M::Tickets).id(Ids::TicketTable)
+                .column(Column::new(M::TicketColumn, |_, n: &u32| M::Number(format!("{n:05}"))).sort_by_key(|n: &u32| *n).width(120.0).width_range(80.0, 240.0))
+                .column(Column::new(M::TeamColumn, |_, n: &u32| TEAMS[*n as usize % TEAMS.len()].clone()).sort_by_key(|n: &u32| *n as usize % TEAMS.len()).width(160.0))
+                .column(Column::view(M::StatusColumn, move |_, n: &u32| match n % 4 {
+                    0 => Tag::new(status(*n)).success().into(),
+                    1 => Tag::new(status(*n)).info().into(),
+                    2 => Tag::new(status(*n)).warning().into(),
+                    _ => Tag::new(status(*n)).into(),
+                }).sort_by_key(|n: &u32| n % 4).width(140.0))))
 }
 
 /// A file tree; file names are data, passed through a message.

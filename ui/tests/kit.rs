@@ -3481,3 +3481,94 @@ mod carousel {
         assert!(app.accessibility().into_iter().find(|n| n.name == "Slide 1 of 3").unwrap().bounds.height > 150.0, "{one:?}");
     }
 }
+
+mod table {
+    //! GPUI's `Table` and `DataTable` (gpui-base table.rs, table/).
+    use super::*;
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Person { id: u32, name: &'static str, age: u32 }
+
+    const PEOPLE: [Person; 4] = [
+        Person { id: 1, name: "Grace", age: 85 },
+        Person { id: 2, name: "Ada", age: 36 },
+        Person { id: 3, name: "Linus", age: 54 },
+        Person { id: 4, name: "Barbara", age: 85 },
+    ];
+
+    fn people(activated: Rc<std::cell::RefCell<Vec<&'static str>>>) -> Harness {
+        Harness::rx(600.0, 400.0, move |cx| {
+            let selected = cx.input(None::<u32>);
+            let a = activated.clone();
+            column().size_full()
+                .child(div().h(px(300.0)).child(Table::new(|_| PEOPLE.to_vec(), |p: &Person| p.id).label(Text::fixed("People")).selected(selected)
+                    .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(40.0).width_range(80.0, 1200.0))
+                    .column(Column::new(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(300.0).width_range(20.0, 120.0))
+                    .column(Column::view(Text::fixed("Badge"), |_, p: &Person| label(Text::data(if p.age > 60 { "senior" } else { "" })).into()))
+                    .on_activate(move |_, p| a.borrow_mut().push(p.name))))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[selected]))).id(Ids::Value))
+                .into()
+        })
+    }
+
+    fn names(app: &Harness) -> Vec<String> {
+        app.texts().into_iter().filter(|t| PEOPLE.iter().any(|p| p.name == t)).collect()
+    }
+
+    /// `test_data_table_builder`, `stores_an_explicit_accessibility_label`
+    /// and `table_projects_its_accessible_name`.
+    #[test]
+    fn it_is_a_named_table_of_rows_and_cells() {
+        let app = people(Default::default());
+        assert_eq!(node(&app, Role::Table).name, "People");
+        let headers: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::ColumnHeader).map(|n| n.name).collect();
+        assert_eq!(headers, ["Name", "Age", "Badge"]);
+        assert_eq!(app.accessibility().into_iter().filter(|n| n.role == Role::Row).count(), 5, "a header row and four");
+        assert_eq!(names(&app), ["Grace", "Ada", "Linus", "Barbara"]);
+        assert!(app.exists("senior"), "a column of views");
+    }
+
+    #[test]
+    fn a_heading_sorts_up_then_down_then_back() {
+        let mut app = people(Default::default());
+        app.click(Role::ColumnHeader.labeled("Name"));
+        assert_eq!(names(&app), ["Ada", "Barbara", "Grace", "Linus"]);
+        assert_eq!(app.accessibility().into_iter().find(|n| n.name == "Name").unwrap().value_text.as_deref(), Some("sorted ascending"));
+        app.click(Role::ColumnHeader.labeled("Name"));
+        assert_eq!(names(&app), ["Linus", "Grace", "Barbara", "Ada"]);
+        app.click(Role::ColumnHeader.labeled("Name"));
+        assert_eq!(names(&app), ["Grace", "Ada", "Linus", "Barbara"]);
+        app.click(Role::ColumnHeader.labeled("Age"));
+        assert_eq!(names(&app), ["Ada", "Linus", "Grace", "Barbara"], "a stable sort keeps equal rows in order");
+    }
+
+    #[test]
+    fn a_click_selects_a_row_arrows_move_it_and_enter_activates() {
+        let activated: Rc<std::cell::RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = people(activated.clone());
+        app.click("Ada");
+        assert_eq!(shown(&app), "Some(2)");
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "Some(3)");
+        app.press(Key::End);
+        assert_eq!(shown(&app), "Some(4)");
+        app.press(Key::Enter);
+        assert_eq!(*activated.borrow(), ["Barbara"]);
+        let selected: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Row && n.selected == Some(true)).count().to_string().chars().collect();
+        assert_eq!(selected, ['1']);
+    }
+
+    /// `column_resize_bounds_preserve_initial_widths`.
+    #[test]
+    fn starting_widths_stay_and_a_drag_keeps_within_the_bounds() {
+        let mut app = people(Default::default());
+        let width = |app: &Harness, name: &str| app.accessibility().into_iter().find(|n| n.role == Role::ColumnHeader && n.name == name).unwrap().bounds.width;
+        assert_eq!((width(&app, "Name"), width(&app, "Age")), (40.0, 300.0), "as given, outside their bounds");
+        let grips: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Separator).map(|n| n.bounds).collect();
+        let (name_grip, age_grip) = (grips[0], grips[1]);
+        app.drag_by(Target::Point(name_grip.x + 3.0, name_grip.y + 10.0), (100.0, 0.0));
+        assert_eq!(width(&app, "Name"), 140.0);
+        app.drag_by(Target::Point(age_grip.x + 100.0 + 3.0, age_grip.y + 10.0), (-500.0, 0.0));
+        assert_eq!(width(&app, "Age"), 20.0, "its minimum");
+    }
+}
