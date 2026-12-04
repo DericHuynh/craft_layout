@@ -35,6 +35,43 @@ pub trait Platform: 'static {
     fn write_clipboard(&self, text: &str) {
         let _ = text;
     }
+    /// Do `op` to the window the app is handling an event for: its own
+    /// title bar's buttons and dragging ([`TitleBar`](crate::rx::components::TitleBar)).
+    fn window(&self, op: WindowOp) {
+        let _ = op;
+    }
+    /// Who draws the window's buttons. By default it follows the OS the
+    /// app was built for: the system's on macOS (at the title bar's
+    /// start), none on the web, the app's elsewhere.
+    fn window_controls(&self) -> WindowControls {
+        if cfg!(target_arch = "wasm32") { WindowControls::None }
+        else if cfg!(any(target_os = "macos", target_os = "ios")) { WindowControls::System { inset: 80.0 } }
+        else { WindowControls::Drawn }
+    }
+}
+
+/// What the app asks of its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WindowOp {
+    Minimize,
+    /// Maximize it, or restore it when it is maximized.
+    ToggleMaximize,
+    /// Close it, as its close button would: the app's close hooks may
+    /// refuse (`window::request_close`).
+    Close,
+    /// Move it with the pointer, which is down on the title bar.
+    Move,
+}
+
+/// Who draws a window's minimize, maximize and close buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WindowControls {
+    /// The app does, at the title bar's end.
+    Drawn,
+    /// The system does, at the title bar's start, taking `inset` pixels.
+    System { inset: f32 },
+    /// There are none (a browser tab).
+    None,
 }
 
 /// The default platform: it queues what it is asked, for the host to read.
@@ -42,6 +79,7 @@ pub trait Platform: 'static {
 pub struct Requests {
     urls: RefCell<Vec<String>>,
     clipboard: RefCell<Vec<String>>,
+    window: RefCell<Vec<WindowOp>>,
 }
 
 impl Platform for Requests {
@@ -51,6 +89,28 @@ impl Platform for Requests {
     fn write_clipboard(&self, text: &str) {
         self.clipboard.borrow_mut().push(String::from(text));
     }
+    fn window(&self, op: WindowOp) {
+        self.window.borrow_mut().push(op);
+    }
+}
+
+/// Do `op` to the window, through the host.
+pub fn window(op: WindowOp) {
+    platform().window(op);
+}
+
+/// Who draws the window's buttons here.
+pub fn window_controls() -> WindowControls {
+    platform().window_controls()
+}
+
+/// The window operations asked since the last call, oldest first, while
+/// no host platform is installed (tests).
+pub fn take_window_ops() -> Vec<WindowOp> {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => core::mem::take(&mut *queue.window.borrow_mut()),
+        _ => Vec::new(),
+    })
 }
 
 /// Put `text` on the system clipboard, through the host.

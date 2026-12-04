@@ -101,7 +101,17 @@ struct Desktop {
     scripted: bool,
 }
 
+thread_local! {
+    /// What the app asked of the window it is handling an event for
+    /// (`platform::window`): done after the event.
+    static WINDOW_OPS: std::cell::RefCell<Vec<craft_ui::platform::WindowOp>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl craft_ui::platform::Platform for Desktop {
+    fn window(&self, op: craft_ui::platform::WindowOp) {
+        WINDOW_OPS.with(|ops| ops.borrow_mut().push(op));
+    }
+
     fn open_url(&self, url: &craft_ui::url::Url<'_>) {
         let url = url.as_str();
         if self.scripted {
@@ -452,7 +462,11 @@ impl ApplicationHandler for Runner {
                 let (x, y) = state.pointer;
                 state.app.drop_files(x, y, vec![path.to_string_lossy().into_owned()]);
             }
-            WindowEvent::Resized(size) => state.resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                state.resize(size.width, size.height);
+                let maximized = state.window.is_maximized();
+                state.app.set_maximized(maximized);
+            }
             WindowEvent::ScaleFactorChanged { .. } => {
                 let size = state.window.inner_size();
                 state.resize(size.width, size.height);
@@ -532,6 +546,22 @@ impl ApplicationHandler for Runner {
             _ => {}
         }
         state.tick();
+        // The app's own title bar: its buttons and dragging.
+        for op in WINDOW_OPS.with(|ops| std::mem::take(&mut *ops.borrow_mut())) {
+            use craft_ui::platform::WindowOp;
+            let state = &mut self.windows[index];
+            match op {
+                WindowOp::Minimize => state.window.set_minimized(true),
+                WindowOp::ToggleMaximize => state.window.set_maximized(!state.window.is_maximized()),
+                WindowOp::Move => { let _ = state.window.drag_window(); }
+                // As the system's close button: the app may refuse.
+                WindowOp::Close => if state.app.request_close() {
+                    self.windows.remove(index);
+                    if self.windows.is_empty() { event_loop.exit(); }
+                    return;
+                },
+            }
+        }
         self.open_requested(event_loop);
     }
 

@@ -70,6 +70,7 @@ enum Ids {
     Palette,
     Nav,
     Collapse,
+    Search,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -2777,5 +2778,69 @@ mod sidebar {
         app.hover(Role::Button.labeled("Inbox"));
         app.advance(2000.0);
         assert_eq!(app.texts().iter().filter(|t| t.contains("Inbox")).count(), 1, "open, no tooltip repeats a shown label: {:?}", app.texts());
+    }
+}
+
+mod title_bar {
+    //! GPUI's `TitleBar`. Its one test checks its gradient background,
+    //! which this one does not have (a flat `title_bar` color); these test
+    //! what it does with the window, through `platform::window`.
+    use super::*;
+    use craft_ui::platform::{self, WindowControls, WindowOp};
+
+    fn bar() -> Harness {
+        platform::reset_platform();
+        Harness::rx(600.0, 200.0, |_| {
+            column().child(TitleBar::new().id(Ids::Bar)
+                .child(text(|_| Text::fixed("Untitled")))
+                .child(Button::new(Text::fixed("Search")).id(Ids::Search))).into()
+        })
+    }
+
+    fn ops() -> Vec<WindowOp> { platform::take_window_ops() }
+
+    #[test]
+    fn its_buttons_minimize_maximize_and_close() {
+        let mut app = bar();
+        ops();
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Minimize));
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Maximize));
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::CloseWindow));
+        assert_eq!(ops(), [WindowOp::Minimize, WindowOp::ToggleMaximize, WindowOp::Close], "and none moves the window");
+        // Maximized, the host says: the middle button restores.
+        craft_ui::env::set(craft_ui::env::Maximized, true);
+        app.advance(0.0);
+        assert!(app.exists(Role::Button.named(craft_ui::strings::KitMessage::Restore)));
+        assert!(!app.exists(Role::Button.named(craft_ui::strings::KitMessage::Maximize)));
+        craft_ui::env::set(craft_ui::env::Maximized, false);
+    }
+
+    #[test]
+    fn a_press_moves_the_window_and_a_double_press_maximizes_it() {
+        let mut app = bar();
+        let at = app.bounds(Ids::Bar);
+        let empty = (at.x + at.width / 2.0, at.y + at.height / 2.0);
+        ops();
+        app.click(Target::Point(empty.0, empty.1));
+        assert_eq!(ops(), [WindowOp::Move]);
+        app.click(Target::Point(empty.0, empty.1));
+        assert_eq!(ops(), [WindowOp::ToggleMaximize], "a second press soon after");
+        app.click(Ids::Search);
+        app.click("Untitled");
+        assert_eq!(ops(), [], "what it holds takes its own presses");
+    }
+
+    #[test]
+    fn where_the_system_draws_the_buttons_it_leaves_room_for_them() {
+        struct Mac;
+        impl platform::Platform for Mac {
+            fn open_url(&self, _: &craft_ui::url::Url<'_>) {}
+            fn window_controls(&self) -> WindowControls { WindowControls::System { inset: 80.0 } }
+        }
+        platform::set_platform(Mac);
+        let app = Harness::rx(600.0, 200.0, |_| column().child(TitleBar::new().child(text(|_| Text::fixed("Untitled")))).into());
+        platform::reset_platform();
+        assert!(!app.exists(Role::Button.named(craft_ui::strings::KitMessage::CloseWindow)), "no buttons of its own");
+        assert!(app.bounds("Untitled").x >= 80.0, "its content starts after the system's buttons");
     }
 }

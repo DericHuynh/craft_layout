@@ -159,6 +159,9 @@ pub enum ControlsMsg in controls_msg_views {
     SampleEmail => "ada@example.com",
     Inbox => "Inbox",
     SidebarTitle => "Sidebar",
+    TitleBarTitle => "Title bar",
+    TitleBarHint => "Its buttons and dragging act on this window.",
+    Untitled => "Untitled document",
     SidebarHint => "Collapsed, it keeps its icons; labels show as tooltips.",
     Mail => "Mail",
     Mailboxes => "Mailboxes",
@@ -235,6 +238,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(disclosure(cx))
         .child(navigation(cx))
         .child(mail_sidebar(cx))
+        .child(title_bar())
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -431,6 +435,17 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A window's own title bar, over a page of the window.
+fn title_bar<'b>() -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::TitleBar;
+    card()
+        .child(card_title(M::TitleBarTitle, caption(rx::label(M::TitleBarHint))))
+        .child(rx::column().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(TitleBar::new().child(rx::div().text_sm().font_medium().child(rx::label(M::Untitled))))
+            .child(rx::div().h(px(80.0)).bg(colors().background)))
+}
+
 /// A mail app's sidebar beside what it shows.
 fn mail_sidebar<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};

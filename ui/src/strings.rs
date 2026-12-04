@@ -1241,6 +1241,11 @@ pub enum KitMessage in kit_message_views {
     Commands => "Commands",
     /// A command palette's search field, while empty.
     CommandSearch => "Type a command or search…",
+    /// A window's buttons.
+    Minimize => "Minimize",
+    Maximize => "Maximize",
+    Restore => "Restore",
+    CloseWindow => "Close window",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

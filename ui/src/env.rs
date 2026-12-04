@@ -337,6 +337,24 @@ impl EnvKey for ReducedMotion {
     fn subtree(&self, _: &Ctx) -> Option<bool> { None }
 }
 
+/// Whether the window is maximized: the host says, and a title bar shows
+/// restore instead of maximize. Window-wide.
+pub struct Maximized;
+crate::local::window_local! {
+    static MAXIMIZED: core::cell::Cell<bool> = core::cell::Cell::new(false);
+}
+impl EnvKey for Maximized {
+    const SUBTREE: bool = false;
+    type Value = bool;
+    fn default() -> bool { false }
+    fn window(&self) -> bool { MAXIMIZED.with(|m| m.get()) }
+    fn set_window(&self, value: bool) {
+        if MAXIMIZED.with(|m| m.replace(value)) != value { crate::rx::env::changed(crate::rx::env::Env::Prefs); }
+    }
+    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
+    fn subtree(&self, _: &Ctx) -> Option<bool> { None }
+}
+
 /// Whether preference `K` is on (`Pref(Density::Compact)`): the kit's
 /// (`condition::Pref`) or an app's own. Window-wide. Each value of an
 /// enum is its own preference: choosing one sets it on and the others off

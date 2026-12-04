@@ -460,6 +460,13 @@ impl WebApp {
         graph::with(|graph| graph.set_pixel_scale(Some(scale)));
     }
 
+    /// The window was maximized or restored (a title bar shows restore or
+    /// maximize).
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.harness.enter_window();
+        crate::env::set(crate::env::Maximized, maximized);
+    }
+
     /// The window changed size. Resizing a canvas clears it, so the next
     /// frame always redraws.
     // The browser's events, each as the one `Input` it is (`Host::send`).
