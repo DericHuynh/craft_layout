@@ -336,7 +336,7 @@ impl<'s, 'env> Cx<'s, 'env> {
                 let node = &mut graph.nodes[id as usize];
                 node.mark = Mark::Clean;
                 node.hold = 0;
-                node.owner = NO_OWNER;
+                node.bits = 0;
                 graph.node_group.remove(&id);
                 graph.free.push(id);
             }

@@ -172,6 +172,7 @@
 extern crate alloc;
 
 mod arena;
+mod cell;
 mod edges;
 mod scope;
 
@@ -313,23 +314,25 @@ struct Node {
     /// Its [`Rule`] in `Graph::rules`, once it has run (a derived cell or
     /// an output); `NO_RULE` for a plain cell, which never does.
     rule: u32,
-    /// For a [`Cx::filter_map`] entry, its projection's index in
-    /// `Graph::maps`: marking the entry queues it there. Else `NO_OWNER`.
-    owner: u32,
     /// Transition state: `PENDING`, `LOADING`, `WAITING` (see [`Hold`]),
     /// from what the last run read.
     hold: u8,
-    /// Whether the value has ever been final: then a pending run that
+    /// `FINAL`: the value has been final once, so a pending run that
     /// overwrites it keeps a copy first (a cell loading since its creation
-    /// has nothing to keep).
-    has_final: bool,
-    version: u64,
+    /// has nothing to keep). `MAPPED`: a [`Cx::filter_map`] entry, whose
+    /// projection is its rule part's `owner`.
+    bits: u8,
     /// Readers (four in the node, more on the heap).
     subscribers: edges::Edges<u32, 4>,
-    /// The last run that tracked this node: its reader, epoch, and the
-    /// index in the reader's sources. Makes repeated reads O(1).
-    stamp: (u32, u64, u32),
+    /// The last run that read this node: its number, and where the read
+    /// is in the reader's sources. Makes repeated reads O(1). A run's
+    /// number names it (a nested run has a later one), so the reader is
+    /// not kept; a hit is checked against that source.
+    stamp: (u32, u32),
 }
+
+const FINAL: u8 = 1;
+const MAPPED: u8 = 2;
 
 impl Node {
     /// Whether it is a derived cell (one that may need a refresh).
@@ -344,6 +347,9 @@ impl Node {
 struct Rule<'s, 'env> {
     sources: edges::Edges<(u32, Aspects), 1>,
     payload: KindPayload<'s, 'env>,
+    /// For a [`Cx::filter_map`] entry (`MAPPED`), its projection's index in
+    /// `Graph::maps`: marking the entry queues it there. Else `NO_OWNER`.
+    owner: u32,
 }
 
 const NO_RULE: u32 = u32::MAX;
@@ -368,7 +374,6 @@ type PollFn<'s, 'env> = Box<dyn FnMut(&mut Context<'_>) -> Poll<Deliver<'s, 'env
 struct OutputNode<'s, 'env> {
     node: u32,
     sources: Vec<u32>,
-    seen: Vec<u64>,
     run: Option<Sink<'s, 'env>>,
     removed: bool,
     /// Registered by the last `apply` ([`Cx::on_cleanup`]); run before the
@@ -434,6 +439,10 @@ struct TaskSlot<'s, 'env> {
 /// unread rest moves to `tail`, and new reads are appended and checked
 /// against it.
 struct Run {
+    /// The running cell, and this run's number (`Graph::epoch` when it
+    /// began): a read stamps the read cell with it.
+    reader: u32,
+    epoch: u32,
     /// The running cell's rule part in `Graph::rules`, where its reads go.
     rule: u32,
     cursor: u32,
@@ -482,8 +491,8 @@ pub enum Diagnostic {
 struct Graph<'s, 'env> {
     nodes: Vec<Node>,
     /// The running cell and its run's epoch.
-    computing: Option<(u32, u64)>,
-    epoch: u64,
+    /// The last run's number. The running cell is the top of `runs`.
+    epoch: u32,
     /// Per running cell (innermost last), how far its reads have matched
     /// its previous sources, in order; and spare buffers.
     runs: Vec<Run>,
@@ -544,7 +553,7 @@ unsafe fn drop_box<X>(ptr: *mut u8) {
 /// handlers, sinks. `&Cx` only reads; inside a derived cell, its reads are
 /// tracked.
 pub struct Cx<'s, 'env: 's> {
-    graph: RefCell<Graph<'s, 'env>>,
+    graph: cell::GraphCell<Graph<'s, 'env>>,
     /// A `RefCell` because a resource replaces its future while refreshing.
     tasks: RefCell<Vec<Option<TaskSlot<'s, 'env>>>>,
     outputs: Vec<OutputNode<'s, 'env>>,
@@ -654,13 +663,13 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
 /// for the effect's `apply`.
 /// A run's guard: if its rule panics, the cell keeps its previous value
 /// and is left dirty, so the next read runs it again (§18).
-struct Unwind<'a, 's, 'env> { graph: &'a RefCell<Graph<'s, 'env>>, id: u32, outer: Option<(u32, u64)>, done: bool }
+struct Unwind<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, id: u32, done: bool }
 
 impl Drop for Unwind<'_, '_, '_> {
     fn drop(&mut self) {
         if self.done { return; }
         if let Ok(mut graph) = self.graph.try_borrow_mut() {
-            let state = graph.end_run(self.id, self.outer);
+            let state = graph.end_run(self.id);
             graph.settle(self.id, state);
             graph.nodes[self.id as usize].mark = Mark::Dirty;
         }
@@ -1664,7 +1673,9 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
             let node = {
                 let mut graph = cx.graph.borrow_mut();
                 let id = graph.add(Kind::Derived(compute));
-                graph.nodes[id as usize].owner = self.owner;
+                let rule = graph.rule_of(id);
+                graph.rules[rule as usize].owner = self.owner;
+                graph.nodes[id as usize].bits |= MAPPED;
                 graph.nodes[id as usize].mark = Mark::Dirty;
                 graph.maps[self.owner as usize].1.push(id);
                 id
@@ -1684,7 +1695,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
         // If a `map` panics, the entries not yet run go back on the queue:
         // an entry is queued only when it leaves the clean state, so one
         // left dirty and unqueued would never run again.
-        struct Requeue<'a, 's, 'env> { graph: &'a RefCell<Graph<'s, 'env>>, owner: u32, queue: Vec<u32>, done: usize }
+        struct Requeue<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, owner: u32, queue: Vec<u32>, done: usize }
         impl Drop for Requeue<'_, '_, '_> {
             fn drop(&mut self) {
                 if self.done == self.queue.len() { return; }
@@ -1956,7 +1967,7 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: RefCell::new(Graph { nodes: Vec::new(), computing: None, epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), rules: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: cell::GraphCell::new(Graph { nodes: Vec::new(), epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), rules: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Arena::new(4096),
@@ -2238,7 +2249,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     fn store<T>(&self, slot: &mut T, value: T) {
         let pending = self.graph.borrow().runs.last().is_some_and(|run| run.hold & Hold::PENDING != 0);
         if !pending { *slot = value; return; }
-        let node = self.graph.borrow().computing.expect("a run is active").0;
+        let node = self.graph.borrow().runs.last().expect("a run is active").reader;
         self.hold(node, slot, value);
     }
 
@@ -2257,10 +2268,10 @@ impl<'s, 'env> Cx<'s, 'env> {
     fn hold<T>(&self, node: u32, slot: &mut T, value: T) -> bool {
         let mut graph = self.graph.borrow_mut();
         let pending = true;
-        let (running, _) = graph.computing.expect("a run is active");
+        let running = graph.runs.last().expect("a run is active").reader;
         // With no copy kept yet, the value in place is the last final one,
         // if the cell was ever final: any earlier pending overwrite kept one.
-        let was_final = graph.nodes[running as usize].has_final;
+        let was_final = graph.nodes[running as usize].bits & FINAL != 0;
         if pending && was_final && !graph.held.contains_key(&node) {
             let old = Box::into_raw(Box::new(core::mem::replace(slot, value)));
             graph.held.insert(node, Owned { ptr: old as *mut u8, drop: drop_box::<T> });
@@ -2286,7 +2297,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     #[inline]
     fn holding(&self) -> bool {
         let graph = self.graph.borrow();
-        graph.computing.is_none() && !graph.held.is_empty()
+        graph.runs.is_empty() && !graph.held.is_empty()
     }
 
     /// A collection key's value as this read sees it.
@@ -2568,12 +2579,11 @@ impl<'s, 'env> Cx<'s, 'env> {
         let graph = self.graph.get_mut();
         graph.nodes[id as usize].subscribers.push(out);
         graph.sources_mut(out).push((id, ALL));
-        let seen = graph.nodes[id as usize].version;
         // A reused slot's next generation; slots whose generation would reach
         // `u32::MAX` are never freed for reuse (see `dispose`), so this
         // does not wrap and a stale handle never matches.
         let generation = self.outputs.get(index).map_or(0, |o| o.generation + 1);
-        let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(run), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation, made: self.effects_made };
+        let output = OutputNode { node: out, sources: alloc::vec![id], run: Some(run), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation, made: self.effects_made };
         self.effects_made += 1;
         if index == self.outputs.len() { self.outputs.push(output); } else { self.outputs[index] = output; }
         self.transaction(|cx| cx.deliver_now(index));
@@ -3224,7 +3234,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             let mut graph = self.graph.borrow_mut();
             let node = &graph.nodes[id as usize];
             let current = !node.is_derived() || node.mark == Mark::Clean;
-            let plain = graph.computing.is_some() || (node.hold == 0 && graph.held.is_empty());
+            let plain = !graph.runs.is_empty() || (node.hold == 0 && graph.held.is_empty());
             if current && plain {
                 if track { graph.track(id, handle.aspects()); }
                 // SAFETY: as below.
@@ -3236,7 +3246,7 @@ impl<'s, 'env> Cx<'s, 'env> {
                 drop(graph);
                 self.refresh(id);
                 let mut graph = self.graph.borrow_mut();
-                if graph.computing.is_some() || (graph.nodes[id as usize].hold == 0 && graph.held.is_empty()) {
+                if !graph.runs.is_empty() || (graph.nodes[id as usize].hold == 0 && graph.held.is_empty()) {
                     if track { graph.track(id, handle.aspects()); }
                     // SAFETY: as below.
                     return unsafe { &*handle.value_ptr() };
@@ -3280,7 +3290,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             let hold = node.hold;
             if current {
                 if track { graph.track(id, aspects); }
-                if graph.computing.is_none() && (hold != 0 || !graph.held.is_empty()) {
+                if graph.runs.is_empty() && (hold != 0 || !graph.held.is_empty()) {
                     return Some((hold, graph.held.get(&id).map(|held| held.ptr as *const u8)));
                 }
                 return None;
@@ -3290,59 +3300,82 @@ impl<'s, 'env> Cx<'s, 'env> {
         let mut graph = self.graph.borrow_mut();
         if track { graph.track(id, aspects); }
         let hold = graph.nodes[id as usize].hold;
-        if graph.computing.is_none() { return Some((hold, graph.held.get(&id).map(|held| held.ptr as *const u8))); }
+        if graph.runs.is_empty() { return Some((hold, graph.held.get(&id).map(|held| held.ptr as *const u8))); }
         None
     }
 
     /// Brings a derived cell up to date. Panics if it is computing (a cycle).
     fn refresh(&self, id: u32) {
-        let (mark, kind, was) = {
+        let (mark, was) = {
             let graph = self.graph.borrow();
             let node = &graph.nodes[id as usize];
-            (node.mark, graph.kind(id), node.hold)
+            // A plain cell, or a derived one up to date: nothing to do.
+            if !node.is_derived() || node.mark == Mark::Clean { return; }
+            (node.mark, node.hold)
         };
-        let Kind::Derived(compute) = kind else { return };
-        match mark {
-            Mark::Clean => {}
-            // A reference to the old value would outlive the cell's run: a
-            // rule can reach a suspended outer rule's context (through a
-            // scoped thread-local, say), so the reference need not end
-            // inside this run, and the write after it would invalidate it.
-            Mark::Computing => panic!("cycle: cell {id} read while it is computing"),
-            Mark::Check | Mark::Dirty => {
-                if mark == Mark::Check {
-                    // Bring the sources up to date first; a changed one
-                    // raises this derived cell to dirty.
-                    // Indexed, not cloned: a cell's sources change only when
-                    // it runs, and it is not running.
-                    let mut i = 0;
+        // A reference to the old value would outlive the cell's run: a rule
+        // can reach a suspended outer rule's context (through a scoped
+        // thread-local, say), so the reference need not end inside this
+        // run, and the write after it would invalidate it.
+        if mark == Mark::Computing { panic!("cycle: cell {id} read while it is computing"); }
+        if mark == Mark::Check {
+            // Bring the sources up to date first; a changed one raises this
+            // cell to dirty. Only a derived source that is not clean can
+            // change now: a written cell marked its readers dirty itself.
+            // Indexed, not cloned: a cell's sources change only when it
+            // runs, and it is not running.
+            let mut i = 0;
+            loop {
+                let next = {
+                    let graph = self.graph.borrow();
+                    let sources = graph.sources(id);
                     loop {
-                        let source = {
-                            let graph = self.graph.borrow();
-                            graph.sources(id).get(i).map(|e| e.0)
-                        };
-                        let Some(source) = source else { break };
-                        self.refresh(source);
-                        if self.graph.borrow().nodes[id as usize].mark == Mark::Dirty { break; }
+                        let Some(&(source, _)) = sources.get(i) else { break None };
                         i += 1;
+                        let node = &graph.nodes[source as usize];
+                        if node.is_derived() && node.mark != Mark::Clean { break Some(source); }
                     }
-                    let mut graph = self.graph.borrow_mut();
-                    if graph.nodes[id as usize].mark == Mark::Check {
-                        graph.nodes[id as usize].mark = Mark::Clean;
-                        return;
-                    }
-                }
-                // SAFETY: `compute` points into storage owned by the context.
-                let (mut changed, hold) = self.run_tracked_pending(id, || unsafe { (*compute).recompute(self) });
-                // A change of transition state is a change even if the value
-                // is equal: readers re-run to learn it.
-                if hold != was {
-                    changed = ALL;
-                    if hold & (Hold::PENDING | Hold::LOADING) == 0 { self.release(id); }
-                }
-                if changed != 0 { self.graph.borrow_mut().changed(id, changed); }
+                };
+                let Some(source) = next else { break };
+                self.refresh(source);
+                if self.graph.borrow().nodes[id as usize].mark == Mark::Dirty { break; }
             }
         }
+        let compute = {
+            let mut graph = self.graph.borrow_mut();
+            if graph.nodes[id as usize].mark == Mark::Check {
+                graph.nodes[id as usize].mark = Mark::Clean;
+                return;
+            }
+            let Kind::Derived(compute) = graph.kind(id) else { unreachable!("a derived cell") };
+            compute
+        };
+        self.begin_run(id);
+        // If the rule panics, the cell keeps its previous value and is left
+        // dirty, so the next read runs it again (§18).
+        let mut unwind = Unwind { graph: &self.graph, id, done: false };
+        // SAFETY: `compute` points into storage owned by the context.
+        let changed = unsafe { (*compute).recompute(self) };
+        unwind.done = true;
+        // The run's end, its state and its readers' marks in one borrow.
+        let mut graph = self.graph.borrow_mut();
+        let state = graph.end_run(id);
+        graph.settle(id, state);
+        graph.nodes[id as usize].mark = Mark::Clean;
+        if state.0 == was {
+            if changed != 0 { graph.changed(id, changed); }
+            return;
+        }
+        drop(graph);
+        self.transition_changed(id, state.0);
+    }
+
+    /// A refreshed cell whose transition state changed: its readers re-run
+    /// to learn it, even if the value is equal.
+    #[cold]
+    fn transition_changed(&self, id: u32, hold: u8) {
+        if hold & (Hold::PENDING | Hold::LOADING) == 0 { self.release(id); }
+        self.graph.borrow_mut().changed(id, ALL);
     }
 
     /// Runs a derived cell's function, recording its reads as its new
@@ -3356,33 +3389,33 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// [`Cx::run_tracked`], also returning whether the run is pending.
     #[inline]
     fn run_tracked_pending<T>(&self, id: u32, f: impl FnOnce() -> T) -> (T, u8) {
-        let outer = self.begin_run(id);
+        self.begin_run(id);
         // If the rule panics, the cell keeps its previous value and is left
         // dirty, so the next read runs it again (§18).
-        let mut unwind = Unwind { graph: &self.graph, id, outer, done: false };
+        let mut unwind = Unwind { graph: &self.graph, id, done: false };
         let out = f();
         unwind.done = true;
-        (out, self.finish_run(id, outer))
+        (out, self.finish_run(id))
     }
 
     /// A run's start, apart from its rule.
     #[inline]
-    fn begin_run(&self, id: u32) -> Option<(u32, u64)> {
+    fn begin_run(&self, id: u32) {
         let mut graph = self.graph.borrow_mut();
         let rule = graph.rule_of(id);
-        graph.runs.push(Run { rule, cursor: 0, tail: None, hold: 0, group: 0 });
-        graph.nodes[id as usize].mark = Mark::Computing;
+        if graph.epoch == u32::MAX { graph.renumber(); }
         graph.epoch += 1;
         let epoch = graph.epoch;
-        graph.computing.replace((id, epoch))
+        graph.runs.push(Run { reader: id, epoch, rule, cursor: 0, tail: None, hold: 0, group: 0 });
+        graph.nodes[id as usize].mark = Mark::Computing;
     }
 
     /// A run's end after its rule returned: its sources settled, the cell
     /// clean; whether it is pending.
     #[inline]
-    fn finish_run(&self, id: u32, outer: Option<(u32, u64)>) -> u8 {
+    fn finish_run(&self, id: u32) -> u8 {
         let mut graph = self.graph.borrow_mut();
-        let state = graph.end_run(id, outer);
+        let state = graph.end_run(id);
         graph.settle(id, state);
         graph.nodes[id as usize].mark = Mark::Clean;
         state.0
@@ -3419,7 +3452,6 @@ impl<'s, 'env> Cx<'s, 'env> {
                     for i in 0..self.outputs[w].sources.len() {
                         let source = self.outputs[w].sources[i];
                         self.refresh(source);
-                        self.outputs[w].seen[i] = self.graph.get_mut().nodes[source as usize].version;
                     }
                 }
                 let graph = self.graph.get_mut();
@@ -3507,16 +3539,11 @@ impl<'s, 'env> Cx<'s, 'env> {
         if self.outputs[w].removed { return; }
         for i in 0..self.outputs[w].sources.len() { self.refresh(self.outputs[w].sources[i]); }
         let graph = self.graph.get_mut();
-        let mut changed = false;
-        for i in 0..self.outputs[w].sources.len() {
-            let source = self.outputs[w].sources[i];
-            let version = graph.nodes[source as usize].version;
-            if self.outputs[w].seen[i] != version {
-                self.outputs[w].seen[i] = version;
-                changed = true;
-            }
-        }
-        graph.nodes[self.outputs[w].node as usize].mark = Mark::Clean;
+        // A source that changed raised the output to dirty (`changed`); one
+        // whose recompute came out equal left it at check.
+        let node = &mut graph.nodes[self.outputs[w].node as usize];
+        let changed = node.mark == Mark::Dirty;
+        node.mark = Mark::Clean;
         if !changed || self.outputs[w].removed { return; }
         if let Some(mut run) = self.outputs[w].run.take() {
             run(self);
@@ -3531,9 +3558,9 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// Whether `id` is among the sources the running cell (`reader`,
     /// `epoch`) has read so far, `confirmed` of them; its index if so.
     #[inline]
-    fn tracked_now(&self, id: u32, reader: u32, epoch: u64, confirmed: usize) -> Option<usize> {
-        let (r, e, index) = self.nodes[id as usize].stamp;
-        if r == reader && e == epoch { return Some(index as usize); }
+    fn tracked_now(&self, id: u32, reader: u32, epoch: u32, confirmed: usize) -> Option<usize> {
+        let (e, index) = self.nodes[id as usize].stamp;
+        if e == epoch && self.sources(reader).get(index as usize).is_some_and(|s| s.0 == id) { return Some(index as usize); }
         // A nested run since this one started overwrote the stamp: look.
         if e > epoch { return self.sources(reader)[..confirmed].iter().position(|s| s.0 == id); }
         None
@@ -3542,7 +3569,7 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// Records that the running cell read `aspects` of `id`.
     #[inline]
     fn track(&mut self, id: u32, aspects: Aspects) {
-        if self.nodes[id as usize].hold != 0 && self.computing.is_some_and(|(reader, _)| reader != id) { self.track_hold(id); }
+        if self.nodes[id as usize].hold != 0 && self.runs.last().is_some_and(|run| run.reader != id) { self.track_hold(id); }
         self.track_quiet(id, aspects);
     }
 
@@ -3550,22 +3577,22 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// such as `is_pending` re-runs on a change but is not itself held.
     #[inline]
     fn track_quiet(&mut self, id: u32, aspects: Aspects) {
-        let Some((reader, epoch)) = self.computing else { return };
-        if reader == id { return; }
         // The fields apart, so the run, its sources and the read node are
         // borrowed together.
         let Graph { nodes, rules, runs, pool, .. } = self;
-        let run = runs.last_mut().expect("a run is active");
+        let Some(run) = runs.last_mut() else { return };
+        let (reader, epoch) = (run.reader, run.epoch);
+        if reader == id { return; }
         let sources = &mut rules[run.rule as usize].sources;
-        let (r, e, at) = nodes[id as usize].stamp;
+        let (e, at) = nodes[id as usize].stamp;
         // Read before in this run: its aspects join the earlier read's.
-        if r == reader && e == epoch { sources[at as usize].1 |= aspects; return; }
+        if e == epoch && let Some(s) = sources.get_mut(at as usize) && s.0 == id { s.1 |= aspects; return; }
         if e > epoch {
             // A nested run since this one started overwrote the stamp: look.
             let confirmed = if run.tail.is_none() { run.cursor as usize } else { sources.len() };
             if let Some(index) = sources[..confirmed].iter().position(|s| s.0 == id) {
                 sources[index].1 |= aspects;
-                nodes[id as usize].stamp = (reader, epoch, index as u32);
+                nodes[id as usize].stamp = (epoch, index as u32);
                 return;
             }
         }
@@ -3575,14 +3602,14 @@ impl<'s, 'env> Graph<'s, 'env> {
                 // The same read as last run, in the same place.
                 sources[cursor].1 = aspects;
                 run.cursor += 1;
-                nodes[id as usize].stamp = (reader, epoch, cursor as u32);
+                nodes[id as usize].stamp = (epoch, cursor as u32);
                 return;
             }
             if cursor == sources.len() {
                 // Past the previous reads: a new source.
                 sources.push((id, aspects));
                 run.cursor += 1;
-                nodes[id as usize].stamp = (reader, epoch, cursor as u32);
+                nodes[id as usize].stamp = (epoch, cursor as u32);
                 nodes[id as usize].subscribers.push(reader);
                 return;
             }
@@ -3593,7 +3620,7 @@ impl<'s, 'env> Graph<'s, 'env> {
         }
         let index = sources.len();
         sources.push((id, aspects));
-        nodes[id as usize].stamp = (reader, epoch, index as u32);
+        nodes[id as usize].stamp = (epoch, index as u32);
         // Already subscribed if the previous run read it.
         let known = run.tail.as_ref().is_some_and(|tail| tail.iter().any(|s| s.0 == id));
         if !known { nodes[id as usize].subscribers.push(reader); }
@@ -3602,17 +3629,17 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// Ends a run: unsubscribes from the sources it no longer read.
     #[inline]
     /// Returns the run's transition state and hold group.
-    fn end_run(&mut self, id: u32, outer: Option<(u32, u64)>) -> (u8, u32) {
-        let (_, epoch) = self.computing.expect("a run is active");
+    fn end_run(&mut self, id: u32) -> (u8, u32) {
         let run = self.runs.pop().expect("a run is active");
+        let epoch = run.epoch;
         let pending = (run.hold, run.group);
         match run.tail {
             None => {
                 // Reads matched in order; any previous source past the
                 // cursor was not read.
                 let cursor = run.cursor as usize;
-                while self.sources(id).len() > cursor {
-                    let (source, _) = self.sources_mut(id).pop().expect("longer than the cursor");
+                while self.rules[run.rule as usize].sources.len() > cursor {
+                    let (source, _) = self.rules[run.rule as usize].sources.pop().expect("longer than the cursor");
                     self.unsubscribe(source, id);
                 }
             }
@@ -3625,7 +3652,6 @@ impl<'s, 'env> Graph<'s, 'env> {
                 self.pool.push(tail);
             }
         }
-        self.computing = outer;
         pending
     }
 
@@ -3644,9 +3670,17 @@ impl<'s, 'env> Graph<'s, 'env> {
     #[inline]
     fn settle(&mut self, id: u32, (hold, group): (u8, u32)) {
         let node = &mut self.nodes[id as usize];
+        // The usual run: final before and after, in no transition.
+        if hold == 0 && node.hold == 0 { node.bits |= FINAL; return; }
+        self.settle_transition(id, hold, group);
+    }
+
+    #[cold]
+    fn settle_transition(&mut self, id: u32, hold: u8, group: u32) {
+        let node = &mut self.nodes[id as usize];
         let had = node.hold & (Hold::PENDING | Hold::LOADING) != 0;
         node.hold = hold;
-        if hold & (Hold::PENDING | Hold::LOADING) == 0 { node.has_final = true; }
+        if hold & (Hold::PENDING | Hold::LOADING) == 0 { node.bits |= FINAL; }
         if group != 0 && hold & (Hold::PENDING | Hold::LOADING) != 0 {
             let root = self.find(group);
             self.node_group.insert(id, root);
@@ -3760,6 +3794,20 @@ impl<'s, 'env> Graph<'s, 'env> {
         match self.nodes[id as usize].rule { NO_RULE => Default::default(), rule => core::mem::take(&mut self.rules[rule as usize].sources) }
     }
 
+    /// Numbers the runs from 1 again before the counter wraps: a stamp
+    /// older than every active run becomes 0 (older than any), the rest
+    /// and the active runs move down together, so their order holds.
+    #[cold]
+    fn renumber(&mut self) {
+        let base = self.runs.first().map_or(self.epoch, |run| run.epoch - 1);
+        assert!(base > 0, "more than four billion nested runs");
+        for node in &mut self.nodes {
+            node.stamp.0 = if node.stamp.0 > base { node.stamp.0 - base } else { 0 };
+        }
+        for run in &mut self.runs { run.epoch -= base; }
+        self.epoch -= base;
+    }
+
     /// `id`'s rule part, made the first time.
     #[inline]
     fn rule_of(&mut self, id: u32) -> u32 {
@@ -3770,7 +3818,7 @@ impl<'s, 'env> Graph<'s, 'env> {
 
     #[cold]
     fn make_rule(&mut self, id: u32) -> u32 {
-        let part = Rule { sources: Default::default(), payload: KindPayload { none: () } };
+        let part = Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER };
         let rule = match self.free_rules.pop() {
             Some(rule) => { self.rules[rule as usize] = part; rule }
             None => {
@@ -3820,7 +3868,7 @@ impl<'s, 'env> Graph<'s, 'env> {
 
     /// A new node, reusing a freed id.
     fn add(&mut self, kind: Kind<'s, 'env>) -> u32 {
-        let node = Node { mark: Mark::Clean, tag: KIND_INPUT, rule: NO_RULE, owner: NO_OWNER, hold: 0, has_final: false, version: 0, subscribers: Default::default(), stamp: (u32::MAX, 0, 0) };
+        let node = Node { mark: Mark::Clean, tag: KIND_INPUT, rule: NO_RULE, hold: 0, bits: 0, subscribers: Default::default(), stamp: (0, 0) };
         let id = match self.free.pop() {
             Some(id) => { self.nodes[id as usize] = node; id }
             None => {
@@ -3841,7 +3889,6 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// A value changed: its direct subscribers become dirty and everything
     /// downstream at least "check"; outputs reached are queued.
     fn write(&mut self, id: u32, aspects: Aspects) {
-        self.nodes[id as usize].version += 1;
         if self.log_writes { self.written.push(id); }
         if self.nodes[id as usize].subscribers.is_empty() { return; }
         for i in 0..self.nodes[id as usize].subscribers.len() {
@@ -3862,7 +3909,6 @@ impl<'s, 'env> Graph<'s, 'env> {
     }
 
     fn changed(&mut self, id: u32, aspects: Aspects) {
-        self.nodes[id as usize].version += 1;
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
             if self.reads(sub, id, aspects) && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
@@ -3880,22 +3926,29 @@ impl<'s, 'env> Graph<'s, 'env> {
     #[inline]
     fn raise(&mut self, id: u32, to: Mark) -> bool {
         let node = &mut self.nodes[id as usize];
-        let was = node.mark;
-        match was {
+        match node.mark {
             Mark::Clean => node.mark = to,
-            Mark::Check if to == Mark::Dirty => node.mark = Mark::Dirty,
-            _ => {}
+            Mark::Check if to == Mark::Dirty => { node.mark = Mark::Dirty; return false; }
+            _ => return false,
         }
-        if was != Mark::Clean { return false; }
-        let (tag, owner) = (node.tag, node.owner);
-        if tag == KIND_OUTPUT { let Kind::Output(w) = self.kind(id) else { unreachable!() }; self.pending.push(w); }
+        // Rarely: an output to queue, or a mapped entry whose driver wakes.
+        if node.tag == KIND_OUTPUT || node.bits & MAPPED != 0 { self.raised_special(id); }
+        true
+    }
+
+    /// The rest of [`Graph::raise`] for an output or a mapped entry that
+    /// was clean.
+    #[cold]
+    fn raised_special(&mut self, id: u32) {
+        let node = &self.nodes[id as usize];
+        let owner = if node.bits & MAPPED != 0 { self.rules[node.rule as usize].owner } else { NO_OWNER };
+        if node.tag == KIND_OUTPUT { let Kind::Output(w) = self.kind(id) else { unreachable!() }; self.pending.push(w); }
         if owner != NO_OWNER {
             let (driver, queue) = &mut self.maps[owner as usize];
             queue.push(id);
             let driver = *driver;
             if self.raise(driver, Mark::Dirty) { self.work.push(driver); }
         }
-        true
     }
 }
 
@@ -4079,16 +4132,42 @@ impl<'s, 'env> Drop for Cx<'s, 'env> {
 mod layout {
     use core::mem::size_of;
 
-    /// What a plain cell costs in the graph: its node is 64 bytes on a
+    /// What a plain cell costs in the graph: its node is 40 bytes on a
     /// 64-bit target (a rule's sources and pointer live apart, in
     /// `Rule`, for the nodes that run), and its edge lists are the size of
     /// a `Vec` while holding a few edges in place.
     #[test]
-    fn a_node_is_64_bytes() {
+    fn a_node_is_40_bytes() {
         if size_of::<usize>() == 8 {
-            assert_eq!(size_of::<super::Node>(), 64);
-            assert_eq!(size_of::<super::Rule<'static, 'static>>(), 40);
+            assert_eq!(size_of::<super::Node>(), 40);
+            assert_eq!(size_of::<super::Rule<'static, 'static>>(), 48);
             assert_eq!(size_of::<super::edges::Edges<u32, 4>>(), 24);
         }
+    }
+
+    /// Runs are numbered in 32 bits and numbered again before the count
+    /// wraps, active runs included: reads before, across and after it
+    /// stay deduplicated and tracked.
+    #[test]
+    fn runs_are_renumbered_before_the_count_wraps() {
+        super::root(|cx| {
+            cx.graph.get_mut().epoch = u32::MAX - 3;
+            let x = cx.input(1u64);
+            let y = cx.input(2u64);
+            // Each run reads x twice around a nested run, which takes the
+            // count past the wrap partway through an active run.
+            let inner = cx.derive(move |cx| cx[y] * 10);
+            let outer = cx.derive(move |cx| cx[x] + cx[inner] + cx[x]);
+            for round in 0..6u64 {
+                assert_eq!(cx[outer], 2 * (1 + round) + 20 + 10 * round);
+                cx[x] += 1;
+                cx[y] += 1;
+            }
+            assert!(cx.graph.get_mut().epoch < 100, "renumbered");
+            // The read twice is one source.
+            let graph = cx.graph.get_mut();
+            let id = outer.id;
+            assert_eq!(graph.sources(id).len(), 2);
+        });
     }
 }

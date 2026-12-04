@@ -126,3 +126,22 @@ and falls when they share one. Writing and reading one signal from two
 threads panics: a read tries the signal's lock without waiting and
 reports a held lock as "a reactive value that has already been
 disposed". Dioxus's memos keep unsynchronized storage, so it is left out.
+
+## After the memory and bookkeeping work (DESIGN_LOG 45, 46)
+
+craft_reactive alone, rerun on a quiet machine; the other columns are as
+above.
+
+| measure | before | after |
+|---|---|---|
+| per signal (`u64`) | 173 B, 1 alloc | 63 B, 0 allocs |
+| per derived value | 288 B, 3 allocs | 140 B, 0 allocs |
+| 1,000,000 cells with a reader each | 413 MB, 5.0 M allocs | 177 MB, under 700 allocs |
+| a collection entry's model cells, once asked for | 242 B, 2.2 allocs | 75 B, 0.2 allocs |
+| tracked read | 35.7 ns | 32.3 ns |
+| field mutation | 41.5 ns | 38.5 ns |
+| one write, 100 dependents | 3.36 µs | 2.83 µs |
+| random write+read across 100,000 | 371 ns | 165 ns (66x plain Rust) |
+| chain of 1,000 | 59.9 µs | 34.0 µs (277x) |
+| diamond, 100 wide | 6.36 µs | 3.24 µs (159x) |
+| make and drop 100,000 cells with readers | 16.6 ms | 10.6 ms |
