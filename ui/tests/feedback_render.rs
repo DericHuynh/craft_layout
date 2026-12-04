@@ -4,7 +4,7 @@
 
 use craft_ui::app::Wakeup;
 use craft_ui::events::MouseButton;
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::rx::components::{Button, DropdownMenu, Popover};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;

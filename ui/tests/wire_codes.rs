@@ -7,7 +7,7 @@
 
 use craft_ui::events::{CHAR_KEY, Key};
 use craft_ui::exhaustive;
-use craft_ui::paint::{PaintOp, PathCommand};
+use craft_ui::render::{PaintOp, PathCommand};
 use craft_ui::web::op;
 use std::collections::BTreeMap;
 
@@ -98,7 +98,7 @@ fn paint_op_codes_match_the_canvas_host() {
         exhaustive::PaintOpRef::PushTransform { .. } => "PUSH_TRANSFORM",
         exhaustive::PaintOpRef::PopClip => "POP_CLIP",
     };
-    let bounds = craft_ui::paint::Bounds::new(0.0, 0.0, 1.0, 1.0);
+    let bounds = craft_ui::view::Bounds::new(0.0, 0.0, 1.0, 1.0);
     let black = craft_ui::style::rgb(0);
     let all = [
         PaintOp::Quad { bounds, background: None, border: [0.0; 4], border_color: [black; 4], dashed: false, radius: [0.0; 4], corners: 2.0, shadows: Vec::new(), opacity: 1.0 },

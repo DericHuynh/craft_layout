@@ -1,4 +1,4 @@
-//! The compositor's side of a frame (`craft_ui::Frame::layers`): the
+//! The compositor's side of a frame (`craft_ui::render::Frame::layers`): the
 //! canvas's own pixels in a texture of their own (the root layer); each
 //! layer's tiles, kept between frames as textures of `TILE` device pixels a
 //! side; their raster passes; and the composite, which draws the root and
@@ -13,10 +13,11 @@
 //! too, and composited scrolling gives the flat frame's pixels.
 
 use crate::renderer::{FORMAT, Renderer, frame_texture};
-use craft_ui::damage::IRect;
-use craft_ui::paint::Scene;
+use craft_ui::render::damage::IRect;
+use craft_ui::render::Scene;
 use craft_ui::text::FontKey;
-use craft_ui::{Composite, Frame, TILE, tile_rect};
+use craft_ui::render::{Composite, Frame};
+use craft_ui::render::tiles::{TILE, tile_rect};
 use std::collections::HashMap;
 
 struct Tile {
@@ -246,8 +247,8 @@ impl Compositor {
                 let tile = self.tiles.get(&(layer.id, t.0, t.1))?;
                 let passes: Vec<(IRect, &Scene)> = layer.damage.iter().zip(&layer.passes)
                     .filter_map(|(r, scene)| {
-                        let r = craft_ui::damage::intersection(r, &rect);
-                        (!craft_ui::damage::is_empty(&r)).then_some((r, scene))
+                        let r = craft_ui::render::damage::intersection(r, &rect);
+                        (!craft_ui::render::damage::is_empty(&r)).then_some((r, scene))
                     })
                     .collect();
                 (!passes.is_empty()).then_some((tile, (rect.x0 as u32, rect.y0 as u32), passes, layer.clear))
@@ -283,7 +284,7 @@ impl Compositor {
         // Runs of draws, each followed by a layer's rim (or nothing).
         let mut runs: Vec<(usize, usize, Option<usize>)> = Vec::new();
         let scissor = |r: &IRect| [r.x0, r.y0, r.x1, r.y1].map(|v| v as u32);
-        let rects: Vec<IRect> = frame.composite.iter().map(|r| craft_ui::damage::intersection(r, &canvas)).filter(|r| !craft_ui::damage::is_empty(r)).collect();
+        let rects: Vec<IRect> = frame.composite.iter().map(|r| craft_ui::render::damage::intersection(r, &canvas)).filter(|r| !craft_ui::render::damage::is_empty(r)).collect();
         for rect in &rects {
             self.stats.composited_pixels += ((rect.x1 - rect.x0) * (rect.y1 - rect.y0)) as u64;
             quads.push([0.0, 0.0, size.0 as f32, size.1 as f32]);
@@ -295,14 +296,14 @@ impl Compositor {
         for (index, layer) in frame.layers.iter().enumerate() {
             let alpha = layer.composite.alpha();
             for rect in &rects {
-                let shows = craft_ui::damage::intersection(rect, &layer.clip);
-                if craft_ui::damage::is_empty(&shows) || alpha <= 0.0 {
+                let shows = craft_ui::render::damage::intersection(rect, &layer.clip);
+                if craft_ui::render::damage::is_empty(&shows) || alpha <= 0.0 {
                     continue;
                 }
                 let interior = match &layer.composite {
                     Composite::Solid { color, rect: at, .. } => {
-                        let meet = craft_ui::damage::intersection(&shows, at);
-                        if !craft_ui::damage::is_empty(&meet) {
+                        let meet = craft_ui::render::damage::intersection(&shows, at);
+                        if !craft_ui::render::damage::is_empty(&meet) {
                             quads.push([at.x0, at.y0, at.x1, at.y1].map(|v| v as f32));
                             quads.push([alpha.min(1.0), 1.0, 0.0, 0.0]);
                             quads.push([color.r, color.g, color.b, color.a]);
@@ -330,21 +331,21 @@ impl Compositor {
                     let (dest, on_canvas) = match &transform {
                         Some(transform) => {
                             let (x, y) = transform.point(tr.x0 as f32, tr.y0 as f32, layer.offset);
-                            ([x, y, 0.0, 0.0], craft_ui::damage::intersection(&transform.covering(&tr, layer.offset), &shows))
+                            ([x, y, 0.0, 0.0], craft_ui::render::damage::intersection(&transform.covering(&tr, layer.offset), &shows))
                         }
                         None => {
-                            let meet = craft_ui::damage::intersection(&tr, &local);
+                            let meet = craft_ui::render::damage::intersection(&tr, &local);
                             let moved = [tr.x0 + layer.offset.0, tr.y0 + layer.offset.1, tr.x1 + layer.offset.0, tr.y1 + layer.offset.1].map(|v| v as f32);
                             (moved, IRect { x0: meet.x0 + layer.offset.0, y0: meet.y0 + layer.offset.1, x1: meet.x1 + layer.offset.0, y1: meet.y1 + layer.offset.1 })
                         }
                     };
-                    if craft_ui::damage::is_empty(&on_canvas) {
+                    if craft_ui::render::damage::is_empty(&on_canvas) {
                         continue;
                     }
                     // Settled: only inside the interior, where a texel is the
                     // final color.
                     let pieces: Vec<IRect> = if let Some(interior) = interior {
-                        interior.iter().map(|ir| craft_ui::damage::intersection(&on_canvas, ir)).filter(|r| !craft_ui::damage::is_empty(r)).collect()
+                        interior.iter().map(|ir| craft_ui::render::damage::intersection(&on_canvas, ir)).filter(|r| !craft_ui::render::damage::is_empty(r)).collect()
                     } else {
                         vec![on_canvas]
                     };

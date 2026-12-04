@@ -45,7 +45,7 @@ impl craft_ui::name::IdKey for Ids {}
 
 
 /// Every damage rectangle lies inside `area`, in device pixels at scale 1.
-fn damage_within(frame: &craft_ui::Frame, area: Bounds) -> bool {
+fn damage_within(frame: &craft_ui::render::Frame, area: Bounds) -> bool {
     frame.damage.iter().all(|r| {
         r.x0 as f32 >= area.x.floor() - 1.0
             && r.y0 as f32 >= area.y.floor() - 1.0
@@ -54,7 +54,7 @@ fn damage_within(frame: &craft_ui::Frame, area: Bounds) -> bool {
     })
 }
 
-fn meets(frame: &craft_ui::Frame, area: Bounds) -> bool {
+fn meets(frame: &craft_ui::render::Frame, area: Bounds) -> bool {
     frame.damage.iter().any(|r| {
         (r.x0 as f32) < area.x + area.width && (r.x1 as f32) > area.x && (r.y0 as f32) < area.y + area.height && (r.y1 as f32) > area.y
     })
@@ -305,7 +305,7 @@ fn a_scrolling_list_takes_the_remaining_space_and_scrolls() {
 /// The focus outlines drawn: border-only quads in the ring color.
 fn rings(app: &Harness) -> usize {
     let ring = craft_ui::theme::Theme::light().color(craft_ui::theme::ColorToken::Ring);
-    app.paint().ops.iter().filter(|op| matches!(op, craft_ui::paint::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == ring)).count()
+    app.paint().ops.iter().filter(|op| matches!(op, craft_ui::render::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == ring)).count()
 }
 
 /// Keyboard focus shows a ring; focus from a click does not

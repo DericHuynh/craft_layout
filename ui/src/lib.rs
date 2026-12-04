@@ -123,7 +123,7 @@ pub mod motion;
 pub mod name;
 pub mod platform;
 pub mod url;
-pub mod damage;
+pub(crate) mod damage;
 #[doc(hidden)]
 pub mod memory;
 mod hit;
@@ -135,12 +135,10 @@ mod tween;
 mod animate;
 mod plan;
 /// Culling a renderer's draws (verified: `ui/proofs/repaint.rs`).
-#[doc(hidden)]
-pub mod cull;
-pub mod tiles;
-#[doc(hidden)]
-pub mod layer_routing;
-pub mod shape;
+pub(crate) mod cull;
+pub(crate) mod tiles;
+pub(crate) mod layer_routing;
+pub(crate) mod shape;
 mod prune;
 mod routing;
 mod space;
@@ -149,7 +147,6 @@ mod wire;
 mod math;
 mod simd;
 
-pub use log::take_warnings;
 
 pub mod a11y;
 pub mod app;
@@ -157,7 +154,7 @@ pub mod editing;
 pub mod components;
 mod graph;
 pub mod events;
-pub mod paint;
+pub(crate) mod paint;
 mod held;
 pub mod tasks;
 pub mod style;
@@ -168,10 +165,12 @@ pub mod web;
 pub mod window;
 pub mod image;
 pub mod upgrading;
-pub mod soft;
+pub(crate) mod soft;
 mod pipeline;
 
-pub use graph::{Composite, Frame, LayerFrame, LayerTransform, Placement, TILE, Work, record_sites, set_clips_cut, set_compositing, tile_rect, viewport};
+pub use graph::{Placement, viewport};
+pub mod render;
+pub mod debug;
 
 #[doc(hidden)]
 pub mod __private {

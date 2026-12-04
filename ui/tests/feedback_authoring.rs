@@ -3,7 +3,7 @@
 //! workbook's other areas are in `feedback_*.rs` and
 //! `developer_feedback.rs`; `FEEDBACK.md` lists every row.
 
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::rx::components::{Button, Checkbox, with_recipe};
 use craft_ui::prelude::*;
 use craft_ui::rx::button;
@@ -241,7 +241,7 @@ impl Recipe<looks::Choice> for Square {
 }
 
 /// The focus rings drawn: quads with no fill and the theme's ring color.
-fn rings(app: &Harness) -> Vec<craft_ui::paint::Bounds> {
+fn rings(app: &Harness) -> Vec<craft_ui::view::Bounds> {
     let ring = Theme::light().color(ColorToken::Ring);
     app.paint().ops.iter().filter_map(|op| match op {
         PaintOp::Quad { bounds, background: None, border_color, border, .. } if border_color[0] == ring && border[0] > 0.0 => Some(*bounds),

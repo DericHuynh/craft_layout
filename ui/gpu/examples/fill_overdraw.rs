@@ -1,6 +1,6 @@
 //! The largest boxes one scroll frame replays, by device pixels inside the
 //! damage: where the shaded fills come from.
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::web::WebApp;
 use craft_ui_gallery::Page;
 

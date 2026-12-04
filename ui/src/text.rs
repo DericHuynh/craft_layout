@@ -6,8 +6,8 @@
 //! its size and caches the lines for the last wrap width, so the layout
 //! solver's measurements and the painter read the same lines.
 
-pub mod sweep;
-pub mod outline;
+pub(crate) mod sweep;
+pub(crate) mod outline;
 
 /// A plain 16 px format, for tests.
 #[cfg(test)]

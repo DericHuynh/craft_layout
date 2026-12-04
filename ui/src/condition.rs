@@ -351,7 +351,7 @@ impl AnyContainer {
 
 /// Record each element's style layers for the inspector (on by default in
 /// debug builds): what each layer sets, in resolution order.
-pub fn set_record_layers(on: bool) {
+pub(crate) fn set_record_layers(on: bool) {
     RECORD_LAYERS.with(|cell| cell.set(on));
 }
 

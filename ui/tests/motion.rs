@@ -414,7 +414,7 @@ fn a_sheet_slides_from_its_edge() {
 /// is one surface, with nothing below showing through between its parts.
 #[test]
 fn a_fading_dialog_is_one_layer() {
-    use craft_ui::paint::PaintOp;
+    use craft_ui::render::PaintOp;
     motion_on();
     {
         let mut p = page(|open| dialog(open, DialogEntrance::Fade));

@@ -4,7 +4,7 @@
 //!
 //! Frames are drawn into a texture that keeps its pixels between frames:
 //! an incremental frame redraws only its damage there, each rectangle a
-//! scissored pass (`craft_ui::Frame`, the same verified damage the 2D canvas
+//! scissored pass (`craft_ui::render::Frame`, the same verified damage the 2D canvas
 //! replays), so a frame costs what changed, not the whole canvas (a phone's
 //! canvas is millions of pixels). The texture is then copied to the
 //! canvas's current texture and presented, so what is on screen is always a
@@ -14,8 +14,8 @@
 
 use crate::composite::Compositor;
 use crate::renderer::{Renderer, frame_texture};
-use craft_ui::damage::IRect;
-use craft_ui::paint::Scene;
+use craft_ui::render::damage::IRect;
+use craft_ui::render::Scene;
 use craft_ui::web::host;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -101,7 +101,7 @@ pub fn craft_gpu_frames() -> Vec<f64> {
 /// The next frame repaints everything.
 #[wasm_bindgen]
 pub fn craft_gpu_options(compositing: bool, culling: bool) {
-    craft_ui::set_compositing(compositing);
+    craft_ui::debug::set_compositing(compositing);
     crate::set_culling(culling);
     host::repaint_all();
 }
@@ -176,7 +176,7 @@ pub async fn craft_gpu_attach(canvas: web_sys::HtmlCanvasElement) -> Result<(), 
     let compositor = Compositor::new(&device);
     // This renderer composites layers (scrolling and fades move layers
     // instead of repainting).
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let blitter = wgpu::util::TextureBlitter::new(&device, format);
     let target = frame_texture(&device, width, height, "craft_ui frame");
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
@@ -244,7 +244,7 @@ pub fn craft_gpu_frame(now: f64, width: u32, height: u32, scale: f32, force: boo
 impl Gpu {
     /// Draw `frame`'s damage into the kept texture (all of it after a
     /// resize), then present it.
-    fn draw(&mut self, frame: &craft_ui::Frame, background: craft_ui::style::Rgba, width: u32, height: u32, scale: f32) -> bool {
+    fn draw(&mut self, frame: &craft_ui::render::Frame, background: craft_ui::style::Rgba, width: u32, height: u32, scale: f32) -> bool {
         let resized = (width, height) != (self.config.width, self.config.height);
         if resized {
             self.config.width = width;

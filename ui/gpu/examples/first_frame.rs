@@ -9,7 +9,7 @@ fn main() {
     let (w, h, scale) = (448.0f32, 811.0f32, 2.25f32);
     let target = Target::new(&gpu.device, (w * scale) as u32, (h * scale) as u32);
     for composited in [true, false] {
-        craft_ui::set_compositing(composited);
+        craft_ui::debug::set_compositing(composited);
         let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
         app.set_pixel_scale(scale);
         let mut now = 0.0;

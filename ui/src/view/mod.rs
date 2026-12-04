@@ -10,6 +10,7 @@ mod refs;
 
 pub use arrange::{AnyItem, Arrangement, Grid, GridItem, ItemBuilder, ItemSpec, Kind, Overlay, OverlayItem, Sequence, SequenceItem};
 pub use refs::ElementRef;
+pub use crate::paint::{Bounds, Canvas};
 
 use crate::style::Styled;
 use alloc::borrow::Cow;

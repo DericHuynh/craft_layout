@@ -62,18 +62,11 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-643 items at 797 paths; 2 reachable at more than one path outside the prelude.
+643 items at 795 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
-- **constant** `TILE` *(also: `craft_ui::tiles::TILE`)*
-- **enum** `Composite` — variants: Blend, Solid, Split; methods (2): alpha, rim
 - **enum** `Placement` — variants: Top, TopStart, TopEnd, Bottom, BottomStart, BottomEnd, Left, LeftStart, Right, RightStart, Center, OutlineTopLeft, OutlineTopRight, OutlineBottomRight, OutlineBottomLeft; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::Placement`)*
-- **function** `record_sites` — (on)
-- **function** `set_clips_cut` — (on)
-- **function** `set_compositing` — (on)
-- **function** `take_warnings` — ()
-- **function** `tile_rect` — (t) *(also: `craft_ui::tiles::tile_rect`)*
 - **function** `viewport` — () *(also: `craft_ui::prelude::viewport`)*
 - **macro** `language`
 - **macro** `message_root`
@@ -81,10 +74,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **macro** `open_enum`
 - **macro** `shortcut`
 - **macro** `tw`
-- **struct** `Frame` — fields: damage, passes, full, layers, retired, composited, composite; methods (2): resolved, ops
-- **struct** `LayerFrame` — fields: id, clear, evict, tiles, damage, passes, offset, clip, composite
-- **struct** `LayerTransform` — fields: matrix, origin; methods (3): point, covering, source
-- **struct** `Work` — fields: layout, painted, reused
 
 ### `craft_ui::a11y`
 
@@ -144,25 +133,19 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **function** `choose_pref` — (key) *(also: `craft_ui::prelude::choose_pref`)*
 - **function** `pref` — (key) *(also: `craft_ui::prelude::pref`)*
 - **function** `set_pref` — (key, on) *(also: `craft_ui::prelude::set_pref`)*
-- **function** `set_record_layers` — (on)
 - **struct** `AnyContainer` — methods (4): width_below, width_at_least, height_below, height_at_least *(also: `craft_ui::prelude::AnyContainer`)*
 - **struct** `Condition` — methods (1): pref; implements: From
 - **struct** `ContainerQuery` — implements: From
 - **trait** `ContainerQueries` — items (4): width_below, width_at_least, height_below, height_at_least *(also: `craft_ui::prelude::ContainerQueries`)*
 
-### `craft_ui::damage`
+### `craft_ui::debug`
 
-- **constant** `MAX_RECTS`
-- **function** `add_damage` — (damage, r)
-- **function** `includes_rect` — (outer, inner)
-- **function** `intersection` — (a, b)
-- **function** `intersects` — (a, b)
-- **function** `is_empty` — (r)
-- **function** `meets_damage` — (damage, r)
-- **function** `subtract` — (r, cut, out)
-- **function** `union` — (a, b)
-- **function** `within_damage` — (damage, r)
-- **struct** `IRect` — fields: x0, y0, x1, y1
+- **function** `record_sites` — (on)
+- **function** `set_clips_cut` — (on)
+- **function** `set_compositing` — (on)
+- **function** `set_record_layers` — (on)
+- **function** `take_warnings` — ()
+- **struct** `Work` — fields: layout, painted, reused
 
 ### `craft_ui::design`
 
@@ -352,20 +335,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **trait** `StateKey` — items (0):  *(also: `craft_ui::prelude::StateKey`)*
 - **trait** `TokenKey` — items (0): 
 
-### `craft_ui::paint`
-
-- **enum** `PaintOp` — variants: PushTransform, Quad, Glyphs, Path, Icon, Image, PushClip, PushLayer, PopClip, Shift; methods (4): into_exhaustive, as_exhaustive, over_layer, wire_code
-- **enum** `PathCommand` — variants: MoveTo, LineTo, QuadTo, CubicTo, ArcTo, Close; methods (3): into_exhaustive, as_exhaustive, wire_code
-- **function** `corner_radii` — (width, height, radius)
-- **function** `to_svg` — (scene, width, height, background, outline)
-- **function** `within_corners` — (rect, radii, x, y)
-- **function** `within_shape` — (rect, radii, corners, x, y)
-- **struct** `Bounds` — fields: x, y, width, height; methods (8): new, right, bottom, contains, center, intersect, union, inset *(also: `craft_ui::prelude::Bounds`)*
-- **struct** `Canvas` — methods (11): move_to, line_to, quad_to, cubic_to, arc_to, close, rect, circle, fill, stroke, text *(also: `craft_ui::prelude::Canvas`)*
-- **struct** `Open` — fields: clip, alpha, depth
-- **struct** `Scene` — fields: ops, glyphs; methods (6): resolved, len, is_empty, iter, glyphs_of, replay
-- **trait** `Backend` — items (3): draw, push, pop
-
 ### `craft_ui::platform`
 
 - **function** `copy` — (text)
@@ -392,6 +361,88 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 - **function** `parse_locale` — (name)
 - **function** `respond` — (harness, line)
+
+### `craft_ui::render`
+
+- **enum** `Composite` — variants: Blend, Solid, Split; methods (2): alpha, rim
+- **enum** `PaintOp` — variants: PushTransform, Quad, Glyphs, Path, Icon, Image, PushClip, PushLayer, PopClip, Shift; methods (4): into_exhaustive, as_exhaustive, over_layer, wire_code
+- **enum** `PathCommand` — variants: MoveTo, LineTo, QuadTo, CubicTo, ArcTo, Close; methods (3): into_exhaustive, as_exhaustive, wire_code
+- **function** `corner_radii` — (width, height, radius)
+- **function** `to_svg` — (scene, width, height, background, outline)
+- **function** `within_corners` — (rect, radii, x, y)
+- **function** `within_shape` — (rect, radii, corners, x, y)
+- **struct** `Frame` — fields: damage, passes, full, layers, retired, composited, composite; methods (2): resolved, ops
+- **struct** `LayerFrame` — fields: id, clear, evict, tiles, damage, passes, offset, clip, composite
+- **struct** `LayerTransform` — fields: matrix, origin; methods (3): point, covering, source
+- **struct** `Open` — fields: clip, alpha, depth
+- **struct** `Scene` — fields: ops, glyphs; methods (6): resolved, len, is_empty, iter, glyphs_of, replay
+- **trait** `Backend` — items (3): draw, push, pop
+
+### `craft_ui::render::damage`
+
+- **constant** `MAX_RECTS`
+- **function** `add_damage` — (damage, r)
+- **function** `includes_rect` — (outer, inner)
+- **function** `intersection` — (a, b)
+- **function** `intersects` — (a, b)
+- **function** `is_empty` — (r)
+- **function** `meets_damage` — (damage, r)
+- **function** `subtract` — (r, cut, out)
+- **function** `union` — (a, b)
+- **function** `within_damage` — (damage, r)
+- **struct** `IRect` — fields: x0, y0, x1, y1
+
+### `craft_ui::render::outline`
+
+- **constant** `GRID`
+- **constant** `HEADER`
+- **constant** `MAX_BANDS`
+- **enum** `Element` — variants: Move, Line, Quad, Cubic, Close
+- **function** `cover` — (words, at, half)
+- **function** `extent` — (elements)
+- **function** `fill_pieces` — (elements, units)
+- **function** `fill_pieces_raw` — (elements, units)
+- **function** `fill_record` — (pieces, units)
+- **function** `glyph_elements` — (words)
+- **function** `intersect_monotonic` — (c0, c1, c2, target)
+- **function** `overlaps` — (pieces)
+- **function** `resolve_overlaps` — (pieces)
+- **function** `scanline_sweep` — (size, offset, a, b, c)
+- **function** `stroke_record` — (segments, units)
+- **function** `units_for` — (extent)
+- **struct** `Record` — fields: words, bounds
+
+### `craft_ui::render::shape`
+
+- **function** `concentric` — (outer, outer_radii, inner)
+- **function** `exponent` — (n)
+- **struct** `Shape` — fields: rect, radii, corners; methods (6): new, with_corners, contains, within_corners, support, boundary
+
+### `craft_ui::render::soft`
+
+- **function** `render_lines` — (scene, width, height, background, glyphs, outline, line, emit)
+- **function** `rgb565` — (c)
+- **struct** `Glyphs` — methods (3): new, len, is_empty
+
+### `craft_ui::render::sweep`
+
+- **constant** `MAX_COORD`
+- **function** `band_span` — (lo, hi, origin, height, count)
+- **function** `clamp_between` — (m, a, b)
+- **function** `flat` — (q)
+- **function** `line_quad` — (p0, p2)
+- **function** `monotone_pieces` — (q)
+- **function** `split_turn` — (q, y)
+- **function** `tame` — (q)
+- **struct** `Quad` — fields: p0, p1, p2
+
+### `craft_ui::render::tiles`
+
+- **constant** `MAX_TILE`
+- **constant** `REACH`
+- **constant** `TILE`
+- **function** `retile` — (tiles, damage, keep, ahead, view, evict)
+- **function** `tile_rect` — (t)
 
 ### `craft_ui::rx`
 
@@ -531,18 +582,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **trait** `Numeric` — items (2): to_f64, from_f64
 - **type_alias** `Bound`
 
-### `craft_ui::shape`
-
-- **function** `concentric` — (outer, outer_radii, inner)
-- **function** `exponent` — (n)
-- **struct** `Shape` — fields: rect, radii, corners; methods (6): new, with_corners, contains, within_corners, support, boundary
-
-### `craft_ui::soft`
-
-- **function** `render_lines` — (scene, width, height, background, glyphs, outline, line, emit)
-- **function** `rgb565` — (c)
-- **struct** `Glyphs` — methods (3): new, len, is_empty
-
 ### `craft_ui::strings`
 
 - **enum** `KitMessage` — variants: Close, Ok, Cancel, Previous, Next, Page, Pagination, Breadcrumb, Select, Search, NoMatches, Dismiss, Icon, Initials, EscapeKey, SpaceKey, HomeKey, EndKey, PageUpKey, PageDownKey, MenuKey, RatingOf, OneTimeCode; methods (3): into_exhaustive, as_exhaustive, NAMESPACE; implements: Message, MessageArg *(also: `craft_ui::prelude::KitMessage`)*
@@ -657,38 +696,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **type_alias** `FontKey`
 - **type_alias** `FontSource`
 
-### `craft_ui::text::outline`
-
-- **constant** `GRID`
-- **constant** `HEADER`
-- **constant** `MAX_BANDS`
-- **enum** `Element` — variants: Move, Line, Quad, Cubic, Close
-- **function** `cover` — (words, at, half)
-- **function** `extent` — (elements)
-- **function** `fill_pieces` — (elements, units)
-- **function** `fill_pieces_raw` — (elements, units)
-- **function** `fill_record` — (pieces, units)
-- **function** `glyph_elements` — (words)
-- **function** `intersect_monotonic` — (c0, c1, c2, target)
-- **function** `overlaps` — (pieces)
-- **function** `resolve_overlaps` — (pieces)
-- **function** `scanline_sweep` — (size, offset, a, b, c)
-- **function** `stroke_record` — (segments, units)
-- **function** `units_for` — (extent)
-- **struct** `Record` — fields: words, bounds
-
-### `craft_ui::text::sweep`
-
-- **constant** `MAX_COORD`
-- **function** `band_span` — (lo, hi, origin, height, count)
-- **function** `clamp_between` — (m, a, b)
-- **function** `flat` — (q)
-- **function** `line_quad` — (p0, p2)
-- **function** `monotone_pieces` — (q)
-- **function** `split_turn` — (q, y)
-- **function** `tame` — (q)
-- **struct** `Quad` — fields: p0, p1, p2
-
 ### `craft_ui::theme`
 
 - **enum** `ColorToken` — variants: Accent, AccentForeground, Accordion, Background, BaseBlue, BaseBlueLight, BaseCyan, BaseCyanLight, BaseGreen, BaseGreenLight, BaseMagenta, BaseMagentaLight, BaseRed, BaseRedLight, BaseYellow, BaseYellowLight, Border, Caret, Chart1, Chart2, Chart3, Chart4, Chart5, ChartBearish, ChartBullish, ChartGrid, Danger, DangerForeground, DescriptionListLabelForeground, DragBorder, DropTarget, Foreground, GroupBox, GroupBoxForeground, Info, InfoForeground, InputBorder, LinkActiveForeground, LinkForeground, LinkHoverForeground, ListActive, ListActiveBorder, List, ListEven, ListHead, ListHighlightForeground, ListHover, Muted, MutedForeground, Overlay, Popover, PopoverForeground, PrimaryActive, Primary, PrimaryForeground, PrimaryHover, ProgressBar, Ring, Scrollbar, ScrollbarThumb, ScrollbarThumbHover, SecondaryActive, Secondary, SecondaryForeground, SecondaryHover, Selection, SidebarAccent, SidebarAccentForeground, Sidebar, SidebarBorder, SidebarForeground, SidebarPrimary, SidebarPrimaryForeground, Skeleton, SliderBar, SliderThumb, StatusBar, StatusBarBorder, Success, SuccessForeground, Switch, TabActive, TabActiveForeground, Tab, TabForeground, TabBar, TabBarSegmented, TableActive, TableActiveBorder, Table, TableEven, TableHead, TableHeadForeground, TableHover, TableRowBorder, TitleBar, TitleBarBorder, Warning, WarningForeground, WindowBorder; methods (8): into_exhaustive, as_exhaustive, ALL, name, Card, CardForeground, Destructive, DestructiveForeground; implements: From, TokenKey *(also: `craft_ui::prelude::ColorToken`)*
@@ -712,12 +719,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **struct** `ThemeRef`
 - **struct** `TypeStep` — fields: size, line_height; implements: TokenKey
 
-### `craft_ui::tiles`
-
-- **constant** `MAX_TILE`
-- **constant** `REACH`
-- **function** `retile` — (tiles, damage, keep, ahead, view, evict)
-
 ### `craft_ui::url`
 
 - **constant** `DEFAULT_SCHEMES`
@@ -734,6 +735,8 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **function** `msg_part` — (message, part)
 - **function** `span` — (text) *(also: `craft_ui::prelude::span`)*
 - **struct** `AnyItem` — implements: Aligns, FluentBuilder, Grows, ItemBuilder, ItemOps, Margins, Orders, Spans *(also: `craft_ui::prelude::AnyItem`)*
+- **struct** `Bounds` — fields: x, y, width, height; methods (8): new, right, bottom, contains, center, intersect, union, inset *(also: `craft_ui::prelude::Bounds`)*
+- **struct** `Canvas` — methods (11): move_to, line_to, quad_to, cubic_to, arc_to, close, rect, circle, fill, stroke, text *(also: `craft_ui::prelude::Canvas`)*
 - **struct** `ElementRef` — methods (8): bounds, to_window, from_window, focus, focus_within, focus_step, is_focused, is_hovered *(also: `craft_ui::prelude::ElementRef`)*
 - **struct** `GridItem` — implements: Aligns, FluentBuilder, ItemBuilder, ItemOps, Margins, Orders, Spans *(also: `craft_ui::prelude::GridItem`)*
 - **struct** `ItemSpec`

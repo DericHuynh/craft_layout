@@ -83,7 +83,7 @@ Of the 104 rows: 92 tested (one, the rebuild-time budget, opt-in with `--ignored
 | 75 | Rendering and resources | Make cache reuse correct under relevant input changes | tested: feedback_render row75 |
 | 76 | Rendering and resources | Measure real sparse edits and structural changes separately | tested: feedback_render row76 (frames checked against full repaints) |
 | 77 | Rendering and resources | Make large tables cheap without rebuilding hidden cells | tested: developer_feedback row77 |
-| 78 | Rendering and resources | Give embedded targets a realistic rendering path | tested: feedback_embedded row78 (new: `craft_ui::soft`, a software renderer drawing a line at a time into the caller's buffer, RGB565 out; boxes, text, images and clips, but no shadows, paths or icons) |
+| 78 | Rendering and resources | Give embedded targets a realistic rendering path | tested: feedback_embedded row78 (new: `craft_ui::render::soft`, a software renderer drawing a line at a time into the caller's buffer, RGB565 out; boxes, text, images and clips, but no shadows, paths or icons) |
 | 79 | Rendering and resources | Respect reduced-motion preferences throughout the interface | tested: feedback_render row79 (fix: flings coasted under reduced motion) |
 | 80 | Rendering and resources | Offer sufficient visual effects for product-specific design | tested: feedback_render row80 (translucency; there is no backdrop blur) |
 | 81 | Tooling, testing and delivery | Offer meaningful compiler diagnostics and understandable signatures | tested: errors.rs (trybuild snapshot; fix: `IntoView` names a child of the wrong type and says what to write) |

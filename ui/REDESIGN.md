@@ -604,7 +604,15 @@ framework is never half-moved:
    items still have a second path, `TILE` and `tile_rect`, which step 2
    moves.
 2. **Render and debug modules** (3.8): moves plus the GPU and desktop
-   crates' imports.
+   crates' imports. *Done 2026-12-03:* `craft_ui::render` holds the
+   backend interface (`Frame`, `LayerFrame`, `Composite`,
+   `LayerTransform`, `Scene`, `PaintOp`, `PathCommand`, `Backend`, `Open`,
+   `to_svg`, and the `damage`, `tiles`, `shape`, `soft`, `outline`, `sweep`
+   modules), `craft_ui::debug` the switches (`Work`, `record_sites`,
+   `set_clips_cut`, `set_compositing`, `set_record_layers`,
+   `take_warnings`); `Bounds` and `Canvas` are in `view`. `web::op` stays
+   with the web host until step 11. Every item now has one path outside
+   the prelude.
 3. **`Key<Kind>`** (3.6): a derive and a sweep of `impl IdKey for ..`.
 4. **`Prop` and `Model`** (3.1), then **`Control`** (3.7) on top, component
    by component; `library_state.rs` already covers binding from outside.

@@ -656,7 +656,7 @@ fn a_spinner_paints_like_the_old_one_and_turns() {
     // Each spinner's paths in its own coordinates, by where it sits.
     let paths = |app: &Harness, x: f32| -> Vec<String> {
         app.paint().ops.iter().filter_map(|op| match op {
-            craft_ui::paint::PaintOp::Path { bounds, commands, stroke, .. } if bounds.x == x => Some(format!("{commands:?} {stroke:?}")),
+            craft_ui::render::PaintOp::Path { bounds, commands, stroke, .. } if bounds.x == x => Some(format!("{commands:?} {stroke:?}")),
             _ => None,
         }).collect()
     };

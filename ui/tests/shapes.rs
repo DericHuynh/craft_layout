@@ -2,7 +2,7 @@
 //! a box is drawn with (and so hit on), and `paint::within_corners` tests
 //! a point against them.
 
-use craft_ui::paint::{corner_radii, within_corners};
+use craft_ui::render::{corner_radii, within_corners};
 
 #[test]
 fn radii_stop_at_half_the_shorter_side() {

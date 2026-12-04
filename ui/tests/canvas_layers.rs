@@ -63,8 +63,8 @@ fn read(u: &[u32]) -> (Vec<(u32, u32)>, usize) {
 
 #[test]
 fn a_scrolling_page_sends_its_layers_to_the_canvas_host() {
-    craft_ui::set_clips_cut(true);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_clips_cut(true);
+    craft_ui::debug::set_compositing(true);
     let mut app = WebApp::rx(420.0, 700.0, |_| {
         column().size_full()
             .child(column().size_full().overflow_y_scroll().bg(rgb(0xf5f5f5))
@@ -87,6 +87,6 @@ fn a_scrolling_page_sends_its_layers_to_the_canvas_host() {
     }
     assert!(kinds.contains(&0), "the list composites as a scroll layer: {kinds:?}");
     assert!(kinds.contains(&2), "the button composites settled, replayed whole: {kinds:?}");
-    craft_ui::set_compositing(false);
-    craft_ui::set_clips_cut(false);
+    craft_ui::debug::set_compositing(false);
+    craft_ui::debug::set_clips_cut(false);
 }

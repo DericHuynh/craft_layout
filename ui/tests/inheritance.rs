@@ -42,7 +42,7 @@ fn a_theme_edit_changes_what_it_inherits_and_follows_switches_above() {
     });
     let fill = |app: &Harness, id: Ids| {
         let b = app.bounds(id);
-        app.paint().ops.iter().find_map(|op| match op { craft_ui::paint::PaintOp::Quad { bounds, background: Some(bg), .. } if *bounds == b => Some(format!("{bg:?}")), _ => None }).expect("painted")
+        app.paint().ops.iter().find_map(|op| match op { craft_ui::render::PaintOp::Quad { bounds, background: Some(bg), .. } if *bounds == b => Some(format!("{bg:?}")), _ => None }).expect("painted")
     };
     let (edited_light, plain_light) = (fill(&app, Ids::Edited), fill(&app, Ids::Plain));
     assert!(edited_light.contains(&format!("{:?}", red().r)), "the edit over the window's light theme: {edited_light}");

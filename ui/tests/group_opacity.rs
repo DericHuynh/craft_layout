@@ -4,7 +4,7 @@
 //! every renderer that draws pixels or documents.
 
 use craft_ui::prelude::*;
-use craft_ui::soft::{self, Glyphs};
+use craft_ui::render::soft::{self, Glyphs};
 use std::rc::Rc;
 
 /// A half-opaque group: red at x 0..20, blue over it at x 10..30.

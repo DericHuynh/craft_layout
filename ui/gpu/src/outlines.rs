@@ -1,14 +1,14 @@
 //! Outline records for the shader, built once and kept: glyphs from the
 //! app's outlines (ems), icons from their SVG data, paths from their
-//! commands. Fills go through `craft_ui::text::outline` (the verified
+//! commands. Fills go through `craft_ui::render::outline` (the verified
 //! monotonic decomposition and band layout, overlaps resolved); strokes are
 //! flattened to segments, whose round-capped, round-joined stroke is the set
 //! of points within half the width of them.
 
 use craft_ui::exhaustive;
-use craft_ui::paint::PathCommand;
+use craft_ui::render::PathCommand;
 use craft_ui::text::FontKey;
-use craft_ui::text::outline::{self, Element, Record};
+use craft_ui::render::outline::{self, Element, Record};
 use kurbo::{BezPath, PathEl, Point, SvgArc, Vec2};
 use std::collections::HashMap;
 

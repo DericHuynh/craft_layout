@@ -3,11 +3,11 @@ use craft_ui_gallery::Page;
 fn knob(app: &mut WebApp) -> Option<f32> {
     let b = app.harness().bounds(craft_ui::app::Target::IdText("Ids::Locked"));
     let scene = app.harness().paint();
-    scene.ops.iter().find_map(|op| match op { craft_ui::paint::PaintOp::Quad { bounds, .. } if bounds.width == 16.0 && (bounds.y - b.y - 1.78).abs() < 0.5 && bounds.x < b.x + 40.0 => Some(bounds.x - b.x), _ => None })
+    scene.ops.iter().find_map(|op| match op { craft_ui::render::PaintOp::Quad { bounds, .. } if bounds.width == 16.0 && (bounds.y - b.y - 1.78).abs() < 0.5 && bounds.x < b.x + 40.0 => Some(bounds.x - b.x), _ => None })
 }
 fn main() {
     for compositing in [false, true] {
-        craft_ui::set_compositing(compositing);
+        craft_ui::debug::set_compositing(compositing);
         let mut app = WebApp::rx(980.0, 1894.0, craft_ui_gallery::app);
         app.set_pixel_scale(2.25);
         let mut now = 0.0;

@@ -4,7 +4,7 @@
 //! has the whole list and where every item stands (several do not apply:
 //! craft has no stylesheet syntax, selectors or vertical text).
 
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

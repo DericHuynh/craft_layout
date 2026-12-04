@@ -92,8 +92,8 @@ fn row72_a_video_under_a_menu_updates_alone_and_stays_under_it() {
     assert!(work.painted <= 2, "and repaints the video's element alone: {work:?}");
     // The scene: the video first, the menu after (above it).
     let scene = app.harness().paint();
-    let video_at = scene.ops.iter().position(|op| matches!(op, craft_ui::paint::PaintOp::Image { .. })).expect("the video is drawn");
-    let menu_at = scene.ops.iter().rposition(|op| matches!(op, craft_ui::paint::PaintOp::Quad { bounds, .. } if *bounds == menu)).expect("the menu is drawn");
+    let video_at = scene.ops.iter().position(|op| matches!(op, craft_ui::render::PaintOp::Image { .. })).expect("the video is drawn");
+    let menu_at = scene.ops.iter().rposition(|op| matches!(op, craft_ui::render::PaintOp::Quad { bounds, .. } if *bounds == menu)).expect("the menu is drawn");
     assert!(video_at < menu_at, "the menu is painted over the video");
     let Some(mut gpu) = Gpu::headless() else { eprintln!("skipping the pixels: no GPU adapter"); return };
     let pixels = gpu.capture(&mut app, 400, 300, 1.0);

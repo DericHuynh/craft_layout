@@ -1,12 +1,13 @@
 //! The shader's Scanline Sweeper against its CPU reference
-//! (`craft_ui::text::outline::cover`, itself checked against exact
+//! (`craft_ui::render::outline::cover`, itself checked against exact
 //! coverage on every glyph of the bundled font and against the reference
 //! implementation): the same records, every pixel, within a level of what
 //! the reference's coverage blends to.
 
-use craft_ui::paint::{Bounds, PaintOp, PathCommand, Scene};
+use craft_ui::view::Bounds;
+use craft_ui::render::{PaintOp, PathCommand, Scene};
 use craft_ui::style::{Rgba, rgb};
-use craft_ui::text::outline::{self, Element};
+use craft_ui::render::outline::{self, Element};
 use craft_ui_gpu::{Gpu, Target, save_png};
 
 const W: u32 = 160;

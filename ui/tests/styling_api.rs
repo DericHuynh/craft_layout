@@ -48,7 +48,7 @@ impl PrefKey for Density {}
 /// still sits under it.
 #[test]
 fn hover_wins_over_a_condition_written_after_it() {
-    use craft_ui::paint::PaintOp;
+    use craft_ui::render::PaintOp;
     use craft_ui::style::Background;
     let mut app = Harness::rx(200.0, 100.0, |_| {
         column()

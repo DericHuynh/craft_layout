@@ -7,7 +7,7 @@
 //! coverage on axis-aligned edges, distances on corners and under rotation,
 //! a Gaussian for shadows, and the Scanline Sweeper (Rook 2026) for glyphs,
 //! filled icons and paths, from outlines prepared by
-//! `craft_ui::text::outline` (verified monotonic decomposition and bands).
+//! `craft_ui::render::outline` (verified monotonic decomposition and bands).
 //! A pixel's value depends only on its position and the operations over it,
 //! so an incremental frame equals a full repaint.
 

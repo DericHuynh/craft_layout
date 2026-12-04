@@ -19,7 +19,7 @@ fn main() {
     for scenario in ["scroll controls", "open dialog", "scroll controls (composited)", "open dialog (composited)"] {
         let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
         app.set_pixel_scale(scale);
-        craft_ui::set_compositing(scenario.contains("composited"));
+        craft_ui::debug::set_compositing(scenario.contains("composited"));
         let mut now = 0.0;
         gpu.draw_frame(&mut app, now, &target, scale);
         let page = if scenario.contains("dashboard") { Page::Dashboard } else { Page::Controls };

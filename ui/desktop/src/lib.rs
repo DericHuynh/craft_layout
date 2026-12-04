@@ -220,7 +220,7 @@ struct State {
     resume_at: Option<Instant>,
     /// Where the focused field's caret was last told to the input method
     /// (`None`: no field has the caret, and input methods are off).
-    ime: Option<craft_ui::paint::Bounds>,
+    ime: Option<craft_ui::view::Bounds>,
 }
 
 impl State {

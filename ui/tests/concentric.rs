@@ -4,7 +4,7 @@
 //! only: layout is unchanged. Every frame here is checked against a full
 //! repaint, so a radius left stale fails.
 
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 

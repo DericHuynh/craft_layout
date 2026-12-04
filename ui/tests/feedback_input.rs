@@ -79,7 +79,7 @@ fn row43_restyling_does_not_scroll_the_field_back_to_its_caret() {
     let at = web.ime_rect().unwrap();
     let scene = web.harness().paint();
     let bar = scene.ops.iter().find_map(|op| match op {
-        craft_ui::paint::PaintOp::Quad { bounds, background: Some(_), .. } if bounds.width <= 2.5 && bounds.height >= 10.0 => Some(*bounds),
+        craft_ui::render::PaintOp::Quad { bounds, background: Some(_), .. } if bounds.width <= 2.5 && bounds.height >= 10.0 => Some(*bounds),
         _ => None,
     }).expect("a caret bar");
     assert!((bar.x - at.x).abs() < 1.5, "the caret bar is drawn at the caret: {bar:?} vs {at:?}");
@@ -172,7 +172,7 @@ fn row48_a_colored_name_moved_by_translation_keeps_its_color() {
         // The red glyphs are the name's, wherever the translation put it.
         let scene = app.paint();
         let reds: Vec<f32> = scene.ops.iter().filter_map(|op| match op {
-            craft_ui::paint::PaintOp::Glyphs { color, start, end, .. } if *color == craft_ui::style::Rgba::from(red) => Some((*start..*end).map(|i| scene.glyphs.get(i as usize).x).collect::<Vec<_>>()),
+            craft_ui::render::PaintOp::Glyphs { color, start, end, .. } if *color == craft_ui::style::Rgba::from(red) => Some((*start..*end).map(|i| scene.glyphs.get(i as usize).x).collect::<Vec<_>>()),
             _ => None,
         }).flatten().collect();
         assert_eq!(reds.len(), 3, "three red glyphs, for \"Ana\": {reds:?}");

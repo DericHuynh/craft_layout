@@ -124,11 +124,11 @@ pub fn layers_ptr() -> *const u32 {
 
 /// Turn compositing on or off for the 2D canvas host (`drawLayers` in
 /// `web/craft-canvas.js`), whose clips cut shapes inexactly
-/// (`crate::set_clips_cut`); the next frame repaints everything.
+/// (`crate::debug::set_clips_cut`); the next frame repaints everything.
 pub fn compositing(on: bool) {
     // The canvas host's 2D context antialiases a shape its clip cuts.
-    crate::set_clips_cut(on);
-    crate::set_compositing(on);
+    crate::debug::set_clips_cut(on);
+    crate::debug::set_compositing(on);
     with_app(|app| app.repaint_all());
 }
 

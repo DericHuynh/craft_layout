@@ -126,7 +126,7 @@ fn outside_a_provided_scope_the_kit_speaks_english() {
 fn the_identity_locale_shows_keys_scripts_decode() {
     craft_ui::motion::set_reduced_motion(true);
     strings::set_locale(Locale::Identity);
-    let _ = craft_ui::take_warnings();
+    let _ = craft_ui::debug::take_warnings();
     let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(&strings::text(&KitMessage::Pagination)).into() });
     assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
     let tree = app.semantics::<KitMessage>();
@@ -139,7 +139,7 @@ fn the_identity_locale_shows_keys_scripts_decode() {
 #[test]
 fn a_tool_locale_warns() {
     strings::set_locale(Locale::Pseudo);
-    assert!(craft_ui::take_warnings().iter().any(|warning| warning.contains("Pseudo")));
+    assert!(craft_ui::debug::take_warnings().iter().any(|warning| warning.contains("Pseudo")));
     strings::set_locale(Locale::Translated);
 }
 

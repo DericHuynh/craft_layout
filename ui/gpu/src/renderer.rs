@@ -17,8 +17,8 @@
 
 use crate::encode::{self, Frame, STRIDE};
 use crate::outlines::Outlines;
-use craft_ui::damage::IRect;
-use craft_ui::paint::Scene;
+use craft_ui::render::damage::IRect;
+use craft_ui::render::Scene;
 use craft_ui::style::Rgba;
 use craft_ui::text::FontKey;
 

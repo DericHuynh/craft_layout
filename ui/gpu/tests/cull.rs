@@ -1,4 +1,4 @@
-//! Culling (`craft_ui::cull`, verified with Verus) leaves every pixel as the
+//! Culling (`craft_ui::render::cull`, verified with Verus) leaves every pixel as the
 //! unculled frame has it. The proof covers the culling given two premises
 //! about the shader, which these tests check on the GPU over many shapes:
 //! an opaque fill writes its declared opaque pixels whatever lies below,
@@ -6,7 +6,8 @@
 //! the same frames with culling on and off and compares every pixel, and
 //! checks that culling shades less than 1.3 times the damage on a scroll.
 
-use craft_ui::paint::{Bounds, PaintOp, Scene};
+use craft_ui::view::Bounds;
+use craft_ui::render::{PaintOp, Scene};
 use craft_ui::style::{Background, Rgba, Shadow};
 use craft_ui::web::WebApp;
 use craft_ui_gallery::Page;
@@ -142,7 +143,7 @@ fn culling_leaves_gallery_frames_exactly_as_they_were() {
     let _turn = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut gpu) = Gpu::headless() else { return };
     for (w, h, scale, composited) in [(980.0f32, 1894.0f32, 2.25f32, false), (1280.0, 820.0, 1.0, false), (980.0, 1894.0, 2.25, true)] {
-        craft_ui::set_compositing(composited);
+        craft_ui::debug::set_compositing(composited);
         let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
         let targets = [Target::new(&gpu.device, dw, dh), Target::new(&gpu.device, dw, dh)];
         let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
@@ -212,7 +213,7 @@ fn culling_leaves_gallery_frames_exactly_as_they_were() {
             step(&mut gpu, &mut app, now, "dark", false);
         }
         eprintln!("{w}x{h}@{scale} composited {composited}: {frames} frames equal; worst scroll {worst:.2}x");
-        craft_ui::set_compositing(false);
+        craft_ui::debug::set_compositing(false);
     }
     set_culling(true);
 }

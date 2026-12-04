@@ -2,7 +2,7 @@
 //! around spanning items unless full, and between a stack's items. Every
 //! frame is checked against a full repaint.
 
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 

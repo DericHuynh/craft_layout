@@ -1,10 +1,10 @@
 //! Sheet row 78, "Give embedded targets a realistic rendering path": an
-//! updating touch screen drawn by the software renderer (`craft_ui::soft`)
+//! updating touch screen drawn by the software renderer (`craft_ui::render::soft`)
 //! a line at a time into a one-line buffer, within a small memory budget.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
-use craft_ui::soft::{self, Glyphs, rgb565};
+use craft_ui::render::soft::{self, Glyphs, rgb565};
 use craft_ui::web::WebApp;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::rc::Rc;

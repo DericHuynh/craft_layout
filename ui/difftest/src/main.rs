@@ -85,15 +85,15 @@ fn state(app: &Harness) -> String {
     let mut scene = app.paint();
     let mut groups: Vec<bool> = Vec::new();
     scene.ops.retain(|op| match op {
-        craft_ui::paint::PaintOp::PushLayer { .. } => {
+        craft_ui::render::PaintOp::PushLayer { .. } => {
             groups.push(true);
             false
         }
-        craft_ui::paint::PaintOp::PushClip { .. } => {
+        craft_ui::render::PaintOp::PushClip { .. } => {
             groups.push(false);
             true
         }
-        craft_ui::paint::PaintOp::PopClip => !groups.pop().unwrap_or(false),
+        craft_ui::render::PaintOp::PopClip => !groups.pop().unwrap_or(false),
         _ => true,
     });
     let mut hasher = DefaultHasher::new();
@@ -189,8 +189,8 @@ fn main() {
 /// when it can be (at most one plain black drop shadow, one border color):
 /// so the digest compares across that change of representation, and
 /// differs only when what is painted does.
-fn scene_text(scene: &craft_ui::paint::Scene) -> String {
-    use craft_ui::paint::PaintOp;
+fn scene_text(scene: &craft_ui::render::Scene) -> String {
+    use craft_ui::render::PaintOp;
     let ops: Vec<String> = scene
         .ops
         .iter()

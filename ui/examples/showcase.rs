@@ -20,7 +20,7 @@
 //! | Testing                      | `main`: the `Harness` calls                  |
 //! | Renderers                    | `Census` (a `Backend`), `soft`, SVG          |
 
-use craft_ui::paint::{Backend, Open, PaintOp};
+use craft_ui::render::{Backend, Open, PaintOp};
 use craft_ui::rx::components::{Button, Checkbox};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;

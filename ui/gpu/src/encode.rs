@@ -10,20 +10,20 @@
 //! exactly the pixels a full repaint would.
 
 use crate::outlines::Outlines;
-use craft_ui::cull;
-use craft_ui::damage::IRect;
+use craft_ui::render::cull;
+use craft_ui::render::damage::IRect;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 static CULLING: AtomicBool = AtomicBool::new(true);
 
-/// Whether frames are culled (`craft_ui::cull`, verified): each instance
+/// Whether frames are culled (`craft_ui::render::cull`, verified): each instance
 /// shades only pixels where it can still change the result. On by default;
 /// off to compare against the unculled frame.
 pub fn set_culling(on: bool) {
     CULLING.store(on, Ordering::Relaxed);
 }
 use craft_ui::exhaustive;
-use craft_ui::paint::{PaintOp, Scene, corner_radii};
+use craft_ui::render::{PaintOp, Scene, corner_radii};
 use craft_ui::style::{Background, Rgba};
 use craft_ui::text::FontKey;
 
@@ -130,7 +130,7 @@ fn device_bounds(m: Affine, r: [f64; 4]) -> [f64; 4] {
 /// `corner_n`): convex as it is; concave (`Shape::corners` below 1) as
 /// `−1/n`, a notch as `−10⁴`, since an unused slot's zero reads as round.
 fn gpu_corners(n: f32) -> f32 {
-    let n = craft_ui::shape::exponent(n);
+    let n = craft_ui::render::shape::exponent(n);
     if n >= 1.0 { n } else if n > 0.0 { -1.0 / n } else { -1.0e4 }
 }
 
@@ -455,7 +455,7 @@ impl Pass<'_, '_> {
                             inst.color = color(shadow.color, alpha);
                             inst.a = [sigma, 0.0, 0.0, 0.0];
                             // The fill drawn next hides what lies under it
-                            // (culling, `craft_ui::cull`).
+                            // (culling, `craft_ui::render::cull`).
                             self.push(inst);
                         }
                     }
@@ -799,7 +799,7 @@ pub(crate) fn encode_at(
 }
 
 /// Replace each instance by the pieces of it that can still change a pixel
-/// (`craft_ui::cull::cull`, verified: per pass and target, in order, each
+/// (`craft_ui::render::cull::cull`, verified: per pass and target, in order, each
 /// piece within the instance, the pieces disjoint, and every pixel left out
 /// one the instance leaves alone or a later one writes opaquely), and
 /// rebuild the draw runs around them.
@@ -852,7 +852,7 @@ fn cull_frame(frame: &mut Frame) {
         // hide and skips reading the target. Its other pixels blend.
         let m = frame.meta[i];
         let opaque = [m.opaque0, m.opaque1, m.opaque2];
-        let solid = !replace && !path && source == NONE && old[i * STRIDE + 10].to_bits() == FILL && opaque.iter().any(|r| !craft_ui::damage::is_empty(r));
+        let solid = !replace && !path && source == NONE && old[i * STRIDE + 10].to_bits() == FILL && opaque.iter().any(|r| !craft_ui::render::damage::is_empty(r));
         parts.clear();
         for piece in &all[ranges[i].0..ranges[i].1] {
             if !solid {
@@ -863,10 +863,10 @@ fn cull_frame(frame: &mut Frame) {
             // left (`cull::cut_away`, verified), the rest blends.
             rest.clear();
             rest.push(*piece);
-            for o in opaque.iter().filter(|r| !craft_ui::damage::is_empty(r)) {
+            for o in opaque.iter().filter(|r| !craft_ui::render::damage::is_empty(r)) {
                 for r in &rest {
-                    let inside = craft_ui::damage::intersection(r, o);
-                    if !craft_ui::damage::is_empty(&inside) {
+                    let inside = craft_ui::render::damage::intersection(r, o);
+                    if !craft_ui::render::damage::is_empty(&inside) {
                         parts.push((inside, true));
                     }
                 }

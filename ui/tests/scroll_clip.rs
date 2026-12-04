@@ -26,7 +26,7 @@ fn scrolled_rows_stay_inside_the_border() {
     // Every clip pushed for the list's rows is its padding box.
     let list = app.bounds(Ids::List);
     let clip = scene.ops.iter().find_map(|op| match op {
-        craft_ui::paint::PaintOp::PushClip { bounds, radius, .. } if (bounds.width - (list.width - 8.0)).abs() < 0.01 => Some((*bounds, *radius)),
+        craft_ui::render::PaintOp::PushClip { bounds, radius, .. } if (bounds.width - (list.width - 8.0)).abs() < 0.01 => Some((*bounds, *radius)),
         _ => None,
     }).expect("the list clips its rows to its padding box");
     assert!((clip.0.x - (list.x + 4.0)).abs() < 0.01 && (clip.0.y - (list.y + 4.0)).abs() < 0.01 && (clip.0.height - (list.height - 8.0)).abs() < 0.01, "{clip:?} inside {list:?}");

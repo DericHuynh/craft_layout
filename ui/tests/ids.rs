@@ -86,9 +86,9 @@ fn delegation_matches_on_typed_segments() {
 
 #[test]
 fn two_live_elements_with_one_id_are_reported() {
-    let _ = craft_ui::take_warnings();
+    let _ = craft_ui::debug::take_warnings();
     let _app = Harness::rx(300.0, 200.0, |_| column().child(column().id(Issues::Row(1)).child("a")).child(column().id(Issues::Row(1)).child("b")).into());
-    let warnings = craft_ui::take_warnings();
+    let warnings = craft_ui::debug::take_warnings();
     assert!(warnings.iter().any(|w| w.contains("duplicate id Issues::Row(1)")), "{warnings:?}");
 }
 
@@ -104,7 +104,7 @@ fn a_removed_element_frees_its_id() {
     shown.set(true);
     app.advance(0.0);
     assert!(app.exists(Issues::Row(3)), "and mounting it again finds it, with no duplicate warning");
-    assert!(!craft_ui::take_warnings().iter().any(|w| w.contains("duplicate")));
+    assert!(!craft_ui::debug::take_warnings().iter().any(|w| w.contains("duplicate")));
 }
 
 #[test]

@@ -23,7 +23,7 @@ fn composited_scrolling_matches_a_full_repaint() {
         let reference = Target::new(&gpu.device, dw, dh);
         let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
         app.set_pixel_scale(scale);
-        craft_ui::set_compositing(std::env::var_os("FLAT").is_none());
+        craft_ui::debug::set_compositing(std::env::var_os("FLAT").is_none());
         let mut now = 0.0;
         gpu.draw_frame(&mut app, now, &frames, scale);
         app.harness().click(Page::Controls);
@@ -50,7 +50,7 @@ fn composited_scrolling_matches_a_full_repaint() {
             }
         }
         assert!(layered || std::env::var_os("FLAT").is_some(), "{w}x{h}@{scale}: the page's scroll container composites");
-        craft_ui::set_compositing(false);
+        craft_ui::debug::set_compositing(false);
     }
 }
 
@@ -63,7 +63,7 @@ fn scrolling_a_layer_repaints_no_canvas() {
     let target = Target::new(&gpu.device, (w * scale) as u32, (h * scale) as u32);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let mut now = 0.0;
     gpu.draw_frame(&mut app, now, &target, scale);
     app.harness().click(Page::Controls);
@@ -83,7 +83,7 @@ fn scrolling_a_layer_repaints_no_canvas() {
     }
     assert!(frames > 0);
     eprintln!("{frames} scroll frames rastered {tiles} tiles");
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// A dialog fading and sliding in composites its backdrop and panel as
@@ -98,7 +98,7 @@ fn a_fading_dialog_composites_and_settles_exact() {
     let reference = Target::new(&gpu.device, dw, dh);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let mut now = 0.0;
     gpu.draw_frame(&mut app, now, &frames, scale);
     app.harness().click(Page::Controls);
@@ -172,7 +172,7 @@ fn a_fading_dialog_composites_and_settles_exact() {
     }
     assert!(tiles < 80, "closing re-rasters only what changed, not the page's layer: {tiles} tiles");
     eprintln!("{effect_frames} composited fade frames");
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// A scroll layer that sleeps under an overlay keeps its tiles, and
@@ -186,7 +186,7 @@ fn a_sleeping_scroll_layer_keeps_up_with_changes() {
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
     let frames = craft_ui_gpu::Target::new(&gpu.device, dw, dh);
     let reference = craft_ui_gpu::Target::new(&gpu.device, dw, dh);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let count = HostCell::new(0i32);
     let shown = HostCell::new(false);
     let (n, open) = (count.clone(), shown.clone());
@@ -242,7 +242,7 @@ fn a_sleeping_scroll_layer_keeps_up_with_changes() {
             panic!("after waking: pixel ({x}, {y}) composited {p:?}, full repaint {q:?}");
         }
     }
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// Switching the theme repaints the composited page exactly in that frame:
@@ -254,7 +254,7 @@ fn a_theme_switch_recolors_scroll_layers_at_once() {
     let (w, h, scale) = (400.0f32, 870.0f32, 2.25f32);
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
     let (frames, reference) = (Target::new(&gpu.device, dw, dh), Target::new(&gpu.device, dw, dh));
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
     let mut now = 0.0;
@@ -272,7 +272,7 @@ fn a_theme_switch_recolors_scroll_layers_at_once() {
             panic!("theme switch {flip}: pixel ({x}, {y}) composited {p:?}, full repaint {q:?}");
         }
     }
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// A sheet sliding in from its edge moves by a translation, so it
@@ -287,7 +287,7 @@ fn a_sliding_sheet_composites_and_settles_exact() {
     let reference = Target::new(&gpu.device, dw, dh);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let mut now = 0.0;
     gpu.draw_frame(&mut app, now, &frames, scale);
     app.harness().click(Page::Controls);
@@ -343,7 +343,7 @@ fn a_sliding_sheet_composites_and_settles_exact() {
         panic!("closed sheet: pixel ({x}, {y}) composited {p:?}, full repaint {q:?}");
     }
     eprintln!("{effect_frames} composited slide frames, {repainted} px repainted closing");
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// An element painted over a scroll container's scrollport (a floating
@@ -358,7 +358,7 @@ fn a_button_over_a_scrolling_list_gets_a_layer_of_its_own() {
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
     let frames = craft_ui_gpu::Target::new(&gpu.device, dw, dh);
     let reference = craft_ui_gpu::Target::new(&gpu.device, dw, dh);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let count = HostCell::new(0i32);
     let n = count.clone();
     let mut app = WebApp::rx(w, h, move |_| {
@@ -387,7 +387,7 @@ fn a_button_over_a_scrolling_list_gets_a_layer_of_its_own() {
         if let Some((frame, background)) = app.frame_passes(now) {
             assert!(frame.layers.len() >= 2, "step {i}: the list and the button composite ({} layers)", frame.layers.len());
             canvas += frame.damage.iter().map(|r| f64::from((r.x1 - r.x0) * (r.y1 - r.y0))).sum::<f64>();
-            if std::env::var_os("DEBUG_OVERLAP").is_some() { eprintln!("step {i}: damage {:?} composite {:?} layers {:?}", frame.damage, frame.composite, frame.layers.iter().map(|l| (l.id, l.tiles.len(), &l.damage, l.composite.rim(), match &l.composite { craft_ui::Composite::Split { interior, .. } => interior.clone(), _ => vec![] })).collect::<Vec<_>>()); }
+            if std::env::var_os("DEBUG_OVERLAP").is_some() { eprintln!("step {i}: damage {:?} composite {:?} layers {:?}", frame.damage, frame.composite, frame.layers.iter().map(|l| (l.id, l.tiles.len(), &l.damage, l.composite.rim(), match &l.composite { craft_ui::render::Composite::Split { interior, .. } => interior.clone(), _ => vec![] })).collect::<Vec<_>>()); }
             gpu.draw_passes(&mut app, &frame, background, &frames, scale);
         }
         gpu.draw(&mut app, &reference, scale);
@@ -400,7 +400,7 @@ fn a_button_over_a_scrolling_list_gets_a_layer_of_its_own() {
         }
     }
     assert_eq!(canvas, 0.0, "scrolling under the button repaints no canvas");
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// A card zooming in (its scale animating to 1) composites as an effect
@@ -432,7 +432,7 @@ fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
     let frames = craft_ui_gpu::Target::new(&gpu.device, dw, dh);
     let reference = craft_ui_gpu::Target::new(&gpu.device, dw, dh);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let value = HostCell::new(start);
     let v = value.clone();
     let _ = rest;
@@ -450,7 +450,7 @@ fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f
         now += 16.0;
         app.frame_passes(now).map(|(frame, background)| {
             let canvas: i64 = frame.damage.iter().map(|r| i64::from((r.x1 - r.x0) * (r.y1 - r.y0))).sum();
-            let moved = frame.layers.iter().any(|l| matches!(l.composite, craft_ui::Composite::Blend { transform: Some(_), .. }));
+            let moved = frame.layers.iter().any(|l| matches!(l.composite, craft_ui::render::Composite::Blend { transform: Some(_), .. }));
             gpu.draw_passes(app, &frame, background, &frames, scale);
             (canvas, moved)
         })
@@ -492,7 +492,7 @@ fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f
         save_png(&dir.join(format!("{what}-settled-reference.png")), dw, dh, &b).unwrap();
         panic!("{what} settled: pixel ({x}, {y}) composited {p:?}, full repaint {q:?}");
     }
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }
 
 /// At a phone's size: the delete dialog closing as a toast comes in, then
@@ -507,7 +507,7 @@ fn overlays_going_at_a_phone_size_leave_exact_frames() {
     let reference = Target::new(&gpu.device, dw, dh);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let mut now = 0.0;
     gpu.draw_frame(&mut app, now, &frames, scale);
     app.harness().click(Page::Controls);
@@ -551,5 +551,5 @@ fn overlays_going_at_a_phone_size_leave_exact_frames() {
     let newest = *closes.last().unwrap();
     app.harness().click(craft_ui::app::Target::Point(newest.x + newest.width / 2.0, newest.y + newest.height / 2.0));
     step(&mut app, &mut gpu, &mut now, "newest toast dismissed", 40);
-    craft_ui::set_compositing(false);
+    craft_ui::debug::set_compositing(false);
 }

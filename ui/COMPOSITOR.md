@@ -108,7 +108,7 @@ gives the same pixels whatever the pass and target split.
 
 ## 3. Using it
 
-`craft_ui::set_compositing(true)` turns it on for a renderer that draws
+`craft_ui::debug::set_compositing(true)` turns it on for a renderer that draws
 `Frame::layers` and keeps the canvas apart (`craft_ui_gpu::Gpu::draw_passes`
 and the browser's WebGPU host, which turns it on when it attaches:
 `gpu/src/composite.rs` holds the root texture and the tiles, one texture
@@ -305,7 +305,7 @@ calls `craft_compositing(true)`):
   rim before the layers above it.
 - **Clips that cut shapes.** Chromium's 2D canvas antialiases a shape its
   clip cuts differently from the whole shape, so the host turns on
-  `craft_ui::set_clips_cut`. Layer damage is then widened as the canvas's
+  `craft_ui::debug::set_clips_cut`. Layer damage is then widened as the canvas's
   is (`Graph::widened`), composite rectangles are widened against settled
   layers' shapes, and a settled layer is replayed over whole rectangles,
   with no opaque-interior split. The GPU renderer clips exactly and does

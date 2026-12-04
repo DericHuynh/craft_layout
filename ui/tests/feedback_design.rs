@@ -298,7 +298,7 @@ fn a_team_authored_control() {
     app.press(Key::Enter);
     assert!(app.exists("Schedule send"), "the caret opens more from the keyboard");
     let violet = craft_ui::style::Rgba::from(rgb(0x7c3aed));
-    let rings = app.paint().ops.iter().filter(|op| matches!(op, craft_ui::paint::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == violet)).count();
+    let rings = app.paint().ops.iter().filter(|op| matches!(op, craft_ui::render::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == violet)).count();
     assert!(rings >= 1, "the app's focus style is its own");
 }
 

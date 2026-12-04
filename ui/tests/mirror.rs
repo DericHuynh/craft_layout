@@ -4,7 +4,7 @@
 //! left; hit testing follows; every frame equals a full repaint.
 
 use craft_ui::components::{IconKey, IconName};
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 

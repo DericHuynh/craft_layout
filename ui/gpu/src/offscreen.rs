@@ -4,7 +4,7 @@
 
 use crate::composite::Compositor;
 use crate::renderer::{Renderer, frame_texture};
-use craft_ui::damage::IRect;
+use craft_ui::render::damage::IRect;
 use craft_ui::web::WebApp;
 
 /// A device, a queue and a renderer.
@@ -85,7 +85,7 @@ impl Gpu {
     }
 
     /// Draw `frame` (from `app.frame_passes`) into `target`.
-    pub fn draw_passes(&mut self, app: &mut WebApp, frame: &craft_ui::Frame, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+    pub fn draw_passes(&mut self, app: &mut WebApp, frame: &craft_ui::render::Frame, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
         let mut glyph = |font, glyph| app.glyph_outline(font, glyph).to_vec();
         if frame.composited {
             // One submission: the canvas into the root layer, the tiles,
@@ -96,7 +96,7 @@ impl Gpu {
                 self.renderer.stats = *main;
             }
         } else {
-            let passes: Vec<(IRect, &craft_ui::paint::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
+            let passes: Vec<(IRect, &craft_ui::render::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
             self.renderer.render(&self.device, &self.queue, &target.texture, &passes, background, scale, &mut glyph);
             self.compositor.stats = Default::default();
         }
@@ -104,18 +104,18 @@ impl Gpu {
 
     /// Draw `passes` into `target` (a probe for tests).
     #[doc(hidden)]
-    pub fn render_passes(&mut self, app: &mut WebApp, passes: &[(IRect, &craft_ui::paint::Scene)], background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+    pub fn render_passes(&mut self, app: &mut WebApp, passes: &[(IRect, &craft_ui::render::Scene)], background: craft_ui::style::Rgba, target: &Target, scale: f32) {
         self.renderer.render(&self.device, &self.queue, &target.texture, passes, background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
     }
 
     /// Draw `passes` into `target`, which holds device pixels from `origin`.
     #[doc(hidden)]
-    pub fn render_passes_at(&mut self, app: &mut WebApp, passes: &[(IRect, &craft_ui::paint::Scene)], background: craft_ui::style::Rgba, target: &Target, origin: (u32, u32), scale: f32) {
+    pub fn render_passes_at(&mut self, app: &mut WebApp, passes: &[(IRect, &craft_ui::render::Scene)], background: craft_ui::style::Rgba, target: &Target, origin: (u32, u32), scale: f32) {
         self.renderer.render_at(&self.device, &self.queue, &target.texture, origin, passes, background, scale, &mut |font, glyph| app.glyph_outline(font, glyph).to_vec());
     }
 
     /// Draw `scene` (no glyphs) whole over `background` into `target`.
-    pub fn draw_scene(&mut self, scene: &craft_ui::paint::Scene, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+    pub fn draw_scene(&mut self, scene: &craft_ui::render::Scene, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
         let whole = IRect { x0: 0, y0: 0, x1: target.width as i32, y1: target.height as i32 };
         self.renderer.render(&self.device, &self.queue, &target.texture, &[(whole, scene)], background, scale, &mut |_, _| Vec::new());
     }

@@ -22,7 +22,7 @@ fn tiles_match_one_pass() {
         if mode == "passes" {
             let mut passes = Vec::new();
             for ty in 0..(dh as i32 + 255) / 256 { for tx in 0..(dw as i32 + 255) / 256 {
-                passes.push(craft_ui::damage::IRect { x0: tx * 256, y0: ty * 256, x1: (tx + 1) * 256, y1: (ty + 1) * 256 });
+                passes.push(craft_ui::render::damage::IRect { x0: tx * 256, y0: ty * 256, x1: (tx + 1) * 256, y1: (ty + 1) * 256 });
             } }
             let list: Vec<_> = passes.iter().map(|r| (*r, &scene)).collect();
             gpu.render_passes(&mut app, &list, bg, &tiled, scale);
@@ -30,7 +30,7 @@ fn tiles_match_one_pass() {
         } else {
             let tile = Target::new(&gpu.device, 256, 256);
             for ty in 0..(dh + 255) / 256 { for tx in 0..(dw + 255) / 256 {
-                let r = craft_ui::damage::IRect { x0: (tx * 256) as i32, y0: (ty * 256) as i32, x1: ((tx + 1) * 256) as i32, y1: ((ty + 1) * 256) as i32 };
+                let r = craft_ui::render::damage::IRect { x0: (tx * 256) as i32, y0: (ty * 256) as i32, x1: ((tx + 1) * 256) as i32, y1: ((ty + 1) * 256) as i32 };
                 gpu.render_passes_at(&mut app, &[(r, &scene)], bg, &tile, (tx * 256, ty * 256), scale);
                 let px = gpu.read(&tile);
                 for y in 0..256 { for x in 0..256 {

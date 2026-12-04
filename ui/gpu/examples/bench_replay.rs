@@ -7,7 +7,7 @@ fn main() {
     let size: Vec<f32> = std::env::var("SIZE").ok().map(|v| v.split('x').map(|n| n.parse().unwrap()).collect()).unwrap_or_else(|| vec![448.0, 843.0, 2.25]);
     let (w, h, scale) = (size[0], size[1], size[2]);
     let target = Target::new(&gpu.device, (w * scale) as u32, (h * scale) as u32);
-    craft_ui::set_compositing(true);
+    craft_ui::debug::set_compositing(true);
     let mut app = WebApp::rx(w, h, craft_ui_gallery::app);
     app.set_pixel_scale(scale);
     let mut now = 0.0;

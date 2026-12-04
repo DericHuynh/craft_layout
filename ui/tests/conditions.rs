@@ -191,7 +191,7 @@ fn later_conditions_win_and_conditions_win_over_reactive() {
 #[test]
 fn the_inspector_lists_each_layer_and_what_it_sets() {
     // Recorded by default only in debug builds: on here in every build.
-    craft_ui::condition::set_record_layers(true);
+    craft_ui::debug::set_record_layers(true);
     let app = Harness::rx(200.0, 200.0, |_| column().id(Ids::A).h(px(10.0)).bg(rgb(0xff0000)).hover(|s| s.bg(rgb(0x00ff00))).when_pref(Pref::Dark, |s| s.opacity(0.5)).into());
     let report = app.inspect(Ids::A);
     let layers = report.lines().find(|line| line.contains("layers")).unwrap_or_else(|| panic!("{report}"));

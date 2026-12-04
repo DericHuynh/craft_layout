@@ -30,7 +30,7 @@
 
 use craft_ui::a11y::{Label, MessageKey, Role, Semantic, States};
 use craft_ui::name::Message;
-use craft_ui::paint::Bounds;
+use craft_ui::view::Bounds;
 use std::io::{BufRead, BufReader, Write};
 use std::marker::PhantomData;
 use std::net::TcpStream;

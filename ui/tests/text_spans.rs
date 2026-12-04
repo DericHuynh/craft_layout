@@ -4,7 +4,7 @@
 //! Harnesses share the thread's runtime, so each is read right after it is
 //! mounted.
 
-use craft_ui::paint::PaintOp;
+use craft_ui::render::PaintOp;
 use craft_ui::style::Background;
 use craft_ui::prelude::*;
 

@@ -466,7 +466,7 @@ fn styles_follow_the_theme_and_a_subtree_keeps_its_own() {
     let fill = |app: &Harness, id: Themes| {
         let b = app.bounds(id);
         app.paint().ops.iter().rev().find_map(|op| match op {
-            craft_ui::paint::PaintOp::Quad { bounds, background: Some(bg), .. } if *bounds == b => Some(format!("{bg:?}")),
+            craft_ui::render::PaintOp::Quad { bounds, background: Some(bg), .. } if *bounds == b => Some(format!("{bg:?}")),
             _ => None,
         }).expect("a fill")
     };
@@ -539,7 +539,7 @@ fn conditions_follow_a_groups_hover_and_a_containers_width() {
     })).into());
     let opacity = |app: &Harness| {
         let b = app.bounds(Cond::Delete);
-        app.paint().ops.iter().find_map(|op| match op { craft_ui::paint::PaintOp::Quad { bounds, opacity, .. } if *bounds == b => Some(*opacity), _ => None })
+        app.paint().ops.iter().find_map(|op| match op { craft_ui::render::PaintOp::Quad { bounds, opacity, .. } if *bounds == b => Some(*opacity), _ => None })
     };
     assert_eq!(opacity(&app), None, "hidden: not painted");
     app.hover(Cond::Row);

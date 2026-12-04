@@ -86,7 +86,7 @@ fn node(app: &Harness, role: Role) -> craft_ui::a11y::A11yNode {
 /// The focus outlines drawn: border-only quads in the ring color.
 fn focus_rings(app: &Harness) -> usize {
     let ring = craft_ui::theme::Theme::light().color(craft_ui::theme::ColorToken::Ring);
-    app.paint().ops.iter().filter(|op| matches!(op, craft_ui::paint::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == ring)).count()
+    app.paint().ops.iter().filter(|op| matches!(op, craft_ui::render::PaintOp::Quad { background: None, border_color, .. } if border_color[0] == ring)).count()
 }
 
 /// A checkbox or switch's state, its toggles and clicks on its parent.
@@ -326,7 +326,7 @@ mod slider {
         let slider = app.bounds(Ids::Volume);
         // The thumb: the quad with a 2px border all round.
         let thumb = app.paint().ops.iter().find_map(|op| match op {
-            craft_ui::paint::PaintOp::Quad { bounds, border, .. } if *border == [2.0; 4] => Some(*bounds),
+            craft_ui::render::PaintOp::Quad { bounds, border, .. } if *border == [2.0; 4] => Some(*bounds),
             _ => None,
         });
         let thumb = thumb.expect("a thumb");
@@ -2250,8 +2250,8 @@ mod otp_ring {
     #[test]
     fn the_next_box_is_marked_while_focused() {
         let ring = craft_ui::theme::Theme::light().color(craft_ui::theme::ColorToken::Ring);
-        let marked = |app: &Harness| -> Vec<craft_ui::paint::Bounds> { app.paint().ops.iter().filter_map(|op| match op {
-            craft_ui::paint::PaintOp::Quad { bounds, border_color, border, .. } if border_color[0] == ring && border[0] >= 2.0 => Some(*bounds),
+        let marked = |app: &Harness| -> Vec<craft_ui::view::Bounds> { app.paint().ops.iter().filter_map(|op| match op {
+            craft_ui::render::PaintOp::Quad { bounds, border_color, border, .. } if border_color[0] == ring && border[0] >= 2.0 => Some(*bounds),
             _ => None,
         }).collect() };
         let (_, mut app) = otp(|o| o);
