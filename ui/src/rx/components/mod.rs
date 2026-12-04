@@ -51,6 +51,24 @@ pub trait Disable<'b>: Sized {
 }
 
 
+/// A component with a label: the words it shows as its name, and that
+/// assistive technology reads.
+pub trait Labeled: Sized {
+    /// Where it keeps its label.
+    fn label_slot(&mut self) -> &mut Option<crate::rx::Text>;
+    /// Labels it: `Checkbox::new(on).label(M::Notify)`.
+    fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { *self.label_slot() = Some(text.into()); self }
+}
+
+/// A component with a description: the words under its label, read after
+/// its name.
+pub trait Described: Sized {
+    /// Where it keeps its description.
+    fn description_slot(&mut self) -> &mut Option<crate::rx::Text>;
+    /// Describes it: `Dialog::new(open).description(M::CannotUndo)`.
+    fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { *self.description_slot() = Some(text.into()); self }
+}
+
 /// A prop as the view reads it: a value of this scope or a cell of it.
 /// `Copy`, so any number of closures read it.
 pub(crate) enum Val<'b, T: 'static> {
@@ -208,22 +226,10 @@ pub use overlays::*;
 pub(crate) fn kit_look<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Recipe<C> { kit::<C>(options) }
 
 fn kit<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Recipe<C> {
-    // The recipes installed above (`with_recipe`), layered over the kit's.
+    // The recipes installed above (`env::Looks`), layered over the kit's.
     crate::recipe::ambient_look::<C>(options)
 }
 
-/// `children` with `recipe` styling every `C` built in them, over the
-/// recipes inherited (as the old `with_recipe`).
-pub fn with_recipe<'b, C: crate::recipe::Styleable + 'static>(recipe: impl Recipe<C>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> where Kit: Recipe<C> {
-    let recipe: crate::recipe::SharedRecipe<C> = Rc::new(recipe);
-    View::from_component(move |_| super::provide_with(crate::recipe::rx_recipe_node::<C>(None, recipe, false), children))
-}
-
-/// As [`with_recipe`], with `inherit` saying what it is built on.
-pub fn with_recipe_as<'b, C: crate::recipe::Styleable + 'static>(inherit: crate::inherit::Inherit<crate::recipe::SharedRecipe<C>>, recipe: impl Recipe<C>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> where Kit: Recipe<C> {
-    let recipe: crate::recipe::SharedRecipe<C> = Rc::new(recipe);
-    View::from_component(move |_| super::provide_with(crate::recipe::rx_recipe_node::<C>(Some(inherit), recipe, false), children))
-}
 
 impl<'b> IntoView<'b> for Button<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Label { fn into_view(self) -> View<'b> { self.into() } }

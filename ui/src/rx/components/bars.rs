@@ -30,8 +30,6 @@ impl<'b> Toolbar<'b> {
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
     /// Controls run down, and Up and Down move between them.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
-    /// Its accessible name ("Formatting").
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl<'b> Default for Toolbar<'b> {
@@ -137,6 +135,6 @@ impl<'b> From<StatusBar<'b>> for View<'b> {
 }
 
 controls! {
-    { ['b] Toolbar<'b> => id; disabled: disabled }
-    { ['b] StatusBar<'b> => id }
+    { ['b] Toolbar<'b> => id: id; disabled: disabled; label: label }
+    { ['b] StatusBar<'b> => id: id }
 }

@@ -140,7 +140,8 @@ pub trait IconKey: crate::name::Name {
 impl IconKey for IconName {
     /// The nearest [`IconSet`]'s path for it, else the kit's (Lucide).
     fn path(&self) -> &'static str {
-        crate::rx::with_context::<InstalledIcons, _>(|icons| icons.0.resolved.path(*self)).flatten().unwrap_or_else(|| IconName::path(*self))
+        let icons = installed_icons().or_else(crate::env::window_value::<crate::env::Icons>);
+        icons.and_then(|icons| icons.path(*self)).unwrap_or_else(|| IconName::path(*self))
     }
 
     /// `KitMessage::Icon(self)`: "Chevron down".
@@ -185,7 +186,8 @@ impl IconSet for KitIcons {
 /// Icons over what the new API's context has above (`env::refine(env::Icons, ..)`).
 pub(crate) fn rx_icons_node(inherit: Option<crate::inherit::Inherit<SharedIcons>>, icons: SharedIcons, scope: bool) -> impl core::any::Any {
     let above = crate::rx::context::<InstalledIcons>().map(|installed| installed.0.clone());
-    InstalledIcons(crate::inherit::Node::under(above.as_ref(), inherit, alloc::rc::Rc::new(KitIcons) as SharedIcons, None, scope, |base| {
+    let root = crate::env::window_value::<crate::env::Icons>().unwrap_or_else(|| alloc::rc::Rc::new(KitIcons) as SharedIcons);
+    InstalledIcons(crate::inherit::Node::under(above.as_ref(), inherit, root, None, scope, |base| {
         alloc::rc::Rc::new(LayeredIcons { base, own: icons }) as SharedIcons
     }))
 }

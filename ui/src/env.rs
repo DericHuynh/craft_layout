@@ -24,7 +24,7 @@
 //! change from outside the app does.
 //!
 //! The kit's keys: [`Theme`], [`Locale`], [`Region`], [`Layout`],
-//! [`ReducedMotion`], [`Pref`], [`Icons`] and [`Messages`]. Some keys'
+//! [`ReducedMotion`], [`Pref`], [`Icons`], [`Messages`] and [`Looks`]. Some keys'
 //! values are refined rather than replaced: [`refine`] puts an edit over
 //! the value above (a [`ThemeEdit`](crate::theme::ThemeEdit) over the
 //! inherited theme, an icon set over the icons above, a translation over
@@ -166,7 +166,8 @@ crate::local::window_local! {
     static VALUES: RefCell<Vec<(TypeId, Rc<dyn Any>)>> = RefCell::new(Vec::new());
 }
 
-fn window_value<K: EnvKey>() -> Option<K::Value> {
+/// The window's value of `K`, when one was set.
+pub(crate) fn window_value<K: EnvKey>() -> Option<K::Value> {
     VALUES.with(|v| v.borrow().iter().find(|(t, _)| *t == TypeId::of::<K>()).and_then(|(_, v)| v.downcast_ref::<K::Value>().cloned()))
 }
 
@@ -210,9 +211,6 @@ pub struct Icons;
 impl EnvKey for Icons {
     type Value = crate::components::SharedIcons;
     fn default() -> Self::Value { Rc::new(crate::components::KitIcons) }
-    fn window(&self) -> Self::Value { Self::default() }
-    fn set_window(&self, _: Self::Value) {}
-    fn track(&self, _: &Ctx) {}
     fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::components::icon::installed_icons() }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_icons(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
@@ -242,9 +240,6 @@ pub const fn messages<M>() -> Messages<M> { Messages::KEY }
 impl<M: crate::name::Message> EnvKey for Messages<M> {
     type Value = crate::strings::SharedStrings<M>;
     fn default() -> Self::Value { Rc::new(crate::strings::English) }
-    fn window(&self) -> Self::Value { Self::default() }
-    fn set_window(&self, _: Self::Value) {}
-    fn track(&self, _: &Ctx) {}
     fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::strings::installed_strings::<M>() }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_strings(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
@@ -267,6 +262,37 @@ impl EnvKey for Locale {
     fn set_window(&self, value: Self::Value) { crate::strings::set_locale(value) }
     fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
     fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+}
+
+/// How components of kind `C` look (`env::Looks::<looks::Button>::KEY`,
+/// or [`looks`]): the kit's recipe, refined with [`refine`] and any
+/// [`Recipe<C>`](crate::recipe::Recipe), its look over the one above. An
+/// app's own component has a look the same way: a marker type that is
+/// [`Styleable`](crate::recipe::Styleable) and the kit's recipe for it.
+pub struct Looks<C>(core::marker::PhantomData<fn() -> C>);
+
+impl<C> Looks<C> {
+    /// The key.
+    pub const KEY: Self = Looks(core::marker::PhantomData);
+}
+
+/// [`Looks`]'s key for `C`, inferred from the recipe it refines with:
+/// `env::refine(env::looks(), Brand, ..)`.
+pub const fn looks<C>() -> Looks<C> { Looks::KEY }
+
+impl<C: crate::recipe::Styleable> EnvKey for Looks<C> where crate::recipe::Kit: crate::recipe::Recipe<C> {
+    type Value = crate::recipe::SharedRecipe<C>;
+    fn default() -> Self::Value { Rc::new(crate::recipe::Kit) }
+    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::recipe::installed::<C>() }
+    fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::provide_recipe(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
+    }
+}
+
+impl<C: crate::recipe::Styleable, R: crate::recipe::Recipe<C>> Refine<Looks<C>> for R where crate::recipe::Kit: crate::recipe::Recipe<C> {
+    fn refine_in<'b>(self, base: Option<Inherit<crate::recipe::SharedRecipe<C>>>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::provide_recipe::<C>(base, Rc::new(self), children)
+    }
 }
 
 /// The formatting region (numbers, dates, lists); a subtree's with

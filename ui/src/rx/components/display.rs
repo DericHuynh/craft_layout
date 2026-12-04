@@ -61,7 +61,6 @@ impl Styled for Separator {
 impl Separator {
     pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, style: StyleRefinement::default() } }
     pub fn vertical() -> Self { Separator { vertical: true, ..Self::horizontal() } }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
     pub fn dashed(mut self) -> Self { self.dashed = true; self }
 }
 
@@ -199,7 +198,6 @@ impl<'b> Progress<'b> {
     pub fn new(value: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress { value: Box::new(value), label: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 100.0) / 100.0 } }
@@ -288,7 +286,6 @@ impl<'b> Empty<'b> {
     pub fn new() -> Self { Empty { media: None, title: None, description: None, actions: Vec::new(), style: StyleRefinement::default() } }
     pub fn media(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.media = Some(view.into_view()); self }
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
     pub fn action(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.actions.push(view.into_view()); self }
 }
 
@@ -512,4 +509,10 @@ pub fn skeleton<'b>() -> Element<'b> {
         let phase = crate::math::cos64(crate::rx::time(cx) / 2000.0 * core::f64::consts::TAU) as f32;
         s.opacity(0.75 + 0.25 * phase)
     })
+}
+
+controls! {
+    { [] Separator => label: label }
+    { ['b] Progress<'b> => label: label }
+    { ['b] Empty<'b> => description: description }
 }

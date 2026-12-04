@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use craft_ui::components::{IconKey, IconName, IconSet};
 use craft_ui::design::Design;
-use craft_ui::rx::components::{with_recipe, with_recipe_as};
 use craft_ui::prelude::*;
 use craft_ui::recipe::{Headless, Kit, Look, Recipe, SharedRecipe};
 use craft_ui::strings::{self, KitMessage, Strings};
@@ -136,12 +135,12 @@ fn look_here<'b>(seen: &Rc<RefCell<Option<()>>>) -> View<'b> {
 
 #[test]
 fn recipes_layer_over_what_they_inherit() {
-    let trace = trace_of(|_, seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe::<Probe>(Named("card"), move |_| look_here(&seen))));
+    let trace = trace_of(|_, seen| env::refine(env::Looks::<Probe>::KEY, Named("brand"), move |_| env::refine(env::Looks::<Probe>::KEY, Named("card"), move |_| look_here(&seen))));
     assert_eq!(trace, ["kit", "brand", "card"], "the default: each recipe over the one above, over the kit's");
-    let trace = trace_of(|_, seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe_as::<Probe>(Inherit::From(Terminal::Root), Named("widget"), move |_| look_here(&seen))));
+    let trace = trace_of(|_, seen| env::refine(env::Looks::<Probe>::KEY, Named("brand"), move |_| env::refine_from(env::Looks::<Probe>::KEY, Inherit::From(Terminal::Root), Named("widget"), move |_| look_here(&seen))));
     assert_eq!(trace, ["kit", "widget"], "From(Root): the kit's look, whatever brand is above");
     let headless: SharedRecipe<Probe> = Rc::new(Headless);
-    let trace = trace_of(|_, seen| with_recipe::<Probe>(Named("brand"), move |_| with_recipe_as::<Probe>(Inherit::From(Terminal::Value(headless)), Named("own"), move |_| look_here(&seen))));
+    let trace = trace_of(|_, seen| env::refine(env::Looks::<Probe>::KEY, Named("brand"), move |_| env::refine_from(env::Looks::<Probe>::KEY, Inherit::From(Terminal::Value(headless)), Named("own"), move |_| look_here(&seen))));
     assert_eq!(trace, ["own"], "over a headless value: no kit look at all");
 }
 

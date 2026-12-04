@@ -57,13 +57,8 @@ impl<'b> TextInput<'b> {
         TextInput { build: Box::new(move |cx, options| { let value = cx.place(value); field(cx, value, options) }), options: Options::default() }
     }
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into(); self }
-    /// Its accessible name (else the placeholder's).
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.label = Some(text.into()); self }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
-    /// A hint assistive technology reads after the field's name, on the
-    /// field itself (its format, what it is for).
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.description = Some(text.into()); self }
     /// Where the caret is (a byte offset into the text), kept where the app
     /// says: the app reads it (a status bar's "Col 12"), or writes it to
     /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
@@ -436,5 +431,5 @@ use super::IntoView;
 impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b] TextInput<'b> => options.id }
+    { ['b] TextInput<'b> => id: options.id; label: options.label; description: options.description }
 }

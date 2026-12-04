@@ -2,7 +2,7 @@
 //! each restyled per subtree like every other kit look.
 #![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
-use craft_ui::rx::components::{Avatar, DescriptionList, Label, skeleton, with_recipe};
+use craft_ui::rx::components::{Avatar, DescriptionList, Label, skeleton};
 use craft_ui::looks::{self, AvatarKind, AvatarOptions, DescriptionListOptions, DescriptionListPart, LabelPart};
 use craft_ui::prelude::*;
 use craft_ui::recipe::{Kit, Look, Recipe};
@@ -40,7 +40,7 @@ impl Recipe<looks::Label> for Tall {
 fn check<R: craft_ui::recipe::Styleable + 'static>(make: for<'b> fn(&mut Ui<'b>) -> View<'b>) where Tall: Recipe<R>, Kit: Recipe<R> {
     let app = Harness::rx(600.0, 400.0, move |cx| {
         column()
-            .child(with_recipe::<R>(Tall, move |cx| column().id(Ids::Branded).child(make(cx)).into()))
+            .child(env::refine(env::Looks::<R>::KEY, Tall, move |cx| column().id(Ids::Branded).child(make(cx)).into()))
             .child(column().id(Ids::Plain).child(make(cx)))
             .into()
     });

@@ -459,7 +459,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
 }
 
 controls! {
-    { ['b] DropdownMenu<'b> => id }
-    { ['b] ContextMenu<'b> => id }
-    { ['b] MenuBar<'b> => id }
+    { ['b] DropdownMenu<'b> => id: id }
+    { ['b] ContextMenu<'b> => id: id }
+    { ['b] MenuBar<'b> => id: id }
 }

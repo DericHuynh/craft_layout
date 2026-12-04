@@ -475,11 +475,22 @@ gets `.id` by implementing `Control` and putting the id on its element
 (`Element::named`). Labels, descriptions and tooltips join when `Text`
 lands (3.2); sizes and variants after.
 
-Still to do: looks as one generic `Look<C: Component>` with `C::Parts` and
-`C::Options` associated types, generated from a table per component
-instead of 30 hand-written types; a recipe overrides a part by key
-(`look.part(SliderPart::Thumb, |s| ..)`). Then an app's components get
-looks through the same recipe type.
+*Done 2026-12-04:* `controls!` takes keyed slots (`id:`, `disabled:`,
+`label:`, `description:`), and `Labeled` and `Described` replace 14
+`.label` and 7 `.description` builders (`Button` keeps an `Option<Text>`
+label, `blank()` being `None`). A component's look is the environment key
+`env::Looks::<C>::KEY` (3.5): refined by any `Recipe<C>`, a closure
+`|options, look| ..` among them, so overriding one part is a match on it;
+`with_recipe` and `with_recipe_as` are gone. An app's component gets a
+look the same way: a `Styleable` marker with its options and the kit's
+recipe for it.
+
+Not built, by decision: a generic `Look<C>` with separate `C::Parts`. In
+the kit a part is already the component's options (`SliderPart`,
+`SelectPart`; a component with both has them in one options struct), so
+a recipe sees the part it styles and a closure recipe overrides it by
+matching; a per-part map beside the recipe chain would be a second way
+to say the same thing.
 
 ### 3.8 Hosts, input and the renderer interface (F11, F12)
 

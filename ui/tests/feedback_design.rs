@@ -286,7 +286,7 @@ fn a_team_authored_control() {
     let r = runs.clone();
     let mut app = Harness::rx(500.0, 200.0, move |cx| {
         let (r1, r2) = (r.clone(), r.clone());
-        craft_ui::rx::components::with_recipe::<craft_ui::looks::FocusIndicator>(Violet, move |_| row().gap_4()
+        env::refine(env::Looks::<craft_ui::looks::FocusIndicator>::KEY, Violet, move |_| row().gap_4()
             .child(view(move |cx| split_button(cx, r1.clone(), Ids::Split)))
             .child(view(move |cx| split_button(cx, r2.clone(), Ids::Main)))
             .into())

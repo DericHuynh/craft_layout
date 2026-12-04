@@ -19,8 +19,6 @@ pub struct Field<'b> { label: crate::rx::Text, input: crate::rx::text_input::Tex
 
 impl<'b> Field<'b> {
     pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: label.into(), input, description: None, id: None } }
-    /// Help under the control, muted.
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
 }
 
 impl<'b> From<Field<'b>> for View<'b> {
@@ -78,7 +76,6 @@ impl<'b> Checkbox<'b> {
     /// Neither on nor off while `mixed` holds (some of its group): a dash,
     /// and announced as mixed.
     pub fn indeterminate(mut self, mixed: impl Fn(&Ctx) -> bool + 'b) -> Self { self.indeterminate = Some(super::Prop::Rule(Box::new(mixed))); self }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into()); self }
 }
@@ -131,7 +128,6 @@ impl<'b> Switch<'b> {
     /// A switch over `on`: a place, or a [`Binding`](super::Binding) (a setting
     /// kept outside cells: `Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into())))`).
     pub fn new(on: impl super::IntoBinding<'b, bool>) -> Self { Switch { inner: Checkbox::new(on) } }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.label(text); self }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.accessibility_label(text); self }
 }
@@ -281,7 +277,6 @@ impl Styled for Radio<'_> {
 
 impl<'b> Radio<'b> {
     pub fn new(checked: impl Fn(&Ctx) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into()); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
@@ -640,8 +635,6 @@ impl<'b> NumberInput<'b> {
     }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
-    /// Its accessible name.
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 /// The region's decimal mark and grouping mark, read from how it writes a
@@ -725,12 +718,12 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
 }
 
 controls! {
-    { ['b] Field<'b> => id }
-    { ['b] Checkbox<'b> => id; disabled: disabled }
-    { ['b] Switch<'b> => inner.id; disabled: inner.disabled }
-    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => id; disabled: disabled }
-    { ['b] Radio<'b> => id; disabled: disabled }
-    { ['b] Slider<'b> => id; disabled: disabled }
-    { ['b, T: Clone + PartialEq + 'static] Select<'b, T> => id; disabled: disabled }
-    { ['b] NumberInput<'b> => id }
+    { ['b] Field<'b> => id: id; description: description }
+    { ['b] Checkbox<'b> => id: id; disabled: disabled; label: label }
+    { ['b] Switch<'b> => id: inner.id; disabled: inner.disabled; label: inner.label }
+    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => id: id; disabled: disabled }
+    { ['b] Radio<'b> => id: id; disabled: disabled; label: label }
+    { ['b] Slider<'b> => id: id; disabled: disabled }
+    { ['b, T: Clone + PartialEq + 'static] Select<'b, T> => id: id; disabled: disabled }
+    { ['b] NumberInput<'b> => id: id; label: label }
 }

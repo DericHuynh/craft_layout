@@ -713,12 +713,6 @@ impl<'b> Element<'b> {
     }
 }
 
-impl<'b> View<'b> {
-    /// A component's view: `f` runs when it mounts, in the scope it
-    /// mounts in.
-    pub(crate) fn from_component(f: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> Self { View(Inner::Component(Box::new(f))) }
-}
-
 impl<'b> From<Element<'b>> for View<'b> {
     fn from(element: Element<'b>) -> Self { View(Inner::Element(Box::new(element))) }
 }

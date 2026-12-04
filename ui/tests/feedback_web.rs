@@ -5,7 +5,7 @@
 //! scope and why.
 #![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
-use craft_ui::rx::components::{Button, Switch, with_recipe};
+use craft_ui::rx::components::{Button, Switch};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 use craft_ui::recipe::{Kit, Look, Recipe};
@@ -57,7 +57,7 @@ impl Recipe<looks::Button> for Brand {
 /// its file and line, for the other.
 #[test]
 fn row105_the_inspector_says_where_the_final_color_came_from() {
-    let app = Harness::rx(500.0, 200.0, |_| with_recipe::<looks::Button>(Brand, |_| row().gap_2()
+    let app = Harness::rx(500.0, 200.0, |_| env::refine(env::Looks::<looks::Button>::KEY, Brand, |_| row().gap_2()
         .child(Button::new(Text::fixed("Plain")).id(Ids::Plain))
         .child(Button::new(Text::fixed("Special")).id(Ids::Special).bg(rgb(0xb91c1c)))
         .into()));

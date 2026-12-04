@@ -91,6 +91,13 @@ pub(crate) fn provide_strings<'b, M: crate::name::Message>(base: Option<crate::i
     View(Inner::Component(Box::new(move |_| provide_with(crate::strings::rx_strings_node::<M>(base, strings, false), children))))
 }
 
+/// `children` with `recipe` styling every `C` built in them over the
+/// recipe above, or over `base` ([`env::Looks`](crate::env::Looks)).
+pub(crate) fn provide_recipe<'b, C: crate::recipe::Styleable>(base: Option<crate::inherit::Inherit<crate::recipe::SharedRecipe<C>>>, recipe: crate::recipe::SharedRecipe<C>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
+where crate::recipe::Kit: crate::recipe::Recipe<C> {
+    View(Inner::Component(Box::new(move |_| provide_with(crate::recipe::rx_recipe_node::<C>(base, recipe, false), children))))
+}
+
 /// `children` drawing the kit's icons from `icons` over those above, or
 /// over `base` ([`env::Icons`](crate::env::Icons)).
 pub(crate) fn provide_icons<'b>(base: Option<crate::inherit::Inherit<crate::components::SharedIcons>>, icons: crate::components::SharedIcons, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
@@ -113,7 +120,7 @@ pub fn with_design<'b>(design: crate::design::Design, children: impl FnOnce(&mut
 }
 
 /// `C`'s look here: the recipes installed above
-/// (`components::with_recipe`), layered over the kit's. Read while
+/// (`env::Looks`), layered over the kit's. Read while
 /// building.
 pub fn look<C: crate::recipe::Styleable>(options: &C::Options) -> crate::recipe::Look where crate::recipe::Kit: crate::recipe::Recipe<C> {
     crate::recipe::ambient_look::<C>(options)

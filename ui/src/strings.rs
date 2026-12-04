@@ -178,7 +178,8 @@ pub(crate) fn installed_strings<M: Message>() -> Option<SharedStrings<M>> {
 /// (`env::refine(env::Messages::<M>::KEY, ..)`): the value to provide.
 pub(crate) fn rx_strings_node<M: Message>(inherit: Option<crate::inherit::Inherit<SharedStrings<M>>>, strings: SharedStrings<M>, scope: bool) -> impl core::any::Any {
     let above = crate::rx::context::<Installed<M>>().map(|installed| installed.0.clone());
-    Installed::<M>(crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(English) as SharedStrings<M>, None, scope, |base| {
+    let root = crate::env::window_value::<crate::env::Messages<M>>().unwrap_or_else(|| Rc::new(English) as SharedStrings<M>);
+    Installed::<M>(crate::inherit::Node::under(above.as_ref(), inherit, root, None, scope, |base| {
         Rc::new(Layered { base, own: strings }) as SharedStrings<M>
     }))
 }
@@ -207,7 +208,7 @@ pub(crate) fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<
         Locale::Identity => alloc::format!("⟦{}.{}⟧", message.encode(), part.name()),
         Locale::Pseudo => pseudo(&english),
         Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&english)),
-        _ => crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone())
+        _ => installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>)
             .and_then(|strings| strings.part(message, part))
             .unwrap_or(english),
     })
@@ -301,7 +302,7 @@ pub(crate) fn marked_text<M: Message>(message: &M) -> String {
         Locale::Identity => alloc::format!("⟦{}⟧", message.encode()),
         Locale::Pseudo => pseudo(&message.english_marked()),
         Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&message.english_marked())),
-        _ => match crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone()) {
+        _ => match installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>) {
             Some(strings) => strings.text(message),
             None => message.english_marked(),
         },

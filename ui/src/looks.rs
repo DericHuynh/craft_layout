@@ -1,7 +1,7 @@
 //! What can be styled by a recipe (see [`crate::recipe`]): a marker per
 //! component or shared surface, its options, and the kit's look for it.
 //!
-//! An app restyles one with `cx.provide_recipe::<looks::Button>(Brand)`,
+//! An app restyles one with `env::refine(env::Looks::<looks::Button>::KEY, Brand, ..)`,
 //! where `Brand: Recipe<looks::Button>`.
 
 #[allow(unused_imports)]

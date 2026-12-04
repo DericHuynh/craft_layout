@@ -61,3 +61,24 @@ fn the_kits_keys_follow_their_shorthands() {
     assert_eq!(app.text(Ids::Outer), "false");
     assert_eq!(app.text(Ids::Inner), "Translated");
 }
+
+craft_ui::messages! { enum Greeting in greeting_views { Hello => "Hello" } }
+
+/// German words for [`Greeting`].
+struct German;
+impl Strings<Greeting> for German {
+    fn text(&self, message: &Greeting) -> String {
+        match message { Greeting::Hello => String::from("Hallo") }
+    }
+}
+
+/// The keys a subtree refines also have a window value: set once, every
+/// subtree starts from it.
+#[test]
+fn a_refined_key_has_a_window_value() {
+    let app = Harness::rx(200.0, 100.0, |_| {
+        env::set(env::Messages::<Greeting>::KEY, std::rc::Rc::new(German));
+        column().child(label(Greeting::Hello)).into()
+    });
+    assert_eq!(app.texts(), ["Hallo"]);
+}

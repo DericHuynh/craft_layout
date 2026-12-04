@@ -72,6 +72,15 @@
 //! });
 //! ```
 //!
+//! ## `label` and `description` are traits
+//!
+//! Components share `.label(..)` through `Labeled` and `.description(..)`
+//! through `Described`, as `.id` and `.disabled` through `Control` and
+//! `Disable`; all four are in the prelude. Code that does not use the
+//! prelude imports them (`use craft_ui::rx::components::Labeled;`). An
+//! app's component gets them by keeping an `Option<Text>` and
+//! implementing the trait's slot method.
+//!
 //! ## Lists are `for_each`
 //!
 //! `each`, `keyed`, `repeat`, `each_of`, `Element::each`, `virtual_list`
@@ -143,6 +152,13 @@
 //!
 //! `ThemeEdit::inherit` and `ThemeEdit::from(Inherit)` are `refine_from`'s
 //! base.
+//!
+//! A component's look is a key too: `with_recipe::<looks::Button>(Brand, c)`
+//! is `env::refine(env::Looks::<looks::Button>::KEY, Brand, c)`,
+//! `with_recipe_as` is `env::refine_from`, and a closure
+//! `|options: &ButtonOptions, look: Look| ..` is a recipe. `env::set` on
+//! `Icons`, `Messages::<M>::KEY` and `Looks::<C>::KEY` sets the window's,
+//! which every subtree starts from.
 //!
 //! ```
 //! use craft_ui::prelude::*;

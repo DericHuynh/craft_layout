@@ -22,8 +22,8 @@
 //! }
 //! ```
 //!
-//! Install one for a subtree with `with_recipe::<looks::Button>(Brand, |cx| …)`,
-//! or for everything under a scope with `cx.provide_recipe::<looks::Button>(Brand)`.
+//! Install one for a subtree with `env::refine(env::Looks::<looks::Button>::KEY, Brand, |cx| …)`,
+//! or for the window with `env::set(env::Looks::<looks::Button>::KEY, Rc::new(Brand))`.
 //! A recipe that matches `options.variant.as_exhaustive()` instead, with no
 //! fallback arm, stops the build when the kit adds a variant: a complete
 //! design system says so by matching that way.
@@ -45,6 +45,25 @@ pub trait Recipe<C: Styleable + ?Sized>: 'static {
     /// The look for `options`, built on `look` (empty, or what an outer
     /// recipe already decided).
     fn look(&self, options: &C::Options, look: Look) -> Look;
+}
+
+/// A closure is a recipe: the look for `options`, built on `look`. One
+/// part changed, the rest as the recipe above has them:
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// use craft_ui::looks::{self, SliderPart};
+/// use craft_ui::recipe::Look;
+/// let _ = Harness::rx(300.0, 100.0, |cx| {
+///     let level = cx.input(0.5f32);
+///     env::refine(env::Looks::<looks::Slider>::KEY, |part: &SliderPart, look: Look| match part {
+///         SliderPart::Thumb => look.rounded_none(),
+///         _ => look,
+///     }, move |_| craft_ui::rx::components::Slider::new(level).into())
+/// });
+/// ```
+impl<C: Styleable + ?Sized, F: Fn(&C::Options, Look) -> Look + 'static> Recipe<C> for F {
+    fn look(&self, options: &C::Options, look: Look) -> Look { self(options, look) }
 }
 
 /// The kit's look: a recipe for every component.
@@ -112,20 +131,26 @@ impl Look {
 }
 
 /// A shared recipe for `C`: what a provider resolves to, and a
-/// `Terminal::Value` for `with_recipe_as`.
+/// `Terminal::Value` for `env::refine_from`.
 pub type SharedRecipe<C> = Rc<dyn Recipe<C>>;
 
 /// The recipe provider for `C` in a subtree (`crate::inherit::Node`).
 struct Installed<C: Styleable>(crate::inherit::Node<SharedRecipe<C>>);
 
+/// The recipe for `C` installed where a subtree is being built, if any.
+pub(crate) fn installed<C: Styleable>() -> Option<SharedRecipe<C>> {
+    crate::rx::with_context::<Installed<C>, _>(|installed| installed.0.resolved.clone())
+}
+
 /// A recipe for `C` over what the new API's context has above
-/// (`rx::components::with_recipe`).
+/// (`env::refine(env::Looks::<C>::KEY, ..)`).
 pub(crate) fn rx_recipe_node<C: Styleable>(inherit: Option<crate::inherit::Inherit<SharedRecipe<C>>>, recipe: SharedRecipe<C>, scope: bool) -> impl core::any::Any
 where
     Kit: Recipe<C>,
 {
     let above = crate::rx::context::<Installed<C>>().map(|installed| installed.0.clone());
-    Installed::<C>(crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(Kit) as SharedRecipe<C>, None, scope, |base| {
+    let root = crate::env::window_value::<crate::env::Looks<C>>().unwrap_or_else(|| Rc::new(Kit) as SharedRecipe<C>);
+    Installed::<C>(crate::inherit::Node::under(above.as_ref(), inherit, root, None, scope, |base| {
         Rc::new(Layered { base, own: recipe }) as SharedRecipe<C>
     }))
 }
@@ -160,7 +185,7 @@ pub(crate) fn ambient_look<C: Styleable>(options: &C::Options) -> Look
 where
     Kit: Recipe<C>,
 {
-    let (mut look, provided) = match crate::rx::with_context::<Installed<C>, _>(|installed| installed.0.resolved.clone()) {
+    let (mut look, provided) = match installed::<C>().or_else(crate::env::window_value::<crate::env::Looks<C>>) {
         Some(recipe) => (recipe.look(options, Look::default()), true),
         None => (Kit.look(options, Look::default()), false),
     };
@@ -174,6 +199,6 @@ where
 pub enum LookSource {
     /// The kit's recipe for this component.
     Kit(&'static str),
-    /// A recipe the app provided (`with_recipe`), over the kit's.
+    /// A recipe the app provided (`env::Looks`), over the kit's.
     Provided(&'static str),
 }

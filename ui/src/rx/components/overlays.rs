@@ -113,7 +113,6 @@ impl<'b> Dialog<'b> {
         Dialog { open: open.into_binding(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
     }
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
     pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
     pub fn width(mut self, width: f32) -> Self { self.width = width; self }
@@ -352,7 +351,6 @@ impl<'b> Sheet<'b> {
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
     pub fn size(mut self, size: f32) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size } self }
     pub fn title(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.title(text)) }
-    pub fn description(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.description(text)) }
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
     /// See [`Dialog::on_close_request`].
@@ -435,7 +433,6 @@ impl<'b> AlertDialog<'b> {
         AlertDialog { dialog, open, ok: None, cancel: None, danger: false, on_ok: None, on_cancel: None }
     }
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.title(text); self }
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.description(text); self }
     pub fn ok_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.ok = Some(text.into()); self }
     pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.dialog = self.dialog.entrance(entrance); self }
     /// The OK button in the danger color (a deletion).
@@ -502,8 +499,8 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
 }
 
 controls! {
-    { ['b] Popover<'b> => id }
-    { ['b] Dialog<'b> => id }
-    { ['b] Sheet<'b> => 0.id }
-    { ['b] AlertDialog<'b> => dialog.id }
+    { ['b] Popover<'b> => id: id }
+    { ['b] Dialog<'b> => id: id; description: description }
+    { ['b] Sheet<'b> => id: 0.id; description: 0.description }
+    { ['b] AlertDialog<'b> => id: dialog.id; description: dialog.description }
 }

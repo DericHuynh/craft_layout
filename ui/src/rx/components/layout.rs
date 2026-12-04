@@ -216,7 +216,6 @@ impl<'b> Breadcrumb<'b> {
     pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, None)); self }
     /// The current page, its text following cells.
     pub fn current_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx) -> T + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(move |cx| f(cx).into())), icon: None }, None)); self }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl Default for Breadcrumb<'_> {
@@ -351,7 +350,6 @@ impl<'b> Pagination<'b> {
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
     pub fn compact(mut self) -> Self { self.compact = true; self }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl<'b> From<Pagination<'b>> for View<'b> {
@@ -427,7 +425,8 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
 }
 
 controls! {
-    { ['b] Header<'b> => id }
-    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => id }
-    { ['b] Pagination<'b> => id }
+    { ['b] Breadcrumb<'b> => label: label }
+    { ['b] Header<'b> => id: id }
+    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => id: id }
+    { ['b] Pagination<'b> => id: id; label: label }
 }

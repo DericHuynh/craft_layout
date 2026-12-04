@@ -5,7 +5,7 @@
 #![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::components::ButtonVariant;
-use craft_ui::rx::components::{AlertDialog, Button, Checkbox, with_recipe};
+use craft_ui::rx::components::{AlertDialog, Button, Checkbox};
 use craft_ui::exhaustive;
 use craft_ui::looks::{self, ButtonOptions};
 use craft_ui::name::Message;
@@ -95,7 +95,7 @@ impl Recipe<looks::Button> for TallExhaustive {
 fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>) -> View<'b> {
     let open = cx.input(true);
     column()
-        .child(with_recipe::<looks::Button>(recipe, move |_| {
+        .child(env::refine(env::Looks::<looks::Button>::KEY, recipe, move |_| {
             env::refine(env::Messages::<KitMessage>::KEY, French, move |_| column().child(Button::new(Text::fixed("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(Text::fixed("Supprimer ?"))).into())
         }))
         .child(Button::new(Text::fixed("Save")).id(Ids::Plain).primary())
@@ -317,7 +317,7 @@ fn token_families_come_from_the_theme() {
     let theme = Theme::light();
     assert_eq!((theme.space(SpaceToken::Md), theme.radius_of(RadiusToken::Md), theme.text_step(TextToken::Sm).size), (12.0, 6.0, 14.0));
     let app = Harness::rx(400.0, 200.0, |_| {
-        with_recipe::<looks::Button>(Spaced, |_| {
+        env::refine(env::Looks::<looks::Button>::KEY, Spaced, |_| {
             column()
                 .child(env::provide(env::Theme, Theme::light().with_space(SpaceToken::Xl, 40.0).into(), |_| Button::new(Text::fixed("Roomy")).id(TokenIds::Roomy).into()))
                 .child(Button::new(Text::fixed("Plain")).id(TokenIds::Plain))

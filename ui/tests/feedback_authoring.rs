@@ -5,7 +5,7 @@
 #![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::render::PaintOp;
-use craft_ui::rx::components::{Button, Checkbox, with_recipe};
+use craft_ui::rx::components::{Button, Checkbox};
 use craft_ui::prelude::*;
 use craft_ui::rx::button;
 use craft_ui::recipe::{Kit, Look, Recipe};
@@ -80,7 +80,7 @@ impl Recipe<looks::Button> for Toolbar {
 #[test]
 fn row06_one_definition_restyles_every_toolbar_button() {
     let app = Harness::rx(500.0, 200.0, |_| column()
-        .child(with_recipe::<looks::Button>(Toolbar, |_| row().gap_1()
+        .child(env::refine(env::Looks::<looks::Button>::KEY, Toolbar, |_| row().gap_1()
             .child(Button::new(Text::fixed("Cut")).id(Ids::Tool(0)))
             .child(Button::new(Text::fixed("Copy")).ghost().id(Ids::Tool(1)))
             .child(Button::new(Text::fixed("Paste")).primary().id(Ids::Tool(2)))
@@ -261,7 +261,7 @@ fn row14_a_skinned_checkbox_and_a_new_control_share_focus_behavior() {
         let on = cx.input(false);
         cx.effect(move |cx| cx[on], move |_, v| c.set(v));
         row().gap_4().p(px(20.0))
-            .child(with_recipe::<looks::Choice>(Square, move |_| Checkbox::new(on).label(Text::fixed("Notify me")).id(Ids::Plain).into()))
+            .child(env::refine(env::Looks::<looks::Choice>::KEY, Square, move |_| Checkbox::new(on).label(Text::fixed("Notify me")).id(Ids::Plain).into()))
             .child(view(|cx| swatch(cx, Ids::Accent)))
             .into()
     });

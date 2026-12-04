@@ -37,8 +37,6 @@ impl<'b> Rating<'b> {
     pub fn max(mut self, max: usize) -> Self { self.max = max; self }
     /// The color of chosen stars (the theme's yellow unless set).
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
-    /// Its accessible name ("Your rating").
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl<'b> From<Rating<'b>> for View<'b> {
@@ -106,7 +104,6 @@ pub struct Step { title: crate::rx::Text, description: Option<crate::rx::Text>, 
 
 impl Step {
     pub fn new(title: impl Into<crate::rx::Text>) -> Self { Step { title: title.into(), description: None, icon: None, disabled: false } }
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
     /// Shown in its marker instead of its number.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
     /// It cannot be chosen.
@@ -239,8 +236,6 @@ impl<'b> OtpInput<'b> {
     pub fn masked(mut self) -> Self { self.masked = true; self }
     /// Runs with the code when its last digit is typed or pasted.
     pub fn on_complete(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.complete = Some(Box::new(f)); self }
-    /// Its accessible name ("Verification code").
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 /// The digits of `text`, at most `length`: ASCII and full-width digits.
@@ -300,7 +295,8 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
 }
 
 controls! {
-    { ['b] Rating<'b> => id; disabled: disabled }
-    { ['b] Stepper<'b> => id; disabled: disabled }
-    { ['b] OtpInput<'b> => id }
+    { [] Step => description: description }
+    { ['b] Rating<'b> => id: id; disabled: disabled; label: label }
+    { ['b] Stepper<'b> => id: id; disabled: disabled }
+    { ['b] OtpInput<'b> => id: id; label: label }
 }

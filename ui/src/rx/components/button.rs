@@ -34,7 +34,7 @@ use crate::rx::{IntoView, Sub};
 /// let _ = Button::new(Text::fixed("Save")).with_size(Size::Large);
 /// ```
 pub struct Button<'b> {
-    label: crate::rx::Text,
+    label: Option<crate::rx::Text>,
     /// An icon before the label (alone: an icon button), as drawn and named.
     icon: Option<crate::components::Glyph>,
     /// A chevron after the label: it opens a menu.
@@ -73,14 +73,14 @@ impl<'b> Button<'b> {
     pub fn new(label: impl Into<crate::rx::Text>) -> Self {
         let label = label.into();
         let tooltip = label.tooltip_part();
-        Button { made_at: core::panic::Location::caller(), label, icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
+        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
     }
     /// A button with no words yet: one whose label follows cells
     /// ([`label_with`](Self::label_with)), or an icon named by its
     /// tooltip. An icon button with a fixed name is
     /// [`icon_only`](Self::icon_only).
     #[track_caller]
-    pub fn blank() -> Self { Button::new(crate::rx::Text::default()) }
+    pub fn blank() -> Self { Button { label: None, ..Button::new(crate::rx::Text::default()) } }
     /// An icon button, named by `message`: its accessible name and its
     /// tooltip (`Button::icon_only(IconName::Undo, EditMsg::Undo)`).
     #[track_caller]
@@ -123,7 +123,7 @@ impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, part, node_ref, id, made_at, style } = button;
         crate::rx::view(move |cx| {
-            let icon_only = icon.is_some() && text.is_empty() && label_with.is_none();
+            let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
             let look: Look = kit::<crate::looks::Button>(&options);
             let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
@@ -153,7 +153,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             }
             // The label keeps to one line, as the old button's.
             if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
-            else if !text.is_empty() { root = root.child(div().text_no_wrap().child(text.element())); }
+            else if let Some(text) = text.filter(|t| !t.is_empty()) { root = root.child(div().text_no_wrap().child(text.element())); }
             if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
             // An icon button always has a name: its tooltip's, else its icon's.
             match (icon_only, &tooltip, icon_name) {
@@ -183,7 +183,6 @@ pub struct Toggle<'b> { button: Button<'b>, checked: super::Binding<'b, bool> }
 
 impl<'b> Toggle<'b> {
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self { Toggle { button: Button::blank().ghost(), checked: checked.into_binding() } }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.button.label = text.into(); self }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
     pub fn outline(mut self) -> Self { self.button.outline = true; self }
 }
@@ -266,7 +265,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
 }
 
 controls! {
-    { ['b] Button<'b> => id; disabled: disabled }
-    { ['b] Toggle<'b> => button.id; disabled: button.disabled }
-    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id }
+    { ['b] Button<'b> => id: id; disabled: disabled; label: label }
+    { ['b] Toggle<'b> => id: button.id; disabled: button.disabled; label: button.label }
+    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id }
 }

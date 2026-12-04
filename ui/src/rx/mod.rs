@@ -31,21 +31,37 @@
 /// Implements [`Control`](components::Control) (and [`Disable`](components::Disable)) for components, by where each
 /// keeps its id (and its disabled rule).
 macro_rules! controls {
-    (@one [$($g:tt)*] $ty:ty => $($id:tt).+) => {
+    (@key [$($g:tt)*] $ty:ty, id, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Control for $ty {
             #[inline]
-            fn id_slot(&mut self) -> &mut Option<$crate::name::NameId> { &mut self.$($id).+ }
+            fn id_slot(&mut self) -> &mut Option<$crate::name::NameId> { &mut self.$($f).+ }
         }
     };
-    (@one [$($g:tt)*] $ty:ty => $($id:tt).+; disabled: $($dis:tt).+) => {
-        controls!(@one [$($g)*] $ty => $($id).+);
+    (@key [$($g:tt)*] $ty:ty, disabled, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Disable<'b> for $ty {
             #[inline]
-            fn disabled_slot(&mut self) -> &mut Option<$crate::rx::components::Prop<'b, bool>> { &mut self.$($dis).+ }
+            fn disabled_slot(&mut self) -> &mut Option<$crate::rx::components::Prop<'b, bool>> { &mut self.$($f).+ }
         }
     };
-    ($({ $($item:tt)* })*) => {
-        $(controls!(@one $($item)*);)*
+    (@key [$($g:tt)*] $ty:ty, label, $($f:tt).+) => {
+        impl<$($g)*> $crate::rx::components::Labeled for $ty {
+            #[inline]
+            fn label_slot(&mut self) -> &mut Option<$crate::rx::Text> { &mut self.$($f).+ }
+        }
+    };
+    (@key [$($g:tt)*] $ty:ty, description, $($f:tt).+) => {
+        impl<$($g)*> $crate::rx::components::Described for $ty {
+            #[inline]
+            fn description_slot(&mut self) -> &mut Option<$crate::rx::Text> { &mut self.$($f).+ }
+        }
+    };
+    // One slot, then the rest: the generics travel as one bracketed token.
+    (@one $gen:tt $ty:ty => $key:ident: $($f:tt).+ $(; $($rest:tt)*)?) => {
+        controls!(@key $gen $ty, $key, $($f).+);
+        $(controls!(@one $gen $ty => $($rest)*);)?
+    };
+    ($({ $gen:tt $ty:ty => $($slots:tt)* })*) => {
+        $(controls!(@one $gen $ty => $($slots)*);)*
     };
 }
 

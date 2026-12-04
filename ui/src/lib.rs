@@ -208,7 +208,7 @@ pub mod prelude {
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
     pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, out_of_flow, portal, Presence, row, show, span, Span, switch, text, view};
-    pub use crate::rx::components::{Binding, Control, Disable};
+    pub use crate::rx::components::{Binding, Control, Described, Disable, Labeled};
     pub use crate::rx::Text;
     pub use crate::env;
     pub use crate::rx::{look, with_design};
