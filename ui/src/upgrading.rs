@@ -23,9 +23,15 @@
 //!
 //! `Text::fixed("..")` is for tests, examples and prototypes: it is
 //! deprecated, so each use warns until allowed (`#![allow(deprecated)]` in
-//! a test file). `m` is `m`; `Checkbox::label` and the
-//! breadcrumb's steps take `Text` too. A button with no words yet is
+//! a test file). Components keep the `Text`, so a message label is found by
+//! its key and a button takes its tooltip from its message: the `.message`
+//! builders are gone (`Button::message(m)` is `Button::new(m)`,
+//! `Tag::message(m)` is `Tag::new(m)`, `.message(m)` on a toggle, checkbox
+//! or switch is `.label(m)`, `message_tab` is `tab`), and `Caption` is
+//! `Text` (`Caption::message(m)` is `m`). A button with no words yet is
 //! `Button::blank()`, an icon button `Button::icon_only(icon, message)`.
+//! `Harness::fixed_texts()` lists the `Text::fixed` words on screen: an
+//! app's identity test asserts it is empty.
 //!
 //! ## A helper that takes a child takes `impl IntoView`
 //!

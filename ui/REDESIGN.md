@@ -788,10 +788,13 @@ framework is never half-moved:
    converted from the compiler's own error spans: the gallery passes
    messages where it passed `&t(M::X)` and has no fixed text; tests,
    examples and the tracker app use `Text::fixed` with a file-level allow.
-   *5b, next:* components keep the `Text` rather than its words, so a
-   message label stays found by its key and follows a language change,
-   the `.message(..)` builders fold into `.label(..)`, and the identity
-   test reports `Text::fixed` by type.
+   *5b done 2026-12-04:* components keep the `Text` rather than its words
+   (a message label is found by its key; `aria_label` records a message's
+   key), the `.message(..)` builders folded into `new`/`.label`/`.tab`
+   (a button takes its tooltip from its message), `Caption` is gone, and
+   elements record where their words came from, so
+   `Harness::fixed_texts()` lists `Text::fixed` on screen and the
+   gallery's identity test asserts none ships.
 6. **Environment** (3.5): theme first (already reactive through
    `rx::env`), then strings, region, prefs, keymap, layout defaults.
 7. **Regions** (3.3): `for_each` over today's region machinery
