@@ -64,6 +64,7 @@ enum Ids {
     Before,
     Bar,
     Third,
+    Languages,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -2261,5 +2262,86 @@ mod otp_ring {
         app.type_text("12");
         let boxes = marked(&app);
         assert_eq!(boxes.len(), 1, "one box marked: {boxes:?}");
+    }
+}
+
+mod list {
+    //! GPUI's `List` and `SearchableList`: its pure parts (moving through
+    //! sections, searching) are unit tests in `rx::components::list`;
+    //! these drive the component.
+    use super::*;
+
+    fn languages(confirmed: Rc<std::cell::RefCell<Vec<&'static str>>>, searchable: bool) -> Harness {
+        Harness::rx(300.0, 400.0, move |cx| {
+            let selected = cx.input(None::<&'static str>);
+            let c = confirmed.clone();
+            let mut list = List::new(selected)
+                .sections(|_| vec![
+                    ListSection::titled(Text::fixed("Systems"), ["Rust", "Go", "Zig"]),
+                    ListSection::titled(Text::fixed("Scripting"), ["Ruby", "Python"]),
+                ])
+                .label(Text::fixed("Languages"))
+                .on_confirm(move |_, item| c.borrow_mut().push(item))
+                .id(Ids::Languages);
+            if searchable { list = list.searchable(); }
+            column().child(list).child(text(move |cx| Text::data(cx[selected].unwrap_or("none")))).id(Ids::Value).into()
+        })
+    }
+
+    fn selected(app: &Harness) -> String { app.texts().last().cloned().unwrap_or_default() }
+
+    #[test]
+    fn arrows_move_the_selection_across_sections_and_around() {
+        let mut app = languages(Default::default(), false);
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Languages"), "the list is one tab stop");
+        app.press(Key::Down);
+        assert_eq!(selected(&app), "Rust");
+        app.press(Key::Down);
+        app.press(Key::Down);
+        app.press(Key::Down);
+        assert_eq!(selected(&app), "Ruby", "into the next section");
+        app.press(Key::End);
+        assert_eq!(selected(&app), "Python");
+        app.press(Key::Down);
+        assert_eq!(selected(&app), "Rust", "around to the first");
+        app.press(Key::Up);
+        assert_eq!(selected(&app), "Python", "and back to the last");
+    }
+
+    #[test]
+    fn enter_and_a_click_confirm() {
+        let confirmed: Rc<std::cell::RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = languages(confirmed.clone(), false);
+        app.click("Go");
+        assert_eq!(selected(&app), "Go");
+        app.press(Key::Down);
+        app.press(Key::Enter);
+        assert_eq!(*confirmed.borrow(), ["Go", "Zig"]);
+    }
+
+    #[test]
+    fn a_search_keeps_matching_items_and_arrows_still_work() {
+        let mut app = languages(Default::default(), true);
+        app.press(Key::Tab);
+        app.type_text("ru");
+        assert!(app.exists("Rust") && app.exists("Ruby"));
+        assert!(!app.exists("Go") && !app.exists("Python"));
+        app.press(Key::Down);
+        assert_eq!(selected(&app), "Rust", "from the search field");
+        app.press(Key::Down);
+        assert_eq!(selected(&app), "Ruby");
+        app.type_text("xyz");
+        assert!(app.exists("No matches"));
+    }
+
+    #[test]
+    fn it_is_a_listbox_of_options_with_one_selected() {
+        let mut app = languages(Default::default(), false);
+        app.click("Zig");
+        let options: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Option).collect();
+        assert_eq!(options.len(), 5);
+        let chosen: Vec<_> = options.iter().filter(|n| n.selected == Some(true)).map(|n| n.name.clone()).collect();
+        assert_eq!(chosen, ["Zig"]);
     }
 }

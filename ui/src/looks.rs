@@ -558,7 +558,7 @@ impl Recipe<List> for Kit {
         let row = |look: Look| look.items_center().gap_2().h_8().px_2().rounded_md().text_sm().disabled(|s| s.opacity(0.5));
         match part {
             ListPart::MenuItem => row(look).hover(|s| s.bg(c.accent).text_color(c.accent_foreground)).focus(|s| s.bg(c.accent).text_color(c.accent_foreground)),
-            ListPart::Option => row(look).hover(|s| s.bg(c.accent)).focus(|s| s.bg(c.accent)),
+            ListPart::Option => row(look).hover(|s| s.bg(c.accent)).focus(|s| s.bg(c.accent)).selected(|s| s.bg(c.accent).font_medium()),
             ListPart::ItemIcon => look.text_color(c.muted_foreground),
             ListPart::Separator => look.h_px().bg(c.border),
             ListPart::Label => look.px_2().py_1p5().text_xs().font_medium().text_color(c.muted_foreground),

@@ -15,6 +15,7 @@ use craft_ui::rx;
 enum Ids {
     Filter,
     Tickets,
+    Teams,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -33,6 +34,12 @@ pub enum ListsMsg in lists_msg_views {
     Review => "Review",
     Backlog => "Backlog",
     Longer => "Has a longer description, so this row is taller than its neighbors and the list measures it.",
+    Teams => "Teams",
+    TeamsHint => "Sections, a search, arrows that move across sections and around the ends.",
+    Product => "Product",
+    Engineering => "Engineering",
+    Chosen => "Chosen",
+    NoneChosen => "No team chosen",
 }
 }
 
@@ -79,6 +86,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
+        .child(teams(cx))
         .child(
             card()
                 .child(
@@ -89,6 +97,26 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 )
                 .child(list),
         )
+        .into()
+}
+
+/// A sectioned, searchable list of teams.
+fn teams<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{List, ListSection};
+    let chosen = cx.input(Some(Team::Design));
+    let list = List::labeled(chosen, |_, team: &Team| team.clone())
+        .sections(|_| alloc::vec![
+            ListSection::titled(M::Product, [Team::Design, Team::Growth, Team::Research]),
+            ListSection::titled(M::Engineering, [Team::Platform, Team::Infra, Team::Support]),
+        ])
+        .searchable()
+        .label(M::Teams)
+        .id(Ids::Teams);
+    card()
+        .child(card_title(M::Teams, caption(rx::label(M::TeamsHint))))
+        .child(rx::div().max_w(px(360.0)).child(list))
+        .child(caption(rx::text(move |cx| match cx[chosen].clone() { Some(team) => Text::from(team), None => Text::from(M::NoneChosen) })))
         .into()
 }
 
