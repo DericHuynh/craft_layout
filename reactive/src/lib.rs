@@ -931,17 +931,17 @@ pub const fn __sum(widths: &[u32]) -> u32 {
 /// Which key is chosen, as Solid's `createSelector`: `selected.is(cx, &id)`
 /// in each of a list's rows, and when the choice moves only the rows of
 /// the old and the new key run again, not every row. Made with
-/// [`Cx::selector`] or [`Scoped::selector`](crate::Scoped::selector).
+/// [`Cx::which`] or [`Scoped::which`](crate::Scoped::which).
 ///
 /// A row reading `is(key)` tracks one of 64 aspect bits, the key's hash's;
 /// keys sharing a bit wake each other (they compare again and find nothing
 /// changed).
-pub struct Selector<'h, 's, K> { chosen: &'h Input<'s, K> }
+pub struct Which<'h, 's, K> { chosen: &'h Input<'s, K> }
 
-impl<K> Clone for Selector<'_, '_, K> { fn clone(&self) -> Self { *self } }
-impl<K> Copy for Selector<'_, '_, K> {}
+impl<K> Clone for Which<'_, '_, K> { fn clone(&self) -> Self { *self } }
+impl<K> Copy for Which<'_, '_, K> {}
 
-impl<'h, 's, K: PartialEq + core::hash::Hash> Selector<'h, 's, K> {
+impl<'h, 's, K: PartialEq + core::hash::Hash> Which<'h, 's, K> {
     /// Whether `key` is the one chosen; in a rule, it runs again when
     /// `key` becomes or stops being chosen.
     pub fn is(&self, cx: &Cx<'s, '_>, key: &K) -> bool {
@@ -951,7 +951,7 @@ impl<'h, 's, K: PartialEq + core::hash::Hash> Selector<'h, 's, K> {
     pub fn get<'a>(&self, cx: &'a Cx<'s, '_>) -> &'a K { cx.read(self.chosen, true) }
 }
 
-/// The aspect bit a [`Selector`]'s key reads.
+/// The aspect bit a [`Which`]'s key reads.
 fn key_bit<K: core::hash::Hash + ?Sized>(key: &K) -> Aspects {
     // FNV-1a: small, and spreads small integer keys over the bits.
     struct Fnv(u64);
@@ -981,9 +981,9 @@ impl<'s, H: Write<'s> + ?Sized> Write<'s> for Masked<'_, H> {
     fn value_mut(&self) -> *mut H::Value { self.handle.value_mut() }
 }
 
-/// The effect a [`Selector`] runs: the new choice, written as the old
+/// The effect a [`Which`] runs: the new choice, written as the old
 /// key's and the new key's bits.
-fn select<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Input<'s, K>, new: K) {
+fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Input<'s, K>, new: K) {
     let old = cx.read(chosen, false);
     if *old == new { return; }
     let bits = key_bit(old) | key_bit(&new);
@@ -2103,12 +2103,12 @@ impl<'s, 'env> Cx<'s, 'env> {
         keyed.cells(key)
     }
 
-    /// The key `source` chooses, read per key ([`Selector`]): a list's
+    /// The key `source` chooses, read per key ([`Which`]): a list's
     /// rows ask `is(cx, &id)`, and a new choice runs two rows, not all.
-    pub fn selector<K: PartialEq + Clone + core::hash::Hash + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> K + 's) -> Selector<'s, 's, K> {
+    pub fn which<K: PartialEq + Clone + core::hash::Hash + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> K + 's) -> Which<'s, 's, K> {
         let chosen = self.input(source(self));
-        self.effect(source, move |cx, new| select(cx, chosen, new));
-        Selector { chosen }
+        self.effect(source, move |cx, new| choose(cx, chosen, new));
+        Which { chosen }
     }
 
     /// Creates a derived cell and computes it once.

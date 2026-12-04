@@ -12,7 +12,7 @@
 //! | Translations, language packs, the kit's German, foreign enums | `GermanM`, `GermanPrio`, `German` (`language_pack!`), `messages_for!` |
 //! | Names: ids, groups, peers, containers, preferences, actions | `names!` (`Ids`, `Card`, `Hint`, `Pane`, `Density`, `Act`) |
 //! | Actions and keys | `Act` (`Action`, `NamedAction`), `keymap::bind/rebind`, `Element::shortcut`, `cx.enable` |
-//! | State | `cx.input`, `cx.derive`, `cx.derive_in_place`, `cx.effect`, `cx.transaction`, `cx.set`, `cx.selector`, `HostCell`, `Binding::split`, `lens` |
+//! | State | `cx.input`, `cx.derive`, `cx.derive_in_place`, `cx.effect`, `cx.transaction`, `cx.set`, `cx.which`, `HostCell`, `Binding::split`, `lens` |
 //! | Models | `Task`, `Owner` (`model!`, nested `#[model]`), `cx.model`, `cx.entry`, field handles |
 //! | Collections and queries | `cx.keyed`, `insert/remove/get/iter/len`, `filter`, `sort_by`, `select`, `partition`, `count`, `sum`, `distinct`, `group_by`, `window`, `first`, `map`, `join`, `rows` |
 //! | Views and regions | `column/row/div/grid`, tuple `children`, `spacer`, `label`, `text`, `text_of`, `show`, `switch`, `for_each`, `for_each_in`, `id_scope`, `portal`, `view` |
@@ -512,8 +512,8 @@ fn mechanics<'b>(cx: &mut Ui<'b>, w: Workspace<'b>) -> View<'b> {
         *out = now;
         true
     });
-    // A selector: rows ask "is it me?", and a new choice runs two rows.
-    let current = cx.selector(move |cx| cx[w.section]);
+    // A which: rows ask "is it me?", and a new choice runs two rows.
+    let current = cx.which(move |cx| cx[w.section]);
     // A lens: a cell's field as a binding of its own.
     let first = cx.entry(w.tasks, 1);
     let title = cx.alloc(lens(first, |t: &Task| &t.title, |t: &mut Task| &mut t.title));

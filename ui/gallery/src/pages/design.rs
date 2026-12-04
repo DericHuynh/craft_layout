@@ -213,7 +213,7 @@ struct Env<'b> {
     whole: &'b rx::Input<'static, bool>,
     /// The selection, read per shape: a new selection runs the old and
     /// the new shape's rules alone.
-    selected: rx::Selector<'b, u32>,
+    selected: rx::Which<'b, u32>,
     /// The drag in progress.
     drag: Cell<Option<Drag>>,
     undo: RefCell<Vec<Snapshot>>,
@@ -261,7 +261,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let env: &'b Env<'b> = {
         let doc = cx.model(doc);
         let whole = cx.input(false);
-        let selected = cx.selector(move |cx| cx[doc.selected]);
+        let selected = cx.which(move |cx| cx[doc.selected]);
         cx.alloc(Env { doc, shapes, whole, selected, drag: Cell::new(None), undo: RefCell::new(Vec::new()), redo: RefCell::new(Vec::new()), runs: Default::default(), live: Default::default() })
     };
     rx::div()
@@ -429,7 +429,7 @@ fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c
     })
 }
 
-/// Whether shape `id` is selected: through the selector, which wakes the
+/// Whether shape `id` is selected: through the which, which wakes the
 /// old and the new selection alone, or (`whole`) through the whole
 /// document, which wakes every shape.
 fn is_selected(cx: &rx::Ctx, env: &Env, id: u32) -> bool {

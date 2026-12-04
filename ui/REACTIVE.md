@@ -715,7 +715,7 @@ The gallery's Design page (a canvas editor) logged what got in the way in
   id); cx[p.children].push(new);` marks `children` alone. The cells borrow
   the scratch and go with it; `cx.entry` keeps its cells as long as the
   scope, so it is for rows.
-- **A selection over many rows:** `let selected = cx.selector(move |cx|
+- **A selection over many rows:** `let selected = cx.which(move |cx|
   cx[doc.selected]);` then `selected.is(cx, &id)` in each row. A new
   selection runs the old and the new row's rules (and any sharing their
   aspect bit, 1 in 64), not every row's, as Solid's `createSelector`.

@@ -431,14 +431,14 @@ fn an_owner_runs_before_the_scopes_it_may_dispose() {
     });
 }
 
-/// A selector wakes the rows of the old and the new choice alone.
+/// A which wakes the rows of the old and the new choice alone.
 #[test]
 fn a_selector_runs_the_old_and_the_new_row_alone() {
     let runs: Vec<Cell<u32>> = (0..20).map(|_| Cell::new(0)).collect();
     root(|cx| {
         let runs = &runs;
         let chosen = cx.input(3u32);
-        let selected = cx.selector(move |cx| cx[chosen]);
+        let selected = cx.which(move |cx| cx[chosen]);
         let rows: Vec<_> = (0..20u32).map(|id| cx.derive(move |cx| { runs[id as usize].set(runs[id as usize].get() + 1); selected.is(cx, &id) })).collect();
         macro_rules! shown { ($cx:expr) => { rows.iter().map(|r| $cx[*r]).collect::<Vec<_>>() } }
         assert_eq!(shown!(cx).iter().filter(|b| **b).count(), 1);
