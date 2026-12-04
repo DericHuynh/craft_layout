@@ -1045,9 +1045,12 @@ framework is never half-moved:
     select whose names are not plural categories as `select!` (terms in
     resource files were already resolved there). Tests:
     `tests/translations.rs`, `tests/catalogs.rs`, the strings crate's.
-    *Left in 12:* the rest of the table-driven macro (encode, decode and
-    arguments are still a `match` arm per variant; English is already a
-    table row).
+    *12f done 2026-12-04 (the table-driven macro):* a message's key and its
+    arguments come from one arm per variant (`__parts`: each argument's
+    part of the key and its `Arg`), the key's shape from the schema table
+    (`strings::encode_key` with `__names`). Decoding stays an arm per
+    variant: building a typed variant from text needs its types, which a
+    table cannot hold. Step 12 is complete.
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075

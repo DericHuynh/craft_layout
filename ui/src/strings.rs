@@ -853,7 +853,14 @@ macro_rules! messages {
             /// position, and a struct variant's by field name too.
             #[doc(hidden)]
             pub fn __args(&self) -> $crate::__private::Vec<$crate::strings::Arg> {
-                $crate::__messages_arms!(@args self; $name; []; $( [$variant $( ( $($t),* ) )? $( { $($fname),* } )?] )*)
+                self.__parts().into_iter().map(|(_, arg)| arg).collect()
+            }
+
+            /// Each argument: its part of the key, and as a translation
+            /// reads it.
+            #[doc(hidden)]
+            pub fn __parts(&self) -> $crate::__private::Vec<($crate::__private::String, $crate::strings::Arg)> {
+                $crate::__messages_arms!(@parts self; $name; []; $( [$variant $( ( $($t),* ) )? $( { $($fname),* } )?] )*)
             }
 
             /// The name of this message's variant.
@@ -967,7 +974,9 @@ macro_rules! messages {
             }
 
             fn encode(&self) -> $crate::__private::String {
-                $crate::__messages_arms!(@encode self; $name; []; $( [$variant $( ( $($t),* ) )? $( { $($fname),* } )?] )*)
+                let variant = self.__variant();
+                let encoded: $crate::__private::Vec<$crate::__private::String> = self.__parts().into_iter().map(|(key, _)| key).collect();
+                $crate::strings::encode_key(Self::NAMESPACE, variant, $name::__names(variant), &encoded)
             }
 
             fn decode(key: &str) -> ::core::option::Option<Self> {
@@ -1025,48 +1034,25 @@ macro_rules! __messages_ns {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __messages_arms {
-    (@encode $e:expr; $name:ident; [$($arms:tt)*];) => {
+    // Each argument of a message: its part of the key, and as a
+    // translation reads it. Keys and arguments are both made from these.
+    (@parts $e:expr; $name:ident; [$($arms:tt)*];) => {
         match $e { $($arms)* }
     };
-    (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
-        $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v => $crate::__private::format!("{}::{}", $name::NAMESPACE, ::core::stringify!($v)),]; $($rest)*)
+    (@parts $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
+        $crate::__messages_arms!(@parts $e; $name; [$($arms)* $name::$v => $crate::__private::Vec::new(),]; $($rest)*)
     };
-    (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
-        $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v { $($f: $f),* } => {
-            let fields: &[$crate::__private::String] = &[$($crate::__private::format!("{}: {}", ::core::stringify!($f), $crate::strings::MessageArg::encode($f))),*];
-            $crate::__private::format!("{}::{} {{ {} }}", $name::NAMESPACE, ::core::stringify!($v), fields.join(", "))
-        },]; $($rest)*)
+    (@parts $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
+        $crate::__messages_arms!(@parts $e; $name; [$($arms)* $name::$v { $($f: $f),* } => $crate::__private::Vec::from([$(($crate::strings::MessageArg::encode($f), $crate::strings::Arg::named(::core::stringify!($f), $f))),*]),]; $($rest)*)
     };
-    (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
-        $crate::__messages_arms!(@encode_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
+    (@parts $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
+        $crate::__messages_arms!(@parts_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
     };
-    (@encode_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; []; [$($b:ident)*]; [$($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v($($b),*) => {
-            let args: &[$crate::__private::String] = &[$($crate::strings::MessageArg::encode($b)),*];
-            $crate::__private::format!("{}::{}({})", $name::NAMESPACE, ::core::stringify!($v), args.join(", "))
-        },]; $($rest)*)
+    (@parts_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; []; [$($b:ident)*]; [$($pool:ident)*]; $($rest:tt)*) => {
+        $crate::__messages_arms!(@parts $e; $name; [$($arms)* $name::$v($($b),*) => $crate::__private::Vec::from([$(($crate::strings::MessageArg::encode($b), $crate::strings::Arg::of($b))),*]),]; $($rest)*)
     };
-    (@encode_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@encode_tuple $e; $name; [$($arms)*]; $v; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
-    };
-
-    (@args $e:expr; $name:ident; [$($arms:tt)*];) => {
-        match $e { $($arms)* }
-    };
-    (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
-        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v => $crate::__private::Vec::new(),]; $($rest)*)
-    };
-    (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
-        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v { $($f: $f),* } => $crate::__private::Vec::from([$($crate::strings::Arg::named(::core::stringify!($f), $f)),*]),]; $($rest)*)
-    };
-    (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
-        $crate::__messages_arms!(@args_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
-    };
-    (@args_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; []; [$($b:ident)*]; [$($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v($($b),*) => $crate::__private::Vec::from([$($crate::strings::Arg::of($b)),*]),]; $($rest)*)
-    };
-    (@args_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@args_tuple $e; $name; [$($arms)*]; $v; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
+    (@parts_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
+        $crate::__messages_arms!(@parts_tuple $e; $name; [$($arms)*]; $v; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
     };
 
     (@decode $variant:ident; $args:ident; $name:ident; $v:ident) => {
@@ -1289,6 +1275,17 @@ macro_rules! __translations {
 pub fn same_case(a: &str, b: &str) -> bool {
     let keep = |c: &char| *c != '-' && *c != '_';
     a.chars().filter(keep).map(|c| c.to_ascii_lowercase()).eq(b.chars().filter(keep).map(|c| c.to_ascii_lowercase()))
+}
+
+/// A message's key from its namespace, variant, field names (a struct
+/// variant's; else empty) and its arguments' encoded parts:
+/// `Ns::Variant`, `Ns::Variant(a, b)`, `Ns::Variant { f: a }`.
+#[doc(hidden)]
+pub fn encode_key(namespace: &str, variant: &str, names: &[&str], encoded: &[String]) -> String {
+    if encoded.is_empty() { return alloc::format!("{namespace}::{variant}"); }
+    if names.is_empty() { return alloc::format!("{namespace}::{variant}({})", encoded.join(", ")); }
+    let fields: Vec<String> = names.iter().zip(encoded).map(|(name, part)| alloc::format!("{name}: {part}")).collect();
+    alloc::format!("{namespace}::{variant} {{ {} }}", fields.join(", "))
 }
 
 /// A plural category by its name in `plural!` (`one`, `other`).
