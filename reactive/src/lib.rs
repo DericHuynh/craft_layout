@@ -540,6 +540,9 @@ struct Graph<'s, 'env> {
 
 const NO_OWNER: u32 = u32::MAX;
 
+/// A collection entry with no graph node yet ([`Slot::node`]).
+const NO_NODE: u32 = u32::MAX;
+
 #[derive(Clone, Copy)]
 struct Owned {
     ptr: *mut u8,
@@ -1365,7 +1368,7 @@ impl<'s, K, V> OwnedNodes for Keyed<'s, K, V> {
         // SAFETY: read when the owning scope is freed: nothing else runs.
         let inner = unsafe { &*self.inner.get() };
         let mut nodes = alloc::vec![self.structure, self.changes];
-        nodes.extend(inner.slots.iter().map(|slot| slot.node));
+        nodes.extend(inner.slots.iter().map(|slot| slot.node.get()).filter(|&node| node != NO_NODE));
         nodes.extend(self.absent.borrow().values().copied());
         nodes.extend(self.driver);
         nodes
@@ -1491,7 +1494,7 @@ impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
             None => {
                 let node = self.ops.node_for(&key);
                 let slot = self.slots.len() as u32;
-                self.slots.push(Slot { node, key: key.clone(), value: None });
+                self.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
                 self.index.insert(key, slot);
                 slot
             }
@@ -1532,11 +1535,11 @@ impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
         let structural = value.is_none() != self.slots[slot as usize].value.is_none();
         self.touch(slot, structural);
         let entry = &mut self.slots[slot as usize];
-        self.ops.store(entry.node, &mut entry.value, value);
+        self.ops.store(entry.node.get(), &mut entry.value, value);
     }
 
     fn touch(&mut self, slot: u32, structural: bool) {
-        self.ops.changed(self.slots[slot as usize].node);
+        self.ops.changed(self.slots[slot as usize].node.get());
         self.any = true;
         self.structural |= structural;
         // SAFETY: folds are owned by the context and outlive the collection's use.
@@ -1654,7 +1657,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
     fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
         let source = cx.keyed_read(self.source);
         let entry = &source.slots[slot as usize];
-        cx.read_node(entry.node);
+        cx.read_node(cx.entry_node(entry));
         let new = entry.value.as_ref().and_then(|value| (self.map)(cx, &entry.key, value));
         // SAFETY: an entry runs only inside its driver's run: it is queued
         // whenever it leaves the clean state, and every read of the output
@@ -1708,7 +1711,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
             }
             // SAFETY: as in `EntryRule::run`.
             let out = unsafe { &mut *self.out.inner.get() };
-            out.slots.push(Slot { node, key: key.clone(), value: None });
+            out.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
             out.index.insert(key, slot);
         }
         // Run the queued entries; a check-marked one may turn out clean.
@@ -1779,7 +1782,11 @@ struct KeyedInner<'s, K, V> {
 /// One key's entry. A removed key keeps its slot (and node), reused if the
 /// key returns.
 struct Slot<K, V> {
-    node: u32,
+    /// The entry's graph node: in an app's collection, made when a rule
+    /// first reads this key (`NO_NODE` until then, so an entry read only
+    /// by iteration, a count or a selection has none); in a projection's,
+    /// made with the entry.
+    node: core::cell::Cell<u32>,
     key: K,
     value: Option<V>,
 }
@@ -2326,7 +2333,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// A collection key's value as this read sees it.
     #[inline]
     fn slot_value<'a, K, V>(&'a self, slot: &'a Slot<K, V>, holding: bool) -> Option<&'a V> {
-        if holding && let Some(held) = self.graph.borrow().held.get(&slot.node) {
+        if holding && let Some(held) = self.graph.borrow().held.get(&slot.node.get()) {
             // SAFETY: a key's held copy is its `Option<V>`, live while held
             // (see `release`).
             return unsafe { &*(held.ptr as *const Option<V>) }.as_ref();
@@ -2843,7 +2850,9 @@ impl<'s, 'env> Cx<'s, 'env> {
         // SAFETY: `&mut self` means no shared reference into any value is
         // alive; the storage lives as long as the context.
         let inner = unsafe { &mut *keyed.inner.get() };
-        graph.write(inner.slots[slot as usize].node, aspects);
+        // An entry no rule has read has no node, and no reader to mark.
+        let node = inner.slots[slot as usize].node.get();
+        if node != NO_NODE { graph.write(node, aspects); }
         graph.write(keyed.changes, ALL);
         if structural { graph.write(keyed.structure, ALL); }
         // SAFETY: folds are owned by the context and outlive the collection's use.
@@ -2860,10 +2869,12 @@ impl<'s, 'env> Cx<'s, 'env> {
             Some(&slot) => slot,
             None => {
                 let adopted = keyed.absent.borrow_mut().remove(&key);
-                let node = adopted.unwrap_or_else(|| self.add_node(Kind::Input));
+                // A node only if a rule read the key while absent; else one
+                // when a rule first reads it.
+                let node = adopted.unwrap_or(NO_NODE);
                 let inner = unsafe { &mut *keyed.inner.get() };
                 let slot = inner.slots.len() as u32;
-                inner.slots.push(Slot { node, key: key.clone(), value: None });
+                inner.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
                 inner.index.insert(key, slot);
                 slot
             }
@@ -2929,9 +2940,13 @@ impl<'s, 'env> Cx<'s, 'env> {
         match inner.index.get(key) {
             Some(&slot) => {
                 let entry = &inner.slots[slot as usize];
+                // Outside a rule there is nothing to track: an entry with no
+                // node keeps none.
+                if entry.node.get() == NO_NODE && self.graph.borrow().runs.is_empty() { return self.slot_value(entry, self.holding()); }
                 // A removed key keeps its slot; reinserting writes its node.
-                self.refresh(entry.node);
-                self.track(entry.node, aspects);
+                let node = self.entry_node(entry);
+                self.refresh(node);
+                self.track(node, aspects);
                 self.slot_value(entry, self.holding())
             }
             None => {
@@ -3100,6 +3115,16 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     fn new_node(&self) -> u32 {
         self.graph.borrow_mut().add(Kind::Input)
+    }
+
+    /// A collection entry's node, made the first time a rule reads it.
+    #[inline]
+    fn entry_node<K, V>(&self, slot: &Slot<K, V>) -> u32 {
+        let node = slot.node.get();
+        if node != NO_NODE { return node; }
+        let node = self.new_node();
+        slot.node.set(node);
+        node
     }
 
     /// Makes `node` a cell computed by `flag`, reading `index`.

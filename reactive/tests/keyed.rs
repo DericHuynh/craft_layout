@@ -549,3 +549,29 @@ fn changed_since_lists_each_changed_key_once() {
         assert_eq!(cx[last], Some(vec![0]));
     });
 }
+
+/// An entry gets a graph node only when a rule reads it: inserting,
+/// iterating, counting and reading outside a rule make none, and a rule
+/// reading one key follows that key's writes from then on.
+#[test]
+fn an_entry_gets_a_node_when_a_rule_first_reads_it() {
+    craft_reactive::root(|cx| {
+        let keyed = cx.keyed::<u32, u64>();
+        let before = cx.__node_count();
+        for k in 0..1000 { cx.insert(keyed, k, k as u64); }
+        let total = cx.derive(move |cx| cx.iter(keyed).map(|(_, v)| *v).sum::<u64>());
+        assert_eq!(cx[total], 499_500);
+        assert_eq!(cx.get(keyed, &7), Some(&7));
+        assert_eq!(cx.__node_count() - before, 1, "the sum's own node, none per entry");
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let r = runs.clone();
+        let seven = cx.derive(move |cx| { r.set(r.get() + 1); *cx.get(keyed, &7).unwrap() * 2 });
+        assert_eq!((cx[seven], runs.get()), (14, 1));
+        assert_eq!(cx.__node_count() - before, 3, "the reader and key 7's node");
+        cx.insert(keyed, 8, 0);
+        assert_eq!((cx[seven], runs.get()), (14, 1), "another key: not run");
+        cx.insert(keyed, 7, 10);
+        assert_eq!((cx[seven], runs.get()), (20, 2), "its key: run");
+        assert_eq!(cx[total], 499_500 - 7 - 8 + 10);
+    });
+}
