@@ -721,7 +721,7 @@ fn a_sheet_slides_from_its_edge_and_a_hover_card_waits() {
             .child(Button::new(Text::fixed("Filters")).id(Over::Open).on_click(move |cx| cx[open] = true))
             .child(HoverCard::new(div().id(Over::Person).child(rx::label(Text::fixed("Grace"))), |_| rx::label(Text::fixed("Compiler pioneer")).into()))
             .child(div().id(Over::Away).w(px(40.0)).h(px(20.0)))
-            .child(Sheet::new(open).edge(Edge::Right).size(300.0).title(Text::fixed("Filters")).content(|_| div().id(Over::Body).child(rx::label(Text::fixed("Status"))).into()))
+            .child(Sheet::new(open).edge(Edge::Right).size(px(300.0)).title(Text::fixed("Filters")).content(|_| div().id(Over::Body).child(rx::label(Text::fixed("Status"))).into()))
             .into()
     })).into());
     app.click(Over::Open);

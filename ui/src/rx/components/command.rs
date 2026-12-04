@@ -90,7 +90,7 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
             let commands: &'b [Command<'b>] = cx.alloc(commands);
             let sections: &'b [ListSection<usize>] = cx.alloc(sections);
             let this = cx.this();
-            let mut dialog = super::Dialog::new(open).width(520.0).not_closable().keyboard(true)
+            let mut dialog = super::Dialog::new(open).width(crate::style::px(520.0)).not_closable().keyboard(true)
                 .label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Commands)))
                 .content(move |cx| {
                     // Each opening starts with an empty search and the first

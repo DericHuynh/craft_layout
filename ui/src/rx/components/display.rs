@@ -437,7 +437,7 @@ impl<'b> DescriptionList<'b> {
     pub fn columns(mut self, columns: usize) -> Self { self.columns = columns.max(1); self }
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
-    pub fn label_width(mut self, width: f32) -> Self { self.label_width = width; self }
+    pub fn label_width(mut self, width: crate::style::Px) -> Self { self.label_width = width.0; self }
 }
 
 impl Default for DescriptionList<'_> {

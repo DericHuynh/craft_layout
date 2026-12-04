@@ -150,8 +150,8 @@ fn table<'b>() -> rx::View<'b> {
             .child(card_title(M::TableTitle, caption(rx::label(M::TableHint))))
             .child(rx::div().h(px(320.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(Table::new(tickets).label(M::Tickets).id(Ids::TicketTable)
-                    .column(Column::new(M::TicketColumn, |_, n: &u32| M::Number(format!("{n:05}"))).sort_by_key(|n: &u32| *n).width(120.0).width_range(80.0, 240.0))
-                    .column(Column::new(M::TeamColumn, |_, n: &u32| TEAMS[*n as usize % TEAMS.len()].clone()).sort_by_key(|n: &u32| *n as usize % TEAMS.len()).width(160.0))
+                    .column(Column::new(M::TicketColumn, |_, n: &u32| M::Number(format!("{n:05}"))).sort_by_key(|n: &u32| *n).width(px(120.0)).width_range(px(80.0), px(240.0)))
+                    .column(Column::new(M::TeamColumn, |_, n: &u32| TEAMS[*n as usize % TEAMS.len()].clone()).sort_by_key(|n: &u32| *n as usize % TEAMS.len()).width(px(160.0)))
                     .column(Column::view(M::StatusColumn, move |cx, n: &rx::Entry<'_, u32, u32>| {
                         let n = *n.key();
                         match n % 4 {
@@ -160,7 +160,7 @@ fn table<'b>() -> rx::View<'b> {
                             2 => Tag::new(status(n)).warning().into(),
                             _ => Tag::new(status(n)).into(),
                         }
-                    }).sort_by_key(|n: &u32| n % 4).width(140.0))))
+                    }).sort_by_key(|n: &u32| n % 4).width(px(140.0)))))
             .into()
     })
 }

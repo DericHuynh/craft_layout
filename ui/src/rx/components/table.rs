@@ -64,9 +64,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     /// Sortable by the key `by` gives a row.
     pub fn sort_by_key<S: Ord>(self, by: impl Fn(&V) -> S + 'b) -> Self { self.sort_by(move |a, b| by(a).cmp(&by(b))) }
     /// Its starting width.
-    pub fn width(mut self, width: f32) -> Self { self.width = width; self }
+    pub fn width(mut self, width: crate::style::Px) -> Self { self.width = width.0; self }
     /// The widths a drag may give it (its starting width stays as given).
-    pub fn width_range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max.max(min); self }
+    pub fn width_range(mut self, min: crate::style::Px, max: crate::style::Px) -> Self { self.min = min.0; self.max = max.0.max(min.0); self }
     /// Where its cells' content sits across it (`Align::End` for
     /// numbers); at its start by default.
     pub fn align(mut self, align: Align) -> Self { self.align = align; self }

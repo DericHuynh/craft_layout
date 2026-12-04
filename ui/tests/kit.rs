@@ -973,7 +973,7 @@ mod dialog {
 
     #[test]
     fn the_popup_is_centered_by_default() {
-        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Centered")).width(400.0).centered().into());
+        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Centered")).width(px(400.0)).centered().into());
         p.set(true);
         let panel = p.app.bounds(Ids::D);
         assert!((panel.x + panel.width / 2.0 - 400.0).abs() < 1.0, "{panel:?}");
@@ -983,7 +983,7 @@ mod dialog {
     // gpui-component: dialog/dialog.rs
     #[test]
     fn a_dialog_larger_than_the_window_stays_inside_it() {
-        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Wide")).width(1400.0).into());
+        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Wide")).width(px(1400.0)).into());
         p.set(true);
         let panel = p.app.bounds(Ids::D);
         assert!(panel.x >= 0.0 && panel.x + panel.width <= 800.0, "{panel:?}");
@@ -2468,7 +2468,7 @@ mod combobox {
             let value = cx.input(initial.clone());
             cx.effect(move |cx| o.get(cx), move |cx, set| if let Some(v) = set { cx[value] = v });
             column().p_4().gap_2()
-                .child(Select::new(value).id(Ids::Fruit).items(FRAMEWORKS.to_vec()).searchable(searchable).cleanable().placeholder(Text::fixed("Select frameworks")))
+                .child(Select::new(value).id(Ids::Fruit).items(FRAMEWORKS.to_vec()).searchable(searchable).clearable().placeholder(Text::fixed("Select frameworks")))
                 .child(Button::new(Text::fixed("After")).id(Ids::After))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()
@@ -2857,7 +2857,7 @@ mod resizable {
             let (r, w) = (resized.clone(), width.clone());
             column().p_0().child(div().style_with(move |cx, s| s.w(px(w.get(cx)))).h(px(100.0))
                 .child(Resizable::horizontal()
-                    .panel(ResizablePanel::new(div().id(Ids::Left).size_full()).size(200.0).range(100.0, 300.0).fixed())
+                    .panel(ResizablePanel::new(div().id(Ids::Left).size_full()).size(px(200.0)).range(100.0, 300.0).fixed())
                     .panel(ResizablePanel::new(div().id(Ids::Right).size_full()))
                     .on_resize(move |_, sizes| r.borrow_mut().push(sizes.to_vec()))))
                 .into()
@@ -3504,8 +3504,8 @@ mod table {
             let a = activated.clone();
             column().size_full()
                 .child(div().h(px(300.0)).child(Table::new(people).label(Text::fixed("People")).selected(selected)
-                    .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(40.0).width_range(80.0, 1200.0))
-                    .column(Column::new(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(300.0).width_range(20.0, 120.0))
+                    .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(px(40.0)).width_range(px(80.0), px(1200.0)))
+                    .column(Column::new(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(px(300.0)).width_range(px(20.0), px(120.0)))
                     .column(Column::view(Text::fixed("Badge"), |_, p: &craft_ui::rx::Entry<'_, u32, Person>| text(move |cx| Text::data(if cx[p].age > 60 { "senior" } else { "" })).into()))
                     .on_activate(move |cx, id| a.borrow_mut().push(cx.get(people, id).map_or("", |p| p.name)))))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[selected]))).id(Ids::Value))

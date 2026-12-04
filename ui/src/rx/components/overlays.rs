@@ -117,7 +117,7 @@ impl<'b> Dialog<'b> {
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
     pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
-    pub fn width(mut self, width: f32) -> Self { self.width = width; self }
+    pub fn width(mut self, width: crate::style::Px) -> Self { self.width = width.0; self }
     /// How it comes in and goes out ([`DialogEntrance::SlideDown`] by
     /// default), played backwards on the way out; none under reduced
     /// motion.
@@ -351,7 +351,7 @@ impl<'b> Sheet<'b> {
         Sheet(d)
     }
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
-    pub fn size(mut self, size: f32) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size } self }
+    pub fn size(mut self, size: crate::style::Px) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size.0 } self }
     pub fn title(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.title(text)) }
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
@@ -429,7 +429,7 @@ impl<'b> AlertDialog<'b> {
         let open = open.into_binding();
         // No close button, and the backdrop keeps it: a question is
         // answered. Escape cancels it (WAI-ARIA's alert dialog).
-        let mut dialog = Dialog::new(super::Binding::own(false)).backdrop_keeps_open().centered().width(420.0);
+        let mut dialog = Dialog::new(super::Binding::own(false)).backdrop_keeps_open().centered().width(crate::style::px(420.0));
         dialog.close_button = false;
         dialog.role = Role::AlertDialog;
         AlertDialog { dialog, open, ok: None, cancel: None, danger: false, on_ok: None, on_cancel: None }

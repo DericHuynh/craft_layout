@@ -249,3 +249,60 @@ fn queries_compose_filter_and_sort_either_way() {
     assert_eq!(app.text(Ids::Range(1)), "abdce", "b opened, a shrank to the front");
     assert_eq!(app.text(Ids::Range(3)), "adbce");
 }
+
+/// Counts, sums, distinct values, groups, pages, projections and joins
+/// over a collection, each following the entries that change.
+#[test]
+fn collection_operations_follow_their_entries() {
+    #[derive(Clone, PartialEq, Debug)]
+    struct Issue { title: &'static str, status: u8, points: i32, who: u32 }
+    let mut app = Harness::rx(600.0, 600.0, |cx| {
+        let people = cx.keyed::<u32, &'static str>();
+        cx.insert(people, 1, "Ada");
+        cx.insert(people, 2, "Linus");
+        let issues = cx.keyed::<u32, Issue>();
+        for (id, title, status, points, who) in [(1, "a", 0, 3, 1), (2, "b", 1, 5, 2), (3, "c", 0, 2, 2), (4, "d", 2, 8, 1)] {
+            cx.insert(issues, id, Issue { title, status, points, who });
+        }
+        let (todo, rest) = cx.partition(issues, |_, i| i.status == 0);
+        let open = cx.count(todo);
+        let others = cx.count(rest);
+        let points = cx.sum(issues, |_, i| i.points);
+        let todo_points = cx.sum(todo, |_, i| i.points);
+        let statuses = cx.distinct(issues, |_, i| i.status);
+        let board = cx.group_by(issues, |_, i| i.status);
+        let by_points = cx.sort_by(issues, |_, i| -i.points);
+        let page = cx.input(0usize);
+        let shown = cx.window(by_points, move |cx| cx[page] * 2, 2);
+        let names = cx.join(issues, people, |i| i.who);
+        let titles = |cx: &Ctx, keys: Vec<u32>| keys.iter().map(|k| cx.get(issues, k).unwrap().title).collect::<String>();
+        column()
+            .child(Button::new(Text::fixed("Edit")).id(Ids::More).on_click(move |cx| {
+                cx.insert(issues, 2, Issue { title: "b", status: 0, points: 1, who: 1 });
+                cx.remove(issues, &4);
+                cx[page] = 1;
+            }))
+            .children((
+                row().id(Ids::Range(1)).child(text(move |cx| Text::data(format!("{} {} {} {}", cx[open], cx[others], cx[points], cx[todo_points])))),
+                row().id(Ids::Range(2)).child(text(move |cx| Text::data(format!("{:?}", cx[statuses])))),
+                row().id(Ids::Range(3)).child(text(move |cx| Text::data(board.groups(cx).iter().map(|g| format!("{g}:{}", titles(cx, board.keys_in(cx, g)))).collect::<Vec<_>>().join(" ")))),
+                row().id(Ids::Range(4)).child(text(move |cx| Text::data(titles(cx, shown.keys(cx))))),
+                row().id(Ids::Range(5)).child(text(move |cx| Text::data(cx.iter(names).map(|(_, n)| *n).collect::<Vec<_>>().join(",")))),
+                column().id(Ids::Range(6)).child(for_each_in(board.group(0)).row(|EntryRow { cx: _, item, .. }| text(move |cx| Text::data(cx[item].title)).into())),
+            ))
+            .into()
+    });
+    assert_eq!(app.text(Ids::Range(1)), "2 2 18 5");
+    assert_eq!(app.text(Ids::Range(2)), "[0, 1, 2]");
+    assert_eq!(app.text(Ids::Range(3)), "0:ac 1:b 2:d");
+    assert_eq!(app.text(Ids::Range(4)), "db", "the first page by points");
+    assert_eq!(app.text(Ids::Range(5)), "Ada,Linus,Linus,Ada");
+    assert_eq!(app.text(Ids::Range(6)), "a c", "a group shown as rows");
+    app.click(Ids::More);
+    assert_eq!(app.text(Ids::Range(1)), "3 0 6 6", "b joined todo, d went");
+    assert_eq!(app.text(Ids::Range(2)), "[0]");
+    assert_eq!(app.text(Ids::Range(3)), "0:abc");
+    assert_eq!(app.text(Ids::Range(4)), "b", "the second page");
+    assert_eq!(app.text(Ids::Range(5)), "Ada,Ada,Linus");
+    assert_eq!(app.text(Ids::Range(6)), "a b c");
+}

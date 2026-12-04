@@ -447,7 +447,7 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     query: Option<super::Binding<'b, String>>,
     disabled: Option<super::Prop<'b, bool>>,
     /// A button in the trigger that clears the choice.
-    cleanable: bool,
+    clearable: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -471,10 +471,10 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, cleanable: false, id: None, style: StyleRefinement::default() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, id: None, style: StyleRefinement::default() }
     }
     /// A button in the trigger, while something is chosen, that clears it.
-    pub fn cleanable(mut self) -> Self { self.cleanable = true; self }
+    pub fn clearable(mut self) -> Self { self.clearable = true; self }
     /// Names items with `label` instead of their `Display`.
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Box::new(move |_: &Ctx| items.clone()); self }
@@ -504,7 +504,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, cleanable, id, style } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, id, style } = s;
     let value = cx.place(value);
     let get = move |cx: &Ctx| cx[value].clone();
     // What the view reads, once each: the choice, the items, whether it is
@@ -566,7 +566,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen].chosen().is_empty() { s.refine(&placeholder_look.base) } s })
                 .child(crate::rx::text(move |cx| cx[chosen].chosen().first().map_or_else(|| shown_placeholder.clone(), |v| name(cx, v))))
         }, |it| it.flex_1())
-        .child(crate::rx::show(move |cx| cleanable && !cx[chosen].chosen().is_empty()).then(move |_| {
+        .child(crate::rx::show(move |cx| clearable && !cx[chosen].chosen().is_empty()).then(move |_| {
             div().look(&look(SelectPart::Chevron)).role(Role::Button).cursor_pointer().aria_label(crate::strings::KitMessage::Clear)
                 .on(crate::rx::Click, move |cx, event| { cx[value].clear(); event.stop_propagation(); })
                 .child(crate::rx::icon(crate::components::IconName::Close)).into()

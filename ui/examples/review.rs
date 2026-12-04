@@ -179,8 +179,8 @@ impl<'b> Tracker<'b> {
                 .label(Msg::Title).id(Ids::Table).selected(self.selected)
                 .on_activate(move |cx, id| self.close(cx, *id))
                 // User data is shown as data, not through a message.
-                .column(Column::new(Msg::IssueTitle, |_, i: &Issue| Text::data(i.title.clone())).sort_by_key(|i: &Issue| i.title.clone()).width(240.0))
-                .column(Column::new(Msg::Priority, |_, i: &Issue| i.prio.clone()).sort_by_key(|i: &Issue| PRIOS.iter().position(|p| *p == i.prio)).width(140.0)))
+                .column(Column::new(Msg::IssueTitle, |_, i: &Issue| Text::data(i.title.clone())).sort_by_key(|i: &Issue| i.title.clone()).width(px(240.0)))
+                .column(Column::new(Msg::Priority, |_, i: &Issue| i.prio.clone()).sort_by_key(|i: &Issue| PRIOS.iter().position(|p| *p == i.prio)).width(px(140.0))))
             .into()
     }
 
@@ -208,7 +208,7 @@ impl<'b> Tracker<'b> {
             .content(move |_| column().gap_3()
                 .child(TextInput::new(self.draft).label(Msg::IssueTitle).id(Ids::Draft).on_submit(move |cx| self.create(cx)))
                 .child(Select::labeled(self.prio, |_, p: &Prio| p.clone()).items(PRIOS).placeholder(Msg::Priority))
-                .child(Select::labeled(self.labels, |_, p: &Prio| p.clone()).items(PRIOS).cleanable().placeholder(Msg::Labels))
+                .child(Select::labeled(self.labels, |_, p: &Prio| p.clone()).items(PRIOS).clearable().placeholder(Msg::Labels))
                 .into())
             .footer(move |_| row().gap_2()
                 .child(Button::new(Msg::Cancel).outline().on_click(move |cx| cx[self.adding] = false))

@@ -588,7 +588,7 @@ fn panels<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(card_title(M::ResizableTitle, caption(rx::label(M::ResizableHint))))
         .child(rx::div().h(px(160.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
             .child(Resizable::horizontal().sizes(sizes)
-                .panel(ResizablePanel::new(panel(M::Explorer, 0)).size(140.0).range(100.0, 220.0).fixed())
+                .panel(ResizablePanel::new(panel(M::Explorer, 0)).size(px(140.0)).range(100.0, 220.0).fixed())
                 .panel(ResizablePanel::new(panel(M::Editor, 1)).range(120.0, f32::INFINITY))
                 .panel(ResizablePanel::new(panel(M::Preview, 2)).range(80.0, f32::INFINITY))))
 }
@@ -736,7 +736,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                         Command::new(M::Filters, move |cx| cx[filters] = true),
                         Command::new(M::Notify, move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); }),
                     ]))
-                .child(Select::new(notify_on).id(Ids::NotifyOn).items(PRIORITIES).searchable(true).cleanable().placeholder(M::NotifyOn).w(px(260.0)))
+                .child(Select::new(notify_on).id(Ids::NotifyOn).items(PRIORITIES).searchable(true).clearable().placeholder(M::NotifyOn).w(px(260.0)))
                 .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); })),
         )
         .child(

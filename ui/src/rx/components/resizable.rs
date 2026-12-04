@@ -89,7 +89,7 @@ pub struct ResizablePanel<'b> {
 impl<'b> ResizablePanel<'b> {
     pub fn new(content: impl IntoView<'b>) -> Self { ResizablePanel { content: content.into_view(), rule: Rule { size: None, min: 0.0, max: f32::INFINITY, fixed: false } } }
     /// Its starting size, in pixels (else it shares what the others leave).
-    pub fn size(mut self, size: f32) -> Self { self.rule.size = Some(size); self }
+    pub fn size(mut self, size: crate::style::Px) -> Self { self.rule.size = Some(size.0); self }
     /// The sizes it may take.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.rule.min = min; self.rule.max = max.max(min); self }
     /// It keeps its size when the group changes size (a sidebar).

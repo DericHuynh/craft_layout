@@ -49,7 +49,7 @@ impl<'b> PopupMenu<'b> {
     }
     pub fn separator(mut self) -> Self { self.entries.push(Entry::Separator); self }
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Label(text.into())); self }
-    pub fn min_width(mut self, width: f32) -> Self { self.min_width = width; self }
+    pub fn min_width(mut self, width: crate::style::Px) -> Self { self.min_width = width.0; self }
 }
 
 /// What an item has beyond its label and click.
