@@ -301,14 +301,15 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
             .child(rx::div().p_1().child(bar))
             .child(rx::div().p_2().border_t_1().border_color(Sides::ALL, colors().border)
-                .child(rx::components::TextInput::new(draft).caret(caret).label(M::DraftLabel).id(Ids::Draft)))
+                .child(rx::components::TextInput::new(draft).caret(caret).multiline(4).label(M::DraftLabel).id(Ids::Draft)))
             .child(StatusBar::new()
                 .left(rx::text(move |cx| {
-                    // Columns count characters, from 1.
+                    // Lines and columns count from 1, columns in characters.
                     let text = &cx[draft];
-                    let at = cx[caret].min(text.len());
-                    let col = text.get(..at).map_or(0, |s| s.chars().count()) as u32 + 1;
-                    Text::from(M::Position(1, col))
+                    let before = text.get(..cx[caret].min(text.len())).unwrap_or("");
+                    let line = before.matches('\n').count() as u32 + 1;
+                    let col = before.rsplit('\n').next().map_or(0, |s| s.chars().count()) as u32 + 1;
+                    Text::from(M::Position(line, col))
                 }))
                 .child(styles)
                 .right(rx::text(move |cx| M::Edits(cx[edits])))

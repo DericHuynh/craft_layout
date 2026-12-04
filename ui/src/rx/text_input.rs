@@ -46,6 +46,9 @@ struct Options<'b> {
     /// the app's when bound.
     caret: Option<crate::rx::components::Binding<'b, usize>>,
     anchor: Option<crate::rx::components::Binding<'b, usize>>,
+    /// Several lines (a textarea), this many tall: the text wraps, Enter
+    /// starts a line, Up and Down move between lines.
+    rows: Option<u32>,
 }
 
 impl<'b> TextInput<'b> {
@@ -68,6 +71,11 @@ impl<'b> TextInput<'b> {
     /// end; equal to it, nothing is selected), kept where the app says:
     /// write both to select a range.
     pub fn anchor(mut self, at: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.anchor = Some(at.into_binding()); self }
+    /// Several lines, `rows` tall, after the kit's `Textarea`: its text
+    /// wraps, Enter starts a new line (a submit is Ctrl or Cmd with Enter),
+    /// Up and Down move between the lines as they are shown, Home and End
+    /// go to the ends of the line, and it scrolls down to follow the caret.
+    pub fn multiline(mut self, rows: u32) -> Self { self.options.rows = Some(rows.max(1)); self }
     /// Runs `f` on Enter in the field: a form's submit.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).
@@ -236,6 +244,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
     let read_only = options.read_only;
+    let rows = options.rows;
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
@@ -286,17 +295,25 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone()), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
     cx.effect(move |cx| {
         if !cx[follow] { return None; }
-        let (x, _, _) = caret_place(cx)?;
+        let (x, y, h) = caret_place(cx)?;
         let (field, text_at) = (cx[field_bounds], cx[text_bounds]);
+        if rows.is_some() {
+            // Several lines scroll down and up to keep the caret's line.
+            let offset = cx[scroll].1;
+            let pad = (text_at.y - field.y + offset).max(0.0);
+            return Some((true, y, h, offset, (field.height - 2.0 * pad).max(1.0)));
+        }
         let offset = cx[scroll].0;
         // The text's inset from the field's edge, as laid out.
         let pad = (text_at.x - field.x + offset).max(0.0);
-        Some((x, offset, (field.width - 2.0 * pad).max(1.0)))
+        Some((false, x, 1.0, offset, (field.width - 2.0 * pad).max(1.0)))
     }, move |cx, at| {
         let cx = cx;
-        let Some((x, offset, visible)) = at else { return };
-        let next = if x < offset { x } else if x > offset + visible - 1.0 { x - visible + 1.0 } else { offset };
-        if next != offset { cx[scroll].0 = next.max(0.0); } else { cx[follow] = false; }
+        let Some((down, at, extent, offset, visible)) = at else { return };
+        let next = if at < offset { at } else if at + extent > offset + visible { at + extent - visible } else { offset };
+        let next = next.max(0.0);
+        let current = if down { &mut cx[scroll].1 } else { &mut cx[scroll].0 };
+        if next != *current { *current = next; } else { cx[follow] = false; }
     });
     let look = |part| super::components::kit_look::<crate::looks::TextInput>(&part);
     use crate::looks::TextInputPart;
@@ -341,7 +358,19 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     ed.set_caret(cx, to, m.shift);
                     true
                 }
+                Key::Enter if rows.is_some() && !command => { ed.insert(cx, "\n"); true }
                 Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
+                // Several lines: Up and Down go to the line shown above or
+                // below, at the caret's distance across.
+                Key::Up | Key::Down if rows.is_some() => {
+                    let Some(rect) = caret_at(cx, text_ref, at) else { return };
+                    let y = if event.key == Key::Up { rect.y - rect.height / 2.0 } else { rect.y + rect.height * 1.5 };
+                    let to = byte_at(cx, text_ref, (rect.x, y)).unwrap_or(if event.key == Key::Up { 0 } else { cx[value].len() });
+                    ed.set_caret(cx, to, m.shift);
+                    true
+                }
+                Key::Home if rows.is_some() => { let start = cx[value][..at].rfind('\n').map_or(0, |i| i + 1); ed.set_caret(cx, start, m.shift); true }
+                Key::End if rows.is_some() => { let end = cx[value][at..].find('\n').map_or(cx[value].len(), |i| at + i); ed.set_caret(cx, end, m.shift); true }
                 Key::Home => { ed.set_caret(cx, 0, m.shift); true }
                 Key::End => { let len = cx[value].len(); ed.set_caret(cx, len, m.shift); true }
                 _ => false,
@@ -370,8 +399,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             Some((x, y, w, h)) => at(s.w(px(w)).h(px(h)), x, y),
             None => s.invisible().w(px(0.0)).h(px(0.0)),
         }).place(crate::rx::At::overlay(|at| at)))
-        // One line tall even while empty; the placeholder overlays it.
-        .child(div().text_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
+        // One line tall even while empty, or `rows` lines for several; the
+        // placeholder overlays it.
+        .child(match rows {
+            Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
+            None => div().text_no_wrap().min_h(px(20.0)),
+        }.node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))
@@ -386,7 +419,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some(hint) = hint { root = root.aria_description(hint.clone()); }
     if let Some(slot) = options.node_ref { root = root.node_ref(slot); }
     root = root.scroll_offset(scroll).bounds(field_bounds);
-    root.scrolling_part().scroll = Some((true, false));
+    root.scrolling_part().scroll = Some(if rows.is_some() { (false, true) } else { (true, false) });
+    if let Some(rows) = rows { root = root.max_h(px(20.0 * rows as f32 + 16.0)); }
     root.id = options.id;
     root.into()
 }
