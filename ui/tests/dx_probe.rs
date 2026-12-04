@@ -37,7 +37,7 @@ impl env::EnvKey for ApiKey { type Value = Option<std::rc::Rc<Api>>; fn default(
 fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static, Vec<Todo>>, id: u32) -> View<'c> {
     row().items_center()
         .gap_2()
-        .child(rx::button().id(Ids::T(id)).on_click(move |cx| {
+        .child(rx::button().id(Ids::T(id)).on(Click, move |cx, _| {
             if let Some(todo) = cx[todos].iter_mut().find(|todo| todo.id == id) { todo.done = !todo.done; }
         }).child(text(move |cx| Text::data(String::from(if cx[todo].done { "[x]" } else { "[ ]" })))))
         .child(text(move |cx| Text::data(cx[todo].title.clone())))
@@ -59,7 +59,7 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let value = count.value;
     column()
         .child(rx::components::TextInput::new(draft).id(Ids::Draft).placeholder(Text::fixed("New todo")))
-        .child(rx::button().id(Ids::Add).on_click(move |cx| {
+        .child(rx::button().id(Ids::Add).on(Click, move |cx, _| {
             let title = core::mem::take(&mut cx[draft]);
             let id = cx[todos].len() as u32 + 1;
             cx[todos].push(Todo { id, title, done: false });

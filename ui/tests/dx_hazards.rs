@@ -60,7 +60,7 @@ fn repeated_keys_keep_their_own_rows() {
                 let item = row.item;
                 text(move |cx| Text::data(cx[item].to_string())).into()
             })))
-            .child(button().id(Ids::Add).on_click(move |cx| cx[items] = vec![2, 1, 1, 1]).child(Text::fixed("go")))
+            .child(button().id(Ids::Add).on(Click, move |cx, _| cx[items] = vec![2, 1, 1, 1]).child(Text::fixed("go")))
             .into()
     });
     assert_eq!(h.text(Ids::L), "1 1 2");
@@ -103,7 +103,7 @@ fn a_task_ends_with_its_component() {
                 });
                 column().into()
             }))
-            .child(button().id(Ids::Hide).on_click(move |cx| cx[shown] = false).child(Text::fixed("hide")))
+            .child(button().id(Ids::Hide).on(Click, move |cx, _| cx[shown] = false).child(Text::fixed("hide")))
             .into()
     });
     h.advance(10.0);
@@ -122,7 +122,7 @@ fn a_handlers_writes_land_together() {
         let (a, b) = (cx.input(1), cx.input(1));
         let (s, s2) = (s.clone(), s.clone());
         cx.effect(move |cx| (cx[a], cx[b]), move |_, pair| s.borrow_mut().push(pair));
-        button().id(Ids::Add).on_click(move |cx| {
+        button().id(Ids::Add).on(Click, move |cx, _| {
             cx[a] = 2;
             s2.borrow_mut().push((cx[a], -1));
             cx[b] = cx[a] * 10;

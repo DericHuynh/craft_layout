@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 225 function, 218 struct, 121 enum, 39 trait, 24 constant, 13 type_alias, 6 macro, 1 static.
+Items: 232 struct, 226 function, 121 enum, 41 trait, 24 constant, 13 type_alias, 6 macro, 1 static.
 
-647 items at 814 paths; 0 reachable at more than one path outside the prelude.
+664 items at 847 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -201,7 +201,7 @@ Items: 225 function, 218 struct, 121 enum, 39 trait, 24 constant, 13 type_alias,
 - **function** `touch_up` — (x, y, t)
 - **function** `type_text` — (text)
 - **function** `wheel` — (x, y, delta, modifiers)
-- **struct** `Drag` — fields: phase, delta, position, modifiers
+- **struct** `DragEvent` — fields: phase, delta, position, modifiers
 - **struct** `DragSlot` — methods (1): set
 - **struct** `DropEvent` — fields: data, position
 - **struct** `Handlers`
@@ -481,6 +481,7 @@ Items: 225 function, 218 struct, 121 enum, 39 trait, 24 constant, 13 type_alias,
 - **function** `icon` — (key)
 - **function** `id_scope` — (key, view) *(also: `craft_ui::prelude::id_scope`)*
 - **function** `label` — (words) *(also: `craft_ui::prelude::label`)*
+- **function** `listen` — () *(also: `craft_ui::prelude::listen`)*
 - **function** `look` — (options) *(also: `craft_ui::prelude::look`)*
 - **function** `mount` — (at, app)
 - **function** `out_of_flow` — (element, at) *(also: `craft_ui::prelude::out_of_flow`)*
@@ -498,13 +499,25 @@ Items: 225 function, 218 struct, 121 enum, 39 trait, 24 constant, 13 type_alias,
 - **function** `top` — (cx, tops, index)
 - **function** `view` — (component) *(also: `craft_ui::prelude::view`)*
 - **function** `with_design` — (design, children) *(also: `craft_ui::prelude::with_design`)*
-- **struct** `Element` — methods (73): child, children, id, named, part, on_click, on_click_event, on_mouse_down, on_mouse_up, on_mouse_move, on_drag, on_hover, on_scroll_wheel, on_key_down, on_action, on_text, on_focus, drag_data, on_drop, on_focus_within, item, anchored, paint, when_state, when_container, group, peer, container, group_hover, group_focus_within, group_active, when_pref, scroll_y, overflow_y_scroll, overflow_x_scroll, overflow_scroll, scroll_x, scroll_both, scroll_offset, anchored_at, centered, modal, focus_scope, on_dismiss, bounds, bounds_in_content, node_ref, tab_stop, role, href, aria_value, aria_value_text, aria_label, aria_description, arrow_navigation, filled, image, live, state, transition, inert, checked, selected, expanded, disabled, look, overlay, hover, focus, active, focusable, style_with, placed_with; implements: ContainerStyle, From, GridStyle, IntoView, SequenceStyle, Styled *(also: `craft_ui::prelude::Element`)*
+- **struct** `Click` — implements: On *(also: `craft_ui::prelude::Click`)*
+- **struct** `Dismiss` — implements: On *(also: `craft_ui::prelude::Dismiss`)*
+- **struct** `Drag` — implements: On *(also: `craft_ui::prelude::Drag`)*
+- **struct** `Dropped` — implements: On *(also: `craft_ui::prelude::Dropped`)*
+- **struct** `Element` — methods (59): child, children, id, named, part, on, drag_data, item, anchored, paint, when_state, when_container, group, peer, container, group_hover, group_focus_within, group_active, when_pref, scroll_y, overflow_y_scroll, overflow_x_scroll, overflow_scroll, scroll_x, scroll_both, scroll_offset, anchored_at, centered, modal, focus_scope, bounds, bounds_in_content, node_ref, tab_stop, role, href, aria_value, aria_value_text, aria_label, aria_description, arrow_navigation, filled, image, live, state, transition, inert, checked, selected, expanded, disabled, look, overlay, hover, focus, active, focusable, style_with, placed_with; implements: ContainerStyle, From, GridStyle, IntoView, SequenceStyle, Styled *(also: `craft_ui::prelude::Element`)*
 - **struct** `EntryRow` — fields: cx, item, index, presence *(also: `craft_ui::prelude::EntryRow`)*
+- **struct** `Focus` — implements: On *(also: `craft_ui::prelude::Focus`)*
+- **struct** `FocusWithin` — implements: On *(also: `craft_ui::prelude::FocusWithin`)*
 - **struct** `ForEach` — methods (6): key, pairs, empty, presence, row, virtualized
 - **struct** `ForEachIn` — methods (3): empty, presence, row
 - **struct** `HostCell` — methods (5): new, set, peek, update, get *(also: `craft_ui::prelude::HostCell`)*
+- **struct** `Hover` — implements: On *(also: `craft_ui::prelude::Hover`)*
+- **struct** `KeyDown` — implements: On *(also: `craft_ui::prelude::KeyDown`)*
 - **struct** `KeyedVirtualList` — fields: offset; methods (5): id, anchor_end, top_of, tops, handle; implements: From, IntoView, Styled
 - **struct** `ListHandle` — methods (7): visible, visible_keys, index_of, at_end, scroll_to, focus, scroll_to_end
+- **struct** `Listen` — implements: On
+- **struct** `MouseDown` — implements: On *(also: `craft_ui::prelude::MouseDown`)*
+- **struct** `MouseMove` — implements: On *(also: `craft_ui::prelude::MouseMove`)*
+- **struct** `MouseUp` — implements: On *(also: `craft_ui::prelude::MouseUp`)*
 - **struct** `Presence` — methods (2): progress, leaving *(also: `craft_ui::prelude::Presence`)*
 - **struct** `Resource` — fields: value, pending; methods (3): reload, loaded, loading
 - **struct** `Row` — fields: cx, item, index, presence *(also: `craft_ui::prelude::Row`)*
@@ -516,10 +529,14 @@ Items: 225 function, 218 struct, 121 enum, 39 trait, 24 constant, 13 type_alias,
 - **struct** `Switch` — methods (9): case, case_or_default, content_case, content_or_default, content_match, child, item, unmount_hidden, id; implements: From, IntoView, Styled *(also: `craft_ui::prelude::switch::Switch`)*
 - **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SwitchItem`, `craft_ui::prelude::switch::SwitchItem`)*
 - **struct** `Text` — methods (9): data, fixed, part, spans, style_arg, words, into_words, is_fixed, element; implements: Deref, From, IntoView *(also: `craft_ui::prelude::Text`)*
-- **struct** `Ui` — methods (33): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
+- **struct** `Typed` — implements: On *(also: `craft_ui::prelude::Typed`)*
+- **struct** `Ui` — methods (34): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, emit, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
 - **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::prelude::View`)*
+- **struct** `Wheel` — implements: On *(also: `craft_ui::prelude::Wheel`)*
+- **trait** `AppEvent` — items (1): BUBBLES *(also: `craft_ui::prelude::AppEvent`)*
 - **trait** `Branch` — items (3): Then, Else, branch
 - **trait** `IntoView` — items (1): into_view *(also: `craft_ui::prelude::IntoView`)*
+- **trait** `On` — items (1): Payload *(also: `craft_ui::prelude::On`)*
 - **trait** `Shown` — items (0): 
 - **type_alias** `Ctx` *(also: `craft_ui::prelude::Ctx`)*
 - **type_alias** `Entry`

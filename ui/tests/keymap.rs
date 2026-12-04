@@ -25,7 +25,7 @@ impl Names<kind::Id> for Ids {}
 fn page(log: Rc<RefCell<Vec<&'static str>>>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
     move |_| {
         column()
-            .on_action(Edit::Rename, move |_| log.borrow_mut().push("rename"))
+            .on(Edit::Rename, move |_, _| log.borrow_mut().push("rename"))
             .child(Button::new(Text::fixed("Field")).id(Ids::Field))
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Actions"))).menu(|menu| menu.action_item(Text::fixed("Rename"), Edit::Rename)))
             .into()

@@ -27,7 +27,7 @@ fn a_primary_shortcut_fires_with_this_platforms_modifier() {
     keymap::bind(Shortcut::primary(Key::Char('k')), Cmd::Bump);
     let mut app = Harness::rx(200.0, 100.0, |cx| {
         let n = cx.input(0);
-        row().child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count)).on_action(Cmd::Bump, move |cx| cx[n] += 1).into()
+        row().child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count)).on(Cmd::Bump, move |cx, _| cx[n] += 1).into()
     });
     app.press_shortcut(Shortcut::primary(Key::Char('k')));
     app.press_with(Key::Char('k'), Modifiers::primary());

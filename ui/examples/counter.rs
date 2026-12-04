@@ -34,7 +34,7 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
             .hover(|s| s.bg(colors().secondary_hover))
             .active(|s| s.bg(colors().secondary_active))
             .child(label(Text::data(name)))
-            .on_click(move |cx| cx[count] += delta)
+            .on(Click, move |cx, _| cx[count] += delta)
     };
 
     column()

@@ -4,13 +4,16 @@
 //!
 //! A component is a function of its scope's context that returns a view:
 //!
-//! ```ignore
+//! ```
+//! use craft_ui::prelude::*;
+//! craft_ui::messages! { enum Msg in msg_views { Add => "+" } }
 //! fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
 //!     let count = cx.input(0);
-//!     div().child(text(|cx| Text::data(cx[count].to_string())))
-//!         .child(button("+").on_click(|cx| cx[count] += 1))
+//!     div().child(text(move |cx| Text::data(cx[count].to_string())))
+//!         .child(craft_ui::rx::button().child(label(Msg::Add)).on(Click, move |cx, _| cx[count] += 1))
 //!         .into()
 //! }
+//! let _ = Harness::rx(200.0, 100.0, counter);
 //! ```
 //!
 //! What a component makes lives in its scope ([`craft_reactive::Scoped`]):
@@ -69,6 +72,8 @@ mod root;
 pub(crate) mod env;
 mod element;
 pub(crate) mod words;
+mod on;
+pub use on::{AppEvent, Click, Dismiss, Drag, Dropped, Focus, FocusWithin, Hover, KeyDown, Listen, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
 pub use words::{Span, Text, span};
 mod context;
 pub(crate) mod regions;
@@ -183,6 +188,11 @@ impl<'b> Ui<'b> {
     pub fn alloc<X: 'b>(&mut self, value: X) -> &'b X { self.0.alloc(value) }
     /// Runs `f` when this component goes.
     pub fn on_cleanup(&mut self, f: impl FnOnce(&mut Ctx) + 'b) { self.0.on_cleanup(f) }
+    /// Sends app event `event` from the element whose handler is running
+    /// to the nearest element listening for it (`.on(listen::<E>(), ..)`),
+    /// up through its ancestors and, from a portal, through the element
+    /// that opened it; on to every listener when `E::BUBBLES`.
+    pub fn emit<E: AppEvent>(&mut self, event: E) { crate::events::emit(event) }
     /// Asked when the window is to close (`window::request_close`): return
     /// `false` to keep it open (a document with unsaved changes: open a
     /// dialog asking to save, and close it from there). Asked while this

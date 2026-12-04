@@ -115,14 +115,14 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             // The items' actions are this scope's: they run here, re-entered
             // from the panel's.
             let this = cx.this();
-            let mut root = div().node_ref(anchor).on_click(move |cx| {
+            let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
                 let press = crate::events::current_press();
                 if press.is_some() && cx[dismissed_by] == press { return; }
                 let now = !cx[open];
                 cx[open] = now;
             })
             // Down or Up on the trigger opens it, as a native menu button.
-            .on_key_down(move |cx, event| {
+            .on(crate::rx::KeyDown, move |cx, event| {
                 if matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) && !cx[open] {
                     cx[open] = true;
                     event.stop_propagation();
@@ -185,8 +185,8 @@ fn menu_panel<'c, 'p, 'b: 'c>(
     let subs: &'c core::cell::RefCell<Vec<&'c craft_reactive::Input<'static, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
     let mut panel = div().part(crate::name::Part::Content).role(Role::Menu).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu)).p_1()
         .min_w(crate::style::px(menu.min_width))
-        .on_dismiss(move |cx| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
-        .on_key_down(move |cx, event| {
+        .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
+        .on(crate::rx::KeyDown, move |cx, event| {
             let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
             let target = match event.kit_action() {
                 Some(crate::keymap::KitAction::Down) => next(current, 1),
@@ -236,11 +236,11 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                     row.style.refine(&row_look.disabled);
                 } else {
                     row = row.focusable().tab_stop(|_| false).cursor_pointer().look(&row_look.interactions())
-                        .on_hover(move |cx, over| if over {
+                        .on(crate::rx::Hover, move |cx, &over| if over {
                             if let Some(el) = cx[refs[at]] { el.focus(); }
                             for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
                         })
-                        .on_click(move |cx| {
+                        .on(crate::rx::Click, move |cx, _| {
                             close(cx);
                             if let Some(f) = on_click { crate::rx::enter(cx.ctx(), this, |cx| f(cx)); }
                             if let Some((name, _)) = action { crate::rx::queue_action(*name); }
@@ -269,14 +269,14 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item)
                     .focusable().tab_stop(|_| false).cursor_pointer().look(&row_look.interactions())
                     .expanded(move |cx| cx[sub_open])
-                    .on_hover(move |cx, over| if over {
+                    .on(crate::rx::Hover, move |cx, &over| if over {
                         if let Some(el) = cx[item] { el.focus(); }
                         for open in others.borrow().iter() { if !core::ptr::eq(*open, sub_open) && cx[*open] { cx[*open] = false; } }
                         cx[by_key] = false;
                         cx[sub_open] = true;
                     })
-                    .on_click(move |cx| { cx[by_key] = true; cx[sub_open] = true; })
-                    .on_key_down(move |cx, event| {
+                    .on(crate::rx::Click, move |cx, _| { cx[by_key] = true; cx[sub_open] = true; })
+                    .on(crate::rx::KeyDown, move |cx, event| {
                         if matches!(event.kit_action(), Some(crate::keymap::KitAction::Right)) {
                             cx[by_key] = true;
                             cx[sub_open] = true;
@@ -363,13 +363,13 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                 placed.set(false);
             });
             let mut root = div().node_ref(area)
-                .on_mouse_down(crate::events::MouseButton::Right, move |cx, event| {
+                .on(crate::rx::MouseDown(crate::events::MouseButton::Right), move |cx, event| {
                     placed.set(true);
                     cx[point] = event.position;
                     cx[open] = true;
                     event.stop_propagation();
                 })
-                .on_key_down(move |cx, event| {
+                .on(crate::rx::KeyDown, move |cx, event| {
                     if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) {
                         let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
                         placed.set(true);
@@ -427,16 +427,16 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                 cx.effect(move |cx| cx[open] == Some(i), move |cx, on| { let cx = cx.ctx(); if cx[shown] != on { cx[shown] = on; } });
                 cx.effect(move |cx| cx[shown], move |cx, on| { let cx = cx.ctx(); if !on && cx[open] == Some(i) { cx[open] = None; } });
                 let trigger = div().role(Role::MenuItem).focusable().node_ref(anchor).look(&look).expanded(move |cx| cx[open] == Some(i))
-                    .on_click(move |cx| {
+                    .on(crate::rx::Click, move |cx, _| {
                         let press = crate::events::current_press();
                         if press.is_some() && cx[dismissed_by] == press { return; }
                         cx[open] = if cx[open] == Some(i) { None } else { Some(i) };
                     })
-                    .on_hover(move |cx, over| if over && cx[open].is_some() && cx[open] != Some(i) {
+                    .on(crate::rx::Hover, move |cx, &over| if over && cx[open].is_some() && cx[open] != Some(i) {
                         cx[open] = Some(i);
                         if let Some(el) = cx[anchor] { el.focus(); }
                     })
-                    .on_key_down(move |cx, event| {
+                    .on(crate::rx::KeyDown, move |cx, event| {
                         if matches!(event.kit_action(), Some(crate::keymap::KitAction::Down)) && cx[open] != Some(i) {
                             cx[open] = Some(i);
                             event.stop_propagation();

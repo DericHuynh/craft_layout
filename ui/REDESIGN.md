@@ -901,6 +901,16 @@ framework is never half-moved:
    form would change no behaviour and no public surface.
 9. **Element `.when`, `.place`, `.on`** (3.4), keeping the old names as
    sugar until the gallery is ported, then removing them.
+   *9a done 2026-12-04:* `.on(event, handler)` over the `On` trait, each
+   event naming its payload (`Click`, `MouseDown(button)`, `MouseUp`,
+   `MouseMove`, `Drag`, `Hover`, `Wheel`, `KeyDown`, `Typed`, `Focus`,
+   `FocusWithin`, `Dropped`, `Dismiss`; any keymap action; `listen::<E>()`).
+   App events: `AppEvent` (`BUBBLES`), `Ui::emit`, delivered from the
+   element whose handler emitted along `Graph::logical_path`, where a
+   portal's top elements continue to the element that opened them (input
+   events keep their layer path: a menu click bubbling to its trigger
+   would toggle the menu). The 15 `on_*` element methods are gone, every
+   caller migrated; components keep their own callbacks.
 10. **Cells by value and one reactive surface** (3.9): engine work in
     craft_reactive with its fuzzers and Miri, keeping compile-time
     lifetimes with one `'ui` for a tree.

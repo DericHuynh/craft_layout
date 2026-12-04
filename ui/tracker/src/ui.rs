@@ -20,7 +20,7 @@ pub fn sidebar<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> Element<'b> {
             .refine_style(nav_style())
             .hover(|s| s.bg(ColorToken::Accent))
             .style_with(move |cx, s| if Screen::of(cx[store.route]) == screen { s.bg(ColorToken::Secondary).font_semibold() } else { s })
-            .on_click(move |cx| go(cx, store, to))
+            .on(Click, move |cx, _| go(cx, store, to))
             .item(label(Text::data(text)), |it| it.flex_1());
         if let Some(count) = count {
             item = item.child(Badge::new().count(move |cx| cx[count]));

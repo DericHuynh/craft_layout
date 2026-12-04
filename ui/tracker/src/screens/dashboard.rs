@@ -77,7 +77,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                     let id = *item.key();
                     row().id(Ids::MyIssue(id)).gap_2().items_center().px_2().py_1().rounded_md()
                         .hover(|s| s.bg(ColorToken::Accent))
-                        .on_click(move |cx| go(cx, store, Route::Issue(id)))
+                        .on(Click, move |cx, _| go(cx, store, Route::Issue(id)))
                         .child({ let tag = Tag::new(Text::data(&cx[item].priority.to_string())); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
                         .item(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm(), |it| it.flex_1())
                         .into()
@@ -86,7 +86,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
             .child(label(Text::fixed("Recently updated")).font_semibold())
             .child(for_each_in(recent).row(move |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
-                row().id(Ids::Recent(id)).gap_2().on_click(move |cx| go(cx, store, Route::Issue(id)))
+                row().id(Ids::Recent(id)).gap_2().on(Click, move |cx, _| go(cx, store, Route::Issue(id)))
                     .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm())
                     .into()
             })))

@@ -110,7 +110,7 @@ mod checkbox {
             div()
                 .id(Ids::Parent)
                 .p_4()
-                .on_click(move |_| bump(&p))
+                .on(Click, move |_, _| bump(&p))
                 .child(Checkbox::new(Binding::split(move |cx| cx[on], move |cx, value| {
                     bump(&t);
                     c.set(value);
@@ -190,7 +190,7 @@ mod switch {
             cx.effect(move |cx| cx[on], move |_, value| if value != c.get() { bump(&t); c.set(value); });
             div()
                 .p_4()
-                .on_click(move |_| bump(&p))
+                .on(Click, move |_, _| bump(&p))
                 .child(Switch::new(on).id(Ids::Wifi).label(Text::fixed("Wi-Fi")).disabled(move |_| disabled))
                 .into()
         });
@@ -1388,7 +1388,7 @@ mod select {
         let s = submits.clone();
         let mut app = Harness::rx(400.0, 400.0, move |cx| {
             let value = cx.input(None::<&'static str>);
-            div().on_key_down(move |_, event| if event.key == Key::Enter { bump(&s) })
+            div().on(KeyDown, move |_, event| if event.key == Key::Enter { bump(&s) })
                 .child(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()

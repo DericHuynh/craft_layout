@@ -19,8 +19,8 @@ fn a_squircle_is_hit_on_its_fuller_corners() {
     let mut app = WebApp::rx(400.0, 200.0, move |_| {
         let (r, s) = (r.clone(), s.clone());
         row().gap(Axes::BOTH, px(20.0)).p(px(20.0))
-            .child(column().id(Ids::Round).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).bg(rgb(0x334155)).on_click(move |_| r.set(r.get() + 1)))
-            .child(column().id(Ids::Squircle).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).squircle().bg(rgb(0x7c3aed)).overflow_hidden().on_click(move |_| s.set(s.get() + 1))
+            .child(column().id(Ids::Round).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).bg(rgb(0x334155)).on(Click, move |_, _| r.set(r.get() + 1)))
+            .child(column().id(Ids::Squircle).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).squircle().bg(rgb(0x7c3aed)).overflow_hidden().on(Click, move |_, _| s.set(s.get() + 1))
                 .child(column().w(px(100.0)).h(px(100.0)).bg(rgb(0xf59e0b))))
             .into()
     });
@@ -54,9 +54,9 @@ fn concave_corners_are_cut_from_hits_and_layout() {
         let (a, b) = (h.clone(), h.clone());
         row().gap(Axes::BOTH, px(20.0)).p(px(20.0))
             .child(column().id(Concave::Scoop).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).scoop().bg(rgb(0x16a34a))
-                .on_click(move |_| { let [s, n] = a.get(); a.set([s + 1, n]) }))
+                .on(Click, move |_, _| { let [s, n] = a.get(); a.set([s + 1, n]) }))
             .child(column().id(Concave::Notch).w(px(100.0)).h(px(100.0)).rounded(px(40.0)).notch().bg(rgb(0xea580c))
-                .on_click(move |_| { let [s, n] = b.get(); b.set([s, n + 1]) }))
+                .on(Click, move |_, _| { let [s, n] = b.get(); b.set([s, n + 1]) }))
             .child(column().id(Concave::Card).w(px(120.0)).h(px(80.0)).rounded(px(30.0)).scoop().p(px(2.0)).avoid_corners().bg(rgb(0x1e293b))
                 .child(column().id(Concave::Inner).size_full().bg(rgb(0x38bdf8)).child(Text::fixed("Content"))))
             .into()

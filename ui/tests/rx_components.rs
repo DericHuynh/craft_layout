@@ -781,7 +781,7 @@ fn an_action_runs_from_its_menu_item_and_its_shortcut() {
     let mut app = Harness::rx(500.0, 400.0, |_| craft_ui::rx::column().id(Act::Root).p(px(20.0)).items_start().child(craft_ui::rx::view(|cx| {
         let renames = cx.input(0u32);
         div().id(Act::Page).items_start()
-            .on_action(EditAction::Rename, move |cx| cx[renames] += 1)
+            .on(EditAction::Rename, move |cx, _| cx[renames] += 1)
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("More")).id(Act::Trigger)).menu(|m| m.action_item(Text::fixed("Rename"), EditAction::Rename)))
             .child(div().id(Act::Field).focusable().w(px(40.0)).h(px(20.0)))
             .child(div().id(Act::Log).child(text(move |cx| Text::data(format!("{}", cx[renames])))))

@@ -210,7 +210,7 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         let i = *cx.ctx().untracked(item);
         rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
             .aria_label(M::Rating(i + 1))
-            .on_click(move |cx| cx[rating] = i + 1)
+            .on(Click, move |cx, _| cx[rating] = i + 1)
             .child(rx::icon(IconName::Star).size(Axes::BOTH, px(22.0))
                 .style_with(move |cx, s| if i < cx[rating] { s.text_color(rgb(0xf59e0b)) } else { s.text_color(colors().border) }))
             .into()

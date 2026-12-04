@@ -64,8 +64,8 @@ impl<'b> From<Rating<'b>> for View<'b> {
                 .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
                 .aria_value(move |cx| Some([cx[value] as f32, 0.0, max as f32]))
                 .aria_value_text(move |cx| crate::strings::KitMessage::RatingOf(cx[value], max))
-                .on_hover(move |cx, on| if !on && cx[hovered] != 0 { cx[hovered] = 0 })
-                .on_key_down(move |cx, event| {
+                .on(crate::rx::Hover, move |cx, &on| if !on && cx[hovered] != 0 { cx[hovered] = 0 })
+                .on(crate::rx::KeyDown, move |cx, event| {
                     let now = cx[value];
                     let next = match event.kit_action() {
                         Some(KitAction::Left | KitAction::Down) => now.saturating_sub(1),
@@ -87,8 +87,8 @@ impl<'b> From<Rating<'b>> for View<'b> {
                     icon.style_with(move |cx, s| { let s = if on(cx) { s.text_color(lit) } else { s }; if chosen(cx) == filled { s } else { s.hidden() } })
                 };
                 root = root.child(div().look(&look(RatingPart::Cell))
-                    .on_mouse_move(move |cx, _| if !disabled.holds(cx.cx()) && cx[hovered] != star { cx[hovered] = star })
-                    .on_click(move |cx| { let now = cx[value]; put(cx, if now == star { star - 1 } else { star }) })
+                    .on(crate::rx::MouseMove, move |cx, _| if !disabled.holds(cx.cx()) && cx[hovered] != star { cx[hovered] = star })
+                    .on(crate::rx::Click, move |cx, _| { let now = cx[value]; put(cx, if now == star { star - 1 } else { star }) })
                     .child(icon(true))
                     .child(icon(false)));
             }
@@ -182,7 +182,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                     button = button.cursor_pointer()
                         .state(State::Disabled, move |cx| disabled.holds(cx))
                         .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
-                        .on_click(move |cx| if !disabled.holds(cx.cx()) { set(cx, at) });
+                        .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx.cx()) { set(cx, at) });
                 }
                 // A line to the next step, done once this one is: below the
                 // step when down; across, between the steps, the lines
@@ -272,8 +272,8 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field);
             input = input.label(name.clone().unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::OneTimeCode)));
             let mut cells = crate::rx::row().look(&look(OtpPart::Root))
-                .on_focus_within(move |cx, on| cx[focused] = on)
-                .on_mouse_down(crate::events::MouseButton::Left, move |cx, _| if let Some(el) = cx[field] { el.focus() });
+                .on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on)
+                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if let Some(el) = cx[field] { el.focus() });
             // A look's selected style, on the box the next digit goes in.
             let when_active: &'b StyleRefinement = cx.alloc(look(OtpPart::Cell).selected);
             for at in 0..length {

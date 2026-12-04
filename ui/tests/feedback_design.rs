@@ -183,11 +183,11 @@ fn a_virtualized_screen_reader_outline() {
             let start = row.cx.ctx()[names][id as usize].clone();
             let cell = row.cx.input(start);
             row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx.ctx(); if cx[names][id as usize] != v { cx[names][id as usize] = v; } });
-            craft_ui::rx::row().h(px(30.0)).on_focus_within(move |cx, on| if on { cx.ctx()[current] = Some(id) })
+            craft_ui::rx::row().h(px(30.0)).on(FocusWithin, move |cx, &on| if on { cx.ctx()[current] = Some(id) })
                 .child(TextInput::new(cell).label(Text::data(&format!("Row {id}")))).into()
         }).h(px(300.0));
         let handle = list.handle();
-        column().on_key_down(move |cx, e| {
+        column().on(KeyDown, move |cx, e| {
             let step: i64 = match e.key { Key::Down => 1, Key::Up => -1, _ => return };
             let Some(at) = cx.ctx()[current] else { return };
             let next = (at as i64 + step).clamp(0, 59) as u32;

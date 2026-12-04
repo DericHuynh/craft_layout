@@ -118,7 +118,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     };
     let count = tabs.len();
     let mut list = crate::rx::row().items_center().role(Role::TabList).look(&look(TabPart::List))
-        .on_key_down(move |cx, event| {
+        .on(crate::rx::KeyDown, move |cx, event| {
             if count == 0 { return; }
             let current = cx[chosen].min(count - 1);
             let next = match event.kit_action() {
@@ -148,7 +148,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             tab = tab.state(State::Disabled, |_| true);
             tab.style.refine(&tab_look.disabled);
         } else {
-            tab = tab.focusable().cursor_pointer().on_click(move |cx| set(cx, values[index].clone()));
+            tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()));
         }
         list = list.item(tab, |it| it.flex_shrink_0());
     }
@@ -242,7 +242,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
             };
             step.style.refine(if last { &current_look.base } else { &step_look.base });
             if let (Some(f), false) = (on_click, last) {
-                step = step.look(&step_look.interactions()).role(Role::Link).focusable().cursor_pointer().on_click(move |cx| f(cx));
+                step = step.look(&step_look.interactions()).role(Role::Link).focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| f(cx));
             }
             root = root.child(step);
             if !last {
@@ -304,7 +304,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                     header = header.state(State::Disabled, |_| true);
                     header.style.refine(&header_look.disabled);
                 } else {
-                    header = header.focusable().cursor_pointer().on_click(move |cx| {
+                    header = header.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| {
                         let mut now = cx[open].clone();
                         if now.contains(value) { now.retain(|v| v != value); } else { if !multiple { now.clear(); } now.push(value.clone()); }
                         set(cx, now);

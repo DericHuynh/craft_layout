@@ -228,7 +228,7 @@ fn swatch<'b>(cx: &mut Ui<'b>, id: Ids) -> View<'b> {
     let hue = cx.input(0u32);
     button().id(id).w(px(28.0)).h(px(28.0)).rounded(px(14.0)).aria_label(Text::fixed("Accent color"))
         .style_with(move |cx, s| s.bg(match cx[hue] % 3 { 0 => rgb(0xef4444), 1 => rgb(0x22c55e), _ => rgb(0x3b82f6) }))
-        .on_click(move |cx| cx[hue] += 1)
+        .on(Click, move |cx, _| cx[hue] += 1)
         .into()
 }
 

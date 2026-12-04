@@ -31,7 +31,7 @@ fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
     let mut app = Harness::rx(600.0, 500.0, |cx| {
         let model = cx.model(Chrome::default());
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.settings] = true))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| cx[model.settings] = true))
             .child(text(move |cx| Text::data(format!("settings {}", cx[model.settings]))).id(Ids::Shown))
             .child(Dialog::new(model.settings).title(Text::fixed("Settings")))
             .into()
@@ -54,7 +54,7 @@ fn a_dropdown_menu_opens_from_outside_and_the_app_hears_it_open() {
         let opened = cx.input(0u32);
         cx.effect(move |cx| cx[model.menu], move |cx, on| if on { cx.ctx()[opened] += 1 });
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu] = true))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| cx[model.menu] = true))
             .child(text(move |cx| Text::data(format!("opened {}", cx[opened]))).id(Ids::Shown))
             .child(DropdownMenu::new().open(model.menu).trigger(column().id(Ids::Trigger).w(px(80.0)).h(px(30.0)).child(Text::fixed("Actions"))).menu(|m| m.item(Text::fixed("Rename"), |_| {})))
             .into()
@@ -78,7 +78,7 @@ fn a_selects_open_state_and_search_text_are_the_apps() {
         let open = cx.input(false);
         let query = cx.input(String::new());
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| { cx[query] = "ap".into(); cx[open] = true; }))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| { cx[query] = "ap".into(); cx[open] = true; }))
             .child(text(move |cx| Text::data(format!("open {} query {:?}", cx[open], cx[query]))).id(Ids::Shown))
             .child(Select::new(value).items(["Apple", "Grape", "Pear"]).searchable(true).open(open).query(query))
             .into()
@@ -104,7 +104,7 @@ fn a_fields_caret_and_selection_are_the_apps_to_read_and_move() {
             .child(TextInput::new(value).caret(caret).anchor(anchor).node_ref(field).id(Ids::Field))
             // Select "world" from outside, and give the field focus back
             // (a toolbar's "select word").
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| {
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| {
                 cx[anchor] = 6;
                 cx[caret] = 11;
                 if let Some(el) = cx[field] { el.focus(); }
@@ -143,8 +143,8 @@ fn a_context_menu_a_menu_bar_and_a_hover_card_open_from_outside() {
         let bar = cx.input(None::<usize>);
         let card = cx.input(false);
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| { cx[context] = true; }))
-            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on_click(move |cx| { cx[bar] = Some(1); cx[card] = true; }))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| { cx[context] = true; }))
+            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| { cx[bar] = Some(1); cx[card] = true; }))
             .child(MenuBar::new().open(bar).menu(Text::fixed("File"), |m| m.item(Text::fixed("New"), |_| {})).menu(Text::fixed("Edit"), |m| m.item(Text::fixed("Undo"), |_| {})))
             .child(ContextMenu::new().open(context).child(column().id(Ids::Area).w(px(200.0)).h(px(100.0))).menu(|m| m.item(Text::fixed("Inspect"), |_| {})))
             .child(HoverCard::new(column().child(Text::fixed("Ada")), |_| column().id(Ids::Card).child(Text::fixed("Mathematician")).into()).open(card))
@@ -180,8 +180,8 @@ fn a_rule_on_one_field_follows_that_field_alone() {
         cx.effect(move |cx| { f.set(f.get() + 1); cx[model.menu] }, |_, _| {});
         cx.effect(move |cx| { w.set(w.get() + 1); cx[model].menu }, move |_, _| a.set(a.get() + 1));
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.theme] += 1))
-            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu] = true))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| cx[model.theme] += 1))
+            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| cx[model.menu] = true))
             .child(DropdownMenu::new().open(model.menu).trigger(column().child(Text::fixed("Actions"))).menu(|m| m.item(Text::fixed("Rename"), |_| {})))
             .into()
     });

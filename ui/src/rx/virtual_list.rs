@@ -136,7 +136,7 @@ pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
             if let Some(el) = cx[slot] { el.focus_within(); }
         });
         div().bounds(size).node_ref(slot)
-            .on_focus_within(move |cx, on| {
+            .on(crate::rx::FocusWithin, move |cx, &on| {
                 let cx = cx.ctx();
                 if on { if cx[pinned].as_ref() != Some(&k2) { cx[pinned] = Some(k2.clone()); } }
                 else if cx[pinned].as_ref() == Some(&k2) { cx[pinned] = None; }

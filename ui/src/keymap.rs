@@ -6,7 +6,7 @@
 //! keymap binds shortcuts to [`Action`]s: an app's own enums, or the kit's
 //! [`KitAction`]s, which is how the kit's fixed keys (Escape closes, arrows
 //! move, Tab moves focus) can be rebound. An element runs an action with
-//! `.on_action(action, handler)`: a key press runs the actions bound to it
+//! `.on(action, handler)`: a key press runs the actions bound to it
 //! from the focused element up. Menus and key chips display what the keymap
 //! binds, so what is shown is what runs.
 //!

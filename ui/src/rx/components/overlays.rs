@@ -49,7 +49,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
             let content = cx.alloc(content);
             let surface = kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover);
             let style = cx.alloc(style);
-            let mut root = div().node_ref(anchor).on_click(move |cx| {
+            let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
                 let press = crate::events::current_press();
                 if press.is_some() && cx[dismissed_by] == press { return; }
                 let now = !cx[open];
@@ -57,7 +57,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut panel = div().look(&surface).p_3().anchored(anchor, placement, 4.0).on_dismiss(move |cx| {
+                let mut panel = div().look(&surface).p_3().anchored(anchor, placement, 4.0).on(crate::rx::Dismiss, move |cx, _| {
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
                 });
@@ -178,7 +178,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
-                        .on_click(move |cx| close(cx.ctx(), CloseReason::CloseButton));
+                        .on(crate::rx::Click, move |cx, _| close(cx.ctx(), CloseReason::CloseButton));
                     panel = panel.overlay(close, |at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)));
                 }
                 panel.style.refine(style);
@@ -201,11 +201,11 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let s = if x != 0.0 { s.translate_x(x) } else { s };
                     if y != 0.0 { s.translate_y(y) } else { s }
                 });
-                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on_click(move |cx| if backdrop_closes { close(cx.ctx(), CloseReason::Backdrop) });
+                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx.ctx(), CloseReason::Backdrop) });
                 let layer = div().modal().size_full()
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
-                    .on_dismiss(move |cx| if keyboard { close(cx.ctx(), CloseReason::Escape) })
+                    .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.ctx(), CloseReason::Escape) })
                     .overlay(backdrop, |at| at.inset_0())
                     .overlay(panel, move |at| match sheet {
                         None => match top {
@@ -286,7 +286,7 @@ pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
     let limit = toasts.limit;
     let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item));
-    let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on_hover(move |cx, over| cx[toasts.paused] = over).child(rows);
+    let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over).child(rows);
     root.style.refine(&OverlayItem::out_of_flow().bottom(crate::style::px(16.0)).right(crate::style::px(16.0)).into_spec().base);
     crate::rx::portal(root)
 }
@@ -388,7 +388,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
             let hovered = cx.input(false);
             let open = cx.bound_or(open, false);
             let anchor = cx.node_ref();
-            let trigger = trigger.node_ref(anchor).on_hover(move |cx, on| {
+            let trigger = trigger.node_ref(anchor).on(crate::rx::Hover, move |cx, &on| {
                 cx[hovered] = on;
                 if !on { cx[open] = false; return; }
                 cx.task(crate::tasks::sleep(crate::components::tooltip::tooltip_delay()), move |cx, ()| if cx[hovered] { cx[open] = true });

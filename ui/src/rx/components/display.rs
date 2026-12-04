@@ -265,7 +265,7 @@ impl<'b> From<Link<'b>> for View<'b> {
         let Link { text, href, on_click, style } = l;
         let mut root = div().role(Role::Link).focusable().w_fit().h_fit().look(&kit::<crate::looks::Link>(&())).child(text.element());
         if let Some(href) = &href { root = root.href(&href.text()); }
-        root = root.on_click(move |cx| {
+        root = root.on(crate::rx::Click, move |cx, _| {
             if let Some(href) = &href { crate::platform::platform().open_url(href); }
             if let Some(f) = &on_click { f(cx); }
         });
@@ -391,7 +391,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -
         let open = cx.input(false);
         // Anchored to the element through its own slot, if it has one.
         let anchor = match element.node_ref { Some(slot) => slot, None => cx.node_ref() };
-        let element = element.node_ref(anchor).on_hover(move |cx, on| {
+        let element = element.node_ref(anchor).on(crate::rx::Hover, move |cx, &on| {
             cx[hovered] = on;
             if !on { cx[open] = false; return; }
             // Shown after the delay if the pointer is still there; the

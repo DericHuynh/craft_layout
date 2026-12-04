@@ -418,7 +418,7 @@ fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
 fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     rx::div().id(Ds::Canvas).h(px(420.0)).min_w_0().overflow_scroll().bg(colors().muted)
         // A press on the canvas itself (not on a shape) clears the selection.
-        .on_mouse_down(craft_ui::events::MouseButton::Left, move |cx, _| cx[env.doc.selected] = 0)
+        .on(MouseDown(craft_ui::events::MouseButton::Left), move |cx, _| cx[env.doc.selected] = 0)
         .child(shapes(env, move |cx| cx[env.doc.roots].clone()))
 }
 
@@ -439,7 +439,7 @@ fn is_selected(cx: &rx::Ctx, env: &Env, id: u32) -> bool {
 
 /// Follows a drag of shape `s`: moving it, or (`resize`) its size, by how
 /// far the pointer has gone, snapped; an undo step on the first move.
-fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: &'c ShapeCells<'c, rx::Entry<'c, u32, Shape>>, resize: bool, d: &craft_ui::events::Drag) {
+fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: &'c ShapeCells<'c, rx::Entry<'c, u32, Shape>>, resize: bool, d: &craft_ui::events::DragEvent) {
     use craft_ui::events::DragPhase;
     match d.phase {
         DragPhase::Start => env.drag.set(Some(Drag { resize, at: [cx[s.x], cx[s.y], cx[s.w], cx[s.h]], moved: false })),
@@ -490,11 +490,11 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
             if is_selected(cx, env, id) { st.outline(2.0, rgb(0x2563eb)) } else if cx[env.doc.hovered] == id { st.outline(1.0, rgb(0x2563eb)) } else { st }
         })
         .style_with(move |cx, st| { env.bump(0); if read!(cx, env, s.visible) { st } else { st.hidden() } })
-        .on_drag(move |cx, d| {
+        .on(Drag, move |cx, d| {
             if d.phase == craft_ui::events::DragPhase::Start && cx[env.doc.selected] != id { cx[env.doc.selected] = id; }
             dragged(cx, env, s, false, d);
         })
-        .on_key_down(move |cx, e| {
+        .on(KeyDown, move |cx, e| {
             use craft_ui::events::Key;
             let by = if e.modifiers.shift { 10.0 } else { 1.0 };
             let (dx, dy) = match e.key {
@@ -520,7 +520,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
     // The resize handle, on the selection's corner.
     let handle = rx::div().id(Ds::Handle(id as usize)).w(px(10.0)).h(px(10.0)).bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x2563eb))
         .style_with(move |cx, st| if is_selected(cx, env, id) { st } else { st.hidden() })
-        .on_drag(move |cx, d| dragged(cx, env, s, true, d));
+        .on(Drag, move |cx, d| dragged(cx, env, s, true, d));
     el.overlay(handle, |at| at.right(px(0.0)).bottom(px(0.0))).into()
 }
 
@@ -558,8 +558,8 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
         .pl(px(8.0 + 14.0 * depth as f32))
         .hover(|st| st.bg(colors().accent))
         .style_with(move |cx, st| { env.bump(1); if is_selected(cx, env, id) { st.bg(colors().accent).font_medium() } else { st } })
-        .on_click(move |cx| cx[env.doc.selected] = id)
-        .on_hover(move |cx, on| {
+        .on(Click, move |cx, _| cx[env.doc.selected] = id)
+        .on(Hover, move |cx, &on| {
             if on { cx[env.doc.hovered] = id } else if cx[env.doc.hovered] == id { cx[env.doc.hovered] = 0 }
         })
         .child(rx::icon(kind.icon()).text_color(colors().muted_foreground))
@@ -603,7 +603,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     for (i, fill) in FILLS.into_iter().enumerate() {
         fills = fills.child(rx::div().id(Ds::Fill(i)).w(px(22.0)).h(px(22.0)).rounded_full().bg(rgb(fill)).cursor_pointer().border_1().border_color(Sides::ALL, colors().border)
             .style_with(move |cx, st| { env.bump(2); if read!(cx, env, s.fill) == i as u32 { st.outline(2.0, colors().foreground) } else { st } })
-            .on_click(move |cx| if cx[s.fill] != i as u32 { checkpoint(cx.cx(), env); cx[s.fill] = i as u32 }));
+            .on(Click, move |cx, _| if cx[s.fill] != i as u32 { checkpoint(cx.cx(), env); cx[s.fill] = i as u32 }));
     }
     // What the inspector shows of the place and size, counted: the fields
     // read them through their own rules.

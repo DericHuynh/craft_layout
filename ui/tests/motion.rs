@@ -69,7 +69,7 @@ fn page(dialog: impl for<'b> FnOnce(&'b Input<'static, bool>) -> View<'b> + 'sta
         let cell = cx.input(false);
         cx.effect(move |cx| host.get(cx), move |cx, (_, on)| cx[cell] = on);
         column()
-            .child(column().id(Ids::Beneath).w(px(800.0)).h(px(80.0)).on_click(move |_| count.set(count.get() + 1)))
+            .child(column().id(Ids::Beneath).w(px(800.0)).h(px(80.0)).on(Click, move |_, _| count.set(count.get() + 1)))
             .child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::State))
             .child(dialog(cell))
             .into()

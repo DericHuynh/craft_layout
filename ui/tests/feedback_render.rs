@@ -34,8 +34,8 @@ fn row71_a_custom_document_canvas_keeps_input_and_selection_in_a_new_shell() {
                     canvas.rect(0.0, line as f32 * 20.0 + 2.0, bounds.width * 0.8, 16.0).fill(if selected { rgb(0x2563eb).into() } else { rgb(0xd1d5db).into() });
                 }
             })
-            .on_mouse_down(MouseButton::Left, move |cx, e| { let line = (e.local.1 / 20.0) as u32; cx.ctx()[selection] = Some((line, line)); })
-            .on_mouse_move(move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[selection] { cx[selection] = Some((a, (e.local.1 / 20.0).clamp(0.0, 9.0) as u32)); } });
+            .on(MouseDown(MouseButton::Left), move |cx, e| { let line = (e.local.1 / 20.0) as u32; cx.ctx()[selection] = Some((line, line)); })
+            .on(MouseMove, move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[selection] { cx[selection] = Some((a, (e.local.1 / 20.0).clamp(0.0, 9.0) as u32)); } });
         // The new shell: a sidebar and padding that move the document.
         craft_ui::rx::row().id(Ids::Shell).size_full()
             .child(column().style_with(move |cx, s| s.w(px(i2.get(cx)))))

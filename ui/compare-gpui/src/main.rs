@@ -86,7 +86,7 @@ mod craft {
                             .bg(rgb(0xf4f4f5))
                             .hover(|s| s.bg(rgb(0xe4e4e7)))
                             .child(label(Text::fixed("-")))
-                            .on_click(move |_| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
+                            .on(Click, move |_, _| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
                     )
                     .child(div().w_12().text_2xl().font_bold().child(text(move |cx| Text::data(count.get(cx).to_string())).id(Ids::Count)))
                     .child(
@@ -100,7 +100,7 @@ mod craft {
                             .bg(rgb(0xf4f4f5))
                             .hover(|s| s.bg(rgb(0xe4e4e7)))
                             .child(label(Text::fixed("+")))
-                            .on_click(move |_| bump()),
+                            .on(Click, move |_, _| bump()),
                     ),
             )
             .into()
@@ -121,7 +121,7 @@ mod craft {
                         .bg(rgb(0x18181b))
                         .text_color(rgb(0xffffff))
                         .child(label(Text::fixed("Bump")))
-                        .on_click(move |_| bump()),
+                        .on(Click, move |_, _| bump()),
                 ),
             )
             .child(column().children((0..n).map(|i| {

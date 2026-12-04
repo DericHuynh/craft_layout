@@ -488,6 +488,9 @@ pub(crate) struct Extra {
     /// In the arena of the scope that mounted the element, which removes
     /// the element before freeing it.
     pub handlers: Option<Held<crate::events::Handlers<'static>>>,
+    /// The element that opened the portal this one is the top of: where
+    /// app events go on from it (`logical_path`).
+    pub opened_by: Option<El>,
     pub group: Option<crate::name::NameId>,
     /// Its peer name: later siblings style themselves by its states.
     pub peer: Option<crate::name::NameId>,
@@ -2668,6 +2671,20 @@ impl Graph {
     }
 
     /// `el` and its ancestors, deepest first.
+    /// `el` and its ancestors as the app built them: from the top of a
+    /// portal, on through the element that opened it rather than the
+    /// overlay layer it draws in.
+    pub(crate) fn logical_path(&self, el: El) -> Vec<El> {
+        let mut path = Vec::new();
+        let mut current = Some(el);
+        while let Some(id) = current {
+            let Some(data) = self.data(id) else { break };
+            path.push(id);
+            current = data.extra().and_then(|extra| extra.opened_by).or_else(|| self.parent(id));
+        }
+        path
+    }
+
     pub(crate) fn path(&self, el: El) -> Vec<El> {
         let mut path = Vec::new();
         let mut current = Some(el);
@@ -2823,7 +2840,7 @@ mod tests {
                     .id(Ids::List)
                     .h_64()
                     .overflow_y_scroll()
-                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(crate::rx::label(crate::rx::Text::data(alloc::format!("Row {i}")))).on_click(|_| {}))),
+                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(crate::rx::label(crate::rx::Text::data(alloc::format!("Row {i}")))).on(crate::rx::Click, |_, _| {}))),
             )
             .into()
     }
@@ -2909,7 +2926,7 @@ mod tests {
         let mut h = Harness::rx(200.0, 200.0, move |_| crate::rx::for_each(move |cx| i.get(cx)).key(|row: &u32| *row).row(move |row| {
             let item = row.item;
             let noisy: &Noisy = row.cx.alloc(Noisy(d.clone()));
-            column().h_4().child(text(move |cx| crate::rx::Text::data(alloc::format!("Row {}", cx[item])))).on_click(move |_| { let _ = noisy; }).into()
+            column().h_4().child(text(move |cx| crate::rx::Text::data(alloc::format!("Row {}", cx[item])))).on(crate::rx::Click, move |_, _| { let _ = noisy; }).into()
         }));
         h.frame();
         items.set(alloc::vec![2]);
@@ -2932,7 +2949,7 @@ mod tests {
                 let shown = HostCell::new(true);
                 let s = shown.clone();
                 let mut h = Harness::rx(300.0, 200.0, move |_| show(move |cx| s.get(cx)).then(move |_| {
-                    let mut node = column().w_4().h_4().bg(rgb(0x2563eb)).on_click(|_| {});
+                    let mut node = column().w_4().h_4().bg(rgb(0x2563eb)).on(crate::rx::Click, |_, _| {});
                     for _ in 0..depth {
                         node = column().child(node);
                     }
@@ -2959,7 +2976,7 @@ mod tests {
             let n = cx.input(3i32);
             m.update(|c| *c += 1);
             column()
-                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |cx| cx[n] = i).child(text(move |cx| crate::rx::Text::data(alloc::format!("{}", cx[n]))))))
+                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on(crate::rx::Click, move |cx, _| cx[n] = i).child(text(move |cx| crate::rx::Text::data(alloc::format!("{}", cx[n]))))))
                 .child(show(move |cx| cx[n] > 1).then(|_| column().child(crate::rx::Text::fixed("shown")).into()))
                 .into()
         });

@@ -26,7 +26,7 @@ fn a_quarter_turn_takes_its_turned_box_and_is_drawn_and_hit_turned() {
         let seen = seen.clone();
         row()
             .child(column().w(px(40.0)).h(px(20.0)))
-            .child(column().id(Ids::Turned).w(px(100.0)).h(px(30.0)).bg(rgb(0x2563eb)).layout_rotate(90.0).on_click(move |_| seen.set(seen.get() + 1))
+            .child(column().id(Ids::Turned).w(px(100.0)).h(px(30.0)).bg(rgb(0x2563eb)).layout_rotate(90.0).on(Click, move |_, _| seen.set(seen.get() + 1))
                 .child(column().id(Ids::Corner).w(px(10.0)).h(px(10.0)).bg(rgb(0xf59e0b))))
             .child(column().id(Ids::After).w(px(40.0)).h(px(20.0)))
             .into()
@@ -81,7 +81,7 @@ fn an_arbitrary_rotation_takes_its_footprint_and_is_hit_on_its_shape() {
     let mut app = WebApp::rx(400.0, 300.0, move |_| {
         let seen = seen.clone();
         row()
-            .child(column().id(Ids::Turned).w(px(100.0)).h(px(20.0)).bg(rgb(0x2563eb)).layout_rotate(30.0).on_click(move |_| seen.set(seen.get() + 1)))
+            .child(column().id(Ids::Turned).w(px(100.0)).h(px(20.0)).bg(rgb(0x2563eb)).layout_rotate(30.0).on(Click, move |_, _| seen.set(seen.get() + 1)))
             .child(column().id(Ids::After).w(px(40.0)).h(px(20.0)))
             .into()
     });

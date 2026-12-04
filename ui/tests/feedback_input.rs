@@ -218,16 +218,16 @@ fn outline<'b>(cx: &mut Ui<'b>, rows: u32, cells: bool) -> View<'b> {
             let start = row.cx.ctx()[values][id as usize].clone();
             let cell = row.cx.input(start);
             row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx.ctx(); if cx[values][id as usize] != v { cx[values][id as usize] = v; } });
-            craft_ui::rx::row().h(px(30.0)).id(Ids::Row(id)).on_focus_within(move |cx, on| if on { cx.ctx()[current] = Some(id) })
+            craft_ui::rx::row().h(px(30.0)).id(Ids::Row(id)).on(FocusWithin, move |cx, &on| if on { cx.ctx()[current] = Some(id) })
                 .child(TextInput::new(cell).label(Text::data(&format!("Cell {id}"))).id(Ids::Cell(id))).into()
         } else {
             craft_ui::rx::button().h(px(30.0)).id(Ids::Row(id)).aria_label(Text::data(&format!("Item {id}"))).child(Text::data(format!("Item {id}")))
-                .on_focus(move |cx, on| if on { cx.ctx()[current] = Some(id) }).into()
+                .on(Focus, move |cx, &on| if on { cx.ctx()[current] = Some(id) }).into()
         }
     }).id(Ids::List).h(px(300.0));
     let handle = list.handle();
     column()
-        .child(column().on_key_down(move |cx, event| {
+        .child(column().on(KeyDown, move |cx, event| {
             let step: i64 = match event.key { Key::Down => 1, Key::Up => -1, _ => return };
             let Some(at) = cx.ctx()[current] else { return };
             let next = (at as i64 + step).clamp(0, rows as i64 - 1) as u32;
@@ -332,7 +332,7 @@ fn row53_a_launcher_search_is_heard_without_looking() {
         let results = move |cx: &Ctx| files.iter().filter(|f| !cx[query].is_empty() && f.contains(cx[query].as_str())).map(|f| f.to_string()).collect::<Vec<_>>();
         let o = o.clone();
         column()
-            .child(column().on_key_down(move |cx, event| {
+            .child(column().on(KeyDown, move |cx, event| {
                 let n = results(cx.cx()).len();
                 match event.key {
                     Key::Down if n > 0 => { let cx = cx.ctx(); cx[selected] = (cx[selected] + 1).min(n - 1); }
@@ -451,7 +451,7 @@ fn row59_two_shortcuts_one_command_and_a_menu_bar() {
     let r = runs.clone();
     let mut app = Harness::rx(600.0, 400.0, move |_| {
         let (r1, r2) = (r.clone(), r.clone());
-        column().on_action(Edit::Redo, move |_| r1.set(r1.get() + 1))
+        column().on(Edit::Redo, move |_, _| r1.set(r1.get() + 1))
             .child(MenuBar::new()
                 .menu(Text::fixed("File"), |m| m.item(Text::fixed("New"), |_| {}).item(Text::fixed("Open"), |_| {}))
                 .menu(Text::fixed("Edit"), move |m| m.item(Text::fixed("Undo"), |_| {}).item(Text::fixed("Redo"), move |_| r2.set(r2.get() + 1)))

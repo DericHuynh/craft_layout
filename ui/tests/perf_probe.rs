@@ -20,7 +20,7 @@ use craft_ui::web::WebApp;
 fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
     column()
         .child(row().h_10().px_2().items_center().child(
-            button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(Text::fixed("Bump"))).on_click(move |_| {}),
+            button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(Text::fixed("Bump"))).on(Click, move |_, _| {}),
         ))
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
@@ -71,9 +71,9 @@ fn list_scenario(scen: &str, n: usize, rows: u32) {
         let sorted = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
         let next = cx.input(0u32);
         let controls = row()
-            .child(button().id(Go::Edit).w_8().h_8().on_click(move |cx| { let k = cx[next]; cx[next] += 1; if let Some(t) = cx.ctx().get_mut(tasks, &(k * 7 % rows)) { t.rank = 0; } }))
-            .child(button().id(Go::Write).w_8().h_8().on_click(move |cx| { let k = cx[next]; cx[next] += 1; if let Some(t) = cx.ctx().get_mut(tasks, &(rows - 1 - k)) { t.rank = 0; } }))
-            .child(button().id(Go::Add).w_8().h_8().on_click(move |cx| { cx[count] += 1; let id = cx[count]; cx.ctx().insert(tasks, id, Task { title: format!("Task {id}"), rank: id, done: false }); }));
+            .child(button().id(Go::Edit).w_8().h_8().on(Click, move |cx, _| { let k = cx[next]; cx[next] += 1; if let Some(t) = cx.ctx().get_mut(tasks, &(k * 7 % rows)) { t.rank = 0; } }))
+            .child(button().id(Go::Write).w_8().h_8().on(Click, move |cx, _| { let k = cx[next]; cx[next] += 1; if let Some(t) = cx.ctx().get_mut(tasks, &(rows - 1 - k)) { t.rank = 0; } }))
+            .child(button().id(Go::Add).w_8().h_8().on(Click, move |cx, _| { cx[count] += 1; let id = cx[count]; cx.ctx().insert(tasks, id, Task { title: format!("Task {id}"), rank: id, done: false }); }));
         let list = if kind.starts_with("rows_each") {
             column().child(for_each(move |cx| 0..cx[count]).key(|i| *i).row(|Row { cx, item, .. }| label(Text::data(format!("Row {}", cx[item]))).into()))
         } else {

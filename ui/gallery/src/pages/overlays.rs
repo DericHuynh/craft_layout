@@ -90,7 +90,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         .rounded_md()
                         .text_sm()
                         .hover(|s| s.bg(colors().accent))
-                        .on_click(move |cx| { cx[chosen] = label; cx[open] = false; })
+                        .on(Click, move |cx, _| { cx[chosen] = label; cx[open] = false; })
                         .child(rx::icon(icon).size(Axes::BOTH, px(14.0)))
                         .item(rx::div().child(rx::label(label)), |it| it.flex_1())
                         .child(Kbd::new(Text::data(&keys.symbols()))),

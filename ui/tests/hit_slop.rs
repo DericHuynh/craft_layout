@@ -31,8 +31,8 @@ fn a_small_targets_hits_reach_past_its_shape() {
         column()
             .p(px(60.0))
             .gap(Axes::BOTH, px(60.0))
-            .child(column().id(Ids::Small).w(px(16.0)).h(px(16.0)).bg(rgb(0x334155)).hit_slop(12.0).on_click(move |_| s.set(s.get() + 1)))
-            .child(column().id(Ids::Round).w(px(24.0)).h(px(24.0)).rounded_full().bg(rgb(0x7c3aed)).hit_slop(8.0).on_click(move |_| r.set(r.get() + 1)))
+            .child(column().id(Ids::Small).w(px(16.0)).h(px(16.0)).bg(rgb(0x334155)).hit_slop(12.0).on(Click, move |_, _| s.set(s.get() + 1)))
+            .child(column().id(Ids::Round).w(px(24.0)).h(px(24.0)).rounded_full().bg(rgb(0x7c3aed)).hit_slop(8.0).on(Click, move |_, _| r.set(r.get() + 1)))
             .child(column().id(Ids::After).w(px(16.0)).h(px(16.0)))
             .into()
     });

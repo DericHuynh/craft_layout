@@ -25,7 +25,13 @@ pub(super) fn create(kind: NodeKind, parent: El) -> Option<El> {
 /// A new element with its first style.
 pub(super) fn create_styled(kind: NodeKind, parent: El, style: Style) -> Option<El> {
     let before = INSERT.with(|i| i.get()).filter(|&(p, _)| p == parent).map(|(_, marker)| marker);
-    graph::with(|graph| graph.create_styled(kind, parent, before, style)).flatten()
+    let opener = OPENER.with(|o| o.get());
+    graph::with(|graph| {
+        let el = graph.create_styled(kind, parent, before, style)?;
+        // A portal's top element: it goes on to where it was opened.
+        if let Some(opener) = opener && graph.overlay == parent { graph.data_mut(el)?.extra_mut().opened_by = Some(opener); }
+        Some(el)
+    }).flatten()
 }
 
 /// What is left to do while mounting a view: a view to mount under a
@@ -37,6 +43,13 @@ pub(super) enum Work<'b> {
     RestoreOwner(Option<crate::name::Id>),
     RestoreContexts(Contexts),
     RestoreIdScope(Option<crate::name::Id>),
+    RestoreOpener(Option<El>),
+}
+
+crate::local::window_local! {
+    /// The element a portal being mounted was opened from: its top
+    /// elements record it, so app events go on from them to it.
+    static OPENER: core::cell::Cell<Option<El>> = core::cell::Cell::new(None);
 }
 
 /// Mount `view` under `parent`, depth first, on a work list rather than the
@@ -53,6 +66,7 @@ pub(super) fn mount_view<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
             Work::RestoreOwner(owner) => PART_OWNER.with(|o| o.set(owner)),
             Work::RestoreContexts(contexts) => CONTEXTS.with(|c| *c.borrow_mut() = contexts),
             Work::RestoreIdScope(scope) => ID_SCOPE.with(|s| s.set(scope)),
+            Work::RestoreOpener(opener) => OPENER.with(|o| o.set(opener)),
         }
     }
 }
@@ -352,6 +366,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // Parts in it are named under where it was opened.
             let owner = graph::with(|graph| graph.nearest_id(parent)).flatten().or_else(|| PART_OWNER.with(|o| o.get()));
             work.push(Work::RestoreOwner(PART_OWNER.with(|o| o.replace(owner))));
+            work.push(Work::RestoreOpener(OPENER.with(|o| o.replace(Some(parent)))));
             work.push(Work::Mount(*view, overlay));
         }
         Inner::Contexts(contexts, view) => {

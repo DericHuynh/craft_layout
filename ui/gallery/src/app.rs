@@ -162,7 +162,7 @@ fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, V
             .cursor_pointer()
             .hover(|s| s.bg(colors().accent))
             .style_with(move |cx, s| if selected(cx) { s.bg(colors().accent).text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
-            .on_click(move |cx| {
+            .on(Click, move |cx, _| {
                 cx[page] = this;
                 if !cx[visited].contains(&this) { cx[visited].push(this); }
             })

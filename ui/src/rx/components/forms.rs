@@ -33,7 +33,7 @@ impl<'b> From<Field<'b>> for View<'b> {
             use crate::looks::LabelPart;
             // The label is the control's name: read once, through it.
             let caption = div().look(&kit::<crate::looks::Label>(&LabelPart::Root)).role(Role::Presentation)
-                .on_click(move |cx| if let Some(el) = cx.ctx()[slot] { el.focus() })
+                .on(crate::rx::Click, move |cx, _| if let Some(el) = cx.ctx()[slot] { el.focus() })
                 .child(text.element());
             let mut col = crate::rx::column().gap_1p5().child(caption).child(input);
             if let Some(d) = description {
@@ -102,7 +102,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                 .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx))
                 .state(State::Indeterminate, move |cx| mixed.holds(cx))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
-                .on_click(move |cx| if !disabled.holds(cx.cx()) { let next = !cx[on]; toggle(cx, next) })
+                .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx.cx()) { let next = !cx[on]; toggle(cx, next) })
                 .child(div().look(&box_look)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
@@ -154,7 +154,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 // Disabled, it swallows the press (GPUI-Kit's switch blocks its
                 // parent; its checkbox lets the press through).
-                .on_click_event(move |cx, event| if disabled.holds(cx.cx()) { event.stop_propagation() } else { let next = !cx[on]; toggle(cx, next) })
+                .on(crate::rx::Click, move |cx, event| if disabled.holds(cx.cx()) { event.stop_propagation() } else { let next = !cx[on]; toggle(cx, next) })
                 .child(div().look(&track)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
                     .child(div().look(&thumb).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
@@ -221,7 +221,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     // The chosen index, or none: what every radio reads.
     let chosen = cx.derive(move |cx| get(cx).and_then(|v| values.iter().position(|x| *x == v)));
     let mut group = div().role(Role::RadioGroup).gap_3()
-        .on_key_down(move |cx, event| {
+        .on(crate::rx::KeyDown, move |cx, event| {
             let step: isize = match event.kit_action() {
                 Some(crate::keymap::KitAction::Up | crate::keymap::KitAction::Left) => -1,
                 Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Right) => 1,
@@ -245,7 +245,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             .tab_stop(move |cx| !disabled.holds(cx) && cx[chosen].unwrap_or(0) == index)
             .state(State::Disabled, move |cx| disabled.holds(cx))
             .state(State::Checked, move |cx| cx[chosen] == Some(index))
-            .on_click(move |cx| set(cx, values[index].clone()))
+            .on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()))
             .child(div().look(&circle)
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen] == Some(index) { s.refine(&circle_on) } s })
                 .child(crate::rx::show(move |cx| cx[chosen] == Some(index)).then(move |_| div().look(&dot).into())))
@@ -296,7 +296,7 @@ impl<'b> From<Radio<'b>> for View<'b> {
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&circle_on) } s })
                     .child(crate::rx::show(move |cx| cx[on]).then(move |_| div().look(&dot).into())));
             // Choosing the chosen one, or a disabled one, does nothing.
-            if let Some(f) = on_click { root = root.on_click(move |cx| if !disabled.holds(cx.cx()) && !cx[on] { f(cx) }); }
+            if let Some(f) = on_click { root = root.on(crate::rx::Click, move |cx, _| if !disabled.holds(cx.cx()) && !cx[on] { f(cx) }); }
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
             root.style.refine(&style);
@@ -354,9 +354,9 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .tab_stop(move |cx| !disabled.holds(cx))
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
                 .aria_value(move |cx| Some([cx[value], min, max]))
-                .on_mouse_down(crate::events::MouseButton::Left, move |cx, e| put(cx, value_at(at(e), min, max, step)))
-                .on_mouse_move(move |cx, e| if e.pressed { put(cx, value_at(at(e), min, max, step)) })
-                .on_key_down(move |cx, event| {
+                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| put(cx, value_at(at(e), min, max, step)))
+                .on(crate::rx::MouseMove, move |cx, e| if e.pressed { put(cx, value_at(at(e), min, max, step)) })
+                .on(crate::rx::KeyDown, move |cx, event| {
                     let now = cx[value];
                     let by = if step > 0.0 { step } else { (max - min) / 100.0 };
                     let next = match event.kit_action() {
@@ -489,8 +489,8 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .focusable().cursor_pointer().look(&trigger_look)
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
-        .on_click(opener)
-        .on_key_down(move |cx, event| {
+        .on(crate::rx::Click, move |cx, _| (opener)(cx))
+        .on(crate::rx::KeyDown, move |cx, event| {
             if disabled.holds(cx.cx()) { return; }
             let opens = matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) || matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) || event.key == crate::events::Key::Char(' ');
             if opens {
@@ -532,8 +532,8 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         let mut list = div().part(crate::name::Part::List).role(Role::Listbox).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1().gap_1()
             .min_w(crate::style::px(width))
             .anchored(anchor, crate::graph::Placement::BottomStart, 4.0)
-            .on_dismiss(move |cx| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
-            .on_key_down(move |cx, event| {
+            .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
+            .on(crate::rx::KeyDown, move |cx, event| {
                 let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
                 // Enter in the search field takes the first match.
                 if searchable && current.is_none() && event.key == crate::events::Key::Enter {
@@ -563,7 +563,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
             option.style.refine(&option_look.base);
             if usable(item) {
                 option = option.focusable().tab_stop(|_| false).cursor_pointer().look(&option_look.interactions())
-                    .on_click(move |cx| choose(cx, all[at].clone()));
+                    .on(crate::rx::Click, move |cx, _| choose(cx, all[at].clone()));
             } else {
                 option = option.state(State::Disabled, |_| true);
                 option.style.refine(&option_look.disabled);
@@ -704,7 +704,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
             });
             let mut input = crate::rx::text_input::TextInput::new(draft);
             if let Some(l) = &label { input = input.label(l.clone()); }
-            let mut root = div().on_focus_within(move |cx, on| {
+            let mut root = div().on(crate::rx::FocusWithin, move |cx, &on| {
                 let cx = cx.ctx();
                 cx[editing] = on;
                 // Focus switches the field to the edit form of the value.

@@ -86,7 +86,7 @@ fn issue_row<'c>(cx: &mut Ui<'c>, store: &'c Store<'c>, item: &'c craft_ui::rx::
         .when_pref(crate::Density::Compact, |s| s.py_1())
         .child(Checkbox::new(Binding::split(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } })).accessibility_label(Text::fixed("Select")).id(Ids::Pick(id)))
         .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|_| format!("#{id}")).unwrap_or_default())).text_sm().text_color(ColorToken::MutedForeground).w(px(48.0)))
-        .item(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.title).unwrap_or_default())).on_click(move |cx| go(cx, store, Route::Issue(id))), |it| it.flex_1())
+        .item(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.title).unwrap_or_default())).on(Click, move |cx, _| go(cx, store, Route::Issue(id))), |it| it.flex_1())
         .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.status.to_string()).unwrap_or_default())).text_sm().w(px(96.0)))
         .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.priority.to_string()).unwrap_or_default())).text_sm().w(px(64.0)).style_with(move |cx, s| if issue(cx).is_some_and(|i| i.priority == Priority::Urgent) { s.text_color(ColorToken::Danger) } else { s }))
         .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).and_then(|i| i.assignee).and_then(|a| cx.get(store.people, &a)).map(|p| p.initials.clone()).unwrap_or_else(|| "—".into()))).text_sm().w(px(32.0)))

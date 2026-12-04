@@ -64,7 +64,7 @@ fn right_to_left_mirrors_rows_padding_alignment_insets_and_grids() {
 
 fn boxes<'a>(seen: std::rc::Rc<std::cell::Cell<u32>>) -> View<'a> {
     row().items_center()
-        .child(column().id(Ids::A).w(px(60.0)).h(px(40.0)).border_l(px(3.0)).rounded_tl_sm().bg(rgb(0xff0000)).on_click(move |_| seen.set(seen.get() + 1)))
+        .child(column().id(Ids::A).w(px(60.0)).h(px(40.0)).border_l(px(3.0)).rounded_tl_sm().bg(rgb(0xff0000)).on(Click, move |_, _| seen.set(seen.get() + 1)))
         .child(craft_ui::rx::icon(IconName::ChevronRight))
         .into()
 }

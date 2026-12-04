@@ -92,7 +92,7 @@ fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     row()
         .child(text(move |cx| Text::data(format!("count {}", cx[count]))).id(Ids::Count))
-        .child(rx::button().id(Ids::Bump).w(px(20.0)).h(px(20.0)).on_click(move |cx| cx[count] += 1))
+        .child(rx::button().id(Ids::Bump).w(px(20.0)).h(px(20.0)).on(Click, move |cx, _| cx[count] += 1))
         .into()
 }
 

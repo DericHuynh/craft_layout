@@ -384,84 +384,18 @@ impl<'b> Element<'b> {
     /// it, the nearest ancestor with an id (in a portal, the portal's
     /// owner), so `<dialog id> / Part::Close` finds a dialog's close button.
     pub fn part(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self.part = true; self }
-    /// Runs `f` when it is clicked (or activated from the keyboard).
-    pub fn on_click(self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click_event(move |cx, _| f(cx)) }
-    /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
-    pub fn on_click_event(self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.click.push(Box::new(move |e| call(id, e))) })
-    }
-    pub fn on_mouse_down(self, button: crate::events::MouseButton, f: impl Fn(&mut Ui<'b>, &crate::events::PointerEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.mouse_down.push((button, Box::new(move |e| call(id, e)))) })
-    }
-    pub fn on_mouse_up(self, button: crate::events::MouseButton, f: impl Fn(&mut Ui<'b>, &crate::events::PointerEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.mouse_up.push((button, Box::new(move |e| call(id, e)))) })
-    }
-    pub fn on_mouse_move(self, f: impl Fn(&mut Ui<'b>, &crate::events::PointerEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.mouse_move.push(Box::new(move |e| call(id, e))) })
-    }
-    /// A drag that starts on this element: `f` hears its start (a left
-    /// press here), each move while the button is held, wherever the
-    /// pointer goes, with how far it has gone since the press, and its end.
-    /// The press is not passed on, so an element around this one with a
-    /// drag of its own (a frame around a shape) does not start one too.
-    pub fn on_drag(self, f: impl Fn(&mut Ui<'b>, &crate::events::Drag) + 'b) -> Self {
-        use crate::events::{Drag, DragPhase, MouseButton, PointerEvent};
-        self.bind(move |h, cx| {
-            let from: &'b core::cell::Cell<Option<(f32, f32)>> = cx.alloc(core::cell::Cell::new(None));
-            let f: &'b dyn Fn(&mut Ui<'b>, &Drag) = cx.alloc(f);
-            let drag = move |phase, e: &PointerEvent, at: (f32, f32)| Drag { phase, delta: (e.position.0 - at.0, e.position.1 - at.1), position: e.position, modifiers: e.modifiers };
-            let down = cx.handler(move |cx, e: &PointerEvent| {
-                from.set(Some(e.position));
-                e.stop_propagation();
-                f(cx, &drag(DragPhase::Start, e, e.position));
-            });
-            let moved = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.get() && e.pressed { f(cx, &drag(DragPhase::Move, e, at)) });
-            let up = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.take() { f(cx, &drag(DragPhase::End, e, at)) });
-            h.mouse_down.push((MouseButton::Left, Box::new(move |e| call(down, e))));
-            h.mouse_move.push(Box::new(move |e| call(moved, e)));
-            h.mouse_up.push((MouseButton::Left, Box::new(move |e| call(up, e))));
-        })
-    }
-    pub fn on_hover(self, f: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, on: &bool| f(cx, *on)); h.hover.push(Box::new(move |on| call(id, &on))) })
-    }
-    pub fn on_scroll_wheel(self, f: impl Fn(&mut Ui<'b>, &crate::events::WheelEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.wheel.push(Box::new(move |e| call(id, e))) })
-    }
-    pub fn on_key_down(self, f: impl Fn(&mut Ui<'b>, &crate::events::KeyEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.key_down.push(Box::new(move |e| call(id, e))) })
-    }
-    /// Runs `f` when `action` (`keymap::Action`) runs here: by its
-    /// shortcut, or from a menu item naming it, while focus is in this
-    /// element.
-    pub fn on_action(self, action: impl crate::keymap::Action, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
-        let name = crate::name::intern(&action);
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, (): &()| f(cx)); h.actions.push((name, Box::new(move || call(id, &())))) })
-    }
-    /// Text typed while it has focus.
-    pub fn on_text(self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, t: &String| f(cx, t)); h.text.push(Box::new(move |t| call(id, &String::from(t)))) })
-    }
-    pub fn on_focus(self, f: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, on: &bool| f(cx, *on)); h.focus.push(Box::new(move |on| call(id, &on))) })
-    }
+    /// Runs `f` on `event`, with what the event carries
+    /// (`.on(Click, |cx, e| ..)`, `.on(KeyDown, |cx, key| ..)`,
+    /// `.on(EditAction::Duplicate, |cx, _| ..)`,
+    /// `.on(listen::<RemoveRow>(), |cx, row| ..)`).
+    pub fn on<E: super::On<'b>>(self, event: E, f: impl Fn(&mut Ui<'b>, &E::Payload) + 'b) -> Self { event.attach(self, f) }
     /// A drag source: a press on it moved past a few pixels starts a drag
     /// carrying `f`'s data (it is in `State::Dragging` meanwhile), dropped
-    /// where the pointer is released (`on_drop`).
+    /// where the pointer is released (`.on(Dropped, ..)`).
     pub fn drag_data(self, f: impl Fn(&Ctx) -> crate::events::DragData + 'b) -> Self {
         self.bind(move |h, cx| { let id = cx.handler(move |cx, slot: &crate::events::DragSlot| slot.set(f(cx.cx()))); h.drag.push(Box::new(move |slot| call(id, slot))) })
     }
-    /// Takes what is dropped on it: a drag from the app, or files from the
-    /// desktop (`events::drop_data`).
-    pub fn on_drop(self, f: impl Fn(&mut Ui<'b>, &crate::events::DropEvent) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(f); h.drop.push(Box::new(move |e| call(id, e))) })
-    }
-    /// Runs `f` when focus comes inside it (`true`: it or a descendant
-    /// took focus) and when focus leaves it.
-    pub fn on_focus_within(self, f: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, on: &bool| f(cx, *on)); h.focus_within.push(Box::new(move |on| call(id, &on))) })
-    }
-    fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
+    pub(super) fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
         self.handlers.push(Box::new(bind));
         self
     }
@@ -549,8 +483,6 @@ impl<'b> Element<'b> {
     /// A focus scope that does not keep Tab inside (a menu): focus enters
     /// it when it opens and returns when it goes.
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(false); self }
-    /// Runs `f` on a press outside it or Escape (an overlay's dismissal).
-    pub fn on_dismiss(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.overlay_part().dismiss = Some(Box::new(f)); self }
     /// Writes its laid-out bounds to `cell` after each layout that moves it
     /// ([`Ui::bounds_cell`]).
     pub fn bounds(mut self, cell: &'b Input<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, false)); self }

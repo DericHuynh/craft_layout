@@ -78,7 +78,7 @@ fn row32_a_content_sized_popup_does_not_jump_after_it_opens() {
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let open = cx.input(false);
         column().p(px(20.0))
-            .child(button().id(Ids::Open).child(Text::fixed("Options")).on_click(move |cx| cx[open] = true))
+            .child(button().id(Ids::Open).child(Text::fixed("Options")).on(Click, move |cx, _| cx[open] = true))
             .child(show(move |cx| cx[open]).then(|_| portal(column().id(Ids::Menu).p(px(8.0)).bg(rgb(0xffffff))
                 .child(Text::fixed("An unusually long first option label that sets the width"))
                 .child(Text::fixed("Short")))))
@@ -134,7 +134,7 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
             let count = row.cx.input(0u32);
             column().id(Ids::Row(id)).w(px(150.0))
                 .child(text(move |cx| Text::data(cx[item].1.clone())))
-                .child(button().id(Ids::Bump(id as u8)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on_click(move |cx| cx[count] += 1))
+                .child(button().id(Ids::Bump(id as u8)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on(Click, move |cx, _| cx[count] += 1))
                 .into()
         })).into());
     app.click(Ids::Bump(2));
@@ -154,7 +154,7 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
 fn row24_a_conditional_panel_does_not_shift_its_siblings_state() {
     fn counter<'b>(cx: &mut Ui<'b>, i: u8) -> View<'b> {
         let count = cx.input(0u32);
-        button().id(Ids::Bump(i)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on_click(move |cx| cx[count] += 1).into()
+        button().id(Ids::Bump(i)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on(Click, move |cx, _| cx[count] += 1).into()
     }
     let shown = HostCell::new(false);
     let s = shown.clone();
@@ -308,7 +308,7 @@ fn row88_controls_are_found_by_role_and_name() {
     let saved = Rc::new(Cell::new(false));
     let s = saved.clone();
     let mut app = Harness::rx(400.0, 200.0, move |_| row()
-        .child(button().id(Ids::Save).child(Text::fixed("Save")).on_click(move |_| s.set(true)))
+        .child(button().id(Ids::Save).child(Text::fixed("Save")).on(Click, move |_, _| s.set(true)))
         .child(button().id(Ids::Other).w(px(24.0)).h(px(24.0)))
         .into());
     app.click(Role::Button.labeled("Save"));

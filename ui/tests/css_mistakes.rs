@@ -63,8 +63,8 @@ fn m18_m24_m39_z_order_works_on_any_element() {
     let mut app = Harness::rx(200.0, 200.0, |cx| {
         let hit = cx.input("none");
         grid().grid_cols(1)
-            .item(column().id(Ids::A).size(Axes::BOTH, px(100.0)).bg(rgb(0xff0000)).z_order(1).on_click(move |cx| cx[hit] = "first"), |it| it.grid_cell(1, 1))
-            .item(column().id(Ids::B).size(Axes::BOTH, px(100.0)).bg(rgb(0x0000ff)).on_click(move |cx| cx[hit] = "second"), |it| it.grid_cell(1, 1))
+            .item(column().id(Ids::A).size(Axes::BOTH, px(100.0)).bg(rgb(0xff0000)).z_order(1).on(Click, move |cx, _| cx[hit] = "first"), |it| it.grid_cell(1, 1))
+            .item(column().id(Ids::B).size(Axes::BOTH, px(100.0)).bg(rgb(0x0000ff)).on(Click, move |cx, _| cx[hit] = "second"), |it| it.grid_cell(1, 1))
             .child(text(move |cx| Text::data(cx[hit].to_string())).id(Ids::Text))
             .into()
     });

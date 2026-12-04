@@ -15,7 +15,7 @@ fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     div()
         .child(div().id(Ids::Count).child(text(|cx| Text::data(format!("{}", cx[count])))))
-        .child(rx::button().child(Text::fixed("+")).id(Ids::Plus).on_click(|cx| cx[count] += 1))
+        .child(rx::button().child(Text::fixed("+")).id(Ids::Plus).on(Click, |cx, _| cx[count] += 1))
         .into()
 }
 
@@ -30,13 +30,13 @@ fn a_counter_counts() {
 fn branchy<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let open = cx.input(true);
     div()
-        .child(rx::button().child(Text::fixed("toggle")).id(Ids::Toggle).on_click(|cx| cx[open] = !cx[open]))
+        .child(rx::button().child(Text::fixed("toggle")).id(Ids::Toggle).on(Click, |cx, _| cx[open] = !cx[open]))
         .child(show(|cx| cx[open]).then(|Row { cx, .. }| {
             // The branch's own state: fresh each time it shows.
             let n = cx.input(0);
             div().id(Ids::Branch)
                 .child(div().id(Ids::BranchCount).child(text(move |cx| Text::data(format!("{}", cx[n])))))
-                .child(rx::button().child(Text::fixed("+")).id(Ids::BranchPlus).on_click(move |cx| cx[n] += 1))
+                .child(rx::button().child(Text::fixed("+")).id(Ids::BranchPlus).on(Click, move |cx, _| cx[n] += 1))
                 .into()
         }))
         .into()
@@ -61,7 +61,7 @@ fn list<'b>(cx: &mut Ui<'b>) -> View<'b> {
             div().id(Ids::Row(id))
                 .child(label(Text::data(&format!("item {id}"))))
                 // A row's own handler removes the row (and frees it).
-                .child(rx::button().child(Text::fixed("x")).id(Ids::Delete(id)).on_click(move |cx| { let id = cx[item]; cx[items].retain(|&i| i != id) }))
+                .child(rx::button().child(Text::fixed("x")).id(Ids::Delete(id)).on(Click, move |cx, _| { let id = cx[item]; cx[items].retain(|&i| i != id) }))
                 .into()
         }))
         .into()
@@ -88,12 +88,12 @@ fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let hovered = cx.input(false);
     div()
         .child(div().id(More::Bar).h(px(10.0)).style_with(|cx, s| s.w(px(if cx[wide] { 200.0 } else { 50.0 }))))
-        .child(rx::button().child(Text::fixed("grow")).id(More::Grow).on_click(|cx| cx[wide] = true))
+        .child(rx::button().child(Text::fixed("grow")).id(More::Grow).on(Click, |cx, _| cx[wide] = true))
         .child(div().id(More::Keys).w(px(100.0)).h(px(20.0)).focusable()
-            .on_key_down(|cx, e| if let Key::Char(c) = e.key { cx[keys].push(c) })
-            .on_text(|cx, t| cx[keys].push_str(t))
+            .on(KeyDown, |cx, e| if let Key::Char(c) = e.key { cx[keys].push(c) })
+            .on(Typed, |cx, t| cx[keys].push_str(t))
             .child(div().id(More::Typed).child(text(|cx| Text::data(cx[keys].clone())))))
-        .child(div().id(More::Hover).w(px(40.0)).h(px(40.0)).on_hover(|cx, on| cx[hovered] = on)
+        .child(div().id(More::Hover).w(px(40.0)).h(px(40.0)).on(Hover, |cx, &on| cx[hovered] = on)
             .style_with(|cx, s| if cx[hovered] { s.w(px(60.0)) } else { s }))
         .into()
 }
@@ -126,12 +126,12 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let screen = cx.input(Screen::List);
     let loaded = cx.input(String::new());
     div()
-        .child(rx::button().child(Text::fixed("open 7")).id(Route::Open(7)).on_click(|cx| cx[screen] = Screen::Item(7)))
+        .child(rx::button().child(Text::fixed("open 7")).id(Route::Open(7)).on(Click, |cx, _| cx[screen] = Screen::Item(7)))
         .child(show(|cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }).then(move |Row { cx: _, item: id, .. }| {
             div().id(Route::Detail)
                 .child(text(move |cx| Text::data(format!("item {}", cx[id]))))
-                .child(rx::button().child(Text::fixed("back")).id(Route::Back).on_click(move |cx| cx[screen] = Screen::List))
-                .child(rx::button().child(Text::fixed("load")).id(Route::Load).on_click(move |cx| {
+                .child(rx::button().child(Text::fixed("back")).id(Route::Back).on(Click, move |cx, _| cx[screen] = Screen::List))
+                .child(rx::button().child(Text::fixed("load")).id(Route::Load).on(Click, move |cx, _| {
                     let id = cx[id];
                     cx.task(async move { format!("details of {id}") }, move |cx, text| cx[loaded] = text);
                 }))
@@ -188,7 +188,7 @@ fn a_transition_eases_and_lands_exactly() {
         let width = cx.animated(|cx| if cx[open] { 200.0 } else { 0.0 }, 300.0);
         div()
             .child(div().id(Anim::Bar).h(px(16.0)).style_with(|cx, s| s.w(px(cx[width]))))
-            .child(rx::button().child(Text::fixed("open")).id(Anim::Open).on_click(|cx| cx[open] = true))
+            .child(rx::button().child(Text::fixed("open")).id(Anim::Open).on(Click, |cx, _| cx[open] = true))
             .into()
     })).into());
     assert_eq!(app.bounds(Anim::Bar).width, 0.0);
@@ -290,8 +290,8 @@ fn a_handler_that_removes_its_element_leaves_the_rest_stale() {
         div()
             .child(show(move |cx| cx[open]).then(move |_| {
                 div().id(Gone::Closer).w(px(80.0)).h(px(30.0))
-                    .on_mouse_down(craft_ui::events::MouseButton::Left, move |cx, _| cx[open] = false)
-                    .on_click(move |cx| cx[clicks] += 1)
+                    .on(MouseDown(craft_ui::events::MouseButton::Left), move |cx, _| cx[open] = false)
+                    .on(Click, move |cx, _| cx[clicks] += 1)
                     .into()
             }))
             .child(div().id(Gone::Log).child(text(move |cx| Text::data(format!("{} {}", cx[open], cx[clicks])))))
@@ -501,7 +501,7 @@ fn a_region_adds_no_box_of_its_own() {
     let mut app = Harness::rx(400.0, 200.0, |_| craft_ui::rx::column().id(Flat::Root).items_start().child(craft_ui::rx::view(|cx| {
         let shown = cx.input(false);
         rx::row().gap(Axes::BOTH, px(10.0))
-            .child(div().id(Flat::A).w(px(20.0)).h(px(20.0)).on_click(move |cx| cx[shown] = !cx[shown]))
+            .child(div().id(Flat::A).w(px(20.0)).h(px(20.0)).on(Click, move |cx, _| cx[shown] = !cx[shown]))
             .child(show(move |cx| cx[shown]).then(|_| div().id(Flat::B).w(px(20.0)).h(px(20.0)).into()))
             .child(div().id(Flat::C).w(px(20.0)).h(px(20.0)))
             .into()
@@ -571,7 +571,7 @@ fn a_rule_that_runs_later_reads_its_subtrees_context() {
             .child(env::provide(env::Theme, craft_ui::theme::Theme::dark().into(), move |_| {
                 div().id(Later::Dark).child(text(move |cx| Text::data(format!("{} {}", cx[n], craft_ui::theme::theme().dark)))).into()
             }))
-            .child(rx::button().id(Later::Bump).on_click(move |cx| cx[n] += 1).child(Text::fixed("bump")))
+            .child(rx::button().id(Later::Bump).on(Click, move |cx, _| cx[n] += 1).child(Text::fixed("bump")))
             .into()
     });
     assert_eq!(app.text(Later::Dark), "0 true");

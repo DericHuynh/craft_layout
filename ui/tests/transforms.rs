@@ -34,7 +34,7 @@ fn translate_moves_drawing_hits_and_bounds_but_not_layout() {
     let mut app = app(move |_| {
         let seen = seen.clone();
         column()
-            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).bg(rgb(0xff0000)).role(Role::Button).aria_label(Text::fixed("Moved")).translate(100.0, 20.0).on_click(move |_| seen.set(seen.get() + 1)).child(column().id(Ids::Child).w(px(10.0)).h(px(10.0)).bg(rgb(0x00ff00))))
+            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).bg(rgb(0xff0000)).role(Role::Button).aria_label(Text::fixed("Moved")).translate(100.0, 20.0).on(Click, move |_, _| seen.set(seen.get() + 1)).child(column().id(Ids::Child).w(px(10.0)).h(px(10.0)).bg(rgb(0x00ff00))))
             .child(column().id(Ids::After).w(px(40.0)).h(px(40.0)))
             .into()
     });
@@ -133,7 +133,7 @@ fn a_rotated_bar_is_hit_where_it_shows_not_across_its_bounds() {
         let seen = seen.clone();
         column()
             .p(px(100.0))
-            .child(column().id(Ids::Box).role(Role::Button).aria_label(Text::fixed("Bar")).w(px(200.0)).h(px(20.0)).bg(rgb(0x334155)).visual_rotate(45.0).on_click(move |_| seen.set(seen.get() + 1)))
+            .child(column().id(Ids::Box).role(Role::Button).aria_label(Text::fixed("Bar")).w(px(200.0)).h(px(20.0)).bg(rgb(0x334155)).visual_rotate(45.0).on(Click, move |_, _| seen.set(seen.get() + 1)))
             .into()
     });
     // A 200 x 20 bar centered at (200, 110), turned 45 degrees.
@@ -162,7 +162,7 @@ fn rotations_nest_and_children_turn_with_their_parent() {
             .p(px(100.0))
             .child(
                 column().w(px(100.0)).h(px(100.0)).bg(rgb(0xe2e8f0)).visual_rotate(90.0).child(
-                    column().id(Ids::Child).w(px(20.0)).h(px(20.0)).bg(rgb(0xdc2626)).visual_rotate(30.0).on_click(move |_| seen.set(seen.get() + 1)),
+                    column().id(Ids::Child).w(px(20.0)).h(px(20.0)).bg(rgb(0xdc2626)).visual_rotate(30.0).on(Click, move |_, _| seen.set(seen.get() + 1)),
                 ),
             )
             .into()
@@ -261,7 +261,7 @@ fn a_scroll_container_inside_a_rotation_scrolls_along_it() {
                         .overflow_y_scroll()
                         .children((0..10).map(move |n| {
                             let seen = seen.clone();
-                            column().id(Rows::Row(n)).h(px(25.0)).w_full().bg(if n % 2 == 0 { rgb(0x93c5fd) } else { rgb(0x1e3a8a) }).on_click(move |_| seen.set(Some(n)))
+                            column().id(Rows::Row(n)).h(px(25.0)).w_full().bg(if n % 2 == 0 { rgb(0x93c5fd) } else { rgb(0x1e3a8a) }).on(Click, move |_, _| seen.set(Some(n)))
                         })),
                 ),
             )
@@ -299,7 +299,7 @@ fn a_rotated_scroll_container_scrolls_along_its_own_axis() {
             .child(
                 column().id(Rows::List).w(px(100.0)).h(px(100.0)).visual_rotate(-90.0).overflow_y_scroll().children((0..10).map(move |n| {
                     let seen = seen.clone();
-                    column().id(Rows::Row(n)).h(px(25.0)).w_full().bg(if n % 2 == 0 { rgb(0xfca5a5) } else { rgb(0x7f1d1d) }).on_click(move |_| seen.set(Some(n)))
+                    column().id(Rows::Row(n)).h(px(25.0)).w_full().bg(if n % 2 == 0 { rgb(0xfca5a5) } else { rgb(0x7f1d1d) }).on(Click, move |_, _| seen.set(Some(n)))
                 })),
             )
             .into()
@@ -338,8 +338,8 @@ fn rounded_corners_are_not_hit() {
         column()
             .size_full()
             .p(px(100.0))
-            .on_click(move |_| around.set(around.get() + 1))
-            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).rounded_full().bg(rgb(0x2563eb)).on_click_event(move |_, event| {
+            .on(Click, move |_, _| around.set(around.get() + 1))
+            .child(column().id(Ids::Box).w(px(40.0)).h(px(40.0)).rounded_full().bg(rgb(0x2563eb)).on(Click, move |_, event| {
                 button.set(button.get() + 1);
                 event.stop_propagation();
             }))
@@ -361,9 +361,9 @@ fn a_rounded_clip_cuts_what_is_hit_inside_it() {
         column()
             .size_full()
             .p(px(100.0))
-            .on_click(move |_| around.set(around.get() + 1))
+            .on(Click, move |_, _| around.set(around.get() + 1))
             .child(
-                column().w(px(40.0)).h(px(40.0)).rounded_full().overflow_hidden().child(column().id(Ids::Child).w(px(40.0)).h(px(40.0)).bg(rgb(0x16a34a)).on_click_event(move |_, event| {
+                column().w(px(40.0)).h(px(40.0)).rounded_full().overflow_hidden().child(column().id(Ids::Child).w(px(40.0)).h(px(40.0)).bg(rgb(0x16a34a)).on(Click, move |_, event| {
                     child.set(child.get() + 1);
                     event.stop_propagation();
                 })),
@@ -383,8 +383,8 @@ fn a_rotated_pill_is_hit_on_its_round_ends() {
         column()
             .size_full()
             .p(px(100.0))
-            .on_click(move |_| around.set(around.get() + 1))
-            .child(column().id(Ids::Box).w(px(200.0)).h(px(20.0)).rounded_full().bg(rgb(0x334155)).visual_rotate(45.0).on_click_event(move |_, event| {
+            .on(Click, move |_, _| around.set(around.get() + 1))
+            .child(column().id(Ids::Box).w(px(200.0)).h(px(20.0)).rounded_full().bg(rgb(0x334155)).visual_rotate(45.0).on(Click, move |_, event| {
                 pill.set(pill.get() + 1);
                 event.stop_propagation();
             }))
@@ -417,7 +417,7 @@ fn a_rotated_rounded_button_is_not_hit_on_its_turned_corners() {
         column()
             .size_full()
             .p(px(100.0))
-            .on_click(move |_| around.set(around.get() + 1))
+            .on(Click, move |_, _| around.set(around.get() + 1))
             .child(Button::new(Text::fixed("Turned")).w(px(120.0)).h(px(60.0)).rounded_2xl().visual_rotate(30.0).on_click_event(move |_, event| {
                 button.set(button.get() + 1);
                 event.stop_propagation();
@@ -466,7 +466,7 @@ fn own_frames_map_to_the_window_through_rotations() {
         column()
             .p_8()
             .child(column().h(px(120.0)).overflow_y_scroll().child(column().h(px(40.0))).child(
-                column().id(Frames::Card).w(px(120.0)).h(px(60.0)).bg(rgb(0x334155)).translate(10.0, 0.0).visual_rotate(30.0).node_ref(card).on_click(move |_| seen.set(seen.get() + 1)),
+                column().id(Frames::Card).w(px(120.0)).h(px(60.0)).bg(rgb(0x334155)).translate(10.0, 0.0).visual_rotate(30.0).node_ref(card).on(Click, move |_, _| seen.set(seen.get() + 1)),
             ).child(column().h(px(200.0))))
             .child(portal(column().id(Frames::Badge).w(px(10.0)).h(px(10.0)).bg(rgb(0x22c55e)).anchored(card, Placement::OutlineTopRight, 0.0)))
             .into()

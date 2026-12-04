@@ -262,7 +262,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
         rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
             .hover(|s| s.bg(colors().accent))
             .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
-            .on_click(move |cx| cx[nb.selected] = id)
+            .on(Click, move |cx, _| cx[nb.selected] = id)
             .child(rx::text(move |cx| {
                 counts.bump(0);
                 let title = if cx[whole] { cx[note].title.clone() } else { cx[note.title].clone() };

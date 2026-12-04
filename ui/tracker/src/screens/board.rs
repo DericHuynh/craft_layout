@@ -31,7 +31,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .border_1()
                         .border_color(Sides::ALL, ColorToken::Border)
                         .hover(|s| s.border_color(Sides::ALL, ColorToken::Ring))
-                        .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm().on_click(move |cx| go(cx, store, Route::Issue(id))))
+                        .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm().on(Click, move |cx, _| go(cx, store, Route::Issue(id))))
                         .child(row().gap_1()
                             .child(text(move |cx| craft_ui::rx::Text::data(format!("#{id} · {}", cx[item].priority))).text_xs().text_color(ColorToken::MutedForeground))
                             .item(div(), |it| it.flex_1())

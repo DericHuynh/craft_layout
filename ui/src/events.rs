@@ -10,9 +10,9 @@ use crate::paint::Bounds;
 use core::cell::Cell;
 use alloc::boxed::Box;
 
-/// Where a drag that started on an element is ([`Element::on_drag`](crate::rx::Element::on_drag)).
+/// Where a drag that started on an element is (`.on(Drag, ..)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Drag {
+pub struct DragEvent {
     pub phase: DragPhase,
     /// How far the pointer has gone since the press, in pixels.
     pub delta: (f32, f32),
@@ -234,10 +234,12 @@ pub struct Handlers<'a> {
     pub(crate) focus_within: Vec<Box<dyn Fn(bool) + 'a>>,
     /// What it hands a drag that starts on it (`Element::drag_data`).
     pub(crate) drag: Vec<Box<dyn Fn(&DragSlot) + 'a>>,
-    /// What it does with data dropped on it (`Element::on_drop`).
+    /// What it does with data dropped on it (`.on(Dropped, ..)`).
     pub(crate) drop: Vec<Box<dyn Fn(&DropEvent) + 'a>>,
-    /// Actions it runs (`on_action`), by interned name.
+    /// Actions it runs (`.on(action, ..)`), by interned name.
     pub(crate) actions: Vec<(crate::name::NameId, Box<dyn Fn() + 'a>)>,
+    /// App events it listens for (`.on(listen::<E>(), ..)`), by type.
+    pub(crate) app: Vec<(core::any::TypeId, Box<dyn Fn(&dyn core::any::Any) + 'a>)>,
 }
 
 impl Handlers<'_> {
@@ -316,13 +318,39 @@ pub fn drop_data(x: f32, y: f32, data: DragData) -> bool {
 
 fn handlers(el: El) -> Option<(HandlersRef, Bounds)> {
     let (handlers, bounds) = graph::with(|graph| Some((graph.data(el)?.handlers()?, graph.bounds(el)?))).flatten()?;
+    TARGET.with(|t| t.set(Some(el)));
     Some((HandlersRef { handlers }, bounds))
+}
+
+crate::local::window_local! {
+    /// The element whose handlers are being delivered to: where an app
+    /// event emitted from one of them starts.
+    static TARGET: Cell<Option<El>> = Cell::new(None);
+}
+
+/// Delivers `event` to the elements listening for its type, from the
+/// element whose handler emitted it up through its ancestors (from a
+/// portal, through the element that opened it): the nearest listener, or
+/// every one when `E::BUBBLES`.
+pub(crate) fn emit<E: crate::rx::AppEvent>(event: E) {
+    let Some(from) = TARGET.with(Cell::get) else { return };
+    let path = graph::with(|graph| graph.logical_path(from)).unwrap_or_default();
+    let ty = core::any::TypeId::of::<E>();
+    for el in path {
+        let Some(handlers) = handlers_unplaced(el) else { continue };
+        let mut heard = false;
+        for (t, f) in &handlers.app {
+            if *t == ty { f(&event); heard = true; }
+        }
+        if heard && !E::BUBBLES { break; }
+    }
 }
 
 /// `el`'s handlers, laid out or not: focus is delivered to an element that
 /// took it before its first layout (a dialog's first field).
 fn handlers_unplaced(el: El) -> Option<HandlersRef> {
     let handlers = graph::with(|graph| graph.data(el)?.handlers()).flatten()?;
+    TARGET.with(|t| t.set(Some(el)));
     Some(HandlersRef { handlers })
 }
 

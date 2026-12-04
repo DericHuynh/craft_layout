@@ -37,7 +37,7 @@ fn a_provided_rule_is_followed_below() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let level = cx.input(4u8);
         column()
-            .child(column().id(Ids::Bump).w(px(40.0)).h(px(20.0)).on_click(move |cx| cx[level] += 1))
+            .child(column().id(Ids::Bump).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| cx[level] += 1))
             .child(env::provide_rule(Density, move |cx| cx[level], |_| shown(Ids::Inner).into()))
             .into()
     });

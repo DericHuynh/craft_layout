@@ -33,7 +33,7 @@ fn the_tree_names_roles_and_follows_focus() {
         column()
             .child(column().role(Role::Heading(1)).child(Text::fixed("Settings")))
             .child(column().child(Text::fixed("Plain words")))
-            .child(rx::button().id(Ids::Save).w_16().h_8().on_click(move |cx| cx[count] += 1).child(Text::fixed("Save")))
+            .child(rx::button().id(Ids::Save).w_16().h_8().on(Click, move |cx, _| cx[count] += 1).child(Text::fixed("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::fixed("Close")).child(Text::fixed("×")))
             .child(column().id(Ids::Docs).child(Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
@@ -107,7 +107,7 @@ fn a_popover_menu_works_from_the_keyboard() {
                 Popover::new().id(Ids::Menu).open(open).trigger(Button::new(Text::fixed("Actions")).id(Ids::Open)).content(move |_| {
                     column()
                         .children(["Rename", "Delete"].into_iter().map(move |label| {
-                            rx::button().child(Text::data(label)).on_click(move |cx| {
+                            rx::button().child(Text::data(label)).on(Click, move |cx, _| {
                                 cx[chosen] = label;
                                 cx[open] = false;
                             })

@@ -153,7 +153,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                 .child(
                     rx::row().items_center()
                         .gap_2()
-                        .on_key_down(move |cx, event| if event.is(Key::Enter) { add(cx.ctx()) })
+                        .on(KeyDown, move |cx, event| if event.is(Key::Enter) { add(cx.ctx()) })
                         .item(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(M::WhatNeedsDoing).label(M::NewTask)), |it| it.flex_1())
                         .child(Button::new(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx.ctx()))),
                 )
@@ -200,7 +200,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
         .py_2()
         .rounded_md()
         .hover(|s| s.bg(colors().accent))
-        .on_hover(move |cx, on| cx[hovered] = on)
+        .on(Hover, move |cx, &on| cx[hovered] = on)
         .child(
             rx::button()
                 .id(Ids::Toggle(id))
@@ -214,20 +214,20 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
                 .items_center()
                 .justify_center()
                 .style_with(move |cx, s| if done(cx) { s.bg(colors().primary).border_color(Sides::ALL, colors().primary).text_color(colors().primary_foreground) } else { s.border_color(Sides::ALL, colors().border) })
-                .on_click(move |cx| edit(cx.ctx(), |task| task.done = !task.done))
+                .on(Click, move |cx, _| edit(cx.ctx(), |task| task.done = !task.done))
                 .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(Axes::BOTH, px(12.0)).into())),
         )
         .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))), |it| it.flex_1())
         .child(rx::components::with_tooltip(
             rx::button().aria_label(M::ChangePriority)
-                .on_click(move |cx| edit(cx.ctx(), |task| task.priority = task.priority.next()))
+                .on(Click, move |cx, _| edit(cx.ctx(), |task| task.priority = task.priority.next()))
                 .child(for_each(move |cx| vec![(cx[task].priority as u8, ())]).pairs().row(move |row| { let p = row.cx.ctx()[task].priority; p.tag().into() })),
             M::ChangePriority,
         ))
         .child(
             rx::div()
                 .style_with(move |cx, s| s.opacity(if cx[hovered] || cx[focused] { 1.0 } else { 0.0 }))
-                .on_focus(move |cx, on| cx[focused] = on)
+                .on(Focus, move |cx, &on| cx[focused] = on)
                 .child(Button::icon_only(IconName::Trash, M::Delete).id(Ids::Delete(id)).ghost().with_size(Size::XSmall).on_click(move |cx| cx[tasks].retain(|task| task.id != id))),
         )
         .into()

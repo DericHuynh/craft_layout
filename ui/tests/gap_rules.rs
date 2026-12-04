@@ -80,7 +80,7 @@ fn rules_repaint_when_children_change() {
             .gap(Axes::BOTH, px(10.0))
             .grid_cols(3)
             .row_rules(GapRule::new(2.0).color(rgb(BLUE)))
-            .child(column().h(px(20.0)).on_click(move |cx| cx[more] = !cx[more]))
+            .child(column().h(px(20.0)).on(Click, move |cx, _| cx[more] = !cx[more]))
             .children((0..2).map(|_| column().h(px(20.0))))
             .child(show(move |cx| cx[more]).then(|_| column().h(px(20.0)).into()))
             .into()

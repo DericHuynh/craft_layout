@@ -114,7 +114,7 @@ fn picker<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let rows = cx.input(vec![String::from("alpha"), String::from("beta"), String::from("gamma")]);
     let selected = cx.input(0usize);
     column()
-        .child(column().on_key_down(move |cx, e| if e.key == Key::Delete {
+        .child(column().on(KeyDown, move |cx, e| if e.key == Key::Delete {
             let cx = cx.ctx();
             let at = cx[selected];
             if at < cx[rows].len() { cx[rows].remove(at); }

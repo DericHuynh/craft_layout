@@ -215,6 +215,7 @@ pub mod prelude {
     pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, out_of_flow, portal, Presence, row, show, span, Span, switch, text, view};
     pub use crate::rx::components::{Binding, Control, Described, Disable, Labeled};
     pub use crate::rx::Text;
+    pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
     pub use crate::rx::{look, with_design};
 }

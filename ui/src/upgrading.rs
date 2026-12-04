@@ -72,6 +72,30 @@
 //! });
 //! ```
 //!
+//! ## Element events are `.on(event, ..)`
+//!
+//! An element hears every event through one method; the event says what
+//! its handler gets, so the closure needs no annotations. A component's
+//! own callbacks (`Button::on_click`, `Select`'s choice) are unchanged.
+//!
+//! | Before | After |
+//! |---|---|
+//! | `.on_click(\|cx\| ..)` | `.on(Click, \|cx, _\| ..)` |
+//! | `.on_click_event(\|cx, e\| ..)` | `.on(Click, \|cx, e\| ..)` |
+//! | `.on_mouse_down(button, f)`, `.on_mouse_up(button, f)` | `.on(MouseDown(button), f)`, `.on(MouseUp(button), f)` |
+//! | `.on_mouse_move(f)`, `.on_scroll_wheel(f)`, `.on_key_down(f)` | `.on(MouseMove, f)`, `.on(Wheel, f)`, `.on(KeyDown, f)` |
+//! | `.on_drag(f)`, `.on_drop(f)`, `.on_text(f)` | `.on(Drag, f)`, `.on(Dropped, f)`, `.on(Typed, f)` |
+//! | `.on_hover(\|cx, over\| ..)`, `.on_focus(..)`, `.on_focus_within(..)` | `.on(Hover, \|cx, &over\| ..)`, `Focus`, `FocusWithin` |
+//! | `.on_action(EditAction::Copy, \|cx\| ..)` | `.on(EditAction::Copy, \|cx, _\| ..)` |
+//! | `.on_dismiss(\|cx\| ..)` | `.on(Dismiss, \|cx, _\| ..)` |
+//! | `events::Drag` | `events::DragEvent` |
+//!
+//! New: app events. `impl AppEvent for RemoveRow {}`, `cx.emit(RemoveRow(id))`
+//! in a handler, `.on(listen::<RemoveRow>(), |cx, e| ..)` on an element
+//! around it; the nearest listener hears it (every one when
+//! `const BUBBLES: bool = true`), and from a portal it goes on through the
+//! element that opened the portal.
+//!
 //! ## Styles: the core by default, Tailwind's names behind a feature
 //!
 //! The default style API is the core: one setter per property, with the

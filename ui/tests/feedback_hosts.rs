@@ -90,7 +90,7 @@ fn row62_files_drag_between_panes_and_drop_in_from_the_desktop() {
         let pane = |i: u8, files: &'static [&'static str]| {
             let g = g.clone();
             column().id(Ids::Pane(i)).w(px(280.0)).h(px(280.0)).p(px(8.0)).gap_1()
-                .on_drop(move |_, e| if let DragData::Files(paths) = &e.data { g.borrow_mut().push((i, paths.clone())) })
+                .on(Dropped, move |_, e| if let DragData::Files(paths) = &e.data { g.borrow_mut().push((i, paths.clone())) })
                 .children(files.iter().enumerate().map(move |(n, f)| column().id(Ids::File(i as u32 * 10 + n as u32)).h(px(24.0)).child(Text::data(*f))
                     .drag_data(move |_| DragData::Files(vec![format!("/data/{f}")]))))
         };
@@ -133,8 +133,8 @@ fn row64_a_drag_keeps_capture_and_logical_coordinates_across_scales() {
         let rect = cx.input(None::<((f32, f32), (f32, f32))>);
         column().size_full()
             .child(column().id(Ids::Area).w(px(300.0)).h(px(200.0)).bg(rgb(0xf3f4f6))
-                .on_mouse_down(MouseButton::Left, move |cx, e| cx.ctx()[rect] = Some((e.position, e.position)))
-                .on_mouse_move(move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[rect] { cx[rect] = Some((a, e.position)); } }))
+                .on(MouseDown(MouseButton::Left), move |cx, e| cx.ctx()[rect] = Some((e.position, e.position)))
+                .on(MouseMove, move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[rect] { cx[rect] = Some((a, e.position)); } }))
             .child(text(move |cx| Text::data(cx[rect].map_or(String::new(), |(a, b)| format!("{:.0},{:.0} {:.0},{:.0}", a.0, a.1, b.0, b.1)))).id(Ids::Status))
             .into()
     });

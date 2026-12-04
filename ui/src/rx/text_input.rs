@@ -306,7 +306,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .role(if read_only { Role::Text } else { Role::TextInput })
         .overflow_hidden()
         .when(!read_only, |root| root.look(&look(TextInputPart::Field)))
-        .on_key_down(move |cx, event| {
+        .on(crate::rx::KeyDown, move |cx, event| {
             // As a native field: a key that reaches the field (the input
             // method has finished with it) first commits text still being
             // composed, so Enter submits, Tab leaves and an arrow moves past
@@ -346,15 +346,15 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             };
             if handled { event.stop_propagation(); }
         })
-        .on_text(move |cx, typed| ed.insert(cx.ctx(), typed))
-        .on_mouse_down(MouseButton::Left, move |cx, event| {
+        .on(crate::rx::Typed, move |cx, typed| ed.insert(cx.ctx(), typed))
+        .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
             if let Some(byte) = byte_at(cx.cx(), text_ref, event.position) { ed.set_caret(cx.ctx(), byte, event.modifiers.shift); }
         })
-        .on_mouse_move(move |cx, event| {
+        .on(crate::rx::MouseMove, move |cx, event| {
             if !event.pressed { return; }
             if let Some(byte) = byte_at(cx.cx(), text_ref, event.position) { ed.set_caret(cx.ctx(), byte, true); }
         })
-        .on_focus(move |cx, on| {
+        .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
             if on { ACTIVE.with(|a| a.set(Some(erased))); }
             else {
