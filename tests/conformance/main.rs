@@ -12,6 +12,15 @@
 //! ```
 //!
 //! Fixtures listed in `tests/conformance/passing.txt` must keep passing.
+//!
+//! Parity is reached in two steps: match Chrome one to one, then strip
+//! back what Chrome does only because of how it computes layout (a
+//! one-pass tree traversal settling a dependency it cannot follow, as the
+//! giraffe of FRAMEWORK.md §2.2), not because CSS asks for it. A fixture
+//! whose expected rectangles carry such an artifact is listed in
+//! `tests/conformance/diverges.txt` with the reason, and scored as
+//! `diverges`, not `fail`; one listed there that passes is reported, so
+//! the list cannot go stale.
 
 mod ahem;
 mod css;
@@ -169,7 +178,24 @@ fn fixtures(dir: &Path) -> Vec<(String, PathBuf)> {
 struct Tally {
     pass: usize,
     fail: usize,
+    diverges: usize,
     unsupported: usize,
+}
+
+/// `name: reason` lines, sorted by name.
+fn ledger(path: &Path) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| match l.split_once(':') {
+            Some((name, reason)) => (name.trim().to_string(), reason.trim().to_string()),
+            None => (l.to_string(), String::new()),
+        })
+        .collect();
+    entries.sort();
+    entries
 }
 
 fn main() {
@@ -180,6 +206,8 @@ fn main() {
     let list_unsupported = flag("--unsupported");
     let update = flag("--update");
     let ratchet_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/passing.txt");
+    let diverges = ledger(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/diverges.txt"));
+    let diverging = |name: &str| diverges.binary_search_by(|(n, _)| n.as_str().cmp(name)).ok().map(|i| diverges[i].1.as_str());
 
     let Some(dir) = fixture_dir() else {
         println!("conformance: fixtures not found; run benchmarks/conformance/fetch.sh (skipping)");
@@ -197,6 +225,7 @@ fn main() {
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     let mut passing = Vec::new();
     let mut regressions = Vec::new();
+    let mut converged = Vec::new();
     for (name, path) in fixtures(&dir) {
         if !name.contains(&filter) {
             continue;
@@ -208,13 +237,24 @@ fn main() {
             Outcome::Pass => {
                 tally.pass += 1;
                 passing.push(name.clone());
-            }
-            Outcome::Fail(reason) => {
-                tally.fail += 1;
-                if verbose {
-                    println!("FAIL {name}: {reason}");
+                if diverging(&name).is_some() {
+                    converged.push(name.clone());
                 }
             }
+            Outcome::Fail(reason) => match diverging(&name) {
+                Some(why) => {
+                    tally.diverges += 1;
+                    if verbose {
+                        println!("DIVERGES {name}: {why}");
+                    }
+                }
+                None => {
+                    tally.fail += 1;
+                    if verbose {
+                        println!("FAIL {name}: {reason}");
+                    }
+                }
+            },
             Outcome::Unsupported(reason) => {
                 tally.unsupported += 1;
                 if list_unsupported {
@@ -229,19 +269,23 @@ fn main() {
         }
     }
 
-    println!("{:<12} {:>6} {:>6} {:>12} {:>6}", "category", "pass", "fail", "unsupported", "total");
+    println!("{:<12} {:>6} {:>6} {:>9} {:>12} {:>6}", "category", "pass", "fail", "diverges", "unsupported", "total");
     let mut total = Tally::default();
     for (category, tally) in &tallies {
-        let sum = tally.pass + tally.fail + tally.unsupported;
-        println!("{category:<12} {:>6} {:>6} {:>12} {sum:>6}", tally.pass, tally.fail, tally.unsupported);
+        let sum = tally.pass + tally.fail + tally.diverges + tally.unsupported;
+        println!("{category:<12} {:>6} {:>6} {:>9} {:>12} {sum:>6}", tally.pass, tally.fail, tally.diverges, tally.unsupported);
         total.pass += tally.pass;
         total.fail += tally.fail;
+        total.diverges += tally.diverges;
         total.unsupported += tally.unsupported;
     }
     println!(
-        "{:<12} {:>6} {:>6} {:>12} {:>6}",
-        "all", total.pass, total.fail, total.unsupported, total.pass + total.fail + total.unsupported
+        "{:<12} {:>6} {:>6} {:>9} {:>12} {:>6}",
+        "all", total.pass, total.fail, total.diverges, total.unsupported, total.pass + total.fail + total.diverges + total.unsupported
     );
+    for name in &converged {
+        println!("CONVERGED {name}: passes, but diverges.txt lists it; remove it there");
+    }
     let mut top: Vec<_> = reasons.into_iter().collect();
     top.sort_by(|a, b| b.1.cmp(&a.1));
     println!("top unsupported: {}", top.iter().take(12).map(|(r, n)| format!("{r} ({n})")).collect::<Vec<_>>().join(", "));
@@ -255,6 +299,8 @@ fn main() {
         }
         std::fs::write(&ratchet_path, contents).expect("write ratchet");
         println!("ratchet: {} fixtures", passing.len());
+    } else if !converged.is_empty() && filter.is_empty() {
+        panic!("{} fixtures in diverges.txt pass now", converged.len());
     } else if !regressions.is_empty() {
         for regression in regressions.iter().take(50) {
             println!("REGRESSION {regression}");

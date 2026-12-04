@@ -1,0 +1,4 @@
+# Fixtures craft differs from on purpose: Chrome's rectangles there come
+# from how it computes layout, not from what CSS asks for (see main.rs).
+# One per line, `category/name: reason`. Each was first matched one to one,
+# then stripped back.
