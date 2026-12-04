@@ -22,7 +22,9 @@ pub enum Parent {
     /// `wraps`: its lines break (`flex-wrap`). `definite_cross`: its own
     /// cross size is definite (css-flexbox §9.8), so a single line's
     /// stretched items are too.
-    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, definite_cross: bool },
+    /// `justify`: its `justify-content` keyword and whether its direction
+    /// is reversed, for an absolute child's static position.
+    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, definite_cross: bool, justify: (&'static str, bool) },
     Block { rtl: bool },
     /// A grid: its items stretch on both axes unless they align. `content`:
     /// whether its tracks on each axis read their items.
@@ -140,6 +142,20 @@ fn align(raw: &str) -> Result<Option<Align>> {
     }))
 }
 
+/// A `justify-content` keyword kept for static positions: the ones
+/// `arrange` accepts.
+fn static_keyword(raw: &str) -> &'static str {
+    match raw {
+        "flex-end" => "flex-end",
+        "end" => "end",
+        "center" => "center",
+        "space-around" => "space-around",
+        "space-evenly" => "space-evenly",
+        "start" => "start",
+        _ => "flex-start",
+    }
+}
+
 fn arrange(raw: &str) -> Result<Arrange> {
     Ok(match raw {
         "normal" | "flex-start" | "start" => Arrange::Start,
@@ -176,6 +192,10 @@ fn size(value: Option<Value>, name: &str, extra: Lu) -> Result<Option<Size>> {
         Some(Value::Px(v)) => Some(Size::Pixels(v + extra)),
         Some(Value::Percent(p)) if extra == Lu::ZERO => Some(Size::Frac(p)),
         Some(Value::MaxContent) => Some(Size::FitContent),
+        Some(Value::MinContent) => Some(Size::MinContent),
+        // `stretch` fills the containing block less the margins, whatever
+        // the box sizing: craft's `Fill`.
+        Some(Value::Stretch) => Some(Size::Fill),
         Some(other) => return unsupported(format!("{name}={other:?}")),
     })
 }
@@ -261,6 +281,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let text = xml.first_element_child().is_none().then(|| xml.text()).flatten().map(str::trim);
     let display = style.keyword("display", "flex");
     let mut own_flex_main = None;
+    let mut own_justify_content = ("normal", false);
     let mut own_align = Align::Stretch;
     let mut own_justify = Align::Stretch;
     let mut own_self_justify = None;
@@ -287,6 +308,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 Axis::Y => (gap("row-gap")?, gap("column-gap")?),
             };
             let arrange = arrange(style.keyword("justify-content", "normal"))?;
+            own_justify_content = (static_keyword(style.keyword("justify-content", "normal")), reverse);
             own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
             params.children_layout = match style.keyword("flex-wrap", "nowrap") {
                 "nowrap" => ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: None },
@@ -390,6 +412,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     match context {
         Parent::Viewport { definite } => {
             for axis in [Axis::X, Axis::Y] {
+                // A percentage of an indefinite size (a max-content
+                // viewport) behaves as `auto`, and as a bound as none.
+                if !definite[axis] {
+                    if matches!(declared[axis], Some(Size::Frac(_))) { declared[axis] = None; }
+                    if matches!(params.min_size[axis], Some(Size::Frac(_))) { params.min_size[axis] = None; }
+                    if matches!(params.max_size[axis], Some(Size::Frac(_))) { params.max_size[axis] = None; }
+                }
                 if declared[axis].is_none() {
                     declared[axis] = Some(if definite[axis] { Size::Fill } else { Size::FitContent });
                 }
@@ -399,19 +428,84 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
         _ if absolute => {
             params.free_placement = true;
+            // Without insets on an axis, an absolute child of a flex
+            // container sits at its static position: where it would be as
+            // the container's only item (css-flexbox §4.1), by
+            // `justify-content` on the main axis and its alignment on the
+            // cross axis.
+            let static_place = match context {
+                Parent::Flex { main, align_items, justify: (justify, reverse), .. } => {
+                    let along = match justify {
+                        "flex-end" => Align::End,
+                        "end" | "right" if !reverse => Align::End,
+                        "start" | "left" if reverse => Align::End,
+                        "center" | "space-around" | "space-evenly" => Align::Center,
+                        _ => Align::Start,
+                    };
+                    let across = match align_self.unwrap_or(align_items) {
+                        Align::Stretch => Align::Start,
+                        other => other,
+                    };
+                    let mut place = Xy::new(Align::Start, Align::Start);
+                    place[main] = along;
+                    place[main.other()] = across;
+                    Some(place)
+                }
+                _ => None,
+            };
             // In a right-to-left parent the flipped frame measures from the
             // right; CSS's `left` and `right` stay physical.
             let flipped = matches!(context, Parent::Flex { rtl: true, .. } | Parent::Block { rtl: true } | Parent::Grid { rtl: true, .. });
+            // An absolute box's margins always apply.
+            params.free_margins = true;
+            // Insets count from the containing block's padding box, inside
+            // its border; craft places from the content box, inside the
+            // padding too (the translator folds borders into padding), so
+            // an inset gives back the parent's padding on its side.
+            let parent_padding = match xml.parent_element() {
+                Some(parent) => {
+                    let parent_style = Style::new(parent);
+                    let side = |name: &str| px(&parent_style, &format!("padding-{name}"));
+                    Xy::new([side("left")?, side("right")?], [side("top")?, side("bottom")?])
+                }
+                None => Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]),
+            };
             for (axis, start, end) in [(Axis::X, "left", "right"), (Axis::Y, "top", "bottom")] {
                 let mirrored = flipped && axis == Axis::X;
-                let (pos, anchor) = match (style.value(start), style.value(end)) {
-                    (None | Some(Value::Auto), None | Some(Value::Auto)) => (Pos::Start, Anchor::Start),
-                    (Some(Value::Px(v)), None | Some(Value::Auto)) if mirrored => (Pos::PixelsFromEnd(v), Anchor::End),
-                    (Some(Value::Px(v)), None | Some(Value::Auto)) => (Pos::Pixels(v), Anchor::Start),
-                    (Some(Value::Percent(p)), None | Some(Value::Auto)) if mirrored => (Pos::Frac(Lu::ONE - p), Anchor::End),
-                    (Some(Value::Percent(p)), None | Some(Value::Auto)) => (Pos::Frac(p), Anchor::Start),
-                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == Lu::ZERO && mirrored => (Pos::Start, Anchor::Start),
-                    (None | Some(Value::Auto), Some(Value::Px(v))) if v == Lu::ZERO => (Pos::End, Anchor::End),
+                let [pad_start, pad_end] = parent_padding[axis];
+                let auto = |v: Option<Value>| matches!(v, None | Some(Value::Auto));
+                let (start_inset, end_inset) = (style.value(start), style.value(end));
+                // Over-constrained (both insets and a size): the end inset
+                // is ignored, the start one in a right-to-left parent's X.
+                let (start_inset, end_inset) = match (start_inset, end_inset) {
+                    (Some(Value::Px(_)), Some(Value::Px(_))) if declared[axis].is_some() => {
+                        if mirrored { (None, end_inset) } else { (start_inset, None) }
+                    }
+                    pair => pair,
+                };
+                let (pos, anchor) = match (start_inset, end_inset) {
+                    (a, b) if auto(a) && auto(b) => match static_place.map(|p| p[axis]) {
+                        Some(Align::Center) => (Pos::Center, Anchor::Center),
+                        Some(Align::End) => (Pos::End, Anchor::End),
+                        _ => (Pos::Start, Anchor::Start),
+                    },
+                    (Some(Value::Px(v)), b) if auto(b) && mirrored => (Pos::PixelsFromEnd(v - pad_start), Anchor::End),
+                    (Some(Value::Px(v)), b) if auto(b) => (Pos::Pixels(v - pad_start), Anchor::Start),
+                    (a, Some(Value::Px(v))) if auto(a) && mirrored => (Pos::Pixels(v - pad_end), Anchor::Start),
+                    (a, Some(Value::Px(v))) if auto(a) => (Pos::PixelsFromEnd(v - pad_end), Anchor::End),
+                    // A fraction of the padding box is one of the content
+                    // box only without padding.
+                    (Some(Value::Percent(p)), b) if auto(b) && pad_start == Lu::ZERO && pad_end == Lu::ZERO && mirrored => (Pos::Frac(Lu::ONE - p), Anchor::End),
+                    (Some(Value::Percent(p)), b) if auto(b) && pad_start == Lu::ZERO && pad_end == Lu::ZERO => (Pos::Frac(p), Anchor::Start),
+                    // Both insets and no size: the box spans between them,
+                    // its margins inside (each inset added to its margin).
+                    (Some(Value::Px(a)), Some(Value::Px(b))) => {
+                        let [m_start, m_end] = params.margin[axis];
+                        let grow = |m: Margin, by: Lu| Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"));
+                        params.margin[axis] = [grow(m_start, a - pad_start)?, grow(m_end, b - pad_end)?];
+                        declared[axis] = Some(Size::Fill);
+                        (Pos::Start, Anchor::Start)
+                    }
                     _ => return unsupported("absolute insets"),
                 };
                 params.position[axis] = pos;
@@ -553,6 +647,10 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         let free = [Axis::X, Axis::Y].into_iter().find(|&axis| matches!(declared[axis], Some(Size::FitContent)));
         match free {
             Some(axis) if !matches!(declared[axis.other()], Some(Size::FitContent)) => declared[axis] = Some(Size::AspectRatio(ratio)),
+            // Neither axis given: the inline size comes from the content
+            // and the block size from it through the ratio (css-sizing-4
+            // §5.1).
+            Some(_) => declared[Axis::Y] = Some(Size::AspectRatio(ratio)),
             _ => return unsupported("aspect-ratio without a definite axis"),
         }
     }
@@ -579,6 +677,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             rtl,
             wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }),
             definite_cross: matches!(params_of_node.size[main.other()], Size::Pixels(_) | Size::Fill),
+            justify: own_justify_content,
         },
         (None, "block") => Parent::Block { rtl },
         (None, "grid") => {

@@ -734,7 +734,10 @@ pub struct LayoutParams {
     /// When placed freely, whether its margins move it, as CSS margins move an absolutely
     /// positioned box: placed from its start (`Pos::Start`, `Pixels`, a `Frac` anchored at
     /// the start) the start margin pushes it in; from its end the end margin pulls it back;
-    /// anchored between, both weigh by the anchor. Off by default.
+    /// anchored between, both weigh by the anchor. The margins stay physical: in a frame
+    /// whose axis is flipped (`children_origin_flipped`), its start is the physical end, so
+    /// its start margin is `margin[1]`, as CSS's `margin-right` in a right-to-left box.
+    /// Off by default.
     pub free_margins: bool,
     /// In a `Grid`, the tracks across its main axis (its rows, for a grid of
     /// columns; CSS `grid-template-rows`), sized from its inner size as the

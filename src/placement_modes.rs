@@ -2012,7 +2012,7 @@ pub(crate) open spec fn free_axis<F: crate::prepare_frame::FrameFloat>(
     let placed = geometry::positioned::<F>(inner, position, anchor, flipped, size);
     let rect = if !margins_move || margin[0].is_zero() && margin[1].is_zero() { placed } else {
         geometry::shifted::<F>(placed, geometry::margin_shift::<F>([F::margin_value(margin[0]), F::margin_value(margin[1])],
-            geometry::margin_fraction(position, anchor)), flipped)
+            geometry::margin_fraction(position, anchor), flipped), flipped)
     };
     if overflow is Ignore { rect } else { geometry::fit_window::<F>(window, overflow, flipped, anchor, rect) }
 }

@@ -10,7 +10,7 @@ craft is scored against Chrome's own rectangles: the 6,604 browser-generated fix
 
 ## Where it stands
 
-2026-12-04: **2,951 pass, 593 fail, 0 diverge, 3,060 unsupported** (fixtures come in fours: border-box and content-box, left-to-right and right-to-left).
+2026-12-04 (start): **2,951 pass, 593 fail, 0 diverge, 3,060 unsupported**; now **3,399 pass, 501 fail, 2,704 unsupported** (fixtures come in fours: border-box and content-box, left-to-right and right-to-left).
 
 | Category | Pass | Fail | Diverges | Unsupported | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -55,3 +55,6 @@ Each is a hypothesis until phase work reproduces Chrome's number exactly; only t
 
 - 2026-12-04: plan, inventory, `diverges.txt` and the runner's `diverges` column.
 - 2026-12-04, 2,951 → 3,113: a scroll container is a block formatting context of its own (its children's margins stay in, it never collapses through), and so is any box that is not a block container (an empty flex or grid container), in `craft_css`; a stretched flex item counts its content and margins toward its line's cross size, then fills the line less its margins (css-flexbox §9.4), unless the line is a definite single line (§9.8), where it stays a definite `Fill` that its percentages read. blockgrid complete (56/56).
+- 2026-12-04, 3,113 → 3,399: an absolute child of a flex container without insets sits at its static position (css-flexbox §4.1: `justify-content` and its alignment as the only item); insets count from the padding box, end insets and both insets with an `auto` size translate, and an absolute box's margins apply (`free_margins`). Engine: a free node's margins are physical on a flipped axis too (its start margin is `margin[1]` there), as `LayoutParams::margin` says; spec and code changed together, `proofs/view.rs` 2,343 verified, 0 errors, both configurations. A percentage of an indefinite viewport axis is `auto` (this passes `chrome_issue_325928327`, the giraffe's ratio half, which Chrome now gets right too). `aspect-ratio` with neither axis given takes its height from its content width; `stretch` sizes are `Fill`, `min-content` is `MinContent`.
+- Engine gap found: a grid item's min-content contribution is read from its `Min` slot only when its minimum is `Automatic`; with a declared `min-width` it falls back to its max-content (the 40 `grid_intrinsic_track_sizes_001_*` failures). Needs the item's min-content measured apart from its minimum.
+

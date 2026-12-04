@@ -223,11 +223,14 @@ pub(crate) open spec fn positioned<F: FrameFloat>(range: [Lu; 2], position: Pos,
 }
 
 /// How a free node's two margins move it, as CSS moves an absolutely
-/// positioned box: placed from its start (`left`) the start margin pushes it
-/// in; from its end (`right`) the end margin pulls it back; anchored between,
-/// both weighed by the anchor. The shift is `start - f * (start + end)`.
-pub(crate) open spec fn margin_shift<F: FrameFloat>(margin: [Lu; 2], fraction: Lu) -> Lu {
-    F::difference(margin[0], F::product(F::sum(margin[0], margin[1]), fraction))
+/// positioned box: placed from its start the start margin pushes it in; from
+/// its end the end margin pulls it back; anchored between, both weighed by
+/// the anchor. The shift is `start - f * (start + end)`, along the frame.
+/// Margins are physical (`LayoutParams::margin`): on a flipped axis the
+/// frame starts at the physical end, so its start margin is `margin[1]`.
+pub(crate) open spec fn margin_shift<F: FrameFloat>(margin: [Lu; 2], fraction: Lu, flipped: bool) -> Lu {
+    let start = if flipped { margin[1] } else { margin[0] };
+    F::difference(start, F::product(F::sum(margin[0], margin[1]), fraction))
 }
 
 /// `rect` moved by `shift` along the axis, the logical way when `flipped`.
@@ -297,9 +300,10 @@ pub(crate) fn margin_fraction(position: Pos, anchor: Anchor) -> Lu {
 /// `rect` moved by the free node's margins (see [`margin_shift`]).
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(returns shifted::<F>(rect, margin_shift::<F>(margin, fraction), flipped), no_unwind))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns shifted::<F>(rect, margin_shift::<F>(margin, fraction, flipped), flipped), no_unwind))]
 pub(crate) fn shift_by_margins<F: FrameFloat>(rect: [Lu; 2], margin: [Lu; 2], fraction: Lu, flipped: bool) -> [Lu; 2] {
-    let shift = F::subtract(margin[0], F::multiply(F::add(margin[0], margin[1]), fraction));
+    let start = if flipped { margin[1] } else { margin[0] };
+    let shift = F::subtract(start, F::multiply(F::add(margin[0], margin[1]), fraction));
     if !flipped { [F::add(rect[0], shift), F::add(rect[1], shift)] }
     else { [F::subtract(rect[0], shift), F::subtract(rect[1], shift)] }
 }
@@ -463,8 +467,12 @@ mod tests {
         assert_eq!(placed(Pos::PixelsFromEnd(Lu::px(16)), Anchor::End, false, [Lu::px(30), Lu::px(4)]), [Lu::px(680), Lu::px(780)]);
         // Centered: the two margins weigh equally.
         assert_eq!(placed(Pos::Center, Anchor::Start, false, [Lu::px(10), Lu::px(4)]), [Lu::px(353), Lu::px(453)]);
-        // A flipped axis moves the other way: its start is the right edge.
-        assert_eq!(placed(Pos::Pixels(Lu::px(16)), Anchor::Start, true, [Lu::px(4), Lu::ZERO]), [Lu::px(680), Lu::px(780)]);
+        // A flipped axis moves the other way: its start is the right edge,
+        // and its start margin the right one (margins are physical).
+        assert_eq!(placed(Pos::Pixels(Lu::px(16)), Anchor::Start, true, [Lu::ZERO, Lu::px(4)]), [Lu::px(680), Lu::px(780)]);
+        // There the left margin is its end margin: placed from the start
+        // (the right), it does not move it.
+        assert_eq!(placed(Pos::Pixels(Lu::px(16)), Anchor::Start, true, [Lu::px(4), Lu::ZERO]), [Lu::px(684), Lu::px(784)]);
         // No margins, no move.
         assert_eq!(placed(Pos::Frac(Lu::from_px(0.25)), Anchor::Start, false, [Lu::ZERO, Lu::ZERO]), [Lu::px(200), Lu::px(300)]);
     }
