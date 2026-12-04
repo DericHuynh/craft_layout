@@ -1246,6 +1246,8 @@ pub enum KitMessage in kit_message_views {
     Maximize => "Maximize",
     Restore => "Restore",
     CloseWindow => "Close window",
+    /// A handle between resizable panels.
+    ResizeHandle => "Resize",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

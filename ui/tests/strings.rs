@@ -36,6 +36,7 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::Maximize => "Agrandir".into(),
             exhaustive::KitMessageRef::Restore => "Restaurer".into(),
             exhaustive::KitMessageRef::CloseWindow => "Fermer la fenêtre".into(),
+            exhaustive::KitMessageRef::ResizeHandle => "Redimensionner".into(),
             exhaustive::KitMessageRef::Ok => "Valider".into(),
             exhaustive::KitMessageRef::Cancel => "Annuler".into(),
             exhaustive::KitMessageRef::Previous => "Précédent".into(),

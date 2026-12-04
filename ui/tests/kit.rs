@@ -71,6 +71,8 @@ enum Ids {
     Nav,
     Collapse,
     Search,
+    Left,
+    Right,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -2842,5 +2844,65 @@ mod title_bar {
         platform::reset_platform();
         assert!(!app.exists(Role::Button.named(craft_ui::strings::KitMessage::CloseWindow)), "no buttons of its own");
         assert!(app.bounds("Untitled").x >= 80.0, "its content starts after the system's buttons");
+    }
+}
+
+mod resizable {
+    //! GPUI's `Resizable` (gpui-base resizable/): the sizing rules are unit
+    //! tests in `rx::components::resizable`; these drag and press handles.
+    use super::*;
+
+    fn group(resized: Rc<std::cell::RefCell<Vec<Vec<f32>>>>, width: HostCell<f32>) -> Harness {
+        Harness::rx(800.0, 300.0, move |_| {
+            let (r, w) = (resized.clone(), width.clone());
+            column().p_0().child(div().style_with(move |cx, s| s.w(px(w.get(cx)))).h(px(100.0))
+                .child(Resizable::horizontal()
+                    .panel(ResizablePanel::new(div().id(Ids::Left).size_full()).size(200.0).range(100.0, 300.0).fixed())
+                    .panel(ResizablePanel::new(div().id(Ids::Right).size_full()))
+                    .on_resize(move |_, sizes| r.borrow_mut().push(sizes.to_vec()))))
+                .into()
+        })
+    }
+
+    fn widths(app: &Harness) -> (f32, f32) { (app.bounds(Ids::Left).width, app.bounds(Ids::Right).width) }
+
+    /// `group_measures_panels_and_programmatic_resize_uses_drag_rules` and
+    /// `dragging_the_handle_resizes_and_emits_once`.
+    #[test]
+    fn dragging_the_handle_resizes_the_panels_and_reports_once() {
+        let resized: Rc<std::cell::RefCell<Vec<Vec<f32>>>> = Default::default();
+        let mut app = group(resized.clone(), HostCell::new(401.0));
+        assert_eq!(widths(&app), (200.0, 200.0), "the panels fill the group, less the handle's line");
+        app.drag_by(Role::Separator.named(craft_ui::strings::KitMessage::ResizeHandle), (20.0, 0.0));
+        assert_eq!(widths(&app), (220.0, 180.0));
+        assert_eq!(*resized.borrow(), [vec![220.0, 180.0]], "once, at the drag's end");
+        app.drag_by(Role::Separator.named(craft_ui::strings::KitMessage::ResizeHandle), (300.0, 0.0));
+        assert_eq!(widths(&app), (300.0, 100.0), "the first panel's maximum");
+    }
+
+    /// `fixed_panel_keeps_its_size_across_a_container_resize`.
+    #[test]
+    fn a_fixed_panel_keeps_its_size_when_the_group_widens() {
+        let width = HostCell::new(401.0);
+        let app = group(Default::default(), width.clone());
+        width.set(601.0);
+        assert_eq!(widths(&app), (200.0, 400.0));
+    }
+
+    #[test]
+    fn a_handle_is_a_separator_the_keyboard_moves() {
+        let resized: Rc<std::cell::RefCell<Vec<Vec<f32>>>> = Default::default();
+        let mut app = group(resized.clone(), HostCell::new(401.0));
+        app.press(Key::Tab);
+        let handle = node(&app, Role::Separator);
+        assert!(handle.focused);
+        assert_eq!(handle.value.map(|v| v[0]), Some(200.0));
+        app.press(Key::Left);
+        assert_eq!(widths(&app), (190.0, 210.0));
+        app.press(Key::Home);
+        assert_eq!(widths(&app), (100.0, 300.0), "as far as the range lets it");
+        app.press(Key::End);
+        assert_eq!(widths(&app), (300.0, 100.0));
+        assert_eq!(resized.borrow().len(), 3);
     }
 }

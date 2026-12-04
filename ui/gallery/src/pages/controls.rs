@@ -160,6 +160,13 @@ pub enum ControlsMsg in controls_msg_views {
     Inbox => "Inbox",
     SidebarTitle => "Sidebar",
     TitleBarTitle => "Title bar",
+    ResizableTitle => "Resizable panels",
+    ResizableHint => "Drag a handle, or focus it and use the arrows.",
+    Explorer => "Explorer",
+    Editor => "Editor",
+    Preview => "Preview",
+    /// A panel's width.
+    PanelWidth(u32) => "{0} px",
     TitleBarHint => "Its buttons and dragging act on this window.",
     Untitled => "Untitled document",
     SidebarHint => "Collapsed, it keeps its icons; labels show as tooltips.",
@@ -239,6 +246,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(navigation(cx))
         .child(mail_sidebar(cx))
         .child(title_bar())
+        .child(panels(cx))
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -435,6 +443,23 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// Three panels with handles between them; the first keeps its width.
+fn panels<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Resizable, ResizablePanel};
+    let sizes = cx.input(alloc::vec::Vec::<f32>::new());
+    let panel = move |name: M, i: usize| rx::column().size_full().p_3().gap_1()
+        .child(rx::div().text_sm().font_medium().child(rx::label(name)))
+        .child(caption(rx::text(move |cx| M::PanelWidth(cx[sizes].get(i).copied().unwrap_or(0.0) as u32))));
+    card()
+        .child(card_title(M::ResizableTitle, caption(rx::label(M::ResizableHint))))
+        .child(rx::div().h(px(160.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(Resizable::horizontal().sizes(sizes)
+                .panel(ResizablePanel::new(panel(M::Explorer, 0)).size(140.0).range(100.0, 220.0).fixed())
+                .panel(ResizablePanel::new(panel(M::Editor, 1)).range(120.0, f32::INFINITY))
+                .panel(ResizablePanel::new(panel(M::Preview, 2)).range(80.0, f32::INFINITY))))
+}
+
 /// A window's own title bar, over a page of the window.
 fn title_bar<'b>() -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
