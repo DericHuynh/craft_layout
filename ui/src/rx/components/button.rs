@@ -172,10 +172,10 @@ impl<'b> From<Button<'b>> for View<'b> {
 
 /// A button that stays pressed while a cell is true, after the kit's
 /// `Toggle`: a ghost button, selected while on.
-pub struct Toggle<'b> { button: Button<'b>, checked: &'b craft_reactive::Input<'static, bool> }
+pub struct Toggle<'b> { button: Button<'b>, checked: super::Bound<'b, bool> }
 
 impl<'b> Toggle<'b> {
-    pub fn new(checked: &'b craft_reactive::Input<'static, bool>) -> Self { Toggle { button: Button::new("").ghost(), checked } }
+    pub fn new(checked: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { Toggle { button: Button::new("").ghost(), checked: checked.bound() } }
     pub fn label(mut self, text: &str) -> Self { self.button.label = String::from(text); self }
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.button.message = Some(crate::rx::msg(message).into()); self }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
@@ -186,7 +186,7 @@ impl<'b> Toggle<'b> {
 impl<'b> From<Toggle<'b>> for View<'b> {
     fn from(t: Toggle<'b>) -> View<'b> {
         let checked = t.checked;
-        t.button.selected(move |cx| cx[checked]).on_click(move |cx| cx[checked] = !cx[checked]).into()
+        t.button.selected(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; }).into()
     }
 }
 

@@ -13,7 +13,7 @@ pub struct Popover<'b> {
     trigger: Option<View<'b>>,
     content: Option<Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>>,
     placement: crate::graph::Placement,
-    open: Option<&'b craft_reactive::Input<'static, bool>>,
+    open: Option<super::Bound<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -28,7 +28,7 @@ impl<'b> Popover<'b> {
     pub fn content(mut self, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(content)); self }
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether it is open, in a cell the app also writes.
-    pub fn open(mut self, open: &'b craft_reactive::Input<'static, bool>) -> Self { self.open = Some(open); self }
+    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
     pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
@@ -40,7 +40,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
             let Popover { trigger, content, placement, open, id, style } = p;
-            let open = match open { Some(open) => open, None => cx.input(false) };
+            let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
             // it does not open it again.
             let dismissed_by = cx.input(None::<u64>);
@@ -78,7 +78,7 @@ pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Vi
 /// and keeps focus inside while open. (Its entrance animation is not ported
 /// yet.)
 pub struct Dialog<'b> {
-    open: &'b craft_reactive::Input<'static, bool>,
+    open: super::Bound<'b, bool>,
     title: Option<String>,
     description: Option<String>,
     content: Option<Part<'b>>,
@@ -108,8 +108,8 @@ impl Styled for Dialog<'_> {
 }
 
 impl<'b> Dialog<'b> {
-    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self {
-        Dialog { open, title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
+    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self {
+        Dialog { open: open.bound(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
     }
     pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
     pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
@@ -347,7 +347,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
 pub struct Sheet<'b>(Dialog<'b>);
 
 impl<'b> Sheet<'b> {
-    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self {
+    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self {
         let mut d = Dialog::new(open);
         d.sheet = Some((crate::components::Edge::Right, 380.0));
         Sheet(d)
@@ -372,7 +372,7 @@ impl<'b> From<Sheet<'b>> for View<'b> {
 /// A card under a trigger, shown a moment after the pointer enters it and
 /// hidden when it leaves, after the kit's `HoverCard`. The content is built
 /// in its own scope while shown.
-pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, style: StyleRefinement }
+pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, open: Option<super::Bound<'b, bool>>, style: StyleRefinement }
 
 impl Styled for HoverCard<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -380,17 +380,20 @@ impl Styled for HoverCard<'_> {
 
 impl<'b> HoverCard<'b> {
     pub fn new(trigger: Element<'b>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
-        HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, style: StyleRefinement::default() }
+        HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, open: None, style: StyleRefinement::default() }
     }
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
+    /// Whether the card shows, kept where the app says: written `true`, it
+    /// shows until the pointer leaves the trigger (or the app closes it).
+    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
 }
 
 impl<'b> From<HoverCard<'b>> for View<'b> {
     fn from(h: HoverCard<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let HoverCard { trigger, content, placement, style } = h;
+            let HoverCard { trigger, content, placement, open, style } = h;
             let hovered = cx.input(false);
-            let open = cx.input(false);
+            let open = cx.bound_or(open, false);
             let anchor = cx.node_ref();
             let trigger = trigger.node_ref(anchor).on_hover(move |cx, on| {
                 cx[hovered] = on;
@@ -413,7 +416,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
 /// when it returns `true`.
 pub struct AlertDialog<'b> {
     dialog: Dialog<'b>,
-    open: &'b craft_reactive::Input<'static, bool>,
+    open: super::Bound<'b, bool>,
     /// The OK button's text; `None`: the kit's message (`KitMessage::Ok`).
     ok: Option<String>,
     /// The Cancel button's text; `Some(None)`: no Cancel button.
@@ -425,7 +428,8 @@ pub struct AlertDialog<'b> {
 }
 
 impl<'b> AlertDialog<'b> {
-    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self {
+    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self {
+        let open = open.bound();
         // No close button, and the backdrop keeps it: a question is
         // answered. Escape cancels it (WAI-ARIA's alert dialog).
         let mut dialog = Dialog::new(open).backdrop_keeps_open().centered().width(420.0);

@@ -40,6 +40,10 @@ struct Options<'b> {
     placeholder: String,
     label: Option<String>,
     id: Option<crate::name::NameId>,
+    /// Where the caret is, and where the selection starts (byte offsets):
+    /// the app's when bound.
+    caret: Option<crate::rx::components::Bound<'b, usize>>,
+    anchor: Option<crate::rx::components::Bound<'b, usize>>,
 }
 
 impl<'b> TextInput<'b> {
@@ -55,6 +59,15 @@ impl<'b> TextInput<'b> {
     /// A hint assistive technology reads after the field's name, on the
     /// field itself (its format, what it is for).
     pub fn description(mut self, text: &str) -> Self { self.options.description = Some(String::from(text)); self }
+    /// Where the caret is (a byte offset into the text), kept where the app
+    /// says: the app reads it (a status bar's "Col 12"), or writes it to
+    /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
+    /// leaves the selection's other end where it was.
+    pub fn caret(mut self, at: &'b (impl crate::rx::components::Bind<'b, usize> + ?Sized)) -> Self { self.options.caret = Some(at.bound()); self }
+    /// Where the selection starts (a byte offset; the caret is its other
+    /// end; equal to it, nothing is selected), kept where the app says:
+    /// write both to select a range.
+    pub fn anchor(mut self, at: &'b (impl crate::rx::components::Bind<'b, usize> + ?Sized)) -> Self { self.options.anchor = Some(at.bound()); self }
     /// Runs `f` on Enter in the field: a form's submit.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).
@@ -83,8 +96,8 @@ const HISTORY: usize = 200;
 /// The field's editing state and operations.
 struct Editor<'b, H: ?Sized> {
     value: &'b H,
-    caret: &'b Input<'static, usize>,
-    anchor: &'b Input<'static, usize>,
+    caret: crate::rx::components::Bound<'b, usize>,
+    anchor: crate::rx::components::Bound<'b, usize>,
     preedit: &'b Input<'static, String>,
     history: &'b RefCell<History>,
     read_only: bool,
@@ -219,7 +232,8 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
 fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: &mut Ui<'b>, value: &'b H, mut options: Options<'b>) -> View<'b> {
     let submit = options.submit.take();
     let len = cx.cx()[value].len();
-    let (caret, anchor, preedit, focused) = (cx.input(len), cx.input(len), cx.input(String::new()), cx.input(false));
+    let (caret, anchor) = (cx.bound_or(options.caret.take(), len), cx.bound_or(options.anchor.take(), len));
+    let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
     let read_only = options.read_only;
     let ed: &'b Editor<'b, H> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });

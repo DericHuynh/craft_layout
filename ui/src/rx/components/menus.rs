@@ -87,10 +87,13 @@ impl Default for PopupMenu<'_> {
 }
 
 /// A trigger that opens a menu below it, after the kit's `DropdownMenu`.
-pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, id: Option<crate::name::NameId> }
+pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Bound<'b, bool>>, id: Option<crate::name::NameId> }
 
 impl<'b> DropdownMenu<'b> {
-    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), id: None } }
+    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, id: None } }
+    /// Whether its menu is open, kept where the app says: the app reads
+    /// it, and writes it to open or close the menu.
+    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
     pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
@@ -103,8 +106,8 @@ impl Default for DropdownMenu<'_> {
 impl<'b> From<DropdownMenu<'b>> for View<'b> {
     fn from(d: DropdownMenu<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let DropdownMenu { trigger, menu, id } = d;
-            let open = cx.input(false);
+            let DropdownMenu { trigger, menu, open, id } = d;
+            let open = cx.bound_or(open, false);
             let dismissed_by = cx.input(None::<u64>);
             let anchor = cx.node_ref();
             let menu = cx.alloc(menu);
@@ -144,7 +147,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
     menu: &'b PopupMenu<'b>,
     this: craft_reactive::Scope<'b>,
     anchor: MenuAnchor<'c>,
-    open: &'c craft_reactive::Input<'static, bool>,
+    open: super::Bound<'c, bool>,
     dismissed_by: &'c craft_reactive::Input<'static, Option<u64>>,
     close: &'c dyn Fn(&mut Ui<'_>),
     shown: &'c crate::rx::Presence<'c>,
@@ -317,14 +320,17 @@ struct Parent<'b> {
 /// An area whose menu opens where it is right-clicked, or from the
 /// keyboard's context-menu key at its corner, after the kit's
 /// `ContextMenu`.
-pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Bound<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for ContextMenu<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ContextMenu<'b> {
-    pub fn new() -> Self { ContextMenu { children: Vec::new(), menu: PopupMenu::new(), id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { ContextMenu { children: Vec::new(), menu: PopupMenu::new(), open: None, id: None, style: StyleRefinement::default() } }
+    /// Whether its menu is open, kept where the app says (written `true`
+    /// from outside, it opens at the area's corner).
+    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
     pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
@@ -337,15 +343,28 @@ impl Default for ContextMenu<'_> {
 impl<'b> From<ContextMenu<'b>> for View<'b> {
     fn from(c: ContextMenu<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let ContextMenu { children, menu, id, style } = c;
-            let open = cx.input(false);
+            let ContextMenu { children, menu, open, id, style } = c;
+            let open = cx.bound_or(open, false);
             let point = cx.input((0.0f32, 0.0f32));
             let dismissed_by = cx.input(None::<u64>);
             let area = cx.node_ref();
             let menu = cx.alloc(menu);
             let this = cx.this();
+            // Opened from outside (its `open` written by the app), it has no
+            // point of its own: it opens at the area's corner, as from the
+            // menu key.
+            let placed = cx.alloc(core::cell::Cell::new(false));
+            cx.effect(move |cx| cx[open], move |cx, on| {
+                let cx = cx.ctx();
+                if on && !placed.get() {
+                    let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
+                    cx[point] = (b.x + 8.0, b.y + 8.0);
+                }
+                placed.set(false);
+            });
             let mut root = div().node_ref(area)
                 .on_mouse_down(crate::events::MouseButton::Right, move |cx, event| {
+                    placed.set(true);
                     cx[point] = event.position;
                     cx[open] = true;
                     event.stop_propagation();
@@ -353,6 +372,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                 .on_key_down(move |cx, event| {
                     if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) {
                         let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
+                        placed.set(true);
                         cx[point] = (b.x + 8.0, b.y + 8.0);
                         cx[open] = true;
                         event.stop_propagation();
@@ -374,10 +394,13 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
 /// desktop menu bars do: a click opens a menu; while one is open, the
 /// pointer moving onto another title opens that one; in an open menu,
 /// Left and Right open the next menu; Down or Enter on a title opens it.
-pub struct MenuBar<'b> { menus: Vec<(String, PopupMenu<'b>)>, id: Option<crate::name::NameId> }
+pub struct MenuBar<'b> { menus: Vec<(String, PopupMenu<'b>)>, open: Option<super::Bound<'b, Option<usize>>>, id: Option<crate::name::NameId> }
 
 impl<'b> MenuBar<'b> {
-    pub fn new() -> Self { MenuBar { menus: Vec::new(), id: None } }
+    pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None } }
+    /// Which menu is open (by its place in the bar), kept where the app
+    /// says.
+    pub fn open(mut self, open: &'b (impl super::Bind<'b, Option<usize>> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
     /// A menu titled `title`.
     pub fn menu(mut self, title: &str, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menus.push((String::from(title), build(PopupMenu::new()))); self }
     pub fn id(mut self, key: impl crate::name::IdKey) -> Self { self.id = Some(crate::name::intern(&key)); self }
@@ -390,10 +413,10 @@ impl Default for MenuBar<'_> {
 impl<'b> From<MenuBar<'b>> for View<'b> {
     fn from(bar: MenuBar<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let MenuBar { menus, id } = bar;
+            let MenuBar { menus, open, id } = bar;
             let count = menus.len();
             let menus: &'b Vec<(String, PopupMenu<'b>)> = cx.alloc(menus);
-            let open = cx.input(None::<usize>);
+            let open = cx.bound_or(open, None);
             let this = cx.this();
             let look = kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: crate::components::ButtonVariant::Ghost, outline: false, size: crate::components::Size::Small, compact: false, icon_only: false });
             let mut root = crate::rx::row().role(Role::MenuBar).gap_1();

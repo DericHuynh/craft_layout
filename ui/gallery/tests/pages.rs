@@ -290,3 +290,20 @@ fn overlays_leave_nothing_behind_as_they_go() {
     let left: Vec<_> = app.harness().text_inks().into_iter().filter(|(t, _)| t == "Close").collect();
     assert_eq!(left.len(), 1, "one toast left: {left:?}");
 }
+
+/// The editing card's status bar reads the field's caret, which the field
+/// keeps in the page's cell.
+#[test]
+fn the_status_bar_follows_the_fields_caret() {
+    let mut app = app();
+    app.harness().click(craft_ui_gallery::Page::Controls);
+    step(&mut app, 300.0);
+    assert!(app.harness().exists("Ln 1, Col 1"));
+    app.harness().click("#Ids::Draft");
+    app.harness().press(craft_ui::events::Key::End);
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("Ln 1, Col 20"), "{:?}", app.harness().texts().into_iter().filter(|t| t.starts_with("Ln")).collect::<Vec<_>>());
+    app.harness().press(craft_ui::events::Key::Left);
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("Ln 1, Col 19"));
+}

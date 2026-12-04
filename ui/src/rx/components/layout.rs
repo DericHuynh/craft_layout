@@ -165,7 +165,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -
 /// Content shown while a cell is true, under a trigger, after the kit's
 /// `Collapsible`. The content is built in its own scope while open.
 pub struct Collapsible<'b> {
-    open: &'b craft_reactive::Input<'static, bool>,
+    open: super::Bound<'b, bool>,
     trigger: Option<View<'b>>,
     content: Option<Part<'b>>,
     style: StyleRefinement,
@@ -176,7 +176,7 @@ impl Styled for Collapsible<'_> {
 }
 
 impl<'b> Collapsible<'b> {
-    pub fn new(open: &'b craft_reactive::Input<'static, bool>) -> Self { Collapsible { open, trigger: None, content: None, style: StyleRefinement::default() } }
+    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { Collapsible { open: open.bound(), trigger: None, content: None, style: StyleRefinement::default() } }
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }

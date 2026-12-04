@@ -11,6 +11,7 @@ use super::*;
 pub struct Rating<'b> {
     get: Rule<'b, usize>,
     set: Box<dyn Fn(&mut Ui<'b>, usize) + 'b>,
+    hovered: Option<super::Bound<'b, usize>>,
     max: usize,
     disabled: Option<Rule<'b, bool>>,
     color: Option<crate::style::Color>,
@@ -25,8 +26,12 @@ impl Styled for Rating<'_> {
 
 impl<'b> Rating<'b> {
     pub fn new<H: craft_reactive::PlaceMut<'static, Value = usize> + ?Sized>(value: &'b H) -> Self {
-        Rating { get: Box::new(move |cx: &Ctx| cx[value]), set: Box::new(move |cx: &mut Ui<'b>, v| cx[value] = v), max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
+        Rating { get: Box::new(move |cx: &Ctx| cx[value]), set: Box::new(move |cx: &mut Ui<'b>, v| cx[value] = v), hovered: None, max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
     }
+    /// The star the pointer is over (1-based; 0 when none), the preview it
+    /// shows, kept where the app says: to show what a click would give
+    /// ("4 of 5: Very good") beside it.
+    pub fn hovered(mut self, star: &'b (impl super::Bind<'b, usize> + ?Sized)) -> Self { self.hovered = Some(star.bound()); self }
     /// How many stars (5 unless set).
     pub fn max(mut self, max: usize) -> Self { self.max = max; self }
     /// Takes no pointer, keys or focus while `f` holds.
@@ -40,7 +45,7 @@ impl<'b> Rating<'b> {
 
 impl<'b> From<Rating<'b>> for View<'b> {
     fn from(r: Rating<'b>) -> View<'b> {
-        let Rating { get, set, max, disabled, color, label, id, style } = r;
+        let Rating { get, set, hovered, max, disabled, color, label, id, style } = r;
         crate::rx::view(move |cx| {
             use crate::keymap::KitAction;
             use crate::looks::RatingPart;
@@ -48,7 +53,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
             let value = cx.derive(move |cx| get(cx).min(max_now));
             let disabled = cx.flag(disabled);
             // The star the pointer is over (1-based; 0: none): a preview.
-            let hovered = cx.input(0usize);
+            let hovered = cx.bound_or(hovered, 0);
             let put: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(move |cx: &mut Ui<'b>, v: usize| if !disabled.holds(cx.cx()) { set(cx, v.min(max)) });
             let look = |part| kit::<crate::looks::Rating>(&part);
             let lit = color.unwrap_or_else(|| crate::theme::colors().yellow.into());
@@ -213,7 +218,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
 /// is not a digit is dropped (full-width digits read as digits). Filling
 /// the last box runs [`on_complete`](Self::on_complete).
 pub struct OtpInput<'b> {
-    value: &'b craft_reactive::Input<'static, String>,
+    value: super::Bound<'b, String>,
     length: usize,
     masked: bool,
     complete: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
@@ -227,7 +232,7 @@ impl Styled for OtpInput<'_> {
 }
 
 impl<'b> OtpInput<'b> {
-    pub fn new(value: &'b craft_reactive::Input<'static, String>) -> Self { OtpInput { value, length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(value: &'b (impl super::Bind<'b, String> + ?Sized)) -> Self { OtpInput { value: value.bound(), length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
     /// How many digits (6 unless set).
     pub fn length(mut self, length: usize) -> Self { self.length = length.max(1); self }
     /// Shows a dot for each digit.

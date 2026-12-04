@@ -36,6 +36,38 @@ impl<'b> Ui<'b> {
     pub(crate) fn flag(&mut self, rule: Option<Rule<'b, bool>>) -> Flag<'b> { Flag(rule.map(|rule| self.derive(rule))) }
 }
 
+/// A piece of a component's state where the app keeps it: an input, a
+/// writable derive, a field of a model through a lens, an entry of a map.
+/// The component reads and writes it as its own, so the app reads it (in
+/// a rule, an effect), writes it (to open a menu, move a caret), or keeps
+/// it in its model. `Copy`; any number of closures capture it.
+pub type Bound<'b, T> = &'b dyn craft_reactive::PlaceMut<'static, Value = T>;
+
+/// What a component's state can be bound to: any writable place of `T`
+/// (an `Input`, a lens, an entry), or a [`Bound`] already erased.
+pub trait Bind<'b, T: 'static> {
+    /// It, as the component holds it.
+    fn bound(&'b self) -> Bound<'b, T>;
+}
+
+impl<'b, T: 'static, H: craft_reactive::PlaceMut<'static, Value = T> + 'b> Bind<'b, T> for H {
+    #[inline]
+    fn bound(&'b self) -> Bound<'b, T> { self }
+}
+
+impl<'b, T: 'static> Bind<'b, T> for dyn craft_reactive::PlaceMut<'static, Value = T> + 'b {
+    #[inline]
+    fn bound(&'b self) -> Bound<'b, T> { self }
+}
+
+impl<'b> Ui<'b> {
+    /// `given`, or a cell of this scope starting at `start`: a component's
+    /// state, the app's when it bound it, else the component's own.
+    pub(crate) fn bound_or<T: 'static>(&mut self, given: Option<Bound<'b, T>>, start: T) -> Bound<'b, T> {
+        match given { Some(place) => place, None => self.input(start) }
+    }
+}
+
 mod bars;
 mod button;
 mod display;

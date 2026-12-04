@@ -16,6 +16,7 @@ enum Ids {
     Undo,
     Redo,
     Editor,
+    Draft,
     Stars,
     Steps,
     StepBack,
@@ -81,7 +82,9 @@ pub enum ControlsMsg in controls_msg_views {
     Edits(u32) => "{0} edits",
     Position(u32, u32) => "Ln {0}, Col {1}",
     Utf8 => "UTF-8",
-    ArrowsNote => "With a toolbar control focused, Left and Right move along it; Tab leaves it.",
+    ArrowsNote => "With a toolbar control focused, Left and Right move along it; Tab leaves it. The status bar reads the field's caret, which the field keeps in the page's cell.",
+    Draft => "The quick brown fox",
+    DraftLabel => "Draft",
     Entry => "Rating, steps & codes",
     RateIt => "Rate this release",
     StepAccount => "Account",
@@ -273,6 +276,10 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use rx::components::{Button, Separator, StatusBar, Toggle, Toolbar, ToolbarGroup};
     let (bold, italic, underline) = (cx.input(true), cx.input(false), cx.input(false));
     let edits = cx.input(3u32);
+    // The field's text and caret live here: the status bar reads the
+    // caret, as an editor's does.
+    let draft = cx.input(t(M::Draft));
+    let caret = cx.input(0usize);
     // The styles on, each its own message (a sentence is never built
     // from translated words).
     let mut styles = rx::row().gap_2();
@@ -293,9 +300,16 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(card_title(M::Editing, rx::div()))
         .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
             .child(rx::div().p_1().child(bar))
-            .child(rx::div().h(px(72.0)).border_t_1().border_color(colors().border))
+            .child(rx::div().p_2().border_t_1().border_color(colors().border)
+                .child(rx::text_input::TextInput::new(draft).caret(caret).label(&t(M::DraftLabel)).id(Ids::Draft)))
             .child(StatusBar::new()
-                .left(rx::text(move |cx| t(M::Position(cx[edits] + 1, 12))))
+                .left(rx::text(move |cx| {
+                    // Columns count characters, from 1.
+                    let text = &cx[draft];
+                    let at = cx[caret].min(text.len());
+                    let col = text.get(..at).map_or(0, |s| s.chars().count()) as u32 + 1;
+                    t(M::Position(1, col))
+                }))
                 .child(styles)
                 .right(rx::text(move |cx| t(M::Edits(cx[edits]))))
                 .right(rx::msg(M::Utf8))))

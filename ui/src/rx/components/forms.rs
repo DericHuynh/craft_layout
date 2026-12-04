@@ -415,6 +415,9 @@ pub struct Select<'b, T> {
     accessibility_label: Option<String>,
     /// A field above the options that filters them.
     searchable: bool,
+    /// Whether its list is open, and its search text: the app's when bound.
+    open: Option<super::Bound<'b, bool>>,
+    query: Option<super::Bound<'b, String>>,
     disabled: Option<Rule<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -445,7 +448,7 @@ impl<'b, T: Clone + PartialEq + 'b> Select<'b, T> {
     }
     /// [`controlled`](Self::controlled) with items named by `label`.
     pub fn controlled_labeled(get: impl Fn(&Ctx) -> Option<T> + 'b, set: impl Fn(&mut Ui<'b>, Option<T>) + 'b, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
-        Select { get: Box::new(get), set: Box::new(set), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(label), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, disabled: None, id: None, style: StyleRefinement::default() }
+        Select { get: Box::new(get), set: Box::new(set), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(label), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
     /// Names items with `label` instead of their `Display`.
     pub fn label_with(mut self, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self { self.label = Box::new(label); self }
@@ -460,6 +463,13 @@ impl<'b, T: Clone + PartialEq + 'b> Select<'b, T> {
     /// A field above the options filters them as you type; Enter in it
     /// takes the first match.
     pub fn searchable(mut self, on: bool) -> Self { self.searchable = on; self }
+    /// Whether its list is open, kept where the app says: the app reads it,
+    /// and writes it to open or close the list.
+    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    /// The search text of a [`searchable`](Self::searchable) list, kept
+    /// where the app says (else it starts empty each time the list opens):
+    /// the app reads what is typed, or fills it in.
+    pub fn query(mut self, query: &'b (impl super::Bind<'b, String> + ?Sized)) -> Self { self.query = Some(query.bound()); self }
     /// Does not open, or take focus, while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     pub fn placeholder(mut self, text: &str) -> Self { self.placeholder = String::from(text); self }
@@ -472,14 +482,14 @@ impl<'b, T: Clone + PartialEq + 'b> From<Select<'b, T>> for View<'b> {
 
 fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { get, set, items, label: name, disabled_items, placeholder, accessibility_label, searchable, disabled, id, style } = s;
+    let Select { get, set, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, id, style } = s;
     // What the view reads, once each: the choice, the items, whether it is
     // disabled; and what it calls, kept in the scope.
     let (chosen, items, disabled) = (cx.derive(get), cx.derive(items), cx.flag(disabled));
     let name: &'b dyn Fn(&Ctx, &T) -> String = cx.alloc(name);
     let set: &'b dyn Fn(&mut Ui<'b>, Option<T>) = cx.alloc(set);
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
-    let open = cx.input(false);
+    let open = cx.bound_or(open, false);
     let dismissed_by = cx.input(None::<u64>);
     let anchor = cx.node_ref();
     let this = cx.this();
@@ -522,7 +532,7 @@ fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> V
         // The items as the list opened; the query narrows which show.
         let all = cx.ctx()[items].clone();
         let all: &[T] = cx.alloc(all);
-        let query = cx.input(String::new());
+        let query: super::Bound<'_, String> = match bound_query { Some(q) => q, None => cx.input(String::new()) };
         let refs: Vec<_> = all.iter().map(|_| cx.node_ref()).collect();
         let refs: &[_] = cx.alloc(refs);
         let matches = move |cx: &Ctx| -> Vec<usize> {
@@ -598,10 +608,10 @@ fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> V
 /// grouped, with `fraction_digits` digits, as `intl::number` writes it
 /// (`-1.234,50` in German, `-1,234.50` in English). Emptied, the value is
 /// `None`.
-pub struct NumberInput<'b> { value: &'b craft_reactive::Input<'static, Option<f64>>, digits: u8, label: Option<String>, id: Option<crate::name::NameId> }
+pub struct NumberInput<'b> { value: super::Bound<'b, Option<f64>>, digits: u8, label: Option<String>, id: Option<crate::name::NameId> }
 
 impl<'b> NumberInput<'b> {
-    pub fn new(value: &'b craft_reactive::Input<'static, Option<f64>>) -> Self { NumberInput { value, digits: 2, label: None, id: None } }
+    pub fn new(value: &'b (impl super::Bind<'b, Option<f64>> + ?Sized)) -> Self { NumberInput { value: value.bound(), digits: 2, label: None, id: None } }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
     /// Its accessible name.

@@ -647,6 +647,52 @@ the value shown while the next loads) rather than the engine's held
 resource: its tests and pages read "refreshing" from the same rule that
 shows the value, which Solid's rules would hold instead.
 
+## Component state from outside (2026-12-03)
+
+A component's state is the app's when it asks for it. Each piece a
+component keeps has an optional builder that binds it to a place the app
+owns; unbound, the component makes its own cell, as before:
+
+| Component | Bindable state |
+|---|---|
+| `Dialog`, `Sheet`, `AlertDialog`, `Collapsible` | `new(open)` |
+| `Popover`, `DropdownMenu`, `ContextMenu`, `HoverCard` | `.open(open)` |
+| `MenuBar` | `.open(Option<usize>)`: which menu |
+| `Select` | `.open(bool)`, `.query(String)` (search text) |
+| `TextInput` | `.caret(usize)`, `.anchor(usize)` (byte offsets) |
+| `Rating` | `.hovered(usize)`: the star under the pointer |
+| `Toggle`, `OtpInput`, `NumberInput` | `new(value)` |
+
+The values every component already took (`Checkbox`, `Switch`,
+`RadioGroup`, `Slider`, `TabBar`, `Accordion`, `Pagination`, `Stepper`,
+`Rating`, `TextInput`) were generic over `PlaceMut` already; those that took
+a concrete `&Input` now do too.
+
+**How:** `rx::components::Bind<'b, T>` is any writable place of `T`: an
+`Input`, a writable derive, a lens over a model's field, a keyed map's
+entry, or a `Bound<'b, T>` (`&'b dyn PlaceMut<'static, Value = T>`), which is
+what a component stores. It is `Copy`, and `cx[bound]` reads and writes it
+like any cell, so a component's body is unchanged: `cx.bound_or(given,
+start)` picks the app's place or a new cell.
+
+**What an app does with it:** read it in a rule (`text(move |cx|
+cx[caret])`), observe it in an effect (count openings), write it to drive
+the component (open a menu from a shortcut, select a range), or keep it in
+its model (`lens(model, |m| &m.settings, ...)`), so the model reflects the
+component and survives it. `tests/library_state.rs` does each; the
+gallery's editing card shows the field's column in its status bar from a
+bound caret.
+
+**Not bound (yet):** focus (use `node_ref` and `ElementRef::focus`), a
+number field's draft text, toasts (already a handle, `Toasts`), the
+context menu's point (opened from outside it sits at the area's corner).
+
+**A trap the tests found:** an effect reading `cx[model].field` tracks the
+whole model, and effects re-run whenever what they read changes, equal or
+not; an effect writing elsewhere into the same model re-runs itself until
+the cycle limit. Count in a cell of its own, or read the field through a
+derive (which skips equal results).
+
 ## Layout and style engines
 
 Both keep per-element state that comes and goes with views, today through
