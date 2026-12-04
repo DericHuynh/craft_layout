@@ -19,6 +19,14 @@ pub(crate) fn floor(x: f32) -> f32 {
     libm::floorf(x)
 }
 
+/// `x` modulo `m`, never negative (an angle wrapped into `0..m`):
+/// `f32::rem_euclid` is `std`'s.
+#[inline(always)]
+pub(crate) fn rem_euclid(x: f32, m: f32) -> f32 {
+    let r = x % m;
+    if r < 0.0 { r + m } else { r }
+}
+
 #[inline(always)]
 pub(crate) fn ceil(x: f32) -> f32 {
     libm::ceilf(x)

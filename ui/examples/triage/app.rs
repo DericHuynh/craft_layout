@@ -3,9 +3,10 @@
 //! `tour.rs` lists features, this shows them in their place: each
 //! component is the one a tracker would reach for there.
 //!
-//! Run: `cargo run --example triage` (from `ui/`). It drives the app
-//! headless through a working session and prints "triage: every check
-//! passed", or panics at the first step that does not hold.
+//! The app alone, shared by `main.rs` (which drives it headless through a
+//! working session: `cargo run --example triage` from `ui/`) and by the
+//! browser build (`wasm-demo`, `APP=triage ./build.sh`). It is `no_std`
+//! with `alloc`, as craft_ui is, so it builds for both.
 //!
 //! | Part | What it is | Features |
 //! |---|---|---|
@@ -17,10 +18,13 @@
 //! | Shell | `shell` | title bar, menu bar, sidebar, resizable panes, status bar, palette, toasts, window open/close requests |
 //! | Pages | `issues_page`, `board_page`, `insights_page`, `settings_page` | every component, regions (`show`, `switch`, `for_each`, `for_each_in`, virtualized, presence, `id_scope`, `portal`, `view`), styling, placement, events, environment, animation |
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::cell::RefCell;
 
-use craft_ui::a11y::Role;
 use craft_ui::components::{AlertVariant, IconName, Notification};
 use craft_ui::keymap;
 use craft_ui::prelude::*;
@@ -256,7 +260,7 @@ craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanStage, German
 
 craft_ui::names! {
     /// Element ids: what tests, scripts and assistive technology find.
-    Id: enum Ids { NewIssue, Draft, Table, Palette, Search, Card(u32), Column(u8), Comments, CommentDraft, Status, Estimate, Detail, Dropzone, Probe, Badge, Width, Log, Scoped, Value, Accent, Reviewed }
+    Id: pub enum Ids { NewIssue, Draft, Table, Palette, Search, Card(u32), Column(u8), Comments, CommentDraft, Status, Estimate, Detail, Dropzone, Probe, Badge, Width, Log, Scoped, Value, Accent, Reviewed }
     /// A group: a card's parts style themselves by the card's hover.
     Group: enum Lift { Card }
     /// A peer: the hint after the title field follows the field's state.
@@ -266,7 +270,7 @@ craft_ui::names! {
     /// The app's own preference, per subtree.
     Pref: enum Density { Compact }
     /// What keys, buttons, menu items and commands do: declared once.
-    Action: enum Act { NewIssue, Commands, Save, Sync, Search }
+    Action: pub enum Act { NewIssue, Commands, Save, Sync, Search }
 }
 
 impl NamedAction for Act {
@@ -290,13 +294,13 @@ enum Page { Issues, Board, Insights, Settings }
 
 // --- Data ------------------------------------------------------------------------
 
-craft_reactive::model! {
+craft_ui::rx::model! {
     /// Who holds an issue: a model nested in another.
     #[derive(Clone, PartialEq, Debug)]
     pub struct Person: PersonCells { pub name: String, pub duty: Duty }
 }
 
-craft_reactive::model! {
+craft_ui::rx::model! {
     /// An issue: each field a handle of its own, so a rule reading the
     /// title does not run for a change of stage. `IssueFields` lets a
     /// handler hold several fields mutably at once (`write_fields`).
@@ -475,10 +479,14 @@ fn shell<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, online: HostCell<bool>, labels: &S
                 .menu(M::File, |m| m.action_of(Act::NewIssue).action_of(Act::Save).separator().action_of(Act::Sync))
                 .menu(M::Edit, |m| m.action_of(Act::Search).action_of(Act::Commands))
                 .menu(M::Help, |m| m.item(M::Docs, |_| {})),
-            div().w_full().h(px(760.0)).child(Resizable::horizontal()
-                .panel(ResizablePanel::new(div().style_with(move |cx, s| s.w(px(cx[width]))).child(sidebar(t, collapsed))).size(px(200.0)))
-                .panel(ResizablePanel::new(div().size_full().container(Pane::Main).child(
-                    switch(move |cx| cx[t.page]).case(Page::Issues, div().child(issues)).case(Page::Board, div().child(board)).case(Page::Insights, div().child(insights)).case_or_default(Page::Settings, div().child(settings)))))),
+        ))
+        // The panes take the height the bars leave; a page taller than its
+        // pane scrolls.
+        .item(div().w_full().child(Resizable::horizontal()
+            .panel(ResizablePanel::new(div().h_full().style_with(move |cx, s| s.w(px(cx[width]))).child(sidebar(t, collapsed))).size(px(200.0)))
+            .panel(ResizablePanel::new(ScrollArea::new(div().w_full().container(Pane::Main).child(
+                switch(move |cx| cx[t.page]).case(Page::Issues, div().child(issues)).case(Page::Board, div().child(board)).case(Page::Insights, div().child(insights)).case_or_default(Page::Settings, div().child(settings))))))), |it| it.flex_1())
+        .children((
             status_bar(t, online),
             CommandPalette::new(t.palette).id(Ids::Palette).commands([
                 Command::of(Act::NewIssue),
@@ -510,6 +518,7 @@ fn sidebar<'b>(t: Tracker<'b>, collapsed: InputRef<'b, bool>) -> impl IntoView<'
 /// What the app is doing: syncing (its icon turns on the animation clock
 /// while it does), online or not, the region it formats for.
 fn status_bar<'b>(t: Tracker<'b>, online: HostCell<bool>) -> impl IntoView<'b> {
+    let health = online.clone();
     StatusBar::new()
         .left(row().gap_2().items_center().children((
             // While syncing, the icon turns with the animation clock, which
@@ -525,6 +534,9 @@ fn status_bar<'b>(t: Tracker<'b>, online: HostCell<bool>) -> impl IntoView<'b> {
             text(move |cx| M::Open { count: cx[t.open_count] }).id(Ids::Status),
         )))
         .right(row().gap_2().children((
+            // The service's health, in the status service's own enum.
+            label(M::Health),
+            text(move |cx| HealthMsg::from(if health.get(cx) { status_api::Health::Up } else { status_api::Health::Degraded })),
             text(|cx| Text::data(format!("{} · {:?} · {}", env::get(cx, env::Region).tag(), env::get(cx, env::Locale), craft_ui::intl::number(craft_ui::intl::Quantity::decimal(1234.5, 1).unwrap())))),
             Kbd::new(Text::data("⌘K")),
         )))
@@ -767,7 +779,7 @@ fn insights_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, labels: &Shared<u32, &'sta
     let shouted = cx.filter_map(t.issues, |_, _, i| (i.prio == Prio::Urgent).then(|| i.title.to_uppercase()));
     // A collection the rule rebuilds whole: words used in titles, counted.
     let words = cx.project(move |cx, out| {
-        let mut counts = std::collections::BTreeMap::new();
+        let mut counts = BTreeMap::new();
         for (_, i) in cx.iter(t.issues) { for w in i.title.split_whitespace() { *counts.entry(w.to_lowercase()).or_insert(0u32) += 1; } }
         out.reconcile(counts);
     });
@@ -825,7 +837,6 @@ fn insights_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, labels: &Shared<u32, &'sta
         // Every write appends here; thousands of lines stay cheap, only the
         // visible rows exist.
         for_each(move |cx| (0..cx[t.log].len()).collect::<Vec<_>>()).virtualized(cx, 20.0, move |row| text(move |cx| Text::data(cx[t.log].get(cx[row.item]).cloned().unwrap_or_default())).h(px(20.0)).into()).id(Ids::Log).h(px(100.0)),
-        row().gap_2().children((label(M::Health), label(HealthMsg::from(status_api::Health::Up)))),
     )).into()
 }
 
@@ -912,122 +923,17 @@ fn settings_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>) -> View<'b> {
 /// A design system's card: a plain value, applied with `.style(..)`.
 fn card() -> StyleRefinement { craft_ui::rx::style().p_3().rounded_xl().border_1().bg(ColorToken::Background) }
 
-fn app<'b>(cx: &mut Ui<'b>, online: HostCell<bool>, labels: &Shared<u32, &'static str>) -> View<'b> {
+pub fn app<'b>(cx: &mut Ui<'b>, online: HostCell<bool>, labels: &Shared<u32, &'static str>) -> View<'b> {
     let t = Tracker::new(cx);
     // Work the app owns: a first sync, cancelled if the app goes.
     cx.task(sleep(5.0), move |cx, ()| cx[t.log].push("loaded".into()));
     shell(cx, t, online, labels)
 }
 
-// --- A working session, headless -------------------------------------------------
-
-fn main() {
+/// The app's keys, bound once by whoever runs it.
+pub fn bind_keys() {
     keymap::bind(craft_ui::shortcut!("mod-n"), Act::NewIssue);
     keymap::bind(craft_ui::shortcut!("mod-k"), Act::Commands);
     keymap::bind(craft_ui::shortcut!("mod-f"), Act::Search);
     keymap::rebind(Act::Save, [craft_ui::shortcut!("mod-s")]);
-    env::set(env::ReducedMotion, true);
-    let online = HostCell::new(true);
-    let labels = Shared::new();
-    labels.insert(1, "bug");
-    let (host, shared) = (online.clone(), labels.clone());
-    let mut ui = Harness::rx(1400.0, 1000.0, move |cx| app(cx, host.clone(), &shared));
-    assert_eq!(ui.text(Ids::Status), "3 open");
-
-    // A new issue: the save action is disabled until it has a title; Enter
-    // submits the dialog.
-    ui.click(Ids::NewIssue);
-    let save = |ui: &Harness| ui.accessibility().into_iter().find(|n| n.role == Role::Button && n.name == "Save").map(|n| n.disabled);
-    assert_eq!(save(&ui), Some(true));
-    ui.click(Ids::Draft);
-    ui.type_text("Dark mode");
-    ui.press(Key::Enter);
-    assert_eq!(ui.text(Ids::Status), "4 open");
-    assert!(ui.exists("Saved"), "a toast");
-
-    // Search narrows the table; clearing it brings the rows back.
-    ui.click(Ids::Search);
-    ui.type_text("slow");
-    assert_eq!(ui.text(Ids::Status), "1 open");
-    for _ in 0..4 { ui.press(Key::Backspace); }
-    assert_eq!(ui.text(Ids::Status), "4 open");
-
-    // Selecting a row opens its detail; Enter on it closes the issue.
-    ui.within(Ids::Table).click("Typo in settings");
-    assert!(ui.exists(Ids::Detail));
-    ui.press(Key::Enter);
-    assert_eq!(ui.text(Ids::Status), "3 open");
-
-    // Two fields written together, from one handler.
-    ui.within(Ids::Table).click("Crash on save");
-    ui.click(Ids::Reviewed);
-
-    // Comments: the count loads from the server, a post shows at once and
-    // stays when the server's answer lands.
-    ui.click(Role::Tab.named(M::Activity));
-    assert_eq!(ui.text(Ids::Comments), "Loading");
-    ui.advance(10.0);
-    assert_eq!(ui.text(Ids::Comments), "0 comments");
-    ui.click(Ids::CommentDraft);
-    ui.type_text("Reproduced");
-    ui.click(Role::Button.named(M::Post));
-    assert!(ui.exists("Reproduced"), "shown before the server has it");
-    ui.advance(40.0);
-    assert!(ui.exists("Reproduced"));
-    assert_eq!(ui.text(Ids::Comments), "1 comments");
-
-    // The palette by its shortcut; a command by its name.
-    ui.press_with(Key::Char('k'), Modifiers { control: true, ..Modifiers::default() });
-    ui.type_text("close every");
-    ui.press(Key::Enter);
-    assert_eq!(ui.text(Ids::Status), "0 open");
-    assert!(ui.exists("No issues match"), "the empty state");
-
-    // A sync from the palette: the status bar says so until it lands.
-    ui.press_with(Key::Char('k'), Modifiers { control: true, ..Modifiers::default() });
-    ui.type_text("sync");
-    ui.press(Key::Enter);
-    assert!(ui.exists("Syncing"));
-    ui.advance(30.0);
-    assert!(!ui.exists("Syncing") && ui.exists("Synced"));
-
-    // The board: a card's click asks the app, through an app event, to
-    // open its issue.
-    ui.click(Role::Button.named(M::Board));
-    ui.click(Ids::Card(1));
-    assert!(ui.exists(Ids::Detail), "the board card opened its issue");
-
-    // Insights: every query in one line.
-    ui.click(Role::Button.named(M::Insights));
-    let probe = ui.text(Ids::Probe);
-    assert!(probe.starts_with("points 0 done 4 prios 3 top [1, 3] page [1, 3] urgent 1 titles 4 owners 4 words 10 shouted [\"CRASH ON SAVE\"] goal 2 load 0/0 labels 1"), "{probe}");
-    assert!(ui.exists("Review 2"), "two fields written together moved the crash into review: {:?}", ui.texts());
-    labels.insert(2, "ux");
-    assert!(ui.text(Ids::Probe).ends_with("labels 2"), "a shared collection, written from outside");
-
-    // The host's network state, set from outside the graph.
-    online.set(false);
-    assert!(ui.exists("You are offline"));
-
-    // Settings: an app key provided to a subtree; scoped ids.
-    ui.click(Role::Button.named(M::Settings));
-    assert!(ui.exists("Grace is the owner"));
-    assert_eq!(ui.text(craft_ui::name::Id::new(Ids::Scoped).child(Ids::Value)), "Profile");
-    assert!(ui.semantics::<M>().find(|n| matches!(n.label, craft_ui::a11y::Label::Message(M::Settings))).is_some(), "the semantic tree names elements by message");
-
-    // A link from outside opens an issue; F9, handled by the window, logs.
-    craft_ui::window::open(craft_ui::window::OpenRequest::Url("triage://issue/3".into()));
-    ui.advance(1.0);
-    assert!(ui.exists(Ids::Detail));
-    ui.press(Key::F(9));
-
-    // The same app in German: the environment changes, not the code, and
-    // nothing is left in English, the kit's words included.
-    craft_ui::strings::clear_untranslated();
-    let shared = labels.clone();
-    let german = Harness::rx(1400.0, 1000.0, move |_| env::refine(env::Translation, German, { let shared = shared.clone(); move |cx| app(cx, HostCell::new(true), &shared) }));
-    assert_eq!(german.text(Ids::Status), "3 offen");
-    assert!(german.exists("Tickets") && german.exists("Dringend"));
-    assert!(craft_ui::strings::untranslated().is_empty(), "{:?}", craft_ui::strings::untranslated());
-    println!("triage: every check passed");
 }

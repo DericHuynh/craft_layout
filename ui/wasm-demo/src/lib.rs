@@ -9,9 +9,27 @@
 
 extern crate alloc;
 
+#[cfg(not(feature = "triage"))]
 mod showcase;
 
+#[cfg(not(feature = "triage"))]
 craft_ui::export_app!(showcase::app);
+
+/// The Triage example, the same source its headless checks run.
+#[cfg(feature = "triage")]
+#[path = "../../examples/triage/app.rs"]
+mod triage;
+
+#[cfg(feature = "triage")]
+fn triage_app<'b>(cx: &mut craft_ui::prelude::Ui<'b>) -> craft_ui::prelude::View<'b> {
+    triage::bind_keys();
+    let labels = craft_ui::rx::Shared::new();
+    labels.insert(1, "bug");
+    triage::app(cx, craft_ui::prelude::HostCell::new(true), &labels)
+}
+
+#[cfg(feature = "triage")]
+craft_ui::export_app!(triage_app);
 
 #[global_allocator]
 static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
@@ -22,6 +40,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 /// Click the counter's `+` `times` times, for automated checks.
+#[cfg(not(feature = "triage"))]
 #[craft_ui::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = craft_ui::web::wasm_bindgen)]
 pub fn craft_test_clicks(times: u32) {
     for _ in 0..times {

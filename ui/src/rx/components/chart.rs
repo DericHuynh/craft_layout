@@ -222,7 +222,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                         if libm::sqrtf(dx * dx + dy * dy) > r + 12.0 { return None; }
                         let a = libm::atan2f(dy, dx);
                         (0..n).min_by(|&i, &j| {
-                            let off = |k: usize| { let d = (a - spoke(k, n)).rem_euclid(core::f32::consts::TAU); d.min(core::f32::consts::TAU - d) };
+                            let off = |k: usize| { let d = crate::math::rem_euclid(a - spoke(k, n), core::f32::consts::TAU); d.min(core::f32::consts::TAU - d) };
                             off(i).total_cmp(&off(j))
                         })
                     }

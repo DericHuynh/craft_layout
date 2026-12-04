@@ -109,9 +109,9 @@ pub struct Hsla {
 
 impl From<Hsla> for Rgba {
     fn from(c: Hsla) -> Rgba {
-        let (h, s, l) = (c.h.rem_euclid(360.0) / 60.0, c.s.clamp(0.0, 1.0), c.l.clamp(0.0, 1.0));
+        let (h, s, l) = (crate::math::rem_euclid(c.h, 360.0) / 60.0, c.s.clamp(0.0, 1.0), c.l.clamp(0.0, 1.0));
         let chroma = (1.0 - (2.0 * l - 1.0).abs()) * s;
-        let x = chroma * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+        let x = chroma * (1.0 - (crate::math::rem_euclid(h, 2.0) - 1.0).abs());
         let (r, g, b) = match h as u32 { 0 => (chroma, x, 0.0), 1 => (x, chroma, 0.0), 2 => (0.0, chroma, x), 3 => (0.0, x, chroma), 4 => (x, 0.0, chroma), _ => (chroma, 0.0, x) };
         let m = l - chroma / 2.0;
         Rgba { r: r + m, g: g + m, b: b + m, a: c.a.clamp(0.0, 1.0) }
@@ -125,7 +125,7 @@ impl From<Rgba> for Hsla {
         let d = max - min;
         if d <= f32::EPSILON { return Hsla { h: 0.0, s: 0.0, l, a: c.a }; }
         let s = d / (1.0 - (2.0 * l - 1.0).abs());
-        let h = if max == c.r { ((c.g - c.b) / d).rem_euclid(6.0) } else if max == c.g { (c.b - c.r) / d + 2.0 } else { (c.r - c.g) / d + 4.0 };
+        let h = if max == c.r { crate::math::rem_euclid((c.g - c.b) / d, 6.0) } else if max == c.g { (c.b - c.r) / d + 2.0 } else { (c.r - c.g) / d + 4.0 };
         Hsla { h: h * 60.0, s, l, a: c.a }
     }
 }
