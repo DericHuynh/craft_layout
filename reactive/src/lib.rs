@@ -641,15 +641,22 @@ pub trait Read<'s> {
     /// field's.
     #[doc(hidden)]
     fn aspects(&self) -> Aspects { ALL }
+    /// Where this handle's value's own aspect bits start: 0 for a cell, a
+    /// field's first bit for a field (a nested model's fields number from
+    /// there).
+    #[doc(hidden)]
+    fn aspect_base(&self) -> u32 { 0 }
 }
 
-/// One field of a model: which field, its type, and its aspect bit.
+/// One field of a model: which field, its type, and its aspect bits.
 /// Implemented by [`model!`].
 pub trait FieldOf<M> {
     /// The field's type.
     type Value;
-    /// The field's aspect bit, below 64.
-    const BIT: u32;
+    /// The field's first aspect bit, counted from its model's first.
+    const START: u32;
+    /// How many bits it spans: 1, or a nested model's [`Model::LEAVES`].
+    const WIDTH: u32;
     /// A pointer to the field of the model behind `model`.
     ///
     /// # Safety
@@ -657,9 +664,19 @@ pub trait FieldOf<M> {
     unsafe fn project(model: *mut M) -> *mut Self::Value;
 }
 
+/// The aspect bits `start..start + width`. A cell has 64: what lies past
+/// them shares the last bit, so a write there reaches more readers than
+/// it must, never fewer.
+#[doc(hidden)]
+pub const fn __aspect_range(start: u32, width: u32) -> Aspects {
+    let end = start + width;
+    let low = if start >= 64 { 0 } else if end >= 64 { ALL << start } else { ((1u64 << width) - 1) << start };
+    if end > 64 { low | 1 << 63 } else { low }
+}
+
 /// A field projection of a cell, `&'s Field<Input<App>, Title>`: reads and
-/// writes one field, and tracks only its aspect. Made with
-/// [`Input::field`] or the accessors of [`model!`].
+/// writes one field, and tracks only its aspects. Made by [`model!`]'s
+/// cells (`cx.model(value)`) or [`field_of`].
 #[repr(transparent)]
 pub struct Field<C, F> {
     cell: C,
@@ -677,7 +694,8 @@ impl<'s, T, C: Read<'s, Value = T>, F: FieldOf<T>> Read<'s> for Field<C, F> {
         // SAFETY: a held copy of the cell's value is live while it is held.
         unsafe { F::project(self.cell.held_ptr(held) as *mut T) }
     }
-    fn aspects(&self) -> Aspects { 1 << F::BIT }
+    fn aspects(&self) -> Aspects { __aspect_range(self.aspect_base(), F::WIDTH) }
+    fn aspect_base(&self) -> u32 { self.cell.aspect_base() + F::START }
 }
 
 impl<'s, T, C: Write<'s, Value = T>, F: FieldOf<T>> Write<'s> for Field<C, F> {
@@ -688,62 +706,107 @@ impl<'s, T, C: Write<'s, Value = T>, F: FieldOf<T>> Write<'s> for Field<C, F> {
     }
 }
 
+/// `cell`'s field `F`: a projection reading and writing that field alone.
+pub fn field_of<C, F>(cell: &C) -> &Field<C, F> {
+    // SAFETY: `Field` is `repr(transparent)` over the cell.
+    unsafe { &*(cell as *const C as *const Field<C, F>) }
+}
+
 impl<'s, T> Input<'s, T> {
     /// A projection reading and writing one field.
-    pub fn field<F: FieldOf<T>>(&self) -> &Field<Self, F> {
-        // SAFETY: `Field` is `repr(transparent)` over the cell.
-        unsafe { &*(self as *const Self as *const Field<Self, F>) }
-    }
+    pub fn field<F: FieldOf<T>>(&self) -> &Field<Self, F> { field_of(self) }
 }
 
 /// Marks a model's field: `FieldAt<App, OFFSET>`, the field at `OFFSET`.
 pub struct FieldAt<M, const OFFSET: usize>(PhantomData<fn() -> M>);
 
+/// The first aspect bit of the field at `offset`: the widths of the fields
+/// declared before it.
 #[doc(hidden)]
-pub const fn __bit_of(offsets: &[usize], offset: usize) -> u32 {
-    let mut i = 0;
+pub const fn __start_of(offsets: &[usize], widths: &[u32], offset: usize) -> u32 {
+    let (mut i, mut start) = (0, 0);
     while i < offsets.len() {
-        if offsets[i] == offset { return i as u32; }
+        if offsets[i] == offset { return start; }
+        start += widths[i];
         i += 1;
     }
     panic!("not a field")
 }
 
-/// Declares a struct as a model: each field gets an aspect bit, and
-/// `cx.model(value)` makes a cell of it whose fields are handles of their
-/// own: `cx[app.title]` reads the title and tracks it alone, `cx[app.count]
-/// += 1` marks only `count`, and `cx[app]` is the whole value.
+#[doc(hidden)]
+pub const fn __sum(widths: &[u32]) -> u32 {
+    let (mut i, mut sum) = (0, 0);
+    while i < widths.len() { sum += widths[i]; i += 1; }
+    sum
+}
+
+/// Where a model's cells are kept: with the root or the scope that made
+/// them ([`Cx::model`], [`Scoped::model`](crate::Scoped::model)).
+pub struct Arena<'a, 'h> {
+    owned: &'a mut Vec<Owned>,
+    _h: PhantomData<&'h ()>,
+}
+
+impl<'a, 'h> Arena<'a, 'h> {
+    pub(crate) fn new(owned: &'a mut Vec<Owned>) -> Self { Arena { owned, _h: PhantomData } }
+    /// `value`, kept as long as `'h`.
+    pub fn keep<X: 'h>(&mut self, value: X) -> &'h X {
+        let ptr = Box::into_raw(Box::new(value));
+        self.owned.push(Owned { ptr: ptr as *mut u8, drop: drop_box::<X> });
+        // SAFETY: freed with the root or scope that owns `owned`, which
+        // outlives `'h`.
+        unsafe { &*ptr }
+    }
+}
+
+/// Declares a struct as a model: `cx.model(value)` makes a cell of it
+/// whose fields are handles of their own: `cx[app.title]` reads the title
+/// and tracks it alone, `cx[app.count] += 1` marks only `count`, and
+/// `cx[app]` is the whole value. A field marked `#[model]` is a model in
+/// turn, its fields handles too (`cx[app.editor.wrap]`): writing
+/// `app.editor` reaches the readers of each of its fields, writing
+/// `app.editor.wrap` only that field's.
 ///
 /// ```
 /// craft_reactive::model! {
 ///     #[derive(PartialEq)]
-///     pub struct App: AppCells { pub title: String, pub count: u32 }
+///     pub struct Editor: EditorCells { pub wrap: bool, pub size: u32 }
+/// }
+/// craft_reactive::model! {
+///     #[derive(PartialEq)]
+///     pub struct App: AppCells { pub title: String, pub count: u32, #[model] pub editor: Editor }
 /// }
 /// craft_reactive::root(|cx| {
-///     let app = cx.model(App { title: "Tasks".into(), count: 0 });
+///     let app = cx.model(App { title: "Tasks".into(), count: 0, editor: Editor { wrap: true, size: 14 } });
 ///     let title_len = cx.derive(|cx| cx[app.title].len());
 ///     cx[app.count] += 1;               // marks only `count`
+///     cx[app.editor.size] = 16;         // only `editor.size`
 ///     assert_eq!(cx[title_len], 5);
 ///     assert_eq!(cx[app].count, 1);     // the whole value
+///     assert!(cx[app.editor].wrap);     // a nested model's whole value
 /// });
 /// ```
 ///
-/// Fields must not be zero-sized (each is named by its offset), and a model
-/// has at most 64.
+/// Fields must not be zero-sized (each is named by its offset). A model's
+/// fields, nested ones counted one each, share 64 aspect bits; past 64 they
+/// share the last.
 #[macro_export]
 macro_rules! model {
-    ($(#[$meta:meta])* $vis:vis struct $name:ident : $cells:ident { $($fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident : $cells:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$meta])* $vis struct $name { $($fvis $field: $ty),* }
 
         impl $name {
             #[doc(hidden)]
             pub const __FIELD_OFFSETS: &'static [usize] = &[$(::core::mem::offset_of!($name, $field)),*];
+            #[doc(hidden)]
+            pub const __FIELD_WIDTHS: &'static [u32] = &[$($crate::__model_width!([$($kind)?] $ty)),*];
         }
 
         $(
             impl $crate::FieldOf<$name> for $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }> {
                 type Value = $ty;
-                const BIT: u32 = $crate::__bit_of($name::__FIELD_OFFSETS, ::core::mem::offset_of!($name, $field));
+                const START: u32 = $crate::__start_of($name::__FIELD_OFFSETS, $name::__FIELD_WIDTHS, ::core::mem::offset_of!($name, $field));
+                const WIDTH: u32 = $crate::__model_width!([$($kind)?] $ty);
                 unsafe fn project(model: *mut $name) -> *mut $ty {
                     // SAFETY: the caller passes a live model.
                     unsafe { ::core::ptr::addr_of_mut!((*model).$field) }
@@ -752,48 +815,89 @@ macro_rules! model {
         )*
 
         const _: () = {
-            assert!([$(::core::mem::size_of::<$ty>()),*].len() <= 64, "a model has at most 64 fields");
             $(assert!(::core::mem::size_of::<$ty>() > 0, "model fields must not be zero-sized");)*
         };
 
         /// A model's cell (`cx.model(value)`): each field a handle that reads
         /// and writes that field alone; the whole a handle of the value.
-        #[derive(Clone, Copy)]
-        $vis struct $cells<'h, 's> {
+        $vis struct $cells<'h, C: 'h> {
             $(
                 /// This field's handle.
-                $fvis $field: &'h $crate::Field<$crate::Input<'s, $name>, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>,
+                $fvis $field: $crate::__model_cell!([$($kind)?] 'h, C, $name, $ty, $field),
             )*
             #[doc(hidden)]
-            pub __whole: &'h $crate::Input<'s, $name>,
+            pub __whole: &'h C,
         }
 
+        impl<'h, C: 'h> ::core::clone::Clone for $cells<'h, C> { fn clone(&self) -> Self { *self } }
+        impl<'h, C: 'h> ::core::marker::Copy for $cells<'h, C> {}
+
         impl $crate::Model for $name {
-            type Cells<'h, 's> = $cells<'h, 's> where 's: 'h, Self: 'h;
-            fn cells<'h, 's>(whole: &'h $crate::Input<'s, Self>) -> $cells<'h, 's> where 's: 'h {
-                $cells { $($field: whole.field(),)* __whole: whole }
+            const LEAVES: u32 = $crate::__sum($name::__FIELD_WIDTHS);
+            type Cells<'h, C: 'h> = $cells<'h, C> where Self: 'h;
+            fn cells<'h, C: 'h>(whole: &'h C, arena: &mut $crate::Arena<'_, 'h>) -> $cells<'h, C> where Self: 'h {
+                let _ = &arena;
+                $cells { $($field: $crate::__model_make!([$($kind)?] whole, arena, $name, $ty, $field),)* __whole: whole }
             }
         }
 
-        impl<'h, 's> $crate::Read<'s> for $cells<'h, 's> {
+        impl<'h, 's, C: $crate::Read<'s, Value = $name>> $crate::Read<'s> for $cells<'h, C> {
             type Value = $name;
             fn node(&self) -> u32 { $crate::Read::node(self.__whole) }
             fn value_ptr(&self) -> *const $name { $crate::Read::value_ptr(self.__whole) }
             fn held_ptr(&self, held: *const u8) -> *const $name { $crate::Read::held_ptr(self.__whole, held) }
+            fn aspects(&self) -> $crate::Aspects { $crate::Read::aspects(self.__whole) }
+            fn aspect_base(&self) -> u32 { $crate::Read::aspect_base(self.__whole) }
         }
 
-        impl<'h, 's> $crate::Write<'s> for $cells<'h, 's> {
+        impl<'h, 's, C: $crate::Write<'s, Value = $name>> $crate::Write<'s> for $cells<'h, C> {
+            const DERIVED: bool = C::DERIVED;
             fn value_mut(&self) -> *mut $name { $crate::Write::value_mut(self.__whole) }
         }
     };
 }
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_width {
+    ([] $ty:ty) => { 1 };
+    ([model] $ty:ty) => { <$ty as $crate::Model>::LEAVES };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_cell {
+    ([] $h:lifetime, $c:ident, $name:ident, $ty:ty, $field:ident) => {
+        &$h $crate::Field<$c, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>
+    };
+    ([model] $h:lifetime, $c:ident, $name:ident, $ty:ty, $field:ident) => {
+        &$h <$ty as $crate::Model>::Cells<$h, $crate::Field<$c, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>>
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_make {
+    ([] $whole:ident, $arena:ident, $name:ident, $ty:ty, $field:ident) => {
+        $crate::field_of::<_, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole)
+    };
+    ([model] $whole:ident, $arena:ident, $name:ident, $ty:ty, $field:ident) => {{
+        let field = $crate::field_of::<_, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole);
+        let inner = <$ty as $crate::Model>::cells(field, $arena);
+        $arena.keep(inner)
+    }};
+}
+
 /// A struct declared with [`model!`]: its cell's handles, a field each.
 pub trait Model: Sized {
-    /// The handles: one per field, and the whole.
-    type Cells<'h, 's>: Copy where 's: 'h, Self: 'h;
-    /// The handles of `whole`.
-    fn cells<'h, 's>(whole: &'h Input<'s, Self>) -> Self::Cells<'h, 's> where 's: 'h;
+    /// Its fields, nested models' counted one each: the aspect bits it
+    /// spans.
+    const LEAVES: u32;
+    /// The handles: one per field (a nested model's, its cells), and the
+    /// whole, over a cell or field `C` of the model.
+    type Cells<'h, C: 'h>: Copy where Self: 'h;
+    /// The handles of `whole`, nested cells kept in `arena`.
+    fn cells<'h, C: 'h>(whole: &'h C, arena: &mut Arena<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
 }
 
 /// A handle that can be written: [`Input`], [`Writable`], and their
@@ -1657,11 +1761,11 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     /// Creates a cell of a [`model!`] struct, its fields handles of their
     /// own: `cx[app.title]` tracks the title alone; `cx[app]` is the whole.
-    pub fn model<T: Model + 's>(&mut self, value: T) -> &'s T::Cells<'s, 's> {
+    pub fn model<T: Model + 's>(&mut self, value: T) -> &'s T::Cells<'s, Input<'s, T>> {
         let whole = self.input(value);
-        let ptr = self.alloc(T::cells(whole));
-        // SAFETY: as in `input`.
-        unsafe { &*ptr }
+        let mut arena = Arena::new(&mut self.owned);
+        let cells = T::cells(whole, &mut arena);
+        arena.keep(cells)
     }
 
     /// Creates a derived cell and computes it once.

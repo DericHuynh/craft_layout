@@ -359,6 +359,73 @@ fn field_reads_are_consistent_and_minimal() {
     }
 }
 
+model! {
+    #[derive(PartialEq, Clone, Debug)]
+    pub struct Pair: PairCells { pub x: i64, pub y: i64 }
+}
+
+model! {
+    #[derive(PartialEq, Clone, Debug)]
+    pub struct Nest: NestCells { pub a: i64, #[model] pub p: Pair, pub b: i64, #[model] pub q: Pair }
+}
+
+/// Nested models: leaves are a, p.x, p.y, b, q.x, q.y. Readers read leaves
+/// or a nested model whole; writes go to a leaf, a nested model whole, or
+/// the whole. A reader runs again only when something it read was written
+/// (a leaf, or a whole that contains it), and always reads the reference.
+#[test]
+fn nested_field_reads_are_consistent_and_minimal() {
+    // What a read or write covers: leaf indices.
+    const READS: [&[usize]; 8] = [&[0], &[1], &[2], &[3], &[4], &[5], &[1, 2], &[4, 5]];
+    for seed in 0..seeds(150, 3) {
+        let mut rng = Rng(0x94d049bb133111eb ^ (seed + 3).wrapping_mul(0x9e3779b97f4a7c15));
+        let mut leaves = [0i64; 6];
+        let versions: RefCell<[u64; 6]> = RefCell::new([0; 6]);
+        let unjustified: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        root(|cx| {
+            let m = cx.model(Nest { a: 0, p: Pair { x: 0, y: 0 }, b: 0, q: Pair { x: 0, y: 0 } });
+            let n_readers = 2 + rng.below(8) as usize;
+            let mut readers = Vec::new();
+            let mut wanted = Vec::new();
+            for r in 0..n_readers {
+                let reads: Vec<usize> = (0..1 + rng.below(3)).map(|_| rng.below(READS.len() as u64) as usize).collect();
+                wanted.push(reads.clone());
+                let (versions, unjustified) = (&versions, &unjustified);
+                let last: RefCell<Option<Vec<u64>>> = RefCell::new(None);
+                readers.push(cx.derive(move |cx| {
+                    let now: Vec<u64> = reads.iter().flat_map(|&k| READS[k].iter().map(|&l| versions.borrow()[l])).collect();
+                    if last.borrow().as_ref().is_some_and(|l| *l == now) {
+                        unjustified.borrow_mut().push(format!("reader {r} re-ran with what it read unchanged"));
+                    }
+                    *last.borrow_mut() = Some(now);
+                    reads.iter().map(|&k| match k {
+                        0 => cx[m.a], 1 => cx[m.p.x], 2 => cx[m.p.y], 3 => cx[m.b], 4 => cx[m.q.x], 5 => cx[m.q.y],
+                        6 => { let p = &cx[m.p]; p.x + p.y }
+                        _ => { let q = &cx[m.q]; q.x + q.y }
+                    }).sum::<i64>()
+                }));
+            }
+            for _ in 0..scale(200, 25) {
+                let v = rng.below(9) as i64;
+                let written: &[usize] = match rng.below(6) {
+                    0 => { let l = rng.below(6) as usize; match l { 0 => cx[m.a] = v, 1 => cx[m.p.x] = v, 2 => cx[m.p.y] = v, 3 => cx[m.b] = v, 4 => cx[m.q.x] = v, _ => cx[m.q.y] = v } leaves[l] = v; &[[0], [1], [2], [3], [4], [5]][l] }
+                    1 => { cx[m.p] = Pair { x: v, y: v + 1 }; leaves[1] = v; leaves[2] = v + 1; &[1, 2] }
+                    2 => { cx[m.q].y = v; leaves[5] = v; &[4, 5] }
+                    3 => { cx[m].b = v; leaves[3] = v; &[0, 1, 2, 3, 4, 5] }
+                    _ => {
+                        let r = rng.below(n_readers as u64) as usize;
+                        let want: i64 = wanted[r].iter().flat_map(|&k| READS[k].iter().map(|&l| leaves[l])).sum();
+                        assert_eq!(cx[readers[r]], want, "seed {seed}: reader {r}");
+                        &[]
+                    }
+                };
+                for &l in written { versions.borrow_mut()[l] += 1; }
+            }
+        });
+        assert!(unjustified.borrow().is_empty(), "seed {seed}: {:?}", unjustified.borrow());
+    }
+}
+
 /// Cycles through a recursive family: a read panics exactly when the
 /// reference finds a cycle, never hangs, and the graph stays usable.
 #[test]

@@ -59,3 +59,46 @@ fn a_rule_that_panics_keeps_its_value_and_runs_again() {
         assert_eq!(cx[after], 7, "the graph recovered");
     });
 }
+
+model! {
+    #[derive(PartialEq, Clone, Debug)]
+    pub struct Editor: EditorCells { pub wrap: bool, pub size: u32, pub font: String }
+}
+
+model! {
+    #[derive(PartialEq, Clone, Debug)]
+    pub struct Doc: DocCells { pub title: String, #[model] pub editor: Editor, pub saved: u32 }
+}
+
+/// Nested models: a reader of `doc.editor.wrap` runs again for writes to
+/// that field and to the editor or document as a whole, and for nothing
+/// else; a reader of `doc.editor` for any of the editor's fields.
+#[test]
+fn a_nested_field_is_tracked_alone() {
+    let (wrap_runs, editor_runs, title_runs) = (Cell::new(0), Cell::new(0), Cell::new(0));
+    root(|cx| {
+        let doc = cx.model(Doc { title: "Notes".into(), editor: Editor { wrap: true, size: 14, font: "Inter".into() }, saved: 0 });
+        let wrap = cx.derive(|cx| { wrap_runs.set(wrap_runs.get() + 1); cx[doc.editor.wrap] });
+        let editor = cx.derive(|cx| { editor_runs.set(editor_runs.get() + 1); cx[doc.editor].size });
+        let title = cx.derive(|cx| { title_runs.set(title_runs.get() + 1); cx[doc.title].len() });
+        macro_rules! read { ($cx:expr) => { ($cx[wrap], $cx[editor], $cx[title]) } }
+        let runs = || (wrap_runs.get(), editor_runs.get(), title_runs.get());
+        assert_eq!(runs(), (1, 1, 1));
+        cx[doc.editor.size] = 16;
+        assert_eq!(read!(cx), (true, 16, 5));
+        assert_eq!(runs(), (1, 2, 1), "a sibling field: the editor's reader only");
+        cx[doc.saved] += 1;
+        cx[doc.editor.font].push('!');
+        let _ = read!(cx);
+        assert_eq!(runs(), (1, 3, 1), "another top-level field passes all three by; the font reaches the editor's");
+        cx[doc.editor].wrap = false;
+        let _ = read!(cx);
+        assert_eq!(runs(), (2, 4, 1), "the editor as a whole: its fields' readers");
+        cx[doc.editor.wrap] = true;
+        let _ = read!(cx);
+        assert_eq!(runs(), (3, 5, 1));
+        cx[doc].title = "Ideas".into();
+        assert_eq!(read!(cx), (true, 16, 5));
+        assert_eq!(runs(), (4, 6, 2), "the document as a whole: everything");
+    });
+}

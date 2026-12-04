@@ -457,9 +457,11 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
 
     /// A cell of a [`model!`](crate::model) struct owned by this scope
     /// ([`Cx::model`]): its fields are handles of their own.
-    pub fn model<T: crate::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, 's> {
+    pub fn model<T: crate::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, crate::Input<'s, T>> {
         let whole = self.input(value);
-        self.alloc(T::cells(whole))
+        let mut arena = crate::Arena::new(&mut self.rec().owned);
+        let cells = T::cells(whole, &mut arena);
+        arena.keep(cells)
     }
 
     /// A value owned by this scope, handed out as `&'b`: a closure or

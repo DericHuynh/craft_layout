@@ -132,7 +132,7 @@ impl<'b> Ui<'b> {
     /// A cell of a [`model!`] struct this component owns: each field a
     /// handle of its own (`cx[app.title]` tracks the title alone; bind a
     /// component to `app.title`), and `cx[app]` the whole value.
-    pub fn model<T: craft_reactive::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, 'static> { self.0.model(value) }
+    pub fn model<T: craft_reactive::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, Input<'static, T>> { self.0.model(value) }
     /// A value computed from cells.
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
     /// Runs `apply` with each new value `compute` gives.
