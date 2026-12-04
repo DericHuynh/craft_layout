@@ -1359,6 +1359,16 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         let max = if axis == Axis::X { style.max_w } else { style.max_h };
         params.min_size[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
         params.max_size[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
+        // The whole of a parent sized by its content (`h_full` in a row of
+        // no height). A smaller share is solved for (the parent is the
+        // fixed part over what the shares leave, `css_mistakes` m02), but
+        // the whole leaves nothing to solve with: it is its content toward
+        // the parent's size, then fills the size the parent comes to, as
+        // Chrome lays a stretched item's children out again to do.
+        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= crate::math::lu(1.0) && basis.is_none() && params.min_size[axis].is_none() {
+            params.size[axis] = Size::FitContent;
+            params.min_size[axis] = Some(Size::Frac(share));
+        }
         // A growing item with a basis takes at least its basis: its size is
         // the basis, and its minimum its share of the line. Either way it is
         // never wider than its line, as CSS shrinks an item whose basis

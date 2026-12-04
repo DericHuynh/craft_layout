@@ -157,6 +157,10 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
             let rows = cx.derive(move |cx| rows(cx));
             let color_of = move |i: usize, t: &T| color.map_or_else(|| palette(i), |f| f(t));
             let hovered = cx.input(None::<usize>);
+            // Its entrance: bars and lines grow from the baseline, slices
+            // sweep round, over the theme's motion (none under reduced motion).
+            let motion = crate::theme::theme().motion.normal;
+            let appear = cx.animated_from(Some(0.0), |_| 1.0, move |_| if crate::motion::reduced_motion() { 0.0 } else { motion });
             let frame = cx.bounds_cell();
             // The plot's place within the chart's box.
             let plot = move |b: crate::paint::Bounds| (LEFT, TOP, (b.width - LEFT - RIGHT).max(0.0), (b.height - TOP - BOTTOM).max(0.0));
@@ -227,10 +231,15 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                     let list = &cx[rows];
                     let vals: Vec<f32> = list.iter().map(|t| value(t)).collect();
                     let hover = cx[hovered];
+                    // How far in its entrance: values drawn this share of the
+                    // way from zero (the axis stays where it ends).
+                    let k = cx[appear];
+                    let grown: Vec<f32> = vals.iter().map(|v| v * k).collect();
                     match kind {
                         Kind::Pie { inner } => {
                             let (x0, y0, r) = pie_geometry(b);
-                            for (i, &(s, e)) in slices(&vals).iter().enumerate() {
+                            let start = -core::f32::consts::FRAC_PI_2;
+                            for (i, &(s, e)) in slices(&vals).iter().map(|&(s, e)| (start + (s - start) * k, start + (e - start) * k)).collect::<Vec<_>>().iter().enumerate() {
                                 if e - s <= 0.0 { continue; }
                                 let grow = if hover == Some(i) { 3.0 } else { 0.0 };
                                 let (ro, ri) = (r + grow - 3.0, (r - 3.0) * inner);
@@ -261,11 +270,11 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                             }
                             if n > 0 {
                                 let col = tone(color_of(0, &list[0]));
-                                for i in 0..n { let p = at(i, vals[i]); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
+                                for i in 0..n { let p = at(i, grown[i]); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
                                 c.close().fill(col.with_alpha(0.25));
-                                for i in 0..n { let p = at(i, vals[i]); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
+                                for i in 0..n { let p = at(i, grown[i]); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
                                 c.close().stroke(col, 2.0);
-                                for i in 0..n { let p = at(i, vals[i]); c.circle(p.0, p.1, if hover == Some(i) { 4.5 } else { 3.0 }).fill(col); }
+                                for i in 0..n { let p = at(i, grown[i]); c.circle(p.0, p.1, if hover == Some(i) { 4.5 } else { 3.0 }).fill(col); }
                             }
                         }
                         _ => {
@@ -288,13 +297,14 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                             match kind {
                                 Kind::Bar => for (i, t) in list.iter().enumerate() {
                                     let (x, w) = band(i, n, pw, 0.3);
-                                    let (top, base) = (y_of(vals[i].max(0.0)), y_of(vals[i].min(0.0)));
+                                    let (top, base) = (y_of(grown[i].max(0.0)), y_of(grown[i].min(0.0)));
                                     let col = tone(color_of(i, t));
                                     c.rect(px + x, top, w, (base - top).max(0.0)).fill(if hover.is_some_and(|h| h != i) { col.with_alpha(0.6) } else { col });
                                 },
                                 Kind::Line { area, dots } => {
                                     let col = tone(list.first().map_or_else(|| palette(0), |t| color_of(0, t)));
-                                    let point = |i: usize| { let (x, w) = band(i, n, pw, 0.3); (px + x + w / 2.0, y_of(vals[i])) };
+                                    let rest = lo.max(0.0).min(hi);
+                                    let point = |i: usize| { let (x, w) = band(i, n, pw, 0.3); (px + x + w / 2.0, y_of(rest + (vals[i] - rest) * k)) };
                                     if area && n > 0 {
                                         c.move_to(point(0).0, y_of(lo.max(0.0).min(hi)));
                                         for i in 0..n { let p = point(i); c.line_to(p.0, p.1); }
@@ -309,6 +319,9 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                                     let (up, down) = (tone(colors.chart_bullish), tone(colors.chart_bearish));
                                     for (i, t) in list.iter().enumerate() {
                                         let [open, high, low, close] = f(t);
+                                        // A candle opens out from its middle.
+                                        let mid = (high + low) / 2.0;
+                                        let [open, high, low, close] = [open, high, low, close].map(|v| mid + (v - mid) * k);
                                         let (x, w) = band(i, n, pw, 0.4);
                                         let col = if close >= open { up } else { down };
                                         let col = if hover.is_some_and(|h| h != i) { col.with_alpha(0.6) } else { col };

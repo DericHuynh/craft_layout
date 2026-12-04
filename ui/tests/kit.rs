@@ -3612,6 +3612,22 @@ mod chart {
         assert_eq!(image.value_text.as_deref(), Some("Jan 12, Feb 30.5, Mar 22, and Apr 40"));
     }
 
+    /// `an_appear_key_replays_the_appear`: bars grow in over the motion,
+    /// and under reduced motion are drawn whole at once.
+    #[test]
+    fn bars_grow_in_unless_motion_is_reduced() {
+        let paths = |app: &Harness| format!("{:?}", app.paint().ops.iter().filter(|op| matches!(op, craft_ui::render::PaintOp::Path { .. })).collect::<Vec<_>>());
+        let mut app = chart(bars);
+        let first = paths(&app);
+        app.advance(2000.0);
+        let settled = paths(&app);
+        assert_ne!(first, settled, "the first frame is part way in");
+        craft_ui::env::set(craft_ui::env::ReducedMotion, true);
+        let still = chart(bars);
+        craft_ui::env::set(craft_ui::env::ReducedMotion, false);
+        assert_eq!(paths(&still), settled, "reduced motion: whole at once");
+    }
+
     /// `test_pie_chart_inner_radius_ratio_follows_the_ring` and the
     /// legend: a donut's hole is not a slice.
     #[test]
