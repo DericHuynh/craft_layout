@@ -141,5 +141,64 @@ fn main() {
         format!("{n} (unbatched {})", runs.get() - before)
     };
     row("transaction: observer runs", craft_tx, graph_tx.clone(), graph_tx, "no API".into());
+    // Diamond: sink runs per write (glitch-free: once, never with half the middles new).
+    let craft_d = { let runs = Runs::default(); craft_reactive::root(|cx| {
+        let src = cx.input(0u64);
+        let mids: Vec<_> = (0..100u64).map(|k| cx.derive(move |cx| cx[src] + k)).collect();
+        let runs = &runs;
+        let sink = cx.derive(move |cx| { runs.hit(); mids.iter().map(|&m| cx[m]).sum::<u64>() });
+        let _ = cx[sink]; cx[src] += 1; let v = cx[sink];
+        format!("{} (sum {v})", runs.get() - 1)
+    }) };
+    let graph_d = {
+        let runs = Arc::new(Runs::default());
+        let src = RwSignal::new(0u64);
+        let mids: Vec<_> = (0..100u64).map(|k| Memo::new(move |_| src.get() + k)).collect();
+        let r = runs.clone();
+        let sink = Memo::new(move |_| { r.hit(); mids.iter().map(|m| m.get()).sum::<u64>() });
+        let _ = sink.get(); src.update(|s| *s += 1); let v = sink.get();
+        format!("{} (sum {v})", runs.get() - 1)
+    };
+    let dioxus_d = dom.in_scope(dioxus_core::ScopeId::ROOT, || {
+        let runs = std::rc::Rc::new(Runs::default());
+        let mut src = Signal::new(0u64);
+        let mids: Vec<_> = (0..100u64).map(|k| dioxus_signals::Memo::new(move || src.cloned() + k)).collect();
+        let r = runs.clone();
+        let sink = dioxus_signals::Memo::new(move || { r.hit(); mids.iter().map(|m| m.cloned()).sum::<u64>() });
+        let _ = sink.cloned(); *src.write() += 1; let v = sink.cloned();
+        format!("{} (sum {v})", runs.get() - 1)
+    });
+    row("diamond: sink runs (sum 5050)", craft_d, graph_d.clone(), graph_d, dioxus_d);
+
+    // Nested, 4 levels: the deepest field written; readers of it, its sibling, the whole.
+    let craft_n = { let (a, b, w) = (Runs::default(), Runs::default(), Runs::default()); craft_reactive::root(|cx| {
+        let m = cx.model(CraftL1::default());
+        let x = cx.derive(|cx| { a.hit(); cx[m.l2.l3.l4.x] });
+        let y = cx.derive(|cx| { b.hit(); cx[m.l2.l3.l4.y] });
+        let whole = cx.derive(|cx| { w.hit(); cx[m].l2.l3.l4.x });
+        let _ = (cx[x], cx[y], cx[whole]); cx[m.l2.l3.l4.x] += 1; let _ = (cx[x], cx[y], cx[whole]);
+        format!("{} {} {}", a.get() - 1, b.get() - 1, w.get() - 1)
+    }) };
+    let stores_n = {
+        let (a, b, w) = (Arc::new(Runs::default()), Arc::new(Runs::default()), Arc::new(Runs::default()));
+        let m = LxStore::new(LeptosL1::default());
+        let (p, q, r) = (a.clone(), b.clone(), w.clone());
+        let x = Memo::new(move |_| { p.hit(); m.l2().l3().l4().x().get() });
+        let y = Memo::new(move |_| { q.hit(); m.l2().l3().l4().y().get() });
+        let whole = Memo::new(move |_| { r.hit(); m.with(|m| m.l2.l3.l4.x) });
+        let _ = (x.get(), y.get(), whole.get()); *m.l2().l3().l4().x().write() += 1; let _ = (x.get(), y.get(), whole.get());
+        format!("{} {} {}", a.get() - 1, b.get() - 1, w.get() - 1)
+    };
+    let dioxus_n = dom.in_scope(dioxus_core::ScopeId::ROOT, || {
+        let (a, b, w) = (std::rc::Rc::new(Runs::default()), std::rc::Rc::new(Runs::default()), std::rc::Rc::new(Runs::default()));
+        let m = DxStore::new(DioxusL1::default());
+        let (p, q, r) = (a.clone(), b.clone(), w.clone());
+        let x = dioxus_signals::Memo::new(move || { p.hit(); m.l2().l3().l4().x().cloned() });
+        let y = dioxus_signals::Memo::new(move || { q.hit(); m.l2().l3().l4().y().cloned() });
+        let whole = dioxus_signals::Memo::new(move || { r.hit(); m.read().l2.l3.l4.x });
+        let _ = (x.cloned(), y.cloned(), whole.cloned()); *m.l2().l3().l4().x().write() += 1; let _ = (x.cloned(), y.cloned(), whole.cloned());
+        format!("{} {} {}", a.get() - 1, b.get() - 1, w.get() - 1)
+    });
+    row("nested 4 deep: x, sibling y, whole", craft_n, "n/a (no stores)".into(), stores_n, dioxus_n);
     let _ = dom;
 }

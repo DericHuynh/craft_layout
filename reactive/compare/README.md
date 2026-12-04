@@ -5,7 +5,10 @@ the table), timed with criterion:
 
 ```sh
 cargo run --release --example counts   # what each operation recomputes, per library
-cargo bench --bench ops                # the times
+cargo bench --bench ops                # the operations' times
+cargo bench --bench scale              # graph shapes and sizes, with a plain-Rust baseline
+cargo run --release --example memory   # bytes and allocations (a counting allocator)
+cargo run --release --example threads  # throughput over threads
 ```
 
 Versions: reactive_graph 0.2.16 (feature `effects`), reactive_stores 0.4.4,
@@ -55,3 +58,70 @@ column except where noted:
 - Dioxus memos also send a wake-up per write to the VirtualDom's
   scheduler. Its queue is drained every 1,024 iterations outside the timed
   part, so its column is the synchronous path only.
+
+## Memory and allocations (`examples/memory.rs`)
+
+Bytes the heap holds afterwards, spare capacity of growing arenas
+included; allocations are allocator calls. craft_reactive's own sizes:
+a graph node is 104 B, an edge 20 B, a handle 8 B.
+
+| measure | craft_reactive | reactive_graph | reactive_stores | dioxus-stores | plain Rust |
+|---|---|---|---|---|---|
+| per signal (`u64`) | 173 B, 1 alloc | 302 B, 5 allocs | 302 B, 5 allocs | 205 B, 4 allocs | 8 B, 0 |
+| per derived value (one dependency, read once) | 288 B, 3 allocs | 821 B, 10 allocs | 821 B, 10 allocs | 1,097 B, 19 allocs | — |
+| per dependency edge | 24 B, 1 alloc ¹ | 68 B, 0.02 allocs | — ² | 127 B, 1 alloc | — |
+| 1,000,000 cells with a reader each | 413 MB, 5.0 M allocs | 1,130 MB, 15 M allocs | 1,130 MB, 15 M allocs | 1,451 MB, 24 M allocs | 16 MB, 1 alloc |
+| allocations per op, steady state: field write+read / dependency switch / transaction | 0 / 0 / 0 | 15 / 8 / 12 | 34 / 12 / 24 | 7 / 4 / — | 0 / 0 / 0 |
+
+¹ The allocation is the source's subscriber list, made by its first
+reader: a second and third reader of the same 1,000 cells cost 16 B per
+edge and 11 allocations each in all.
+² A store's fields are one node per path: reading two fields 1,000 times
+is two subscriptions, so it has no per-read edge to measure.
+
+## Graph shapes and sizes (`benches/scale.rs`)
+
+Plain Rust does by hand what the graph recomputes (a value and its
+doubled reader in a `Vec`, a loop down the chain). Medians, as above.
+
+| scenario | craft_reactive | reactive_graph | reactive_stores | dioxus-stores | plain Rust |
+|---|---|---|---|---|---|
+| a make and drop 100,000 cells, each with a read reader | 16.6 ms | 57.2 ms | — | 327 ms | 35.6 µs |
+| b random write+read across 100,000 cells and readers | 371 ns | 1.30 µs | — | 6.28 µs | 2.4 ns |
+| c make and end a scope with a cell and a read reader | 171 ns | 555 ns | — | — ³ | — |
+| d chain of 1,000 readers: write the head, read the tail | 59.9 µs | 542 µs | — | stale ⁴ | 122 ns |
+| e diamond: 1 source, 100 middles, a sink summing them | 6.36 µs | 53.3 µs | — | stale ⁴ | 19.5 ns |
+| f a reader of the first n of 100 cells, n between 10 and 90 | 482 ns | 6.00 µs | — | 7.18 µs | 4.5 ns |
+| g nested model 4 deep: write the deepest field, read it, a sibling, the whole | 75.7 ns | — | 2.65 µs | 1.52 µs | 1.6 ns |
+
+³ Dioxus has no scope apart from components.
+⁴ A Dioxus memo that reads other memos reads stale until the
+VirtualDom's scheduler runs: after a write the diamond's sink still says
+4,950, not 5,050, and has not run (`counts`). Timing it would time less
+work and an old answer.
+
+Every library runs the diamond's sink once per write, with no glitch,
+and the nested model's sibling reader not at all (`counts`).
+Random access (b) costs craft_reactive nine times its single-cell write
+(row 4 above): over 100,000 cells the graph no longer fits in cache.
+
+## Threads (`examples/threads.rs`)
+
+Million write+read operations per second, over all threads, on 16
+hardware threads.
+
+| threads | craft_reactive (a graph each) | reactive_graph (signals each) | reactive_graph (one shared signal, writes only) |
+|---|---|---|---|
+| 1 | 28.5 | 2.4 | 13.2 |
+| 2 | 55.7 | 3.0 | 6.6 |
+| 4 | 109 | 3.4 | 5.3 |
+| 8 | 216 | 3.4 | 3.9 |
+
+craft_reactive's graph is single-threaded (`Cx` is not `Send`): a thread
+runs a graph of its own, and the graphs share nothing, so throughput
+grows with threads. reactive_graph's signals are `Send + Sync`, but its
+throughput barely grows even when each thread has signals of its own,
+and falls when they share one. Writing and reading one signal from two
+threads panics: a read tries the signal's lock without waiting and
+reports a held lock as "a reactive value that has already been
+disposed". Dioxus's memos keep unsynchronized storage, so it is left out.

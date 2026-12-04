@@ -44,3 +44,25 @@ pub fn dioxus_dom() -> dioxus_core::VirtualDom {
     dom.rebuild_in_place();
     dom
 }
+
+// Four levels of nesting, each level with a sibling field beside the next.
+craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL4: CraftL4Cells { pub x: u64, pub y: u64 } }
+craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL3: CraftL3Cells { #[model] pub l4: CraftL4, pub z: u64 } }
+craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL2: CraftL2Cells { #[model] pub l3: CraftL3, pub w: u64 } }
+craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL1: CraftL1Cells { #[model] pub l2: CraftL2, pub v: u64 } }
+
+#[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)] pub struct LeptosL4 { pub x: u64, pub y: u64 }
+#[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)] pub struct LeptosL3 { pub l4: LeptosL4, pub z: u64 }
+#[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)] pub struct LeptosL2 { pub l3: LeptosL3, pub w: u64 }
+#[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)] pub struct LeptosL1 { pub l2: LeptosL2, pub v: u64 }
+
+#[derive(Clone, PartialEq, Debug, Default, dioxus_stores::Store)] pub struct DioxusL4 { pub x: u64, pub y: u64 }
+#[derive(Clone, PartialEq, Debug, Default, dioxus_stores::Store)] pub struct DioxusL3 { pub l4: DioxusL4, pub z: u64 }
+#[derive(Clone, PartialEq, Debug, Default, dioxus_stores::Store)] pub struct DioxusL2 { pub l3: DioxusL3, pub w: u64 }
+#[derive(Clone, PartialEq, Debug, Default, dioxus_stores::Store)] pub struct DioxusL1 { pub l2: DioxusL2, pub v: u64 }
+
+/// A fixed pseudo-random sequence (xorshift), the same for every library.
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn below(&mut self, n: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 % n as u64) as usize }
+}
