@@ -3020,10 +3020,38 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     #[inline]
+    #[inline]
     fn read<H: Read<'s> + ?Sized>(&self, handle: &H, track: bool) -> &H::Value {
-        // The graph's part is the same for every handle; only where the
-        // value is differs (`read_prepare`).
-        let ptr = match self.read_prepare(handle.node(), handle.aspects(), track) {
+        let id = handle.node();
+        // Fast path, inline and one borrow: the cell needs no refresh (an
+        // input, or a clean derived cell) and no transition shows another
+        // value.
+        {
+            let mut graph = self.graph.borrow_mut();
+            let node = &graph.nodes[id as usize];
+            let current = !matches!(node.kind, Kind::Derived(_)) || node.mark == Mark::Clean;
+            let plain = graph.computing.is_some() || (node.hold == 0 && graph.held.is_empty());
+            if current && plain {
+                if track { graph.track(id, handle.aspects()); }
+                // SAFETY: as below.
+                return unsafe { &*handle.value_ptr() };
+            }
+            // A derived cell to bring up to date, outside a transition: one
+            // call (`refresh`), then as above.
+            if !current && plain {
+                drop(graph);
+                self.refresh(id);
+                let mut graph = self.graph.borrow_mut();
+                if graph.computing.is_some() || (graph.nodes[id as usize].hold == 0 && graph.held.is_empty()) {
+                    if track { graph.track(id, handle.aspects()); }
+                    // SAFETY: as below.
+                    return unsafe { &*handle.value_ptr() };
+                }
+            }
+        }
+        // The rest, out of line and the same for every handle: a refresh,
+        // or a read during a transition.
+        let ptr = match self.read_prepare(id, handle.aspects(), track) {
             None => handle.value_ptr(),
             Some((hold, held)) => {
                 // During a transition, a read outside rules sees the
@@ -3144,8 +3172,8 @@ impl<'s, 'env> Cx<'s, 'env> {
         (out, self.finish_run(id, outer))
     }
 
-    /// A run's start, apart from its rule (one copy for every rule's).
-    #[inline(never)]
+    /// A run's start, apart from its rule.
+    #[inline]
     fn begin_run(&self, id: u32) -> Option<(u32, u64)> {
         let mut graph = self.graph.borrow_mut();
         graph.runs.push(Run { cursor: 0, tail: None, hold: 0, group: 0 });
@@ -3157,7 +3185,7 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     /// A run's end after its rule returned: its sources settled, the cell
     /// clean; whether it is pending.
-    #[inline(never)]
+    #[inline]
     fn finish_run(&self, id: u32, outer: Option<(u32, u64)>) -> u8 {
         let mut graph = self.graph.borrow_mut();
         let state = graph.end_run(id, outer);
