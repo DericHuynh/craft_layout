@@ -552,7 +552,7 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
             .on_click(move |cx| { checkpoint(cx, env); cx[s.visible] = false; }).into()))
         .child(rx::show(move |cx| !cx[visible]).then(move |_| Button::icon_only(IconName::EyeOff, M::Show).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
             .on_click(move |cx| { checkpoint(cx, env); cx[s.visible] = true; }).into()))
-        .into());
+        );
     let line = rx::row().id(Ds::Layer(id as usize)).items_center().gap_2().pr_1().rounded_md().cursor_pointer().text_sm()
         .pl(px(8.0 + 14.0 * depth as f32))
         .when(State::Hover, |st| st.bg(colors().accent))

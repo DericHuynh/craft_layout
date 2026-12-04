@@ -204,7 +204,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 }
             });
             root.id = id;
-            root.into()
+            root
         })
     }
 }

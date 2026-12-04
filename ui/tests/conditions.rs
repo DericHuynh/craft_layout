@@ -145,11 +145,11 @@ fn a_subtree_has_its_own_preference() {
         let compact = cx.input(true);
         column()
             .child(row(Ids::A))
-            .child(env::provide(env::Pref(Density::Compact), true, |_| row(Ids::B).into()))
+            .child(env::provide(env::Pref(Density::Compact), true, |_| row(Ids::B)))
             .child(env::provide_rule(env::Pref(Density::Compact), move |cx| cx[compact], |_| column()
                 .child(text(|cx| Text::data(if env::get(cx, env::Pref(Density::Compact)) { "compact" } else { "roomy" })))
                 .child(row(Ids::Parent))
-                .into()))
+                ))
             .child(Button::new(Text::data("Toggle")).on_click(move |cx| cx[compact] = !cx[compact]))
             .into()
     });

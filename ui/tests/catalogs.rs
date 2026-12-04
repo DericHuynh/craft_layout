@@ -48,7 +48,7 @@ fn an_older_catalog_migrates_as_it_loads() {
 fn a_loaded_catalog_installs_like_any_translation() {
     let app = Harness::rx(300.0, 100.0, |_| {
         let catalog = Catalog::<TaskMsg>::load("Title = Aufgaben\nOpen = Noch {0}\n");
-        env::refine(env::Messages::<TaskMsg>::KEY, catalog, |_| column().child(label(TaskMsg::Title)).child(label(TaskMsg::Open(2))).child(label(TaskMsg::Save)).into())
+        env::refine(env::Messages::<TaskMsg>::KEY, catalog, |_| column().child(label(TaskMsg::Title)).child(label(TaskMsg::Open(2))).child(label(TaskMsg::Save)))
     });
     assert_eq!(app.texts(), ["Aufgaben", "Noch 2", "Save"], "a message the catalog lacks falls back to English");
 }

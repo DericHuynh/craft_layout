@@ -23,8 +23,8 @@ fn a_key_reads_its_default_the_windows_value_and_the_nearest_provided() {
         .child(shown(Ids::Outer))
         .child(env::provide(Density, 3, |_| column()
             .child(shown(Ids::Inner))
-            .child(env::provide(Density, 5, |_| shown(Ids::Deep).into()))
-            .into()))
+            .child(env::provide(Density, 5, |_| shown(Ids::Deep)))
+            ))
         .into());
     assert_eq!((app.text(Ids::Outer), app.text(Ids::Inner), app.text(Ids::Deep)), ("1".into(), "3".into(), "5".into()), "the default, then the nearest provided");
     env::set(Density, 2);
@@ -38,7 +38,7 @@ fn a_provided_rule_is_followed_below() {
         let level = cx.input(4u8);
         column()
             .child(column().id(Ids::Bump).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| cx[level] += 1))
-            .child(env::provide_rule(Density, move |cx| cx[level], |_| shown(Ids::Inner).into()))
+            .child(env::provide_rule(Density, move |cx| cx[level], |_| shown(Ids::Inner)))
             .into()
     });
     assert_eq!(app.text(Ids::Inner), "4");

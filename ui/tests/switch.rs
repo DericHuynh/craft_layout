@@ -77,7 +77,7 @@ fn shared_children_and_kept_cases_are_never_remounted() {
         switch(move |cx| w.get(cx))
             .content_case(Width::Wide, move |_| { m1[1].set(m1[1].get() + 1); row().child(boxed(Ids::Summary)).into() })
             .case(Width::Narrow, column())
-            .child(column().child(view(move |_| { m0[0].set(m0[0].get() + 1); boxed(Ids::Title).into() })))
+            .child(column().child(view(move |_| { m0[0].set(m0[0].get() + 1); boxed(Ids::Title) })))
             .into()
     });
     for next in [Width::Narrow, Width::Wide, Width::Narrow, Width::Wide] {

@@ -208,7 +208,7 @@ impl<'b> From<Toggle<'b>> for View<'b> {
     fn from(t: Toggle<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
             let checked = cx.place(t.checked);
-            t.button.selected(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; }).into()
+            t.button.selected(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; })
         })
     }
 }
@@ -276,7 +276,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
             }
             row.style.refine(&style);
             row.id = id;
-            row.into()
+            row
         })
     }
 }

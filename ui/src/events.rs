@@ -236,6 +236,9 @@ pub struct Handlers<'a> {
     pub(crate) drag: Vec<Box<dyn Fn(&DragSlot) + 'a>>,
     /// What it does with data dropped on it (`.on(Dropped, ..)`).
     pub(crate) drop: Vec<Box<dyn Fn(&DropEvent) + 'a>>,
+    /// Its default action, for an Enter nothing inside it used
+    /// (`.on(Submit, ..)`).
+    pub(crate) submit: Vec<Box<dyn Fn() + 'a>>,
     /// Actions it runs (`.on(action, ..)`), by interned name.
     pub(crate) actions: Vec<(crate::name::NameId, Box<dyn Fn() + 'a>)>,
     /// Keys bound while focus is inside it (`.shortcut(..)`), ahead of
@@ -826,6 +829,18 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
         if let Some(target) = target {
             click_from(target, modifiers);
             return;
+        }
+        // An Enter nothing used: the nearest default action from the
+        // focused element up (a dialog's submit).
+        if key == Key::Enter {
+            for &el in &path {
+                let Some((handlers, _)) = handlers(el) else { continue };
+                if let Some(submit) = handlers.submit.first() {
+                    submit();
+                    settle();
+                    return;
+                }
+            }
         }
     }
     let kit = |action: crate::keymap::KitAction| bound.contains(&crate::name::intern(&action));

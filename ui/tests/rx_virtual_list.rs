@@ -23,7 +23,7 @@ fn ten_thousand_rows_mount_a_window_and_jump_to_a_row() {
             .child(Button::new(Text::fixed("jump")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx, tops, 6000))))
             .child(div().id(Ids::Offset).child(text(move |cx| Text::data(format!("{}", cx[offset].1)))))
             .child(list)
-            .into()
+            
     })).into());
     let mounted = |app: &Harness| (0..10_000).filter(|&i| app.exists(Ids::Row(i))).count();
     let n = mounted(&app);
@@ -46,7 +46,7 @@ fn measured_rows_above_keep_the_visible_row_in_place() {
             let i = row.cx[row.item];
             // Every tenth row is twice the estimate.
             div().id(Ids::Row(i)).h(px(if i % 10 == 0 { 60.0 } else { 30.0 })).child(rx::label(Text::data(&format!("row {i}")))).into()
-        }).id(Ids::List).h(px(300.0)).into()
+        }).id(Ids::List).h(px(300.0))
     })).into());
     app.scroll(Ids::List, 30.0 * 50.0);
     let list = app.bounds(Ids::List);

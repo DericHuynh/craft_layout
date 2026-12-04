@@ -289,7 +289,7 @@ fn a_team_authored_control() {
         env::refine(env::Looks::<craft_ui::looks::FocusIndicator>::KEY, Violet, move |_| row().gap_4()
             .child(view(move |cx| split_button(cx, r1.clone(), Ids::Split)))
             .child(view(move |cx| split_button(cx, r2.clone(), Ids::Main)))
-            .into())
+            )
     });
     app.click("Send");
     assert_eq!(runs.get(), 1, "the pointer");

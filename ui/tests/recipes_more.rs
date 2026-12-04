@@ -40,7 +40,7 @@ impl Recipe<looks::Label> for Tall {
 fn check<R: craft_ui::recipe::Styleable + 'static>(make: for<'b> fn(&mut Ui<'b>) -> View<'b>) where Tall: Recipe<R>, Kit: Recipe<R> {
     let app = Harness::rx(600.0, 400.0, move |cx| {
         column()
-            .child(env::refine(env::Looks::<R>::KEY, Tall, move |cx| column().id(Ids::Branded).child(make(cx)).into()))
+            .child(env::refine(env::Looks::<R>::KEY, Tall, move |cx| column().id(Ids::Branded).child(make(cx))))
             .child(column().id(Ids::Plain).child(make(cx)))
             .into()
     });

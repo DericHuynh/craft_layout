@@ -29,7 +29,7 @@ fn a_nested_component_reaches_a_handle_passed_down() {
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let toasts = Toasts::new(cx);
         column()
-            .child(view(move |_| column().child(view(move |_| deep_button(toasts))).into()))
+            .child(view(move |_| column().child(view(move |_| deep_button(toasts)))))
             .child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Seen))
             .child(toaster(toasts))
             .into()
@@ -59,8 +59,8 @@ fn the_nearest_provider_wins_and_outside_reads_the_default() {
                     // Rows mounted later see what their region was built under.
                     .child(for_each(move |cx| 0..cx[rows]).key(|i: &u32| *i).row(move |row| { read(row.cx, &s2); View::empty() }))
                     .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| cx[rows] += 1))
-                    .into()))
-                .into()))
+                    ))
+                ))
             .into()
     });
     app.click(Ids::Add);

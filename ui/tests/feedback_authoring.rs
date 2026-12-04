@@ -84,7 +84,7 @@ fn row06_one_definition_restyles_every_toolbar_button() {
             .child(Button::new(Text::fixed("Cut")).id(Ids::Tool(0)))
             .child(Button::new(Text::fixed("Copy")).ghost().id(Ids::Tool(1)))
             .child(Button::new(Text::fixed("Paste")).primary().id(Ids::Tool(2)))
-            .into()))
+            ))
         .child(Button::new(Text::fixed("Elsewhere")).id(Ids::Outside))
         .into());
     for i in 0..3 {
@@ -121,7 +121,7 @@ fn row12_an_unusual_accent_keeps_text_legible() {
             .child(Button::new(Text::fixed("Selected")).selected(|_| true).id(Ids::Accent))
             .child(Button::new(Text::fixed("Save")).primary())
             .child(Button::new(Text::fixed("Disabled")).primary().disabled(|_| true))
-            .into()));
+            ));
         for c in app.text_contrasts() {
             let need = if c.text == "Disabled" { 3.0 } else if c.large { 3.0 } else { 4.5 };
             assert!(c.ratio >= need, "{:?} on accent {accent:?}: ratio {}", c.text, c.ratio);
@@ -147,7 +147,7 @@ fn row13_selected_text_stays_readable_across_mixed_themes() {
             let inner2 = inner2.clone();
             column()
                 .child(craft_ui::rx::components::TextInput::new(a).id(Ids::Plain))
-                .child(env::provide(env::Theme, inner2.clone().into(), move |_| column().child(craft_ui::rx::components::TextInput::new(b).id(Ids::Accent)).into()))
+                .child(env::provide(env::Theme, inner2.clone().into(), move |_| column().child(craft_ui::rx::components::TextInput::new(b).id(Ids::Accent))))
                 .into()
         });
         env::set(env::Theme, outer.clone().into());
@@ -261,7 +261,7 @@ fn row14_a_skinned_checkbox_and_a_new_control_share_focus_behavior() {
         let on = cx.input(false);
         cx.effect(move |cx| cx[on], move |_, v| c.set(v));
         row().gap_4().p(px(20.0))
-            .child(env::refine(env::Looks::<looks::Choice>::KEY, Square, move |_| Checkbox::new(on).label(Text::fixed("Notify me")).id(Ids::Plain).into()))
+            .child(env::refine(env::Looks::<looks::Choice>::KEY, Square, move |_| Checkbox::new(on).label(Text::fixed("Notify me")).id(Ids::Plain)))
             .child(view(|cx| swatch(cx, Ids::Accent)))
             .into()
     });

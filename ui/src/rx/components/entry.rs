@@ -94,7 +94,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
             }
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -203,7 +203,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             root = if vertical { root.child(bar) } else { root.scroll_x().child(bar) };
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -289,7 +289,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(input).place(crate::rx::At::overlay(|at| at.inset_0())));
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }

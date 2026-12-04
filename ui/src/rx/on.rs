@@ -63,6 +63,11 @@ pub struct Dropped;
 /// A press outside it or Escape, while it is an overlay (its dismissal).
 #[derive(Clone, Copy, Debug)]
 pub struct Dismiss;
+/// Enter that nothing focused inside it used (a field without its own
+/// submit, not a button, which Enter clicks): its default action, as a
+/// form's submit. The nearest one from the focused element up runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Submit;
 
 macro_rules! input_event {
     ($ty:ty, $payload:ty, |$h:ident, $cx:ident, $id:ident| $push:expr) => {
@@ -79,6 +84,7 @@ input_event!(Click, ClickEvent, |h, cx, id| h.click.push(alloc::boxed::Box::new(
 input_event!(MouseMove, PointerEvent, |h, cx, id| h.mouse_move.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
 input_event!(Wheel, WheelEvent, |h, cx, id| h.wheel.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
 input_event!(KeyDown, KeyEvent, |h, cx, id| h.key_down.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
+input_event!(Submit, (), |h, cx, id| h.submit.push(alloc::boxed::Box::new(move || super::element::call(id, &()))));
 input_event!(Dropped, DropEvent, |h, cx, id| h.drop.push(alloc::boxed::Box::new(move |e| super::element::call(id, e))));
 input_event!(Hover, bool, |h, cx, id| h.hover.push(alloc::boxed::Box::new(move |on| super::element::call(id, &on))));
 input_event!(Focus, bool, |h, cx, id| h.focus.push(alloc::boxed::Box::new(move |on| super::element::call(id, &on))));

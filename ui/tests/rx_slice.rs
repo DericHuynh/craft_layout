@@ -164,7 +164,7 @@ fn hover_focus_and_active_styles_follow_the_pointer_and_focus() {
             .child(div().id(States::Card).w(px(50.0)).h(px(20.0)).focusable()
                 .when(State::Hover, |s| s.w(px(80.0))).when(State::Focus, |s| s.h(px(30.0))))
             .child(div().id(States::Other).w(px(20.0)).h(px(20.0)).focusable())
-            .into()
+            
     })).into());
     assert_eq!(app.bounds(States::Card).width, 50.0);
     app.hover(States::Card);
@@ -189,7 +189,7 @@ fn a_transition_eases_and_lands_exactly() {
         div()
             .child(div().id(Anim::Bar).h(px(16.0)).style_with(|cx, s| s.w(px(cx[width]))))
             .child(rx::button().child(Text::fixed("open")).id(Anim::Open).on(Click, |cx, _| cx[open] = true))
-            .into()
+            
     })).into());
     assert_eq!(app.bounds(Anim::Bar).width, 0.0);
     app.click(Anim::Open);
@@ -219,7 +219,7 @@ fn a_component_mounted_twice_under_id_scopes_keeps_its_ids_apart() {
             .child(rx::id_scope(Page::A, rx::view(counter)))
             .child(rx::id_scope(Page::B, rx::view(counter)))
             .child(rx::id_scope(Page::A, rx::view(list)))
-            .into()
+            
     })).into());
     app.click(Id::new(Page::A).child(Ids::Plus));
     app.click(Id::new(Page::B).child(Ids::Plus)).click(Id::new(Page::B).child(Ids::Plus));
@@ -243,7 +243,7 @@ fn a_growing_item_takes_what_is_left() {
             .child(div().id(Calc::Header).h(px(40.0)).child(label(Text::fixed("Calculator"))))
             .item(div().id(Calc::Plot), |it| it.flex_1())
             .child(div().id(Calc::Keypad).child(div().flex_row().child(key("7")).child(key("8"))).child(div().flex_row().child(key("4")).child(key("5"))))
-            .into()
+            
     })).into());
     for h in [400.0, 600.0, 250.0] {
         app.resize(300.0, h);
@@ -265,7 +265,7 @@ fn a_rule_follows_an_elements_laid_out_bounds() {
         let bounds = cx.bounds_cell();
         div().id(Query::Box).w_full().bounds(bounds)
             .child(div().id(Query::Mode).child(text(move |cx| Text::data(if cx[bounds].width < 400.0 { "narrow" } else { "wide" }))))
-            .into()
+            
     })).into());
     assert_eq!(app.text(Query::Mode), "wide");
     app.resize(300.0, 200.0);
@@ -295,7 +295,7 @@ fn a_handler_that_removes_its_element_leaves_the_rest_stale() {
                     .into()
             }))
             .child(div().id(Gone::Log).child(text(move |cx| Text::data(format!("{} {}", cx[open], cx[clicks])))))
-            .into()
+            
     })).into());
     app.click(Gone::Closer);
     assert_eq!(app.text(Gone::Log), "false 0", "the click handler went with its scope");
@@ -319,7 +319,7 @@ fn keyed_rows_follow_the_items_order() {
             }))
             .child(rx::components::Button::new(Text::fixed("insert")).id(Order::Insert).on_click(move |cx| cx[items].insert(2, 3)))
             .child(rx::components::Button::new(Text::fixed("reverse")).id(Order::Reverse).on_click(move |cx| cx[items].reverse()))
-            .into()
+            
     })).into());
     let ys = |app: &Harness, keys: &[u32]| keys.iter().map(|&k| app.bounds(Order::Item(k)).y).collect::<Vec<_>>();
     app.click(Order::Insert);
@@ -339,7 +339,7 @@ impl Names<kind::Id> for Said {}
 #[test]
 fn a_message_is_found_by_its_key() {
     use craft_ui::strings::{KitMessage, Locale};
-    let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::label(KitMessage::Next)).child(rx::components::Button::new(KitMessage::Close)).into())).into());
+    let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::label(KitMessage::Next)).child(rx::components::Button::new(KitMessage::Close)))).into());
     assert!(app.exists(Role::Text.named(KitMessage::Next)), "found by its key");
     assert!(app.exists(Role::Button.named(KitMessage::Close)), "a button named by its message");
     assert_eq!(app.text(Said::Text), "Next Close");
@@ -372,7 +372,7 @@ fn a_style_follows_a_preference() {
                 env::set(env::Pref(Density::Compact), cx[compact]);
                 env::set(env::Pref(Density::Comfortable), !cx[compact]);
             }))
-            .into()
+            
     })).into());
     assert_eq!(app.bounds(Prefs::Row).height, 40.0);
     app.click(Prefs::Toggle);
@@ -420,7 +420,7 @@ fn a_resource_follows_its_key_and_a_like_is_optimistic() {
                 cx.task(async { sleep(300.0).await }, move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; });
             }))
             .child(div().id(Data::Likes).child(text(move |cx| Text::data(format!("{}", cx[shown])))))
-            .into()
+            
     })).into());
     assert_eq!(app.text(Data::Shown), "- loading");
     app.advance(400.0);
@@ -463,9 +463,9 @@ fn styles_follow_the_theme_and_a_subtree_keeps_its_own() {
             .child(div().id(Themes::Page).w(px(50.0)).h(px(20.0)).bg(colors().background))
             .child(div().id(Themes::Fixed).w(px(50.0)).h(px(20.0)).bg(rgb(0x123456)))
             .child(env::provide(env::Theme, Theme::dark().into(), move |_| div().id(Themes::Dark).w(px(50.0)).h(px(20.0)).bg(colors().background)
-                .child(for_each(move |cx| cx[rows].clone()).key(|i| *i).row(|_| div().id(Themes::Row).w(px(20.0)).h(px(10.0)).bg(colors().background).into())).into()))
+                .child(for_each(move |cx| cx[rows].clone()).key(|i| *i).row(|_| div().id(Themes::Row).w(px(20.0)).h(px(10.0)).bg(colors().background).into()))))
             .child(rx::components::Button::new(Text::fixed("add")).id(Themes::Add).on_click(move |cx| cx[rows].push(1)))
-            .into()
+            
     })).into());
     let fill = |app: &Harness, id: Themes| {
         let b = app.bounds(id);
@@ -504,7 +504,7 @@ fn a_region_adds_no_box_of_its_own() {
             .child(div().id(Flat::A).w(px(20.0)).h(px(20.0)).on(Click, move |cx, _| cx[shown] = !cx[shown]))
             .child(show(move |cx| cx[shown]).then(|_| div().id(Flat::B).w(px(20.0)).h(px(20.0)).into()))
             .child(div().id(Flat::C).w(px(20.0)).h(px(20.0)))
-            .into()
+            
     })).into());
     let (a, c) = (app.bounds(Flat::A), app.bounds(Flat::C));
     assert_eq!(c.x, a.x + 30.0, "one gap, not two: {a:?} {c:?}");
@@ -539,7 +539,7 @@ fn conditions_follow_a_groups_hover_and_a_containers_width() {
             .child(div().container(Pane::Main).style_with(move |cx, s| s.w(px(if cx[wide] { 300.0 } else { 100.0 })))
                 .child(div().id(Cond::Box).h(px(10.0)).w(px(10.0)).when(AnyContainer.width_at_least(200.0), |s| s.w(px(50.0)))))
             .child(rx::components::Button::new(Text::fixed("narrow")).id(Cond::Wide).on_click(move |cx| cx[wide] = false))
-            .into()
+            
     })).into());
     let opacity = |app: &Harness| {
         let b = app.bounds(Cond::Delete);
@@ -569,7 +569,7 @@ fn a_rule_that_runs_later_reads_its_subtrees_context() {
         let n = cx.input(0u32);
         rx::column()
             .child(env::provide(env::Theme, craft_ui::theme::Theme::dark().into(), move |_| {
-                div().id(Later::Dark).child(text(move |cx| Text::data(format!("{} {}", cx[n], craft_ui::theme::theme().dark)))).into()
+                div().id(Later::Dark).child(text(move |cx| Text::data(format!("{} {}", cx[n], craft_ui::theme::theme().dark))))
             }))
             .child(rx::button().id(Later::Bump).on(Click, move |cx, _| cx[n] += 1).child(Text::fixed("bump")))
             .into()

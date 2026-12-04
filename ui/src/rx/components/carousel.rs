@@ -164,7 +164,7 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                 .item(stage, |it| it.flex_1())
                 .child(dots);
             root.id = id;
-            root.into()
+            root
         })
     }
 }

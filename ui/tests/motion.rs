@@ -215,7 +215,7 @@ fn closing_the_top_dialog_leaves_the_one_below_mounted() {
                 .child(view(move |cx| {
                     let cell = cx.input(false);
                     cx.effect(move |cx| host.get(cx), move |cx, on| cx[cell] = on);
-                    column().child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::fixed("First"))).into()
+                    column().child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::fixed("First")))
                 }))
                 .child(dialog(open, DialogEntrance::SlideDown))
                 .into()
@@ -331,7 +331,7 @@ fn exiting_content_rejects_clicks_focus_and_text_input() {
                         .title(Text::fixed("Form"))
                         .content(move |_| TextInput::new(value).id(Ids::Field).into())
                         .footer(move |_| { let counted = counted.clone(); Button::new(Text::fixed("Custom action")).id(Ids::Custom).on_click(move |_| counted.set(counted.get() + 1)).into() }))
-                    .into()
+                    
             })
         });
         p.set(true);

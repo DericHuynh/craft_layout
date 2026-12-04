@@ -128,7 +128,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                     .child(slider(a, 100.0, crate::strings::KitMessage::Opacity))
                     .child(field))
             }));
-            root.into()
+            root
         })
     }
 }

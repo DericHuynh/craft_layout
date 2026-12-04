@@ -380,7 +380,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                 root = root.child(crate::rx::row().flex_wrap().justify_center().gap_3().child(legend));
             }
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -595,7 +595,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                 .aria_value_text(summary)
                 .child(canvas).child(tip);
             root.id = id;
-            root.into()
+            root
         })
     }
 }

@@ -1009,6 +1009,27 @@ mod dialog {
         assert_eq!(focused(&p.app).as_deref(), Some("More"), "focus returns to what opened it");
     }
 
+    /// Enter in a field of a dialog runs its default action; Enter on a
+    /// focused button clicks that button instead.
+    #[test]
+    fn enter_in_a_field_submits_and_on_a_button_clicks_it() {
+        let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (a, b) = (log.clone(), log.clone());
+        let mut p = page(move |_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Rename"))
+            .on_submit(move |_| a.borrow_mut().push("submit"))
+            .content(|cx| { let name = cx.input(String::new()); TextInput::new(name).id(Ids::Name).into() })
+            .footer(move |_| { let b = b.clone(); Button::new(Text::fixed("Cancel")).id(Ids::Save).on_click(move |_| b.borrow_mut().push("cancel")).into() })
+            .into());
+        p.set(true);
+        p.app.click(Ids::Name);
+        p.app.type_text("x");
+        p.app.press(Key::Enter);
+        p.app.press(Key::Tab);
+        assert_eq!(focused(&p.app).as_deref(), Some("Cancel"));
+        p.app.press(Key::Enter);
+        assert_eq!(*log.borrow(), ["submit", "cancel"]);
+    }
+
     /// While a modal dialog is open, what is behind it is out of the
     /// accessibility tree, and Tab stays inside the dialog.
     #[test]

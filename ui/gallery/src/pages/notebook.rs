@@ -337,7 +337,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
             .child(rx::show(move |cx| cx[state].4).then(|_| rx::label(M::SpellOn).into()))
             .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { Text::from(M::Offline) } else if s.0 > 0 { Text::from(M::Unsaved(s.0)) } else { Text::from(M::Saved(s.1)) } }))
             .right(rx::text(move |cx| M::Checked(cx[state].2)))
-            .into()
+            
     });
     rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar).into()
 }

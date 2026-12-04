@@ -16,7 +16,7 @@
 //! let brand = Design::new()
 //!     .theme(Theme::dark)
 //!     .layout(LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
-//! let _app = Harness::rx(200.0, 100.0, move |_| env::refine(env::Design, brand, |_| column().into()));
+//! let _app = Harness::rx(200.0, 100.0, move |_| env::refine(env::Design, brand, |_| column()));
 //! ```
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

@@ -79,7 +79,7 @@ impl<'b> From<TitleBar<'b>> for View<'b> {
                     .child(control(WindowOp::Close, IconName::Close, crate::strings::KitMessage::CloseWindow));
             }
             root.id = id;
-            root.into()
+            root
         })
     }
 }

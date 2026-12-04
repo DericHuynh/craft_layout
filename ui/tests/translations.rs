@@ -42,7 +42,7 @@ fn an_app_shows_its_messages_in_the_translation() {
     let app = Harness::rx(300.0, 100.0, |_| env::refine(env::Messages::<TaskMsg>::KEY, German, |_| column()
         .child(label(TaskMsg::Open(3)))
         .child(craft_ui::rx::components::Button::new(TaskMsg::Save))
-        .into()));
+        ));
     assert_eq!(app.texts(), ["Noch 3 Aufgaben übrig", "Speichern"]);
 }
 
@@ -118,7 +118,7 @@ fn a_language_pack_translates_each_of_its_types() {
     let app = Harness::rx(300.0, 100.0, |_| env::refine(env::Translation, GermanPack, |_| column()
         .child(label(TaskMsg::Title))
         .child(label(ShopMsg::Welcome))
-        .into()));
+        ));
     assert_eq!(app.texts(), ["Aufgaben", "Willkommen bei Nimbus"]);
     assert!(untranslated().iter().all(|u| !u.is::<TaskMsg>() && !u.is::<ShopMsg>()));
 }

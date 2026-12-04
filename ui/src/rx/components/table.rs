@@ -274,7 +274,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 .item(div().w_full().min_h_0().child(ScrollArea::new(rows_view).both()), |it| it.flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
-            root.into()
+            root
         })
     }
 }

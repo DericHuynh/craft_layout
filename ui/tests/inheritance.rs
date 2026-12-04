@@ -34,7 +34,7 @@ fn a_theme_edit_changes_what_it_inherits_and_follows_switches_above() {
     env::set(env::Theme, Theme::light().into());
     let mut app = Harness::rx(200.0, 100.0, |_| {
         column()
-            .child(env::refine(env::Theme, ThemeEdit::new().color(ColorToken::Primary, red()), |_| column().id(Ids::Edited).size_8().bg(colors().primary).text_color(colors().foreground).into()))
+            .child(env::refine(env::Theme, ThemeEdit::new().color(ColorToken::Primary, red()), |_| column().id(Ids::Edited).size_8().bg(colors().primary).text_color(colors().foreground)))
             .child(column().id(Ids::Plain).size_8().bg(colors().foreground))
             .into()
     });
@@ -55,16 +55,16 @@ fn a_theme_edit_changes_what_it_inherits_and_follows_switches_above() {
 fn theme_terminals_and_lookups() {
     let local = || Theme::dark();
     // `From(Root)`: the window's theme, past the local scope.
-    let dark = probe(|_, seen| env::provide(env::Theme, local().into(), move |_| env::refine_from(env::Theme, Inherit::From(Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().dark); column().into() })));
+    let dark = probe(|_, seen| env::provide(env::Theme, local().into(), move |_| env::refine_from(env::Theme, Inherit::From(Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().dark); column() })));
     assert!(!dark, "From(Root) skips the local dark theme");
     // A value: the wireframe, whatever is above.
-    let radius = probe(|_, seen| env::provide(env::Theme, local().into(), move |_| env::refine_from(env::Theme, Inherit::From(Terminal::Value(Rc::new(Theme::wireframe()))), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })));
+    let radius = probe(|_, seen| env::provide(env::Theme, local().into(), move |_| env::refine_from(env::Theme, Inherit::From(Terminal::Value(Rc::new(Theme::wireframe()))), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().radius); column() })));
     assert_eq!(radius, 0.0, "the wireframe value");
     // `Parent` past a provider that does not offer: the fallback.
     let dark = probe(|_, seen| {
         env::provide(env::Theme, local().into(), move |_| {
             env::refine(env::Theme, ThemeEdit::new().radius(3.0).offers(false), move |_| {
-                env::refine_from(env::Theme, Inherit::Nearest(Lookup::Parent, Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().dark); column().into() })
+                env::refine_from(env::Theme, Inherit::Nearest(Lookup::Parent, Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().dark); column() })
             })
         })
     });
@@ -73,7 +73,7 @@ fn theme_terminals_and_lookups() {
     let (dark, radius) = probe(|_, seen| {
         env::provide(env::Theme, local().into(), move |_| {
             env::refine(env::Theme, ThemeEdit::new().radius(3.0).offers(false), move |_| {
-                env::refine_from(env::Theme, Inherit::Nearest(Lookup::Offering, Terminal::Root), ThemeEdit::new(), move |_| { let t = theme(); *seen.borrow_mut() = Some((t.dark, t.radius)); column().into() })
+                env::refine_from(env::Theme, Inherit::Nearest(Lookup::Offering, Terminal::Root), ThemeEdit::new(), move |_| { let t = theme(); *seen.borrow_mut() = Some((t.dark, t.radius)); column() })
             })
         })
     });
@@ -82,7 +82,7 @@ fn theme_terminals_and_lookups() {
     let radius = probe(|_, seen| {
         env::refine(env::Design, Design::new().theme(Theme::wireframe), move |_| {
             env::refine(env::Theme, ThemeEdit::new().radius(9.0), move |_| {
-                env::refine_from(env::Theme, Inherit::Nearest(Lookup::Scope, Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })
+                env::refine_from(env::Theme, Inherit::Nearest(Lookup::Scope, Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().radius); column() })
             })
         })
     });
@@ -95,7 +95,7 @@ fn a_mode_passes_down_to_nested_edits() {
         env::provide(env::Theme, Theme::dark().into(), move |_| {
             env::refine_from(env::Theme, Inherit::From(Terminal::Value(Rc::new(Theme::wireframe()))), ThemeEdit::new(), move |_| {
                 // No mode of its own: it takes the one above, so it too starts from the wireframe.
-                env::refine(env::Theme, ThemeEdit::new().dark(true), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })
+                env::refine(env::Theme, ThemeEdit::new().dark(true), move |_| { *seen.borrow_mut() = Some(theme().radius); column() })
             })
         })
     });
@@ -162,12 +162,12 @@ impl Strings<KitMessage> for Loud {
 fn strings_answer_their_messages_and_pass_the_rest_down() {
     let texts = probe(|_, seen| env::refine(env::Messages::<KitMessage>::KEY, Loud, move |_| env::refine(env::Messages::<KitMessage>::KEY, Partial, move |_| {
         *seen.borrow_mut() = Some((strings::text(&KitMessage::Ok), strings::text(&KitMessage::Close)));
-        column().into()
+        column()
     })));
     assert_eq!(texts, ("D'accord".to_string(), "CLOSE".to_string()), "its own message, and the inherited strings for the rest");
     let close = probe(|_, seen| env::refine(env::Messages::<KitMessage>::KEY, Loud, move |_| env::refine_from(env::Messages::<KitMessage>::KEY, Inherit::From(Terminal::Root), Partial, move |_| {
         *seen.borrow_mut() = Some(strings::text(&KitMessage::Close));
-        column().into()
+        column()
     })));
     assert_eq!(close, "Close", "From(Root): English under it, not the loud strings");
 }
@@ -186,12 +186,12 @@ fn icon_sets_layer_too() {
     let kit = IconKey::path(&IconName::ChevronDown);
     let paths = probe(|_, seen| env::refine(env::Icons, Arrow("M1 1"), move |_| env::refine(env::Icons, Plus, move |_| {
         *seen.borrow_mut() = Some((IconKey::path(&IconName::ChevronDown), IconKey::path(&IconName::Plus)));
-        column().into()
+        column()
     })));
     assert_eq!(paths, ("M1 1", "M0 0"), "the inner set's icon, and the outer set's for the rest");
     let path = probe(|_, seen| env::refine(env::Icons, Arrow("M1 1"), move |_| env::refine_from(env::Icons, Inherit::From(Terminal::Root), Plus, move |_| {
         *seen.borrow_mut() = Some(IconKey::path(&IconName::ChevronDown));
-        column().into()
+        column()
     })));
     assert_eq!(path, kit, "From(Root): the kit's icons under it");
 }

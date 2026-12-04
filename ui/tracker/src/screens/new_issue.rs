@@ -41,6 +41,6 @@ pub fn dialog<'b>(store: &'b Store<'b>, open: &'b Input<'static, bool>, toasts: 
                         }))
                     .into()
             })
-            .into()
+            
     })
 }

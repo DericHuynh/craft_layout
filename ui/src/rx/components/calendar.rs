@@ -369,7 +369,7 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
                 if let Some(m) = month { calendar = calendar.month(m); }
                 if let Some(f) = off { calendar = calendar.disabled_dates(f); }
                 calendar.into()
-            }).into()
+            })
         })
     }
 }

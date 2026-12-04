@@ -137,7 +137,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
                 crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor), open, dismissed_by, close, shown, None, None))
             }));
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -394,7 +394,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
             }));
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -462,7 +462,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                 root = root.child(trigger);
             }
             root.id = id;
-            root.into()
+            root
         })
     }
 }

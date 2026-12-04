@@ -180,7 +180,7 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
                     Entry::Matched(index, make) => root.child(make(key, active, index)),
                 };
             }
-            root.into()
+            root
         })
     }
 }

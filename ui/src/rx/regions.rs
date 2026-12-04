@@ -9,7 +9,8 @@ use super::*;
 pub fn portal<'b>(view: impl IntoView<'b>) -> View<'b> { View(Inner::Portal(Box::new(view.into_view()))) }
 
 /// A component as a view: `view(counter)` mounts `counter` in this scope.
-pub fn view<'b>(component: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+pub fn view<'b, V: IntoView<'b>>(component: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b> {
+    let component = move |cx: &mut Ui<'b>| component(cx).into_view();
     View(Inner::Component(Box::new(component)))
 }
 

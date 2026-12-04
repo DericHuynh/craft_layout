@@ -124,7 +124,7 @@ fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>)
     let open = cx.input(true);
     column()
         .child(env::refine(env::Looks::<looks::Button>::KEY, recipe, move |_| {
-            env::refine(env::Messages::<KitMessage>::KEY, French, move |_| column().child(Button::new(Text::fixed("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(Text::fixed("Supprimer ?"))).into())
+            env::refine(env::Messages::<KitMessage>::KEY, French, move |_| column().child(Button::new(Text::fixed("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(Text::fixed("Supprimer ?"))))
         }))
         .child(Button::new(Text::fixed("Save")).id(Ids::Plain).primary())
         .into()
@@ -312,7 +312,7 @@ fn icons_are_the_apps_or_a_set_and_always_named() {
     let app = Harness::rx(400.0, 200.0, |_| {
         column()
             .child(Button::new(Text::fixed("")).id(IconIds::Logo).icon(AppIcon::Logo))
-            .child(env::refine(env::Icons, Squares, |_| Button::new(Text::fixed("")).id(IconIds::Home).icon(IconName::House).into()))
+            .child(env::refine(env::Icons, Squares, |_| Button::new(Text::fixed("")).id(IconIds::Home).icon(IconName::House)))
             .child(Button::new(Text::fixed("")).id(IconIds::Plain).icon(IconName::House))
             .into()
     });
@@ -347,9 +347,9 @@ fn token_families_come_from_the_theme() {
     let app = Harness::rx(400.0, 200.0, |_| {
         env::refine(env::Looks::<looks::Button>::KEY, Spaced, |_| {
             column()
-                .child(env::provide(env::Theme, Theme::light().with_space(SpaceToken::Xl, 40.0).into(), |_| Button::new(Text::fixed("Roomy")).id(TokenIds::Roomy).into()))
+                .child(env::provide(env::Theme, Theme::light().with_space(SpaceToken::Xl, 40.0).into(), |_| Button::new(Text::fixed("Roomy")).id(TokenIds::Roomy)))
                 .child(Button::new(Text::fixed("Plain")).id(TokenIds::Plain))
-                .into()
+                
         })
     });
     assert_eq!(app.bounds(TokenIds::Roomy).height, 40.0, "a theme scope's spacing reaches a recipe written in tokens");

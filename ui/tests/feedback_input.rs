@@ -167,7 +167,7 @@ fn row48_a_colored_name_moved_by_translation_keeps_its_color() {
     let red = rgb(0xdc2626);
     for (n, expect) in [(0u32, "0 joueur : Ana a rejoint"), (1, "1 joueur : Ana a rejoint"), (7, "7 joueurs : Ana a rejoint")] {
         let app = Harness::rx(600.0, 100.0, move |_| env::refine(env::Messages::<Game>::KEY, French, move |_|
-            label(Text::from(Game::Joined(String::from("Ana"), n)).style_arg(0, |name| name.text_color(red))).id(Ids::Name).into()));
+            label(Text::from(Game::Joined(String::from("Ana"), n)).style_arg(0, |name| name.text_color(red))).id(Ids::Name)));
         assert_eq!(app.text(Ids::Name), expect);
         // The red glyphs are the name's, wherever the translation put it.
         let scene = app.paint();

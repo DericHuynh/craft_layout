@@ -257,13 +257,13 @@ fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
             Button::new(Text::fixed("Compute")).id(Ids::Run).on_click(move |cx| {
                 let out = out.clone();
                 cx.task(async { craft_ui::tasks::sleep(50.0).await; (1..=20u64).product::<u64>() }, move |_, v| out.set(Some(v)));
-            }).into()
+            })
         })
     }
     let mut app = Harness::rx(600.0, 400.0, |_| env::provide(Shared, Some(Answer(HostCell::new(None))), |_| row()
         .child(column().child(keypad(6)))
-        .child(view(|cx| { let out = env::get(cx, Shared).expect("provided").0; text(move |cx| Text::data(out.get(cx).map_or(String::from("–"), |v| v.to_string()))).id(Ids::Result).into() }))
-        .into()));
+        .child(view(|cx| { let out = env::get(cx, Shared).expect("provided").0; text(move |cx| Text::data(out.get(cx).map_or(String::from("–"), |v| v.to_string()))).id(Ids::Result) }))
+        ));
     app.click(Ids::Run);
     app.advance(100.0);
     assert_eq!(app.text(Ids::Result), "2432902008176640000");

@@ -215,7 +215,7 @@ impl<'b> From<Progress<'b>> for View<'b> {
                 }));
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             bar.style.refine(&style);
-            bar.into()
+            bar
         })
     }
 }
@@ -410,7 +410,7 @@ pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Tex
         div().child(element).child(crate::rx::show(move |cx| cx[open]).then(move |_| {
             crate::rx::portal(div().pointer_events_none().place(crate::rx::At::anchored(anchor, crate::graph::Placement::Top).gap(crate::style::px(6.0)))
                 .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(tip.element())))
-        })).into()
+        }))
     })
 }
 

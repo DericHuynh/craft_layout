@@ -75,7 +75,7 @@ pub(crate) mod words;
 mod on;
 mod place;
 pub use place::At;
-pub use on::{AppEvent, Click, Dismiss, Drag, Dropped, Focus, FocusWithin, Hover, KeyDown, Listen, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
+pub use on::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, Listen, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
 pub use words::{ItemText, Span, Text, span};
 mod actions;
 mod context;

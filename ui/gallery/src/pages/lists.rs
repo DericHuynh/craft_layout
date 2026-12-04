@@ -161,7 +161,7 @@ fn table<'b>() -> rx::View<'b> {
                             _ => Tag::new(status(n)).into(),
                         }
                     }).sort_by_key(|n: &u32| n % 4).width(px(140.0)))))
-            .into()
+            
     })
 }
 

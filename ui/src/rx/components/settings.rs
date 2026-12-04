@@ -224,7 +224,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
                     .child(ScrollArea::new(content).offset(offset)), |it| it.flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
-            root.into()
+            root
         })
     }
 }

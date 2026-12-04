@@ -60,7 +60,7 @@ fn row105_the_inspector_says_where_the_final_color_came_from() {
     let app = Harness::rx(500.0, 200.0, |_| env::refine(env::Looks::<looks::Button>::KEY, Brand, |_| row().gap_2()
         .child(Button::new(Text::fixed("Plain")).id(Ids::Plain))
         .child(Button::new(Text::fixed("Special")).id(Ids::Special).bg(rgb(0xb91c1c)))
-        .into()));
+        ));
     let plain = app.inspect(Ids::Plain);
     let special = app.inspect(Ids::Special);
     let layers = |report: &str| report.lines().find(|l| l.contains("layers (later win)")).unwrap_or_default().to_string();

@@ -190,7 +190,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| match content { Some(f) => f(cx), None => View::empty() }));
             root.style.refine(&style);
-            root.into()
+            root
         })
     }
 }
@@ -321,7 +321,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                 root = root.child(section);
             }
             root.style.refine(&style);
-            root.into()
+            root
         })
     }
 }

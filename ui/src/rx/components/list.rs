@@ -250,7 +250,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 .then(move |_| div().look(&empty_look).child(crate::rx::label(crate::strings::KitMessage::NoMatches)).into()));
             root = root.child(listbox);
             root.id = id;
-            root.into()
+            root
         })
     }
 }

@@ -199,7 +199,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                 root = root.item(line.child(grip), |it| it.flex_shrink_0());
             }
             root.id = id;
-            root.into()
+            root
         })
     }
 }

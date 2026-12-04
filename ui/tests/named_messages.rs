@@ -54,6 +54,6 @@ fn a_translation_moves_named_arguments_where_its_language_wants_them() {
     let app = Harness::rx(300.0, 100.0, |_| env::refine(env::Messages::<TaskMsg>::KEY, German, |_| column()
         .child(label(TaskMsg::Due { date: "3. Mai".into() }))
         .child(label(TaskMsg::Assigned { who: "Ana".into(), count: 2 }))
-        .into()));
+        ));
     assert_eq!(app.texts(), ["Fällig am 3. Mai", "Ana hat 2 Aufgaben"]);
 }

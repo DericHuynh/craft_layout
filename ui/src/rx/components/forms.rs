@@ -40,7 +40,7 @@ impl<'b> From<Field<'b>> for View<'b> {
                 col = col.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element()));
             }
             col.id = id;
-            col.into()
+            col
         })
     }
 }
@@ -111,7 +111,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -162,7 +162,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -301,7 +301,7 @@ impl<'b> From<Radio<'b>> for View<'b> {
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
             root.style.refine(&style);
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -379,7 +379,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             root.style.refine(&style);
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -784,7 +784,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 if on { let (decimal, _) = number_marks(); cx[draft] = get(cx).map(|v| edit_form(v, decimal)).unwrap_or_default(); }
             }).child(input);
             root.id = id;
-            root.into()
+            root
         })
     }
 }

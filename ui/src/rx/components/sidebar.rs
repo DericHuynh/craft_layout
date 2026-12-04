@@ -114,7 +114,7 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
             root = root.item(body.scroll_y().min_h_0(), |it| it.flex_1());
             if let Some(footer) = footer { root = root.child(footer); }
             root.id = id;
-            root.into()
+            root
         })
     }
 }

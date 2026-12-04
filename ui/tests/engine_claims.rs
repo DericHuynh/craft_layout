@@ -423,7 +423,7 @@ fn a_with_theme_applies_to_its_subtree_only() {
         // A subtree whose theme follows a cell: a branch per theme.
         .child(for_each(move |cx| { let d = dark_in.get(cx); vec![(d, d)] }).pairs().row(|row| {
             let dark = row.cx[row.item];
-            env::provide(env::Theme, (if dark { Theme::dark() } else { Theme::light() }).into(), |_| column().id(Ids::Inside).size_8().bg(colors().background).into())
+            env::provide(env::Theme, (if dark { Theme::dark() } else { Theme::light() }).into(), |_| column().id(Ids::Inside).size_8().bg(colors().background))
         }))
         .into();
             view

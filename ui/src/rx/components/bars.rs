@@ -46,7 +46,7 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
             for child in children { bar = bar.child(child); }
             bar.style.refine(&style);
             bar.id = id;
-            bar.into()
+            bar
         })
     }
 }

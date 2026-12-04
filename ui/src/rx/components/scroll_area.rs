@@ -115,7 +115,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
                 root = root.child(bar(vertical, offset, range, bounds, visible));
             }
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -183,7 +183,7 @@ fn bar<'b>(vertical: bool, offset: &'b crate::rx::Input<'static, (f32, f32)>, ra
         } else {
             track.place(crate::rx::At::overlay(|at| at.left(crate::style::px(0.0)).bottom(crate::style::px(0.0))))
         };
-        placed.into()
+        placed
     })
 }
 

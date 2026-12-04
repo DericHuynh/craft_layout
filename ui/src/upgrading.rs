@@ -283,7 +283,7 @@
 //! struct Server;
 //! impl env::EnvKey for Server { type Value = &'static str; fn default() -> &'static str { "prod" } }
 //! let app = Harness::rx(300.0, 100.0, |_| env::provide(Server, "staging", |_| {
-//!     text(|cx| Text::data(env::get(cx, Server))).into()
+//!     text(|cx| Text::data(env::get(cx, Server)))
 //! }));
 //! assert_eq!(app.texts(), ["staging"]);
 //! env::set(env::Theme, Theme::dark().into());

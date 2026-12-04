@@ -217,7 +217,7 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
             });
             root = root.child(rows);
             root.id = id;
-            root.into()
+            root
         })
     }
 }

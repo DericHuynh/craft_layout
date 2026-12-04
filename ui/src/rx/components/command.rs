@@ -119,7 +119,7 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
                         .into()
                 });
             dialog.id = id;
-            dialog.into()
+            dialog
         })
     }
 }

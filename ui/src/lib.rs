@@ -223,7 +223,7 @@ pub mod prelude {
     pub use crate::rx::{Children, Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, InputRef, DerivedRef, KeyedRef, SelectionRef, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, view};
     pub use crate::rx::components::{Binding, Control, Described, Disable, Labeled};
     pub use crate::rx::{At, Text};
-    pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
+    pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
     pub use crate::rx::look;
 }

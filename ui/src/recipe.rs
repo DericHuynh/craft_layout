@@ -59,7 +59,7 @@ pub trait Recipe<C: Styleable + ?Sized>: 'static {
 ///     env::refine(env::Looks::<looks::Slider>::KEY, |part: &SliderPart, look: Look| match part {
 ///         SliderPart::Thumb => look.rounded_none(),
 ///         _ => look,
-///     }, move |_| craft_ui::rx::components::Slider::new(level).into())
+///     }, move |_| craft_ui::rx::components::Slider::new(level))
 /// });
 /// ```
 impl<C: Styleable + ?Sized, F: Fn(&C::Options, Look) -> Look + 'static> Recipe<C> for F {

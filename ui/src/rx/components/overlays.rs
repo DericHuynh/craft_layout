@@ -66,7 +66,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 crate::rx::portal(panel)
             }));
             root.id = id;
-            root.into()
+            root
         })
     }
 }
@@ -102,6 +102,8 @@ pub struct Dialog<'b> {
     backdrop_closes: bool,
     /// Asked before any close, with why; `false` keeps it open.
     on_close_request: Option<Rc<dyn Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b>>,
+    /// Run by an Enter nothing focused inside used (`Submit`).
+    on_submit: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
     pub(super) id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -112,7 +114,7 @@ impl Styled for Dialog<'_> {
 
 impl<'b> Dialog<'b> {
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
+        Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, id: None, style: StyleRefinement::default() }
     }
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
@@ -133,6 +135,10 @@ impl<'b> Dialog<'b> {
     /// Asked before it closes by the close button, Escape or the backdrop,
     /// with which; returning `false` keeps it open.
     pub fn on_close_request(mut self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { self.on_close_request = Some(Rc::new(f)); self }
+    /// Its default action: Enter in a field inside it that has no submit
+    /// of its own runs `f` (a button still takes Enter itself), as a form's
+    /// submit. The footer's primary button usually runs the same.
+    pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_submit = Some(Rc::new(f)); self }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
 }
@@ -140,7 +146,7 @@ impl<'b> Dialog<'b> {
 impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Dialog { open, title, name, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, id, style } = d;
+            let Dialog { open, title, name, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, id, style } = d;
             let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
@@ -150,6 +156,8 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 if close { cx[open] = false; }
             });
             let close = move |cx: &mut Ctx, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); };
+            // The default action, in the dialog's own scope as a close is.
+            let submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
             use crate::components::DialogEntrance;
             // A sheet slides from its edge; a dialog as its entrance says.
             let motion = if sheet.is_some() && entrance != DialogEntrance::None { crate::motion::Motion::Dialog } else { entrance.motion() };
@@ -162,6 +170,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element())); }
                 use crate::components::Edge;
                 let mut panel = div().role(role).gap_4().p_6().look(surface);
+                if let Some(submit) = submit { panel = panel.on(crate::rx::Submit, move |cx, _| { crate::rx::enter(cx, this, move |cx| submit(cx)); }); }
                 panel = match sheet {
                     None => panel.w(crate::style::px(width)).max_w(crate::style::relative(0.92)).max_h(crate::style::relative(0.9)),
                     Some((Edge::Left | Edge::Right, size)) => panel.w(crate::style::px(size)),
@@ -221,7 +230,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                     })));
                 crate::rx::portal(layer)
-            }).into()
+            })
         })
     }
 }
@@ -357,6 +366,8 @@ impl<'b> Sheet<'b> {
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
     /// See [`Dialog::on_close_request`].
     pub fn on_close_request(self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { Sheet(self.0.on_close_request(f)) }
+    /// Its default action ([`Dialog::on_submit`]).
+    pub fn on_submit(self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { Sheet(self.0.on_submit(f)) }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(self) -> Self { Sheet(self.0.backdrop_keeps_open()) }
 }
@@ -402,7 +413,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
                 let mut card = div().look(surface).p_4().w_64().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0))).child(content(cx));
                 card.style.refine(style);
                 crate::rx::portal(card)
-            })).into()
+            }))
         })
     }
 }
@@ -496,7 +507,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
             if let Some(cancel) = cancel_button { row = row.child(cancel); }
             row.child(confirm).into()
         });
-        crate::rx::view(move |cx| { this.set(Some(cx.this())); inner.into() })
+        crate::rx::view(move |cx| { this.set(Some(cx.this())); inner })
     }
 }
 

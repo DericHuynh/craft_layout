@@ -12,7 +12,7 @@
 //! # #[allow(deprecated)]
 //! let app = Harness::rx(300.0, 200.0, |_| column()
 //!     .child(text(|cx| Text::data(env::get(cx, Density).to_string())))
-//!     .child(env::provide(Density, 3, |_| text(|cx| Text::data(env::get(cx, Density).to_string())).into()))
+//!     .child(env::provide(Density, 3, |_| text(|cx| Text::data(env::get(cx, Density).to_string()))))
 //!     .into());
 //! assert_eq!(app.texts(), ["1", "3"]);
 //! ```
@@ -86,7 +86,7 @@ pub trait EnvKey: Sized + 'static {
             // SAFETY: the cell is this scope's; everything that reads it below
             // is built in this scope's children, which go before it.
             let cell: NonNull<craft_reactive::Derived<'static, Self::Value>> = NonNull::from(cell);
-            crate::rx::provide_with(Provided::<Self>::Cell(cell), children).into()
+            crate::rx::provide_with(Provided::<Self>::Cell(cell), children)
         })
     }
 }
@@ -105,15 +105,17 @@ pub fn get<K: EnvKey>(cx: &Ctx, key: K) -> K::Value {
 pub fn set<K: EnvKey>(key: K, value: K::Value) { key.set_window(value) }
 
 /// `children`, built with `value` as `key`'s value.
-pub fn provide<'b, K: EnvKey>(key: K, value: K::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+pub fn provide<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(key: K, value: K::Value, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b> {
+    let children = move |cx: &mut Ui<'b>| children(cx).into_view();
     const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
     key.provide_in(value, children)
 }
 
 /// `children`, built with `key`'s value following `rule`: readers below run
 /// again when it changes (a preview pane's density from a slider).
-pub fn provide_rule<'b, K: EnvKey>(key: K, rule: impl Fn(&Ctx) -> K::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
+pub fn provide_rule<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(key: K, rule: impl Fn(&Ctx) -> K::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b>
 where K::Value: PartialEq {
+    let children = move |cx: &mut Ui<'b>| children(cx).into_view();
     const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
     key.provide_rule_in(rule, children)
 }
@@ -135,9 +137,10 @@ pub trait Refine<K: EnvKey>: 'static {
 /// ```
 /// use craft_ui::prelude::*;
 /// use craft_ui::theme::ThemeEdit;
-/// let _ = Harness::rx(200.0, 100.0, |_| env::refine(env::Theme, ThemeEdit::new().radius(2.0), |_| column().into()));
+/// let _ = Harness::rx(200.0, 100.0, |_| env::refine(env::Theme, ThemeEdit::new().radius(2.0), |_| column()));
 /// ```
-pub fn refine<'b, K: EnvKey>(_key: K, edit: impl Refine<K>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+pub fn refine<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(_key: K, edit: impl Refine<K>, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b> {
+    let children = move |cx: &mut Ui<'b>| children(cx).into_view();
     const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
     edit.refine_in(None, children)
 }
@@ -147,7 +150,8 @@ pub fn refine<'b, K: EnvKey>(_key: K, edit: impl Refine<K>, children: impl FnOnc
 /// nearest offering provider or design scope (`Inherit::Nearest`). The
 /// subtree's providers below start from `base` too, unless they say
 /// otherwise.
-pub fn refine_from<'b, K: EnvKey>(_key: K, base: Inherit<K::Value>, edit: impl Refine<K>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+pub fn refine_from<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(_key: K, base: Inherit<K::Value>, edit: impl Refine<K>, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b> {
+    let children = move |cx: &mut Ui<'b>| children(cx).into_view();
     const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
     edit.refine_in(Some(base), children)
 }

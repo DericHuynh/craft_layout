@@ -43,7 +43,7 @@ fn with_layout_changes_its_subtree_and_the_nearest_scope_wins() {
                         probe.set(Some(layout_defaults()));
                         narrow_row(2)
                     }))
-                    .into()
+                    
             }))
             .into();
                 view
@@ -68,7 +68,7 @@ fn a_design_bundles_tokens_and_rules_and_parts_can_be_overridden() {
             column()
                 .child(narrow_row(0))
                 .child(env::provide(env::Layout, NONE, |_| narrow_row(1)))
-                .into()
+                
         });
                 view
         });
@@ -144,7 +144,7 @@ fn lookups_find_scopes_offering_nodes_and_parents() {
                 .child(column().with_layout_edits(LayoutEdit::new().row_items(Shrink::Proportional).offers(false)).child(narrow_row(2)))
                 // A parent that does not offer: `Parent` falls back.
                 .child(column().with_layout_edits(LayoutEdit::new().offers(false)).with_child_layout_edits(Inherit::Nearest(Lookup::Parent, Terminal::Value(LayoutDefaults::NONE))).child(narrow_row(3)))
-                .into()
+                
         });
                 view
         });

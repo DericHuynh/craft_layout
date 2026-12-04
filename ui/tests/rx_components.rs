@@ -75,7 +75,7 @@ fn small_components_match_the_old_ones() {
             .child(div().id(Small::NewKbd).child(Kbd::new(Text::fixed("Ctrl K"))))
             .child(div().id(Small::NewTag).child(Tag::new(Text::fixed("New")).primary()))
             .child(div().id(Small::NewSep).w_full().child(Separator::horizontal().label(Text::fixed("or"))))
-            .into()
+            
     }))).into());
     for new in [Small::NewLabel, Small::NewKbd, Small::NewTag, Small::NewSep] {
         let n = app.bounds(new);
@@ -104,7 +104,7 @@ fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
             .child(Checkbox::new(prefs.sms).label(Text::fixed("Text me")).id(Boxes::Sms).disabled(|cx| cx[locked]))
             .child(Button::new(Text::fixed("Lock")).id(Boxes::Lock).on_click(|cx| cx[locked] = true))
             .child(div().id(Boxes::State).child(text(|cx| Text::data(format!("{:?}", cx[prefs])))))
-            .into()
+            
     })).into());
     let n = app.bounds(Boxes::Email);
     frozen("checkbox size", (n.width, n.height));
@@ -135,7 +135,7 @@ fn a_switch_and_a_radio_group_choose_and_are_announced() {
             .child(Switch::new(wifi).label(Text::fixed("Wi-Fi")).id(Choice::NewSwitch))
             .child(RadioGroup::new(plan).id(Choice::Group).option(Plan::Free, Text::fixed("Free")).option(Plan::Pro, Text::fixed("Pro")).option(Plan::Team, Text::fixed("Team")))
             .child(div().id(Choice::State).child(text(move |cx| Text::data(format!("{} {:?}", cx[wifi], cx[plan])))))
-            .into()
+            
     })).into());
     let n = app.bounds(Choice::NewSwitch);
     frozen("switch size", (n.width, n.height));
@@ -167,7 +167,7 @@ fn a_badge_follows_its_count_and_matches_the_old_one() {
             .child(Button::new(Text::fixed("+")).id(Badges::Add).on_click(|cx| cx[n] += 1))
             .child(Button::new(Text::fixed("many")).id(Badges::Many).on_click(|cx| cx[n] = 500))
             .child(Button::new(Text::fixed("clear")).id(Badges::Clear).on_click(|cx| cx[n] = 0))
-            .into()
+            
     })).into());
     let n = app.bounds(Badges::New);
     frozen("badge size", (n.width, n.height));
@@ -201,7 +201,7 @@ fn a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger() {
                 }))
             .child(div().h(px(200.0)))
             .child(div().id(Pop::Outside).w(px(100.0)).h(px(100.0)))
-            .into()
+            
     })).into());
     assert!(!app.exists(Pop::Panel));
     app.click(Pop::Trigger);
@@ -238,7 +238,7 @@ fn a_dialog_opens_centered_traps_focus_and_closes_three_ways() {
                     div().child(div().id(Dlg::Count).child(text(move |cx| Text::data(format!("{}", cx[n])))))
                         .child(Button::new(Text::fixed("+")).id(Dlg::Bump).on_click(move |cx| cx[n] += 1)).into()
                 }))
-            .into()
+            
     })).into());
     app.click(Dlg::Open);
     // At rest once its entrance has played.
@@ -286,7 +286,7 @@ fn display_components_match_the_old_ones() {
             .child(div().id(More::NewBar).w_full().child(Progress::new(move |cx| Some(cx[pct])).label(Text::fixed("Upload"))))
             .child(Button::new(Text::fixed("half")).id(More::Half).on_click(move |cx| cx[pct] = 50.0))
             .child(Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com/docs")))
-            .into()
+            
     }))).into());
     for new in [More::NewAlert, More::NewEmpty, More::NewGroup, More::NewAvatar, More::NewBar] {
         let n = app.bounds(new);
@@ -315,7 +315,7 @@ fn a_tab_bar_chooses_by_click_and_arrows_skipping_disabled_tabs() {
         div()
             .child(TabBar::new(section).tab(Section::General, Text::fixed("General")).tab(Section::Billing, Text::fixed("Billing")).disabled_tab(Section::Team, Text::fixed("Team")).tab(Section::Danger, Text::fixed("Danger")))
             .child(div().id(TabIds::State).child(text(move |cx| Text::data(format!("{:?}", cx[section])))))
-            .into()
+            
     })).into());
     app.click("Billing");
     assert_eq!(app.text(TabIds::State), "Billing");
@@ -351,7 +351,7 @@ fn a_breadcrumb_matches_the_old_one_and_a_collapsible_toggles() {
             .child(Collapsible::new(open)
                 .trigger(Button::new(Text::fixed("More")).id(Nav::Toggle).on_click(move |cx| cx[open] = !cx[open]))
                 .content(|_| div().id(Nav::Details).child(rx::label(Text::fixed("Advanced settings"))).into()))
-            .into()
+            
     })).into());
     let n = app.bounds(Nav::NewCrumbs);
     frozen("breadcrumb size", (n.width, n.height));
@@ -382,7 +382,7 @@ fn a_tooltip_waits_then_shows_above_and_a_slider_moves() {
             .child(div().id(Tips::Away).w(px(80.0)).h(px(24.0)))
             .child(div().id(Tips::Volume).w(px(200.0)).child(Slider::new(volume).range(0.0, 100.0).step(10.0)))
             .child(div().id(Tips::State).child(text(move |cx| Text::data(format!("{}", cx[volume])))))
-            .into()
+            
     })).into());
     app.hover(Tips::Target);
     assert!(!app.exists("Save changes"), "not at once");
@@ -427,7 +427,7 @@ fn a_dropdown_menu_moves_focus_skips_disabled_items_runs_and_closes() {
                 .separator()
                 .check_item(Text::fixed("Word wrap"), move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])))
             .child(div().id(Menus::Log).child(text(move |cx| Text::data(format!("{}| wrap {}", cx[log], cx[wrap])))))
-            .into()
+            
     })).into());
     app.click(Menus::Trigger);
     assert!(app.accessibility().iter().any(|n| n.role == Role::Menu), "opened as a menu");
@@ -468,7 +468,7 @@ fn a_select_opens_moves_over_enabled_options_and_chooses() {
         div().items_start()
             .child(Select::new(fruit).id(Picks::Trigger).placeholder(Text::fixed("Fruit")).items([Fruit::Apple, Fruit::Banana, Fruit::Cherry, Fruit::Durian]).disabled_items(|f| *f == Fruit::Banana))
             .child(div().id(Picks::State).child(text(move |cx| Text::data(format!("{:?}", cx[fruit])))))
-            .into()
+            
     })).into());
     assert_eq!(app.text(Picks::Trigger), "Fruit", "the placeholder");
     app.click(Picks::Trigger);
@@ -506,7 +506,7 @@ fn a_context_menu_opens_at_the_pointer_and_runs_its_item() {
                 .child(rx::label(Text::fixed("Canvas")))
                 .menu(|m| m.item(Text::fixed("Duplicate"), move |cx| cx[log].push_str("dup")).item(Text::fixed("Delete"), move |cx| cx[log].push_str("del"))))
             .child(div().id(Ctx2::Log).child(text(move |cx| Text::data(cx[log].clone()))))
-            .into()
+            
     })).into());
     assert!(!app.accessibility().iter().any(|n| n.role == Role::Menu));
     app.right_click(Ctx2::Area);
@@ -534,7 +534,7 @@ fn an_accordion_opens_one_section_at_a_time_and_matches_the_old_one() {
         div().id(Acc::New).w_full().child(Accordion::new(open)
             .section(Faq::Shipping, Text::fixed("Shipping"), |_| rx::label(Text::fixed("Ships in two days")).into())
             .section(Faq::Returns, Text::fixed("Returns"), |_| rx::label(Text::fixed("Thirty days")).into())
-            .disabled_section(Faq::Warranty, Text::fixed("Warranty"))).into()
+            .disabled_section(Faq::Warranty, Text::fixed("Warranty")))
     })).into());
     let same = |app: &Harness, why: &str| {
         let n = app.bounds(Acc::New);
@@ -566,7 +566,7 @@ fn pagination_moves_between_pages_and_folds_long_runs() {
         div().items_start()
             .child(Pagination::new(page, 20))
             .child(div().id(Pages::State).child(text(move |cx| Text::data(format!("{}", cx[page])))))
-            .into()
+            
     })).into());
     let buttons = |app: &Harness| app.accessibility().into_iter().filter(|n| n.role == Role::Button).map(|n| n.name).collect::<Vec<_>>();
     let b = buttons(&app);
@@ -596,7 +596,7 @@ fn a_description_list_matches_the_old_one() {
         div().id(Desc::New).w_full().child(DescriptionList::new().columns(2)
             .item(Text::fixed("Name"), rx::label(Text::fixed("Ada Lovelace")), 1).item(Text::fixed("Role"), rx::label(Text::fixed("Analyst")), 1)
             .separator()
-            .item(Text::fixed("Notes"), rx::label(Text::fixed("Wrote the first program")), 2)).into()
+            .item(Text::fixed("Notes"), rx::label(Text::fixed("Wrote the first program")), 2))
     })).into());
     let n = app.bounds(Desc::New);
     frozen("description list size", (n.width, n.height));
@@ -621,7 +621,7 @@ fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
             .child(Button::new(Text::fixed("Fail")).id(Toast::Fail).on_click(move |cx| { toasts.push(cx, Notification::error(Text::fixed("Upload failed")).autohide(None)); }))
             .child(div().id(Toast::Count).child(text(move |cx| Text::data(format!("{}", toasts.len(cx))))))
             .child(toaster(toasts))
-            .into()
+            
     })).into());
     app.click(Toast::Save);
     assert!(app.exists("Saved"));
@@ -661,7 +661,7 @@ fn a_spinner_paints_like_the_old_one_and_turns() {
             _ => None,
         }).collect()
     };
-    let mut app = Harness::rx(200.0, 200.0, |_| craft_ui::rx::column().id(Spin::Root).p(px(20.0)).items_start().child(craft_ui::rx::view(|_| div().pl(px(40.0)).child(spinner()).into())).into());
+    let mut app = Harness::rx(200.0, 200.0, |_| craft_ui::rx::column().id(Spin::Root).p(px(20.0)).items_start().child(craft_ui::rx::view(|_| div().pl(px(40.0)).child(spinner()))).into());
     app.advance(250.0);
     let new_ops = paths(&app, 60.0);
     assert_eq!(new_ops.len(), 2, "a track and an arc: {new_ops:?}");
@@ -690,7 +690,7 @@ fn a_button_group_chooses_a_toggle_toggles_and_both_match_the_old_ones() {
             .child(rx::row().id(Grp::NewToggle).child(Toggle::new(dark).icon(IconName::Moon)))
             .child(rx::row().id(Grp::NewIcon).child(Button::new(Text::fixed("Add")).icon(IconName::Plus)))
             .child(div().id(Grp::State).child(text(move |cx| Text::data(format!("{:?} {}", cx[filter], cx[dark])))))
-            .into()
+            
     })).into());
     for n in [Grp::NewGroup, Grp::NewToggle, Grp::NewIcon] {
         let nb = app.bounds(n);
@@ -722,7 +722,7 @@ fn a_sheet_slides_from_its_edge_and_a_hover_card_waits() {
             .child(HoverCard::new(div().id(Over::Person).child(rx::label(Text::fixed("Grace"))), |_| rx::label(Text::fixed("Compiler pioneer")).into()))
             .child(div().id(Over::Away).w(px(40.0)).h(px(20.0)))
             .child(Sheet::new(open).edge(Edge::Right).size(px(300.0)).title(Text::fixed("Filters")).content(|_| div().id(Over::Body).child(rx::label(Text::fixed("Status"))).into()))
-            .into()
+            
     })).into());
     app.click(Over::Open);
     app.advance(craft_ui::motion::Motion::Dialog.ms() + 1.0);
@@ -755,7 +755,7 @@ fn message_and_icon_tabs_match_the_old_ones() {
     use craft_ui::strings::KitMessage;
     let app = Harness::rx(600.0, 300.0, |_| column().id(TabIds2::Root).items_start().child(rx::view(|cx| {
         let tab = cx.input(0u32);
-        rx::row().id(TabIds2::NewBar).child(TabBar::new(tab).segmented().tab(0, KitMessage::Previous).icon_tab(1, IconName::Menu, Text::fixed("List"))).into()
+        rx::row().id(TabIds2::NewBar).child(TabBar::new(tab).segmented().tab(0, KitMessage::Previous).icon_tab(1, IconName::Menu, Text::fixed("List")))
     })).into());
     let n = app.bounds(TabIds2::NewBar);
     frozen("message and icon tabs size", (n.width, n.height));
@@ -785,7 +785,7 @@ fn an_action_runs_from_its_menu_item_and_its_shortcut() {
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("More")).id(Act::Trigger)).menu(|m| m.action_item(Text::fixed("Rename"), EditAction::Rename)))
             .child(div().id(Act::Field).focusable().w(px(40.0)).h(px(20.0)))
             .child(div().id(Act::Log).child(text(move |cx| Text::data(format!("{}", cx[renames])))))
-            .into()
+            
     })).into());
     app.click(Act::Trigger);
     let item = app.accessibility().into_iter().find(|n| n.role == Role::MenuItem).expect("an item");
