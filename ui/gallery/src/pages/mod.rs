@@ -2,6 +2,7 @@
 
 pub mod controls;
 pub mod dashboard;
+pub mod design;
 pub mod data;
 pub mod lists;
 pub mod notebook;

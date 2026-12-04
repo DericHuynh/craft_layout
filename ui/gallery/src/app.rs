@@ -31,6 +31,7 @@ pub enum ShellMsg in shell_msg_views {
     VirtualList => "Virtual list",
     Reactivity => "Reactivity",
     Notebook => "Notebook",
+    Design => "Design",
     Controls => "Controls",
     Product => "craft_ui",
     PatternGallery => "Pattern gallery",
@@ -55,6 +56,8 @@ craft_ui::message_root! {
         Controls(crate::pages::controls::ControlsMsg),
         Reactive(crate::pages::reactive::ReactiveMsg),
         Notebook(crate::pages::notebook::NotebookMsg),
+        Design(crate::pages::design::DesignMsg),
+        DesignShape(crate::pages::design::DesignShape),
     }
 }
 
@@ -71,11 +74,12 @@ pub enum Page {
     Controls,
     Reactive,
     Notebook,
+    Design,
 }
 
 
 impl Page {
-    pub const ALL: [Page; 8] = [Page::Dashboard, Page::Tasks, Page::Notebook, Page::Controls, Page::Data, Page::Reactive, Page::Overlays, Page::Lists];
+    pub const ALL: [Page; 9] = [Page::Dashboard, Page::Tasks, Page::Notebook, Page::Design, Page::Controls, Page::Data, Page::Reactive, Page::Overlays, Page::Lists];
 
     fn title(self) -> ShellMsg {
         match self {
@@ -87,6 +91,7 @@ impl Page {
             Page::Controls => ShellMsg::Controls,
             Page::Reactive => ShellMsg::Reactivity,
             Page::Notebook => ShellMsg::Notebook,
+            Page::Design => ShellMsg::Design,
         }
     }
 
@@ -100,6 +105,7 @@ impl Page {
             Page::Controls => IconName::Settings,
             Page::Reactive => IconName::Clock,
             Page::Notebook => IconName::BookOpen,
+            Page::Design => IconName::Palette,
         }
     }
 }
@@ -152,6 +158,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             Page::Controls => pages::controls::page(cx, toasts),
             Page::Reactive => pages::reactive::page(cx),
             Page::Notebook => pages::notebook::page(cx),
+            Page::Design => pages::design::page(cx),
         });
         content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(mounted));
     }

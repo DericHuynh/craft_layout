@@ -393,3 +393,40 @@ fn a_scopes_resource_is_cancelled_with_it() {
         assert!(cx.__node_count() <= before + 8, "the resources' cells are reused: {} nodes from {before}", cx.__node_count());
     });
 }
+
+/// An update runs a scope's effects after the effect that owns the scope:
+/// one that disposes the scope (a list dropping a row whose record was
+/// removed) runs first, so the row's effects never read the removed
+/// record, even when they sit in older, reused slots.
+#[test]
+fn an_owner_runs_before_the_scopes_it_may_dispose() {
+    root(|cx| {
+        let records = cx.keyed::<u32, i32>();
+        cx.insert(records, 1, 10);
+        let selected = cx.input(Some(1u32));
+        // A slot freed before the owner's effect is made: the row's
+        // effect takes it.
+        let (scratch, ()) = cx.scope(|cx| { cx.effect(move |cx| cx[selected], |_, _| {}); });
+        let (_, ()) = cx.scope(|cx| {
+            let this = cx.this();
+            let row: &Cell<Option<Child>> = cx.alloc(Cell::new(None));
+            cx.effect(move |cx| cx[selected], move |cx, key| {
+                if let Some(old) = row.take() { cx.dispose_scope(old); }
+                if let Some(key) = key {
+                    let (child, ()) = cx.scope_in(this, |cx| {
+                        cx.effect(move |cx| *cx.get(records, &key).expect("the row's record"), |_, _| {});
+                    });
+                    row.set(Some(child));
+                }
+            });
+        });
+        // The row's slot is freed, then the scratch's, which the next row
+        // takes (freed slots are reused last-freed first).
+        cx.transaction(|cx| cx[selected] = None);
+        cx.dispose_scope(scratch);
+        cx.transaction(|cx| cx[selected] = Some(1));
+        cx.transaction(|cx| { cx[selected] = None; cx.remove(records, &1); });
+        cx.transaction(|cx| { cx.insert(records, 2, 20); cx[selected] = Some(2); });
+        cx.transaction(|cx| { cx.remove(records, &2); cx[selected] = None; });
+    });
+}

@@ -11,7 +11,7 @@ pub fn t(message: impl Message) -> alloc::string::String {
 /// The blocks on the new API (`craft_ui::rx`).
 pub mod rx {
     use craft_ui::prelude::*;
-    use craft_ui::rx::{Element, View, div, msg};
+    use craft_ui::rx::{Element, div, msg};
 
     /// A surface: rounded, bordered, raised a little.
     pub fn card<'b>() -> Element<'b> {

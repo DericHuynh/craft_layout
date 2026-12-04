@@ -384,13 +384,8 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 })
                 .child(div().look(&look(SliderPart::Track)).child(div().look(&look(SliderPart::Fill)).style_with(move |cx, s| s.w(crate::style::relative(cx[share])))));
             // The thumb, centered on the value along the track's middle.
-            let thumb = div().look(&look(SliderPart::Thumb)).style_with(move |cx, s| {
-                use crate::view::arrange::{ItemBuilder, OverlayItem};
-                use crate::style::Insets;
-                let mut s = s;
-                s.refine(&OverlayItem::out_of_flow().left(crate::style::relative(cx[share])).into_spec().base);
-                s.translate_x(-8.0)
-            });
+            let thumb = div().look(&look(SliderPart::Thumb)).translate_x(-8.0)
+                .placed_with(move |cx, at| { use crate::style::Insets; at.left(crate::style::relative(cx[share])) });
             root = root.overlay(thumb, |at| at.top(crate::style::relative(0.5)).translate_center_y());
             root.style.refine(&style);
             root.id = id;

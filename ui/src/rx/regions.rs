@@ -136,9 +136,19 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
             // the order it mounted.
             let mut standing: Vec<usize> = Vec::with_capacity(items.len());
             let mut mounted = 0usize;
+            // Rows whose items have gone go first, before new rows mount: a
+            // row that replaces one (a selection's panel) never stands
+            // beside it, sharing its ids, and the gone row's effects never
+            // run again (they may read a record that went with it).
+            for (key, _) in items.iter() {
+                if let Some(row) = rows.borrow_mut().get_mut(key) { row.seen = now; }
+            }
+            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now).map(|(k, _)| k.clone()).collect();
+            for key in gone {
+                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); }
+            }
             for (at, (key, value)) in items.iter().enumerate() {
                 let existing = rows.borrow_mut().get_mut(key).map(|row| {
-                    row.seen = now;
                     let (was_at, changed) = (row.at, row.value != *value);
                     row.at = at;
                     if changed { row.value = value.clone(); }
@@ -191,11 +201,6 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                         rows.borrow_mut().insert(key.clone(), RowState { child, set, place, tops, value: value.clone(), at, seen: now });
                     }
                 }
-            }
-            // Rows this update did not see have gone.
-            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now).map(|(k, _)| k.clone()).collect();
-            for key in gone {
-                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); }
             }
             // The rows' elements in the items' order, when something moved:
             // the longest run already in order stays, the rest move (one

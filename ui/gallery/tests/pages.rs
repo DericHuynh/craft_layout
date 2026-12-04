@@ -70,7 +70,7 @@ fn async_data_loads_refetches_fails_and_retries() {
     assert!(app.harness().exists("Barbara Liskov"));
     app.harness().click("#Ids::Fail");
     step(&mut app, 800.0);
-    assert!(app.harness().exists("the server answered 503"), "the boundary shows the failure");
+    assert!(app.harness().exists("the server answered 503"), "the boundary shows the failure: {:?} fail {:?}", app.harness().texts(), app.harness().bounds("#Ids::Fail"));
     app.harness().click("#Ids::Retry");
     step(&mut app, 800.0);
     assert!(app.harness().exists("Attempt 3 succeeded"));
@@ -360,4 +360,63 @@ fn the_notebook_runs_fewer_rules_reading_fields() {
     assert_eq!((fields[1][0], fields[1][1], fields[1][2]), (0, 0, 0), "{:?}", fields[1]);
     // Read whole, the toolbar runs for every write to the model.
     assert!(whole[1][2] >= 6 && whole[2][2] >= 13, "{:?} {:?}", whole[1], whole[2]);
+}
+
+/// The Design page: a drag moves the shape and runs its own canvas rule
+/// and the inspector's numbers, nothing in the layers; selecting restyles
+/// the shapes whose answer changed; deleting a frame drops the scopes of
+/// everything in it, and undo brings them back.
+#[test]
+fn the_design_editor_drags_selects_deletes_and_undoes_in_scopes() {
+    use craft_ui_gallery::Ds;
+    let mut app = app();
+    app.harness().click(craft_ui_gallery::Page::Design);
+    step(&mut app, 100.0);
+    let num = |app: &mut WebApp, id: Ds| -> u32 { app.harness().advance(600.0); app.harness().text(id).parse().unwrap() };
+    let live = |app: &mut WebApp| (0..3).map(|i| num(app, Ds::Live(i))).collect::<Vec<_>>();
+    assert_eq!(live(&mut app), [6, 6, 0], "six shapes, six layer rows, no inspector");
+    // Select the card (on the canvas) and reset the counts.
+    app.harness().click(Ds::Shape(5));
+    step(&mut app, 16.0);
+    assert_eq!(live(&mut app)[2], 1, "the selection's inspector");
+    assert_eq!(app.harness().text(Ds::X), "380");
+    app.harness().click("Reset counts");
+    // Selecting another shape restyles two: the old and the new.
+    app.harness().click(Ds::Shape(6));
+    step(&mut app, 16.0);
+    let canvas = num(&mut app, Ds::Runs(0));
+    assert_eq!(canvas, 2, "two shapes restyled");
+    app.harness().click("Reset counts");
+    // Drag the avatar by (48, 16): the canvas runs its rule alone, the
+    // layers do nothing, the inspector follows X and Y.
+    app.harness().drag_by(Ds::Shape(6), (48.0, 16.0));
+    step(&mut app, 16.0);
+    assert_eq!((app.harness().text(Ds::X), app.harness().text(Ds::Y)), ("448".into(), "320".into()), "snapped to 8");
+    let runs: Vec<u32> = (0..3).map(|i| num(&mut app, Ds::Runs(i))).collect();
+    eprintln!("drag runs [canvas, layers, inspector]: {runs:?}");
+    assert!(runs[0] >= 1 && runs[0] <= 4, "{runs:?}");
+    assert_eq!(runs[1], 0, "the layers stay put: {runs:?}");
+    assert!(runs[2] <= 2 * 4, "the inspector's X and Y alone: {runs:?}");
+    // Delete the hero frame: its three children's scopes go with it.
+    app.harness().click(Ds::Layer(1));
+    step(&mut app, 16.0);
+    app.harness().click(Ds::Delete);
+    step(&mut app, 16.0);
+    assert_eq!(live(&mut app), [2, 2, 0], "the frame and its children are gone");
+    assert!(!app.harness().exists(Ds::Shape(3)));
+    app.harness().click(Ds::Undo);
+    step(&mut app, 16.0);
+    assert_eq!(live(&mut app)[..2], [6, 6], "undo brings them back");
+    app.harness().click(Ds::Undo);
+    step(&mut app, 16.0);
+    app.harness().click(Ds::Layer(6));
+    step(&mut app, 16.0);
+    assert_eq!((app.harness().text(Ds::X), app.harness().text(Ds::Y)), ("400".into(), "300".into()), "and the drag before it");
+    // Add a rectangle into the selected frame, and type its name.
+    app.harness().click(Ds::Layer(1));
+    app.harness().click(Ds::Add(0));
+    step(&mut app, 16.0);
+    assert!(app.harness().exists("Rectangle 7"));
+    let (frame, rect) = (app.harness().bounds(Ds::Shape(1)), app.harness().bounds(Ds::Shape(7)));
+    assert!(rect.x >= frame.x && rect.y >= frame.y, "inside the frame: {rect:?} {frame:?}");
 }

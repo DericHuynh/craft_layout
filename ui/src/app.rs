@@ -336,11 +336,26 @@ impl Harness {
         self
     }
 
-    /// Press on `from` and drag to `to` in a few steps.
+    /// Press on `from` and drag to `to` (window coordinates) in a few
+    /// steps. `from` is scrolled into view first, which may move it: to
+    /// drag by an amount, use [`drag_by`](Self::drag_by).
     #[track_caller]
     pub fn drag<'t>(&mut self, from: impl Into<Target<'t>>, to: (f32, f32)) -> &mut Self {
         self.window.enter();
         let (x, y) = self.point(from);
+        self.drag_from((x, y), to)
+    }
+
+    /// Press on `from` and drag it by `(dx, dy)` in a few steps, from
+    /// where it is once scrolled into view.
+    #[track_caller]
+    pub fn drag_by<'t>(&mut self, from: impl Into<Target<'t>>, by: (f32, f32)) -> &mut Self {
+        self.window.enter();
+        let (x, y) = self.point(from);
+        self.drag_from((x, y), (x + by.0, y + by.1))
+    }
+
+    fn drag_from(&mut self, (x, y): (f32, f32), to: (f32, f32)) -> &mut Self {
         events::pointer_move(x, y, Modifiers::default());
         events::pointer_down(x, y, MouseButton::Left, Modifiers::default());
         for step in 1..=4 {

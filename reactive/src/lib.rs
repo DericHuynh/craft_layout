@@ -343,6 +343,11 @@ struct OutputNode<'s, 'env> {
     /// How many effects this slot has held: a stale [`Effect`] does not
     /// dispose the slot's next effect.
     generation: u32,
+    /// When it was made, counting effects: a round delivers in this order,
+    /// so an effect runs before those made in the scopes its `apply` makes
+    /// (an owner before what it may dispose). Slots are reused, so the
+    /// slot's index does not give this order.
+    made: u64,
 }
 
 type Cleanup<'s, 'env> = Box<dyn FnOnce(&mut Cx<'s, 'env>) + 's>;
@@ -513,6 +518,8 @@ pub struct Cx<'s, 'env: 's> {
     generations: Vec<u32>,
     /// Disposed effects' slots, reused.
     free_outputs: Vec<usize>,
+    /// Effects made so far: the next one's [`OutputNode::made`].
+    effects_made: u64,
     /// Each resource's node and reload counter, for `reset`.
     resources: Vec<(u32, &'s Input<'s, u64>)>,
     /// Child scopes ([`Cx::scope`]), the free ones' indices, the ones that
@@ -1781,6 +1788,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             generations: Vec::new(),
             resources: Vec::new(),
             free_outputs: Vec::new(),
+            effects_made: 0,
             scopes: Vec::new(),
             free_scopes: Vec::new(),
             doomed: Vec::new(),
@@ -2378,7 +2386,8 @@ impl<'s, 'env> Cx<'s, 'env> {
         // `u32::MAX` are never freed for reuse (see `dispose`), so this
         // does not wrap and a stale handle never matches.
         let generation = self.outputs.get(index).map_or(0, |o| o.generation + 1);
-        let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(run), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation };
+        let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(run), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation, made: self.effects_made };
+        self.effects_made += 1;
         if index == self.outputs.len() { self.outputs.push(output); } else { self.outputs[index] = output; }
         self.transaction(|cx| cx.deliver_now(index));
         Effect { index, generation, _brand: PhantomData }
@@ -3020,7 +3029,6 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     #[inline]
-    #[inline]
     fn read<H: Read<'s> + ?Sized>(&self, handle: &H, track: bool) -> &H::Value {
         let id = handle.node();
         // Fast path, inline and one borrow: the cell needs no refresh (an
@@ -3235,7 +3243,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             }
             round += 1;
             let outputs = &self.outputs;
-            pending.sort_unstable_by_key(|&w| (!outputs[w].first, w));
+            pending.sort_unstable_by_key(|&w| (!outputs[w].first, outputs[w].made));
             pending.dedup();
             for &w in &pending {
                 self.deliver(w);

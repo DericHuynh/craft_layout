@@ -766,6 +766,15 @@ impl<'b> Element<'b> {
         self.reactive.push(Box::new(f));
         self
     }
+    /// Out of its parent's flow, at insets that follow cells: a shape on a
+    /// canvas, a pinned row, a slider's thumb
+    /// (`placed_with(move |cx, at| at.left(px(cx[x])).top(px(cx[y])))`).
+    /// `.overlay` places a child the parent adds; this places the element
+    /// itself, wherever it is a child (a list's row).
+    pub fn placed_with(self, f: impl Fn(&Ctx, crate::view::arrange::OverlayItem<'static>) -> crate::view::arrange::OverlayItem<'static> + 'b) -> Self {
+        use crate::view::arrange::{ItemBuilder, OverlayItem};
+        self.style_with(move |cx, mut s| { s.refine(&f(cx, OverlayItem::out_of_flow()).into_spec().base); s })
+    }
 }
 
 impl<'b> View<'b> {

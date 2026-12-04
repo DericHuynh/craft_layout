@@ -1449,6 +1449,12 @@ fn shrink_items(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
     for axis in [Axis::X, Axis::Y] {
         let facts = &mut term.axes[axis_index(axis)];
         let params = &mut term.params;
+        // A wrapping parent's item wraps to a line of its own instead, and
+        // shrinks only when it is wider than a whole line: to the line.
+        if facts.main && facts.shrinks && style.grow == 0.0 && params.max_size[axis].is_none() && wraps {
+            params.max_size[axis] = Some(Size::Fill);
+            continue;
+        }
         if facts.main && facts.shrinks && style.grow == 0.0 && params.max_size[axis].is_none() && !wraps {
             params.max_size[axis] = Some(Size::Fill);
             facts.shrank = true;
@@ -1470,6 +1476,9 @@ fn shrink_items(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
 fn keep_content(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
     let facts = term.axes[0];
     let grows = facts.main && style.grow > 0.0 && !term.absolute;
+    // A scroll container's content scrolls instead: its automatic minimum
+    // is 0, as CSS's is (css-flexbox §4.5).
+    if context.scroll[0] { return; }
     if context.defaults.row_items_keep_content && (facts.shrank || grows) && term.params.min_size.x.is_none() {
         term.params.min_size.x = Some(Size::MinContent);
     }
