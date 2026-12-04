@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 252 function, 202 struct, 112 enum, 33 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
+Items: 252 function, 202 struct, 113 enum, 34 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-644 items at 798 paths; 0 reachable at more than one path outside the prelude.
+646 items at 801 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -526,6 +526,7 @@ Items: 252 function, 202 struct, 112 enum, 33 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::rx::components`
 
+- **enum** `Binding` — variants: Own, Place, Split; methods (2): own, split; implements: IntoBinding *(also: `craft_ui::prelude::Binding`)*
 - **function** `selectable_text` — (content)
 - **function** `skeleton` — ()
 - **function** `spinner` — ()
@@ -542,7 +543,7 @@ Items: 252 function, 202 struct, 112 enum, 33 trait, 24 constant, 14 type_alias,
 - **struct** `Button` — methods (22): new, message, icon_only, with_variant, primary, icon, loading, label_with, dropdown_caret, tooltip, part, node_ref, danger, ghost, outline, compact, with_size, disabled, selected, on_click, on_click_event, id; implements: From, IntoView, Styled
 - **struct** `ButtonGroup` — methods (9): new, child, option, selected, primary, ghost, outline, compact, id; implements: From, IntoView, Styled
 - **struct** `Caption` — methods (1): message; implements: From
-- **struct** `Checkbox` — methods (8): new, controlled, indeterminate, label, message, accessibility_label, disabled, id; implements: From, IntoView, Styled
+- **struct** `Checkbox` — methods (7): new, indeterminate, label, message, accessibility_label, disabled, id; implements: From, IntoView, Styled
 - **struct** `Collapsible` — methods (3): new, trigger, content; implements: From, IntoView, Styled
 - **struct** `ContextMenu` — methods (5): new, open, child, menu, id; implements: From, IntoView, Styled
 - **struct** `DescriptionList` — methods (7): new, item, separator, columns, vertical, bordered, label_width; implements: From, IntoView, Styled
@@ -567,14 +568,14 @@ Items: 252 function, 202 struct, 112 enum, 33 trait, 24 constant, 14 type_alias,
 - **struct** `Radio` — methods (6): new, disabled, label, accessibility_label, on_click, id; implements: From, IntoView, Styled
 - **struct** `RadioGroup` — methods (6): new, option, horizontal, vertical, disabled, id; implements: From, IntoView, Styled
 - **struct** `Rating` — methods (7): new, hovered, max, disabled, color, label, id; implements: From, IntoView, Styled
-- **struct** `Select` — methods (15): new, controlled, labeled, controlled_labeled, label_with, items, items_with, disabled_items, accessibility_label, searchable, open, query, disabled, placeholder, id; implements: From, IntoView, Styled
+- **struct** `Select` — methods (13): new, labeled, label_with, items, items_with, disabled_items, accessibility_label, searchable, open, query, disabled, placeholder, id; implements: From, IntoView, Styled
 - **struct** `Separator` — methods (4): horizontal, vertical, label, dashed; implements: From, IntoView, Styled
 - **struct** `Sheet` — methods (10): new, edge, size, title, description, content, footer, id, on_close_request, backdrop_keeps_open; implements: From, IntoView
 - **struct** `Slider` — methods (7): new, range, min, max, step, disabled, id; implements: From, IntoView, Styled
 - **struct** `StatusBar` — methods (5): new, left, right, child, id; implements: From, IntoView, Styled
 - **struct** `Step` — methods (4): new, description, icon, disabled
 - **struct** `Stepper` — methods (6): new, step, steps, vertical, disabled, id; implements: From, IntoView, Styled
-- **struct** `Switch` — methods (7): new, controlled, label, message, accessibility_label, disabled, id; implements: From, IntoView, Styled
+- **struct** `Switch` — methods (6): new, label, message, accessibility_label, disabled, id; implements: From, IntoView, Styled
 - **struct** `TabBar` — methods (12): new, tab, prefix, suffix, disabled_tab, message_tab, disabled_message_tab, icon_tab, pill, segmented, with_variant, id; implements: From, IntoView, Styled
 - **struct** `Tag` — methods (11): new, with_variant, primary, message, success, info, warning, danger, outline, rounded_full, with_size; implements: From, IntoView, Styled
 - **struct** `TextInput` — methods (9): new, placeholder, label, id, node_ref, description, caret, anchor, on_submit; implements: From, IntoView
@@ -583,6 +584,7 @@ Items: 252 function, 202 struct, 112 enum, 33 trait, 24 constant, 14 type_alias,
 - **struct** `Toolbar` — methods (6): new, child, vertical, disabled, label, id; implements: From, IntoView, Styled
 - **struct** `ToolbarGroup` — methods (2): new, child; implements: From, IntoView, Styled
 - **trait** `Bind` — items (1): bound
+- **trait** `IntoBinding` — items (1): into_binding
 - **trait** `Numeric` — items (2): to_f64, from_f64
 - **type_alias** `Bound`
 

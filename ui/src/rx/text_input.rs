@@ -42,17 +42,17 @@ struct Options<'b> {
     id: Option<crate::name::NameId>,
     /// Where the caret is, and where the selection starts (byte offsets):
     /// the app's when bound.
-    caret: Option<crate::rx::components::Bound<'b, usize>>,
-    anchor: Option<crate::rx::components::Bound<'b, usize>>,
+    caret: Option<crate::rx::components::Binding<'b, usize>>,
+    anchor: Option<crate::rx::components::Binding<'b, usize>>,
 }
 
 impl<'b> TextInput<'b> {
     /// A field over `value`: any writable place of `String` (an input, a
-    /// model's field, an entry's). Held erased, so one field's code serves
-    /// every kind of place.
-    pub fn new(value: &'b (impl crate::rx::components::Bind<'b, String> + ?Sized)) -> Self {
-        let value = value.bound();
-        TextInput { build: Box::new(move |cx, options| field(cx, value, options)), options: Options::default() }
+    /// model's field, an entry's) or a [`Binding`](crate::rx::components::Binding).
+    /// Held erased, so one field's code serves every kind of place.
+    pub fn new(value: impl crate::rx::components::IntoBinding<'b, String>) -> Self {
+        let value = value.into_binding();
+        TextInput { build: Box::new(move |cx, options| { let value = cx.place(value); field(cx, value, options) }), options: Options::default() }
     }
     pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
     /// Its accessible name (else the placeholder's).
@@ -67,11 +67,11 @@ impl<'b> TextInput<'b> {
     /// says: the app reads it (a status bar's "Col 12"), or writes it to
     /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
     /// leaves the selection's other end where it was.
-    pub fn caret(mut self, at: &'b (impl crate::rx::components::Bind<'b, usize> + ?Sized)) -> Self { self.options.caret = Some(at.bound()); self }
+    pub fn caret(mut self, at: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.caret = Some(at.into_binding()); self }
     /// Where the selection starts (a byte offset; the caret is its other
     /// end; equal to it, nothing is selected), kept where the app says:
     /// write both to select a range.
-    pub fn anchor(mut self, at: &'b (impl crate::rx::components::Bind<'b, usize> + ?Sized)) -> Self { self.options.anchor = Some(at.bound()); self }
+    pub fn anchor(mut self, at: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.anchor = Some(at.into_binding()); self }
     /// Runs `f` on Enter in the field: a form's submit.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).

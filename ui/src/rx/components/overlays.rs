@@ -13,7 +13,7 @@ pub struct Popover<'b> {
     trigger: Option<View<'b>>,
     content: Option<Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>>,
     placement: crate::graph::Placement,
-    open: Option<super::Bound<'b, bool>>,
+    open: Option<super::Binding<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -28,7 +28,7 @@ impl<'b> Popover<'b> {
     pub fn content(mut self, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(content)); self }
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether it is open, in a cell the app also writes.
-    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
@@ -78,7 +78,7 @@ pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Vi
 /// and keeps focus inside while open. (Its entrance animation is not ported
 /// yet.)
 pub struct Dialog<'b> {
-    open: super::Bound<'b, bool>,
+    open: super::Binding<'b, bool>,
     title: Option<String>,
     description: Option<String>,
     content: Option<Part<'b>>,
@@ -108,8 +108,8 @@ impl Styled for Dialog<'_> {
 }
 
 impl<'b> Dialog<'b> {
-    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self {
-        Dialog { open: open.bound(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
+        Dialog { open: open.into_binding(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
     }
     pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
     pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
@@ -140,6 +140,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
             let Dialog { open, title, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, id, style } = d;
+            let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
             let this = cx.this();
@@ -347,7 +348,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
 pub struct Sheet<'b>(Dialog<'b>);
 
 impl<'b> Sheet<'b> {
-    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self {
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         let mut d = Dialog::new(open);
         d.sheet = Some((crate::components::Edge::Right, 380.0));
         Sheet(d)
@@ -372,7 +373,7 @@ impl<'b> From<Sheet<'b>> for View<'b> {
 /// A card under a trigger, shown a moment after the pointer enters it and
 /// hidden when it leaves, after the kit's `HoverCard`. The content is built
 /// in its own scope while shown.
-pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, open: Option<super::Bound<'b, bool>>, style: StyleRefinement }
+pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, open: Option<super::Binding<'b, bool>>, style: StyleRefinement }
 
 impl Styled for HoverCard<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -385,7 +386,7 @@ impl<'b> HoverCard<'b> {
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether the card shows, kept where the app says: written `true`, it
     /// shows until the pointer leaves the trigger (or the app closes it).
-    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
 }
 
 impl<'b> From<HoverCard<'b>> for View<'b> {
@@ -416,7 +417,8 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
 /// when it returns `true`.
 pub struct AlertDialog<'b> {
     dialog: Dialog<'b>,
-    open: super::Bound<'b, bool>,
+    /// Resolved when it mounts, and shared with `dialog`.
+    open: super::Binding<'b, bool>,
     /// The OK button's text; `None`: the kit's message (`KitMessage::Ok`).
     ok: Option<String>,
     /// The Cancel button's text; `Some(None)`: no Cancel button.
@@ -428,11 +430,11 @@ pub struct AlertDialog<'b> {
 }
 
 impl<'b> AlertDialog<'b> {
-    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self {
-        let open = open.bound();
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
+        let open = open.into_binding();
         // No close button, and the backdrop keeps it: a question is
         // answered. Escape cancels it (WAI-ARIA's alert dialog).
-        let mut dialog = Dialog::new(open).backdrop_keeps_open().centered().width(420.0);
+        let mut dialog = Dialog::new(super::Binding::own(false)).backdrop_keeps_open().centered().width(420.0);
         dialog.close_button = false;
         dialog.role = Role::AlertDialog;
         AlertDialog { dialog, open, ok: None, cancel: None, danger: false, on_ok: None, on_cancel: None }
@@ -455,7 +457,17 @@ impl<'b> AlertDialog<'b> {
 
 impl<'b> From<AlertDialog<'b>> for View<'b> {
     fn from(a: AlertDialog<'b>) -> View<'b> {
-        let AlertDialog { dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
+        crate::rx::view(move |cx| alert_dialog(cx, a))
+    }
+}
+
+/// An alert dialog as it mounts: its open state resolved once, for the
+/// dialog and its buttons.
+fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
+    {
+        let AlertDialog { mut dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
+        let open = cx.place(open);
+        dialog.open = super::Binding::Place(open);
         let this: Rc<core::cell::Cell<Option<craft_reactive::Scope<'b>>>> = Rc::new(core::cell::Cell::new(None));
         let scope = this.clone();
         // Escape cancels, as the Cancel button does.

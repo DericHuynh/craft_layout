@@ -113,7 +113,7 @@ fn tests_target_role_and_typed_name_within_an_id() {
         let clicked = cx.input(None::<u32>);
         let mut list = column().child(Button::message(IssueMsg::NewIssue));
         for n in [1u32, 2] {
-            list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::controlled(|_| false, move |cx, _| cx[clicked] = Some(n)).message(IssueMsg::Done)).child(label(&format!("Issue {n}"))));
+            list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(Binding::split(|_| false, move |cx, _| cx[clicked] = Some(n))).message(IssueMsg::Done)).child(label(&format!("Issue {n}"))));
         }
         list.child(row().id(Issues::Row(9)).child(text(move |cx| format!("{:?}", cx[clicked])))).into()
     });

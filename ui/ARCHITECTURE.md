@@ -189,7 +189,9 @@ Inputs bind to any place, not only to cells:
 - a collection's entry (`Entry`);
 - a part of either (`lens(entry, |i| &i.title, |i| &mut i.title)`).
 
-`Select::controlled`, `Switch::controlled` and `Checkbox::controlled` cover
-values that need converting, and settings kept outside cells:
-`Switch::controlled(|cx| dark(cx), |_, on| set_dark(on))`.
+A `Binding` covers the rest: its own cell (`Binding::own(false)`), or a
+getter and a setter for values that need converting and settings kept
+outside cells (`Switch::new(Binding::split(|cx| dark(cx), |_, on| set_dark(on)))`).
+Every value-taking component accepts a place or a `Binding`
+(`impl IntoBinding<'b, T>`).
 

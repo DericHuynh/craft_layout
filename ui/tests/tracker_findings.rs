@@ -113,9 +113,9 @@ fn selections_follow_cells_and_inputs_bind_to_records() {
             })
             // The first task's title, edited in place.
             .child(TextInput::new(title).id(Ids::Field))
-            .child(Select::controlled(move |cx| Some(cx[one].status), move |cx, s| if let Some(s) = s { cx[one].status = s }).items([0u8, 1, 2]).id(Ids::Status))
+            .child(Select::new(Binding::split(move |cx| Some(cx[one].status), move |cx, s| if let Some(s) = s { cx[one].status = s })).items([0u8, 1, 2]).id(Ids::Status))
             .child(text(move |cx| format!("{} / {}", cx[one].title, cx[one].status)).id(Ids::Title))
-            .child(Switch::controlled(|cx| dark(cx), |_, on| craft_ui::theme::set_dark(on)).accessibility_label("Dark").id(Ids::Dark))
+            .child(Switch::new(Binding::split(|cx| dark(cx), |_, on| craft_ui::theme::set_dark(on))).accessibility_label("Dark").id(Ids::Dark))
             .into()
     });
     app.click(Ids::Query).type_text("write");

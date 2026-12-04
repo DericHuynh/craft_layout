@@ -669,12 +669,16 @@ The values every component already took (`Checkbox`, `Switch`,
 `Rating`, `TextInput`) were generic over `PlaceMut` already; those that took
 a concrete `&Input` now do too.
 
-**How:** `rx::components::Bind<'b, T>` is any writable place of `T`: an
-`Input`, a writable derive, a lens over a model's field, a keyed map's
-entry, or a `Bound<'b, T>` (`&'b dyn PlaceMut<'static, Value = T>`), which is
-what a component stores. It is `Copy`, and `cx[bound]` reads and writes it
-like any cell, so a component's body is unchanged: `cx.bound_or(given,
-start)` picks the app's place or a new cell.
+**How:** every value-taking component takes `impl IntoBinding<'b, T>`: a
+writable place of `T` (an `Input`, a writable derive, a lens over a model's
+field, a keyed map's entry), or a `Binding`: `Binding::own(start)` (its own
+cell) or `Binding::split(get, set)` (read through `get`, written through
+`set`; a setter that refuses a value snaps the control back). When the
+component mounts, `cx.place(binding)` gives a `Bound<'b, T>`
+(`&'b dyn PlaceMut<'static, Value = T>`), `Copy`, read and written with
+`cx[bound]` like any cell, so a component's body is the same whatever the
+app bound. (`controlled`, `labeled`'s split form and `controlled_labeled`
+are gone: `Checkbox::new(Binding::split(get, set))`.)
 
 **What an app does with it:** read it in a rule (`text(move |cx|
 cx[caret])`), observe it in an effect (count openings), write it to drive

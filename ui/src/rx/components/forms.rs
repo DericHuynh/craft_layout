@@ -49,14 +49,13 @@ impl<'b> From<Field<'b>> for View<'b> {
 /// A checkbox bound to a writable cell (an input or a model field), after
 /// the kit's `Checkbox`: it shows and toggles the cell.
 pub struct Checkbox<'b> {
-    checked: Rule<'b, bool>,
-    toggle: Box<dyn Fn(&mut Ui<'b>, bool) + 'b>,
+    value: super::Binding<'b, bool>,
     /// Neither on nor off while it holds (some of a group).
-    indeterminate: Option<Rule<'b, bool>>,
+    indeterminate: Option<super::Prop<'b, bool>>,
     label: Option<Caption>,
     /// What assistive technology reads instead of the visible label.
     accessibility_label: Option<String>,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -66,33 +65,35 @@ impl Styled for Checkbox<'_> {
 }
 
 impl<'b> Checkbox<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = bool> + ?Sized>(checked: &'b H) -> Self {
-        Checkbox::controlled(move |cx: &Ctx| cx[checked], move |cx: &mut Ui<'b>, on| cx[checked] = on)
-    }
-    /// A checkbox showing `checked` and calling `set` with the new value:
-    /// for a value computed from others (a "select all" over its group).
-    pub fn controlled(checked: impl Fn(&Ctx) -> bool + 'b, set: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
+    /// A checkbox over `checked`: a place, or a [`Binding`](super::Binding)
+    /// (`Binding::split(get, set)` for a value computed from others, a
+    /// "select all" over its group).
+    pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self {
         Checkbox {
-            checked: Box::new(checked), toggle: Box::new(set), indeterminate: None, label: None, accessibility_label: None,
+            value: checked.into_binding(), indeterminate: None, label: None, accessibility_label: None,
             disabled: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// Neither on nor off while `mixed` holds (some of its group): a dash,
     /// and announced as mixed.
-    pub fn indeterminate(mut self, mixed: impl Fn(&Ctx) -> bool + 'b) -> Self { self.indeterminate = Some(Box::new(mixed)); self }
+    pub fn indeterminate(mut self, mixed: impl Fn(&Ctx) -> bool + 'b) -> Self { self.indeterminate = Some(super::Prop::Rule(Box::new(mixed))); self }
     pub fn label(mut self, text: impl Into<Caption>) -> Self { self.label = Some(text.into()); self }
     /// Labelled by a message (found by its key).
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.label = Some(Caption::message(message)); self }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
-    pub fn disabled(mut self, disabled: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(disabled)); self }
+    pub fn disabled(mut self, disabled: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(disabled))); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
     fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { checked, toggle, label: text, accessibility_label, indeterminate, disabled, id, style } = c;
+        let Checkbox { value, label: text, accessibility_label, indeterminate, disabled, id, style } = c;
         crate::rx::view(move |cx| {
+            let value = cx.place(value);
+            let checked = move |cx: &Ctx| cx[value].clone();
+            let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
+            
             use crate::looks::ChoicePart;
             // One cell each, read from every place that shows it.
             let (on, mixed, disabled) = (cx.derive(checked), cx.flag(indeterminate), cx.flag(disabled));
@@ -130,10 +131,9 @@ impl Styled for Switch<'_> {
 }
 
 impl<'b> Switch<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = bool> + ?Sized>(on: &'b H) -> Self { Switch { inner: Checkbox::new(on) } }
-    /// On while `get` says so; flipping it calls `set` (a setting kept
-    /// outside cells: `Switch::controlled(|cx| dark(cx), |_, on| set_dark(on))`).
-    pub fn controlled(get: impl Fn(&Ctx) -> bool + 'b, set: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self { Switch { inner: Checkbox::controlled(get, set) } }
+    /// A switch over `on`: a place, or a [`Binding`](super::Binding) (a setting
+    /// kept outside cells: `Switch::new(Binding::split(|cx| dark(cx), |_, on| set_dark(on)))`).
+    pub fn new(on: impl super::IntoBinding<'b, bool>) -> Self { Switch { inner: Checkbox::new(on) } }
     pub fn label(mut self, text: impl Into<Caption>) -> Self { self.inner = self.inner.label(text); self }
     /// Labelled by a message (found by its key).
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.inner = self.inner.message(message); self }
@@ -145,8 +145,12 @@ impl<'b> Switch<'b> {
 
 impl<'b> From<Switch<'b>> for View<'b> {
     fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { checked, toggle, label: text, accessibility_label, disabled, id, style, indeterminate: _ } = s.inner;
+        let Checkbox { value, label: text, accessibility_label, disabled, id, style, indeterminate: _ } = s.inner;
         crate::rx::view(move |cx| {
+            let value = cx.place(value);
+            let checked = move |cx: &Ctx| cx[value].clone();
+            let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
+            
             use crate::looks::ChoicePart;
             let (on, disabled) = (cx.derive(checked), cx.flag(disabled));
             let (row_look, track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
@@ -179,26 +183,24 @@ impl<'b> From<Switch<'b>> for View<'b> {
 /// `Option<V>`. Up and Left choose the previous, Down and Right the next.
 /// Focus moves with the choice, and the group is one Tab stop (the chosen
 /// radio, or the first).
-pub struct RadioGroup<'b, V> {
+pub struct RadioGroup<'b, V: 'static> {
     options: Vec<(V, String)>,
-    get: Rule<'b, Option<V>>,
-    set: Box<dyn Fn(&mut Ui<'b>, V) + 'b>,
+    value: super::Binding<'b, Option<V>>,
     vertical: bool,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<V> Styled for RadioGroup<'_, V> {
+impl<V: 'static> Styled for RadioGroup<'_, V> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> RadioGroup<'b, V> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = Option<V>> + ?Sized>(value: &'b H) -> Self {
+impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
+    pub fn new(value: impl super::IntoBinding<'b, Option<V>>) -> Self {
         RadioGroup {
             options: Vec::new(),
-            get: Box::new(move |cx: &Ctx| cx[value].clone()),
-            set: Box::new(move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v)),
+            value: value.into_binding(),
             vertical: true, disabled: None, id: None, style: StyleRefinement::default(),
         }
     }
@@ -206,21 +208,25 @@ impl<'b, V: Clone + PartialEq + 'b> RadioGroup<'b, V> {
     pub fn horizontal(mut self) -> Self { self.vertical = false; self }
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     /// No choosing, and no focus, while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> From<RadioGroup<'b, V>> for View<'b> {
+impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
     fn from(g: RadioGroup<'b, V>) -> View<'b> {
         // Built in a scope: each radio's ref is a cell there.
         crate::rx::view(move |cx| radio_group(cx, g))
     }
 }
 
-fn radio_group<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
+fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
     use crate::looks::ChoicePart;
     use crate::style::SequenceStyle;
-    let RadioGroup { options, get, set, vertical, disabled, id, style } = g;
+    let RadioGroup { options, value, vertical, disabled, id, style } = g;
+    let value = cx.place(value);
+    let get = move |cx: &Ctx| cx[value].clone();
+    let set = move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v);
+    
     let disabled = cx.flag(disabled);
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| if !disabled.holds(cx.cx()) { set(cx, v) });
     let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
@@ -274,7 +280,7 @@ pub struct Radio<'b> {
     on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     label: Option<String>,
     accessibility_label: Option<String>,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -286,7 +292,7 @@ impl Styled for Radio<'_> {
 impl<'b> Radio<'b> {
     pub fn new(checked: impl Fn(&Ctx) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
     /// Takes no click or focus while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
@@ -322,12 +328,11 @@ impl<'b> From<Radio<'b>> for View<'b> {
 /// A value between `min` and `max`, in steps, bound to a cell, after the
 /// kit's `Slider`: dragged, clicked, or moved with the arrows, Home and End.
 pub struct Slider<'b> {
-    get: Rule<'b, f32>,
-    set: Box<dyn Fn(&mut Ui<'b>, f32) + 'b>,
+    value: super::Binding<'b, f32>,
     min: f32,
     max: f32,
     step: f32,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -337,22 +342,26 @@ impl Styled for Slider<'_> {
 }
 
 impl<'b> Slider<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = f32> + ?Sized>(value: &'b H) -> Self {
-        Slider { get: Box::new(move |cx: &Ctx| cx[value]), set: Box::new(move |cx: &mut Ui<'b>, v: f32| cx[value] = v), min: 0.0, max: 100.0, step: 1.0, disabled: None, id: None, style: StyleRefinement::default() }
+    pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, disabled: None, id: None, style: StyleRefinement::default() }
     }
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
     pub fn min(mut self, min: f32) -> Self { self.min = min; self }
     pub fn max(mut self, max: f32) -> Self { self.max = max; self }
     pub fn step(mut self, step: f32) -> Self { self.step = step; self }
     /// Takes no pointer, keys or focus while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { get, set, min, max, step, disabled, id, style } = s;
+        let Slider { value, min, max, step, disabled, id, style } = s;
         crate::rx::view(move |cx| {
+            let value = cx.place(value);
+            let get = move |cx: &Ctx| cx[value].clone();
+            let set = move |cx: &mut Ui<'b>, v: f32| cx[value] = v;
+            
             use crate::components::slider::{snap, value_at};
             use crate::looks::SliderPart;
             let (value, disabled) = (cx.derive(get), cx.flag(disabled));
@@ -398,9 +407,8 @@ impl<'b> From<Slider<'b>> for View<'b> {
 /// `Select`: a trigger showing the choice (or a placeholder) that opens a
 /// listbox below it. Up, Down, Home and End move over enabled options;
 /// choosing closes it; Escape, Tab and a press outside dismiss it.
-pub struct Select<'b, T> {
-    get: Rule<'b, Option<T>>,
-    set: Box<dyn Fn(&mut Ui<'b>, Option<T>) + 'b>,
+pub struct Select<'b, T: 'static> {
+    value: super::Binding<'b, Option<T>>,
     items: Rule<'b, Vec<T>>,
     /// An item's text: its `Display`, or `label_with`'s.
     label: Box<dyn Fn(&Ctx, &T) -> String + 'b>,
@@ -411,39 +419,33 @@ pub struct Select<'b, T> {
     /// A field above the options that filters them.
     searchable: bool,
     /// Whether its list is open, and its search text: the app's when bound.
-    open: Option<super::Bound<'b, bool>>,
-    query: Option<super::Bound<'b, String>>,
-    disabled: Option<Rule<'b, bool>>,
+    open: Option<super::Binding<'b, bool>>,
+    query: Option<super::Binding<'b, String>>,
+    disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<T> Styled for Select<'_, T> {
+impl<T: 'static> Styled for Select<'_, T> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> Select<'b, T> {
+impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> Select<'b, T> {
     /// A select over `value`, its items shown by their `Display`.
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = Option<T>> + ?Sized>(value: &'b H) -> Self {
+    /// A select over `value` (a place, or a [`Binding`](super::Binding):
+    /// `Binding::split(get, set)` for a value that is not an `Option` cell,
+    /// a field of a record), its items shown by their `Display`.
+    pub fn new(value: impl super::IntoBinding<'b, Option<T>>) -> Self {
         Select::labeled(value, |_, item: &T| item.to_string())
-    }
-    /// Shows what `get` gives; choosing calls `set` (a value that is not
-    /// an `Option` cell: a field of a record, `Some` always chosen).
-    pub fn controlled(get: impl Fn(&Ctx) -> Option<T> + 'b, set: impl Fn(&mut Ui<'b>, Option<T>) + 'b) -> Self {
-        Select::controlled_labeled(get, set, |_, item: &T| item.to_string())
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'b> Select<'b, T> {
+impl<'b, T: Clone + PartialEq + 'static> Select<'b, T> {
     /// A select over `value` whose items `label` names (ids shown as
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
-    pub fn labeled<H: craft_reactive::PlaceMut<'static, Value = Option<T>> + ?Sized>(value: &'b H, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
-        Select::controlled_labeled(move |cx: &Ctx| cx[value].clone(), move |cx: &mut Ui<'b>, v: Option<T>| cx[value] = v, label)
-    }
-    /// [`controlled`](Self::controlled) with items named by `label`.
-    pub fn controlled_labeled(get: impl Fn(&Ctx) -> Option<T> + 'b, set: impl Fn(&mut Ui<'b>, Option<T>) + 'b, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
-        Select { get: Box::new(get), set: Box::new(set), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(label), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, id: None, style: StyleRefinement::default() }
+    pub fn labeled(value: impl super::IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(label), disabled_items: None, placeholder: crate::strings::text(&crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
     /// Names items with `label` instead of their `Display`.
     pub fn label_with(mut self, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self { self.label = Box::new(label); self }
@@ -460,24 +462,27 @@ impl<'b, T: Clone + PartialEq + 'b> Select<'b, T> {
     pub fn searchable(mut self, on: bool) -> Self { self.searchable = on; self }
     /// Whether its list is open, kept where the app says: the app reads it,
     /// and writes it to open or close the list.
-    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
     /// The search text of a [`searchable`](Self::searchable) list, kept
     /// where the app says (else it starts empty each time the list opens):
     /// the app reads what is typed, or fills it in.
-    pub fn query(mut self, query: &'b (impl super::Bind<'b, String> + ?Sized)) -> Self { self.query = Some(query.bound()); self }
+    pub fn query(mut self, query: impl super::IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self }
     /// Does not open, or take focus, while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn placeholder(mut self, text: &str) -> Self { self.placeholder = String::from(text); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
-impl<'b, T: Clone + PartialEq + 'b> From<Select<'b, T>> for View<'b> {
+impl<'b, T: Clone + PartialEq + 'static> From<Select<'b, T>> for View<'b> {
     fn from(s: Select<'b, T>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
 }
 
-fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
+fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { get, set, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, id, style } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, id, style } = s;
+    let value = cx.place(value);
+    let get = move |cx: &Ctx| cx[value].clone();
+    let set = move |cx: &mut Ui<'b>, v: Option<T>| cx[value] = v;
     // What the view reads, once each: the choice, the items, whether it is
     // disabled; and what it calls, kept in the scope.
     let (chosen, items, disabled) = (cx.derive(get), cx.derive(items), cx.flag(disabled));
@@ -485,6 +490,8 @@ fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> V
     let set: &'b dyn Fn(&mut Ui<'b>, Option<T>) = cx.alloc(set);
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
     let open = cx.bound_or(open, false);
+    // The app's search text, if it bound one; else each opening starts empty.
+    let bound_query: Option<super::Bound<'b, String>> = bound_query.map(|q| cx.place(q));
     let dismissed_by = cx.input(None::<u64>);
     let anchor = cx.node_ref();
     let this = cx.this();
@@ -632,19 +639,23 @@ numeric!(f64: |v| v, f32: |v| v as f32, i32: |v| libm::round(v) as i32, i64: |v|
 /// (`-1.234,50` in German, `-1,234.50` in English). Emptied, the value is
 /// `None`.
 pub struct NumberInput<'b> {
-    /// The value as the field shows it, and the write of what it reads.
-    get: Rule<'b, Option<f64>>,
-    set: Box<dyn Fn(&mut Ctx, Option<f64>) + 'b>,
+    /// Resolves the value when it mounts: the value as the field shows it,
+    /// and the write of what it reads.
+    resolve: Box<dyn FnOnce(&mut Ui<'b>) -> (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ctx, Option<f64>) + 'b>) + 'b>,
     digits: u8,
     label: Option<String>,
     id: Option<crate::name::NameId>,
 }
 
 impl<'b> NumberInput<'b> {
-    pub fn new<T: Numeric>(value: &'b (impl super::Bind<'b, T> + ?Sized)) -> Self {
-        let value = value.bound();
-        let set = move |cx: &mut Ctx, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
-        NumberInput { get: Box::new(move |cx: &Ctx| cx[value].to_f64()), set: Box::new(set), digits: 2, label: None, id: None }
+    pub fn new<T: Numeric>(value: impl super::IntoBinding<'b, T>) -> Self {
+        let model = value.into_binding();
+        let resolve = move |cx: &mut Ui<'b>| -> (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ctx, Option<f64>) + 'b>) {
+            let value = cx.place(model);
+            let set = move |cx: &mut Ctx, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
+            (Box::new(move |cx: &Ctx| cx[value].to_f64()), Box::new(set))
+        };
+        NumberInput { resolve: Box::new(resolve), digits: 2, label: None, id: None }
     }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
@@ -687,8 +698,9 @@ fn edit_form(value: f64, decimal: char) -> String {
 
 impl<'b> From<NumberInput<'b>> for View<'b> {
     fn from(n: NumberInput<'b>) -> View<'b> {
-        let NumberInput { get, set, digits, label, id } = n;
+        let NumberInput { resolve, digits, label, id } = n;
         crate::rx::view(move |cx| {
+            let (get, set) = resolve(cx);
             let (get, set) = (cx.alloc(get), cx.alloc(set));
             let display = move |v: Option<f64>| v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
             let start = display(get(cx.cx()));

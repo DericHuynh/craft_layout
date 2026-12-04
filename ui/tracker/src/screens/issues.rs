@@ -83,7 +83,7 @@ fn issue_row<'c>(cx: &mut Ui<'c>, store: &'c Store<'c>, item: &'c craft_ui::rx::
         .rounded_md()
         .hover(|s| s.bg(ColorToken::Accent))
         .when_pref(crate::Density::Compact, |s| s.py_1())
-        .child(Checkbox::controlled(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } }).accessibility_label("Select").id(Ids::Pick(id)))
+        .child(Checkbox::new(Binding::split(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } })).accessibility_label("Select").id(Ids::Pick(id)))
         .child(text(move |cx| issue(cx).map(|_| format!("#{id}")).unwrap_or_default()).text_sm().text_color(ColorToken::MutedForeground).w(px(48.0)))
         .item(text(move |cx| issue(cx).map(|i| i.title).unwrap_or_default()).on_click(move |cx| go(cx, store, Route::Issue(id))), |it| it.flex_1())
         .child(text(move |cx| issue(cx).map(|i| i.status.to_string()).unwrap_or_default()).text_sm().w(px(96.0)))

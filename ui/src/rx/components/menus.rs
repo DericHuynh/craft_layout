@@ -87,13 +87,13 @@ impl Default for PopupMenu<'_> {
 }
 
 /// A trigger that opens a menu below it, after the kit's `DropdownMenu`.
-pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Bound<'b, bool>>, id: Option<crate::name::NameId> }
+pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, id: Option<crate::name::NameId> }
 
 impl<'b> DropdownMenu<'b> {
     pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, id: None } }
     /// Whether its menu is open, kept where the app says: the app reads
     /// it, and writes it to open or close the menu.
-    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
@@ -320,7 +320,7 @@ struct Parent<'b> {
 /// An area whose menu opens where it is right-clicked, or from the
 /// keyboard's context-menu key at its corner, after the kit's
 /// `ContextMenu`.
-pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Bound<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for ContextMenu<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -330,7 +330,7 @@ impl<'b> ContextMenu<'b> {
     pub fn new() -> Self { ContextMenu { children: Vec::new(), menu: PopupMenu::new(), open: None, id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says (written `true`
     /// from outside, it opens at the area's corner).
-    pub fn open(mut self, open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
@@ -394,13 +394,13 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
 /// desktop menu bars do: a click opens a menu; while one is open, the
 /// pointer moving onto another title opens that one; in an open menu,
 /// Left and Right open the next menu; Down or Enter on a title opens it.
-pub struct MenuBar<'b> { menus: Vec<(String, PopupMenu<'b>)>, open: Option<super::Bound<'b, Option<usize>>>, id: Option<crate::name::NameId> }
+pub struct MenuBar<'b> { menus: Vec<(String, PopupMenu<'b>)>, open: Option<super::Binding<'b, Option<usize>>>, id: Option<crate::name::NameId> }
 
 impl<'b> MenuBar<'b> {
     pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None } }
     /// Which menu is open (by its place in the bar), kept where the app
     /// says.
-    pub fn open(mut self, open: &'b (impl super::Bind<'b, Option<usize>> + ?Sized)) -> Self { self.open = Some(open.bound()); self }
+    pub fn open(mut self, open: impl super::IntoBinding<'b, Option<usize>>) -> Self { self.open = Some(open.into_binding()); self }
     /// A menu titled `title`.
     pub fn menu(mut self, title: &str, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menus.push((String::from(title), build(PopupMenu::new()))); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }

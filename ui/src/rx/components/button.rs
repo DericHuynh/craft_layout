@@ -40,15 +40,15 @@ pub struct Button<'b> {
     /// A tooltip; an icon button's name.
     tooltip: Option<String>,
     /// While it holds: a spinner in place of the icon, and not clickable.
-    loading: Option<Rule<'b, bool>>,
+    loading: Option<super::Prop<'b, bool>>,
     /// A label that follows cells.
     label_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>,
     variant: ButtonVariant,
     outline: bool,
     size: Size,
     compact: bool,
-    disabled: Option<Rule<'b, bool>>,
-    selected: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
+    selected: Option<super::Prop<'b, bool>>,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b>>,
     /// A part of its component (`<id> / Part::..`).
     part: Option<crate::name::Part>,
@@ -93,7 +93,7 @@ impl<'b> Button<'b> {
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.icon = Some(crate::components::Glyph::of(&icon)); self }
     /// While `f` holds, a spinner in place of its icon, and it does not
     /// click (an action in flight).
-    pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
+    pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(super::Prop::Rule(Box::new(f))); self }
     /// A label that follows cells: `label_with(|cx| t(if cx[more] { Less } else { More }))`.
     pub fn label_with(mut self, f: impl Fn(&Ctx) -> String + 'b) -> Self { self.label_with = Some(Box::new(f)); self }
     /// A chevron after the label: the button opens a menu.
@@ -110,9 +110,9 @@ impl<'b> Button<'b> {
     pub fn compact(mut self) -> Self { self.compact = true; self }
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
     /// Disabled while `f` holds: not clickable, styled and announced so.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// Selected while `f` holds (a toggle, the chosen option).
-    pub fn selected(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.selected = Some(Box::new(f)); self }
+    pub fn selected(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
@@ -180,10 +180,10 @@ impl<'b> From<Button<'b>> for View<'b> {
 
 /// A button that stays pressed while a cell is true, after the kit's
 /// `Toggle`: a ghost button, selected while on.
-pub struct Toggle<'b> { button: Button<'b>, checked: super::Bound<'b, bool> }
+pub struct Toggle<'b> { button: Button<'b>, checked: super::Binding<'b, bool> }
 
 impl<'b> Toggle<'b> {
-    pub fn new(checked: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { Toggle { button: Button::new("").ghost(), checked: checked.bound() } }
+    pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self { Toggle { button: Button::new("").ghost(), checked: checked.into_binding() } }
     pub fn label(mut self, text: &str) -> Self { self.button.label = String::from(text); self }
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.button.message = Some(crate::rx::msg(message).into()); self }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
@@ -193,17 +193,19 @@ impl<'b> Toggle<'b> {
 
 impl<'b> From<Toggle<'b>> for View<'b> {
     fn from(t: Toggle<'b>) -> View<'b> {
-        let checked = t.checked;
-        t.button.selected(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; }).into()
+        crate::rx::view(move |cx| {
+            let checked = cx.place(t.checked);
+            t.button.selected(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; }).into()
+        })
     }
 }
 
 /// Buttons joined edge to edge, after the kit's `ButtonGroup`; with
 /// `options`, a choice of one value of the app's type `V` held in a cell,
 /// the chosen button selected.
-pub struct ButtonGroup<'b, V> {
+pub struct ButtonGroup<'b, V: 'static> {
     buttons: Vec<(Option<V>, Button<'b>)>,
-    selected: Option<(Rule<'b, V>, Box<dyn Fn(&mut Ui<'b>, V) + 'b>)>,
+    selected: Option<super::Binding<'b, V>>,
     variant: Option<ButtonVariant>,
     outline: bool,
     compact: bool,
@@ -211,18 +213,15 @@ pub struct ButtonGroup<'b, V> {
     style: StyleRefinement,
 }
 
-impl<V> Styled for ButtonGroup<'_, V> {
+impl<V: 'static> Styled for ButtonGroup<'_, V> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> ButtonGroup<'b, V> {
+impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), selected: None, variant: None, outline: false, compact: false, id: None, style: StyleRefinement::default() } }
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
-    pub fn selected<H: craft_reactive::PlaceMut<'static, Value = V> + ?Sized>(mut self, cell: &'b H) -> Self {
-        self.selected = Some((Box::new(move |cx: &Ctx| cx[cell].clone()), Box::new(move |cx: &mut Ui<'b>, v: V| cx[cell] = v)));
-        self
-    }
+    pub fn selected(mut self, value: impl super::IntoBinding<'b, V>) -> Self { self.selected = Some(value.into_binding()); self }
     pub fn primary(mut self) -> Self { self.variant = Some(ButtonVariant::Primary); self }
     pub fn ghost(mut self) -> Self { self.variant = Some(ButtonVariant::Ghost); self }
     pub fn outline(mut self) -> Self { self.outline = true; self }
@@ -230,16 +229,20 @@ impl<'b, V: Clone + PartialEq + 'b> ButtonGroup<'b, V> {
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> Default for ButtonGroup<'b, V> {
+impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> From<ButtonGroup<'b, V>> for View<'b> {
+impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
     fn from(g: ButtonGroup<'b, V>) -> View<'b> {
         let ButtonGroup { buttons, selected, variant, outline, compact, id, style } = g;
         crate::rx::view(move |cx| {
             // The chosen value, read by every option's button; and its setter.
-            let selected = selected.map(|(get, set)| (cx.derive(get), &*cx.alloc(set)));
+            let selected = selected.map(|model| {
+                let value = cx.place(model);
+                let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| cx[value] = v);
+                (cx.derive(move |cx| cx[value].clone()), set)
+            });
             let count = buttons.len();
             let mut row = crate::rx::row().items_center();
             for (index, (value, mut button)) in buttons.into_iter().enumerate() {

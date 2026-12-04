@@ -20,20 +20,116 @@ use alloc::rc::Rc;
 /// without an `Rc` or a clone, and the rule runs once per change.
 pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx) -> T + 'b>;
 
-/// A yes-or-no prop as the view reads it: unset (never, and no cell) or a
-/// cell of this scope. `Copy`, so any number of closures read it.
+/// An option as a component keeps it until it mounts: a value, or a rule
+/// that follows cells. Builders take rules (`.disabled(move |cx| cx[busy])`,
+/// so closures infer their argument); a component may also keep a value.
+pub(crate) enum Prop<'b, T> {
+    #[allow(dead_code)]
+    Const(T),
+    Rule(Rule<'b, T>),
+}
+
+/// A prop as the view reads it: a value of this scope or a cell of it.
+/// `Copy`, so any number of closures read it.
+pub(crate) enum Val<'b, T: 'static> {
+    Const(&'b T),
+    Cell(&'b craft_reactive::Derived<'static, T>),
+}
+
+impl<T: 'static> Clone for Val<'_, T> { fn clone(&self) -> Self { *self } }
+impl<T: 'static> Copy for Val<'_, T> {}
+
+impl<'b, T: 'static> Val<'b, T> {
+    /// Its value now (in a rule, tracked).
+    #[inline]
+    pub(crate) fn get<'a>(self, cx: &'a Ctx) -> &'a T where 'b: 'a {
+        match self { Val::Const(v) => v, Val::Cell(cell) => &cx[cell] }
+    }
+}
+
+/// A yes-or-no prop as the view reads it: unset (never) or a value or cell
+/// of this scope. `Copy`, so any number of closures read it.
 #[derive(Clone, Copy)]
-pub(crate) struct Flag<'b>(Option<&'b craft_reactive::Derived<'static, bool>>);
+pub(crate) struct Flag<'b>(Option<Val<'b, bool>>);
 
 impl<'b> Flag<'b> {
     /// Whether it holds now.
     #[inline]
-    pub(crate) fn holds(self, cx: &Ctx) -> bool { self.0.is_some_and(|cell| cx[cell]) }
+    pub(crate) fn holds(self, cx: &Ctx) -> bool { self.0.is_some_and(|v| *v.get(cx)) }
 }
 
 impl<'b> Ui<'b> {
-    /// `rule` as a [`Flag`]: a cell when set, nothing when not.
-    pub(crate) fn flag(&mut self, rule: Option<Rule<'b, bool>>) -> Flag<'b> { Flag(rule.map(|rule| self.derive(rule))) }
+    /// `prop` as the view reads it: a value kept in this scope, or a cell
+    /// its rule computes.
+    pub(crate) fn val<T: PartialEq + 'static>(&mut self, prop: Prop<'b, T>) -> Val<'b, T> {
+        match prop { Prop::Const(v) => Val::Const(self.alloc(v)), Prop::Rule(rule) => Val::Cell(self.derive(rule)) }
+    }
+    /// `prop` as a [`Flag`]: nothing when unset.
+    pub(crate) fn flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p))) }
+}
+
+/// Where a component keeps a value it shows and changes (a checkbox's
+/// state, a menu's openness, a field's text): its own cell starting at a
+/// value, a place the app owns, or a getter and a setter.
+pub enum Binding<'b, T: 'static> {
+    /// Its own cell, starting at this value.
+    Own(T),
+    /// A place the app owns: an input, a model's field, an entry, a lens.
+    Place(Bound<'b, T>),
+    /// Read through `get`, written through `set`: the app decides what a
+    /// change does (keeps it, refuses it, writes something else).
+    Split(Rule<'b, T>, Box<dyn Fn(&mut Ui<'b>, T) + 'b>),
+}
+
+impl<'b, T: 'static> Binding<'b, T> {
+    /// Its own cell, starting at `value`.
+    pub fn own(value: T) -> Self { Binding::Own(value) }
+    /// Read through `get`, written through `set`
+    /// (`Binding::split(move |cx| cx[task].done, move |cx, v| cx[task].done = v)`).
+    pub fn split(get: impl Fn(&Ctx) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self { Binding::Split(Box::new(get), Box::new(set)) }
+}
+
+/// What a value-taking component accepts: a writable place of `T` (an
+/// input, a model's field, an entry, a lens), or a [`Binding`].
+pub trait IntoBinding<'b, T: 'static> {
+    fn into_binding(self) -> Binding<'b, T>;
+}
+
+impl<'b, T: 'static, H: Bind<'b, T> + ?Sized> IntoBinding<'b, T> for &'b H {
+    #[inline]
+    fn into_binding(self) -> Binding<'b, T> { Binding::Place(self.bound()) }
+}
+
+impl<'b, T: 'static> IntoBinding<'b, T> for Binding<'b, T> {
+    #[inline]
+    fn into_binding(self) -> Binding<'b, T> { self }
+}
+
+impl<'b> Ui<'b> {
+    /// `model` as a place the component reads and writes. A split model is
+    /// a cell of this scope kept in step with it: the getter's changes come
+    /// in, the component's writes go out through the setter, and if the
+    /// setter refuses (the getter does not follow), the cell goes back to
+    /// what the getter says.
+    pub(crate) fn place<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> Bound<'b, T> {
+        match model {
+            Binding::Own(start) => self.input(start),
+            Binding::Place(place) => place,
+            Binding::Split(get, set) => {
+                let get: &'b dyn Fn(&Ctx) -> T = self.alloc(get);
+                let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
+                let cell = self.input(get(self.cx()));
+                self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
+                self.effect(move |cx| cx[cell].clone(), move |cx, v| {
+                    if get(cx.cx()) == v { return; }
+                    set(cx, v);
+                    let now = get(cx.cx());
+                    if cx[cell] != now { cx[cell] = now; }
+                });
+                cell
+            }
+        }
+    }
 }
 
 /// A piece of a component's state where the app keeps it: an input, a
@@ -63,8 +159,8 @@ impl<'b, T: 'static> Bind<'b, T> for dyn craft_reactive::PlaceMut<'static, Value
 impl<'b> Ui<'b> {
     /// `given`, or a cell of this scope starting at `start`: a component's
     /// state, the app's when it bound it, else the component's own.
-    pub(crate) fn bound_or<T: 'static>(&mut self, given: Option<Bound<'b, T>>, start: T) -> Bound<'b, T> {
-        match given { Some(place) => place, None => self.input(start) }
+    pub(crate) fn bound_or<T: PartialEq + Clone + 'static>(&mut self, given: Option<Binding<'b, T>>, start: T) -> Bound<'b, T> {
+        match given { Some(model) => self.place(model), None => self.input(start) }
     }
 }
 

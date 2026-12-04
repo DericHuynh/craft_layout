@@ -138,7 +138,7 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         .hover(|s| s.bg(ColorToken::Accent))
         .when_pref(Density::Compact, |s| s.py_0p5())
         .child(
-            Checkbox::controlled(move |cx| cx[item].done, move |cx, done| cx[item].done = done)
+            Checkbox::new(Binding::split(move |cx| cx[item].done, move |cx, done| cx[item].done = done))
                 .accessibility_label("Done")
                 .id(Ids::Done(id)),
         )

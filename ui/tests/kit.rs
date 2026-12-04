@@ -110,11 +110,11 @@ mod checkbox {
                 .id(Ids::Parent)
                 .p_4()
                 .on_click(move |_| bump(&p))
-                .child(Checkbox::controlled(move |cx| cx[on], move |cx, value| {
+                .child(Checkbox::new(Binding::split(move |cx| cx[on], move |cx, value| {
                     bump(&t);
                     c.set(value);
                     cx[on] = value;
-                }).id(Ids::Check).label("Accept terms").disabled(move |_| disabled))
+                })).id(Ids::Check).label("Accept terms").disabled(move |_| disabled))
                 .into()
         });
         Choice { checked, toggles, parent, app }
@@ -399,7 +399,7 @@ mod checkbox_base {
     fn indeterminate_activation_becomes_checked() {
         let reported = Rc::new(Cell::new(None::<bool>));
         let r = reported.clone();
-        let mut app = Harness::rx(300.0, 100.0, move |_| Checkbox::controlled(|_| false, move |_, on| r.set(Some(on))).id(Ids::All).label("Select all").indeterminate(|_| true).into());
+        let mut app = Harness::rx(300.0, 100.0, move |_| Checkbox::new(Binding::split(|_| false, move |_, on| r.set(Some(on)))).id(Ids::All).label("Select all").indeterminate(|_| true).into());
         assert_eq!(node(&app, Role::Checkbox).checked, Some(false), "mixed is not reported as checked");
         assert!(format!("{:?}", app.paint().ops).contains(IconName::Minus.path()));
         app.click("Select all");
@@ -410,9 +410,9 @@ mod checkbox_base {
     fn accessibility_exposes_role_label_and_all_toggle_states() {
         let app = Harness::rx(300.0, 200.0, |_| {
             column()
-                .child(Checkbox::controlled(|_| false, |_, _| {}).id(Ids::A).label("Off"))
-                .child(Checkbox::controlled(|_| true, |_, _| {}).id(Ids::B).label("On"))
-                .child(Checkbox::controlled(|_| false, |_, _| {}).id(Ids::C).label("Disabled").disabled(|_| true))
+                .child(Checkbox::new(Binding::split(|_| false, |_, _| {})).id(Ids::A).label("Off"))
+                .child(Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::B).label("On"))
+                .child(Checkbox::new(Binding::split(|_| false, |_, _| {})).id(Ids::C).label("Disabled").disabled(|_| true))
                 .into()
         });
         let boxes = nodes(&app, Role::Checkbox);
@@ -423,7 +423,7 @@ mod checkbox_base {
     #[test]
     fn controlled_state_and_styling_are_application_owned() {
         // A setter that ignores the click: it stays.
-        let mut app = Harness::rx(300.0, 100.0, |_| Checkbox::controlled(|_| true, |_, _| {}).id(Ids::C).label("Controlled").into());
+        let mut app = Harness::rx(300.0, 100.0, |_| Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::C).label("Controlled").into());
         app.click("Controlled");
         assert_eq!(node(&app, Role::Checkbox).checked, Some(true));
     }

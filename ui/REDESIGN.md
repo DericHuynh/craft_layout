@@ -160,8 +160,8 @@ Env<'b>)`.
 The framework becomes seven concepts, each with one way in. Every current
 API maps to one of them (section 5).
 
-1. **Values** — `Prop<T>` and `Model<T>`: what any option reads and any
-   control writes.
+1. **Values** — rule options and `Binding<T>`: what any option reads and
+   any control shows and writes.
 2. **Text** — one `Text` type for everything a person reads.
 3. **Regions** — one `For`/`Show` family with modifiers.
 4. **Elements** — one builder: `.style`, `.when`, `.on`, `.place`.
@@ -172,55 +172,54 @@ API maps to one of them (section 5).
 The renderer's service interface moves out of the app's view (section
 3.8), and the reactive surface becomes one (section 3.9).
 
-### 3.1 Values: `Prop` and `Model` (F1, F10)
+### 3.1 Values: rules and `Binding` (F1, F10)
 
-A read-only option takes `impl Into<Prop<'b, T>>`:
+*Built 2026-12-03, changed from the first draft.* The draft had every
+read-only option take `impl Into<Prop<'b, T>>`, a value or a rule. Rust
+cannot do that well: a closure's parameter types are inferred only from a
+direct `Fn` bound, so behind `impl IntoProp<bool>` every
+`.disabled(move |cx| ..)` would need `move |cx: &Ctx|`. Rules are the
+common case, so options that can change keep taking `impl Fn(&Ctx) -> T`
+(a constant is `|_| true`), and `Prop` is the components' internal form
+(a value or a rule, resolved to a value or a cell when it mounts).
+
+A value a control shows and changes takes `impl IntoBinding<'b, T>`: a
+writable place (an input, a model's field, an entry, a lens), or a
+`Binding`:
 
 ```rust
-pub enum Prop<'b, T> {
-    Const(T),                              // Button::new().label(M::Save)
-    Rule(Box<dyn Fn(&Ctx) -> T + 'b>),     // .disabled(move |cx| cx[busy])
-    Place(Bound<'b, T>),                   // .disabled(model.locked)
+pub enum Binding<'b, T> {
+    Own(T),                                                // its own cell
+    Place(Bound<'b, T>),                                   // the app's place
+    Split(Rule<'b, T>, Box<dyn Fn(&mut Ui<'b>, T) + 'b>),  // read here, write there
 }
 ```
 
-with `From<T>`, `From<F: Fn(&Ctx) -> T>` and `From<&impl Place<Value = T>>`.
-A value a control writes takes `impl Into<Model<'b, T>>`:
+It is `Binding`, not `Model`, because `rx::Model` is the trait behind
+`model!`. When the component mounts, `cx.place(binding)` makes it a
+`Bound` (the erased place components already used), so component bodies
+did not change: a split binding is a cell of the component's scope kept in
+step by two effects, and if the setter refuses a value (the getter does
+not follow), the cell goes back to what the getter says.
 
-```rust
-pub enum Model<'b, T> {
-    Own(T),                                // its own cell, starting at T
-    Place(Bound<'b, T>),                   // an input, a field, an entry, a lens
-    Split(Prop<'b, T>, Box<dyn Fn(&mut Ui<'b>, T) + 'b>), // read here, write there
-}
-```
-
-Before:
+Before and after:
 
 ```rust
 Checkbox::controlled(move |cx| cx[s].done, move |cx, v| cx[s].done = v)
 Select::controlled_labeled(get, set, label)
-Slider::new(volume).range(0.0, 100.0)          // range cannot follow a cell
+// now
+Checkbox::new(Binding::split(move |cx| cx[s].done, move |cx, v| cx[s].done = v))
+Select::labeled(Binding::split(get, set), label)
 ```
 
-After:
-
-```rust
-Checkbox::new(Model::split(move |cx| cx[s].done, move |cx, v| cx[s].done = v))
-Select::new(value).item_label(label)
-Slider::new(volume).range(move |cx| (0.0, cx[limit]))
-```
-
-Replaces: `controlled`, `labeled`, `controlled_labeled`, `label_with`,
-`bound_or`, every per-component choice between `bool` and `Fn -> bool`.
-`Bind`/`Bound` stay as what `Model::Place` holds. Cost: a `Prop` is an
-enum, and a `Const` never builds a rule, so constant options cost what
-they cost now.
-
-New: every option of every component can follow a cell (a slider whose
-range is computed, a dialog whose title is a record's name, a toolbar
-disabled by a mode); a component author writes one option type, not three
-constructors.
+Replaced: `controlled` (on `Checkbox`, `Switch`, `Select`),
+`controlled_labeled`, the place-only constructors of `Checkbox`, `Switch`,
+`Select`, `RadioGroup`, `Slider`, `Rating`, `Stepper`, `OtpInput`,
+`TabBar`, `Accordion`, `Pagination`, `Collapsible`, `Dialog`, `Sheet`,
+`AlertDialog`, `Toggle`, `NumberInput`, `TextInput`,
+`ButtonGroup::selected`, and the optional bindings (`.open`, `.query`,
+`.hovered`, `.caret`, `.anchor`). Every one now takes a place or a
+`Binding`, so any of them can be owned, bound, or split.
 
 ### 3.2 Text (F2)
 
@@ -459,7 +458,7 @@ pub trait Control<'b>: Sized {
     fn common(&mut self) -> &mut Common<'b>;   // id, part, node_ref, disabled, label,
                                                // description, tooltip, size, variant
     fn id(mut self, k: impl Names<kind::Id>) -> Self { self.common().id = Some(k.intern()); self }
-    fn disabled(mut self, p: impl Into<Prop<'b, bool>>) -> Self { .. }
+    fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { .. }
     fn label(mut self, t: impl Into<Text<'b>>) -> Self { .. }
     // ...
 }
@@ -552,7 +551,7 @@ lifetime (section 6).
 
 | Today | Becomes | Kept by |
 |---|---|---|
-| `Bind`, `Bound`, `bound_or`, `controlled`, `labeled`, `controlled_labeled`, `label_with`, closure-or-value options | `Prop`, `Model` | 3.1 |
+| `Bind`, `Bound`, `bound_or`, `controlled`, `labeled`, `controlled_labeled` | `IntoBinding`, `Binding` (options stay rules) | 3.1 |
 | `text`, `msg`, `msg_part`, `msg_styled`, `msg_text`, `label`, `text_spans`, `span`, `view::msg`, `view::msg_part`, `Label`, `Caption`, `selectable_text`; builder `label`/`message`/`accessibility_label`/`description`/`title`/`placeholder` | `Text` and `text(..)`; one builder method per role; `selectable_text` as `text(..).selectable()` | 3.2 |
 | `show`, `when`, `errored`, `presence`, `switch`, `Switch`, `Collapsible`'s body | `show(..)`, `switch(..)` with `.presence` | 3.3 |
 | `each`, `keyed`, `each_of`, `repeat`, `Element::each`, `virtual_list`, `virtual_list_by`, `Row`, `EntryRow`, `Ui::{keyed, filter, sort_by, first, select}` | `for_each(source)` with `.key`, `.virtualized`, `.presence`, `.empty`; sources unchanged | 3.3 |
@@ -595,9 +594,8 @@ named style methods.
    logical parent, not the overlay layer it draws in, as React's portals
    do.
 
-5. **`Prop::Rule` stays boxed (3.1).** Boxing a rule option costs little
-   (measured earlier: one indirect call per run, within noise), so options
-   keep the box for now.
+5. **Rule options stay boxed (3.1).** Boxing a rule option costs little
+   (measured earlier: one indirect call per run, within noise).
 
 ## 7. Order of work
 
@@ -625,8 +623,9 @@ framework is never half-moved:
 3. **`Names<K>`** (3.6): one trait and a sweep of `impl IdKey for ..`.
    *Done 2026-12-03:* `name::Names<K>` with `name::kind::*`, both in the
    prelude; every impl and bound rewritten.
-4. **`Prop` and `Model`** (3.1), then **`Control`** (3.7) on top, component
-   by component; `library_state.rs` already covers binding from outside.
+4. **`Binding`** (3.1), then **`Control`** (3.7) on top, component by
+   component; `library_state.rs` already covers binding from outside.
+   *`Binding` done 2026-12-03* (see 3.1 for why options stay rules).
 5. **`Text`** (3.2): with the identity test switched from scanning pages
    to checking types.
 6. **Environment** (3.5): theme first (already reactive through

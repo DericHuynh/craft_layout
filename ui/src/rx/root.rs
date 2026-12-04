@@ -142,7 +142,7 @@ pub fn pref(cx: &Ctx, key: impl crate::name::Names<crate::name::kind::Pref>) -> 
 }
 
 /// Whether the window's theme is dark, tracked: a rule reading it follows
-/// theme changes (`Switch::controlled(|cx| dark(cx), |_, on| set_dark(on))`).
+/// theme changes (`Switch::new(crate::rx::components::Binding::split(|cx| dark(cx), |_))`).
 pub fn dark(cx: &Ctx) -> bool {
     super::env::track(cx, super::env::Env::Theme);
     crate::theme::theme().dark

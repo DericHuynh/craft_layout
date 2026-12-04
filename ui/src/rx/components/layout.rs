@@ -57,10 +57,9 @@ enum TabContent<'b> { Text(String), View(View<'b>), Icon(crate::components::Icon
 /// A bar of tabs choosing one value of the app's type `V`, after the kit's
 /// `TabBar`: Left, Right, Home and End move the choice and focus, skipping
 /// disabled tabs; the chosen tab is the bar's one Tab stop.
-pub struct TabBar<'b, V> {
+pub struct TabBar<'b, V: 'static> {
     tabs: Vec<(V, TabContent<'b>, bool)>,
-    get: Rule<'b, V>,
-    set: Box<dyn Fn(&mut Ui<'b>, V) + 'b>,
+    value: super::Binding<'b, V>,
     variant: crate::components::TabVariant,
     /// Before and after the tabs, in the bar.
     prefix: Option<View<'b>>,
@@ -69,13 +68,13 @@ pub struct TabBar<'b, V> {
     style: StyleRefinement,
 }
 
-impl<V> Styled for TabBar<'_, V> {
+impl<V: 'static> Styled for TabBar<'_, V> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> TabBar<'b, V> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = V> + ?Sized>(selected: &'b H) -> Self {
-        TabBar { tabs: Vec::new(), get: Box::new(move |cx: &Ctx| cx[selected].clone()), set: Box::new(move |cx: &mut Ui<'b>, v: V| cx[selected] = v), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
+impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
+    pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
+        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
     }
     pub fn tab(mut self, value: V, label: &str) -> Self { self.tabs.push((value, TabContent::Text(String::from(label)), false)); self }
     /// Shown in the bar before the tabs.
@@ -95,13 +94,17 @@ impl<'b, V: Clone + PartialEq + 'b> TabBar<'b, V> {
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> From<TabBar<'b, V>> for View<'b> {
+impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
     fn from(bar: TabBar<'b, V>) -> View<'b> { crate::rx::view(move |cx| tab_bar(cx, bar)) }
 }
 
-fn tab_bar<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -> View<'b> {
+fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -> View<'b> {
     use crate::looks::{TabPart, TabsOptions};
-    let TabBar { tabs, get, set, variant, prefix, suffix, id, style } = bar;
+    let TabBar { tabs, value, variant, prefix, suffix, id, style } = bar;
+    let value = cx.place(value);
+    let get = move |cx: &Ctx| cx[value].clone();
+    let set = move |cx: &mut Ui<'b>, v: V| cx[value] = v;
+    
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
     let tab_look = look(TabPart::Tab);
     let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, _, _)| v.clone()).collect::<Vec<V>>());
@@ -165,7 +168,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -
 /// Content shown while a cell is true, under a trigger, after the kit's
 /// `Collapsible`. The content is built in its own scope while open.
 pub struct Collapsible<'b> {
-    open: super::Bound<'b, bool>,
+    open: super::Binding<'b, bool>,
     trigger: Option<View<'b>>,
     content: Option<Part<'b>>,
     style: StyleRefinement,
@@ -176,7 +179,7 @@ impl Styled for Collapsible<'_> {
 }
 
 impl<'b> Collapsible<'b> {
-    pub fn new(open: &'b (impl super::Bind<'b, bool> + ?Sized)) -> Self { Collapsible { open: open.bound(), trigger: None, content: None, style: StyleRefinement::default() } }
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, content: None, style: StyleRefinement::default() } }
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }
@@ -185,6 +188,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
     fn from(c: Collapsible<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
             let Collapsible { open, trigger, content, style } = c;
+            let open = cx.place(open);
             let content = cx.alloc(content);
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
@@ -259,22 +263,21 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
 /// `Accordion`. Which are open is a cell of values of the app's type `V`;
 /// one at a time unless `multiple`. Each open body is built in its own
 /// scope.
-pub struct Accordion<'b, V> {
-    get: Rule<'b, Vec<V>>,
-    set: Box<dyn Fn(&mut Ui<'b>, Vec<V>) + 'b>,
+pub struct Accordion<'b, V: 'static> {
+    value: super::Binding<'b, Vec<V>>,
     sections: Vec<(V, String, bool, Option<Part<'b>>)>,
     multiple: bool,
     bordered: bool,
     style: StyleRefinement,
 }
 
-impl<V> Styled for Accordion<'_, V> {
+impl<V: 'static> Styled for Accordion<'_, V> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> Accordion<'b, V> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = Vec<V>> + ?Sized>(open: &'b H) -> Self {
-        Accordion { get: Box::new(move |cx: &Ctx| cx[open].clone()), set: Box::new(move |cx: &mut Ui<'b>, v: Vec<V>| cx[open] = v), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
+impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
+    pub fn new(open: impl super::IntoBinding<'b, Vec<V>>) -> Self {
+        Accordion { value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
     }
     pub fn section(mut self, value: V, title: &str, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, String::from(title), false, Some(Box::new(content)))); self }
     pub fn disabled_section(mut self, value: V, title: &str) -> Self { self.sections.push((value, String::from(title), true, None)); self }
@@ -282,11 +285,15 @@ impl<'b, V: Clone + PartialEq + 'b> Accordion<'b, V> {
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
 }
 
-impl<'b, V: Clone + PartialEq + 'b> From<Accordion<'b, V>> for View<'b> {
+impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
     fn from(a: Accordion<'b, V>) -> View<'b> {
         crate::rx::view(move |cx| {
             use crate::looks::{AccordionOptions, AccordionPart};
-            let Accordion { get, set, sections, multiple, bordered, style } = a;
+            let Accordion { value, sections, multiple, bordered, style } = a;
+            let value = cx.place(value);
+            let get = move |cx: &Ctx| cx[value].clone();
+            let set = move |cx: &mut Ui<'b>, v: Vec<V>| cx[value] = v;
+            
             let (open, set) = (cx.derive(get), cx.alloc(set));
             let look = |part| kit::<crate::looks::Accordion>(&AccordionOptions { bordered, part });
             let header_look = look(AccordionPart::Header);
@@ -328,8 +335,7 @@ impl<'b, V: Clone + PartialEq + 'b> From<Accordion<'b, V>> for View<'b> {
 /// current page (from 1), after the kit's `Pagination`. Long runs of pages
 /// fold into an ellipsis that jumps to the nearest hidden page.
 pub struct Pagination<'b> {
-    get: Rule<'b, usize>,
-    set: Box<dyn Fn(&mut Ui<'b>, usize) + 'b>,
+    value: super::Binding<'b, usize>,
     total_pages: usize,
     visible_pages: usize,
     label: Option<String>,
@@ -343,8 +349,8 @@ impl Styled for Pagination<'_> {
 }
 
 impl<'b> Pagination<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = usize> + ?Sized>(page: &'b H, total_pages: usize) -> Self {
-        Pagination { get: Box::new(move |cx: &Ctx| cx[page]), set: Box::new(move |cx: &mut Ui<'b>, v: usize| cx[page] = v), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
+    pub fn new(page: impl super::IntoBinding<'b, usize>, total_pages: usize) -> Self {
+        Pagination { value: page.into_binding(), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
     }
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
@@ -367,7 +373,11 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         // chosen from the keyboard is gone after its jump.
         let focus_to: &'b craft_reactive::Input<'static, Option<usize>> = cx.input(None);
         use crate::strings::{KitMessage, text as msg};
-        let Pagination { get, set, total_pages, visible_pages, label: name, compact, id, style } = p;
+        let Pagination { value, total_pages, visible_pages, label: name, compact, id, style } = p;
+        let value = cx.place(value);
+        let get = move |cx: &Ctx| cx[value].clone();
+        let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
+        
         let state = cx.derive(move |cx| PaginationState::new(get(cx), total_pages).visible_pages(visible_pages));
         let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
         let nav = |previous: bool| {

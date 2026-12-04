@@ -46,13 +46,9 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
                 .into()
         }))
         .child(grid().grid_cols(3).gap_4()
-            .child(field("Status", Select::controlled(move |cx| Some(cx[entry].status), move |cx, s| if let Some(s) = s { cx[entry].status = s }).items(Status::ALL).id(Ids::DetailStatus)))
-            .child(field("Priority", Select::controlled(move |cx| Some(cx[entry].priority), move |cx, p| if let Some(p) = p { cx[entry].priority = p }).items(Priority::ALL).id(Ids::DetailPriority)))
-            .child(field("Assignee", Select::controlled_labeled(
-                move |cx| cx[entry].assignee,
-                move |cx, a| cx[entry].assignee = a,
-                move |cx, id| person_name(cx, store, id),
-            ).items(people).placeholder("Unassigned").id(Ids::DetailAssignee))))
+            .child(field("Status", Select::new(Binding::split(move |cx| Some(cx[entry].status), move |cx, s| if let Some(s) = s { cx[entry].status = s })).items(Status::ALL).id(Ids::DetailStatus)))
+            .child(field("Priority", Select::new(Binding::split(move |cx| Some(cx[entry].priority), move |cx, p| if let Some(p) = p { cx[entry].priority = p })).items(Priority::ALL).id(Ids::DetailPriority)))
+            .child(field("Assignee", Select::labeled(Binding::split(move |cx| cx[entry].assignee, move |cx, a| cx[entry].assignee = a), move |cx, id| person_name(cx, store, id)).items(people).placeholder("Unassigned").id(Ids::DetailAssignee))))
         .child(text(move |cx| cx[entry].description.clone()).text_color(ColorToken::MutedForeground))
         .child(label("Comments").font_semibold())
         .each(move |cx| 0..cx[entry].comments.len(), |i| *i, move |Row { cx, item, .. }| {

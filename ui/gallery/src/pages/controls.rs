@@ -238,11 +238,11 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let size = cx.input(Some(1usize));
     let mut group = rx::div().pl_6().gap_2();
     for (i, label) in NOTIFY.into_iter().enumerate() {
-        group = group.child(Checkbox::controlled(move |cx| cx[picked][i], move |cx, on| cx[picked][i] = on).message(label));
+        group = group.child(Checkbox::new(Binding::split(move |cx| cx[picked][i], move |cx, on| cx[picked][i] = on)).message(label));
     }
     card()
         .child(card_title(M::Choices, caption(rx::text(move |cx| t(M::OnCount(cx[picked].iter().filter(|&&on| on).count()))))))
-        .child(Checkbox::controlled(all, move |cx, on| cx[picked] = [on; 3]).id(Ids::NotifyAll).message(M::AllNotifications)
+        .child(Checkbox::new(Binding::split(all, move |cx, on| cx[picked] = [on; 3])).id(Ids::NotifyAll).message(M::AllNotifications)
             .indeterminate(move |cx| cx[picked].iter().any(|&on| on) && !all(cx)))
         .child(group)
         .child(Separator::horizontal())

@@ -9,11 +9,10 @@ use super::*;
 /// and with focus Left and Right (or Down and Up) step it, Home and End go
 /// to 0 and the maximum. Assistive technology hears a slider, "3 of 5".
 pub struct Rating<'b> {
-    get: Rule<'b, usize>,
-    set: Box<dyn Fn(&mut Ui<'b>, usize) + 'b>,
-    hovered: Option<super::Bound<'b, usize>>,
+    value: super::Binding<'b, usize>,
+    hovered: Option<super::Binding<'b, usize>>,
     max: usize,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     color: Option<crate::style::Color>,
     label: Option<String>,
     id: Option<crate::name::NameId>,
@@ -25,17 +24,17 @@ impl Styled for Rating<'_> {
 }
 
 impl<'b> Rating<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = usize> + ?Sized>(value: &'b H) -> Self {
-        Rating { get: Box::new(move |cx: &Ctx| cx[value]), set: Box::new(move |cx: &mut Ui<'b>, v| cx[value] = v), hovered: None, max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
+    pub fn new(value: impl super::IntoBinding<'b, usize>) -> Self {
+        Rating { value: value.into_binding(), hovered: None, max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
     }
     /// The star the pointer is over (1-based; 0 when none), the preview it
     /// shows, kept where the app says: to show what a click would give
     /// ("4 of 5: Very good") beside it.
-    pub fn hovered(mut self, star: &'b (impl super::Bind<'b, usize> + ?Sized)) -> Self { self.hovered = Some(star.bound()); self }
+    pub fn hovered(mut self, star: impl super::IntoBinding<'b, usize>) -> Self { self.hovered = Some(star.into_binding()); self }
     /// How many stars (5 unless set).
     pub fn max(mut self, max: usize) -> Self { self.max = max; self }
     /// Takes no pointer, keys or focus while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// The color of chosen stars (the theme's yellow unless set).
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
     /// Its accessible name ("Your rating").
@@ -45,8 +44,11 @@ impl<'b> Rating<'b> {
 
 impl<'b> From<Rating<'b>> for View<'b> {
     fn from(r: Rating<'b>) -> View<'b> {
-        let Rating { get, set, hovered, max, disabled, color, label, id, style } = r;
+        let Rating { value, hovered, max, disabled, color, label, id, style } = r;
         crate::rx::view(move |cx| {
+            let value = cx.place(value);
+            let get = move |cx: &Ctx| cx[value].clone();
+            let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
             use crate::keymap::KitAction;
             use crate::looks::RatingPart;
             let max_now = max;
@@ -119,10 +121,9 @@ impl Step {
 /// [`vertical`](Self::vertical).
 pub struct Stepper<'b> {
     steps: Vec<Step>,
-    get: Rule<'b, usize>,
-    set: Box<dyn Fn(&mut Ui<'b>, usize) + 'b>,
+    value: super::Binding<'b, usize>,
     vertical: bool,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -132,22 +133,26 @@ impl Styled for Stepper<'_> {
 }
 
 impl<'b> Stepper<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = usize> + ?Sized>(current: &'b H) -> Self {
-        Stepper { steps: Vec::new(), get: Box::new(move |cx: &Ctx| cx[current]), set: Box::new(move |cx: &mut Ui<'b>, v| cx[current] = v), vertical: false, disabled: None, id: None, style: StyleRefinement::default() }
+    pub fn new(current: impl super::IntoBinding<'b, usize>) -> Self {
+        Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, disabled: None, id: None, style: StyleRefinement::default() }
     }
     pub fn step(mut self, step: Step) -> Self { self.steps.push(step); self }
     pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     /// No step can be chosen while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Stepper<'b>> for View<'b> {
     fn from(s: Stepper<'b>) -> View<'b> {
-        let Stepper { steps, get, set, vertical, disabled, id, style } = s;
+        let Stepper { steps, value, vertical, disabled, id, style } = s;
         crate::rx::view(move |cx| {
             use crate::looks::{StepPhase, StepperOptions, StepperPart};
+            let value = cx.place(value);
+            let get = move |cx: &Ctx| cx[value].clone();
+            let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
+            
             let current = cx.derive(get);
             let disabled = cx.flag(disabled);
             let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
@@ -218,7 +223,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
 /// is not a digit is dropped (full-width digits read as digits). Filling
 /// the last box runs [`on_complete`](Self::on_complete).
 pub struct OtpInput<'b> {
-    value: super::Bound<'b, String>,
+    value: super::Binding<'b, String>,
     length: usize,
     masked: bool,
     complete: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
@@ -232,7 +237,7 @@ impl Styled for OtpInput<'_> {
 }
 
 impl<'b> OtpInput<'b> {
-    pub fn new(value: &'b (impl super::Bind<'b, String> + ?Sized)) -> Self { OtpInput { value: value.bound(), length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(value: impl super::IntoBinding<'b, String>) -> Self { OtpInput { value: value.into_binding(), length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
     /// How many digits (6 unless set).
     pub fn length(mut self, length: usize) -> Self { self.length = length.max(1); self }
     /// Shows a dot for each digit.
@@ -255,6 +260,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
         crate::rx::view(move |cx| {
             use crate::looks::OtpPart;
             let look = |part| kit::<crate::looks::Otp>(&part);
+            let value = cx.place(value);
             // What the field holds: cleaned into `value` as it changes, and
             // following `value` when the app sets it.
             let start = cx.cx()[value].clone();

@@ -13,7 +13,7 @@ use super::*;
 pub struct Toolbar<'b> {
     children: Vec<View<'b>>,
     vertical: bool,
-    disabled: Option<Rule<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
     label: Option<String>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -30,7 +30,7 @@ impl<'b> Toolbar<'b> {
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     /// The arrows do nothing while `f` holds (the controls are the app's to
     /// disable).
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// Its accessible name ("Formatting").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }

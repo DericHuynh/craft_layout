@@ -211,7 +211,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let settings = cx.input(Settings::default());
         column()
-            .child(Checkbox::controlled(move |cx| cx[settings].agreed, move |cx, v| cx[settings].agreed = v).id(Ids::Agree).label("Agree"))
+            .child(Checkbox::new(Binding::split(move |cx| cx[settings].agreed, move |cx, v| cx[settings].agreed = v)).id(Ids::Agree).label("Agree"))
             .child(text(move |cx| format!("{}", cx[settings].agreed)).id(Shown::Value))
             .into()
     });
@@ -223,7 +223,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let asked = cx.input(None::<bool>);
         column()
-            .child(Checkbox::controlled(|_| false, move |cx, v| cx[asked] = Some(v)).id(Ids::Agree).label("Agree"))
+            .child(Checkbox::new(Binding::split(|_| false, move |cx, v| cx[asked] = Some(v))).id(Ids::Agree).label("Agree"))
             .child(text(move |cx| format!("{:?}", cx[asked])).id(Shown::Value))
             .into()
     });
@@ -234,7 +234,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     drop(app);
 
     // Read-only and disabled still compose.
-    let app = Harness::rx(300.0, 100.0, |_| Checkbox::controlled(|_| true, |_, _| {}).id(Ids::Agree).disabled(|_| true).into());
+    let app = Harness::rx(300.0, 100.0, |_| Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::Agree).disabled(|_| true).into());
     assert!(app.exists(Ids::Agree));
 }
 
