@@ -74,6 +74,7 @@ dependencies = [
  "fixed_decimal",
  "harfrust",
  "hashbrown",
+ "icu_calendar",
  "icu_datetime",
  "icu_decimal",
  "icu_list",

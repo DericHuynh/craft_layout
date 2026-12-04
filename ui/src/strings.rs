@@ -364,6 +364,9 @@ pub trait MessageArg: Sized {
     /// The number it is, when it is one: what a translation selects a
     /// plural form by ([`crate::intl::plural`]).
     fn quantity(&self) -> Option<crate::intl::Quantity> { None }
+    /// Which case it is, for a translation's `select!`: a message enum's
+    /// variant name, a string itself; `None` for a number.
+    fn case(&self) -> Option<String> { None }
     /// Its part of a message's key: stable, not `Debug`.
     fn encode(&self) -> String;
     /// From its part of a key.
@@ -377,13 +380,22 @@ pub trait MessageArg: Sized {
 pub struct Arg {
     pub text: String,
     pub quantity: Option<crate::intl::Quantity>,
-    /// Its field's name, in a struct variant (`Due { date }`).
+    /// Its field's name, in a struct variant (`Due { date }`), or a
+    /// term's (`-Brand`).
     pub name: Option<&'static str>,
+    /// Which case it is ([`MessageArg::case`]), for `select!`.
+    pub case: Option<String>,
 }
 
 impl Arg {
     pub fn of<A: MessageArg>(value: &A) -> Self {
-        Arg { text: isolate(value.english()), quantity: value.quantity(), name: None }
+        Arg { text: isolate(value.english()), quantity: value.quantity(), name: None, case: value.case() }
+    }
+
+    /// A translation's term `name` (`-Brand`): its own words, not an
+    /// inserted value.
+    pub fn term(name: &'static str, text: &'static str) -> Self {
+        Arg { text: String::from(text), quantity: None, name: Some(name), case: None }
     }
 
     /// A struct variant's field `name`.
@@ -431,6 +443,54 @@ pub const fn template_fits_args(template: &str, count: usize, names: &[&str]) ->
             i += 1;
         }
     }
+    true
+}
+
+/// Whether a translation's `template` names only `names` (its pattern's
+/// bindings) and `terms` (`{-Brand}`), and doubles its literal braces.
+#[doc(hidden)]
+pub const fn template_fits_terms(template: &str, names: &[&str], terms: &[(&str, &str)]) -> bool {
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' { i += 2; continue; }
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] != b'}' { j += 1; }
+            if j >= bytes.len() { return false; }
+            let fits = if j > i + 1 && bytes[i + 1] == b'-' { term_in(bytes, i + 1, j, terms) } else if names.is_empty() { digits_only(bytes, i + 1, j) } else { name_in(bytes, i + 1, j, names) };
+            if !fits { return false; }
+            i = j + 1;
+        } else if bytes[i] == b'}' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'}' { i += 2; } else { return false; }
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+/// Whether `bytes[from..to]` is a term of `terms`.
+const fn term_in(bytes: &[u8], from: usize, to: usize, terms: &[(&str, &str)]) -> bool {
+    let mut n = 0;
+    while n < terms.len() {
+        let name = terms[n].0.as_bytes();
+        if name.len() == to - from {
+            let mut k = 0;
+            while k < name.len() && name[k] == bytes[from + k] { k += 1; }
+            if k == name.len() { return true; }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// Whether `bytes[from..to]` is a position (`0`), as a tuple variant's
+/// translation names its bindings positionally.
+const fn digits_only(bytes: &[u8], from: usize, to: usize) -> bool {
+    if from == to { return false; }
+    let mut k = from;
+    while k < to { if !bytes[k].is_ascii_digit() { return false; } k += 1; }
     true
 }
 
@@ -534,6 +594,10 @@ number_args!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 impl MessageArg for String {
     fn english(&self) -> String {
         self.clone()
+    }
+
+    fn case(&self) -> Option<String> {
+        Some(self.clone())
     }
 
     /// Quoted, with `"` and `\` escaped.
@@ -918,6 +982,10 @@ macro_rules! messages {
                 $crate::strings::text(self)
             }
 
+            fn case(&self) -> ::core::option::Option<$crate::__private::String> {
+                ::core::option::Option::Some($crate::__private::String::from($crate::name::Message::variant_name(self)))
+            }
+
             fn encode(&self) -> $crate::__private::String {
                 $crate::name::Message::encode(self)
             }
@@ -1050,9 +1118,33 @@ macro_rules! __messages_arms {
 /// and leaves the binding and the text alone. A text is a string literal,
 /// or `plural!(binding, one: "…", other: "…")` chosen by the language's
 /// plural rules (`zero`, `one`, `two`, `few`, `many`, `other`; `other` is
-/// required). Other texts of a message (`{ Tooltip: "…" }`) follow its
-/// main one. A missing message, a text naming no binding, and a
-/// shorthand field (`Due { date }`) are compile errors:
+/// required), or `select!(binding, Case: "…", other: "…")` chosen by the
+/// argument's case: a message enum's variant (`She`), a string's value;
+/// `other` takes the rest and is required. A block may open with its
+/// terms, words its texts share (a product's name, the language's word for
+/// a thing), named in texts as `{-Brand}`:
+///
+/// ```
+/// craft_ui::messages! { pub enum Shop in shop_views { Welcome => "Welcome to Nimbus" } }
+/// craft_ui::translations! { pub German for Shop as "de" {
+///     terms { Brand: "Nimbus" }
+///     Shop::Welcome => "Willkommen bei {-Brand}",
+/// }}
+/// # use craft_ui::strings::{Strings, strip_isolates};
+/// assert_eq!(strip_isolates(&German.text(&Shop::Welcome)).0, "Willkommen bei Nimbus");
+/// ```
+///
+/// Other texts of a message (`{ Tooltip: "…" }`) follow its main one. A
+/// missing message, a text naming no binding or no term, and a shorthand
+/// field (`Due { date }`) are compile errors:
+///
+/// ```compile_fail
+/// craft_ui::messages! { pub enum Shop in shop_views { Welcome => "Welcome to Nimbus" } }
+/// craft_ui::translations! { pub German for Shop as "de" {
+///     Shop::Welcome => "Willkommen bei {-Brand}",
+/// }}
+/// ```
+///
 ///
 /// ```compile_fail
 /// craft_ui::messages! { pub enum TaskMsg in task_msg_views { Due { date: String } => "Due on {date}" } }
@@ -1062,17 +1154,29 @@ macro_rules! __messages_arms {
 /// ```
 #[macro_export]
 macro_rules! translations {
+    ($(#[$meta:meta])* $vis:vis $name:ident for $msg:ident as $lang:literal { terms { $($term:ident : $tt:literal),* $(,)? } $($entries:tt)* }) => {
+        $crate::translations!(@with [$((::core::concat!("-", ::core::stringify!($term)), $tt)),*] $(#[$meta])* $vis $name for $msg as $lang { $($entries)* });
+    };
     ($(#[$meta:meta])* $vis:vis $name:ident for $msg:ident as $lang:literal { $($entries:tt)* }) => {
+        $crate::translations!(@with [] $(#[$meta])* $vis $name for $msg as $lang { $($entries)* });
+    };
+    (@with [$($terms:tt)*] $(#[$meta:meta])* $vis:vis $name:ident for $msg:ident as $lang:literal { $($entries:tt)* }) => {
         $(#[$meta])*
         $vis struct $name;
 
+        impl $name {
+            /// Its terms (`-Brand`) and their words.
+            #[doc(hidden)]
+            pub const __TERMS: &'static [(&'static str, &'static str)] = &[$($terms)*];
+        }
+
         impl $crate::strings::Strings<$msg> for $name {
             fn text(&self, message: &$msg) -> $crate::__private::String {
-                $crate::__translations!(@text message; $lang; []; $($entries)*)
+                $crate::__translations!(@text message; $lang, $name; []; $($entries)*)
             }
 
             fn part(&self, message: &$msg, part: $crate::strings::MessagePart) -> ::core::option::Option<$crate::__private::String> {
-                $crate::__translations!(@part message; part; $lang; []; $($entries)*)
+                $crate::__translations!(@part message; part; $lang, $name; []; $($entries)*)
             }
 
             fn stamps(&self) -> $crate::__private::Vec<(&'static str, u32)> {
@@ -1087,10 +1191,10 @@ macro_rules! translations {
 #[macro_export]
 macro_rules! __translations {
     // A shorthand field: the editor's rename would miss its text.
-    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+    (@text $m:ident; $lang:literal, $tn:ident; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
         ::core::compile_error!(::core::concat!("write each field as `field: binding` (`", ::core::stringify!($($seg)::+), " { ", $(::core::stringify!($f), ": ", ::core::stringify!($f), ", ",)+ "}`), so an editor's rename of the field reaches this file"))
     };
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+    (@part $m:ident; $p:ident; $lang:literal, $tn:ident; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
         ::core::option::Option::None
     };
     (@stamps [$($acc:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
@@ -1109,49 +1213,51 @@ macro_rules! __translations {
     };
 
     // Text: the match, once every entry is an arm.
-    (@text $m:ident; $lang:literal; [$($arms:tt)*];) => {
+    (@text $m:ident; $lang:literal, $tn:ident; [$($arms:tt)*];) => {
         match $m { $($arms)* }
     };
-    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
-        $crate::__translations!(@text $m; $lang; [$($arms)*
+    (@text $m:ident; $lang:literal, $tn:ident; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@text $m; $lang, $tn; [$($arms)*
             $($seg)::+ $( ( $($b),* ) )? $( { $($f: $fb),* } )? => {
-                let args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
-                $crate::__translations!(@fill args; $lang; [$($(::core::stringify!($b)),*)? $($(::core::stringify!($fb)),*)?]; $t $( ! ($($targs)*) )?)
+                let mut args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
+                args.extend($tn::__TERMS.iter().map(|&(name, words)| $crate::strings::Arg::term(name, words)));
+                $crate::__translations!(@fill args; $lang, $tn; [$($(::core::stringify!($b)),*)? $($(::core::stringify!($fb)),*)?]; $t $( ! ($($targs)*) )?)
             },
         ]; $($($rest)*)?)
     };
-    (@parts $p:ident; $args:ident; $lang:literal; $names:tt; $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),*) => {
+    (@parts $p:ident; $args:ident; $lang:literal, $tn:ident; $names:tt; $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),*) => {
         match $p {
-            $( $crate::strings::MessagePart::$part => ::core::option::Option::Some($crate::__translations!(@fill $args; $lang; $names; $pt $( ! ($($ptargs)*) )?)), )*
+            $( $crate::strings::MessagePart::$part => ::core::option::Option::Some($crate::__translations!(@fill $args; $lang, $tn; $names; $pt $( ! ($($ptargs)*) )?)), )*
             _ => ::core::option::Option::None,
         }
     };
 
     // Other texts: an arm per message that has some.
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*];) => {
+    (@part $m:ident; $p:ident; $lang:literal, $tn:ident; [$($arms:tt)*];) => {
         #[allow(unreachable_patterns)]
         match $m { $($arms)* _ => ::core::option::Option::None }
     };
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $(, $($rest:tt)*)?) => {
-        $crate::__translations!(@part $m; $p; $lang; [$($arms)*]; $($($rest)*)?)
+    (@part $m:ident; $p:ident; $lang:literal, $tn:ident; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@part $m; $p; $lang, $tn; [$($arms)*]; $($($rest)*)?)
     };
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } $(, $($rest:tt)*)?) => {
-        $crate::__translations!(@part $m; $p; $lang; [$($arms)*
+    (@part $m:ident; $p:ident; $lang:literal, $tn:ident; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@part $m; $p; $lang, $tn; [$($arms)*
             $($seg)::+ $( ( $($b),* ) )? $( { $($f: $fb),* } )? => {
-                let args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
-                $crate::__translations!(@parts $p; args; $lang; [$($(::core::stringify!($b)),*)? $($(::core::stringify!($fb)),*)?]; $($part : $pt $( ! ($($ptargs)*) )?),*)
+                let mut args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
+                args.extend($tn::__TERMS.iter().map(|&(name, words)| $crate::strings::Arg::term(name, words)));
+                $crate::__translations!(@parts $p; args; $lang, $tn; [$($(::core::stringify!($b)),*)? $($(::core::stringify!($fb)),*)?]; $($part : $pt $( ! ($($ptargs)*) )?),*)
             },
         ]; $($($rest)*)?)
     };
 
     // One text: a literal, or a choice by plural category.
-    (@fill $args:ident; $lang:literal; $names:tt; $t:literal) => {{
-        const _: () = ::core::assert!($crate::strings::template_fits_args($t, 0, &$names), "a translation's text names a binding its pattern does not have, or has a brace that is not doubled");
+    (@fill $args:ident; $lang:literal, $tn:ident; $names:tt; $t:literal) => {{
+        const _: () = ::core::assert!($crate::strings::template_fits_terms($t, &$names, $tn::__TERMS), "a translation's text names a binding its pattern does not have, a term its translations do not define, or has a brace that is not doubled");
         $crate::strings::fill($t, &$args)
     }};
-    (@fill $args:ident; $lang:literal; $names:tt; plural ! ($n:ident, $($cat:ident : $ct:literal),+ $(,)?)) => {{
+    (@fill $args:ident; $lang:literal, $tn:ident; $names:tt; plural ! ($n:ident, $($cat:ident : $ct:literal),+ $(,)?)) => {{
         const _: () = {
-            $( ::core::assert!($crate::strings::template_fits_args($ct, 0, &$names), "a translation's text names a binding its pattern does not have, or has a brace that is not doubled"); )+
+            $( ::core::assert!($crate::strings::template_fits_terms($ct, &$names, $tn::__TERMS), "a translation's text names a binding its pattern does not have, a term its translations do not define, or has a brace that is not doubled"); )+
             ::core::assert!($crate::strings::has_name(&[$(::core::stringify!($cat)),+], "other"), "a plural! needs an `other` text");
         };
         let category = $crate::strings::arg(&$args, ::core::stringify!($n)).and_then(|arg| arg.quantity.clone())
@@ -1162,6 +1268,27 @@ macro_rules! __translations {
             .map_or("", |(_, text)| text);
         $crate::strings::fill(chosen, &$args)
     }};
+    (@fill $args:ident; $lang:literal, $tn:ident; $names:tt; select ! ($n:ident, $($case:ident : $ct:literal),+ $(,)?)) => {{
+        const _: () = {
+            $( ::core::assert!($crate::strings::template_fits_terms($ct, &$names, $tn::__TERMS), "a translation's text names a binding its pattern does not have, a term its translations do not define, or has a brace that is not doubled"); )+
+            ::core::assert!($crate::strings::has_name(&[$(::core::stringify!($case)),+], "other"), "a select! needs an `other` text");
+        };
+        let case = $crate::strings::arg(&$args, ::core::stringify!($n)).and_then(|arg| arg.case.clone());
+        let texts: &[(&str, &str)] = &[$((::core::stringify!($case), $ct)),+];
+        let chosen = texts.iter().find(|(name, _)| case.as_deref().is_some_and(|case| $crate::strings::same_case(case, name)))
+            .or_else(|| texts.iter().find(|(name, _)| *name == "other"))
+            .map_or("", |(_, text)| text);
+        $crate::strings::fill(chosen, &$args)
+    }};
+}
+
+/// Whether a select's case names an argument's (`FirstTime`, `first-time`
+/// and `first_time` are one case): letters alike in any case, `-` and `_`
+/// left out.
+#[doc(hidden)]
+pub fn same_case(a: &str, b: &str) -> bool {
+    let keep = |c: &char| *c != '-' && *c != '_';
+    a.chars().filter(keep).map(|c| c.to_ascii_lowercase()).eq(b.chars().filter(keep).map(|c| c.to_ascii_lowercase()))
 }
 
 /// A plural category by its name in `plural!` (`one`, `other`).

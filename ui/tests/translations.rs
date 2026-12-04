@@ -45,3 +45,46 @@ fn an_app_shows_its_messages_in_the_translation() {
         .into()));
     assert_eq!(app.texts(), ["Noch 3 Aufgaben übrig", "Speichern"]);
 }
+
+craft_ui::messages! {
+/// Who a message is about.
+pub enum Pronoun in pronoun_views {
+    She => "she",
+    He => "he",
+    They => "they",
+}
+}
+
+craft_ui::messages! {
+/// A product's messages, naming the product and a person.
+pub enum ShopMsg in shop_msg_views {
+    Welcome => "Welcome to Nimbus",
+    Invited { who: String, pronoun: Pronoun } => "{who} invited you to their team",
+    Plan { name: String } => "Your plan: {name}",
+}
+}
+
+craft_ui::translations! { pub GermanShop for ShopMsg as "de" {
+    terms { Brand: "Nimbus", Team: "Arbeitsbereich" }
+    ShopMsg::Welcome => "Willkommen bei {-Brand}",
+    ShopMsg::Invited { who: w, pronoun: p } => select!(p, She: "{w} hat dich in ihren {-Team} eingeladen", He: "{w} hat dich in seinen {-Team} eingeladen", other: "{w} hat dich in den {-Team} eingeladen"),
+    ShopMsg::Plan { name: n } => select!(n, Pro: "{-Brand} Pro", other: "{-Brand}: {n}"),
+}}
+
+#[test]
+fn terms_are_shared_words_of_the_translations() {
+    use craft_ui::strings::{Strings, strip_isolates};
+    assert_eq!(strip_isolates(&GermanShop.text(&ShopMsg::Welcome)).0, "Willkommen bei Nimbus");
+}
+
+#[test]
+fn select_chooses_by_a_message_argument_s_case_or_a_string_s_value() {
+    use craft_ui::strings::{Strings, strip_isolates};
+    let invited = |pronoun| strip_isolates(&GermanShop.text(&ShopMsg::Invited { who: "Ada".into(), pronoun })).0;
+    assert_eq!(invited(Pronoun::She), "Ada hat dich in ihren Arbeitsbereich eingeladen");
+    assert_eq!(invited(Pronoun::He), "Ada hat dich in seinen Arbeitsbereich eingeladen");
+    assert_eq!(invited(Pronoun::They), "Ada hat dich in den Arbeitsbereich eingeladen", "no case of its own: other");
+    let plan = |name: &str| strip_isolates(&GermanShop.text(&ShopMsg::Plan { name: name.into() })).0;
+    assert_eq!(plan("Pro"), "Nimbus Pro");
+    assert_eq!(plan("Basic"), "Nimbus: Basic");
+}

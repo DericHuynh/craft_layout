@@ -73,3 +73,23 @@ fn a_vendor_gets_xliff_and_its_work_comes_back_as_a_catalog() {
     assert_eq!(catalog.part(&TaskMsg::Save, MessagePart::Tooltip).as_deref(), Some("Dokument & Inhalt speichern"));
 }
 
+
+craft_ui::messages! {
+/// Who an invitation came from.
+pub enum Inviter in inviter_views { She => "she", He => "he", They => "they" }
+}
+
+craft_ui::messages! {
+/// A message choosing by a case in its catalogs.
+pub enum Invite in invite_views { Invited { pronoun: Inviter } => "You were invited" }
+}
+
+#[test]
+fn a_catalog_entry_chooses_by_an_argument_s_case() {
+    use craft_ui::strings::{Catalog, Strings, strip_isolates};
+    let catalog: Catalog<Invite> = Catalog::load("Invited = {pronoun -> she: Sie hat dich eingeladen; first_time: Willkommen; other: Du wurdest eingeladen}\n");
+    assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+    let text = |pronoun| strip_isolates(&catalog.text(&Invite::Invited { pronoun })).0;
+    assert_eq!(text(Inviter::She), "Sie hat dich eingeladen");
+    assert_eq!(text(Inviter::He), "Du wurdest eingeladen");
+}

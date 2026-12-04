@@ -16,7 +16,8 @@
 //!
 //! A message's name, optionally the stamp of the English it was made from,
 //! and its text: arguments by position (`{0}`) or field (`{day}`), a choice
-//! by plural category (`{0 -> one: …; other: …}`, the whole text), braces
+//! by plural category (`{0 -> one: …; other: …}`, the whole text) or by
+//! an argument's case (`{who -> she: …; other: …}`), braces
 //! doubled. `Name.part` is one of its other texts (`tooltip`, `label`,
 //! `description`, `placeholder`, `access-key`).
 
@@ -50,6 +51,9 @@ enum Text {
     Plain(String),
     /// A choice by the plural category of an argument (its name or index).
     Plural(String, Vec<(crate::intl::PluralCategory, String)>),
+    /// A choice by an argument's case (`super::MessageArg::case`), `other`
+    /// for the rest.
+    Select(String, Vec<(String, String)>),
 }
 
 /// A part's name in a catalog.
@@ -112,6 +116,7 @@ impl<M: Message> Catalog<M> {
             let fits = match &entry.text {
                 Text::Plain(t) => super::template_fits_args(t, message.arity, message.names),
                 Text::Plural(arg, cases) => cases.iter().all(|(_, t)| super::template_fits_args(t, message.arity, message.names)) && names_arg(arg, message),
+                Text::Select(arg, cases) => cases.iter().all(|(_, t)| super::template_fits_args(t, message.arity, message.names)) && names_arg(arg, message),
             };
             if !fits { catalog.problems.push(alloc::format!("line {line}: `{}` names an argument it does not have", entry.name)); continue; }
             if let (Some(stamp), None) = (entry.stamp, entry.part) { catalog.stamps.push((message.name, stamp)); }
@@ -128,6 +133,10 @@ impl<M: Message> Catalog<M> {
             Text::Plain(t) => t.clone(),
             Text::Plural(arg, cases) => {
                 let cases: Vec<String> = cases.iter().map(|(c, t)| alloc::format!("{}: {t}", category_name(*c))).collect();
+                alloc::format!("{{{arg} -> {}}}", cases.join("; "))
+            }
+            Text::Select(arg, cases) => {
+                let cases: Vec<String> = cases.iter().map(|(c, t)| alloc::format!("{c}: {t}")).collect();
                 alloc::format!("{{{arg} -> {}}}", cases.join("; "))
             }
         })
@@ -157,6 +166,10 @@ impl<M: Message> Catalog<M> {
                                 if arg == old { *arg = String::from(new); }
                                 for (_, t) in cases { *t = t.replace(&old_ref, &new_ref); }
                             }
+                            Text::Select(arg, cases) => {
+                                if arg == old { *arg = String::from(new); }
+                                for (_, t) in cases { *t = t.replace(&old_ref, &new_ref); }
+                            }
                         }
                     }
                 }
@@ -183,6 +196,11 @@ impl<M: Message> Catalog<M> {
                 let chosen = cases.iter().find(|(c, _)| *c == category).or_else(|| cases.iter().find(|(c, _)| *c == crate::intl::PluralCategory::Other));
                 chosen.map_or_else(String::new, |(_, t)| fill(t, args))
             }
+            Text::Select(arg, cases) => {
+                let case = super::arg(args, arg).and_then(|a| a.case.clone());
+                let chosen = cases.iter().find(|(c, _)| case.as_deref().is_some_and(|case| super::same_case(case, c))).or_else(|| cases.iter().find(|(c, _)| c == "other"));
+                chosen.map_or_else(String::new, |(_, t)| fill(t, args))
+            }
         }
     }
 }
@@ -195,16 +213,23 @@ fn names_arg(arg: &str, message: &super::Schema) -> bool {
     }
 }
 
-/// `{0 -> one: …; other: …}` or plain text.
+/// `{0 -> one: …; other: …}` (by plural category), `{who -> she: …;
+/// other: …}` (by case; any name that is not a category), or plain text.
 fn parse_text(body: &str) -> Option<Text> {
     let inner = body.strip_prefix('{').and_then(|b| b.strip_suffix('}'));
     let Some((arg, cases)) = inner.and_then(|i| i.split_once(" -> ")) else { return Some(Text::Plain(String::from(body))) };
     let mut out = Vec::new();
     for case in cases.split("; ") {
-        let (category, text) = case.split_once(": ")?;
-        out.push((super::category_named(category.trim())?, String::from(text)));
+        let (name, text) = case.split_once(": ")?;
+        out.push((String::from(name.trim()), String::from(text)));
     }
-    Some(Text::Plural(String::from(arg.trim()), out))
+    if !out.iter().any(|(name, _)| name == "other") { return None; }
+    let arg = String::from(arg.trim());
+    Some(if out.iter().all(|(name, _)| super::category_named(name).is_some()) {
+        Text::Plural(arg, out.into_iter().filter_map(|(name, text)| Some((super::category_named(&name)?, text))).collect())
+    } else {
+        Text::Select(arg, out)
+    })
 }
 
 impl<M: Message> Strings<M> for Catalog<M> {

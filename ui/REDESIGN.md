@@ -1034,9 +1034,20 @@ framework is never half-moved:
     `craft_ui_strings::message_root(src, name, with_kit)` writes the
     root enum from the `messages!` enums it finds, for a build script to
     `include!`. Tests: `tests/catalogs.rs`, the strings crate's.
-    *Left in 12:* `select!` and terms inside `translations!`; the rest of
-    the table-driven macro (encode, decode and arguments are still a
-    `match` arm per variant; English is already a table row).
+    *12e done 2026-12-04 (`select!` and terms):* a translation chooses by
+    an argument's case with `select!(binding, She: "…", other: "…")`: a
+    message enum argument's case is its variant name, a string's its value
+    (`MessageArg::case`, carried as `Arg::case`; names match ignoring case,
+    `-` and `_`). A `translations!` block may open with `terms { Brand:
+    "Nimbus" }`, its texts naming them as `{-Brand}`, checked at compile
+    time as bindings are. Catalogs read and write a choice by case
+    (`{who -> she: …; other: …}`), and `craft_ui_strings` imports a Fluent
+    select whose names are not plural categories as `select!` (terms in
+    resource files were already resolved there). Tests:
+    `tests/translations.rs`, `tests/catalogs.rs`, the strings crate's.
+    *Left in 12:* the rest of the table-driven macro (encode, decode and
+    arguments are still a `match` arm per variant; English is already a
+    table row).
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075

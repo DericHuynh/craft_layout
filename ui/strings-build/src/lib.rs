@@ -364,7 +364,12 @@ impl Parser {
             Some('$') => {
                 let arg = self.argument()?;
                 if self.arrow() {
-                    let (variants, default) = self.variants(true)?;
+                    // By plural category when every name is one, else by
+                    // the argument's case (`[female]`, `[first-time]`).
+                    let (mut variants, default) = self.variants(false)?;
+                    if variants.iter().all(|(key, _)| CATEGORIES.iter().any(|(name, _)| name == key)) {
+                        for (key, _) in &mut variants { if let Some(&(_, category)) = CATEGORIES.iter().find(|(name, _)| name == key) { *key = category.to_string(); } }
+                    }
                     return Ok(Element::Select { arg, variants, default });
                 }
                 match self.bump() {
@@ -724,8 +729,9 @@ fn catalog_text(pattern: &[Element]) -> String {
         Some(at) => {
             let Element::Select { arg, variants, default } = &pattern[at] else { unreachable!() };
             let arg = match arg { Arg::Index(i) => i.to_string(), Arg::Name(n) => n.clone() };
+            let plural = is_plural(variants);
             let cases: Vec<String> = variants.iter().enumerate().map(|(i, (category, inner))| {
-                let name = if i == *default { "other" } else { CATEGORIES.iter().find(|(_, v)| v == category).map_or("other", |(n, _)| n) };
+                let name = if i == *default { String::from("other") } else { case_name(category, plural) };
                 let mut whole: Vec<Element> = pattern[..at].to_vec();
                 whole.extend(inner.iter().cloned());
                 whole.extend(pattern[at + 1..].iter().cloned());
@@ -865,16 +871,31 @@ fn pattern_for(message: &str, variant: &str, shape: &Shape, used: &[Arg]) -> Str
     }
 }
 
-/// A pattern as a `translations!` text: a literal, or `plural!` when it
-/// chooses by a plural category.
+/// Whether a choice's names are plural categories (as the parser stores
+/// them: `One`), not an argument's cases.
+fn is_plural(variants: &[(String, Vec<Element>)]) -> bool {
+    variants.iter().all(|(key, _)| CATEGORIES.iter().any(|(_, category)| category == key))
+}
+
+/// A variant's name as written in a choice: a plural category's (`one`),
+/// or a case as an identifier (`first-time` is `first_time`).
+fn case_name(key: &str, plural: bool) -> String {
+    if plural { return String::from(CATEGORIES.iter().find(|(_, v)| *v == key).map_or("other", |(n, _)| *n)); }
+    let mut name: String = key.chars().map(|c| if c == '-' { '_' } else { c }).collect();
+    if name.starts_with(|c: char| c.is_ascii_digit()) { name.insert(0, '_'); }
+    name
+}
+
+/// A pattern as a `translations!` text: a literal, `plural!` when it
+/// chooses by a plural category, or `select!` by an argument's case.
 fn text_for(pattern: &[Element]) -> String {
     match pattern.iter().position(|e| matches!(e, Element::Select { .. })) {
         None => format!("{:?}", literal(pattern)),
         Some(at) => {
             let Element::Select { arg, variants, default } = &pattern[at] else { unreachable!() };
+            let plural = is_plural(variants);
             let cases: Vec<String> = variants.iter().enumerate().map(|(i, (category, inner))| {
-                let name = CATEGORIES.iter().find(|(_, v)| v == category).map_or("other", |(n, _)| n);
-                let name = if i == *default { "other" } else { name };
+                let name = if i == *default { String::from("other") } else { case_name(category, plural) };
                 let mut whole: Vec<Element> = pattern[..at].to_vec();
                 whole.extend(inner.iter().cloned());
                 whole.extend(pattern[at + 1..].iter().cloned());
@@ -882,7 +903,7 @@ fn text_for(pattern: &[Element]) -> String {
             }).collect();
             let mut cases = cases;
             cases.dedup();
-            format!("plural!({}, {})", binding(arg), cases.join(", "))
+            format!("{}!({}, {})", if plural { "plural" } else { "select" }, binding(arg), cases.join(", "))
         }
     }
 }
@@ -1192,13 +1213,13 @@ Count = { $0 ->
 
     #[test]
     fn problems_come_with_their_lines() {
+        // `[lots]` is no plural category, but a case: a choice by case.
         let problems = parse("  stray\nTitle = A\nTitle = B\nnot an entry\nOpen = { $0 ->\n    [one] eins\n}\nBad = { $ }\nMany = { $0 ->\n   *[lots] viel\n}\n").unwrap_err();
         let lines: Vec<usize> = problems.iter().map(|problem| problem.line).collect();
-        assert_eq!(lines, [1, 3, 4, 7, 8, 10], "{problems:#?}");
+        assert_eq!(lines, [1, 3, 4, 7, 8], "{problems:#?}");
         assert!(problems[0].message.contains("continues nothing"));
         assert!(problems[1].message.contains("twice"));
         assert!(problems[3].message.contains("default"));
-        assert!(problems[5].message.contains("lots"));
     }
 
     #[test]
@@ -1218,5 +1239,16 @@ Count = { $0 ->
         let partial = generate("Title = Pendenzen\n", &resource().partial()).unwrap();
         assert!(partial.contains("_ => return ::craft_ui::name::Message::english_marked(message),"));
         assert!(partial.contains("::core::matches!(message.as_exhaustive(), crate::task_msg_views::Ref::Title { .. })"));
+    }
+
+    #[test]
+    fn a_choice_by_case_imports_as_select() {
+        let source = "Invited = { $pronoun ->\n    [she] Sie hat dich eingeladen\n    [first-time] Willkommen\n   *[other] Du wurdest eingeladen\n}\nOpen = { $0 ->\n    [one] eins\n   *[other] viele\n}\n";
+        let shape = |name: &str| match name { "Invited" => Some(Shape::Struct(vec![String::from("pronoun")])), "Open" => Some(Shape::Tuple(1)), _ => None };
+        let rust = to_translations(source, "Msg", "German", "de", shape).unwrap();
+        assert!(rust.contains("select!(pronoun, she: \"Sie hat dich eingeladen\", first_time: \"Willkommen\", other: \"Du wurdest eingeladen\")"), "{rust}");
+        assert!(rust.contains("plural!("), "a choice by category stays plural!: {rust}");
+        let catalog = to_catalog(source, "Msg", "de", 1).unwrap();
+        assert!(catalog.contains("{pronoun -> she: Sie hat dich eingeladen; first_time: Willkommen; other: Du wurdest eingeladen}"), "{catalog}");
     }
 }
