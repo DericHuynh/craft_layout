@@ -2,7 +2,7 @@
 //! `flex_shrink`/`flex_shrink_0` opt in and out, `flex_basis` sets where an
 //! item starts, and `min_w_content` keeps words whole.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {

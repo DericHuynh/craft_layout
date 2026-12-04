@@ -8,7 +8,7 @@ use craft_ui::prelude::Placement;
 use craft_ui::motion::{Motion, Props};
 use craft_ui::paint::{corner_radii, within_corners};
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

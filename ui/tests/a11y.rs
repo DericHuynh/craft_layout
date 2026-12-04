@@ -3,7 +3,7 @@
 use craft_ui::a11y::Role;
 use craft_ui::components::IconName;
 use craft_ui::rx::components::{Button, Link, Popover};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::web::WebApp;
 

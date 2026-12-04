@@ -36,7 +36,7 @@ reachable at more than one path), and `craft_reactive` 44 more. By layer:
 | Renderer internals | `damage`, `tiles`, `shape`, `soft`, `text::outline`, `text::sweep`, `web::op`, `paint::{Scene, PaintOp, Backend}`, `Frame`, `LayerFrame`, `Composite`, `LayerTransform`, `Work`, `TILE` | about 90 items |
 
 Two preludes (`craft_ui::prelude`, used by 21 files, and
-`craft_ui::rx::prelude`, used by 99) export overlapping sets.
+`craft_ui::prelude`, used by 99) export overlapping sets.
 
 ## 2. Where it repeats itself
 
@@ -140,9 +140,9 @@ functions, `input::Input` for scripts, `remote::respond` for the socket,
 sees them beside `div`.
 
 **F13. Duplicate paths.** `components::X` and `components::module::X`,
-`style::X` and `style::traits::X`, `view::X` and `view::arrange::X`,
-`theme::X` and `theme::scale::X`, `rx::switch` and `rx::switch::switch`,
-`rx::KeyedVirtualList` and `rx::virtual_list::KeyedVirtualList`, two
+`style::X` and `style::X`, `view::X` and `view::X`,
+`theme::X` and `theme::X`, `rx::switch` and `rx::switch`,
+`rx::KeyedVirtualList` and `rx::KeyedVirtualList`, two
 preludes.
 
 **F14. Model cells live in an arena.** `cx.model`, `cx.entry` and
@@ -586,8 +586,9 @@ named style methods.
    logical parent, not the overlay layer it draws in, as React's portals
    do.
 
-Still open: whether a `Prop::Rule` option's box (3.1) is worth avoiding
-for options that are almost always constant; measure when 3.1 lands.
+5. **`Prop::Rule` stays boxed (3.1).** Boxing a rule option costs little
+   (measured earlier: one indirect call per run, within noise), so options
+   keep the box for now.
 
 ## 7. Order of work
 
@@ -595,7 +596,13 @@ Each step lands with its tests green and the gallery ported, so the
 framework is never half-moved:
 
 1. **Paths and preludes** (section 5): mechanical; the inventory script
-   confirms one path per item.
+   confirms one path per item. *Done 2026-12-03:* the duplicate submodules
+   are private (`components::*`, `style::{traits, areas, color, palette}`,
+   `view::arrange`, `theme::scale`, `rx::{text_input, virtual_list,
+   switch}`), `TextInput` is in `rx::components`, and `craft_ui::prelude`
+   is the one prelude (`rx::prelude` is gone). Outside the prelude, two
+   items still have a second path, `TILE` and `tile_rect`, which step 2
+   moves.
 2. **Render and debug modules** (3.8): moves plus the GPU and desktop
    crates' imports.
 3. **`Key<Kind>`** (3.6): a derive and a sweep of `impl IdKey for ..`.

@@ -3,7 +3,7 @@
 //! grows just enough to hold them. Every frame is checked against a full
 //! repaint.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

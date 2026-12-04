@@ -2,7 +2,7 @@
 //! (run without the bundled font: `--no-default-features --features std`).
 #![cfg(not(feature = "font-inter"))]
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

@@ -10,7 +10,7 @@ pub mod settings;
 
 use crate::model::{Data, Route, Store};
 use craft_ui::rx::components::Toasts;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 /// The current screen: one at a time, each built when it shows; the issue
 /// screen again for each issue.

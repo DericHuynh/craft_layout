@@ -1,5 +1,5 @@
 //! Text editing and selection: what the host's clipboard and input method
-//! do to the focused field (`rx::text_input`, editable or selectable), and
+//! do to the focused field (`rx::components::TextInput`, editable or `selectable_text`), and
 //! the boundaries its caret moves by.
 //!
 //! The web host routes the platform's editing to here (`WebApp::copy_text`,

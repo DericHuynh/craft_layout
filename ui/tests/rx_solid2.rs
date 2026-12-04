@@ -2,7 +2,7 @@
 //! the `errored` boundary, `on_settled`, and actions with optimistic values.
 
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

@@ -6,7 +6,7 @@
 
 use craft_ui::image;
 use craft_ui::rx::components::{Button, DropdownMenu};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use craft_ui_gpu::Gpu;
 

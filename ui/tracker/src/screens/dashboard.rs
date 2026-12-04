@@ -4,7 +4,7 @@
 use crate::model::{Priority, Route, Status, Store, go};
 use crate::Ids;
 use craft_ui::rx::components::{Button, Progress, Tag};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::style;
 
 fn card() -> StyleRefinement {

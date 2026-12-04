@@ -3,7 +3,7 @@
 //! as `craft_ui`'s `tests/group_opacity.rs` for the software renderer and
 //! the SVG writer).
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use craft_ui_gpu::Gpu;
 

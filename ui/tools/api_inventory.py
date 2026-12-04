@@ -115,15 +115,21 @@ def main(doc_dir):
         idx, paths, reexports = load(f'{doc_dir}/{crate}.json')
         by_module = collections.defaultdict(list)
         counts = collections.Counter()
+        total_paths = duplicated = 0
         for iid, ps in paths.items():
             it = idx[str(iid)]
-            ps = sorted(set(ps), key=lambda p: (p.count('::'), p))
+            # A prelude path is a second path by design: never the canonical one.
+            ps = sorted(set(ps), key=lambda p: ('::prelude::' in p, p.count('::'), p))
             canon = ps[0]
             by_module[module_of(canon)].append((canon, ps[1:], it))
             counts[kind(it)] += 1
+            total_paths += len(ps)
+            duplicated += any('::prelude::' not in a for a in ps[1:])
         out.append(f'## `{crate}`')
         out.append('')
         out.append('Items: ' + ', '.join(f'{n} {k}' for k, n in sorted(counts.items(), key=lambda x: -x[1])) + '.')
+        out.append('')
+        out.append(f'{sum(counts.values())} items at {total_paths} paths; {duplicated} reachable at more than one path outside the prelude.')
         out.append('')
         for module in sorted(by_module):
             out.append(f'### `{module}`')

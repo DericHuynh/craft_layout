@@ -22,8 +22,8 @@
 
 use craft_ui::paint::{Backend, Open, PaintOp};
 use craft_ui::rx::components::{Button, Checkbox};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::rx::{style, view};
 use craft_ui::style::Background;
 use craft_ui::text::GlyphPlanes;

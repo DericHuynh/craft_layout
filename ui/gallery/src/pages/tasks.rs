@@ -155,7 +155,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                     rx::row().items_center()
                         .gap_2()
                         .on_key_down(move |cx, event| if event.is(Key::Enter) { add(cx.ctx()) })
-                        .item(rx::div().child(rx::text_input::TextInput::new(draft).id(Ids::NewTask).placeholder(&t(M::WhatNeedsDoing)).label(&t(M::NewTask))), |it| it.flex_1())
+                        .item(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(&t(M::WhatNeedsDoing)).label(&t(M::NewTask))), |it| it.flex_1())
                         .child(Button::message(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx.ctx()))),
                 )
                 .child(

@@ -1,7 +1,7 @@
 //! Text that follows its element's outline (`Styled::follow_shape`,
 //! `GEOMETRY.md` §6). Every frame is checked against a full repaint.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 const WORDS: &str = "Text that follows a shape takes each line's width from the band of the shape it sits in, so a round badge reads as a round block of words.";

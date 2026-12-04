@@ -9,7 +9,7 @@
 //! ```
 //! use craft_ui::design::Design;
 //! use craft_ui::prelude::{LayoutDefaults, Shrink};
-//! use craft_ui::rx::prelude::*;
+//! use craft_ui::prelude::*;
 //! use craft_ui::theme::Theme;
 //!
 //! let brand = Design::new()

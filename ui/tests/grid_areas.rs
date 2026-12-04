@@ -2,7 +2,7 @@
 //! spans, typed area templates validated at construction, and items that
 //! take their area from the nearest grid.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {

@@ -5,8 +5,8 @@
 //! scope and why.
 
 use craft_ui::rx::components::{Button, Switch, with_recipe};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::recipe::{Kit, Look, Recipe};
 use craft_ui::looks;
 use std::cell::Cell;

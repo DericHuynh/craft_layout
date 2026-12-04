@@ -3,7 +3,7 @@
 //! accessibility bounds follow it, layout does not, and every frame equals
 //! a full repaint.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

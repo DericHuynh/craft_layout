@@ -282,7 +282,7 @@ overlapped the brand); rows now mount into the parent before a
 desktop and wasm hosts' examples, then R5 (the 52 old test files).
 
 *R5 started (2026-12-02).* Tools: `Harness::rx` and `WebApp::rx` mount a
-new-API app; `craft_ui::rx::prelude` is the old prelude without its
+new-API app; `craft_ui::prelude` is the old prelude without its
 runtime and view builders; a port script (rewrites the prelude, the
 harness calls, `Div` types, `into_view`, and `text(..)` by argument:
 literals and `format!` to `label`, `msg(..)` unwrapped). The new layer
@@ -419,7 +419,7 @@ content cases (`content_case`, a router's pages) kept with their state
 or, with `unmount_hidden`, built again each time they show. This is the
 `switch` over an enum's cases that escape hatch 2 asked for. Then
 editing, with a read-only field mode and
-`rx::text_input::selectable_text` (select and copy, no caret, no edits).
+`rx::components::selectable_text` (select and copy, no caret, no edits).
 Fixed: a press or drag in a new-API text field never placed the caret
 or selected (the text's position was asked of its box, not its text
 node). Then motion, with `rx::presence(when, motion, |cx, shown| ..)`:
@@ -549,7 +549,7 @@ Deleting the old API, in three stages:
   (the old bounds delivery) and `keyed.rs` (the old list diff); git
   history has them. `SCOPES.md` describes the deleted API and is history.
   `craft_ui::prelude` keeps keys, events, styles, layout and theme items;
-  the view API is `craft_ui::rx::prelude`.
+  the view API is `craft_ui::prelude`.
 
 **R5: the phone run (2026-12-02).** The Phone Bench artifact (v12, the
 gallery on `rx`) on a Pixel 9 Pro XL, 1008×1870 at dpr 2.25, against v11

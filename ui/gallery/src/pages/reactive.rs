@@ -103,7 +103,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Switch, spinner};
-    use rx::text_input::TextInput;
+    use rx::components::TextInput;
     // The server's copy, and the resource that reads it.
     let server: &'b RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![t(M::Milk), t(M::Bread)]));
     let list = cx.resource(|_| (), move |()| async move { sleep(LATENCY / 2.0).await; server.borrow().clone() });

@@ -3,7 +3,7 @@
 //!
 //! cargo run --release --example windows
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::window::open_window;
 
 fn main() {

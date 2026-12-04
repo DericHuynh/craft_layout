@@ -4,8 +4,8 @@ use crate::model::{Project, Status, Store, next_key};
 use crate::Ids;
 use craft_ui::components::Notification;
 use craft_ui::rx::components::{Button, Dialog, Field, Toasts};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 
 pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>) -> View<'b> {
     let creating = cx.input(false);

@@ -8,8 +8,8 @@
 use craft_ui::app::Harness;
 use craft_ui::events::Key;
 use craft_ui::rx::components::{ContextMenu, Dialog, DropdownMenu, HoverCard, MenuBar, Rating, Select};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::rx::model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

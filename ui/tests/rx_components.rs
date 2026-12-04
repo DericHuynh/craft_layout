@@ -8,7 +8,7 @@
 
 use craft_ui::a11y::Role;
 use craft_ui::prelude::Key;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::Button};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

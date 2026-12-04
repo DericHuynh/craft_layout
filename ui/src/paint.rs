@@ -60,7 +60,7 @@ impl Bounds {
     }
 }
 
-pub use crate::style::Background;
+use crate::style::Background;
 
 crate::open_enum! {
 /// A path command in a canvas's own coordinates.

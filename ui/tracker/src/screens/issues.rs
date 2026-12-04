@@ -4,8 +4,8 @@ use crate::model::{Issue, Priority, Route, Status, Store, go};
 use crate::Ids;
 use craft_ui::components::Notification;
 use craft_ui::rx::components::{Avatar, Button, Checkbox, Select, Tag, Toasts};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

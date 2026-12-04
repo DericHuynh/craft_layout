@@ -4,8 +4,8 @@
 //! field had (checked side by side until the old kit was deleted).
 
 use craft_ui::prelude::{Key, Modifiers};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

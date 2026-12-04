@@ -2,7 +2,7 @@
 //! problems web engines are known for, each checked against the framework
 //! rather than taken on faith.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use std::sync::mpsc;
 use std::time::Duration;

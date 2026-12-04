@@ -102,7 +102,7 @@ fn damage_frames_match_full_repaints() {
 /// layer texture is larger than the layer.
 #[test]
 fn a_layer_matches_its_members_drawn_translucent() {
-    use craft_ui::rx::prelude::*;
+    use craft_ui::prelude::*;
     let Some(mut gpu) = Gpu::headless() else {
         eprintln!("skipping: no GPU adapter");
         return;

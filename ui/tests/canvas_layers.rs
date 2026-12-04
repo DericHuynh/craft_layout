@@ -4,7 +4,7 @@
 //! frame grammar, and the stream reads to its end as `drawLayers` in
 //! `web/craft-canvas.js` reads it.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::{WebApp, frame_valid};
 
 /// Read the stream as the host does: the layers' ids, kinds and frames.

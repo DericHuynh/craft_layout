@@ -9,6 +9,8 @@ style traits) list every name too. Regenerate rather than edit.
 
 Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro.
 
+44 items at 44 paths; 0 reachable at more than one path outside the prelude.
+
 ### `craft_reactive`
 
 - **constant** `ALL`
@@ -60,11 +62,13 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
+643 items at 797 paths; 2 reachable at more than one path outside the prelude.
+
 ### `craft_ui`
 
 - **constant** `TILE` *(also: `craft_ui::tiles::TILE`)*
 - **enum** `Composite` — variants: Blend, Solid, Split; methods (2): alpha, rim
-- **enum** `Placement` — variants: Top, TopStart, TopEnd, Bottom, BottomStart, BottomEnd, Left, LeftStart, Right, RightStart, Center, OutlineTopLeft, OutlineTopRight, OutlineBottomRight, OutlineBottomLeft; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::Placement`, `craft_ui::rx::prelude::Placement`)*
+- **enum** `Placement` — variants: Top, TopStart, TopEnd, Bottom, BottomStart, BottomEnd, Left, LeftStart, Right, RightStart, Center, OutlineTopLeft, OutlineTopRight, OutlineBottomRight, OutlineBottomLeft; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::Placement`)*
 - **function** `record_sites` — (on)
 - **function** `set_clips_cut` — (on)
 - **function** `set_compositing` — (on)
@@ -86,69 +90,60 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 - **enum** `ExhaustiveLabel` — variants: Message, None
 - **enum** `Label` — variants: Message, Text, Unknown, None; methods (2): try_into_exhaustive, message
-- **enum** `Role` — variants: Button, Link, Heading, Text, TextInput, Checkbox, Switch, List, ListItem, Image, Dialog, AlertDialog, Alert, Radio, RadioGroup, Slider, ProgressBar, Tab, TabList, TabPanel, Navigation, Menu, MenuItem, Listbox, Option, Combobox, Table, Row, Cell, Tree, TreeItem, Separator, Region, ScrollRegion, Group, Presentation, Status, MenuBar, Toolbar; methods (7): into_exhaustive, as_exhaustive, named_by_content, from_aria, aria, named, labeled *(also: `craft_ui::prelude::Role`, `craft_ui::rx::prelude::Role`)*
-- **enum** `State` — variants: Checked, Selected, Expanded, Disabled, Hover, Pressed, Focus, FocusVisible, FocusWithin, Indeterminate, Open, Invalid, Placeholder, Dragging; methods (5): group, peer, has, into_exhaustive, as_exhaustive; implements: StateKey *(also: `craft_ui::prelude::State`, `craft_ui::rx::prelude::State`)*
+- **enum** `Role` — variants: Button, Link, Heading, Text, TextInput, Checkbox, Switch, List, ListItem, Image, Dialog, AlertDialog, Alert, Radio, RadioGroup, Slider, ProgressBar, Tab, TabList, TabPanel, Navigation, Menu, MenuItem, Listbox, Option, Combobox, Table, Row, Cell, Tree, TreeItem, Separator, Region, ScrollRegion, Group, Presentation, Status, MenuBar, Toolbar; methods (7): into_exhaustive, as_exhaustive, named_by_content, from_aria, aria, named, labeled *(also: `craft_ui::prelude::Role`)*
+- **enum** `State` — variants: Checked, Selected, Expanded, Disabled, Hover, Pressed, Focus, FocusVisible, FocusWithin, Indeterminate, Open, Invalid, Placeholder, Dragging; methods (5): group, peer, has, into_exhaustive, as_exhaustive; implements: StateKey *(also: `craft_ui::prelude::State`)*
 - **enum** `Untyped` — variants: Text, Unknown
 - **function** `to_json` — (nodes)
 - **struct** `A11yNode` — fields: id, parent, role, name, description, bounds, focusable, skip_tab, focused, checked, selected, expanded, disabled, value, value_text, href, live
 - **struct** `MessageKey`
-- **struct** `Semantic` — fields: id, role, label, states, children; methods (2): walk, find *(also: `craft_ui::prelude::Semantic`, `craft_ui::rx::prelude::Semantic`)*
+- **struct** `Semantic` — fields: id, role, label, states, children; methods (2): walk, find *(also: `craft_ui::prelude::Semantic`)*
 - **struct** `Semantics` — fields: role, checked, selected, expanded, disabled, value
 - **struct** `States` — fields: focusable, focused, checked, selected, expanded, disabled, value, value_text, description, href
 
 ### `craft_ui::app`
 
-- **enum** `Target` — variants: Id, IdText, Text, Point, Role; implements: From *(also: `craft_ui::prelude::Target`, `craft_ui::rx::prelude::Target`)*
+- **enum** `Target` — variants: Id, IdText, Text, Point, Role; implements: From *(also: `craft_ui::prelude::Target`)*
 - **enum** `Wakeup` — variants: Frame, At, Idle
-- **function** `animation_time` — () *(also: `craft_ui::prelude::animation_time`, `craft_ui::rx::prelude::animation_time`)*
-- **function** `settle` — () *(also: `craft_ui::prelude::settle`, `craft_ui::rx::prelude::settle`)*
-- **struct** `Harness` — methods (40): rx, element, is_focused, computed_style, exists, bounds, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, try_apply, apply, semantics, within, element_count; implements: Drop *(also: `craft_ui::prelude::Harness`, `craft_ui::rx::prelude::Harness`)*
+- **function** `animation_time` — () *(also: `craft_ui::prelude::animation_time`)*
+- **function** `settle` — () *(also: `craft_ui::prelude::settle`)*
+- **struct** `Harness` — methods (40): rx, element, is_focused, computed_style, exists, bounds, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, try_apply, apply, semantics, within, element_count; implements: Drop *(also: `craft_ui::prelude::Harness`)*
 - **struct** `RoleTarget` — implements: From
 - **struct** `Within` — methods (4): exists, bounds, click, hover
 
 ### `craft_ui::components`
 
-- **enum** `AlertVariant` — variants: Info, Success, Warning, Error; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::alert::AlertVariant`)*
-- **enum** `ButtonVariant` — variants: Primary, Secondary, Danger, Warning, Success, Info, Ghost, Link, Text; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::button::ButtonVariant`)*
-- **enum** `CloseReason` — variants: Escape, Backdrop, CloseButton, Action; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::dialog::CloseReason`)*
-- **enum** `DescriptionLayout` — variants: Horizontal, Vertical; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::description_list::DescriptionLayout`)*
-- **enum** `DialogEntrance` — variants: SlideDown, Fade, FadeSlide, None; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::dialog::DialogEntrance`)*
-- **enum** `Edge` — variants: Left, Right, Top, Bottom; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::dialog::Edge`)*
-- **enum** `GroupBoxVariant` — variants: Normal, Fill, Outline; methods (3): into_exhaustive, as_exhaustive, from_str *(also: `craft_ui::components::group_box::GroupBoxVariant`)*
-- **enum** `IconName` — variants: Check, Close, Plus, Minus, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronsLeft, ChevronsRight, Search, Menu, Ellipsis, EllipsisVertical, Info, CircleAlert, TriangleAlert, CircleCheck, CircleX, Circle, Loader, Eye, EyeOff, Calendar, Clock, User, Settings, Sun, Moon, Bell, Copy, Trash, Pencil, Star, Heart, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PanelLeft, PanelRight, PanelBottom, Inbox, Folder, FolderOpen, File, ExternalLink, Globe, Mail, Send, Mic, Image, Paperclip, Message, House, LayoutDashboard, Bot, ChartBar, ChartPie, SortAscending, SortDescending, GripVertical, Maximize, Minimize, Bold, Italic, Underline, Code, BookOpen, Palette, Filter, Download, Upload, Refresh, Undo, Redo, Square, Dot, Keyboard, Terminal, Github, Volume, Play, Pause, Building, CreditCard, LogOut, TrendingUp, TrendingDown; methods (3): path, name, all; implements: IconKey, MessageArg *(also: `craft_ui::components::icon::IconName`)*
-- **enum** `PaginationItem` — variants: Page, Ellipsis *(also: `craft_ui::components::pagination::PaginationItem`)*
-- **enum** `Size` — variants: XSmall, Small, Medium, Large; methods (6): into_exhaustive, as_exhaustive, height, padding_x, text, icon
-- **enum** `TabVariant` — variants: Underline, Pill, Segmented, Outline; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::components::tabs::TabVariant`)*
-- **enum** `ToastId` — variants: Auto, Named; methods (1): named; implements: IdKey *(also: `craft_ui::components::notification::ToastId`)*
-- **struct** `Glyph` — methods (1): of *(also: `craft_ui::components::icon::Glyph`)*
-- **struct** `KitIcons` — implements: IconSet *(also: `craft_ui::components::icon::KitIcons`)*
-- **struct** `Notification` — methods (9): new, info, success, warning, error, title, id, autohide, kind *(also: `craft_ui::components::notification::Notification`)*
-- **struct** `PaginationState` — methods (10): new, visible_pages, disabled, current_page, total_pages, is_disabled, previous_page, next_page, request_page, items *(also: `craft_ui::components::pagination::PaginationState`)*
-- **trait** `IconKey` — items (3): path, label, mirrored *(also: `craft_ui::components::icon::IconKey`)*
-- **trait** `IconSet` — items (1): path *(also: `craft_ui::components::icon::IconSet`)*
-- **type_alias** `SharedIcons` *(also: `craft_ui::components::icon::SharedIcons`)*
-- **type_alias** `TagVariant`
-
-### `craft_ui::components::notification`
-
-- **enum** `ToastTransitionStatus` — variants: Starting, Present, Ending; methods (2): into_exhaustive, as_exhaustive
-
-### `craft_ui::components::pagination`
-
 - **constant** `MAX_ELLIPSIS_MENU_PAGES`
+- **enum** `AlertVariant` — variants: Info, Success, Warning, Error; methods (2): into_exhaustive, as_exhaustive
+- **enum** `ButtonVariant` — variants: Primary, Secondary, Danger, Warning, Success, Info, Ghost, Link, Text; methods (2): into_exhaustive, as_exhaustive
+- **enum** `CloseReason` — variants: Escape, Backdrop, CloseButton, Action; methods (2): into_exhaustive, as_exhaustive
+- **enum** `DescriptionLayout` — variants: Horizontal, Vertical; methods (2): into_exhaustive, as_exhaustive
+- **enum** `DialogEntrance` — variants: SlideDown, Fade, FadeSlide, None; methods (2): into_exhaustive, as_exhaustive
+- **enum** `Edge` — variants: Left, Right, Top, Bottom; methods (2): into_exhaustive, as_exhaustive
+- **enum** `GroupBoxVariant` — variants: Normal, Fill, Outline; methods (3): into_exhaustive, as_exhaustive, from_str
+- **enum** `IconName` — variants: Check, Close, Plus, Minus, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronsUpDown, ChevronsLeft, ChevronsRight, Search, Menu, Ellipsis, EllipsisVertical, Info, CircleAlert, TriangleAlert, CircleCheck, CircleX, Circle, Loader, Eye, EyeOff, Calendar, Clock, User, Settings, Sun, Moon, Bell, Copy, Trash, Pencil, Star, Heart, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PanelLeft, PanelRight, PanelBottom, Inbox, Folder, FolderOpen, File, ExternalLink, Globe, Mail, Send, Mic, Image, Paperclip, Message, House, LayoutDashboard, Bot, ChartBar, ChartPie, SortAscending, SortDescending, GripVertical, Maximize, Minimize, Bold, Italic, Underline, Code, BookOpen, Palette, Filter, Download, Upload, Refresh, Undo, Redo, Square, Dot, Keyboard, Terminal, Github, Volume, Play, Pause, Building, CreditCard, LogOut, TrendingUp, TrendingDown; methods (3): path, name, all; implements: IconKey, MessageArg
+- **enum** `PaginationItem` — variants: Page, Ellipsis
+- **enum** `Size` — variants: XSmall, Small, Medium, Large; methods (6): into_exhaustive, as_exhaustive, height, padding_x, text, icon
+- **enum** `TabVariant` — variants: Underline, Pill, Segmented, Outline; methods (2): into_exhaustive, as_exhaustive
+- **enum** `ToastId` — variants: Auto, Named; methods (1): named; implements: IdKey
+- **enum** `ToastTransitionStatus` — variants: Starting, Present, Ending; methods (2): into_exhaustive, as_exhaustive
 - **function** `ellipsis_menu_pages` — (hidden, current_page)
-
-### `craft_ui::components::tooltip`
-
 - **function** `tooltip_delay` — ()
+- **struct** `Glyph` — methods (1): of
+- **struct** `KitIcons` — implements: IconSet
+- **struct** `Notification` — methods (9): new, info, success, warning, error, title, id, autohide, kind
+- **struct** `PaginationState` — methods (10): new, visible_pages, disabled, current_page, total_pages, is_disabled, previous_page, next_page, request_page, items
+- **trait** `IconKey` — items (3): path, label, mirrored
+- **trait** `IconSet` — items (1): path
+- **type_alias** `SharedIcons`
+- **type_alias** `TagVariant`
 
 ### `craft_ui::condition`
 
 - **enum** `Fact` — variants: Overflowing, Wrapped, FirstInLine, LastInLine, Line; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::prelude::Fact`)*
 - **enum** `Pref` — variants: Dark, ReducedMotion, HighContrast, CoarsePointer, Print; methods (2): into_exhaustive, as_exhaustive; implements: PrefKey *(also: `craft_ui::prelude::Pref`)*
-- **function** `choose_pref` — (key) *(also: `craft_ui::prelude::choose_pref`, `craft_ui::rx::prelude::choose_pref`)*
+- **function** `choose_pref` — (key) *(also: `craft_ui::prelude::choose_pref`)*
 - **function** `pref` — (key) *(also: `craft_ui::prelude::pref`)*
-- **function** `set_pref` — (key, on) *(also: `craft_ui::prelude::set_pref`, `craft_ui::rx::prelude::set_pref`)*
+- **function** `set_pref` — (key, on) *(also: `craft_ui::prelude::set_pref`)*
 - **function** `set_record_layers` — (on)
 - **struct** `AnyContainer` — methods (4): width_below, width_at_least, height_below, height_at_least *(also: `craft_ui::prelude::AnyContainer`)*
 - **struct** `Condition` — methods (1): pref; implements: From
@@ -188,8 +183,8 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **constant** `TOUCH_SLOP`
 - **enum** `DragData` — variants: Text, Files, App
 - **enum** `DragPhase` — variants: Start, Move, End
-- **enum** `Key` — variants: Char, Enter, Escape, Tab, Backspace, Delete, Space, Left, Right, Up, Down, Home, End, PageUp, PageDown, ContextMenu, F; methods (4): into_exhaustive, as_exhaustive, wire_code, from_wire *(also: `craft_ui::prelude::Key`, `craft_ui::rx::prelude::Key`)*
-- **enum** `MouseButton` — variants: Left, Right, Middle; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::MouseButton`, `craft_ui::rx::prelude::MouseButton`)*
+- **enum** `Key` — variants: Char, Enter, Escape, Tab, Backspace, Delete, Space, Left, Right, Up, Down, Home, End, PageUp, PageDown, ContextMenu, F; methods (4): into_exhaustive, as_exhaustive, wire_code, from_wire *(also: `craft_ui::prelude::Key`)*
+- **enum** `MouseButton` — variants: Left, Right, Middle; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::MouseButton`)*
 - **function** `current_press` — ()
 - **function** `drop_data` — (x, y, data)
 - **function** `flinging` — ()
@@ -207,11 +202,11 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **struct** `DragSlot` — methods (1): set
 - **struct** `DropEvent` — fields: data, position
 - **struct** `Handlers`
-- **struct** `KeyEvent` — fields: key, modifiers; methods (3): kit_action, stop_propagation, is *(also: `craft_ui::prelude::KeyEvent`, `craft_ui::rx::prelude::KeyEvent`)*
-- **struct** `Modifiers` — fields: shift, control, alt, platform; methods (1): primary *(also: `craft_ui::prelude::Modifiers`, `craft_ui::rx::prelude::Modifiers`)*
-- **struct** `PointerEvent` — fields: position, local, bounds, button, modifiers, pressed; methods (2): synthetic, stop_propagation *(also: `craft_ui::prelude::PointerEvent`, `craft_ui::rx::prelude::PointerEvent`)*
-- **struct** `WheelEvent` — fields: position, delta, modifiers; methods (1): stop_propagation *(also: `craft_ui::prelude::WheelEvent`, `craft_ui::rx::prelude::WheelEvent`)*
-- **type_alias** `ClickEvent` *(also: `craft_ui::prelude::ClickEvent`, `craft_ui::rx::prelude::ClickEvent`)*
+- **struct** `KeyEvent` — fields: key, modifiers; methods (3): kit_action, stop_propagation, is *(also: `craft_ui::prelude::KeyEvent`)*
+- **struct** `Modifiers` — fields: shift, control, alt, platform; methods (1): primary *(also: `craft_ui::prelude::Modifiers`)*
+- **struct** `PointerEvent` — fields: position, local, bounds, button, modifiers, pressed; methods (2): synthetic, stop_propagation *(also: `craft_ui::prelude::PointerEvent`)*
+- **struct** `WheelEvent` — fields: position, delta, modifiers; methods (1): stop_propagation *(also: `craft_ui::prelude::WheelEvent`)*
+- **type_alias** `ClickEvent` *(also: `craft_ui::prelude::ClickEvent`)*
 
 ### `craft_ui::image`
 
@@ -227,9 +222,9 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::inherit`
 
-- **enum** `Inherit` — variants: From, Nearest; methods (1): DEFAULT; implements: From *(also: `craft_ui::prelude::Inherit`, `craft_ui::style::Inherit`, `craft_ui::rx::prelude::Inherit`)*
-- **enum** `Lookup` — variants: Parent, Offering, Scope *(also: `craft_ui::prelude::Lookup`, `craft_ui::style::Lookup`, `craft_ui::rx::prelude::Lookup`)*
-- **enum** `Terminal` — variants: Root, Value *(also: `craft_ui::prelude::Terminal`, `craft_ui::style::Terminal`, `craft_ui::rx::prelude::Terminal`)*
+- **enum** `Inherit` — variants: From, Nearest; methods (1): DEFAULT; implements: From *(also: `craft_ui::prelude::Inherit`)*
+- **enum** `Lookup` — variants: Parent, Offering, Scope *(also: `craft_ui::prelude::Lookup`)*
+- **enum** `Terminal` — variants: Root, Value *(also: `craft_ui::prelude::Terminal`)*
 
 ### `craft_ui::input`
 
@@ -259,15 +254,15 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::keymap`
 
-- **enum** `KitAction` — variants: Dismiss, FocusNext, FocusPrevious, Up, Down, Left, Right, First, Last, ContextMenu; methods (2): into_exhaustive, as_exhaustive; implements: Action *(also: `craft_ui::prelude::KitAction`, `craft_ui::rx::prelude::KitAction`)*
+- **enum** `KitAction` — variants: Dismiss, FocusNext, FocusPrevious, Up, Down, Left, Right, First, Last, ContextMenu; methods (2): into_exhaustive, as_exhaustive; implements: Action *(also: `craft_ui::prelude::KitAction`)*
 - **enum** `ShortcutError` — variants: UnknownName, Key
 - **function** `bind` — (shortcut, action)
 - **function** `rebind` — (action, shortcuts)
 - **function** `reset` — ()
 - **function** `shortcut_for` — (action)
 - **function** `unbind` — (shortcut)
-- **struct** `Shortcut` — methods (11): new, primary, shift, alt, control, command, key, modifiers, parse, matches, symbols *(also: `craft_ui::prelude::Shortcut`, `craft_ui::rx::prelude::Shortcut`)*
-- **trait** `Action` — items (0):  *(also: `craft_ui::prelude::Action`, `craft_ui::rx::prelude::Action`)*
+- **struct** `Shortcut` — methods (11): new, primary, shift, alt, control, command, key, modifiers, parse, matches, symbols *(also: `craft_ui::prelude::Shortcut`)*
+- **trait** `Action` — items (0):  *(also: `craft_ui::prelude::Action`)*
 
 ### `craft_ui::looks`
 
@@ -335,7 +330,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::motion`
 
-- **enum** `Motion` — variants: Instant, Fast, Normal, Slow, Dialog, ToastEnter, ToastExit, TooltipDelay; methods (4): into_exhaustive, as_exhaustive, ms, is_delay; implements: TokenKey *(also: `craft_ui::prelude::Motion`, `craft_ui::rx::prelude::Motion`)*
+- **enum** `Motion` — variants: Instant, Fast, Normal, Slow, Dialog, ToastEnter, ToastExit, TooltipDelay; methods (4): into_exhaustive, as_exhaustive, ms, is_delay; implements: TokenKey *(also: `craft_ui::prelude::Motion`)*
 - **function** `reduced_motion` — ()
 - **function** `set_reduced_motion` — (reduced)
 - **struct** `MotionTokens` — fields: fast, normal, slow, dialog, toast_enter, toast_exit, tooltip_delay, distance_short; methods (1): duration
@@ -343,31 +338,30 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::name`
 
-- **enum** `Part` — variants: Trigger, Content, Close, Ok, Cancel, List, Search, Item, Page, Previous, Next, Ellipsis, Toaster; methods (2): into_exhaustive, as_exhaustive; implements: IdKey *(also: `craft_ui::prelude::Part`, `craft_ui::rx::prelude::Part`)*
-- **struct** `Id` — methods (7): new, child, within, parent, last, get, starts_with; implements: Display, From *(also: `craft_ui::prelude::Id`, `craft_ui::rx::prelude::Id`)*
-- **trait** `AreaKey` — items (0):  *(also: `craft_ui::prelude::AreaKey`, `craft_ui::rx::prelude::AreaKey`)*
-- **trait** `ContainerKey` — items (0):  *(also: `craft_ui::prelude::ContainerKey`, `craft_ui::rx::prelude::ContainerKey`)*
-- **trait** `GroupKey` — items (0):  *(also: `craft_ui::prelude::GroupKey`, `craft_ui::rx::prelude::GroupKey`)*
-- **trait** `IdKey` — items (0):  *(also: `craft_ui::prelude::IdKey`, `craft_ui::rx::prelude::IdKey`)*
-- **trait** `Message` — items (5): english, english_part, encode, decode, from_message *(also: `craft_ui::prelude::Message`, `craft_ui::rx::prelude::Message`)*
+- **enum** `Part` — variants: Trigger, Content, Close, Ok, Cancel, List, Search, Item, Page, Previous, Next, Ellipsis, Toaster; methods (2): into_exhaustive, as_exhaustive; implements: IdKey *(also: `craft_ui::prelude::Part`)*
+- **struct** `Id` — methods (7): new, child, within, parent, last, get, starts_with; implements: Display, From *(also: `craft_ui::prelude::Id`)*
+- **trait** `AreaKey` — items (0):  *(also: `craft_ui::prelude::AreaKey`)*
+- **trait** `ContainerKey` — items (0):  *(also: `craft_ui::prelude::ContainerKey`)*
+- **trait** `GroupKey` — items (0):  *(also: `craft_ui::prelude::GroupKey`)*
+- **trait** `IdKey` — items (0):  *(also: `craft_ui::prelude::IdKey`)*
+- **trait** `Message` — items (5): english, english_part, encode, decode, from_message *(also: `craft_ui::prelude::Message`)*
 - **trait** `Name` — items (0): 
-- **trait** `NotificationKey` — items (0):  *(also: `craft_ui::prelude::NotificationKey`, `craft_ui::rx::prelude::NotificationKey`)*
-- **trait** `PeerKey` — items (0):  *(also: `craft_ui::prelude::PeerKey`, `craft_ui::rx::prelude::PeerKey`)*
-- **trait** `PrefKey` — items (0):  *(also: `craft_ui::prelude::PrefKey`, `craft_ui::rx::prelude::PrefKey`)*
-- **trait** `StateKey` — items (0):  *(also: `craft_ui::prelude::StateKey`, `craft_ui::rx::prelude::StateKey`)*
+- **trait** `NotificationKey` — items (0):  *(also: `craft_ui::prelude::NotificationKey`)*
+- **trait** `PeerKey` — items (0):  *(also: `craft_ui::prelude::PeerKey`)*
+- **trait** `PrefKey` — items (0):  *(also: `craft_ui::prelude::PrefKey`)*
+- **trait** `StateKey` — items (0):  *(also: `craft_ui::prelude::StateKey`)*
 - **trait** `TokenKey` — items (0): 
 
 ### `craft_ui::paint`
 
-- **enum** `Background` — variants: Solid, Linear, Radial, Conic; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::style::Background`)*
 - **enum** `PaintOp` — variants: PushTransform, Quad, Glyphs, Path, Icon, Image, PushClip, PushLayer, PopClip, Shift; methods (4): into_exhaustive, as_exhaustive, over_layer, wire_code
 - **enum** `PathCommand` — variants: MoveTo, LineTo, QuadTo, CubicTo, ArcTo, Close; methods (3): into_exhaustive, as_exhaustive, wire_code
 - **function** `corner_radii` — (width, height, radius)
 - **function** `to_svg` — (scene, width, height, background, outline)
 - **function** `within_corners` — (rect, radii, x, y)
 - **function** `within_shape` — (rect, radii, corners, x, y)
-- **struct** `Bounds` — fields: x, y, width, height; methods (8): new, right, bottom, contains, center, intersect, union, inset *(also: `craft_ui::prelude::Bounds`, `craft_ui::rx::prelude::Bounds`)*
-- **struct** `Canvas` — methods (11): move_to, line_to, quad_to, cubic_to, arc_to, close, rect, circle, fill, stroke, text *(also: `craft_ui::prelude::Canvas`, `craft_ui::rx::prelude::Canvas`)*
+- **struct** `Bounds` — fields: x, y, width, height; methods (8): new, right, bottom, contains, center, intersect, union, inset *(also: `craft_ui::prelude::Bounds`)*
+- **struct** `Canvas` — methods (11): move_to, line_to, quad_to, cubic_to, arc_to, close, rect, circle, fill, stroke, text *(also: `craft_ui::prelude::Canvas`)*
 - **struct** `Open` — fields: clip, alpha, depth
 - **struct** `Scene` — fields: ops, glyphs; methods (6): resolved, len, is_empty, iter, glyphs_of, replay
 - **trait** `Backend` — items (3): draw, push, pop
@@ -383,71 +377,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **function** `take_open_requests` — ()
 - **struct** `Requests` — implements: Platform
 - **trait** `Platform` — items (3): open_url, primary_is_command, write_clipboard
-
-### `craft_ui::prelude`
-
-- **enum** `Align` — variants: Stretch, Start, Center, End; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::style::Align`, `craft_ui::rx::prelude::Align`)*
-- **enum** `AreaError` — variants: NotRectangle, TooLarge; implements: Display *(also: `craft_ui::style::AreaError`, `craft_ui::rx::prelude::AreaError`, `craft_ui::style::areas::AreaError`)*
-- **enum** `Color` — variants: Fixed, Token, Derived; methods (6): into_exhaustive, as_exhaustive, opacity, mix, base, resolve; implements: From *(also: `craft_ui::style::Color`, `craft_ui::rx::prelude::Color`)*
-- **enum** `Dir` — variants: Ltr, Rtl; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::style::Dir`, `craft_ui::rx::prelude::Dir`)*
-- **enum** `Fill` — variants: Color, Linear, Radial, Conic; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::style::Fill`, `craft_ui::rx::prelude::Fill`)*
-- **enum** `Grid` — variants: ; implements: Arrangement *(also: `craft_ui::view::Grid`, `craft_ui::rx::prelude::Grid`, `craft_ui::view::arrange::Grid`)*
-- **enum** `KitMessage` — variants: Close, Ok, Cancel, Previous, Next, Page, Pagination, Breadcrumb, Select, Search, NoMatches, Dismiss, Icon, Initials, EscapeKey, SpaceKey, HomeKey, EndKey, PageUpKey, PageDownKey, MenuKey, RatingOf, OneTimeCode; methods (3): into_exhaustive, as_exhaustive, NAMESPACE; implements: Message, MessageArg *(also: `craft_ui::strings::KitMessage`, `craft_ui::rx::prelude::KitMessage`)*
-- **enum** `Length` — variants: Auto, Px, Frac, Screen, Fit, Fill, MinContent; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::style::Length`, `craft_ui::rx::prelude::Length`)*
-- **enum** `Overlay` — variants: ; implements: Arrangement *(also: `craft_ui::view::Overlay`, `craft_ui::rx::prelude::Overlay`, `craft_ui::view::arrange::Overlay`)*
-- **enum** `ReadingOrder` — variants: Source, Visual *(also: `craft_ui::style::ReadingOrder`, `craft_ui::rx::prelude::ReadingOrder`)*
-- **enum** `RuleExtent` — variants: Segmented, Full *(also: `craft_ui::style::RuleExtent`, `craft_ui::rx::prelude::RuleExtent`)*
-- **enum** `Sequence` — variants: ; implements: Arrangement *(also: `craft_ui::view::Sequence`, `craft_ui::rx::prelude::Sequence`, `craft_ui::view::arrange::Sequence`)*
-- **enum** `Shrink` — variants: None, Equal, Proportional *(also: `craft_ui::style::Shrink`, `craft_ui::rx::prelude::Shrink`)*
-- **enum** `TextAlign` — variants: Left, Center, Right; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::style::TextAlign`, `craft_ui::rx::prelude::TextAlign`)*
-- **function** `colors` — () *(also: `craft_ui::theme::colors`, `craft_ui::rx::prelude::colors`)*
-- **function** `conic_gradient` — (stops) *(also: `craft_ui::style::conic_gradient`, `craft_ui::rx::prelude::conic_gradient`)*
-- **function** `layout_defaults` — () *(also: `craft_ui::style::layout_defaults`, `craft_ui::rx::prelude::layout_defaults`)*
-- **function** `linear_gradient` — (angle, from, to) *(also: `craft_ui::style::linear_gradient`, `craft_ui::rx::prelude::linear_gradient`)*
-- **function** `msg` — (message) *(also: `craft_ui::view::msg`)*
-- **function** `msg_part` — (message, part) *(also: `craft_ui::view::msg_part`)*
-- **function** `px` — (value) *(also: `craft_ui::style::px`, `craft_ui::rx::prelude::px`)*
-- **function** `radial_gradient` — (from, to) *(also: `craft_ui::style::radial_gradient`, `craft_ui::rx::prelude::radial_gradient`)*
-- **function** `relative` — (fraction) *(also: `craft_ui::style::relative`, `craft_ui::rx::prelude::relative`)*
-- **function** `rgb` — (hex) *(also: `craft_ui::style::rgb`, `craft_ui::rx::prelude::rgb`)*
-- **function** `set_layout_defaults` — (defaults) *(also: `craft_ui::style::set_layout_defaults`, `craft_ui::rx::prelude::set_layout_defaults`)*
-- **function** `set_theme` — (theme) *(also: `craft_ui::theme::set_theme`, `craft_ui::rx::prelude::set_theme`)*
-- **function** `span` — (text) *(also: `craft_ui::view::span`, `craft_ui::rx::prelude::span`)*
-- **function** `theme` — () *(also: `craft_ui::theme::theme`, `craft_ui::rx::prelude::theme`)*
-- **function** `toggle_dark` — () *(also: `craft_ui::theme::toggle_dark`, `craft_ui::rx::prelude::toggle_dark`)*
-- **function** `tw` — (family, shade) *(also: `craft_ui::rx::prelude::tw`, `craft_ui::style::palette::tw`)*
-- **struct** `AreaRect` — fields: col, row, cols, rows *(also: `craft_ui::style::AreaRect`, `craft_ui::rx::prelude::AreaRect`, `craft_ui::style::areas::AreaRect`)*
-- **struct** `ElementRef` — methods (8): bounds, to_window, from_window, focus, focus_within, focus_step, is_focused, is_hovered *(also: `craft_ui::view::ElementRef`)*
-- **struct** `FontWeight` — methods (9): THIN, EXTRA_LIGHT, LIGHT, NORMAL, MEDIUM, SEMIBOLD, BOLD, EXTRA_BOLD, BLACK *(also: `craft_ui::style::FontWeight`, `craft_ui::rx::prelude::FontWeight`)*
-- **struct** `GapRule` — fields: width, color, inset, extent; methods (4): new, color, inset, full *(also: `craft_ui::style::GapRule`, `craft_ui::rx::prelude::GapRule`)*
-- **struct** `GridAreas` — methods (4): new, with_gaps, columns, get *(also: `craft_ui::style::GridAreas`, `craft_ui::rx::prelude::GridAreas`, `craft_ui::style::areas::GridAreas`)*
-- **struct** `GridItem` — implements: Aligns, FluentBuilder, ItemBuilder, ItemOps, Margins, Orders, Spans *(also: `craft_ui::view::GridItem`, `craft_ui::rx::prelude::GridItem`, `craft_ui::view::arrange::GridItem`)*
-- **struct** `LayoutDefaults` — fields: row_items, row_items_keep_content, column_items, stretch_in_fitted_parent, min_content_inherits, scroll_containers_shrink, dir; methods (2): CRAFT, NONE; implements: From *(also: `craft_ui::style::LayoutDefaults`, `craft_ui::rx::prelude::LayoutDefaults`)*
-- **struct** `LayoutEdit` — fields: row_items, row_items_keep_content, column_items, stretch_in_fitted_parent, min_content_inherits, scroll_containers_shrink, dir, inherit, offers; methods (12): new, row_items, row_items_keep_content, column_items, stretch_in_fitted_parent, min_content_inherits, scroll_containers_shrink, dir, inherit, offers, apply, then; implements: From *(also: `craft_ui::style::LayoutEdit`, `craft_ui::rx::prelude::LayoutEdit`)*
-- **struct** `OverlayItem` — implements: FluentBuilder, Insets, ItemBuilder, ItemOps, Margins *(also: `craft_ui::view::OverlayItem`, `craft_ui::rx::prelude::OverlayItem`, `craft_ui::view::arrange::OverlayItem`)*
-- **struct** `Rgba` — fields: r, g, b, a; methods (11): to_oklab, to_oklch, mix, luminance, contrast_ratio, over, WHITE, BLACK, TRANSPARENT, with_alpha, hex; implements: From, TokenKey *(also: `craft_ui::style::Rgba`, `craft_ui::rx::prelude::Rgba`)*
-- **struct** `SequenceItem` — implements: Aligns, FluentBuilder, Grows, ItemBuilder, ItemOps, Margins, Orders *(also: `craft_ui::view::SequenceItem`, `craft_ui::rx::prelude::SequenceItem`, `craft_ui::view::arrange::SequenceItem`)*
-- **struct** `Span` — methods (8): font_weight, font_medium, font_semibold, font_bold, italic, text_color, underline, line_through; implements: From *(also: `craft_ui::view::Span`)*
-- **struct** `StyleRefinement` — fields: display, direction, wrap, col_span, position, inset, center_anchor, width, height, min_w, min_h, max_w, max_h, aspect, padding, margin, gap, justify, items, align_x, align_y, self_align, grow, z, bg, border, border_color, rare, dashed, radius, outline, outline_offset, outline_color, outline_dashed, opacity, clip, text_size, leading, weight, text_color, text_align, italic, decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible; methods (2): refine, is_empty; implements: ContainerStyle, GridStyle, SequenceStyle, Styled *(also: `craft_ui::style::StyleRefinement`, `craft_ui::rx::prelude::StyleRefinement`)*
-- **struct** `TextSource` — methods (7): fixed, is_static, borrow, borrow_owned, into_fixed, as_fixed, with_text; implements: IntoText *(also: `craft_ui::view::TextSource`)*
-- **struct** `Theme` — fields: name, dark, radius, motion; methods (14): space, radius_of, text_step, font, with_space, with_radius, with_text, with_font, light, wireframe, dark, color, with, with_accent *(also: `craft_ui::theme::Theme`, `craft_ui::rx::prelude::Theme`)*
-- **struct** `ThemeEdit` — fields: colors, radius, dark, motion, inherit, offers; methods (8): new, color, radius, dark, motion, inherit, offers, apply; implements: From *(also: `craft_ui::theme::ThemeEdit`, `craft_ui::rx::prelude::ThemeEdit`)*
-- **trait** `Aligns` — items (8): align, self_start, self_end, self_flex_start, self_flex_end, self_center, self_baseline, self_stretch *(also: `craft_ui::style::Aligns`, `craft_ui::rx::prelude::Aligns`, `craft_ui::style::traits::Aligns`)*
-- **trait** `ContainerStyle` — items (103): items_start, items_end, items_center, items_baseline, items_stretch, column_rules, row_rules, gap_0, gap_0p5, gap_1, gap_1p5, gap_2, gap_2p5, gap_3, gap_3p5, gap_4, gap_5, gap_6, gap_7, gap_8, gap_9, gap_10, gap_11, gap_12, gap_16, gap_20, gap_24, gap_32, gap_40, gap_48, gap_56, gap_64, gap_72, gap_80, gap_96, gap_112, gap_128, gap_px, gap, gap_x_0, gap_x_0p5, gap_x_1, gap_x_1p5, gap_x_2, gap_x_2p5, gap_x_3, gap_x_3p5, gap_x_4, gap_x_5, gap_x_6, gap_x_7, gap_x_8, gap_x_9, gap_x_10, gap_x_11, gap_x_12, gap_x_16, gap_x_20, gap_x_24, gap_x_32, gap_x_40, gap_x_48, gap_x_56, gap_x_64, gap_x_72, gap_x_80, gap_x_96, gap_x_112, gap_x_128, gap_x_px, gap_x, gap_y_0, gap_y_0p5, gap_y_1, gap_y_1p5, gap_y_2, gap_y_2p5, gap_y_3, gap_y_3p5, gap_y_4, gap_y_5, gap_y_6, gap_y_7, gap_y_8, gap_y_9, gap_y_10, gap_y_11, gap_y_12, gap_y_16, gap_y_20, gap_y_24, gap_y_32, gap_y_40, gap_y_48, gap_y_56, gap_y_64, gap_y_72, gap_y_80, gap_y_96, gap_y_112, gap_y_128, gap_y_px, gap_y *(also: `craft_ui::style::ContainerStyle`, `craft_ui::rx::prelude::ContainerStyle`, `craft_ui::style::traits::ContainerStyle`)*
-- **trait** `FluentBuilder` — items (4): when, when_some, when_none, map *(also: `craft_ui::view::FluentBuilder`, `craft_ui::rx::prelude::FluentBuilder`)*
-- **trait** `GridStyle` — items (5): grid_cols, grid_rows, grid_rows_subgrid, grid_lanes, grid_areas *(also: `craft_ui::style::GridStyle`, `craft_ui::rx::prelude::GridStyle`, `craft_ui::style::traits::GridStyle`)*
-- **trait** `Grows` — items (14): grow, no_shrink, flex_1, flex_auto, flex_initial, flex_none, flex_grow, flex_grow_0, flex_grow_1, flex_grow_by, flex_shrink, flex_shrink_0, flex_shrink_1, flex_basis *(also: `craft_ui::style::Grows`, `craft_ui::rx::prelude::Grows`, `craft_ui::style::traits::Grows`)*
-- **trait** `Insets` — items (462): inset_0, inset_neg_0, inset_0p5, inset_neg_0p5, inset_1, inset_neg_1, inset_1p5, inset_neg_1p5, inset_2, inset_neg_2, inset_2p5, inset_neg_2p5, inset_3, inset_neg_3, inset_3p5, inset_neg_3p5, inset_4, inset_neg_4, inset_5, inset_neg_5, inset_6, inset_neg_6, inset_7, inset_neg_7, inset_8, inset_neg_8, inset_9, inset_neg_9, inset_10, inset_neg_10, inset_11, inset_neg_11, inset_12, inset_neg_12, inset_16, inset_neg_16, inset_20, inset_neg_20, inset_24, inset_neg_24, inset_32, inset_neg_32, inset_40, inset_neg_40, inset_48, inset_neg_48, inset_56, inset_neg_56, inset_64, inset_neg_64, inset_72, inset_neg_72, inset_80, inset_neg_80, inset_96, inset_neg_96, inset_112, inset_neg_112, inset_128, inset_neg_128, inset_auto, inset_px, inset_neg_px, inset_full, inset_neg_full, inset_1_2, inset_neg_1_2, inset_1_3, inset_neg_1_3, inset_2_3, inset_neg_2_3, inset_1_4, inset_neg_1_4, inset_2_4, inset_neg_2_4, inset_3_4, inset_neg_3_4, inset_1_5, inset_neg_1_5, inset_2_5, inset_neg_2_5, inset_3_5, inset_neg_3_5, inset_4_5, inset_neg_4_5, inset_1_6, inset_neg_1_6, inset_5_6, inset_neg_5_6, inset_1_12, inset_neg_1_12, inset, top_0, top_neg_0, top_0p5, top_neg_0p5, top_1, top_neg_1, top_1p5, top_neg_1p5, top_2, top_neg_2, top_2p5, top_neg_2p5, top_3, top_neg_3, top_3p5, top_neg_3p5, top_4, top_neg_4, top_5, top_neg_5, top_6, top_neg_6, top_7, top_neg_7, top_8, top_neg_8, top_9, top_neg_9, top_10, top_neg_10, top_11, top_neg_11, top_12, top_neg_12, top_16, top_neg_16, top_20, top_neg_20, top_24, top_neg_24, top_32, top_neg_32, top_40, top_neg_40, top_48, top_neg_48, top_56, top_neg_56, top_64, top_neg_64, top_72, top_neg_72, top_80, top_neg_80, top_96, top_neg_96, top_112, top_neg_112, top_128, top_neg_128, top_auto, top_px, top_neg_px, top_full, top_neg_full, top_1_2, top_neg_1_2, top_1_3, top_neg_1_3, top_2_3, top_neg_2_3, top_1_4, top_neg_1_4, top_2_4, top_neg_2_4, top_3_4, top_neg_3_4, top_1_5, top_neg_1_5, top_2_5, top_neg_2_5, top_3_5, top_neg_3_5, top_4_5, top_neg_4_5, top_1_6, top_neg_1_6, top_5_6, top_neg_5_6, top_1_12, top_neg_1_12, top, bottom_0, bottom_neg_0, bottom_0p5, bottom_neg_0p5, bottom_1, bottom_neg_1, bottom_1p5, bottom_neg_1p5, bottom_2, bottom_neg_2, bottom_2p5, bottom_neg_2p5, bottom_3, bottom_neg_3, bottom_3p5, bottom_neg_3p5, bottom_4, bottom_neg_4, bottom_5, bottom_neg_5, bottom_6, bottom_neg_6, bottom_7, bottom_neg_7, bottom_8, bottom_neg_8, bottom_9, bottom_neg_9, bottom_10, bottom_neg_10, bottom_11, bottom_neg_11, bottom_12, bottom_neg_12, bottom_16, bottom_neg_16, bottom_20, bottom_neg_20, bottom_24, bottom_neg_24, bottom_32, bottom_neg_32, bottom_40, bottom_neg_40, bottom_48, bottom_neg_48, bottom_56, bottom_neg_56, bottom_64, bottom_neg_64, bottom_72, bottom_neg_72, bottom_80, bottom_neg_80, bottom_96, bottom_neg_96, bottom_112, bottom_neg_112, bottom_128, bottom_neg_128, bottom_auto, bottom_px, bottom_neg_px, bottom_full, bottom_neg_full, bottom_1_2, bottom_neg_1_2, bottom_1_3, bottom_neg_1_3, bottom_2_3, bottom_neg_2_3, bottom_1_4, bottom_neg_1_4, bottom_2_4, bottom_neg_2_4, bottom_3_4, bottom_neg_3_4, bottom_1_5, bottom_neg_1_5, bottom_2_5, bottom_neg_2_5, bottom_3_5, bottom_neg_3_5, bottom_4_5, bottom_neg_4_5, bottom_1_6, bottom_neg_1_6, bottom_5_6, bottom_neg_5_6, bottom_1_12, bottom_neg_1_12, bottom, left_0, left_neg_0, left_0p5, left_neg_0p5, left_1, left_neg_1, left_1p5, left_neg_1p5, left_2, left_neg_2, left_2p5, left_neg_2p5, left_3, left_neg_3, left_3p5, left_neg_3p5, left_4, left_neg_4, left_5, left_neg_5, left_6, left_neg_6, left_7, left_neg_7, left_8, left_neg_8, left_9, left_neg_9, left_10, left_neg_10, left_11, left_neg_11, left_12, left_neg_12, left_16, left_neg_16, left_20, left_neg_20, left_24, left_neg_24, left_32, left_neg_32, left_40, left_neg_40, left_48, left_neg_48, left_56, left_neg_56, left_64, left_neg_64, left_72, left_neg_72, left_80, left_neg_80, left_96, left_neg_96, left_112, left_neg_112, left_128, left_neg_128, left_auto, left_px, left_neg_px, left_full, left_neg_full, left_1_2, left_neg_1_2, left_1_3, left_neg_1_3, left_2_3, left_neg_2_3, left_1_4, left_neg_1_4, left_2_4, left_neg_2_4, left_3_4, left_neg_3_4, left_1_5, left_neg_1_5, left_2_5, left_neg_2_5, left_3_5, left_neg_3_5, left_4_5, left_neg_4_5, left_1_6, left_neg_1_6, left_5_6, left_neg_5_6, left_1_12, left_neg_1_12, left, right_0, right_neg_0, right_0p5, right_neg_0p5, right_1, right_neg_1, right_1p5, right_neg_1p5, right_2, right_neg_2, right_2p5, right_neg_2p5, right_3, right_neg_3, right_3p5, right_neg_3p5, right_4, right_neg_4, right_5, right_neg_5, right_6, right_neg_6, right_7, right_neg_7, right_8, right_neg_8, right_9, right_neg_9, right_10, right_neg_10, right_11, right_neg_11, right_12, right_neg_12, right_16, right_neg_16, right_20, right_neg_20, right_24, right_neg_24, right_32, right_neg_32, right_40, right_neg_40, right_48, right_neg_48, right_56, right_neg_56, right_64, right_neg_64, right_72, right_neg_72, right_80, right_neg_80, right_96, right_neg_96, right_112, right_neg_112, right_128, right_neg_128, right_auto, right_px, right_neg_px, right_full, right_neg_full, right_1_2, right_neg_1_2, right_1_3, right_neg_1_3, right_2_3, right_neg_2_3, right_1_4, right_neg_1_4, right_2_4, right_neg_2_4, right_3_4, right_neg_3_4, right_1_5, right_neg_1_5, right_2_5, right_neg_2_5, right_3_5, right_neg_3_5, right_4_5, right_neg_4_5, right_1_6, right_neg_1_6, right_5_6, right_neg_5_6, right_1_12, right_neg_1_12, right, translate_center_x, translate_center_y *(also: `craft_ui::style::Insets`, `craft_ui::rx::prelude::Insets`, `craft_ui::style::traits::Insets`)*
-- **trait** `IntoText` — items (1): into_text *(also: `craft_ui::view::IntoText`)*
-- **trait** `ItemOps` — items (0):  *(also: `craft_ui::style::ItemOps`, `craft_ui::rx::prelude::ItemOps`, `craft_ui::style::traits::ItemOps`)*
-- **trait** `Margins` — items (448): m_0, m_neg_0, m_0p5, m_neg_0p5, m_1, m_neg_1, m_1p5, m_neg_1p5, m_2, m_neg_2, m_2p5, m_neg_2p5, m_3, m_neg_3, m_3p5, m_neg_3p5, m_4, m_neg_4, m_5, m_neg_5, m_6, m_neg_6, m_7, m_neg_7, m_8, m_neg_8, m_9, m_neg_9, m_10, m_neg_10, m_11, m_neg_11, m_12, m_neg_12, m_16, m_neg_16, m_20, m_neg_20, m_24, m_neg_24, m_32, m_neg_32, m_40, m_neg_40, m_48, m_neg_48, m_56, m_neg_56, m_64, m_neg_64, m_72, m_neg_72, m_80, m_neg_80, m_96, m_neg_96, m_112, m_neg_112, m_128, m_neg_128, m_auto, m_px, m_neg_px, m, mt_0, mt_neg_0, mt_0p5, mt_neg_0p5, mt_1, mt_neg_1, mt_1p5, mt_neg_1p5, mt_2, mt_neg_2, mt_2p5, mt_neg_2p5, mt_3, mt_neg_3, mt_3p5, mt_neg_3p5, mt_4, mt_neg_4, mt_5, mt_neg_5, mt_6, mt_neg_6, mt_7, mt_neg_7, mt_8, mt_neg_8, mt_9, mt_neg_9, mt_10, mt_neg_10, mt_11, mt_neg_11, mt_12, mt_neg_12, mt_16, mt_neg_16, mt_20, mt_neg_20, mt_24, mt_neg_24, mt_32, mt_neg_32, mt_40, mt_neg_40, mt_48, mt_neg_48, mt_56, mt_neg_56, mt_64, mt_neg_64, mt_72, mt_neg_72, mt_80, mt_neg_80, mt_96, mt_neg_96, mt_112, mt_neg_112, mt_128, mt_neg_128, mt_auto, mt_px, mt_neg_px, mt, mb_0, mb_neg_0, mb_0p5, mb_neg_0p5, mb_1, mb_neg_1, mb_1p5, mb_neg_1p5, mb_2, mb_neg_2, mb_2p5, mb_neg_2p5, mb_3, mb_neg_3, mb_3p5, mb_neg_3p5, mb_4, mb_neg_4, mb_5, mb_neg_5, mb_6, mb_neg_6, mb_7, mb_neg_7, mb_8, mb_neg_8, mb_9, mb_neg_9, mb_10, mb_neg_10, mb_11, mb_neg_11, mb_12, mb_neg_12, mb_16, mb_neg_16, mb_20, mb_neg_20, mb_24, mb_neg_24, mb_32, mb_neg_32, mb_40, mb_neg_40, mb_48, mb_neg_48, mb_56, mb_neg_56, mb_64, mb_neg_64, mb_72, mb_neg_72, mb_80, mb_neg_80, mb_96, mb_neg_96, mb_112, mb_neg_112, mb_128, mb_neg_128, mb_auto, mb_px, mb_neg_px, mb, ml_0, ml_neg_0, ml_0p5, ml_neg_0p5, ml_1, ml_neg_1, ml_1p5, ml_neg_1p5, ml_2, ml_neg_2, ml_2p5, ml_neg_2p5, ml_3, ml_neg_3, ml_3p5, ml_neg_3p5, ml_4, ml_neg_4, ml_5, ml_neg_5, ml_6, ml_neg_6, ml_7, ml_neg_7, ml_8, ml_neg_8, ml_9, ml_neg_9, ml_10, ml_neg_10, ml_11, ml_neg_11, ml_12, ml_neg_12, ml_16, ml_neg_16, ml_20, ml_neg_20, ml_24, ml_neg_24, ml_32, ml_neg_32, ml_40, ml_neg_40, ml_48, ml_neg_48, ml_56, ml_neg_56, ml_64, ml_neg_64, ml_72, ml_neg_72, ml_80, ml_neg_80, ml_96, ml_neg_96, ml_112, ml_neg_112, ml_128, ml_neg_128, ml_auto, ml_px, ml_neg_px, ml, mr_0, mr_neg_0, mr_0p5, mr_neg_0p5, mr_1, mr_neg_1, mr_1p5, mr_neg_1p5, mr_2, mr_neg_2, mr_2p5, mr_neg_2p5, mr_3, mr_neg_3, mr_3p5, mr_neg_3p5, mr_4, mr_neg_4, mr_5, mr_neg_5, mr_6, mr_neg_6, mr_7, mr_neg_7, mr_8, mr_neg_8, mr_9, mr_neg_9, mr_10, mr_neg_10, mr_11, mr_neg_11, mr_12, mr_neg_12, mr_16, mr_neg_16, mr_20, mr_neg_20, mr_24, mr_neg_24, mr_32, mr_neg_32, mr_40, mr_neg_40, mr_48, mr_neg_48, mr_56, mr_neg_56, mr_64, mr_neg_64, mr_72, mr_neg_72, mr_80, mr_neg_80, mr_96, mr_neg_96, mr_112, mr_neg_112, mr_128, mr_neg_128, mr_auto, mr_px, mr_neg_px, mr, mx_0, mx_neg_0, mx_0p5, mx_neg_0p5, mx_1, mx_neg_1, mx_1p5, mx_neg_1p5, mx_2, mx_neg_2, mx_2p5, mx_neg_2p5, mx_3, mx_neg_3, mx_3p5, mx_neg_3p5, mx_4, mx_neg_4, mx_5, mx_neg_5, mx_6, mx_neg_6, mx_7, mx_neg_7, mx_8, mx_neg_8, mx_9, mx_neg_9, mx_10, mx_neg_10, mx_11, mx_neg_11, mx_12, mx_neg_12, mx_16, mx_neg_16, mx_20, mx_neg_20, mx_24, mx_neg_24, mx_32, mx_neg_32, mx_40, mx_neg_40, mx_48, mx_neg_48, mx_56, mx_neg_56, mx_64, mx_neg_64, mx_72, mx_neg_72, mx_80, mx_neg_80, mx_96, mx_neg_96, mx_112, mx_neg_112, mx_128, mx_neg_128, mx_auto, mx_px, mx_neg_px, mx, my_0, my_neg_0, my_0p5, my_neg_0p5, my_1, my_neg_1, my_1p5, my_neg_1p5, my_2, my_neg_2, my_2p5, my_neg_2p5, my_3, my_neg_3, my_3p5, my_neg_3p5, my_4, my_neg_4, my_5, my_neg_5, my_6, my_neg_6, my_7, my_neg_7, my_8, my_neg_8, my_9, my_neg_9, my_10, my_neg_10, my_11, my_neg_11, my_12, my_neg_12, my_16, my_neg_16, my_20, my_neg_20, my_24, my_neg_24, my_32, my_neg_32, my_40, my_neg_40, my_48, my_neg_48, my_56, my_neg_56, my_64, my_neg_64, my_72, my_neg_72, my_80, my_neg_80, my_96, my_neg_96, my_112, my_neg_112, my_128, my_neg_128, my_auto, my_px, my_neg_px, my *(also: `craft_ui::style::Margins`, `craft_ui::rx::prelude::Margins`, `craft_ui::style::traits::Margins`)*
-- **trait** `Orders` — items (1): order *(also: `craft_ui::style::Orders`, `craft_ui::rx::prelude::Orders`, `craft_ui::style::traits::Orders`)*
-- **trait** `SequenceStyle` — items (27): contour_spacing, axis, flex_row, flex_row_reverse, flex_col, flex_col_reverse, flex_wrap, flex_wrap_balance, wrap_last_line, flex_wrap_reverse, flex_no_wrap, justify_start, justify_end, justify_center, align_x, align_y, justify_between, justify_around, justify_evenly, content_normal, content_center, content_start, content_end, content_between, content_around, content_evenly, content_stretch *(also: `craft_ui::style::SequenceStyle`, `craft_ui::rx::prelude::SequenceStyle`, `craft_ui::style::traits::SequenceStyle`)*
-- **trait** `Spans` — items (8): span, col_span, col_span_full, row_span, col_start, row_start, grid_cell, area *(also: `craft_ui::style::Spans`, `craft_ui::rx::prelude::Spans`, `craft_ui::style::traits::Spans`)*
-- **trait** `Strings` — items (3): text, part, has *(also: `craft_ui::strings::Strings`, `craft_ui::rx::prelude::Strings`)*
-- **trait** `Styled` — items (936): style, refine_style, hidden, visible, invisible, min_w_content, aspect_ratio, aspect_square, aspect_video, with_layout_edits, dir, with_child_layout_edits, reading_order, bg, bg_none, text_color, border_color, border_dashed, opacity, overflow_hidden, overflow_x_hidden, overflow_y_hidden, z_order, cursor_pointer, cursor_default, cursor_text, cursor_move, cursor_not_allowed, cursor_grab, cursor_col_resize, cursor_row_resize, pointer_events_none, hit_slop, text_size, text_xs, text_sm, text_base, text_lg, text_xl, text_2xl, text_3xl, line_height, font_weight, font_family, font, font_sans, font_mono, font_feature, tabular_nums, proportional_nums, lining_nums, oldstyle_nums, slashed_zero, ordinal, diagonal_fractions, normal_nums, small_caps, font_stretch, italic, not_italic, underline, line_through, text_decoration_none, text_left, text_center, text_right, text_wrap, text_no_wrap, text_ellipsis, truncate, text_balance, text_pretty, truncate_middle, text_fit, line_clamp, debug, debug_below, w_0, w_0p5, w_1, w_1p5, w_2, w_2p5, w_3, w_3p5, w_4, w_5, w_6, w_7, w_8, w_9, w_10, w_11, w_12, w_16, w_20, w_24, w_32, w_40, w_48, w_56, w_64, w_72, w_80, w_96, w_112, w_128, w_auto, w_fit, h_fit, w_fill, h_fill, w_px, w_full, w_1_2, w_1_3, w_2_3, w_1_4, w_2_4, w_3_4, w_1_5, w_2_5, w_3_5, w_4_5, w_1_6, w_5_6, w_1_12, w, w_clamp, w_min_of, w_max_of, h_0, h_0p5, h_1, h_1p5, h_2, h_2p5, h_3, h_3p5, h_4, h_5, h_6, h_7, h_8, h_9, h_10, h_11, h_12, h_16, h_20, h_24, h_32, h_40, h_48, h_56, h_64, h_72, h_80, h_96, h_112, h_128, h_auto, h_px, h_full, h_1_2, h_1_3, h_2_3, h_1_4, h_2_4, h_3_4, h_1_5, h_2_5, h_3_5, h_4_5, h_1_6, h_5_6, h_1_12, h, h_clamp, h_min_of, h_max_of, size_0, size_0p5, size_1, size_1p5, size_2, size_2p5, size_3, size_3p5, size_4, size_5, size_6, size_7, size_8, size_9, size_10, size_11, size_12, size_16, size_20, size_24, size_32, size_40, size_48, size_56, size_64, size_72, size_80, size_96, size_112, size_128, size_auto, size_px, size_full, size_1_2, size_1_3, size_2_3, size_1_4, size_2_4, size_3_4, size_1_5, size_2_5, size_3_5, size_4_5, size_1_6, size_5_6, size_1_12, size, min_w_0, min_w_0p5, min_w_1, min_w_1p5, min_w_2, min_w_2p5, min_w_3, min_w_3p5, min_w_4, min_w_5, min_w_6, min_w_7, min_w_8, min_w_9, min_w_10, min_w_11, min_w_12, min_w_16, min_w_20, min_w_24, min_w_32, min_w_40, min_w_48, min_w_56, min_w_64, min_w_72, min_w_80, min_w_96, min_w_112, min_w_128, min_w_auto, min_w_px, min_w_full, min_w_1_2, min_w_1_3, min_w_2_3, min_w_1_4, min_w_2_4, min_w_3_4, min_w_1_5, min_w_2_5, min_w_3_5, min_w_4_5, min_w_1_6, min_w_5_6, min_w_1_12, min_w, min_h_0, min_h_0p5, min_h_1, min_h_1p5, min_h_2, min_h_2p5, min_h_3, min_h_3p5, min_h_4, min_h_5, min_h_6, min_h_7, min_h_8, min_h_9, min_h_10, min_h_11, min_h_12, min_h_16, min_h_20, min_h_24, min_h_32, min_h_40, min_h_48, min_h_56, min_h_64, min_h_72, min_h_80, min_h_96, min_h_112, min_h_128, min_h_auto, min_h_px, min_h_full, min_h_1_2, min_h_1_3, min_h_2_3, min_h_1_4, min_h_2_4, min_h_3_4, min_h_1_5, min_h_2_5, min_h_3_5, min_h_4_5, min_h_1_6, min_h_5_6, min_h_1_12, min_h, min_size_0, min_size_0p5, min_size_1, min_size_1p5, min_size_2, min_size_2p5, min_size_3, min_size_3p5, min_size_4, min_size_5, min_size_6, min_size_7, min_size_8, min_size_9, min_size_10, min_size_11, min_size_12, min_size_16, min_size_20, min_size_24, min_size_32, min_size_40, min_size_48, min_size_56, min_size_64, min_size_72, min_size_80, min_size_96, min_size_112, min_size_128, min_size_auto, min_size_px, min_size_full, min_size_1_2, min_size_1_3, min_size_2_3, min_size_1_4, min_size_2_4, min_size_3_4, min_size_1_5, min_size_2_5, min_size_3_5, min_size_4_5, min_size_1_6, min_size_5_6, min_size_1_12, min_size, max_w_0, max_w_0p5, max_w_1, max_w_1p5, max_w_2, max_w_2p5, max_w_3, max_w_3p5, max_w_4, max_w_5, max_w_6, max_w_7, max_w_8, max_w_9, max_w_10, max_w_11, max_w_12, max_w_16, max_w_20, max_w_24, max_w_32, max_w_40, max_w_48, max_w_56, max_w_64, max_w_72, max_w_80, max_w_96, max_w_112, max_w_128, max_w_auto, max_w_px, max_w_full, max_w_1_2, max_w_1_3, max_w_2_3, max_w_1_4, max_w_2_4, max_w_3_4, max_w_1_5, max_w_2_5, max_w_3_5, max_w_4_5, max_w_1_6, max_w_5_6, max_w_1_12, max_w, max_h_0, max_h_0p5, max_h_1, max_h_1p5, max_h_2, max_h_2p5, max_h_3, max_h_3p5, max_h_4, max_h_5, max_h_6, max_h_7, max_h_8, max_h_9, max_h_10, max_h_11, max_h_12, max_h_16, max_h_20, max_h_24, max_h_32, max_h_40, max_h_48, max_h_56, max_h_64, max_h_72, max_h_80, max_h_96, max_h_112, max_h_128, max_h_auto, max_h_px, max_h_full, max_h_1_2, max_h_1_3, max_h_2_3, max_h_1_4, max_h_2_4, max_h_3_4, max_h_1_5, max_h_2_5, max_h_3_5, max_h_4_5, max_h_1_6, max_h_5_6, max_h_1_12, max_h, max_size_0, max_size_0p5, max_size_1, max_size_1p5, max_size_2, max_size_2p5, max_size_3, max_size_3p5, max_size_4, max_size_5, max_size_6, max_size_7, max_size_8, max_size_9, max_size_10, max_size_11, max_size_12, max_size_16, max_size_20, max_size_24, max_size_32, max_size_40, max_size_48, max_size_56, max_size_64, max_size_72, max_size_80, max_size_96, max_size_112, max_size_128, max_size_auto, max_size_px, max_size_full, max_size_1_2, max_size_1_3, max_size_2_3, max_size_1_4, max_size_2_4, max_size_3_4, max_size_1_5, max_size_2_5, max_size_3_5, max_size_4_5, max_size_1_6, max_size_5_6, max_size_1_12, max_size, p_0, p_0p5, p_1, p_1p5, p_2, p_2p5, p_3, p_3p5, p_4, p_5, p_6, p_7, p_8, p_9, p_10, p_11, p_12, p_16, p_20, p_24, p_32, p_40, p_48, p_56, p_64, p_72, p_80, p_96, p_112, p_128, p_px, p, pt_0, pt_0p5, pt_1, pt_1p5, pt_2, pt_2p5, pt_3, pt_3p5, pt_4, pt_5, pt_6, pt_7, pt_8, pt_9, pt_10, pt_11, pt_12, pt_16, pt_20, pt_24, pt_32, pt_40, pt_48, pt_56, pt_64, pt_72, pt_80, pt_96, pt_112, pt_128, pt_px, pt, pb_0, pb_0p5, pb_1, pb_1p5, pb_2, pb_2p5, pb_3, pb_3p5, pb_4, pb_5, pb_6, pb_7, pb_8, pb_9, pb_10, pb_11, pb_12, pb_16, pb_20, pb_24, pb_32, pb_40, pb_48, pb_56, pb_64, pb_72, pb_80, pb_96, pb_112, pb_128, pb_px, pb, pl_0, pl_0p5, pl_1, pl_1p5, pl_2, pl_2p5, pl_3, pl_3p5, pl_4, pl_5, pl_6, pl_7, pl_8, pl_9, pl_10, pl_11, pl_12, pl_16, pl_20, pl_24, pl_32, pl_40, pl_48, pl_56, pl_64, pl_72, pl_80, pl_96, pl_112, pl_128, pl_px, pl, pr_0, pr_0p5, pr_1, pr_1p5, pr_2, pr_2p5, pr_3, pr_3p5, pr_4, pr_5, pr_6, pr_7, pr_8, pr_9, pr_10, pr_11, pr_12, pr_16, pr_20, pr_24, pr_32, pr_40, pr_48, pr_56, pr_64, pr_72, pr_80, pr_96, pr_112, pr_128, pr_px, pr, px_0, px_0p5, px_1, px_1p5, px_2, px_2p5, px_3, px_3p5, px_4, px_5, px_6, px_7, px_8, px_9, px_10, px_11, px_12, px_16, px_20, px_24, px_32, px_40, px_48, px_56, px_64, px_72, px_80, px_96, px_112, px_128, px_px, px, py_0, py_0p5, py_1, py_1p5, py_2, py_2p5, py_3, py_3p5, py_4, py_5, py_6, py_7, py_8, py_9, py_10, py_11, py_12, py_16, py_20, py_24, py_32, py_40, py_48, py_56, py_64, py_72, py_80, py_96, py_112, py_128, py_px, py, rounded_none, rounded_xs, rounded_sm, rounded_md, rounded_lg, rounded_xl, rounded_2xl, rounded_3xl, rounded_full, rounded_theme, rounded_concentric, rounded_t_none, rounded_t_xs, rounded_t_sm, rounded_t_md, rounded_t_lg, rounded_t_xl, rounded_t_2xl, rounded_t_3xl, rounded_t_full, rounded_t_theme, rounded_b_none, rounded_b_xs, rounded_b_sm, rounded_b_md, rounded_b_lg, rounded_b_xl, rounded_b_2xl, rounded_b_3xl, rounded_b_full, rounded_b_theme, rounded_l_none, rounded_l_xs, rounded_l_sm, rounded_l_md, rounded_l_lg, rounded_l_xl, rounded_l_2xl, rounded_l_3xl, rounded_l_full, rounded_l_theme, rounded_r_none, rounded_r_xs, rounded_r_sm, rounded_r_md, rounded_r_lg, rounded_r_xl, rounded_r_2xl, rounded_r_3xl, rounded_r_full, rounded_r_theme, rounded_tl_none, rounded_tl_xs, rounded_tl_sm, rounded_tl_md, rounded_tl_lg, rounded_tl_xl, rounded_tl_2xl, rounded_tl_3xl, rounded_tl_full, rounded_tl_theme, rounded_tr_none, rounded_tr_xs, rounded_tr_sm, rounded_tr_md, rounded_tr_lg, rounded_tr_xl, rounded_tr_2xl, rounded_tr_3xl, rounded_tr_full, rounded_tr_theme, rounded_br_none, rounded_br_xs, rounded_br_sm, rounded_br_md, rounded_br_lg, rounded_br_xl, rounded_br_2xl, rounded_br_3xl, rounded_br_full, rounded_br_theme, rounded_bl_none, rounded_bl_xs, rounded_bl_sm, rounded_bl_md, rounded_bl_lg, rounded_bl_xl, rounded_bl_2xl, rounded_bl_3xl, rounded_bl_full, rounded_bl_theme, rounded, border_0, border_1, border_2, border_3, border_4, border_5, border_6, border_7, border_8, border, border_t_0, border_t_1, border_t_2, border_t_3, border_t_4, border_t_5, border_t_6, border_t_7, border_t_8, border_t, border_b_0, border_b_1, border_b_2, border_b_3, border_b_4, border_b_5, border_b_6, border_b_7, border_b_8, border_b, border_l_0, border_l_1, border_l_2, border_l_3, border_l_4, border_l_5, border_l_6, border_l_7, border_l_8, border_l, border_r_0, border_r_1, border_r_2, border_r_3, border_r_4, border_r_5, border_r_6, border_r_7, border_r_8, border_r, border_x_0, border_x_1, border_x_2, border_x_3, border_x_4, border_x_5, border_x_6, border_x_7, border_x_8, border_x, border_y_0, border_y_1, border_y_2, border_y_3, border_y_4, border_y_5, border_y_6, border_y_7, border_y_8, border_y, shadow_2xs, shadow_xs, shadow_sm, shadow_md, shadow_lg, shadow_xl, shadow_2xl, shadow_none, translate, translate_x, translate_y, visual_scale, visual_scale_x, visual_scale_y, visual_rotate, layout_rotate, layout_scale, layout_scale_x, layout_scale_y, layout_skew, corner_shape, scoop, notch, squircle, avoid_corners, avoid_corners_by_item, follow_shape, follow_shape_center, layout_fit, layout_transform, sticky_top, sticky_right, sticky_bottom, sticky_left, transform_origin, shadows, border_t_color, border_r_color, border_b_color, border_l_color *(also: `craft_ui::style::Styled`, `craft_ui::rx::prelude::Styled`, `craft_ui::style::traits::Styled`)*
-- **trait** `StyledExt` — items (35): font_thin, font_light, font_normal, font_medium, font_semibold, font_bold, font_extrabold, text_4xl, text_5xl, text_6xl, uppercase, lowercase, capitalize, tracking_tight, tracking_wide, tracking_wider, leading_none, leading_tight, leading_snug, leading_normal, leading_relaxed, ring, outline, outline_width, outline_t, outline_r, outline_b, outline_l, outline_x, outline_y, outline_none, outline_color, outline_offset, outline_dashed, popover_style *(also: `craft_ui::style::StyledExt`, `craft_ui::rx::prelude::StyledExt`, `craft_ui::style::traits::StyledExt`)*
-- **type_alias** `Text` *(also: `craft_ui::view::Text`)*
 
 ### `craft_ui::recipe`
 
@@ -466,78 +395,83 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::rx`
 
-- **enum** `Align` — variants: Start, End, Nearest *(also: `craft_ui::rx::virtual_list::Align`)*
+- **enum** `Align` — variants: Start, End, Nearest
 - **function** `button` — ()
-- **function** `column` — () *(also: `craft_ui::rx::prelude::column`)*
-- **function** `context` — () *(also: `craft_ui::rx::prelude::context`, `craft_ui::rx::prelude::context::context`)*
+- **function** `column` — () *(also: `craft_ui::prelude::column`)*
+- **function** `context` — () *(also: `craft_ui::prelude::context`)*
 - **function** `dark` — (cx)
-- **function** `div` — () *(also: `craft_ui::rx::prelude::div`)*
-- **function** `each` — (items, key, row) *(also: `craft_ui::rx::prelude::each`)*
+- **function** `div` — () *(also: `craft_ui::prelude::div`)*
+- **function** `each` — (items, key, row) *(also: `craft_ui::prelude::each`)*
 - **function** `each_of` — (shown, row)
 - **function** `enter` — (cx, scope, f)
-- **function** `errored` — (f, ok, failed) *(also: `craft_ui::rx::prelude::errored`)*
-- **function** `grid` — () *(also: `craft_ui::rx::prelude::grid`)*
+- **function** `errored` — (f, ok, failed) *(also: `craft_ui::prelude::errored`)*
+- **function** `grid` — () *(also: `craft_ui::prelude::grid`)*
 - **function** `icon` — (key)
-- **function** `id_scope` — (key, view) *(also: `craft_ui::rx::prelude::id_scope`)*
-- **function** `keyed` — (items, row) *(also: `craft_ui::rx::prelude::keyed`)*
-- **function** `label` — (s) *(also: `craft_ui::rx::prelude::label`)*
-- **function** `look` — (options) *(also: `craft_ui::rx::prelude::look`, `craft_ui::rx::prelude::context::look`)*
+- **function** `id_scope` — (key, view) *(also: `craft_ui::prelude::id_scope`)*
+- **function** `keyed` — (items, row) *(also: `craft_ui::prelude::keyed`)*
+- **function** `label` — (s) *(also: `craft_ui::prelude::label`)*
+- **function** `look` — (options) *(also: `craft_ui::prelude::look`)*
 - **function** `mount` — (at, app)
-- **function** `msg` — (message) *(also: `craft_ui::rx::prelude::msg`)*
-- **function** `msg_part` — (message, part) *(also: `craft_ui::rx::prelude::msg_part`)*
+- **function** `msg` — (message) *(also: `craft_ui::prelude::msg`)*
+- **function** `msg_part` — (message, part) *(also: `craft_ui::prelude::msg_part`)*
 - **function** `msg_styled` — (message, styles)
-- **function** `msg_text` — (message) *(also: `craft_ui::rx::prelude::msg_text`)*
-- **function** `out_of_flow` — (element, at) *(also: `craft_ui::rx::prelude::out_of_flow`)*
-- **function** `portal` — (view) *(also: `craft_ui::rx::prelude::portal`)*
+- **function** `msg_text` — (message) *(also: `craft_ui::prelude::msg_text`)*
+- **function** `out_of_flow` — (element, at) *(also: `craft_ui::prelude::out_of_flow`)*
+- **function** `portal` — (view) *(also: `craft_ui::prelude::portal`)*
 - **function** `pref` — (cx, key)
-- **function** `presence` — (when, motion, children) *(also: `craft_ui::rx::prelude::presence`)*
-- **function** `provide` — (value, view) *(also: `craft_ui::rx::prelude::provide`, `craft_ui::rx::prelude::context::provide`)*
-- **function** `provide_with` — (value, children) *(also: `craft_ui::rx::prelude::provide_with`, `craft_ui::rx::prelude::context::provide_with`)*
-- **function** `repeat` — (count, row) *(also: `craft_ui::rx::prelude::repeat`)*
-- **function** `row` — () *(also: `craft_ui::rx::prelude::row`)*
+- **function** `presence` — (when, motion, children) *(also: `craft_ui::prelude::presence`)*
+- **function** `provide` — (value, view) *(also: `craft_ui::prelude::provide`)*
+- **function** `provide_with` — (value, children) *(also: `craft_ui::prelude::provide_with`)*
+- **function** `repeat` — (count, row) *(also: `craft_ui::prelude::repeat`)*
+- **function** `row` — () *(also: `craft_ui::prelude::row`)*
 - **function** `run_action` — (action)
 - **function** `set_task_waker` — (wake)
-- **function** `show` — (when_, then) *(also: `craft_ui::rx::prelude::show`)*
+- **function** `show` — (when_, then) *(also: `craft_ui::prelude::show`)*
 - **function** `style` — ()
-- **function** `switch` — (key) *(also: `craft_ui::rx::prelude::switch`, `craft_ui::rx::switch::switch`)*
-- **function** `text` — (f) *(also: `craft_ui::rx::prelude::text`)*
-- **function** `text_spans` — (spans) *(also: `craft_ui::rx::prelude::text_spans`)*
+- **function** `switch` — (key) *(also: `craft_ui::prelude::switch`, `craft_ui::prelude::switch::switch`)*
+- **function** `text` — (f) *(also: `craft_ui::prelude::text`)*
+- **function** `text_spans` — (spans) *(also: `craft_ui::prelude::text_spans`)*
 - **function** `time` — (cx)
-- **function** `view` — (component) *(also: `craft_ui::rx::prelude::view`)*
-- **function** `virtual_list` — (cx, count, estimate, row) *(also: `craft_ui::rx::virtual_list::virtual_list`)*
-- **function** `virtual_list_by` — (cx, keys, estimate, row) *(also: `craft_ui::rx::virtual_list::virtual_list_by`)*
-- **function** `when` — (f, then) *(also: `craft_ui::rx::prelude::when`)*
-- **function** `with_design` — (design, children) *(also: `craft_ui::rx::prelude::with_design`, `craft_ui::rx::prelude::context::with_design`)*
-- **function** `with_icons` — (icons, children) *(also: `craft_ui::rx::prelude::with_icons`, `craft_ui::rx::prelude::context::with_icons`)*
-- **function** `with_icons_as` — (inherit, icons, children) *(also: `craft_ui::rx::prelude::with_icons_as`, `craft_ui::rx::prelude::context::with_icons_as`)*
-- **function** `with_layout` — (defaults, children) *(also: `craft_ui::rx::prelude::with_layout`, `craft_ui::rx::prelude::context::with_layout`)*
-- **function** `with_region` — (region, children) *(also: `craft_ui::rx::prelude::with_region`, `craft_ui::rx::prelude::context::with_region`)*
-- **function** `with_strings` — (strings, children) *(also: `craft_ui::rx::prelude::with_strings`, `craft_ui::rx::prelude::context::with_strings`)*
-- **function** `with_strings_as` — (inherit, strings, children) *(also: `craft_ui::rx::prelude::with_strings_as`, `craft_ui::rx::prelude::context::with_strings_as`)*
-- **function** `with_theme` — (make, children) *(also: `craft_ui::rx::prelude::with_theme`, `craft_ui::rx::prelude::context::with_theme`)*
-- **function** `with_theme_edits` — (edit, children) *(also: `craft_ui::rx::prelude::with_theme_edits`, `craft_ui::rx::prelude::context::with_theme_edits`)*
-- **struct** `Element` — methods (75): child, each, children, id, part, on_click, on_click_event, on_mouse_down, on_mouse_up, on_mouse_move, on_drag, on_hover, on_scroll_wheel, on_key_down, on_action, on_text, on_focus, drag_data, on_drop, on_focus_within, item, anchored, paint, when_state, when_container, group, peer, container, group_hover, group_focus_within, group_active, when_pref, scroll_y, overflow_y_scroll, overflow_x_scroll, overflow_scroll, scroll_x, scroll_both, scroll_offset, anchored_at, centered, modal, focus_scope, on_dismiss, bounds, bounds_in_content, node_ref, tab_stop, role, href, aria_value, aria_value_text, aria_label, aria_description, arrow_navigation, filled, image, live, aria_label_message, state, transition, inert, checked, selected, expanded, disabled, look, overlay, hover, focus, active, focusable, style_with, placed_with, each_of; implements: ContainerStyle, From, GridStyle, IntoView, SequenceStyle, Styled *(also: `craft_ui::rx::prelude::Element`)*
-- **struct** `EntryRow` — fields: cx, item, index *(also: `craft_ui::rx::prelude::EntryRow`)*
-- **struct** `HostCell` — methods (5): new, set, peek, update, get *(also: `craft_ui::rx::prelude::HostCell`)*
-- **struct** `KeyedVirtualList` — fields: offset; methods (3): id, anchor_end, handle; implements: From, IntoView, Styled *(also: `craft_ui::rx::virtual_list::KeyedVirtualList`)*
-- **struct** `ListHandle` — methods (7): visible, visible_keys, index_of, at_end, scroll_to, focus, scroll_to_end *(also: `craft_ui::rx::virtual_list::ListHandle`)*
-- **struct** `Presence` — methods (2): progress, leaving *(also: `craft_ui::rx::prelude::Presence`)*
+- **function** `top` — (cx, tops, index)
+- **function** `view` — (component) *(also: `craft_ui::prelude::view`)*
+- **function** `virtual_list` — (cx, count, estimate, row)
+- **function** `virtual_list_by` — (cx, keys, estimate, row)
+- **function** `when` — (f, then) *(also: `craft_ui::prelude::when`)*
+- **function** `with_design` — (design, children) *(also: `craft_ui::prelude::with_design`)*
+- **function** `with_icons` — (icons, children) *(also: `craft_ui::prelude::with_icons`)*
+- **function** `with_icons_as` — (inherit, icons, children) *(also: `craft_ui::prelude::with_icons_as`)*
+- **function** `with_layout` — (defaults, children) *(also: `craft_ui::prelude::with_layout`)*
+- **function** `with_region` — (region, children) *(also: `craft_ui::prelude::with_region`)*
+- **function** `with_strings` — (strings, children) *(also: `craft_ui::prelude::with_strings`)*
+- **function** `with_strings_as` — (inherit, strings, children) *(also: `craft_ui::prelude::with_strings_as`)*
+- **function** `with_theme` — (make, children) *(also: `craft_ui::prelude::with_theme`)*
+- **function** `with_theme_edits` — (edit, children) *(also: `craft_ui::prelude::with_theme_edits`)*
+- **struct** `Element` — methods (75): child, each, children, id, part, on_click, on_click_event, on_mouse_down, on_mouse_up, on_mouse_move, on_drag, on_hover, on_scroll_wheel, on_key_down, on_action, on_text, on_focus, drag_data, on_drop, on_focus_within, item, anchored, paint, when_state, when_container, group, peer, container, group_hover, group_focus_within, group_active, when_pref, scroll_y, overflow_y_scroll, overflow_x_scroll, overflow_scroll, scroll_x, scroll_both, scroll_offset, anchored_at, centered, modal, focus_scope, on_dismiss, bounds, bounds_in_content, node_ref, tab_stop, role, href, aria_value, aria_value_text, aria_label, aria_description, arrow_navigation, filled, image, live, aria_label_message, state, transition, inert, checked, selected, expanded, disabled, look, overlay, hover, focus, active, focusable, style_with, placed_with, each_of; implements: ContainerStyle, From, GridStyle, IntoView, SequenceStyle, Styled *(also: `craft_ui::prelude::Element`)*
+- **struct** `EntryRow` — fields: cx, item, index *(also: `craft_ui::prelude::EntryRow`)*
+- **struct** `HostCell` — methods (5): new, set, peek, update, get *(also: `craft_ui::prelude::HostCell`)*
+- **struct** `KeyedVirtualList` — fields: offset; methods (3): id, anchor_end, handle; implements: From, IntoView, Styled
+- **struct** `ListHandle` — methods (7): visible, visible_keys, index_of, at_end, scroll_to, focus, scroll_to_end
+- **struct** `Presence` — methods (2): progress, leaving *(also: `craft_ui::prelude::Presence`)*
 - **struct** `Resource` — fields: value, pending; methods (3): reload, loaded, loading
-- **struct** `Row` — fields: cx, item, index *(also: `craft_ui::rx::prelude::Row`)*
+- **struct** `Row` — fields: cx, item, index *(also: `craft_ui::prelude::Row`)*
 - **struct** `Selection` — implements: Shown
 - **struct** `Shared` — methods (7): new, insert, remove, update, get, len, is_empty
-- **struct** `Sub` — implements: Deref, DerefMut *(also: `craft_ui::rx::prelude::Sub`)*
-- **struct** `Ui` — methods (33): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::rx::prelude::Ui`)*
-- **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::rx::prelude::View`)*
-- **trait** `IntoView` — items (1): into_view *(also: `craft_ui::rx::prelude::IntoView`)*
+- **struct** `Sub` — implements: Deref, DerefMut *(also: `craft_ui::prelude::Sub`)*
+- **struct** `Switch` — methods (9): case, case_or_default, content_case, content_or_default, content_match, child, item, unmount_hidden, id; implements: From, IntoView, Styled *(also: `craft_ui::prelude::switch::Switch`)*
+- **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SwitchItem`, `craft_ui::prelude::switch::SwitchItem`)*
+- **struct** `Ui` — methods (33): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
+- **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::prelude::View`)*
+- **struct** `VirtualList` — fields: offset; methods (3): top_of, tops, id; implements: From, IntoView, Styled
+- **trait** `IntoView` — items (1): into_view *(also: `craft_ui::prelude::IntoView`)*
 - **trait** `Shown` — items (0): 
-- **type_alias** `Ctx` *(also: `craft_ui::rx::prelude::Ctx`)*
+- **type_alias** `Ctx` *(also: `craft_ui::prelude::Ctx`)*
 - **type_alias** `Entry`
 - **type_alias** `Selector`
 - **type_alias** `TextFn`
 
 ### `craft_ui::rx::components`
 
+- **function** `selectable_text` — (content)
 - **function** `skeleton` — ()
 - **function** `spinner` — ()
 - **function** `toaster` — (toasts)
@@ -588,6 +522,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **struct** `Switch` — methods (7): new, controlled, label, message, accessibility_label, disabled, id; implements: From, IntoView, Styled
 - **struct** `TabBar` — methods (12): new, tab, prefix, suffix, disabled_tab, message_tab, disabled_message_tab, icon_tab, pill, segmented, with_variant, id; implements: From, IntoView, Styled
 - **struct** `Tag` — methods (11): new, with_variant, primary, message, success, info, warning, danger, outline, rounded_full, with_size; implements: From, IntoView, Styled
+- **struct** `TextInput` — methods (9): new, placeholder, label, id, node_ref, description, caret, anchor, on_submit; implements: From, IntoView
 - **struct** `Toasts` — methods (7): new, push, dismiss, clear, dismiss_named, len, is_empty
 - **struct** `Toggle` — methods (6): new, label, message, icon, outline, id; implements: From, IntoView
 - **struct** `Toolbar` — methods (6): new, child, vertical, disabled, label, id; implements: From, IntoView, Styled
@@ -595,25 +530,6 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **trait** `Bind` — items (1): bound
 - **trait** `Numeric` — items (2): to_f64, from_f64
 - **type_alias** `Bound`
-
-### `craft_ui::rx::prelude`
-
-- **struct** `AnyItem` — implements: Aligns, FluentBuilder, Grows, ItemBuilder, ItemOps, Margins, Orders, Spans *(also: `craft_ui::view::arrange::AnyItem`)*
-- **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::rx::switch::SwitchItem`)*
-
-### `craft_ui::rx::switch`
-
-- **struct** `Switch` — methods (9): case, case_or_default, content_case, content_or_default, content_match, child, item, unmount_hidden, id; implements: From, IntoView, Styled
-
-### `craft_ui::rx::text_input`
-
-- **function** `selectable_text` — (content)
-- **struct** `TextInput` — methods (9): new, placeholder, label, id, node_ref, description, caret, anchor, on_submit; implements: From, IntoView
-
-### `craft_ui::rx::virtual_list`
-
-- **function** `top` — (cx, tops, index)
-- **struct** `VirtualList` — fields: offset; methods (3): top_of, tops, id; implements: From, IntoView, Styled
 
 ### `craft_ui::shape`
 
@@ -629,6 +545,7 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::strings`
 
+- **enum** `KitMessage` — variants: Close, Ok, Cancel, Previous, Next, Page, Pagination, Breadcrumb, Select, Search, NoMatches, Dismiss, Icon, Initials, EscapeKey, SpaceKey, HomeKey, EndKey, PageUpKey, PageDownKey, MenuKey, RatingOf, OneTimeCode; methods (3): into_exhaustive, as_exhaustive, NAMESPACE; implements: Message, MessageArg *(also: `craft_ui::prelude::KitMessage`)*
 - **enum** `Locale` — variants: Translated, Identity, Pseudo, PseudoRtl; methods (3): into_exhaustive, as_exhaustive, dir
 - **enum** `MessagePart` — variants: Tooltip, Label, Description, Placeholder, AccessKey; methods (2): ALL, name
 - **function** `identity_key` — (text)
@@ -641,42 +558,80 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - **struct** `Arg` — fields: text, quantity; methods (1): of
 - **struct** `English` — implements: Strings
 - **trait** `MessageArg` — items (4): english, quantity, encode, decode
+- **trait** `Strings` — items (3): text, part, has *(also: `craft_ui::prelude::Strings`)*
 - **type_alias** `SharedStrings`
 
 ### `craft_ui::style`
 
+- **enum** `Align` — variants: Stretch, Start, Center, End; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::Align`)*
+- **enum** `AreaError` — variants: NotRectangle, TooLarge; implements: Display *(also: `craft_ui::prelude::AreaError`)*
+- **enum** `Background` — variants: Solid, Linear, Radial, Conic; methods (2): into_exhaustive, as_exhaustive
 - **enum** `BaseColor` — variants: Fixed, Token; methods (2): into_exhaustive, as_exhaustive
+- **enum** `Color` — variants: Fixed, Token, Derived; methods (6): into_exhaustive, as_exhaustive, opacity, mix, base, resolve; implements: From *(also: `craft_ui::prelude::Color`)*
 - **enum** `Decoration` — variants: None, Underline, LineThrough; methods (2): into_exhaustive, as_exhaustive
-- **enum** `Derived` — variants: Mix, Contrast *(also: `craft_ui::style::color::Derived`)*
+- **enum** `Derived` — variants: Mix, Contrast
+- **enum** `Dir` — variants: Ltr, Rtl; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::Dir`)*
 - **enum** `Direction` — variants: Row, Column; methods (2): into_exhaustive, as_exhaustive
 - **enum** `Display` — variants: Block, Flex, Grid, Overlay, Hidden; methods (2): into_exhaustive, as_exhaustive
+- **enum** `Fill` — variants: Color, Linear, Radial, Conic; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::prelude::Fill`)*
 - **enum** `FontChoice` — variants: Token, Stack; methods (2): into_exhaustive, as_exhaustive
 - **enum** `Inset` — variants: Px, Frac; methods (2): into_exhaustive, as_exhaustive
 - **enum** `InsetValue` — variants: Auto, Px, Frac; implements: From
 - **enum** `Justify` — variants: Start, End, Center, Between, Around, Evenly; methods (2): into_exhaustive, as_exhaustive
+- **enum** `Length` — variants: Auto, Px, Frac, Screen, Fit, Fill, MinContent; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::prelude::Length`)*
 - **enum** `LineHeight` — variants: Relative, Px; methods (2): into_exhaustive, as_exhaustive
 - **enum** `MarginValue` — variants: Px, Auto; methods (2): into_exhaustive, as_exhaustive
 - **enum** `Position` — variants: Static, Relative, Absolute; methods (2): into_exhaustive, as_exhaustive
+- **enum** `ReadingOrder` — variants: Source, Visual *(also: `craft_ui::prelude::ReadingOrder`)*
+- **enum** `RuleExtent` — variants: Segmented, Full *(also: `craft_ui::prelude::RuleExtent`)*
+- **enum** `Shrink` — variants: None, Equal, Proportional *(also: `craft_ui::prelude::Shrink`)*
+- **enum** `TextAlign` — variants: Left, Center, Right; methods (2): into_exhaustive, as_exhaustive *(also: `craft_ui::prelude::TextAlign`)*
 - **enum** `Transform` — variants: None, Upper, Lower, Capitalize; methods (2): into_exhaustive, as_exhaustive
-- **function** `contrast_color` — (background) *(also: `craft_ui::style::color::contrast_color`)*
-- **function** `oklch` — (l, c, h) *(also: `craft_ui::style::color::oklch`)*
-- **struct** `DerivedColor` — methods (1): get *(also: `craft_ui::style::color::DerivedColor`)*
-- **struct** `GridPlace` — fields: col_start, row_start, row_span *(also: `craft_ui::style::areas::GridPlace`)*
-- **struct** `Oklab` — fields: l, a, b *(also: `craft_ui::style::color::Oklab`)*
-- **struct** `Oklch` — fields: l, c, h, a; methods (1): to_rgba *(also: `craft_ui::style::color::Oklch`)*
+- **function** `conic_gradient` — (stops) *(also: `craft_ui::prelude::conic_gradient`)*
+- **function** `contrast_color` — (background)
+- **function** `layout_defaults` — () *(also: `craft_ui::prelude::layout_defaults`)*
+- **function** `linear_gradient` — (angle, from, to) *(also: `craft_ui::prelude::linear_gradient`)*
+- **function** `lookup` — (family, shade)
+- **function** `oklch` — (l, c, h)
+- **function** `px` — (value) *(also: `craft_ui::prelude::px`)*
+- **function** `radial_gradient` — (from, to) *(also: `craft_ui::prelude::radial_gradient`)*
+- **function** `relative` — (fraction) *(also: `craft_ui::prelude::relative`)*
+- **function** `rgb` — (hex) *(also: `craft_ui::prelude::rgb`)*
+- **function** `set_layout_defaults` — (defaults) *(also: `craft_ui::prelude::set_layout_defaults`)*
+- **function** `try_tw` — (family, shade)
+- **function** `tw` — (family, shade) *(also: `craft_ui::prelude::tw`)*
+- **struct** `AreaRect` — fields: col, row, cols, rows *(also: `craft_ui::prelude::AreaRect`)*
+- **struct** `DerivedColor` — methods (1): get
+- **struct** `FontWeight` — methods (9): THIN, EXTRA_LIGHT, LIGHT, NORMAL, MEDIUM, SEMIBOLD, BOLD, EXTRA_BOLD, BLACK *(also: `craft_ui::prelude::FontWeight`)*
+- **struct** `GapRule` — fields: width, color, inset, extent; methods (4): new, color, inset, full *(also: `craft_ui::prelude::GapRule`)*
+- **struct** `GridAreas` — methods (4): new, with_gaps, columns, get *(also: `craft_ui::prelude::GridAreas`)*
+- **struct** `GridPlace` — fields: col_start, row_start, row_span
+- **struct** `LayoutDefaults` — fields: row_items, row_items_keep_content, column_items, stretch_in_fitted_parent, min_content_inherits, scroll_containers_shrink, dir; methods (2): CRAFT, NONE; implements: From *(also: `craft_ui::prelude::LayoutDefaults`)*
+- **struct** `LayoutEdit` — fields: row_items, row_items_keep_content, column_items, stretch_in_fitted_parent, min_content_inherits, scroll_containers_shrink, dir, inherit, offers; methods (12): new, row_items, row_items_keep_content, column_items, stretch_in_fitted_parent, min_content_inherits, scroll_containers_shrink, dir, inherit, offers, apply, then; implements: From *(also: `craft_ui::prelude::LayoutEdit`)*
+- **struct** `Oklab` — fields: l, a, b
+- **struct** `Oklch` — fields: l, c, h, a; methods (1): to_rgba
 - **struct** `ResolvedRule` — fields: width, color, inset, extent
 - **struct** `ResolvedText` — fields: size, line_height, weight, color, align, italic, decoration, transform, tracking, no_wrap, ellipsis, line_clamp, wrap, middle, fit, font, features, stretch
+- **struct** `Rgba` — fields: r, g, b, a; methods (11): to_oklab, to_oklch, mix, luminance, contrast_ratio, over, WHITE, BLACK, TRANSPARENT, with_alpha, hex; implements: From, TokenKey *(also: `craft_ui::prelude::Rgba`)*
 - **struct** `ScopeRules`
 - **struct** `Shadow` — fields: x, y, blur, spread, color, inset; methods (1): drop
 - **struct** `Style` — fields: display, direction, reverse, wrap, grid_columns, grid_rows, col_span, grid_place, grid_areas, lanes, subgrid_rows, wrap_lines, position, inset, center_anchor, width, height, min_w, min_h, max_w, max_h, aspect, padding, margin, gap, justify, items, align_x, align_y, self_align, grow, order, reading_order, gap_rules, layout, layout_edit, layout_for_children, shrink, basis, z, bg, border, border_color, dashed, radius, corners, concentric, shadows, transform, layout_linear, layout_fit, containment, contour_spacing, sticky, outline, outline_offset, outline_color, outline_dashed, opacity, clip, text, cursor_pointer, pointer_events, hit_slop, visible
+- **struct** `StyleRefinement` — fields: display, direction, wrap, col_span, position, inset, center_anchor, width, height, min_w, min_h, max_w, max_h, aspect, padding, margin, gap, justify, items, align_x, align_y, self_align, grow, z, bg, border, border_color, rare, dashed, radius, outline, outline_offset, outline_color, outline_dashed, opacity, clip, text_size, leading, weight, text_color, text_align, italic, decoration, transform, tracking, no_wrap, ellipsis, cursor_pointer, pointer_events, visible; methods (2): refine, is_empty; implements: ContainerStyle, GridStyle, SequenceStyle, Styled *(also: `craft_ui::prelude::StyleRefinement`)*
 - **struct** `TextStyle` — fields: size, line_height, weight, color, align, italic, decoration, transform, tracking, no_wrap, ellipsis, line_clamp, wrap, middle, fit, font, features, stretch; methods (1): inherit
 - **struct** `Transform2` — fields: translate, scale, origin, rotate
 - **struct** `WrapLines` — fields: balance, last_line; methods (1): DEFAULT
-
-### `craft_ui::style::palette`
-
-- **function** `lookup` — (family, shade)
-- **function** `try_tw` — (family, shade)
+- **trait** `Aligns` — items (8): align, self_start, self_end, self_flex_start, self_flex_end, self_center, self_baseline, self_stretch *(also: `craft_ui::prelude::Aligns`)*
+- **trait** `ContainerStyle` — items (103): items_start, items_end, items_center, items_baseline, items_stretch, column_rules, row_rules, gap_0, gap_0p5, gap_1, gap_1p5, gap_2, gap_2p5, gap_3, gap_3p5, gap_4, gap_5, gap_6, gap_7, gap_8, gap_9, gap_10, gap_11, gap_12, gap_16, gap_20, gap_24, gap_32, gap_40, gap_48, gap_56, gap_64, gap_72, gap_80, gap_96, gap_112, gap_128, gap_px, gap, gap_x_0, gap_x_0p5, gap_x_1, gap_x_1p5, gap_x_2, gap_x_2p5, gap_x_3, gap_x_3p5, gap_x_4, gap_x_5, gap_x_6, gap_x_7, gap_x_8, gap_x_9, gap_x_10, gap_x_11, gap_x_12, gap_x_16, gap_x_20, gap_x_24, gap_x_32, gap_x_40, gap_x_48, gap_x_56, gap_x_64, gap_x_72, gap_x_80, gap_x_96, gap_x_112, gap_x_128, gap_x_px, gap_x, gap_y_0, gap_y_0p5, gap_y_1, gap_y_1p5, gap_y_2, gap_y_2p5, gap_y_3, gap_y_3p5, gap_y_4, gap_y_5, gap_y_6, gap_y_7, gap_y_8, gap_y_9, gap_y_10, gap_y_11, gap_y_12, gap_y_16, gap_y_20, gap_y_24, gap_y_32, gap_y_40, gap_y_48, gap_y_56, gap_y_64, gap_y_72, gap_y_80, gap_y_96, gap_y_112, gap_y_128, gap_y_px, gap_y *(also: `craft_ui::prelude::ContainerStyle`)*
+- **trait** `GridStyle` — items (5): grid_cols, grid_rows, grid_rows_subgrid, grid_lanes, grid_areas *(also: `craft_ui::prelude::GridStyle`)*
+- **trait** `Grows` — items (14): grow, no_shrink, flex_1, flex_auto, flex_initial, flex_none, flex_grow, flex_grow_0, flex_grow_1, flex_grow_by, flex_shrink, flex_shrink_0, flex_shrink_1, flex_basis *(also: `craft_ui::prelude::Grows`)*
+- **trait** `Insets` — items (462): inset_0, inset_neg_0, inset_0p5, inset_neg_0p5, inset_1, inset_neg_1, inset_1p5, inset_neg_1p5, inset_2, inset_neg_2, inset_2p5, inset_neg_2p5, inset_3, inset_neg_3, inset_3p5, inset_neg_3p5, inset_4, inset_neg_4, inset_5, inset_neg_5, inset_6, inset_neg_6, inset_7, inset_neg_7, inset_8, inset_neg_8, inset_9, inset_neg_9, inset_10, inset_neg_10, inset_11, inset_neg_11, inset_12, inset_neg_12, inset_16, inset_neg_16, inset_20, inset_neg_20, inset_24, inset_neg_24, inset_32, inset_neg_32, inset_40, inset_neg_40, inset_48, inset_neg_48, inset_56, inset_neg_56, inset_64, inset_neg_64, inset_72, inset_neg_72, inset_80, inset_neg_80, inset_96, inset_neg_96, inset_112, inset_neg_112, inset_128, inset_neg_128, inset_auto, inset_px, inset_neg_px, inset_full, inset_neg_full, inset_1_2, inset_neg_1_2, inset_1_3, inset_neg_1_3, inset_2_3, inset_neg_2_3, inset_1_4, inset_neg_1_4, inset_2_4, inset_neg_2_4, inset_3_4, inset_neg_3_4, inset_1_5, inset_neg_1_5, inset_2_5, inset_neg_2_5, inset_3_5, inset_neg_3_5, inset_4_5, inset_neg_4_5, inset_1_6, inset_neg_1_6, inset_5_6, inset_neg_5_6, inset_1_12, inset_neg_1_12, inset, top_0, top_neg_0, top_0p5, top_neg_0p5, top_1, top_neg_1, top_1p5, top_neg_1p5, top_2, top_neg_2, top_2p5, top_neg_2p5, top_3, top_neg_3, top_3p5, top_neg_3p5, top_4, top_neg_4, top_5, top_neg_5, top_6, top_neg_6, top_7, top_neg_7, top_8, top_neg_8, top_9, top_neg_9, top_10, top_neg_10, top_11, top_neg_11, top_12, top_neg_12, top_16, top_neg_16, top_20, top_neg_20, top_24, top_neg_24, top_32, top_neg_32, top_40, top_neg_40, top_48, top_neg_48, top_56, top_neg_56, top_64, top_neg_64, top_72, top_neg_72, top_80, top_neg_80, top_96, top_neg_96, top_112, top_neg_112, top_128, top_neg_128, top_auto, top_px, top_neg_px, top_full, top_neg_full, top_1_2, top_neg_1_2, top_1_3, top_neg_1_3, top_2_3, top_neg_2_3, top_1_4, top_neg_1_4, top_2_4, top_neg_2_4, top_3_4, top_neg_3_4, top_1_5, top_neg_1_5, top_2_5, top_neg_2_5, top_3_5, top_neg_3_5, top_4_5, top_neg_4_5, top_1_6, top_neg_1_6, top_5_6, top_neg_5_6, top_1_12, top_neg_1_12, top, bottom_0, bottom_neg_0, bottom_0p5, bottom_neg_0p5, bottom_1, bottom_neg_1, bottom_1p5, bottom_neg_1p5, bottom_2, bottom_neg_2, bottom_2p5, bottom_neg_2p5, bottom_3, bottom_neg_3, bottom_3p5, bottom_neg_3p5, bottom_4, bottom_neg_4, bottom_5, bottom_neg_5, bottom_6, bottom_neg_6, bottom_7, bottom_neg_7, bottom_8, bottom_neg_8, bottom_9, bottom_neg_9, bottom_10, bottom_neg_10, bottom_11, bottom_neg_11, bottom_12, bottom_neg_12, bottom_16, bottom_neg_16, bottom_20, bottom_neg_20, bottom_24, bottom_neg_24, bottom_32, bottom_neg_32, bottom_40, bottom_neg_40, bottom_48, bottom_neg_48, bottom_56, bottom_neg_56, bottom_64, bottom_neg_64, bottom_72, bottom_neg_72, bottom_80, bottom_neg_80, bottom_96, bottom_neg_96, bottom_112, bottom_neg_112, bottom_128, bottom_neg_128, bottom_auto, bottom_px, bottom_neg_px, bottom_full, bottom_neg_full, bottom_1_2, bottom_neg_1_2, bottom_1_3, bottom_neg_1_3, bottom_2_3, bottom_neg_2_3, bottom_1_4, bottom_neg_1_4, bottom_2_4, bottom_neg_2_4, bottom_3_4, bottom_neg_3_4, bottom_1_5, bottom_neg_1_5, bottom_2_5, bottom_neg_2_5, bottom_3_5, bottom_neg_3_5, bottom_4_5, bottom_neg_4_5, bottom_1_6, bottom_neg_1_6, bottom_5_6, bottom_neg_5_6, bottom_1_12, bottom_neg_1_12, bottom, left_0, left_neg_0, left_0p5, left_neg_0p5, left_1, left_neg_1, left_1p5, left_neg_1p5, left_2, left_neg_2, left_2p5, left_neg_2p5, left_3, left_neg_3, left_3p5, left_neg_3p5, left_4, left_neg_4, left_5, left_neg_5, left_6, left_neg_6, left_7, left_neg_7, left_8, left_neg_8, left_9, left_neg_9, left_10, left_neg_10, left_11, left_neg_11, left_12, left_neg_12, left_16, left_neg_16, left_20, left_neg_20, left_24, left_neg_24, left_32, left_neg_32, left_40, left_neg_40, left_48, left_neg_48, left_56, left_neg_56, left_64, left_neg_64, left_72, left_neg_72, left_80, left_neg_80, left_96, left_neg_96, left_112, left_neg_112, left_128, left_neg_128, left_auto, left_px, left_neg_px, left_full, left_neg_full, left_1_2, left_neg_1_2, left_1_3, left_neg_1_3, left_2_3, left_neg_2_3, left_1_4, left_neg_1_4, left_2_4, left_neg_2_4, left_3_4, left_neg_3_4, left_1_5, left_neg_1_5, left_2_5, left_neg_2_5, left_3_5, left_neg_3_5, left_4_5, left_neg_4_5, left_1_6, left_neg_1_6, left_5_6, left_neg_5_6, left_1_12, left_neg_1_12, left, right_0, right_neg_0, right_0p5, right_neg_0p5, right_1, right_neg_1, right_1p5, right_neg_1p5, right_2, right_neg_2, right_2p5, right_neg_2p5, right_3, right_neg_3, right_3p5, right_neg_3p5, right_4, right_neg_4, right_5, right_neg_5, right_6, right_neg_6, right_7, right_neg_7, right_8, right_neg_8, right_9, right_neg_9, right_10, right_neg_10, right_11, right_neg_11, right_12, right_neg_12, right_16, right_neg_16, right_20, right_neg_20, right_24, right_neg_24, right_32, right_neg_32, right_40, right_neg_40, right_48, right_neg_48, right_56, right_neg_56, right_64, right_neg_64, right_72, right_neg_72, right_80, right_neg_80, right_96, right_neg_96, right_112, right_neg_112, right_128, right_neg_128, right_auto, right_px, right_neg_px, right_full, right_neg_full, right_1_2, right_neg_1_2, right_1_3, right_neg_1_3, right_2_3, right_neg_2_3, right_1_4, right_neg_1_4, right_2_4, right_neg_2_4, right_3_4, right_neg_3_4, right_1_5, right_neg_1_5, right_2_5, right_neg_2_5, right_3_5, right_neg_3_5, right_4_5, right_neg_4_5, right_1_6, right_neg_1_6, right_5_6, right_neg_5_6, right_1_12, right_neg_1_12, right, translate_center_x, translate_center_y *(also: `craft_ui::prelude::Insets`)*
+- **trait** `ItemOps` — items (0):  *(also: `craft_ui::prelude::ItemOps`)*
+- **trait** `Margins` — items (448): m_0, m_neg_0, m_0p5, m_neg_0p5, m_1, m_neg_1, m_1p5, m_neg_1p5, m_2, m_neg_2, m_2p5, m_neg_2p5, m_3, m_neg_3, m_3p5, m_neg_3p5, m_4, m_neg_4, m_5, m_neg_5, m_6, m_neg_6, m_7, m_neg_7, m_8, m_neg_8, m_9, m_neg_9, m_10, m_neg_10, m_11, m_neg_11, m_12, m_neg_12, m_16, m_neg_16, m_20, m_neg_20, m_24, m_neg_24, m_32, m_neg_32, m_40, m_neg_40, m_48, m_neg_48, m_56, m_neg_56, m_64, m_neg_64, m_72, m_neg_72, m_80, m_neg_80, m_96, m_neg_96, m_112, m_neg_112, m_128, m_neg_128, m_auto, m_px, m_neg_px, m, mt_0, mt_neg_0, mt_0p5, mt_neg_0p5, mt_1, mt_neg_1, mt_1p5, mt_neg_1p5, mt_2, mt_neg_2, mt_2p5, mt_neg_2p5, mt_3, mt_neg_3, mt_3p5, mt_neg_3p5, mt_4, mt_neg_4, mt_5, mt_neg_5, mt_6, mt_neg_6, mt_7, mt_neg_7, mt_8, mt_neg_8, mt_9, mt_neg_9, mt_10, mt_neg_10, mt_11, mt_neg_11, mt_12, mt_neg_12, mt_16, mt_neg_16, mt_20, mt_neg_20, mt_24, mt_neg_24, mt_32, mt_neg_32, mt_40, mt_neg_40, mt_48, mt_neg_48, mt_56, mt_neg_56, mt_64, mt_neg_64, mt_72, mt_neg_72, mt_80, mt_neg_80, mt_96, mt_neg_96, mt_112, mt_neg_112, mt_128, mt_neg_128, mt_auto, mt_px, mt_neg_px, mt, mb_0, mb_neg_0, mb_0p5, mb_neg_0p5, mb_1, mb_neg_1, mb_1p5, mb_neg_1p5, mb_2, mb_neg_2, mb_2p5, mb_neg_2p5, mb_3, mb_neg_3, mb_3p5, mb_neg_3p5, mb_4, mb_neg_4, mb_5, mb_neg_5, mb_6, mb_neg_6, mb_7, mb_neg_7, mb_8, mb_neg_8, mb_9, mb_neg_9, mb_10, mb_neg_10, mb_11, mb_neg_11, mb_12, mb_neg_12, mb_16, mb_neg_16, mb_20, mb_neg_20, mb_24, mb_neg_24, mb_32, mb_neg_32, mb_40, mb_neg_40, mb_48, mb_neg_48, mb_56, mb_neg_56, mb_64, mb_neg_64, mb_72, mb_neg_72, mb_80, mb_neg_80, mb_96, mb_neg_96, mb_112, mb_neg_112, mb_128, mb_neg_128, mb_auto, mb_px, mb_neg_px, mb, ml_0, ml_neg_0, ml_0p5, ml_neg_0p5, ml_1, ml_neg_1, ml_1p5, ml_neg_1p5, ml_2, ml_neg_2, ml_2p5, ml_neg_2p5, ml_3, ml_neg_3, ml_3p5, ml_neg_3p5, ml_4, ml_neg_4, ml_5, ml_neg_5, ml_6, ml_neg_6, ml_7, ml_neg_7, ml_8, ml_neg_8, ml_9, ml_neg_9, ml_10, ml_neg_10, ml_11, ml_neg_11, ml_12, ml_neg_12, ml_16, ml_neg_16, ml_20, ml_neg_20, ml_24, ml_neg_24, ml_32, ml_neg_32, ml_40, ml_neg_40, ml_48, ml_neg_48, ml_56, ml_neg_56, ml_64, ml_neg_64, ml_72, ml_neg_72, ml_80, ml_neg_80, ml_96, ml_neg_96, ml_112, ml_neg_112, ml_128, ml_neg_128, ml_auto, ml_px, ml_neg_px, ml, mr_0, mr_neg_0, mr_0p5, mr_neg_0p5, mr_1, mr_neg_1, mr_1p5, mr_neg_1p5, mr_2, mr_neg_2, mr_2p5, mr_neg_2p5, mr_3, mr_neg_3, mr_3p5, mr_neg_3p5, mr_4, mr_neg_4, mr_5, mr_neg_5, mr_6, mr_neg_6, mr_7, mr_neg_7, mr_8, mr_neg_8, mr_9, mr_neg_9, mr_10, mr_neg_10, mr_11, mr_neg_11, mr_12, mr_neg_12, mr_16, mr_neg_16, mr_20, mr_neg_20, mr_24, mr_neg_24, mr_32, mr_neg_32, mr_40, mr_neg_40, mr_48, mr_neg_48, mr_56, mr_neg_56, mr_64, mr_neg_64, mr_72, mr_neg_72, mr_80, mr_neg_80, mr_96, mr_neg_96, mr_112, mr_neg_112, mr_128, mr_neg_128, mr_auto, mr_px, mr_neg_px, mr, mx_0, mx_neg_0, mx_0p5, mx_neg_0p5, mx_1, mx_neg_1, mx_1p5, mx_neg_1p5, mx_2, mx_neg_2, mx_2p5, mx_neg_2p5, mx_3, mx_neg_3, mx_3p5, mx_neg_3p5, mx_4, mx_neg_4, mx_5, mx_neg_5, mx_6, mx_neg_6, mx_7, mx_neg_7, mx_8, mx_neg_8, mx_9, mx_neg_9, mx_10, mx_neg_10, mx_11, mx_neg_11, mx_12, mx_neg_12, mx_16, mx_neg_16, mx_20, mx_neg_20, mx_24, mx_neg_24, mx_32, mx_neg_32, mx_40, mx_neg_40, mx_48, mx_neg_48, mx_56, mx_neg_56, mx_64, mx_neg_64, mx_72, mx_neg_72, mx_80, mx_neg_80, mx_96, mx_neg_96, mx_112, mx_neg_112, mx_128, mx_neg_128, mx_auto, mx_px, mx_neg_px, mx, my_0, my_neg_0, my_0p5, my_neg_0p5, my_1, my_neg_1, my_1p5, my_neg_1p5, my_2, my_neg_2, my_2p5, my_neg_2p5, my_3, my_neg_3, my_3p5, my_neg_3p5, my_4, my_neg_4, my_5, my_neg_5, my_6, my_neg_6, my_7, my_neg_7, my_8, my_neg_8, my_9, my_neg_9, my_10, my_neg_10, my_11, my_neg_11, my_12, my_neg_12, my_16, my_neg_16, my_20, my_neg_20, my_24, my_neg_24, my_32, my_neg_32, my_40, my_neg_40, my_48, my_neg_48, my_56, my_neg_56, my_64, my_neg_64, my_72, my_neg_72, my_80, my_neg_80, my_96, my_neg_96, my_112, my_neg_112, my_128, my_neg_128, my_auto, my_px, my_neg_px, my *(also: `craft_ui::prelude::Margins`)*
+- **trait** `Orders` — items (1): order *(also: `craft_ui::prelude::Orders`)*
+- **trait** `SequenceStyle` — items (27): contour_spacing, axis, flex_row, flex_row_reverse, flex_col, flex_col_reverse, flex_wrap, flex_wrap_balance, wrap_last_line, flex_wrap_reverse, flex_no_wrap, justify_start, justify_end, justify_center, align_x, align_y, justify_between, justify_around, justify_evenly, content_normal, content_center, content_start, content_end, content_between, content_around, content_evenly, content_stretch *(also: `craft_ui::prelude::SequenceStyle`)*
+- **trait** `Spans` — items (8): span, col_span, col_span_full, row_span, col_start, row_start, grid_cell, area *(also: `craft_ui::prelude::Spans`)*
+- **trait** `Styled` — items (936): style, refine_style, hidden, visible, invisible, min_w_content, aspect_ratio, aspect_square, aspect_video, with_layout_edits, dir, with_child_layout_edits, reading_order, bg, bg_none, text_color, border_color, border_dashed, opacity, overflow_hidden, overflow_x_hidden, overflow_y_hidden, z_order, cursor_pointer, cursor_default, cursor_text, cursor_move, cursor_not_allowed, cursor_grab, cursor_col_resize, cursor_row_resize, pointer_events_none, hit_slop, text_size, text_xs, text_sm, text_base, text_lg, text_xl, text_2xl, text_3xl, line_height, font_weight, font_family, font, font_sans, font_mono, font_feature, tabular_nums, proportional_nums, lining_nums, oldstyle_nums, slashed_zero, ordinal, diagonal_fractions, normal_nums, small_caps, font_stretch, italic, not_italic, underline, line_through, text_decoration_none, text_left, text_center, text_right, text_wrap, text_no_wrap, text_ellipsis, truncate, text_balance, text_pretty, truncate_middle, text_fit, line_clamp, debug, debug_below, w_0, w_0p5, w_1, w_1p5, w_2, w_2p5, w_3, w_3p5, w_4, w_5, w_6, w_7, w_8, w_9, w_10, w_11, w_12, w_16, w_20, w_24, w_32, w_40, w_48, w_56, w_64, w_72, w_80, w_96, w_112, w_128, w_auto, w_fit, h_fit, w_fill, h_fill, w_px, w_full, w_1_2, w_1_3, w_2_3, w_1_4, w_2_4, w_3_4, w_1_5, w_2_5, w_3_5, w_4_5, w_1_6, w_5_6, w_1_12, w, w_clamp, w_min_of, w_max_of, h_0, h_0p5, h_1, h_1p5, h_2, h_2p5, h_3, h_3p5, h_4, h_5, h_6, h_7, h_8, h_9, h_10, h_11, h_12, h_16, h_20, h_24, h_32, h_40, h_48, h_56, h_64, h_72, h_80, h_96, h_112, h_128, h_auto, h_px, h_full, h_1_2, h_1_3, h_2_3, h_1_4, h_2_4, h_3_4, h_1_5, h_2_5, h_3_5, h_4_5, h_1_6, h_5_6, h_1_12, h, h_clamp, h_min_of, h_max_of, size_0, size_0p5, size_1, size_1p5, size_2, size_2p5, size_3, size_3p5, size_4, size_5, size_6, size_7, size_8, size_9, size_10, size_11, size_12, size_16, size_20, size_24, size_32, size_40, size_48, size_56, size_64, size_72, size_80, size_96, size_112, size_128, size_auto, size_px, size_full, size_1_2, size_1_3, size_2_3, size_1_4, size_2_4, size_3_4, size_1_5, size_2_5, size_3_5, size_4_5, size_1_6, size_5_6, size_1_12, size, min_w_0, min_w_0p5, min_w_1, min_w_1p5, min_w_2, min_w_2p5, min_w_3, min_w_3p5, min_w_4, min_w_5, min_w_6, min_w_7, min_w_8, min_w_9, min_w_10, min_w_11, min_w_12, min_w_16, min_w_20, min_w_24, min_w_32, min_w_40, min_w_48, min_w_56, min_w_64, min_w_72, min_w_80, min_w_96, min_w_112, min_w_128, min_w_auto, min_w_px, min_w_full, min_w_1_2, min_w_1_3, min_w_2_3, min_w_1_4, min_w_2_4, min_w_3_4, min_w_1_5, min_w_2_5, min_w_3_5, min_w_4_5, min_w_1_6, min_w_5_6, min_w_1_12, min_w, min_h_0, min_h_0p5, min_h_1, min_h_1p5, min_h_2, min_h_2p5, min_h_3, min_h_3p5, min_h_4, min_h_5, min_h_6, min_h_7, min_h_8, min_h_9, min_h_10, min_h_11, min_h_12, min_h_16, min_h_20, min_h_24, min_h_32, min_h_40, min_h_48, min_h_56, min_h_64, min_h_72, min_h_80, min_h_96, min_h_112, min_h_128, min_h_auto, min_h_px, min_h_full, min_h_1_2, min_h_1_3, min_h_2_3, min_h_1_4, min_h_2_4, min_h_3_4, min_h_1_5, min_h_2_5, min_h_3_5, min_h_4_5, min_h_1_6, min_h_5_6, min_h_1_12, min_h, min_size_0, min_size_0p5, min_size_1, min_size_1p5, min_size_2, min_size_2p5, min_size_3, min_size_3p5, min_size_4, min_size_5, min_size_6, min_size_7, min_size_8, min_size_9, min_size_10, min_size_11, min_size_12, min_size_16, min_size_20, min_size_24, min_size_32, min_size_40, min_size_48, min_size_56, min_size_64, min_size_72, min_size_80, min_size_96, min_size_112, min_size_128, min_size_auto, min_size_px, min_size_full, min_size_1_2, min_size_1_3, min_size_2_3, min_size_1_4, min_size_2_4, min_size_3_4, min_size_1_5, min_size_2_5, min_size_3_5, min_size_4_5, min_size_1_6, min_size_5_6, min_size_1_12, min_size, max_w_0, max_w_0p5, max_w_1, max_w_1p5, max_w_2, max_w_2p5, max_w_3, max_w_3p5, max_w_4, max_w_5, max_w_6, max_w_7, max_w_8, max_w_9, max_w_10, max_w_11, max_w_12, max_w_16, max_w_20, max_w_24, max_w_32, max_w_40, max_w_48, max_w_56, max_w_64, max_w_72, max_w_80, max_w_96, max_w_112, max_w_128, max_w_auto, max_w_px, max_w_full, max_w_1_2, max_w_1_3, max_w_2_3, max_w_1_4, max_w_2_4, max_w_3_4, max_w_1_5, max_w_2_5, max_w_3_5, max_w_4_5, max_w_1_6, max_w_5_6, max_w_1_12, max_w, max_h_0, max_h_0p5, max_h_1, max_h_1p5, max_h_2, max_h_2p5, max_h_3, max_h_3p5, max_h_4, max_h_5, max_h_6, max_h_7, max_h_8, max_h_9, max_h_10, max_h_11, max_h_12, max_h_16, max_h_20, max_h_24, max_h_32, max_h_40, max_h_48, max_h_56, max_h_64, max_h_72, max_h_80, max_h_96, max_h_112, max_h_128, max_h_auto, max_h_px, max_h_full, max_h_1_2, max_h_1_3, max_h_2_3, max_h_1_4, max_h_2_4, max_h_3_4, max_h_1_5, max_h_2_5, max_h_3_5, max_h_4_5, max_h_1_6, max_h_5_6, max_h_1_12, max_h, max_size_0, max_size_0p5, max_size_1, max_size_1p5, max_size_2, max_size_2p5, max_size_3, max_size_3p5, max_size_4, max_size_5, max_size_6, max_size_7, max_size_8, max_size_9, max_size_10, max_size_11, max_size_12, max_size_16, max_size_20, max_size_24, max_size_32, max_size_40, max_size_48, max_size_56, max_size_64, max_size_72, max_size_80, max_size_96, max_size_112, max_size_128, max_size_auto, max_size_px, max_size_full, max_size_1_2, max_size_1_3, max_size_2_3, max_size_1_4, max_size_2_4, max_size_3_4, max_size_1_5, max_size_2_5, max_size_3_5, max_size_4_5, max_size_1_6, max_size_5_6, max_size_1_12, max_size, p_0, p_0p5, p_1, p_1p5, p_2, p_2p5, p_3, p_3p5, p_4, p_5, p_6, p_7, p_8, p_9, p_10, p_11, p_12, p_16, p_20, p_24, p_32, p_40, p_48, p_56, p_64, p_72, p_80, p_96, p_112, p_128, p_px, p, pt_0, pt_0p5, pt_1, pt_1p5, pt_2, pt_2p5, pt_3, pt_3p5, pt_4, pt_5, pt_6, pt_7, pt_8, pt_9, pt_10, pt_11, pt_12, pt_16, pt_20, pt_24, pt_32, pt_40, pt_48, pt_56, pt_64, pt_72, pt_80, pt_96, pt_112, pt_128, pt_px, pt, pb_0, pb_0p5, pb_1, pb_1p5, pb_2, pb_2p5, pb_3, pb_3p5, pb_4, pb_5, pb_6, pb_7, pb_8, pb_9, pb_10, pb_11, pb_12, pb_16, pb_20, pb_24, pb_32, pb_40, pb_48, pb_56, pb_64, pb_72, pb_80, pb_96, pb_112, pb_128, pb_px, pb, pl_0, pl_0p5, pl_1, pl_1p5, pl_2, pl_2p5, pl_3, pl_3p5, pl_4, pl_5, pl_6, pl_7, pl_8, pl_9, pl_10, pl_11, pl_12, pl_16, pl_20, pl_24, pl_32, pl_40, pl_48, pl_56, pl_64, pl_72, pl_80, pl_96, pl_112, pl_128, pl_px, pl, pr_0, pr_0p5, pr_1, pr_1p5, pr_2, pr_2p5, pr_3, pr_3p5, pr_4, pr_5, pr_6, pr_7, pr_8, pr_9, pr_10, pr_11, pr_12, pr_16, pr_20, pr_24, pr_32, pr_40, pr_48, pr_56, pr_64, pr_72, pr_80, pr_96, pr_112, pr_128, pr_px, pr, px_0, px_0p5, px_1, px_1p5, px_2, px_2p5, px_3, px_3p5, px_4, px_5, px_6, px_7, px_8, px_9, px_10, px_11, px_12, px_16, px_20, px_24, px_32, px_40, px_48, px_56, px_64, px_72, px_80, px_96, px_112, px_128, px_px, px, py_0, py_0p5, py_1, py_1p5, py_2, py_2p5, py_3, py_3p5, py_4, py_5, py_6, py_7, py_8, py_9, py_10, py_11, py_12, py_16, py_20, py_24, py_32, py_40, py_48, py_56, py_64, py_72, py_80, py_96, py_112, py_128, py_px, py, rounded_none, rounded_xs, rounded_sm, rounded_md, rounded_lg, rounded_xl, rounded_2xl, rounded_3xl, rounded_full, rounded_theme, rounded_concentric, rounded_t_none, rounded_t_xs, rounded_t_sm, rounded_t_md, rounded_t_lg, rounded_t_xl, rounded_t_2xl, rounded_t_3xl, rounded_t_full, rounded_t_theme, rounded_b_none, rounded_b_xs, rounded_b_sm, rounded_b_md, rounded_b_lg, rounded_b_xl, rounded_b_2xl, rounded_b_3xl, rounded_b_full, rounded_b_theme, rounded_l_none, rounded_l_xs, rounded_l_sm, rounded_l_md, rounded_l_lg, rounded_l_xl, rounded_l_2xl, rounded_l_3xl, rounded_l_full, rounded_l_theme, rounded_r_none, rounded_r_xs, rounded_r_sm, rounded_r_md, rounded_r_lg, rounded_r_xl, rounded_r_2xl, rounded_r_3xl, rounded_r_full, rounded_r_theme, rounded_tl_none, rounded_tl_xs, rounded_tl_sm, rounded_tl_md, rounded_tl_lg, rounded_tl_xl, rounded_tl_2xl, rounded_tl_3xl, rounded_tl_full, rounded_tl_theme, rounded_tr_none, rounded_tr_xs, rounded_tr_sm, rounded_tr_md, rounded_tr_lg, rounded_tr_xl, rounded_tr_2xl, rounded_tr_3xl, rounded_tr_full, rounded_tr_theme, rounded_br_none, rounded_br_xs, rounded_br_sm, rounded_br_md, rounded_br_lg, rounded_br_xl, rounded_br_2xl, rounded_br_3xl, rounded_br_full, rounded_br_theme, rounded_bl_none, rounded_bl_xs, rounded_bl_sm, rounded_bl_md, rounded_bl_lg, rounded_bl_xl, rounded_bl_2xl, rounded_bl_3xl, rounded_bl_full, rounded_bl_theme, rounded, border_0, border_1, border_2, border_3, border_4, border_5, border_6, border_7, border_8, border, border_t_0, border_t_1, border_t_2, border_t_3, border_t_4, border_t_5, border_t_6, border_t_7, border_t_8, border_t, border_b_0, border_b_1, border_b_2, border_b_3, border_b_4, border_b_5, border_b_6, border_b_7, border_b_8, border_b, border_l_0, border_l_1, border_l_2, border_l_3, border_l_4, border_l_5, border_l_6, border_l_7, border_l_8, border_l, border_r_0, border_r_1, border_r_2, border_r_3, border_r_4, border_r_5, border_r_6, border_r_7, border_r_8, border_r, border_x_0, border_x_1, border_x_2, border_x_3, border_x_4, border_x_5, border_x_6, border_x_7, border_x_8, border_x, border_y_0, border_y_1, border_y_2, border_y_3, border_y_4, border_y_5, border_y_6, border_y_7, border_y_8, border_y, shadow_2xs, shadow_xs, shadow_sm, shadow_md, shadow_lg, shadow_xl, shadow_2xl, shadow_none, translate, translate_x, translate_y, visual_scale, visual_scale_x, visual_scale_y, visual_rotate, layout_rotate, layout_scale, layout_scale_x, layout_scale_y, layout_skew, corner_shape, scoop, notch, squircle, avoid_corners, avoid_corners_by_item, follow_shape, follow_shape_center, layout_fit, layout_transform, sticky_top, sticky_right, sticky_bottom, sticky_left, transform_origin, shadows, border_t_color, border_r_color, border_b_color, border_l_color *(also: `craft_ui::prelude::Styled`)*
+- **trait** `StyledExt` — items (35): font_thin, font_light, font_normal, font_medium, font_semibold, font_bold, font_extrabold, text_4xl, text_5xl, text_6xl, uppercase, lowercase, capitalize, tracking_tight, tracking_wide, tracking_wider, leading_none, leading_tight, leading_snug, leading_normal, leading_relaxed, ring, outline, outline_width, outline_t, outline_r, outline_b, outline_l, outline_x, outline_y, outline_none, outline_color, outline_offset, outline_dashed, popover_style *(also: `craft_ui::prelude::StyledExt`)*
 
 ### `craft_ui::tasks`
 
@@ -736,23 +691,26 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::theme`
 
-- **enum** `ColorToken` — variants: Accent, AccentForeground, Accordion, Background, BaseBlue, BaseBlueLight, BaseCyan, BaseCyanLight, BaseGreen, BaseGreenLight, BaseMagenta, BaseMagentaLight, BaseRed, BaseRedLight, BaseYellow, BaseYellowLight, Border, Caret, Chart1, Chart2, Chart3, Chart4, Chart5, ChartBearish, ChartBullish, ChartGrid, Danger, DangerForeground, DescriptionListLabelForeground, DragBorder, DropTarget, Foreground, GroupBox, GroupBoxForeground, Info, InfoForeground, InputBorder, LinkActiveForeground, LinkForeground, LinkHoverForeground, ListActive, ListActiveBorder, List, ListEven, ListHead, ListHighlightForeground, ListHover, Muted, MutedForeground, Overlay, Popover, PopoverForeground, PrimaryActive, Primary, PrimaryForeground, PrimaryHover, ProgressBar, Ring, Scrollbar, ScrollbarThumb, ScrollbarThumbHover, SecondaryActive, Secondary, SecondaryForeground, SecondaryHover, Selection, SidebarAccent, SidebarAccentForeground, Sidebar, SidebarBorder, SidebarForeground, SidebarPrimary, SidebarPrimaryForeground, Skeleton, SliderBar, SliderThumb, StatusBar, StatusBarBorder, Success, SuccessForeground, Switch, TabActive, TabActiveForeground, Tab, TabForeground, TabBar, TabBarSegmented, TableActive, TableActiveBorder, Table, TableEven, TableHead, TableHeadForeground, TableHover, TableRowBorder, TitleBar, TitleBarBorder, Warning, WarningForeground, WindowBorder; methods (8): into_exhaustive, as_exhaustive, ALL, name, Card, CardForeground, Destructive, DestructiveForeground; implements: From, TokenKey *(also: `craft_ui::rx::prelude::ColorToken`)*
-- **enum** `FontToken` — variants: Sans, Mono; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey *(also: `craft_ui::theme::scale::FontToken`)*
-- **enum** `RadiusToken` — variants: Sm, Md, Lg, Xl, Full; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey *(also: `craft_ui::theme::scale::RadiusToken`)*
-- **enum** `SpaceToken` — variants: Xs, Sm, Md, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey *(also: `craft_ui::theme::scale::SpaceToken`)*
-- **enum** `TextToken` — variants: Xs, Sm, Base, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey *(also: `craft_ui::theme::scale::TextToken`)*
-- **function** `set_dark` — (on)
-- **struct** `FontStack` — implements: TokenKey *(also: `craft_ui::theme::scale::FontStack`)*
-- **struct** `ThemeColors` — fields: accent, accent_foreground, accordion, background, blue, blue_light, cyan, cyan_light, green, green_light, magenta, magenta_light, red, red_light, yellow, yellow_light, border, caret, chart_1, chart_2, chart_3, chart_4, chart_5, chart_bearish, chart_bullish, chart_grid, danger, danger_foreground, description_list_label_foreground, drag_border, drop_target, foreground, group_box, group_box_foreground, info, info_foreground, input, link_active, link, link_hover, list_active, list_active_border, list, list_even, list_head, list_highlight_foreground, list_hover, muted, muted_foreground, overlay, popover, popover_foreground, primary_active, primary, primary_foreground, primary_hover, progress_bar, ring, scrollbar, scrollbar_thumb, scrollbar_thumb_hover, secondary_active, secondary, secondary_foreground, secondary_hover, selection, sidebar_accent, sidebar_accent_foreground, sidebar, sidebar_border, sidebar_foreground, sidebar_primary, sidebar_primary_foreground, skeleton, slider_bar, slider_thumb, status_bar, status_bar_border, success, success_foreground, switch, tab_active, tab_active_foreground, tab, tab_foreground, tab_bar, tab_bar_segmented, table_active, table_active_border, table, table_even, table_head, table_head_foreground, table_hover, table_row_border, title_bar, title_bar_border, warning, warning_foreground, window_border
-- **struct** `ThemeRef`
-- **struct** `TypeStep` — fields: size, line_height; implements: TokenKey *(also: `craft_ui::theme::scale::TypeStep`)*
-
-### `craft_ui::theme::scale`
-
+- **enum** `ColorToken` — variants: Accent, AccentForeground, Accordion, Background, BaseBlue, BaseBlueLight, BaseCyan, BaseCyanLight, BaseGreen, BaseGreenLight, BaseMagenta, BaseMagentaLight, BaseRed, BaseRedLight, BaseYellow, BaseYellowLight, Border, Caret, Chart1, Chart2, Chart3, Chart4, Chart5, ChartBearish, ChartBullish, ChartGrid, Danger, DangerForeground, DescriptionListLabelForeground, DragBorder, DropTarget, Foreground, GroupBox, GroupBoxForeground, Info, InfoForeground, InputBorder, LinkActiveForeground, LinkForeground, LinkHoverForeground, ListActive, ListActiveBorder, List, ListEven, ListHead, ListHighlightForeground, ListHover, Muted, MutedForeground, Overlay, Popover, PopoverForeground, PrimaryActive, Primary, PrimaryForeground, PrimaryHover, ProgressBar, Ring, Scrollbar, ScrollbarThumb, ScrollbarThumbHover, SecondaryActive, Secondary, SecondaryForeground, SecondaryHover, Selection, SidebarAccent, SidebarAccentForeground, Sidebar, SidebarBorder, SidebarForeground, SidebarPrimary, SidebarPrimaryForeground, Skeleton, SliderBar, SliderThumb, StatusBar, StatusBarBorder, Success, SuccessForeground, Switch, TabActive, TabActiveForeground, Tab, TabForeground, TabBar, TabBarSegmented, TableActive, TableActiveBorder, Table, TableEven, TableHead, TableHeadForeground, TableHover, TableRowBorder, TitleBar, TitleBarBorder, Warning, WarningForeground, WindowBorder; methods (8): into_exhaustive, as_exhaustive, ALL, name, Card, CardForeground, Destructive, DestructiveForeground; implements: From, TokenKey *(also: `craft_ui::prelude::ColorToken`)*
+- **enum** `FontToken` — variants: Sans, Mono; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
+- **enum** `RadiusToken` — variants: Sm, Md, Lg, Xl, Full; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
+- **enum** `SpaceToken` — variants: Xs, Sm, Md, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
+- **enum** `TextToken` — variants: Xs, Sm, Base, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: TokenKey
+- **function** `colors` — () *(also: `craft_ui::prelude::colors`)*
 - **function** `radius` — (token)
+- **function** `set_dark` — (on)
+- **function** `set_theme` — (theme) *(also: `craft_ui::prelude::set_theme`)*
 - **function** `space` — (token)
 - **function** `text_step` — (token)
+- **function** `theme` — () *(also: `craft_ui::prelude::theme`)*
+- **function** `toggle_dark` — () *(also: `craft_ui::prelude::toggle_dark`)*
+- **struct** `FontStack` — implements: TokenKey
 - **struct** `Scales`
+- **struct** `Theme` — fields: name, dark, radius, motion; methods (14): space, radius_of, text_step, font, with_space, with_radius, with_text, with_font, light, wireframe, dark, color, with, with_accent *(also: `craft_ui::prelude::Theme`)*
+- **struct** `ThemeColors` — fields: accent, accent_foreground, accordion, background, blue, blue_light, cyan, cyan_light, green, green_light, magenta, magenta_light, red, red_light, yellow, yellow_light, border, caret, chart_1, chart_2, chart_3, chart_4, chart_5, chart_bearish, chart_bullish, chart_grid, danger, danger_foreground, description_list_label_foreground, drag_border, drop_target, foreground, group_box, group_box_foreground, info, info_foreground, input, link_active, link, link_hover, list_active, list_active_border, list, list_even, list_head, list_highlight_foreground, list_hover, muted, muted_foreground, overlay, popover, popover_foreground, primary_active, primary, primary_foreground, primary_hover, progress_bar, ring, scrollbar, scrollbar_thumb, scrollbar_thumb_hover, secondary_active, secondary, secondary_foreground, secondary_hover, selection, sidebar_accent, sidebar_accent_foreground, sidebar, sidebar_border, sidebar_foreground, sidebar_primary, sidebar_primary_foreground, skeleton, slider_bar, slider_thumb, status_bar, status_bar_border, success, success_foreground, switch, tab_active, tab_active_foreground, tab, tab_foreground, tab_bar, tab_bar_segmented, table_active, table_active_border, table, table_even, table_head, table_head_foreground, table_hover, table_row_border, title_bar, title_bar_border, warning, warning_foreground, window_border
+- **struct** `ThemeEdit` — fields: colors, radius, dark, motion, inherit, offers; methods (8): new, color, radius, dark, motion, inherit, offers, apply; implements: From *(also: `craft_ui::prelude::ThemeEdit`)*
+- **struct** `ThemeRef`
+- **struct** `TypeStep` — fields: size, line_height; implements: TokenKey
 
 ### `craft_ui::tiles`
 
@@ -768,10 +726,26 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### `craft_ui::view`
 
-- **enum** `Kind` — variants: Sequence, Grid, Overlay *(also: `craft_ui::view::arrange::Kind`)*
-- **struct** `ItemSpec` *(also: `craft_ui::view::arrange::ItemSpec`)*
-- **trait** `Arrangement` — items (2): Item, KIND *(also: `craft_ui::view::arrange::Arrangement`)*
-- **trait** `ItemBuilder` — items (0):  *(also: `craft_ui::view::arrange::ItemBuilder`)*
+- **enum** `Grid` — variants: ; implements: Arrangement *(also: `craft_ui::prelude::Grid`)*
+- **enum** `Kind` — variants: Sequence, Grid, Overlay
+- **enum** `Overlay` — variants: ; implements: Arrangement *(also: `craft_ui::prelude::Overlay`)*
+- **enum** `Sequence` — variants: ; implements: Arrangement *(also: `craft_ui::prelude::Sequence`)*
+- **function** `msg` — (message)
+- **function** `msg_part` — (message, part)
+- **function** `span` — (text) *(also: `craft_ui::prelude::span`)*
+- **struct** `AnyItem` — implements: Aligns, FluentBuilder, Grows, ItemBuilder, ItemOps, Margins, Orders, Spans *(also: `craft_ui::prelude::AnyItem`)*
+- **struct** `ElementRef` — methods (8): bounds, to_window, from_window, focus, focus_within, focus_step, is_focused, is_hovered *(also: `craft_ui::prelude::ElementRef`)*
+- **struct** `GridItem` — implements: Aligns, FluentBuilder, ItemBuilder, ItemOps, Margins, Orders, Spans *(also: `craft_ui::prelude::GridItem`)*
+- **struct** `ItemSpec`
+- **struct** `OverlayItem` — implements: FluentBuilder, Insets, ItemBuilder, ItemOps, Margins *(also: `craft_ui::prelude::OverlayItem`)*
+- **struct** `SequenceItem` — implements: Aligns, FluentBuilder, Grows, ItemBuilder, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SequenceItem`)*
+- **struct** `Span` — methods (8): font_weight, font_medium, font_semibold, font_bold, italic, text_color, underline, line_through; implements: From *(also: `craft_ui::prelude::Span`)*
+- **struct** `TextSource` — methods (7): fixed, is_static, borrow, borrow_owned, into_fixed, as_fixed, with_text; implements: IntoText
+- **trait** `Arrangement` — items (2): Item, KIND
+- **trait** `FluentBuilder` — items (4): when, when_some, when_none, map *(also: `craft_ui::prelude::FluentBuilder`)*
+- **trait** `IntoText` — items (1): into_text
+- **trait** `ItemBuilder` — items (0): 
+- **type_alias** `Text`
 
 ### `craft_ui::web`
 
@@ -852,42 +826,42 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 
 ### Re-exported from other crates into `craft_ui`
 
-- `craft_ui::exhaustive::AlertVariant` = `crate::components::alert::alert_variant_views::Owned`
-- `craft_ui::exhaustive::AlertVariantRef` = `crate::components::alert::alert_variant_views::Ref`
+- `craft_ui::exhaustive::AlertVariant` = `crate::components::alert_variant_views::Owned`
+- `craft_ui::exhaustive::AlertVariantRef` = `crate::components::alert_variant_views::Ref`
 - `craft_ui::exhaustive::Align` = `crate::style::align_views::Owned`
 - `craft_ui::exhaustive::AlignRef` = `crate::style::align_views::Ref`
 - `craft_ui::exhaustive::Background` = `crate::style::background_views::Owned`
 - `craft_ui::exhaustive::BackgroundRef` = `crate::style::background_views::Ref`
-- `craft_ui::exhaustive::ButtonVariant` = `crate::components::button::button_variant_views::Owned`
-- `craft_ui::exhaustive::ButtonVariantRef` = `crate::components::button::button_variant_views::Ref`
-- `craft_ui::exhaustive::CloseReason` = `crate::components::dialog::close_reason_views::Owned`
-- `craft_ui::exhaustive::CloseReasonRef` = `crate::components::dialog::close_reason_views::Ref`
+- `craft_ui::exhaustive::ButtonVariant` = `crate::components::button_variant_views::Owned`
+- `craft_ui::exhaustive::ButtonVariantRef` = `crate::components::button_variant_views::Ref`
+- `craft_ui::exhaustive::CloseReason` = `crate::components::close_reason_views::Owned`
+- `craft_ui::exhaustive::CloseReasonRef` = `crate::components::close_reason_views::Ref`
 - `craft_ui::exhaustive::Color` = `crate::style::color_views::Owned`
 - `craft_ui::exhaustive::ColorRef` = `crate::style::color_views::Ref`
 - `craft_ui::exhaustive::ColorToken` = `crate::theme::color_token_views::Owned`
 - `craft_ui::exhaustive::ColorTokenRef` = `crate::theme::color_token_views::Ref`
 - `craft_ui::exhaustive::Decoration` = `crate::style::decoration_views::Owned`
 - `craft_ui::exhaustive::DecorationRef` = `crate::style::decoration_views::Ref`
-- `craft_ui::exhaustive::DescriptionLayout` = `crate::components::description_list::description_layout_views::Owned`
-- `craft_ui::exhaustive::DescriptionLayoutRef` = `crate::components::description_list::description_layout_views::Ref`
-- `craft_ui::exhaustive::DialogEntrance` = `crate::components::dialog::dialog_entrance_views::Owned`
-- `craft_ui::exhaustive::DialogEntranceRef` = `crate::components::dialog::dialog_entrance_views::Ref`
+- `craft_ui::exhaustive::DescriptionLayout` = `crate::components::description_layout_views::Owned`
+- `craft_ui::exhaustive::DescriptionLayoutRef` = `crate::components::description_layout_views::Ref`
+- `craft_ui::exhaustive::DialogEntrance` = `crate::components::dialog_entrance_views::Owned`
+- `craft_ui::exhaustive::DialogEntranceRef` = `crate::components::dialog_entrance_views::Ref`
 - `craft_ui::exhaustive::Dir` = `crate::style::dir_views::Owned`
 - `craft_ui::exhaustive::DirRef` = `crate::style::dir_views::Ref`
 - `craft_ui::exhaustive::Direction` = `crate::style::direction_views::Owned`
 - `craft_ui::exhaustive::DirectionRef` = `crate::style::direction_views::Ref`
 - `craft_ui::exhaustive::Display` = `crate::style::display_views::Owned`
 - `craft_ui::exhaustive::DisplayRef` = `crate::style::display_views::Ref`
-- `craft_ui::exhaustive::Edge` = `crate::components::dialog::edge_views::Owned`
-- `craft_ui::exhaustive::EdgeRef` = `crate::components::dialog::edge_views::Ref`
+- `craft_ui::exhaustive::Edge` = `crate::components::edge_views::Owned`
+- `craft_ui::exhaustive::EdgeRef` = `crate::components::edge_views::Ref`
 - `craft_ui::exhaustive::Fact` = `crate::condition::fact_views::Owned`
 - `craft_ui::exhaustive::FactRef` = `crate::condition::fact_views::Ref`
 - `craft_ui::exhaustive::Fill` = `crate::style::fill_views::Owned`
 - `craft_ui::exhaustive::FillRef` = `crate::style::fill_views::Ref`
 - `craft_ui::exhaustive::FontToken` = `crate::theme::font_token_views::Owned`
 - `craft_ui::exhaustive::FontTokenRef` = `crate::theme::font_token_views::Ref`
-- `craft_ui::exhaustive::GroupBoxVariant` = `crate::components::group_box::group_box_variant_views::Owned`
-- `craft_ui::exhaustive::GroupBoxVariantRef` = `crate::components::group_box::group_box_variant_views::Ref`
+- `craft_ui::exhaustive::GroupBoxVariant` = `crate::components::group_box_variant_views::Owned`
+- `craft_ui::exhaustive::GroupBoxVariantRef` = `crate::components::group_box_variant_views::Ref`
 - `craft_ui::exhaustive::Inset` = `crate::style::inset_views::Owned`
 - `craft_ui::exhaustive::InsetRef` = `crate::style::inset_views::Ref`
 - `craft_ui::exhaustive::Justify` = `crate::style::justify_views::Owned`
@@ -932,21 +906,25 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - `craft_ui::exhaustive::SpaceTokenRef` = `crate::theme::space_token_views::Ref`
 - `craft_ui::exhaustive::State` = `crate::a11y::state_views::Owned`
 - `craft_ui::exhaustive::StateRef` = `crate::a11y::state_views::Ref`
-- `craft_ui::exhaustive::TabVariant` = `crate::components::tabs::tab_variant_views::Owned`
-- `craft_ui::exhaustive::TabVariantRef` = `crate::components::tabs::tab_variant_views::Ref`
+- `craft_ui::exhaustive::TabVariant` = `crate::components::tab_variant_views::Owned`
+- `craft_ui::exhaustive::TabVariantRef` = `crate::components::tab_variant_views::Ref`
 - `craft_ui::exhaustive::TextAlign` = `crate::style::text_align_views::Owned`
 - `craft_ui::exhaustive::TextAlignRef` = `crate::style::text_align_views::Ref`
 - `craft_ui::exhaustive::TextToken` = `crate::theme::text_token_views::Owned`
 - `craft_ui::exhaustive::TextTokenRef` = `crate::theme::text_token_views::Ref`
-- `craft_ui::exhaustive::ToastTransitionStatus` = `crate::components::notification::toast_transition_status_views::Owned`
-- `craft_ui::exhaustive::ToastTransitionStatusRef` = `crate::components::notification::toast_transition_status_views::Ref`
+- `craft_ui::exhaustive::ToastTransitionStatus` = `crate::components::toast_transition_status_views::Owned`
+- `craft_ui::exhaustive::ToastTransitionStatusRef` = `crate::components::toast_transition_status_views::Ref`
 - `craft_ui::exhaustive::Transform` = `crate::style::transform_views::Owned`
 - `craft_ui::exhaustive::TransformRef` = `crate::style::transform_views::Ref`
 - `craft_ui::prelude::Axis` = `craft_layout::Axis`
+- `craft_ui::prelude::Derived` = `crate::rx::Derived`
 - `craft_ui::prelude::GridTemplate` = `craft_layout::GridTemplate`
+- `craft_ui::prelude::Input` = `crate::rx::Input`
+- `craft_ui::prelude::Keyed` = `crate::rx::Keyed`
 - `craft_ui::prelude::LastLine` = `craft_layout::LastLine`
 - `craft_ui::prelude::Lu` = `craft_layout::Lu`
 - `craft_ui::prelude::Track` = `craft_layout::Track`
+- `craft_ui::prelude::lens` = `crate::rx::lens`
 - `craft_ui::rx::Derived` = `craft_reactive::Derived`
 - `craft_ui::rx::Field` = `craft_reactive::Field`
 - `craft_ui::rx::FieldAt` = `craft_reactive::FieldAt`
@@ -961,13 +939,4 @@ Items: 252 function, 201 struct, 104 enum, 41 trait, 24 constant, 14 type_alias,
 - `craft_ui::rx::Scratch` = `craft_reactive::Scratch`
 - `craft_ui::rx::lens` = `craft_reactive::lens`
 - `craft_ui::rx::model` = `craft_reactive::model`
-- `craft_ui::rx::prelude::Axis` = `craft_layout::Axis`
-- `craft_ui::rx::prelude::Derived` = `super::Derived`
-- `craft_ui::rx::prelude::GridTemplate` = `craft_layout::GridTemplate`
-- `craft_ui::rx::prelude::Input` = `super::Input`
-- `craft_ui::rx::prelude::Keyed` = `super::Keyed`
-- `craft_ui::rx::prelude::LastLine` = `craft_layout::LastLine`
-- `craft_ui::rx::prelude::Lu` = `craft_layout::Lu`
-- `craft_ui::rx::prelude::Track` = `craft_layout::Track`
-- `craft_ui::rx::prelude::lens` = `super::lens`
 

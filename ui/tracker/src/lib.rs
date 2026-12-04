@@ -8,7 +8,7 @@ mod ui;
 
 use craft_ui::keymap::{self, Action};
 use craft_ui::rx::components::{Toasts, toaster};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use model::{Data, Route, Store, go};
 
 /// Every id in the app.

@@ -3,7 +3,7 @@
 //! duplicate check.
 
 use craft_ui::rx::components::{Button, Dialog, DropdownMenu};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Page {

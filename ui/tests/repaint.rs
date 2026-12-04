@@ -13,7 +13,7 @@
 use craft_ui::components::IconName;
 use craft_ui::prelude::{Key, linear_gradient};
 use craft_ui::rx::components::{Button, Tag};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::{self, button};
 use craft_ui::web::{WebApp, op};
 

@@ -242,7 +242,7 @@ fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &
 
 fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::components::Button;
-    use rx::text_input::TextInput;
+    use rx::components::TextInput;
     // The ids the search keeps. With no search it reads the ids alone, so
     // an edit to a note does not run it; a search reads what it matches.
     let shown = move |cx: &rx::Ctx| -> Vec<u32> {
@@ -288,7 +288,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
 }
 
 fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
-    use rx::text_input::TextInput;
+    use rx::components::TextInput;
     // The open note, remade when the selection moves: its fields are
     // handles of their own, bound straight to the fields and the preview.
     let open = rx::keyed(move |cx| { let id = cx[nb.selected]; [(id, id)] }, move |row| {

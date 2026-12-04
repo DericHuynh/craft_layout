@@ -741,7 +741,7 @@ mod tests {
     impl crate::name::IdKey for Ids {}
 
     use super::{WebApp, op};
-    use crate::rx::prelude::*;
+    use crate::prelude::*;
 
     #[test]
     fn frames_encode_only_when_something_changes() {

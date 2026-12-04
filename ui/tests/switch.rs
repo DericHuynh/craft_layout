@@ -3,7 +3,7 @@
 //! own children show only in it; cases stay mounted, hidden, unless
 //! `unmount_hidden`.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

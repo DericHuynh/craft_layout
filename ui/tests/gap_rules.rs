@@ -3,7 +3,7 @@
 //! frame is checked against a full repaint.
 
 use craft_ui::paint::PaintOp;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 const RED: u32 = 0xff0000;

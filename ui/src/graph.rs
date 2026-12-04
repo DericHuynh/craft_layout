@@ -2802,7 +2802,7 @@ mod tests {
     impl crate::name::IdKey for Ids {}
 
     use crate::app::Harness;
-    use crate::rx::prelude::*;
+    use crate::prelude::*;
     use crate::style::{px, rgb};
     use crate::name::Id;
     use super::{TextStyle, with};

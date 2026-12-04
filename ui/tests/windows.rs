@@ -3,8 +3,8 @@
 //! disturb another, and closing one leaves the others working.
 
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Count, Plus, Field, Value }

@@ -8,7 +8,7 @@
 //! Needs a GPU adapter and `chromium` on the path; it says so and passes
 //! when either is missing.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::prelude::linear_gradient;
 use craft_ui::style::Shadow;
 use craft_ui::web::WebApp;

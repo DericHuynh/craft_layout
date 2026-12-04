@@ -2,7 +2,7 @@
 //! §3): painted, clipped and hit as one shape. Every frame is checked
 //! against a full repaint.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use std::cell::Cell;
 use std::rc::Rc;

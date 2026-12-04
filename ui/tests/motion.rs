@@ -5,9 +5,9 @@
 
 use craft_ui::components::DialogEntrance;
 use craft_ui::rx::components::{AlertDialog, Button, Dialog, DropdownMenu};
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::rx::components::TextInput;
 use craft_ui::motion::{self, Motion};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use std::rc::Rc;
 use craft_ui::theme::{Theme, set_theme};
 use std::cell::Cell;

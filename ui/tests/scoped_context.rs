@@ -6,7 +6,7 @@
 
 use craft_ui::components::Notification;
 use craft_ui::rx::components::{Button, Toasts, toaster};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {

@@ -590,7 +590,7 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 
 fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View<'c> {
     use rx::components::{Slider, Switch};
-    use rx::text_input::TextInput;
+    use rx::components::TextInput;
     let s = cx.entry(env.shapes, id);
     let kind = cx[s.kind];
     env.live[2].set(env.live[2].get() + 1);

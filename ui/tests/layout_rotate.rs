@@ -4,7 +4,7 @@
 //! is drawn, hit and found transformed. A quarter turn is exact. Every
 //! frame is checked against a full repaint.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use std::cell::Cell;
 use std::rc::Rc;

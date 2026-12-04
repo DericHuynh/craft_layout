@@ -7,8 +7,9 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-pub mod palette;
-pub mod areas;
+pub(crate) mod palette;
+pub use palette::{lookup, try_tw, tw};
+pub(crate) mod areas;
 pub use areas::{AreaError, AreaRect, GridAreas, GridPlace};
 pub(crate) mod attribute;
 mod refinement;
@@ -23,12 +24,9 @@ pub use refinement::Op;
 pub use styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
 
 /// Every builder trait of styles and items, for `use crate::style::traits::*`.
-pub mod color;
+pub(crate) mod color;
 pub use color::{Derived, DerivedColor, Oklab, Oklch, contrast_color, oklch};
 
-pub mod traits {
-    pub use super::styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
-}
 
 use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Margin, Pos, Size, TextContent, Xy};
 
@@ -806,7 +804,7 @@ pub struct LayoutDefaults {
     pub dir: Dir,
 }
 
-pub use crate::inherit::{Inherit, Lookup, Terminal};
+pub(crate) use crate::inherit::{Inherit, Lookup, Terminal};
 
 /// Changes to layout rules, and to how an element inherits them: each field
 /// set replaces that rule or setting, the rest pass through. An edit is

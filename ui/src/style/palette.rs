@@ -96,13 +96,13 @@ pub fn tw(family: &str, shade: u16) -> super::Rgba {
 /// ```
 ///
 /// ```
-/// assert_eq!(craft_ui::tw!("sky", 500), craft_ui::style::palette::tw("sky", 500));
+/// assert_eq!(craft_ui::tw!("sky", 500), craft_ui::style::tw("sky", 500));
 /// ```
 #[macro_export]
 macro_rules! tw {
     ($family:expr, $shade:expr) => {
         const {
-            match $crate::style::palette::try_tw($family, $shade) {
+            match $crate::style::try_tw($family, $shade) {
                 Some(color) => color,
                 None => panic!("no such Tailwind color"),
             }

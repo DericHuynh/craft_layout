@@ -4,7 +4,7 @@
 //! Harnesses share the thread's runtime, so each is read right after it is
 //! mounted.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { T }

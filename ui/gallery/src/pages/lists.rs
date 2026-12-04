@@ -85,7 +85,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .child(
                     rx::row().items_center()
                         .gap_3()
-                        .item(rx::div().child(rx::text_input::TextInput::new(query).id(Ids::Filter).placeholder(&t(M::FilterHint)).label(&t(M::Filter))), |it| it.flex_1())
+                        .item(rx::div().child(rx::components::TextInput::new(query).id(Ids::Filter).placeholder(&t(M::FilterHint)).label(&t(M::Filter))), |it| it.flex_1())
                         .child(caption(rx::text(move |cx| t(M::Matches(cx[matches].len(), ROWS))))),
                 )
                 .child(list),

@@ -5,8 +5,8 @@
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

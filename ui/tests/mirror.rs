@@ -5,7 +5,7 @@
 
 use craft_ui::components::{IconKey, IconName};
 use craft_ui::paint::PaintOp;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

@@ -8,7 +8,7 @@ use craft_ui::rx::components::{AlertDialog, Button, Checkbox, with_recipe};
 use craft_ui::exhaustive;
 use craft_ui::looks::{self, ButtonOptions};
 use craft_ui::name::Message;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::with_strings;
 use craft_ui::recipe::{Kit, Look, Recipe};
 use craft_ui::strings::{self, KitMessage, Locale, Strings};
@@ -308,7 +308,7 @@ struct Spaced;
 
 impl Recipe<looks::Button> for Spaced {
     fn look(&self, options: &ButtonOptions, look: Look) -> Look {
-        Recipe::<looks::Button>::look(&Kit, options, look).h(craft_ui::theme::scale::space(craft_ui::theme::SpaceToken::Xl))
+        Recipe::<looks::Button>::look(&Kit, options, look).h(craft_ui::theme::space(craft_ui::theme::SpaceToken::Xl))
     }
 }
 

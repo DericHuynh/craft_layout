@@ -2,7 +2,7 @@
 //! `font_mono`), platform fonts through a font source, and OpenType
 //! features (`tabular_nums`, `slashed_zero`).
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::text::FontFeature;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

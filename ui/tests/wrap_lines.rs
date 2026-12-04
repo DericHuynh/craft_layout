@@ -2,7 +2,7 @@
 //! makes lines of similar length; `wrap_last_line` arranges an incomplete
 //! last line on its own.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {

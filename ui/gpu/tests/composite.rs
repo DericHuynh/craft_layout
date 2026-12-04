@@ -180,7 +180,7 @@ fn a_fading_dialog_composites_and_settles_exact() {
 /// the frame equals a full repaint.
 #[test]
 fn a_sleeping_scroll_layer_keeps_up_with_changes() {
-    use craft_ui::rx::prelude::*;
+    use craft_ui::prelude::*;
     let Some(mut gpu) = Gpu::headless() else { return };
     let (w, h, scale) = (420.0f32, 700.0f32, 2.0f32);
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
@@ -352,7 +352,7 @@ fn a_sliding_sheet_composites_and_settles_exact() {
 /// is the flat frame's pixels.
 #[test]
 fn a_button_over_a_scrolling_list_gets_a_layer_of_its_own() {
-    use craft_ui::rx::prelude::*;
+    use craft_ui::prelude::*;
     let Some(mut gpu) = Gpu::headless() else { return };
     let (w, h, scale) = (420.0f32, 700.0f32, 2.0f32);
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);
@@ -426,7 +426,7 @@ fn a_turning_card_composites_rotated_and_settles_exact() {
 /// by `apply`: while it moves it composites through a layer transform and
 /// repaints no canvas, each frame near the flat frame; at rest, exact.
 fn transformed_card_settles_exact(what: &str, start: f32, steps: &[f32], rest: f32, apply: fn(craft_ui::style::StyleRefinement, f32) -> craft_ui::style::StyleRefinement) {
-    use craft_ui::rx::prelude::*;
+    use craft_ui::prelude::*;
     let Some(mut gpu) = Gpu::headless() else { return };
     let (w, h, scale) = (420.0f32, 700.0f32, 2.0f32);
     let (dw, dh) = ((w * scale) as u32, (h * scale) as u32);

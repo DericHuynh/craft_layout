@@ -2,7 +2,7 @@
 //! comes back: its layout is the one a fresh mount of the final state gets,
 //! without anything else having to touch it.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Row, Below, Grow }

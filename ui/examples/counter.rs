@@ -1,6 +1,6 @@
 //! A cell, a derived cell, an effect, GPUI-style styling and `show`.
 use craft_ui::rx::button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::theme::colors;
 
 /// The ids this file names.

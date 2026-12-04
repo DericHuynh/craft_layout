@@ -5,7 +5,7 @@
 //! passes the same checks (`check`) both ways.
 
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::{Row, View};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

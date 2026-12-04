@@ -1,6 +1,6 @@
 //! Absolute elements placed from the far edges (CSS `right`, `bottom`).
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

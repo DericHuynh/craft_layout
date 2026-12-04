@@ -7,8 +7,8 @@ use crate::Ids;
 use craft_ui::components::Notification;
 use craft_ui::rx::components::{Avatar, Button, Select, Toasts};
 use craft_ui::rx::Entry;
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::window::open_window;
 
 pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>, data: Data, id: u32) -> View<'b> {

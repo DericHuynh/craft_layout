@@ -1,7 +1,7 @@
 //! The tracker's flows, driven as a user would: every screen, the shell's
 //! navigation and shortcuts, editing, dialogs and the issue window.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::window::take_window_requests;
 use tracker::model::Data;
 use tracker::{Ids, Screen, app, bind_keys};

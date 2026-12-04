@@ -2,7 +2,7 @@
 //! `overflow`): scrolled content never paints over its border or outside
 //! its inner rounded corners, and it scrolls fully clear of the border.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { List, Last }

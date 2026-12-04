@@ -19,7 +19,7 @@ fn ten_thousand_rows_mount_a_window_and_jump_to_a_row() {
         }).id(Ids::List).h(px(300.0));
         let (offset, tops) = (list.offset, list.tops());
         div()
-            .child(Button::new("jump").id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::virtual_list::top(cx.cx(), tops, 6000))))
+            .child(Button::new("jump").id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx.cx(), tops, 6000))))
             .child(div().id(Ids::Offset).child(text(move |cx| format!("{}", cx[offset].1))))
             .child(list)
             .into()

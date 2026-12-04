@@ -3,7 +3,7 @@
 use crate::model::{Route, Status, Store, back, go};
 use crate::{Ids, Screen};
 use craft_ui::rx::components::{Avatar, Badge, Button};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::style;
 
 /// A sidebar entry's look.

@@ -4,8 +4,8 @@ use crate::model::{Issue, Priority, Route, Status, Store, go, next_key};
 use crate::Ids;
 use craft_ui::components::Notification;
 use craft_ui::rx::components::{Button, Dialog, Field, Select, Toasts};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 
 pub fn dialog<'b>(store: &'b Store<'b>, open: &'b Input<'static, bool>, toasts: &'b Toasts<'b>) -> View<'b> {
     view(move |cx| {

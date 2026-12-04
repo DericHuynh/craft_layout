@@ -4,8 +4,8 @@
 //! every row.
 
 use craft_ui::rx::components::{Button, DropdownMenu};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::rx::{self, button};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

@@ -11,7 +11,7 @@ use craft_ui::events::{Modifiers, MouseButton};
 use craft_ui::prelude::Key;
 use craft_ui::rx::button;
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::Row;
 use craft_ui::style::rgb;
 use craft_ui::web::WebApp;

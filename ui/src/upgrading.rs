@@ -9,7 +9,7 @@
 //! passed an `impl Into<View>` on to `child` changes its bound:
 //!
 //! ```
-//! use craft_ui::rx::prelude::*;
+//! use craft_ui::prelude::*;
 //! // Before: fn card<'b>(body: impl Into<View<'b>>) -> Element<'b>
 //! fn card<'b>(body: impl IntoView<'b>) -> Element<'b> {
 //!     column().p_4().rounded_lg().child(body)
@@ -21,7 +21,7 @@
 //! implements `IntoView`:
 //!
 //! ```
-//! use craft_ui::rx::prelude::*;
+//! use craft_ui::prelude::*;
 //! struct Badge(u32);
 //! impl<'b> IntoView<'b> for Badge {
 //!     fn into_view(self) -> View<'b> { label(&self.0.to_string()).into() }
@@ -35,7 +35,7 @@
 //! expected, ask with `try_text`:
 //!
 //! ```
-//! use craft_ui::rx::prelude::*;
+//! use craft_ui::prelude::*;
 //! #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)] enum Ids { Banner }
 //! impl IdKey for Ids {}
 //! let app = Harness::rx(200.0, 100.0, |_| column().into());
@@ -49,7 +49,7 @@
 //! window closes as before. An app that saved on exit itself can now ask:
 //!
 //! ```
-//! use craft_ui::rx::prelude::*;
+//! use craft_ui::prelude::*;
 //! let _ = Harness::rx(200.0, 100.0, |cx| {
 //!     let dirty = cx.input(false);
 //!     cx.on_close_request(move |cx| !cx.ctx()[dirty]);

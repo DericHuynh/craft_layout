@@ -6,8 +6,8 @@
 use craft_ui::a11y::Role;
 use craft_ui::events::{DragData, MouseButton};
 use craft_ui::rx::components::{Button, ContextMenu, Dialog};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::web::WebApp;
 use craft_ui::window::{self, OpenRequest};
 use std::cell::{Cell, RefCell};

@@ -3,7 +3,7 @@
 //! Each style switches a height, which the layout reports.
 
 use craft_ui::condition::{AnyContainer, ContainerQueries, Pref, choose_pref, pref, set_pref};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {

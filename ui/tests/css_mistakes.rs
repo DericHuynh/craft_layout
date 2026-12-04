@@ -5,7 +5,7 @@
 //! craft has no stylesheet syntax, selectors or vertical text).
 
 use craft_ui::paint::PaintOp;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { A, B, C, Parent, Text, Child }

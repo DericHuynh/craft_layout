@@ -3,7 +3,7 @@
 //! CSS `opacity` does), not the two blended through each other. Checked on
 //! every renderer that draws pixels or documents.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::soft::{self, Glyphs};
 use std::rc::Rc;
 

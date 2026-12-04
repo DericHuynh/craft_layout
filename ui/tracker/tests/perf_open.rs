@@ -1,4 +1,4 @@
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use tracker::model::Data;
 use tracker::{Ids, Screen, app};
 #[test]

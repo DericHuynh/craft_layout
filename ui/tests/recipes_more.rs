@@ -3,7 +3,7 @@
 
 use craft_ui::rx::components::{Avatar, DescriptionList, Label, skeleton, with_recipe};
 use craft_ui::looks::{self, AvatarKind, AvatarOptions, DescriptionListOptions, DescriptionListPart, LabelPart};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::recipe::{Kit, Look, Recipe};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

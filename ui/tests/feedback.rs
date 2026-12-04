@@ -1,7 +1,7 @@
 //! Bounds feedback: a container query settles quietly; a real loop is
 //! bounded per frame and keeps going.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

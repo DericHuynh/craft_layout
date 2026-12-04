@@ -4,7 +4,7 @@
 
 use craft_ui::a11y::{ExhaustiveLabel, Label, MessageKey, Untyped};
 use craft_ui::rx::components::{Button, Checkbox};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx;
 use std::any::Any;
 

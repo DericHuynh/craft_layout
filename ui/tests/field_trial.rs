@@ -2,7 +2,7 @@
 //! writes them (the trial's own designs), each checked against what the
 //! design wanted. `craft_ui_gpu`'s `field_trial` example renders them.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

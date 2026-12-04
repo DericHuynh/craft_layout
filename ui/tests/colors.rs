@@ -1,7 +1,7 @@
 //! Phase J: OKLCH, mixing in OKLab, `contrast_color` and WCAG contrast,
 //! against reference values (CSS Color 4's examples, culori, WCAG 2).
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::style::{Color, Rgba, contrast_color, oklch, rgb};
 use craft_ui::theme::{ColorToken, Theme};
 

@@ -11,7 +11,7 @@ use craft_ui::a11y::Role;
 use craft_ui::components::IconName;
 use craft_ui::prelude::Key;
 use craft_ui::rx::components::*;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -831,7 +831,7 @@ mod dialog {
     use super::*;
     use craft_ui::components::{CloseReason, Edge};
     use craft_ui::name::{Id, Part};
-    use craft_ui::rx::text_input::TextInput;
+    use craft_ui::rx::components::TextInput;
     use std::cell::RefCell;
 
     /// A page with an Open button, a button beside it and a dialog over a
@@ -1622,7 +1622,7 @@ mod overlay_layout {
     use super::*;
     use craft_ui::components::{Notification, ToastId};
     use craft_ui::name::{Id, Part};
-    use craft_ui::rx::text_input::TextInput;
+    use craft_ui::rx::components::TextInput;
 
     #[test]
     fn a_dialog_footer_follows_its_content() {
@@ -1927,7 +1927,7 @@ mod toolbar {
     fn a_field_keeps_its_arrow_keys() {
         let mut app = Harness::rx(500.0, 300.0, |cx| {
             let text = cx.input(String::from("abc"));
-            Toolbar::new().child(Button::new("Bold").id(Ids::First)).child(craft_ui::rx::text_input::TextInput::new(text).label("Find").id(Ids::Field)).into()
+            Toolbar::new().child(Button::new("Bold").id(Ids::First)).child(craft_ui::rx::components::TextInput::new(text).label("Find").id(Ids::Field)).into()
         });
         app.click(Ids::Field);
         app.press(Key::Left);

@@ -7,8 +7,8 @@
 use craft_ui::a11y::Role;
 use craft_ui::input::Input;
 use craft_ui::rx::components::{Button, Empty, Popover};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Ids { Field, Open, Panel, List, Row(u32), Selected, Name, Status, Missing, Saved }

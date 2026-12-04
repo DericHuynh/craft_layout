@@ -6,8 +6,8 @@
 
 use craft_ui::keymap::{self, Action};
 use craft_ui::rx::components::{Badge, Button, Select, Switch};
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::TextInput;
+use craft_ui::prelude::*;
+use craft_ui::rx::components::TextInput;
 use craft_ui::rx::{Shared, dark, switch};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

@@ -2,8 +2,8 @@
 //! the host API a browser drives.
 
 use craft_ui::a11y::Role;
-use craft_ui::rx::prelude::*;
-use craft_ui::rx::text_input::{TextInput, selectable_text};
+use craft_ui::prelude::*;
+use craft_ui::rx::components::{TextInput, selectable_text};
 use craft_ui::web::WebApp;
 
 /// The ids this file names.

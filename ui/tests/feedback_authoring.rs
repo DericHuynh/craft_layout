@@ -5,7 +5,7 @@
 
 use craft_ui::paint::PaintOp;
 use craft_ui::rx::components::{Button, Checkbox, with_recipe};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::button;
 use craft_ui::recipe::{Kit, Look, Recipe};
 use craft_ui::style::{Background, Rgba};
@@ -145,8 +145,8 @@ fn row13_selected_text_stays_readable_across_mixed_themes() {
             let b = cx.input(String::from("inner text"));
             let inner2 = inner2.clone();
             column()
-                .child(craft_ui::rx::text_input::TextInput::new(a).id(Ids::Plain))
-                .child(with_theme(move || inner2.clone(), move |_| column().child(craft_ui::rx::text_input::TextInput::new(b).id(Ids::Accent)).into()))
+                .child(craft_ui::rx::components::TextInput::new(a).id(Ids::Plain))
+                .child(with_theme(move || inner2.clone(), move |_| column().child(craft_ui::rx::components::TextInput::new(b).id(Ids::Accent)).into()))
                 .into()
         });
         craft_ui::theme::set_theme(outer.clone());
@@ -306,7 +306,7 @@ fn row15_a_header_places_back_title_and_actions_in_their_slots() {
 #[test]
 fn row16_a_complete_editable_dialog_from_the_kit() {
     use craft_ui::rx::components::{Dialog, Field};
-    use craft_ui::rx::text_input::TextInput;
+    use craft_ui::rx::components::TextInput;
     let saved = Rc::new(std::cell::RefCell::new(None));
     let s = saved.clone();
     let mut app = Harness::rx(600.0, 500.0, move |cx| {

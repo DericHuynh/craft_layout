@@ -1,4 +1,4 @@
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::Button;
 use std::cell::Cell;

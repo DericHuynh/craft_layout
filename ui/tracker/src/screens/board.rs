@@ -3,7 +3,7 @@
 use crate::model::{Route, Status, Store, go};
 use crate::Ids;
 use craft_ui::rx::components::Button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
     let mut board = row().gap_4().items_start();

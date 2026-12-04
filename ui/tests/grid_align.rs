@@ -2,7 +2,7 @@
 //! their alignment with their content height (CSS `align-items` and
 //! `align-self` in a grid).
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids {

@@ -8,12 +8,12 @@ use std::rc::Rc;
 use craft_ui::components::{IconKey, IconName, IconSet};
 use craft_ui::design::Design;
 use craft_ui::rx::components::{with_recipe, with_recipe_as};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::{with_icons, with_icons_as, with_strings, with_strings_as};
 use craft_ui::recipe::{Headless, Kit, Look, Recipe, SharedRecipe};
 use craft_ui::strings::{self, KitMessage, Strings};
 use craft_ui::theme::ColorToken;
-use craft_ui::style::{Inherit, Lookup, Terminal};
+use craft_ui::inherit::{Inherit, Lookup, Terminal};
 
 fn red() -> Rgba { rgb(0xff0000) }
 

@@ -5,7 +5,7 @@
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::{Button, DropdownMenu};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -60,7 +60,7 @@ fn row36_a_long_submenu_at_the_bottom_right_corner_stays_usable() {
 /// and only rows near the viewport are mounted.
 #[test]
 fn row33_sorting_a_large_table_while_a_cell_is_edited_keeps_the_row() {
-    use craft_ui::rx::text_input::TextInput;
+    use craft_ui::rx::components::TextInput;
     let descending = HostCell::new(false);
     let d = descending.clone();
     let prices = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -180,7 +180,7 @@ impl craft_ui::name::ContainerKey for Pane {}
 #[test]
 fn row37_narrowing_to_one_pane_keeps_the_draft() {
     use craft_ui::condition::ContainerQueries;
-    use craft_ui::rx::text_input::TextInput;
+    use craft_ui::rx::components::TextInput;
     let mut app = Harness::rx(900.0, 500.0, |cx| {
         let draft = cx.input(String::new());
         craft_ui::rx::row().container(Pane::Window).size_full()

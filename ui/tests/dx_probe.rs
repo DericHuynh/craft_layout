@@ -3,7 +3,7 @@
 //! their item as a cell, a service from context, async data, and a failure
 //! shown as a value.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::{self, Input};
 
 /// The ids this file names.
@@ -53,7 +53,7 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let failed = cx.derive(|_| Err::<String, String>(String::from("boom")));
     let value = count.value;
     column()
-        .child(rx::text_input::TextInput::new(draft).id(Ids::Draft).placeholder("New todo"))
+        .child(rx::components::TextInput::new(draft).id(Ids::Draft).placeholder("New todo"))
         .child(rx::button().id(Ids::Add).on_click(move |cx| {
             let title = core::mem::take(&mut cx[draft]);
             let id = cx[todos].len() as u32 + 1;

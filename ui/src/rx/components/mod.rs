@@ -81,6 +81,7 @@ pub use button::*;
 pub use display::*;
 pub use entry::*;
 pub use forms::*;
+pub use super::text_input::{TextInput, selectable_text};
 pub use layout::*;
 pub use menus::*;
 pub use overlays::*;

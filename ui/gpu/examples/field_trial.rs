@@ -10,7 +10,7 @@
 //! `craft_ui`'s `tests/field_trial.rs` asserts the same checks.
 
 use craft_ui::prelude::Bounds;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use craft_ui_gpu::{Gpu, save_png};
 

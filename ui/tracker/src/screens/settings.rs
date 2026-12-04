@@ -3,7 +3,7 @@
 use crate::model::Store;
 use crate::{Density, Ids};
 use craft_ui::rx::components::{Button, Switch};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::{dark, pref};
 use craft_ui::theme::set_dark;
 

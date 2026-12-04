@@ -2,7 +2,7 @@
 //! row measures its gaps between its children's rounded shapes. Every frame
 //! is checked against a full repaint.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

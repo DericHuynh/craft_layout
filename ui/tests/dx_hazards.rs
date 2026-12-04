@@ -3,7 +3,7 @@
 //! gone does not compile: a handle borrows its scope, `&'b Input<..>`.)
 
 use craft_ui::rx::button;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 

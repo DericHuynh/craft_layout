@@ -2,7 +2,7 @@
 //! the style applies, so they follow the theme), reusable styles built with
 //! `style()`, and labels from owned text.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::style;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

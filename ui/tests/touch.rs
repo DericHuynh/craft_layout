@@ -2,7 +2,7 @@
 //! does not click; a quick swipe flings on after it lifts; a still tap
 //! clicks.
 
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use std::cell::Cell;
 use std::rc::Rc;

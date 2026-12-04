@@ -2,7 +2,7 @@
 //! the app's navigation state.
 
 use craft_ui::rx::Shared;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Status { Backlog, Todo, InProgress, Review, Done }

@@ -1,6 +1,6 @@
 //! What an element costs: live heap bytes per element, measured by a
 //! counting allocator over two tree sizes (fixed costs cancel).
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Row(u32);

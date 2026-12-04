@@ -4,7 +4,7 @@
 
 use craft_ui::intl::{self, Catalog, Date, DateStyle, Language, ListKind, PluralCategory, Quantity};
 use craft_ui::language;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::strings::{self, MessagePart, Strings};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

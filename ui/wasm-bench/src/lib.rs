@@ -12,7 +12,7 @@ use craft_ui::web::wasm_bindgen::prelude::wasm_bindgen;
 use alloc::vec::Vec;
 use craft_ui::events::{Modifiers, MouseButton};
 use craft_ui::prelude::IdKey;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::rx::button;
 use craft_ui::style::rgb;
 use craft_ui::web::{Global, WebApp, encode};

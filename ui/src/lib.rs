@@ -49,7 +49,7 @@ pub(crate) mod alloc_prelude {
     pub(crate) use alloc::string::{String, ToString};
     pub(crate) use alloc::vec::Vec;
     // The builder traits of containers and items (`LAYOUT.md` §2.3).
-    pub(crate) use crate::style::traits::*;
+    pub(crate) use crate::style::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled, StyledExt};
     pub(crate) use crate::view::FluentBuilder;
 }
 
@@ -70,16 +70,16 @@ pub mod exhaustive {
     pub use crate::a11y::state_views::{Owned as State, Ref as StateRef};
     pub use crate::events::mouse_button_views::{Owned as MouseButton, Ref as MouseButtonRef};
     pub use crate::events::key_views::{Owned as Key, Ref as KeyRef};
-    pub use crate::components::button::button_variant_views::{Owned as ButtonVariant, Ref as ButtonVariantRef};
-    pub use crate::components::alert::alert_variant_views::{Owned as AlertVariant, Ref as AlertVariantRef};
-    pub use crate::components::tabs::tab_variant_views::{Owned as TabVariant, Ref as TabVariantRef};
-    pub use crate::components::group_box::group_box_variant_views::{Owned as GroupBoxVariant, Ref as GroupBoxVariantRef};
-    pub use crate::components::description_list::description_layout_views::{Owned as DescriptionLayout, Ref as DescriptionLayoutRef};
+    pub use crate::components::button_variant_views::{Owned as ButtonVariant, Ref as ButtonVariantRef};
+    pub use crate::components::alert_variant_views::{Owned as AlertVariant, Ref as AlertVariantRef};
+    pub use crate::components::tab_variant_views::{Owned as TabVariant, Ref as TabVariantRef};
+    pub use crate::components::group_box_variant_views::{Owned as GroupBoxVariant, Ref as GroupBoxVariantRef};
+    pub use crate::components::description_layout_views::{Owned as DescriptionLayout, Ref as DescriptionLayoutRef};
     pub use crate::components::size_views::{Owned as Size, Ref as SizeRef};
-    pub use crate::components::dialog::close_reason_views::{Owned as CloseReason, Ref as CloseReasonRef};
-    pub use crate::components::dialog::edge_views::{Owned as Edge, Ref as EdgeRef};
-    pub use crate::components::dialog::dialog_entrance_views::{Owned as DialogEntrance, Ref as DialogEntranceRef};
-    pub use crate::components::notification::toast_transition_status_views::{Owned as ToastTransitionStatus, Ref as ToastTransitionStatusRef};
+    pub use crate::components::close_reason_views::{Owned as CloseReason, Ref as CloseReasonRef};
+    pub use crate::components::edge_views::{Owned as Edge, Ref as EdgeRef};
+    pub use crate::components::dialog_entrance_views::{Owned as DialogEntrance, Ref as DialogEntranceRef};
+    pub use crate::components::toast_transition_status_views::{Owned as ToastTransitionStatus, Ref as ToastTransitionStatusRef};
     pub use crate::graph::placement_views::{Owned as Placement, Ref as PlacementRef};
     pub use crate::paint::path_command_views::{Owned as PathCommand, Ref as PathCommandRef};
     pub use crate::paint::paint_op_views::{Owned as PaintOp, Ref as PaintOpRef};
@@ -187,6 +187,8 @@ pub mod __private {
 #[allow(unsafe_code)]
 pub mod rx;
 
+/// What an app uses: the view layer (`rx`), styles, names, events, the
+/// theme, and the test harness. The one prelude: `use craft_ui::prelude::*`.
 pub mod prelude {
     pub use crate::app::{Harness, Target, animation_time, settle};
     pub use crate::a11y::{Role, Semantic, State};
@@ -197,13 +199,13 @@ pub mod prelude {
     pub use crate::graph::{Placement, viewport};
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};
-    pub use crate::style::palette::tw;
-    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb};
+    pub use crate::inherit::{Inherit, Lookup, Terminal};
+    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, LayoutDefaults, LayoutEdit, Shrink, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, tw};
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
-    pub use craft_layout::Axis;
+    pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
     pub use crate::motion::{Motion, Props};
-    pub use craft_layout::{GridTemplate, LastLine, Lu, Track};
-    pub use crate::theme::{Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
-    pub use crate::view::{ElementRef, FluentBuilder, IntoText, Span, Text, TextSource, msg, msg_part, span};
-    pub use crate::view::arrange::{Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
+    pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
+    pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem, Span, span};
+    pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, each, errored, grid, id_scope, keyed, label, lens, msg, msg_part, msg_text, out_of_flow, portal, presence, Presence, repeat, row, show, switch, text, text_spans, view, when};
+    pub use crate::rx::{context, look, provide, provide_with, with_design, with_icons, with_icons_as, with_layout, with_region, with_strings, with_strings_as, with_theme, with_theme_edits};
 }

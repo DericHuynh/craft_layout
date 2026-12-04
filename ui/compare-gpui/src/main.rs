@@ -38,7 +38,7 @@ const COUNTER_INC: (f32, f32) = (150.0, 86.0);
 const BUMP: (f32, f32) = (50.0, 20.0);
 
 mod craft {
-    use craft_ui::rx::prelude::*;
+    use craft_ui::prelude::*;
     use craft_ui::rx::button;
     use super::Ids;
     use craft_ui::style::rgb;
@@ -476,7 +476,7 @@ fn measure(ui: Ui, engine: Engine, mounts: usize, updates: usize, resizes: usize
     let target = if ui == Ui::Counter { COUNTER_INC } else { BUMP };
     match engine {
         Engine::Craft | Engine::CraftFrames => {
-            use craft_ui::prelude::*;
+            use craft_ui::app::Harness;
             let paint = |h: &mut Harness| {
                 if engine == Engine::Craft {
                     h.paint().len()

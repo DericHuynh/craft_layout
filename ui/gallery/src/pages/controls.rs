@@ -301,7 +301,7 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
             .child(rx::div().p_1().child(bar))
             .child(rx::div().p_2().border_t_1().border_color(colors().border)
-                .child(rx::text_input::TextInput::new(draft).caret(caret).label(&t(M::DraftLabel)).id(Ids::Draft)))
+                .child(rx::components::TextInput::new(draft).caret(caret).label(&t(M::DraftLabel)).id(Ids::Draft)))
             .child(StatusBar::new()
                 .left(rx::text(move |cx| {
                     // Columns count characters, from 1.
@@ -510,7 +510,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
             Dialog::new(edit).id(Ids::EditDialog)
                 .title(&t(M::EditProfile))
                 .description(&t(M::EditDescription))
-                .content(move |_| rx::div().gap_2().child(Label::new(&t(M::Name))).child(rx::text_input::TextInput::new(name).id(Ids::EditName)).into())
+                .content(move |_| rx::div().gap_2().child(Label::new(&t(M::Name))).child(rx::components::TextInput::new(name).id(Ids::EditName)).into())
                 .footer(move |_| {
                     rx::row().items_center()
                         .gap_2()

@@ -2,7 +2,7 @@
 //! a subtree's rules and tokens, the nearest scope winning per part.
 
 use craft_ui::design::Design;
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::theme::Theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

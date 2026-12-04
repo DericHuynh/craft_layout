@@ -1,5 +1,5 @@
 //! A child of the wrong type: the error names it and says what would do.
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 
 struct Invoice { total: u32 }
 

@@ -3,7 +3,7 @@
 
 use craft_ui::rx::components::{Button, Dialog, DropdownMenu};
 use craft_ui::keymap::{self, KitAction};
-use craft_ui::rx::prelude::*;
+use craft_ui::prelude::*;
 use craft_ui::shortcut;
 use std::cell::RefCell;
 use std::rc::Rc;

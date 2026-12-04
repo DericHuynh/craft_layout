@@ -5,10 +5,10 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-pub mod arrange;
+pub(crate) mod arrange;
 mod refs;
 
-pub use arrange::{Arrangement, Grid, GridItem, ItemBuilder, ItemSpec, Kind, Overlay, OverlayItem, Sequence, SequenceItem};
+pub use arrange::{AnyItem, Arrangement, Grid, GridItem, ItemBuilder, ItemSpec, Kind, Overlay, OverlayItem, Sequence, SequenceItem};
 pub use refs::ElementRef;
 
 use crate::style::Styled;

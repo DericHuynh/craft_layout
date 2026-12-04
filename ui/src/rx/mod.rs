@@ -47,36 +47,12 @@ use mount::*;
 
 pub mod components;
 /// The text field on the new API.
-pub mod text_input;
-pub mod virtual_list;
-pub mod switch;
-pub use switch::switch;
+pub(crate) mod text_input;
+pub(crate) mod virtual_list;
+pub(crate) mod switch;
+pub use switch::{Switch, SwitchItem, switch};
 
-/// What an app on the new API uses: the old prelude without its runtime and
-/// view builders, and this module's in their place.
-pub mod prelude {
-    pub use crate::app::{Harness, Target, animation_time, settle};
-    pub use crate::a11y::{Role, Semantic, State};
-    pub use crate::condition::{choose_pref, set_pref};
-    pub use crate::keymap::{Action, KitAction, Shortcut};
-    pub use crate::name::{AreaKey, ContainerKey, GroupKey, Id, IdKey, Message, NotificationKey, Part, PeerKey, PrefKey, StateKey};
-    pub use crate::strings::{KitMessage, Strings};
-    pub use crate::graph::Placement;
-    pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
-    pub use crate::paint::{Bounds, Canvas};
-    pub use crate::style::palette::tw;
-    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, Inherit, LayoutDefaults, LayoutEdit, Lookup, Shrink, Terminal, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb};
-    pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
-    pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
-    pub use crate::motion::Motion;
-    pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
-    pub use crate::view::arrange::{AnyItem, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
-    pub use super::switch::{SwitchItem, switch};
-    pub use crate::view::FluentBuilder;
-    pub use super::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, lens, Ui, View, column, div, each, errored, grid, repeat, id_scope, keyed, label, msg, msg_part, msg_text, out_of_flow, presence, Presence, portal, row, show, text, text_spans, view, when, with_theme, with_design, look, provide, provide_with, context, with_layout, with_theme_edits, with_strings, with_strings_as, with_region, with_icons, with_icons_as};
-    pub use crate::view::span;
-}
-pub use virtual_list::{Align, KeyedVirtualList, ListHandle, virtual_list, virtual_list_by};
+pub use virtual_list::{Align, KeyedVirtualList, ListHandle, VirtualList, top, virtual_list, virtual_list_by};
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

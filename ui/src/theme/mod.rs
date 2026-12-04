@@ -7,8 +7,8 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 mod tokens;
-pub mod scale;
-pub use scale::{FontStack, FontToken, RadiusToken, SpaceToken, TextToken, TypeStep, font_token_views, radius_token_views, space_token_views, text_token_views};
+pub(crate) mod scale;
+pub use scale::{FontStack, FontToken, RadiusToken, Scales, SpaceToken, TextToken, TypeStep, radius, space, text_step, font_token_views, radius_token_views, space_token_views, text_token_views};
 
 pub use tokens::{ColorToken, ThemeColors, color_token_views};
 
