@@ -1235,6 +1235,8 @@ crate::messages! {
 /// [`KitMessage::as_exhaustive`] to be told when the kit adds one.
 pub enum KitMessage in kit_message_views {
     Close => "Close",
+    /// Clears a choice (a select's clear button).
+    Clear => "Clear",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

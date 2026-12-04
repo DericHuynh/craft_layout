@@ -261,7 +261,7 @@ impl<'b> IntoView<'b> for Collapsible<'b> { fn into_view(self) -> View<'b> { sel
 impl<'b> IntoView<'b> for Breadcrumb<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Slider<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for DropdownMenu<'b> { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b> IntoView<'b> for Select<'b, T> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, T: Clone + PartialEq + core::fmt::Display + 'b, V: Choice<Item = T>> IntoView<'b> for Select<'b, T, V> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for ContextMenu<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b, V: Clone + PartialEq + 'b> IntoView<'b> for Accordion<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Pagination<'b> { fn into_view(self) -> View<'b> { self.into() } }

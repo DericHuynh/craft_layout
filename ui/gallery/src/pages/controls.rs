@@ -40,6 +40,7 @@ enum Ids {
     OpenFilters,
     MoreTrigger,
     Priority,
+    NotifyOn,
     Notify,
     CanvasMenu,
     EditDialog,
@@ -174,6 +175,7 @@ pub enum ControlsMsg in controls_msg_views {
     Archive => "Archive",
     Pinned => "Pinned",
     Priority => "Priority",
+    NotifyOn => "Notify on",
     Notify => "Notify",
     ChangesSaved => "Your changes were saved.",
     Paste => "Paste",
@@ -473,6 +475,8 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
     let confirm = cx.input(false);
     let filters = cx.input(false);
     let priority = cx.input(Some(Priority::Normal));
+    // Several priorities: a select bound to a list.
+    let notify_on = cx.input(alloc::vec![Priority::High, Priority::Urgent]);
     let name = cx.input(craft_ui::strings::text(&M::SampleName));
     let pinned = cx.input(true);
     let only_open = cx.input(true);
@@ -498,6 +502,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                         .check_item(M::Pinned, move |cx| cx[pinned], move |cx| cx[pinned] = !cx[pinned])
                 }))
                 .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0)))
+                .child(Select::new(notify_on).id(Ids::NotifyOn).items(PRIORITIES).searchable(true).cleanable().placeholder(M::NotifyOn).w(px(260.0)))
                 .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); })),
         )
         .child(

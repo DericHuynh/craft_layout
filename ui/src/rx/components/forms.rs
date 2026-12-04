@@ -381,12 +381,55 @@ impl<'b> From<Slider<'b>> for View<'b> {
     }
 }
 
-/// One of `items`, bound to a cell of `Option<T>`, after the kit's
-/// `Select`: a trigger showing the choice (or a placeholder) that opens a
-/// listbox below it. Up, Down, Home and End move over enabled options;
-/// choosing closes it; Escape, Tab and a press outside dismiss it.
-pub struct Select<'b, T: 'static> {
-    value: super::Binding<'b, Option<T>>,
+/// What a [`Select`] chooses into: one item (`Option<T>`, which a choice
+/// replaces and which closes the list) or several (`Vec<T>`, the kit's
+/// `Combobox`: a choice adds or removes an item and the list stays open).
+pub trait Choice: Clone + PartialEq + 'static {
+    type Item: Clone + PartialEq + 'static;
+    /// Several items (the list stays open while choosing).
+    const MANY: bool;
+    /// Whether `item` is chosen.
+    fn has(&self, item: &Self::Item) -> bool;
+    /// `item` chosen: in place of the choice, or added or removed.
+    fn pick(&mut self, item: Self::Item);
+    /// Nothing chosen.
+    fn clear(&mut self);
+    /// The items chosen, in order.
+    fn chosen(&self) -> Vec<Self::Item>;
+    /// Only the chosen items `keep` keeps.
+    fn retain(&mut self, keep: impl Fn(&Self::Item) -> bool);
+}
+
+impl<T: Clone + PartialEq + 'static> Choice for Option<T> {
+    type Item = T;
+    const MANY: bool = false;
+    fn has(&self, item: &T) -> bool { self.as_ref() == Some(item) }
+    fn pick(&mut self, item: T) { *self = Some(item); }
+    fn clear(&mut self) { *self = None; }
+    fn chosen(&self) -> Vec<T> { self.iter().cloned().collect() }
+    fn retain(&mut self, keep: impl Fn(&T) -> bool) { if self.as_ref().is_some_and(|v| !keep(v)) { *self = None; } }
+}
+
+impl<T: Clone + PartialEq + 'static> Choice for Vec<T> {
+    type Item = T;
+    const MANY: bool = true;
+    fn has(&self, item: &T) -> bool { self.contains(item) }
+    fn pick(&mut self, item: T) {
+        match self.iter().position(|v| *v == item) { Some(at) => { self.remove(at); } None => self.push(item) }
+    }
+    fn clear(&mut self) { Vec::clear(self) }
+    fn chosen(&self) -> Vec<T> { self.clone() }
+    fn retain(&mut self, keep: impl Fn(&T) -> bool) { if self.iter().any(|v| !keep(v)) { Vec::retain(self, |v| keep(v)); } }
+}
+
+/// One of `items`, or several, after the kit's `Select` and `Combobox`: a
+/// trigger showing the choice (or a placeholder) that opens a listbox
+/// below it. Up, Down, Home and End move over enabled options. Bound to an
+/// `Option<T>`, choosing closes it; bound to a `Vec<T>`, choosing adds or
+/// removes an item, the trigger shows each as a tag, and the list stays
+/// open. Escape, Tab and a press outside dismiss it.
+pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
+    value: super::Binding<'b, V>,
     items: Rule<'b, Vec<T>>,
     /// An item's text: its `Display`, or `label_with`'s.
     label: Box<dyn Fn(&Ctx, &T) -> crate::rx::Text + 'b>,
@@ -400,31 +443,35 @@ pub struct Select<'b, T: 'static> {
     open: Option<super::Binding<'b, bool>>,
     query: Option<super::Binding<'b, String>>,
     disabled: Option<super::Prop<'b, bool>>,
+    /// A button in the trigger that clears the choice.
+    cleanable: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<T: 'static> Styled for Select<'_, T> {
+impl<T: 'static, V: Choice<Item = T>> Styled for Select<'_, T, V> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> Select<'b, T> {
-    /// A select over `value`, its items shown by their `Display`.
+impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// A select over `value` (a place, or a [`Binding`](super::Binding):
-    /// `Binding::split(get, set)` for a value that is not an `Option` cell,
-    /// a field of a record), its items shown by their `Display`.
-    pub fn new(value: impl super::IntoBinding<'b, Option<T>>) -> Self {
+    /// `Binding::split(get, set)` for a value that is not a cell, a field
+    /// of a record), its items shown by their `Display`: one item for an
+    /// `Option<T>`, several for a `Vec<T>`.
+    pub fn new(value: impl super::IntoBinding<'b, V>) -> Self {
         Select::labeled(value, |_, item: &T| crate::rx::Text::data(item.to_string()))
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> Select<'b, T> {
+impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// A select over `value` whose items `label` names (ids shown as
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
-    pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, id: None, style: StyleRefinement::default() }
+    pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self {
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, cleanable: false, id: None, style: StyleRefinement::default() }
     }
+    /// A button in the trigger, while something is chosen, that clears it.
+    pub fn cleanable(mut self) -> Self { self.cleanable = true; self }
     /// Names items with `label` instead of their `Display`.
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Box::new(move |_: &Ctx| items.clone()); self }
@@ -448,21 +495,19 @@ impl<'b, T: Clone + PartialEq + 'static> Select<'b, T> {
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> From<Select<'b, T>> for View<'b> {
-    fn from(s: Select<'b, T>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
+impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T, V>> for View<'b> {
+    fn from(s: Select<'b, T, V>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
 }
 
-fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>) -> View<'b> {
+fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, id, style } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, cleanable, id, style } = s;
     let value = cx.place(value);
     let get = move |cx: &Ctx| cx[value].clone();
-    let set = move |cx: &mut Ui<'b>, v: Option<T>| cx[value] = v;
     // What the view reads, once each: the choice, the items, whether it is
     // disabled; and what it calls, kept in the scope.
     let (chosen, items, disabled) = (cx.derive(get), cx.derive(items), cx.flag(disabled));
     let name: &'b dyn Fn(&Ctx, &T) -> crate::rx::Text = cx.alloc(name);
-    let set: &'b dyn Fn(&mut Ui<'b>, Option<T>) = cx.alloc(set);
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
     let open = cx.bound_or(open, false);
     // The app's search text, if it bound one; else each opening starts empty.
@@ -471,7 +516,10 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
     let anchor = cx.node_ref();
     let this = cx.this();
     // A choice no longer among the items is cleared.
-    cx.effect(move |cx| cx[chosen].as_ref().is_some_and(|v| !cx[items].contains(v)), move |cx, gone| if gone { set(cx, None) });
+    cx.effect(move |cx| cx[chosen].chosen().iter().any(|v| !cx[items].contains(v)), move |cx, gone| if gone {
+        let all = cx[items].clone();
+        cx[value].retain(|v| all.contains(v));
+    });
     let look = |part| kit::<crate::looks::Select>(&part);
     let trigger_look = look(SelectPart::Trigger);
     let placeholder_look = look(SelectPart::Placeholder);
@@ -483,8 +531,14 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         cx[open] = now;
     };
     let shown_placeholder = placeholder.clone();
+    // The choice as assistive technology reads it: several joined the
+    // region's way (`a, b, and c`).
+    let value_text = move |cx: &Ctx| {
+        let words: Vec<String> = cx[chosen].chosen().iter().map(|v| name(cx, v).words()).collect();
+        crate::rx::Text::data(crate::intl::list(&words, crate::intl::ListKind::And))
+    };
     let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(accessibility_label.clone().unwrap_or_else(|| placeholder.clone()))
-        .aria_value_text(move |cx| cx[chosen].as_ref().map_or_else(crate::rx::Text::default, |v| name(cx, v)))
+        .aria_value_text(value_text)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .focusable().cursor_pointer().look(&trigger_look)
@@ -498,9 +552,22 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
                 event.stop_propagation();
             }
         })
-        .item(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis()
-            .style_with(move |cx, s| { let mut s = s; if cx[chosen].is_none() { s.refine(&placeholder_look.base) } s })
-            .child(crate::rx::text(move |cx| cx[chosen].as_ref().map_or_else(|| shown_placeholder.clone(), |v| name(cx, v)))), |it| it.flex_1())
+        .item(if V::MANY {
+            // Several: a tag for each, or the placeholder.
+            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(row.cx, &row.cx[row.item])).with_size(super::Size::Small).into());
+            crate::rx::row().gap_1().flex_wrap().min_w_0()
+                .child(tags)
+                .child(crate::rx::show(move |cx| cx[chosen].chosen().is_empty()).then(move |_| div().look(&placeholder_look).child(shown_placeholder.clone().element()).into()))
+        } else {
+            div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis()
+                .style_with(move |cx, s| { let mut s = s; if cx[chosen].chosen().is_empty() { s.refine(&placeholder_look.base) } s })
+                .child(crate::rx::text(move |cx| cx[chosen].chosen().first().map_or_else(|| shown_placeholder.clone(), |v| name(cx, v))))
+        }, |it| it.flex_1())
+        .child(crate::rx::show(move |cx| cleanable && !cx[chosen].chosen().is_empty()).then(move |_| {
+            div().look(&look(SelectPart::Chevron)).role(Role::Button).cursor_pointer().aria_label(crate::strings::KitMessage::Clear)
+                .on(crate::rx::Click, move |cx, event| { cx[value].clear(); event.stop_propagation(); })
+                .child(crate::rx::icon(crate::components::IconName::Close)).into()
+        }))
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     trigger.id = id;
     trigger.style.refine(&style);
@@ -516,9 +583,11 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
             let q = cx[query].to_lowercase();
             (0..all.len()).filter(|&i| q.is_empty() || name(cx, &all[i]).to_lowercase().contains(&q)).collect()
         };
+        // One item replaces the choice and closes the list; several add or
+        // remove it and keep the list open.
         let choose = move |cx: &mut Ui<'_>, item: T| {
-            cx[open] = false;
-            crate::rx::enter(cx, this, move |cx| set(cx, Some(item)));
+            if !V::MANY { cx[open] = false; }
+            crate::rx::enter(cx, this, move |cx| cx[value].pick(item));
         };
         // The next option shown and enabled from `from` in `step`'s
         // direction, wrapping.
@@ -558,8 +627,8 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx[row.item];
             let item = &all[at];
-            let chosen_now = row.cx[chosen].as_ref() == Some(item);
-            let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(refs[at]).state(State::Selected, move |_| chosen_now);
+            let is_chosen = move |cx: &Ctx| cx[chosen].has(&all[at]);
+            let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(refs[at]).state(State::Selected, is_chosen);
             option.style.refine(&option_look.base);
             if usable(item) {
                 option = option.focusable().tab_stop(|_| false).cursor_pointer().look(&option_look.interactions())
@@ -569,7 +638,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
                 option.style.refine(&option_look.disabled);
             }
             option.item(div().text_no_wrap().child(crate::rx::text(move |cx| name(cx, &all[at]))), |it| it.flex_1())
-                .child(div().size_4().child(if chosen_now { crate::rx::icon(crate::components::IconName::Check).into() } else { View::empty() }))
+                .child(div().size_4().child(crate::rx::show(is_chosen).then(|_| crate::rx::icon(crate::components::IconName::Check).into())))
                 .into()
         });
         list = list.child(options);
@@ -723,6 +792,6 @@ controls! {
     { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => id: id; disabled: disabled }
     { ['b] Radio<'b> => id: id; disabled: disabled; label: label }
     { ['b] Slider<'b> => id: id; disabled: disabled }
-    { ['b, T: Clone + PartialEq + 'static] Select<'b, T> => id: id; disabled: disabled }
+    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => id: id; disabled: disabled }
     { ['b] NumberInput<'b> => id: id; label: label }
 }

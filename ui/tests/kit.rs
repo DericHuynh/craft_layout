@@ -2443,3 +2443,106 @@ mod tree {
         assert_eq!(node(&app, Role::Tree).name, "Files");
     }
 }
+
+mod combobox {
+    //! GPUI's `Combobox`: a `Select` bound to a `Vec`. Its selection is a
+    //! list of values, so GPUI's index-versus-value cases (a filtered row
+    //! inheriting another's check) can't arise; they are covered by
+    //! choosing while a search is on.
+    use super::*;
+
+    const FRAMEWORKS: [&str; 3] = ["React", "Vue", "Angular"];
+
+    /// A combobox over a list starting at `initial`; the value shows under
+    /// `Ids::Value` (`{:?}`), and `outside` sets it.
+    fn combobox(initial: Vec<&'static str>, searchable: bool) -> (HostCell<Option<Vec<&'static str>>>, Harness) {
+        let outside = HostCell::new(None);
+        let o = outside.clone();
+        let app = Harness::rx(500.0, 500.0, move |cx| {
+            let value = cx.input(initial.clone());
+            cx.effect(move |cx| o.get(cx), move |cx, set| if let Some(v) = set { cx[value] = v });
+            column().p_4().gap_2()
+                .child(Select::new(value).id(Ids::Fruit).items(FRAMEWORKS.to_vec()).searchable(searchable).cleanable().placeholder(Text::fixed("Select frameworks")))
+                .child(Button::new(Text::fixed("After")).id(Ids::After))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
+                .into()
+        });
+        (outside, app)
+    }
+
+    fn open(app: &Harness) -> bool { node(app, Role::Combobox).expanded == Some(true) }
+
+    /// `test_multi_combo_box_toggle`, `test_multi_combo_box_builder` and
+    /// `test_combo_box_initial_selection_seeds_cursor`.
+    #[test]
+    fn choosing_adds_and_removes_and_the_list_stays_open() {
+        let (_, mut app) = combobox(vec!["Vue"], false);
+        app.click(Ids::Fruit);
+        assert_eq!(focused(&app).as_deref(), Some("Vue"), "the chosen item has focus");
+        app.click(Role::Option.labeled("React"));
+        assert_eq!(shown(&app), r#"["Vue", "React"]"#);
+        assert!(open(&app), "the list stays open");
+        app.click(Role::Option.labeled("Vue"));
+        assert_eq!(shown(&app), r#"["React"]"#);
+        assert_eq!(node(&app, Role::Combobox).value_text.as_deref(), Some("React"));
+    }
+
+    /// `test_combo_box_search_filters_items`,
+    /// `test_multi_combo_box_search_selection_uses_value_identity` and
+    /// `test_multi_combo_box_search_deselects_by_value`.
+    #[test]
+    fn a_search_narrows_the_items_and_choices_go_by_value() {
+        let (_, mut app) = combobox(vec!["React"], true);
+        app.click(Ids::Fruit);
+        app.type_text("vue");
+        let options: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Option).collect();
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].selected, Some(false), "the one row left is not React's");
+        app.click(Role::Option.labeled("Vue"));
+        assert_eq!(shown(&app), r#"["React", "Vue"]"#);
+        app.click(Role::Option.labeled("Vue"));
+        assert_eq!(shown(&app), r#"["React"]"#);
+    }
+
+    /// `test_combo_box_set_selected_values_uses_current_delegate` and
+    /// `..._keeps_values_hidden_by_the_search`: values set from outside
+    /// stay unless they are not among the items.
+    #[test]
+    fn values_set_from_outside_keep_those_among_the_items() {
+        let (outside, mut app) = combobox(vec![], true);
+        outside.set(Some(vec!["Vue", "Missing"]));
+        assert_eq!(shown(&app), r#"["Vue"]"#);
+        app.click(Ids::Fruit);
+        app.type_text("Angular");
+        outside.set(Some(vec!["React", "Vue", "Angular"]));
+        assert_eq!(shown(&app), r#"["React", "Vue", "Angular"]"#, "values the search hides survive");
+    }
+
+    /// `test_multi_combo_box_clear`.
+    #[test]
+    fn the_clear_button_clears_and_the_trigger_shows_tags() {
+        let (_, mut app) = combobox(vec!["React", "Vue"], false);
+        assert!(app.exists("React") && app.exists("Vue"), "a tag for each");
+        assert!(!app.exists("Select frameworks"));
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Clear));
+        assert_eq!(shown(&app), "[]");
+        assert!(app.exists("Select frameworks"), "the placeholder again");
+        assert!(!open(&app), "clearing does not open the list");
+    }
+
+    /// `escape_dismisses_then_closes_and_restores_trigger_focus` and
+    /// `enter_confirms_without_dismissing_while_open`.
+    #[test]
+    fn enter_toggles_while_open_and_escape_returns_to_the_trigger() {
+        let (_, mut app) = combobox(vec![], false);
+        app.press(Key::Tab);
+        app.press(Key::Enter);
+        assert!(open(&app));
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), r#"["React"]"#);
+        assert!(open(&app), "Enter chooses without closing");
+        app.press(Key::Escape);
+        assert!(!open(&app));
+        assert_eq!(focused(&app).as_deref(), Some("Select frameworks"));
+    }
+}
