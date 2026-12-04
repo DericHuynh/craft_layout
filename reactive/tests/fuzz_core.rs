@@ -297,7 +297,7 @@ fn effects_apply_once_per_transaction_with_consistent_values() {
 
 model! {
     #[derive(PartialEq, Clone, Debug)]
-    pub struct Rec: RecFields { pub a: i64, pub b: i64, pub c: i64 }
+    pub struct Rec: RecCells { pub a: i64, pub b: i64, pub c: i64 }
 }
 
 /// Aspects: rules read random fields of models; a field write re-runs only
@@ -312,7 +312,7 @@ fn field_reads_are_consistent_and_minimal() {
         let versions: RefCell<Vec<[u64; 3]>> = RefCell::new(vec![[0; 3]; n_models]);
         let unjustified: RefCell<Vec<String>> = RefCell::new(Vec::new());
         root(|cx| {
-            let models: Vec<_> = model_values.iter().map(|v| cx.input(Rec { a: v[0], b: v[1], c: v[2] })).collect();
+            let models: Vec<_> = model_values.iter().map(|v| cx.model(Rec { a: v[0], b: v[1], c: v[2] })).collect();
             let n_readers = 2 + rng.below(8) as usize;
             let mut readers = Vec::new();
             let mut wanted: Vec<Vec<(usize, usize)>> = Vec::new();
@@ -327,7 +327,7 @@ fn field_reads_are_consistent_and_minimal() {
                         unjustified.borrow_mut().push(format!("reader {r} re-ran with its fields unchanged"));
                     }
                     *last.borrow_mut() = Some(now);
-                    reads.iter().map(|&(m, f)| match f { 0 => cx[models[m].a()], 1 => cx[models[m].b()], _ => cx[models[m].c()] }).sum::<i64>()
+                    reads.iter().map(|&(m, f)| match f { 0 => cx[models[m].a], 1 => cx[models[m].b], _ => cx[models[m].c] }).sum::<i64>()
                 }));
             }
             for _ in 0..scale(200, 25) {
@@ -336,7 +336,7 @@ fn field_reads_are_consistent_and_minimal() {
                     0 => {
                         let f = rng.below(3) as usize;
                         let v = rng.below(9) as i64;
-                        match f { 0 => cx[models[m].a()] = v, 1 => cx[models[m].b()] = v, _ => cx[models[m].c()] = v }
+                        match f { 0 => cx[models[m].a] = v, 1 => cx[models[m].b] = v, _ => cx[models[m].c] = v }
                         model_values[m][f] = v;
                         versions.borrow_mut()[m][f] += 1;
                     }

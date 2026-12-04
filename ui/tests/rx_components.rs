@@ -85,7 +85,7 @@ fn small_components_match_the_old_ones() {
 
 craft_reactive::model! {
     #[derive(Clone, PartialEq, Debug, Default)]
-    pub struct Prefs: PrefsFields { pub email: bool, pub sms: bool }
+    pub struct Prefs: PrefsCells { pub email: bool, pub sms: bool }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -96,11 +96,11 @@ impl IdKey for Boxes {}
 fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
     use craft_ui::rx::components::Checkbox;
     let mut app = Harness::rx(400.0, 300.0, |_| column().id(Boxes::Root).items_start().child(rx::view(|cx| {
-        let prefs = cx.input(Prefs::default());
+        let prefs = cx.model(Prefs::default());
         let locked = cx.input(false);
         div().items_start()
-            .child(Checkbox::new(prefs.email()).label("Email me").id(Boxes::Email))
-            .child(Checkbox::new(prefs.sms()).label("Text me").id(Boxes::Sms).disabled(|cx| cx[locked]))
+            .child(Checkbox::new(prefs.email).label("Email me").id(Boxes::Email))
+            .child(Checkbox::new(prefs.sms).label("Text me").id(Boxes::Sms).disabled(|cx| cx[locked]))
             .child(Button::new("Lock").id(Boxes::Lock).on_click(|cx| cx[locked] = true))
             .child(div().id(Boxes::State).child(text(|cx| format!("{:?}", cx[prefs]))))
             .into()

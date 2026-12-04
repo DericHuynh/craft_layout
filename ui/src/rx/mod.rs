@@ -91,7 +91,7 @@ use alloc::rc::Rc;
 use core::ptr::NonNull;
 use craft_reactive::{Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
-pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Place, PlaceMut, lens, model};
+pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens, model};
 
 /// The context handlers and effects get: reads, writes, and re-entry.
 pub type Ctx = Cx<'static, 'static>;
@@ -129,6 +129,10 @@ fn ui<'a, 'b, 'p>(scoped: &'a mut Scoped<'b, 'p, 'static, 'static>) -> &'a mut U
 impl<'b> Ui<'b> {
     /// A cell this component owns.
     pub fn input<T: 'b>(&mut self, value: T) -> &'b Input<'static, T> { self.0.input(value) }
+    /// A cell of a [`model!`] struct this component owns: each field a
+    /// handle of its own (`cx[app.title]` tracks the title alone; bind a
+    /// component to `app.title`), and `cx[app]` the whole value.
+    pub fn model<T: craft_reactive::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, 'static> { self.0.model(value) }
     /// A value computed from cells.
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
     /// Runs `apply` with each new value `compute` gives.

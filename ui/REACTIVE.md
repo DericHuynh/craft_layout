@@ -655,7 +655,7 @@ owns; unbound, the component makes its own cell, as before:
 
 | Component | Bindable state |
 |---|---|
-| `Dialog`, `Sheet`, `AlertDialog`, `Collapsible` | `new(open)` |
+| `Dialog`, `Sheet`, `AlertDialog`, `Collapsible` | `new(open)` (`new(model.settings)`) |
 | `Popover`, `DropdownMenu`, `ContextMenu`, `HoverCard` | `.open(open)` |
 | `MenuBar` | `.open(Option<usize>)`: which menu |
 | `Select` | `.open(bool)`, `.query(String)` (search text) |
@@ -688,16 +688,14 @@ number field's draft text, toasts (already a handle, `Toasts`), the
 context menu's point (opened from outside it sits at the area's corner).
 
 **Binding to a model's fields:** declare the app's state with `model!`
-(re-exported as `craft_ui::rx::model`), and each field is a handle:
-`Dialog::new(model.settings())`, `DropdownMenu::new().open(model.menu())`.
-A rule reading `cx[model.menu()]` follows that field alone; writing
-`cx[model.theme()] += 1` passes it by. Reading `cx[model].menu` tracks the
-whole model; an effect doing so computes again on every write to it, but
-applies only when its result changes (effects skip equal results,
-`reactive/DESIGN_LOG.md` entry 42), so it no longer loops when it writes
-elsewhere in the model. Rust cannot see which field is used after
-`cx[model]` returns a reference, so field tracking is by projection, not by
-access.
+(re-exported as `craft_ui::rx::model`) and make it with `cx.model(value)`:
+each field is then a handle, written with field syntax.
+`Dialog::new(model.settings)`, `DropdownMenu::new().open(model.menu)`;
+`cx[model.menu]` reads `menu` and tracks it alone, `cx[model.theme] += 1`
+marks only `theme`, and `cx[model]` is the whole value (reading it tracks
+every field, writing it marks every field). An effect reading
+`cx[model].menu` computes again on every write to the model but applies
+only when its result changes (`reactive/DESIGN_LOG.md` entries 42 and 43).
 
 ## Layout and style engines
 

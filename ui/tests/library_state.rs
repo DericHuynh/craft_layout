@@ -18,21 +18,21 @@ impl craft_ui::name::IdKey for Ids {}
 
 model! {
     /// The app's model: what its overlays show lives here, not in them.
-    /// Each field is a handle of its own (`model.settings()`): a component
+    /// Each field is a handle of its own (`model.settings`): a component
     /// binds to it directly, and reading or writing it tracks that field
     /// alone.
     #[derive(Clone, Default, PartialEq)]
-    struct Chrome: ChromeFields { settings: bool, menu: bool, theme: u32 }
+    struct Chrome: ChromeCells { settings: bool, menu: bool, theme: u32 }
 }
 
 #[test]
 fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
     let mut app = Harness::rx(600.0, 500.0, |cx| {
-        let model = cx.input(Chrome::default());
+        let model = cx.model(Chrome::default());
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.settings()] = true))
-            .child(text(move |cx| format!("settings {}", cx[model.settings()])).id(Ids::Shown))
-            .child(Dialog::new(model.settings()).title("Settings"))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.settings] = true))
+            .child(text(move |cx| format!("settings {}", cx[model.settings])).id(Ids::Shown))
+            .child(Dialog::new(model.settings).title("Settings"))
             .into()
     });
     assert_eq!(app.text(Ids::Shown), "settings false");
@@ -48,14 +48,14 @@ fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
 #[test]
 fn a_dropdown_menu_opens_from_outside_and_the_app_hears_it_open() {
     let mut app = Harness::rx(600.0, 500.0, |cx| {
-        let model = cx.input(Chrome::default());
+        let model = cx.model(Chrome::default());
         // Observing: count every opening, however it opened.
         let opened = cx.input(0u32);
-        cx.effect(move |cx| cx[model.menu()], move |cx, on| if on { cx.ctx()[opened] += 1 });
+        cx.effect(move |cx| cx[model.menu], move |cx, on| if on { cx.ctx()[opened] += 1 });
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu()] = true))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu] = true))
             .child(text(move |cx| format!("opened {}", cx[opened])).id(Ids::Shown))
-            .child(DropdownMenu::new().open(model.menu()).trigger(column().id(Ids::Trigger).w(px(80.0)).h(px(30.0)).child("Actions")).menu(|m| m.item("Rename", |_| {})))
+            .child(DropdownMenu::new().open(model.menu).trigger(column().id(Ids::Trigger).w(px(80.0)).h(px(30.0)).child("Actions")).menu(|m| m.item("Rename", |_| {})))
             .into()
     });
     app.click(Ids::Open);
@@ -174,14 +174,14 @@ fn a_rule_on_one_field_follows_that_field_alone() {
     let (field_runs, whole_runs, applied) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let (f, w, a) = (field_runs.clone(), whole_runs.clone(), applied.clone());
     let mut app = Harness::rx(600.0, 500.0, move |cx| {
-        let model = cx.input(Chrome::default());
+        let model = cx.model(Chrome::default());
         let (f, w, a) = (f.clone(), w.clone(), a.clone());
-        cx.effect(move |cx| { f.set(f.get() + 1); cx[model.menu()] }, |_, _| {});
+        cx.effect(move |cx| { f.set(f.get() + 1); cx[model.menu] }, |_, _| {});
         cx.effect(move |cx| { w.set(w.get() + 1); cx[model].menu }, move |_, _| a.set(a.get() + 1));
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.theme()] += 1))
-            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu()] = true))
-            .child(DropdownMenu::new().open(model.menu()).trigger(column().child("Actions")).menu(|m| m.item("Rename", |_| {})))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.theme] += 1))
+            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu] = true))
+            .child(DropdownMenu::new().open(model.menu).trigger(column().child("Actions")).menu(|m| m.item("Rename", |_| {})))
             .into()
     });
     let start = (field_runs.get(), whole_runs.get(), applied.get());

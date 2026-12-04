@@ -709,19 +709,22 @@ pub const fn __bit_of(offsets: &[usize], offset: usize) -> u32 {
     panic!("not a field")
 }
 
-/// Declares a struct as a model: each field gets an aspect bit, and an
-/// accessor trait gives cells of it a projection per field.
+/// Declares a struct as a model: each field gets an aspect bit, and
+/// `cx.model(value)` makes a cell of it whose fields are handles of their
+/// own: `cx[app.title]` reads the title and tracks it alone, `cx[app.count]
+/// += 1` marks only `count`, and `cx[app]` is the whole value.
 ///
 /// ```
 /// craft_reactive::model! {
 ///     #[derive(PartialEq)]
-///     pub struct App: AppFields { pub title: String, pub count: u32 }
+///     pub struct App: AppCells { pub title: String, pub count: u32 }
 /// }
 /// craft_reactive::root(|cx| {
-///     let app = cx.input(App { title: "Tasks".into(), count: 0 });
-///     let title_len = cx.derive(|cx| cx[app.title()].len());
-///     cx[app.count()] += 1;               // marks only `count`
+///     let app = cx.model(App { title: "Tasks".into(), count: 0 });
+///     let title_len = cx.derive(|cx| cx[app.title].len());
+///     cx[app.count] += 1;               // marks only `count`
 ///     assert_eq!(cx[title_len], 5);
+///     assert_eq!(cx[app].count, 1);     // the whole value
 /// });
 /// ```
 ///
@@ -729,7 +732,7 @@ pub const fn __bit_of(offsets: &[usize], offset: usize) -> u32 {
 /// has at most 64.
 #[macro_export]
 macro_rules! model {
-    ($(#[$meta:meta])* $vis:vis struct $name:ident : $fields:ident { $($fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident : $cells:ident { $($fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$meta])* $vis struct $name { $($fvis $field: $ty),* }
 
         impl $name {
@@ -753,18 +756,44 @@ macro_rules! model {
             $(assert!(::core::mem::size_of::<$ty>() > 0, "model fields must not be zero-sized");)*
         };
 
-        /// Field projections of a model's cells.
-        $vis trait $fields {
+        /// A model's cell (`cx.model(value)`): each field a handle that reads
+        /// and writes that field alone; the whole a handle of the value.
+        #[derive(Clone, Copy)]
+        $vis struct $cells<'h, 's> {
             $(
-                /// A projection of this field.
-                fn $field(&self) -> &$crate::Field<Self, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>> where Self: Sized;
+                /// This field's handle.
+                $fvis $field: &'h $crate::Field<$crate::Input<'s, $name>, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>,
             )*
+            #[doc(hidden)]
+            pub __whole: &'h $crate::Input<'s, $name>,
         }
 
-        impl<'s> $fields for $crate::Input<'s, $name> {
-            $(fn $field(&self) -> &$crate::Field<Self, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>> { self.field() })*
+        impl $crate::Model for $name {
+            type Cells<'h, 's> = $cells<'h, 's> where 's: 'h, Self: 'h;
+            fn cells<'h, 's>(whole: &'h $crate::Input<'s, Self>) -> $cells<'h, 's> where 's: 'h {
+                $cells { $($field: whole.field(),)* __whole: whole }
+            }
+        }
+
+        impl<'h, 's> $crate::Read<'s> for $cells<'h, 's> {
+            type Value = $name;
+            fn node(&self) -> u32 { $crate::Read::node(self.__whole) }
+            fn value_ptr(&self) -> *const $name { $crate::Read::value_ptr(self.__whole) }
+            fn held_ptr(&self, held: *const u8) -> *const $name { $crate::Read::held_ptr(self.__whole, held) }
+        }
+
+        impl<'h, 's> $crate::Write<'s> for $cells<'h, 's> {
+            fn value_mut(&self) -> *mut $name { $crate::Write::value_mut(self.__whole) }
         }
     };
+}
+
+/// A struct declared with [`model!`]: its cell's handles, a field each.
+pub trait Model: Sized {
+    /// The handles: one per field, and the whole.
+    type Cells<'h, 's>: Copy where 's: 'h, Self: 'h;
+    /// The handles of `whole`.
+    fn cells<'h, 's>(whole: &'h Input<'s, Self>) -> Self::Cells<'h, 's> where 's: 'h;
 }
 
 /// A handle that can be written: [`Input`], [`Writable`], and their
@@ -1623,6 +1652,15 @@ impl<'s, 'env> Cx<'s, 'env> {
         let ptr = self.alloc(Input { id, value: UnsafeCell::new(value), _brand: PhantomData });
         // SAFETY: the allocation lives until the context is dropped, which
         // happens after every `'s` handle is gone (`root`).
+        unsafe { &*ptr }
+    }
+
+    /// Creates a cell of a [`model!`] struct, its fields handles of their
+    /// own: `cx[app.title]` tracks the title alone; `cx[app]` is the whole.
+    pub fn model<T: Model + 's>(&mut self, value: T) -> &'s T::Cells<'s, 's> {
+        let whole = self.input(value);
+        let ptr = self.alloc(T::cells(whole));
+        // SAFETY: as in `input`.
         unsafe { &*ptr }
     }
 
