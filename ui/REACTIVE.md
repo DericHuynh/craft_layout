@@ -687,11 +687,17 @@ bound caret.
 number field's draft text, toasts (already a handle, `Toasts`), the
 context menu's point (opened from outside it sits at the area's corner).
 
-**A trap the tests found:** an effect reading `cx[model].field` tracks the
-whole model, and effects re-run whenever what they read changes, equal or
-not; an effect writing elsewhere into the same model re-runs itself until
-the cycle limit. Count in a cell of its own, or read the field through a
-derive (which skips equal results).
+**Binding to a model's fields:** declare the app's state with `model!`
+(re-exported as `craft_ui::rx::model`), and each field is a handle:
+`Dialog::new(model.settings())`, `DropdownMenu::new().open(model.menu())`.
+A rule reading `cx[model.menu()]` follows that field alone; writing
+`cx[model.theme()] += 1` passes it by. Reading `cx[model].menu` tracks the
+whole model; an effect doing so computes again on every write to it, but
+applies only when its result changes (effects skip equal results,
+`reactive/DESIGN_LOG.md` entry 42), so it no longer loops when it writes
+elsewhere in the model. Rust cannot see which field is used after
+`cx[model]` returns a reference, so field tracking is by projection, not by
+access.
 
 ## Layout and style engines
 

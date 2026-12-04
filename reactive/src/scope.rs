@@ -440,7 +440,8 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
     }
 
     /// An effect that stops when this scope ends ([`Cx::effect`]).
-    pub fn effect<T: 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 'b, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 'b) -> Effect<'s> {
+    pub fn effect<T: PartialEq + Clone + 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 'b, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 'b) -> Effect<'s> {
+        const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };
         let compute = erase!(compute, dyn Fn(&Cx<'s, 'env>) -> T + 'b => dyn Fn(&Cx<'s, 'env>) -> T + 's);
         let apply = erase!(apply, dyn FnMut(&mut Cx<'s, 'env>, T) + 'b => dyn FnMut(&mut Cx<'s, 'env>, T) + 's);
         let effect = self.cx.effect(compute, apply);

@@ -91,7 +91,7 @@ use alloc::rc::Rc;
 use core::ptr::NonNull;
 use craft_reactive::{Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
-pub use craft_reactive::{Derived, HandlerId, Input, Keyed, Lens, Place, PlaceMut, lens};
+pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Place, PlaceMut, lens, model};
 
 /// The context handlers and effects get: reads, writes, and re-entry.
 pub type Ctx = Cx<'static, 'static>;
@@ -133,7 +133,8 @@ impl<'b> Ui<'b> {
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
     /// Runs `apply` with each new value `compute` gives.
     /// `apply` runs in this scope: it may start tasks and make cells here.
-    pub fn effect<T: 'static>(&mut self, compute: impl Fn(&Ctx) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
+    pub fn effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
+        const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };
         let this = self.0.this();
         let contexts = captured();
         self.0.effect(rule(compute), move |cx, value| { with_contexts(contexts.clone(), || { enter(cx, this, |cx| apply(cx, value)); }); });
@@ -141,7 +142,8 @@ impl<'b> Ui<'b> {
     /// An effect of the view layer's own (an element's text, style or
     /// state): its compute runs, and its apply sends, under the context it
     /// was built in.
-    fn rule_effect<T: 'static>(&mut self, compute: impl Fn(&Ctx) -> T + 'b, mut apply: impl FnMut(&mut Ctx, T) + 'b) {
+    fn rule_effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx) -> T + 'b, mut apply: impl FnMut(&mut Ctx, T) + 'b) {
+        const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };
         let contexts = captured();
         self.0.effect(rule(compute), move |cx, value| with_contexts(contexts.clone(), || apply(cx, value)));
     }

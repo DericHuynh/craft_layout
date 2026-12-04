@@ -116,7 +116,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 // Resolved under the theme; again when it changes.
                 let spans: &'b Vec<crate::view::SpanRange> = cx.alloc(spans);
                 let own = subtree_theme();
-                cx.rule_effect(move |cx| super::env::track(cx, super::env::Env::Theme), move |_, ()| {
+                cx.rule_effect(move |cx| super::env::track(cx, super::env::Env::Theme), move |_, _| {
                     let theme = own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
                     graph::send(Command::TextSpans(el, spans.iter().map(|span| span.resolve(&theme)).collect()));
                 });
@@ -217,11 +217,13 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 // was made with (no condition holds yet): nothing to send.
                 let made_with = core::cell::Cell::new(reactive.is_empty());
                 cx.rule_effect(move |cx| {
-                    if themed { super::env::track(cx, super::env::Env::Theme); }
+                    // Resolved under the theme in the apply: its version is
+                    // part of the result, so a new theme applies.
+                    let theme = if themed { super::env::track(cx, super::env::Env::Theme) } else { 0 };
                     let refined = reactive.iter().fold(base.clone(), |style, f| f(cx, style));
                     let bits = holding.map_or(0, |cell| cx[cell]);
-                    (refined, bits)
-                }, move |_, (refined, bits)| {
+                    (refined, bits, theme)
+                }, move |_, (refined, bits, _)| {
                     if made_with.replace(false) && bits == 0 { return; }
                     let mut style = resolve(&refined);
                     let theme = theme_now();

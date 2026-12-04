@@ -128,17 +128,52 @@ fn sinks_write_and_their_writes_form_the_next_round() {
     });
 }
 
+/// Effects skip equal results: a pair writing each other in place (each
+/// write a change) settles once the values agree.
 #[test]
-fn sinks_writing_each_other_in_place_hit_the_round_limit() {
+fn sinks_writing_each_other_in_place_settle_on_equal_values() {
     root(|cx| {
         let a = cx.input(0);
         let b = cx.input(0);
-        cx.effect(|cx| cx[a], |cx, v| cx[b] = v);
+        let applied = cx.input(0u32);
+        cx.effect(|cx| cx[a], move |cx, v| { cx[b] = v; cx[applied] += 1; });
         cx.effect(|cx| cx[b], |cx, v| cx[a] = v);
+        cx.transaction(|cx| cx[a] = 1);
+        assert!(cx.take_diagnostics().is_empty(), "the pair settles");
+        assert_eq!((cx[a], cx[b]), (1, 1));
+        assert_eq!(cx[applied], 2, "once at creation, once for the new value");
+    });
+}
+
+/// Effects that keep changing what the other reads never settle: the round
+/// limit stops them.
+#[test]
+fn sinks_that_never_agree_hit_the_round_limit() {
+    root(|cx| {
+        let a = cx.input(0);
+        let b = cx.input(0);
+        cx.effect(|cx| cx[a], |cx, v| cx[b] = v + 1);
+        cx.effect(|cx| cx[b], |cx, v| cx[a] = v + 1);
         let _ = cx.take_diagnostics(); // the loop starts at creation already
         cx.transaction(|cx| cx[a] = 1);
         let diagnostics = cx.take_diagnostics();
-        assert!(matches!(diagnostics.as_slice(), [Diagnostic::RoundLimit { outputs }] if outputs.len() == 1));
+        assert!(matches!(diagnostics.as_slice(), [Diagnostic::RoundLimit { outputs }] if !outputs.is_empty()), "{diagnostics:?}");
+    });
+}
+
+/// An effect over one field of a whole model applies only when that field
+/// changes, though the model changes in other fields.
+#[test]
+fn an_effect_on_one_field_of_a_model_skips_writes_to_others() {
+    #[derive(Clone, PartialEq)]
+    struct Chrome { open: bool, opened: u32 }
+    root(|cx| {
+        let model = cx.input(Chrome { open: false, opened: 0 });
+        cx.effect(|cx| cx[model].open, move |cx, on| if on { cx[model].opened += 1 });
+        cx.transaction(|cx| cx[model].open = true);
+        cx.transaction(|cx| cx[model].opened += 10);
+        assert!(cx.take_diagnostics().is_empty(), "writing the model from the effect does not loop");
+        assert_eq!(cx[model].opened, 11);
     });
 }
 

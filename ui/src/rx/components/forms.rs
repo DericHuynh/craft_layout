@@ -661,7 +661,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
             let editing = cx.input(false);
             // Not editing: the field shows the display form of the value,
             // in the region now.
-            cx.effect(move |cx| { crate::rx::env::track(cx, crate::rx::env::Env::Region); (cx[value], cx[editing]) }, move |cx, (v, on)| {
+            cx.effect(move |cx| (crate::rx::env::track(cx, crate::rx::env::Env::Region), cx[value], cx[editing]), move |cx, (_, v, on)| {
                 let cx = cx.ctx();
                 if !on { let shown = display(v); if cx[draft] != shown { cx[draft] = shown; } }
             });
@@ -677,7 +677,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
             // again in the new region's marks, so what follows is read the
             // new way and means the same number.
             let seen = cx.alloc(core::cell::Cell::new(number_marks()));
-            cx.effect(move |cx| { crate::rx::env::track(cx, crate::rx::env::Env::Region); }, move |cx, ()| {
+            cx.effect(move |cx| crate::rx::env::track(cx, crate::rx::env::Env::Region), move |cx, _| {
                 let marks = number_marks();
                 if seen.replace(marks) == marks { return; }
                 let cx = cx.ctx();

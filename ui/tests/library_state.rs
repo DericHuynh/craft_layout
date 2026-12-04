@@ -10,25 +10,29 @@ use craft_ui::events::Key;
 use craft_ui::rx::components::{ContextMenu, Dialog, DropdownMenu, HoverCard, MenuBar, Rating, Select};
 use craft_ui::rx::prelude::*;
 use craft_ui::rx::text_input::TextInput;
-use craft_reactive::lens;
+use craft_ui::rx::model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ids { Open, Close, Shown, Field, Trigger, Area, Card }
 impl craft_ui::name::IdKey for Ids {}
 
-/// The app's model: what its overlays show lives here, not in them.
-#[derive(Clone, Default)]
-struct Chrome { settings: bool, menu: bool }
+model! {
+    /// The app's model: what its overlays show lives here, not in them.
+    /// Each field is a handle of its own (`model.settings()`): a component
+    /// binds to it directly, and reading or writing it tracks that field
+    /// alone.
+    #[derive(Clone, Default, PartialEq)]
+    struct Chrome: ChromeFields { settings: bool, menu: bool, theme: u32 }
+}
 
 #[test]
 fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
     let mut app = Harness::rx(600.0, 500.0, |cx| {
         let model = cx.input(Chrome::default());
-        let settings = cx.alloc(lens(model, |m: &Chrome| &m.settings, |m: &mut Chrome| &mut m.settings));
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model].settings = true))
-            .child(text(move |cx| format!("settings {}", cx[model].settings)).id(Ids::Shown))
-            .child(Dialog::new(settings).title("Settings"))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.settings()] = true))
+            .child(text(move |cx| format!("settings {}", cx[model.settings()])).id(Ids::Shown))
+            .child(Dialog::new(model.settings()).title("Settings"))
             .into()
     });
     assert_eq!(app.text(Ids::Shown), "settings false");
@@ -45,14 +49,13 @@ fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
 fn a_dropdown_menu_opens_from_outside_and_the_app_hears_it_open() {
     let mut app = Harness::rx(600.0, 500.0, |cx| {
         let model = cx.input(Chrome::default());
-        let menu = cx.alloc(lens(model, |m: &Chrome| &m.menu, |m: &mut Chrome| &mut m.menu));
         // Observing: count every opening, however it opened.
         let opened = cx.input(0u32);
-        cx.effect(move |cx| cx[model].menu, move |cx, on| if on { cx.ctx()[opened] += 1 });
+        cx.effect(move |cx| cx[model.menu()], move |cx, on| if on { cx.ctx()[opened] += 1 });
         column()
-            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model].menu = true))
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu()] = true))
             .child(text(move |cx| format!("opened {}", cx[opened])).id(Ids::Shown))
-            .child(DropdownMenu::new().open(menu).trigger(column().id(Ids::Trigger).w(px(80.0)).h(px(30.0)).child("Actions")).menu(|m| m.item("Rename", |_| {})))
+            .child(DropdownMenu::new().open(model.menu()).trigger(column().id(Ids::Trigger).w(px(80.0)).h(px(30.0)).child("Actions")).menu(|m| m.item("Rename", |_| {})))
             .into()
     });
     app.click(Ids::Open);
@@ -157,4 +160,36 @@ fn a_context_menu_a_menu_bar_and_a_hover_card_open_from_outside() {
     app.advance(300.0);
     assert!(app.exists("Undo") && !app.exists("New"), "the bar's second menu, opened by the app");
     assert!(app.exists("Mathematician"), "the hover card, shown by the app");
+}
+
+/// A rule reading one field of a model runs again only when that field is
+/// written: writes to the model's other fields (through their handles)
+/// pass it by. An effect over the whole model's value skips equal results,
+/// so reading `cx[model].menu` also applies only when `menu` changes,
+/// though it computes again on every write to the model.
+#[test]
+fn a_rule_on_one_field_follows_that_field_alone() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let (field_runs, whole_runs, applied) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (f, w, a) = (field_runs.clone(), whole_runs.clone(), applied.clone());
+    let mut app = Harness::rx(600.0, 500.0, move |cx| {
+        let model = cx.input(Chrome::default());
+        let (f, w, a) = (f.clone(), w.clone(), a.clone());
+        cx.effect(move |cx| { f.set(f.get() + 1); cx[model.menu()] }, |_, _| {});
+        cx.effect(move |cx| { w.set(w.get() + 1); cx[model].menu }, move |_, _| a.set(a.get() + 1));
+        column()
+            .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.theme()] += 1))
+            .child(column().id(Ids::Close).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu()] = true))
+            .child(DropdownMenu::new().open(model.menu()).trigger(column().child("Actions")).menu(|m| m.item("Rename", |_| {})))
+            .into()
+    });
+    let start = (field_runs.get(), whole_runs.get(), applied.get());
+    for _ in 0..3 { app.click(Ids::Open); }
+    assert_eq!(field_runs.get(), start.0, "writes to another field pass the field's rule by");
+    assert_eq!(whole_runs.get(), start.1 + 3, "a rule reading the whole model runs on each");
+    assert_eq!(applied.get(), start.2, "but its effect applies nothing: the field it returns is equal");
+    app.click(Ids::Close);
+    assert_eq!((field_runs.get(), applied.get()), (start.0 + 1, start.2 + 1), "the field's own write reaches both");
+    assert!(app.exists("Rename"), "and the menu bound to it opened");
 }

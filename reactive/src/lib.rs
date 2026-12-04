@@ -82,8 +82,11 @@
 //!   after something it read changed. An equal result does not count as a
 //!   change.
 //! - `cx.effect(compute, apply)` runs `apply` once, then at the end of
-//!   every transaction in which `compute` re-ran. `apply` may write; its
-//!   writes form the next round.
+//!   every transaction in which `compute` re-ran to a different result
+//!   (an equal one applies nothing). `apply` may write; its writes form the
+//!   next round.
+//! - A model's field (`model!`, `cx[app.title()]`) is tracked alone: a rule
+//!   reading it skips writes to the other fields made through theirs.
 //!
 //! # Soundness
 //!
@@ -598,14 +601,22 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
 /// An effect's compute: always counts as changed, and leaves its result
 /// for the effect's `apply`.
 struct EffectCompute<T, F> {
+    /// The result waiting for `apply`.
     value: UnsafeCell<Option<T>>,
+    /// The last result computed: an equal one is no change, and `apply`
+    /// does not run for it.
+    last: UnsafeCell<Option<T>>,
     compute: F,
 }
 
-impl<'s, 'env, T, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for EffectCompute<T, F> {
+impl<'s, 'env, T: PartialEq + Clone, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for EffectCompute<T, F> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
         let value = (self.compute)(cx);
-        // SAFETY: only `apply`, under `&mut Cx`, otherwise touches the slot.
+        // SAFETY: only `apply`, under `&mut Cx`, otherwise touches the
+        // slots, and never while this runs.
+        let last = unsafe { &mut *self.last.get() };
+        if last.as_ref() == Some(&value) { return 0; }
+        *last = Some(value.clone());
         unsafe { *self.value.get() = Some(value) };
         ALL
     }
@@ -2082,19 +2093,24 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// A side effect: `compute` reads cells like a derive, and `apply`
     /// receives its result with `&mut Cx` (untracked, may write). `apply`
     /// runs once now, then at the end of every transaction in which
-    /// `compute` re-ran: when something it read changed. Put a derive in
-    /// front to skip equal results. Its writes start the next round.
-    pub fn effect<T: 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 's, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 's) -> Effect<'s> {
+    /// `compute` re-ran to a different result (as Solid 2.0's
+    /// `createEffect`): an equal result applies nothing, so an effect may
+    /// read a whole model for one field of it. Its writes start the next
+    /// round.
+    pub fn effect<T: PartialEq + Clone + 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 's, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 's) -> Effect<'s> {
         self.effect_with(false, compute, apply)
     }
 
     /// An effect; a `fetcher` (a resource's) is delivered before others in
     /// each round, and holds only while its question waits on another.
-    fn effect_with<T: 's>(&mut self, fetcher: bool, compute: impl Fn(&Cx<'s, 'env>) -> T + 's, mut apply: impl FnMut(&mut Cx<'s, 'env>, T) + 's) -> Effect<'s> {
+    fn effect_with<T: PartialEq + Clone + 's>(&mut self, fetcher: bool, compute: impl Fn(&Cx<'s, 'env>) -> T + 's, mut apply: impl FnMut(&mut Cx<'s, 'env>, T) + 's) -> Effect<'s> {
+        // A result with one value (`()`) never changes, so `apply` would run
+        // once: return what `apply` depends on instead.
+        const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };
         let id = self.add_node(Kind::Input);
         let first = self.run_tracked(id, || compute(self));
         // Owned by the effect's slot, not the root: a disposed effect frees it.
-        let slot = Box::into_raw(Box::new(EffectCompute { value: UnsafeCell::new(None), compute }));
+        let slot = Box::into_raw(Box::new(EffectCompute { value: UnsafeCell::new(None), last: UnsafeCell::new(Some(first.clone())), compute }));
         let compute_owned = owned_box(slot);
         let recompute: *const (dyn Recompute<'s, 'env> + 's) = slot;
         self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(recompute);

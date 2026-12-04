@@ -51,12 +51,15 @@ pub(crate) fn changed(env: Env) {
     CHANGES.with(|c| { let mut n = c.get(); n[env as usize] += 1; c.set(n); });
 }
 
-/// Reads `env`'s version: the rule follows its changes.
-pub(crate) fn track(cx: &Ctx, env: Env) {
-    if let Some(version) = VERSIONS.with(|v| v.get())[env as usize] {
+/// Reads `env`'s version: the rule follows its changes. An effect that
+/// resolves against `env` in its apply returns it, so a change applies
+/// (effects skip equal results).
+pub(crate) fn track(cx: &Ctx, env: Env) -> u64 {
+    match VERSIONS.with(|v| v.get())[env as usize] {
         // SAFETY: a cell of the root, which outlives every rule and is never
         // freed before it.
-        let _ = cx[unsafe { version.as_ref() }];
+        Some(version) => cx[unsafe { version.as_ref() }],
+        None => 0,
     }
 }
 
