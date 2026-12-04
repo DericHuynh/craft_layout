@@ -1,0 +1,8 @@
+# Nightly, for the Polonius borrow checker (`.cargo/config.toml`): it accepts
+# returning a borrow conditionally and writing otherwise ("NLL problem case
+# #3"), e.g. a get-or-insert over `&mut Cx`. Pinned to the nightly that has
+# Miri installed here. The main workspace stays on stable.
+[toolchain]
+channel = "nightly-2026-08-29"
+components = ["miri", "rust-src", "clippy"]
+targets = ["wasm32-unknown-unknown"]

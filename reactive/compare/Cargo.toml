@@ -1,0 +1,29 @@
+[package]
+name = "reactive_compare"
+description = "craft_reactive against reactive_graph, reactive_stores and dioxus-stores, operation by operation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace: other crates' dependencies stay out of craft_reactive's.
+[workspace]
+
+[dependencies]
+craft_reactive = { path = ".." }
+dioxus-core = "0.7.10"
+dioxus-signals = "0.7.10"
+dioxus-stores = "0.7.10"
+reactive_graph = { version = "0.2.16", features = ["effects"] }
+reactive_stores = "0.4.4"
+
+[profile.bench]
+debug = 1
+codegen-units = 1
+lto = "thin"
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "ops"
+harness = false
