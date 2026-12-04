@@ -1,6 +1,8 @@
 //! Entry: a star rating, steps through a process, a one-time code.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use super::{Control, Disable};
 use super::*;
 
 /// Stars, 0 to [`max`](Self::max), bound to a cell, after the kit's
@@ -33,13 +35,10 @@ impl<'b> Rating<'b> {
     pub fn hovered(mut self, star: impl super::IntoBinding<'b, usize>) -> Self { self.hovered = Some(star.into_binding()); self }
     /// How many stars (5 unless set).
     pub fn max(mut self, max: usize) -> Self { self.max = max; self }
-    /// Takes no pointer, keys or focus while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// The color of chosen stars (the theme's yellow unless set).
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
     /// Its accessible name ("Your rating").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Rating<'b>> for View<'b> {
@@ -139,9 +138,6 @@ impl<'b> Stepper<'b> {
     pub fn step(mut self, step: Step) -> Self { self.steps.push(step); self }
     pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
-    /// No step can be chosen while `f` holds.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Stepper<'b>> for View<'b> {
@@ -246,7 +242,6 @@ impl<'b> OtpInput<'b> {
     pub fn on_complete(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.complete = Some(Box::new(f)); self }
     /// Its accessible name ("Verification code").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 /// The digits of `text`, at most `length`: ASCII and full-width digits.
@@ -303,4 +298,10 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             root.into()
         })
     }
+}
+
+controls! {
+    { ['b] Rating<'b> => id; disabled: disabled }
+    { ['b] Stepper<'b> => id; disabled: disabled }
+    { ['b] OtpInput<'b> => id }
 }

@@ -48,7 +48,7 @@ use crate::damage::{self, IRect};
 use crate::paint::Scene;
 use crate::style::Rgba;
 
-pub use crate::tiles::{TILE, tile_rect};
+use crate::tiles::tile_rect;
 
 /// Frames an element keeps its effect layer after its opacity last changed.
 const LINGER: u64 = 3;

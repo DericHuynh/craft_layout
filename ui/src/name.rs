@@ -235,9 +235,11 @@ impl<T: Name> AnyName for T {
     }
 }
 
-/// An interned name: an index into the runtime's table.
+/// An interned name: an index into the runtime's table. What a component
+/// keeps of the id it was given ([`Control`](crate::rx::components::Control)),
+/// to put on its element (`Element::named`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub(crate) struct NameId(u32);
+pub struct NameId(u32);
 
 /// The names and paths of one UI runtime. Each index holds only a 4-byte
 /// handle; hashes are recomputed from the tables when it grows.

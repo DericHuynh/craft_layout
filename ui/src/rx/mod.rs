@@ -28,6 +28,27 @@
 //! pointers.
 
 /// The kit's components on the new API.
+/// Implements [`Control`](components::Control) (and [`Disable`](components::Disable)) for components, by where each
+/// keeps its id (and its disabled rule).
+macro_rules! controls {
+    (@one [$($g:tt)*] $ty:ty => $($id:tt).+) => {
+        impl<$($g)*> $crate::rx::components::Control for $ty {
+            #[inline]
+            fn id_slot(&mut self) -> &mut Option<$crate::name::NameId> { &mut self.$($id).+ }
+        }
+    };
+    (@one [$($g:tt)*] $ty:ty => $($id:tt).+; disabled: $($dis:tt).+) => {
+        controls!(@one [$($g)*] $ty => $($id).+);
+        impl<$($g)*> $crate::rx::components::Disable<'b> for $ty {
+            #[inline]
+            fn disabled_slot(&mut self) -> &mut Option<$crate::rx::components::Prop<'b, bool>> { &mut self.$($dis).+ }
+        }
+    };
+    ($({ $($item:tt)* })*) => {
+        $(controls!(@one $($item)*);)*
+    };
+}
+
 mod root;
 pub(crate) mod env;
 mod element;

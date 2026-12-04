@@ -1,6 +1,8 @@
 //! Bars: toolbars (roving arrow-key focus) and status bars.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use super::{Control, Disable};
 use super::*;
 
 /// Controls in a row that the arrow keys move between, after the kit's
@@ -28,12 +30,8 @@ impl<'b> Toolbar<'b> {
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
     /// Controls run down, and Up and Down move between them.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
-    /// The arrows do nothing while `f` holds (the controls are the app's to
-    /// disable).
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// Its accessible name ("Formatting").
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> Default for Toolbar<'b> {
@@ -111,7 +109,6 @@ impl<'b> StatusBar<'b> {
     pub fn left(mut self, item: impl IntoView<'b>) -> Self { self.left.push(item.into_view()); self }
     pub fn right(mut self, item: impl IntoView<'b>) -> Self { self.right.push(item.into_view()); self }
     pub fn child(mut self, item: impl IntoView<'b>) -> Self { self.children.push(item.into_view()); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> Default for StatusBar<'b> {
@@ -137,4 +134,9 @@ impl<'b> From<StatusBar<'b>> for View<'b> {
         bar.id = id;
         bar.into()
     }
+}
+
+controls! {
+    { ['b] Toolbar<'b> => id; disabled: disabled }
+    { ['b] StatusBar<'b> => id }
 }

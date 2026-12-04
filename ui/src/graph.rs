@@ -30,7 +30,7 @@ use crate::style::attribute::{self, Cache, Inherit};
 use inputs::Watched;
 pub(crate) use inputs::Change;
 pub use frame::Frame;
-pub use compositor::{Composite, LayerFrame, LayerTransform, TILE, tile_rect};
+pub use compositor::{Composite, LayerFrame, LayerTransform};
 
 crate::local::ui_local! {
     static COMPOSITING: core::cell::Cell<bool> = core::cell::Cell::new(false);

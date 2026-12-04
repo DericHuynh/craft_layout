@@ -8,6 +8,8 @@
 //! fields first (`crate::editing`), else this one's.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use crate::rx::components::Control;
 use crate::alloc_prelude::*;
 use super::{Ctx, Ui, View, div, text};
 use crate::a11y::Role;
@@ -57,7 +59,6 @@ impl<'b> TextInput<'b> {
     pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
     /// Its accessible name (else the placeholder's).
     pub fn label(mut self, text: &str) -> Self { self.options.label = Some(String::from(text)); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.options.id = Some(crate::name::intern(&key)); self }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
     /// A hint assistive technology reads after the field's name, on the
@@ -434,3 +435,6 @@ pub fn selectable_text<'b>(content: &str) -> View<'b> {
 use super::IntoView;
 impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
+controls! {
+    { ['b] TextInput<'b> => options.id }
+}

@@ -1,6 +1,8 @@
 //! Layout and navigation: headers, tab bars, collapsibles, breadcrumbs, accordions, pagination.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
@@ -22,7 +24,6 @@ impl<'b> Header<'b> {
     pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
     /// After the title: actions.
     pub fn end(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.end = Some(view.into_view()); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl Default for Header<'_> {
@@ -91,7 +92,6 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     pub fn pill(self) -> Self { self.with_variant(crate::components::TabVariant::Pill) }
     pub fn segmented(self) -> Self { self.with_variant(crate::components::TabVariant::Segmented) }
     pub fn with_variant(mut self, variant: crate::components::TabVariant) -> Self { self.variant = variant; self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
@@ -355,7 +355,6 @@ impl<'b> Pagination<'b> {
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
     pub fn compact(mut self) -> Self { self.compact = true; self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
     pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
 }
 
@@ -433,4 +432,10 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         root.id = id;
         root.into()
     }
+}
+
+controls! {
+    { ['b] Header<'b> => id }
+    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => id }
+    { ['b] Pagination<'b> => id }
 }

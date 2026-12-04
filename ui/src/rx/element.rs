@@ -465,6 +465,8 @@ impl<'b> Element<'b> {
     /// Its id: `key` under the id scope it mounts in ([`id_scope`]), so a
     /// component's ids do not collide when it mounts twice.
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
+    /// The id a component was given ([`Control`](crate::rx::components::Control)), on this element.
+    pub fn named(mut self, id: Option<crate::name::NameId>) -> Self { if id.is_some() { self.id = id; } self }
     /// A kit part's id (`Part::Close`): named under the component that owns
     /// it, the nearest ancestor with an id (in a portal, the portal's
     /// owner), so `<dialog id> / Part::Close` finds a dialog's close button.

@@ -448,31 +448,38 @@ translator matching `KitMessageRef`, matches the kit's open enums
 exhaustively, which is their purpose. Views that `messages!` and
 `open_enum!` make for an app's own enums go unused and compile away.
 
-### 3.7 Kit: `Control` and looks (F10)
+### 3.7 Kit: `Control`, `Disable` and looks (F10)
 
-Components share one options surface through a trait every component
-implements:
+*Partly built 2026-12-03.* Components share their common options through
+small traits, each a default method over one place the component keeps
+the value:
 
 ```rust
-pub trait Control<'b>: Sized {
-    fn common(&mut self) -> &mut Common<'b>;   // id, part, node_ref, disabled, label,
-                                               // description, tooltip, size, variant
-    fn id(mut self, k: impl Names<kind::Id>) -> Self { self.common().id = Some(k.intern()); self }
+pub trait Control: Sized {
+    fn id_slot(&mut self) -> &mut Option<NameId>;
+    fn id(mut self, key: impl Names<kind::Id>) -> Self { .. }
+}
+pub trait Disable<'b>: Sized {
+    fn disabled_slot(&mut self) -> &mut Option<Prop<'b, bool>>;
     fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { .. }
-    fn label(mut self, t: impl Into<Text<'b>>) -> Self { .. }
-    // ...
 }
 ```
 
-so each component writes only what is its own (a slider's range, a
-dialog's footer). Looks become one generic `Look<C: Component>` with
-`C::Parts` and `C::Options` associated types, generated from a table per
-component instead of 30 hand-written types; a recipe overrides a part by
-key (`look.part(SliderPart::Thumb, |s| ..)`).
+A `controls!` macro implements them for the kit's 27 components by where
+each keeps its id and its disabled rule (`Toggle` keeps them in its
+button, `Switch` in its checkbox, `Sheet` and `AlertDialog` in their
+dialog), replacing 27 copies of `id` and 11 of `disabled`. They are
+separate traits rather than one `Common` struct so that a component with
+no disabled state has no `.disabled` to ignore. An app's own component
+gets `.id` by implementing `Control` and putting the id on its element
+(`Element::named`). Labels, descriptions and tooltips join when `Text`
+lands (3.2); sizes and variants after.
 
-New: an app's own components get `id`, `disabled`, `label`, `tooltip`,
-sizes and looks by implementing one trait; a design system restyles any
-part of any component, its own included, through one recipe type.
+Still to do: looks as one generic `Look<C: Component>` with `C::Parts` and
+`C::Options` associated types, generated from a table per component
+instead of 30 hand-written types; a recipe overrides a part by key
+(`look.part(SliderPart::Thumb, |s| ..)`). Then an app's components get
+looks through the same recipe type.
 
 ### 3.8 Hosts, input and the renderer interface (F11, F12)
 
@@ -561,7 +568,7 @@ lifetime (section 6).
 | `on_*` (14), `drag_data`, `on_drop`, `on_action`, component `on_*`, `handler`, `HandlerId` | `.on(Event, ..)`, `cx.emit`, `Listen` | 3.4 |
 | `provide`, `provide_with`, `context`, `with_*` (8), `Inherit`, `set_*` (22), `keymap::*`, `rx::env` | `EnvKey`, `provide`, `cx.env` | 3.5 |
 | `IdKey` and eight other marker traits | `Names<kind::X>`; `exhaustive::*` stays | 3.6 |
-| per-component `id`, `disabled`, `size`, `variant`, `tooltip`, `node_ref`, `part`; 30 looks with options and parts | `Control`, `Common`, `Look<C>` | 3.7 |
+| per-component `id`, `disabled`, `size`, `variant`, `tooltip`, `node_ref`, `part`; 30 looks with options and parts | `Control`, `Disable` (and more such traits), `Look<C>` | 3.7 |
 | `Harness`, `Within`, `WebApp`, `web::host`, `events::*` injectors, `input::Input`, `remote::respond`, `export_app!` | `Host` + `Input`; `Harness` sugar over it | 3.8 |
 | `damage`, `tiles`, `soft`, `shape`, `text::outline`, `text::sweep`, `web::op`, `paint::{Scene, PaintOp, Backend}`, `Frame`, `LayerFrame`, `Composite`, `LayerTransform` | `craft_ui::render` | 3.8 |
 | `set_clips_cut`, `set_compositing`, `record_sites`, `set_record_layers`, `take_warnings`, `Work` | `craft_ui::debug` | 3.8 |
@@ -625,7 +632,9 @@ framework is never half-moved:
    prelude; every impl and bound rewritten.
 4. **`Binding`** (3.1), then **`Control`** (3.7) on top, component by
    component; `library_state.rs` already covers binding from outside.
-   *`Binding` done 2026-12-03* (see 3.1 for why options stay rules).
+   *`Binding` done 2026-12-03* (see 3.1 for why options stay rules);
+   *`Control` and `Disable` done* for ids and disabled rules (3.7); the
+   rest of 3.7 follows `Text`.
 5. **`Text`** (3.2): with the identity test switched from scanning pages
    to checking types.
 6. **Environment** (3.5): theme first (already reactive through

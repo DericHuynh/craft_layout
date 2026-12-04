@@ -1,6 +1,8 @@
 //! Overlays: popovers, dialogs, sheets, hover cards, alert dialogs, toasts.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
@@ -29,7 +31,6 @@ impl<'b> Popover<'b> {
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether it is open, in a cell the app also writes.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl Default for Popover<'_> {
@@ -133,7 +134,6 @@ impl<'b> Dialog<'b> {
     pub fn on_close_request(mut self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { self.on_close_request = Some(Rc::new(f)); self }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Dialog<'b>> for View<'b> {
@@ -359,7 +359,6 @@ impl<'b> Sheet<'b> {
     pub fn description(self, text: &str) -> Self { Sheet(self.0.description(text)) }
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
-    pub fn id(self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { Sheet(self.0.id(key)) }
     /// See [`Dialog::on_close_request`].
     pub fn on_close_request(self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { Sheet(self.0.on_close_request(f)) }
     /// A press on the backdrop does not close it.
@@ -452,7 +451,6 @@ impl<'b> AlertDialog<'b> {
     pub fn on_cancel(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_cancel = Some(Rc::new(f)); self }
     /// Whether Escape cancels it (it does by default).
     pub fn keyboard(mut self, on: bool) -> Self { self.dialog = self.dialog.keyboard(on); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.dialog = self.dialog.id(key); self }
 }
 
 impl<'b> From<AlertDialog<'b>> for View<'b> {
@@ -503,4 +501,11 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
         });
         crate::rx::view(move |cx| { this.set(Some(cx.this())); inner.into() })
     }
+}
+
+controls! {
+    { ['b] Popover<'b> => id }
+    { ['b] Dialog<'b> => id }
+    { ['b] Sheet<'b> => 0.id }
+    { ['b] AlertDialog<'b> => dialog.id }
 }

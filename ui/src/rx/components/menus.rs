@@ -1,6 +1,8 @@
 //! Menus: popup, dropdown and context menus, submenus, the menu bar.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
@@ -96,7 +98,6 @@ impl<'b> DropdownMenu<'b> {
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl Default for DropdownMenu<'_> {
@@ -333,7 +334,6 @@ impl<'b> ContextMenu<'b> {
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl Default for ContextMenu<'_> {
@@ -403,7 +403,6 @@ impl<'b> MenuBar<'b> {
     pub fn open(mut self, open: impl super::IntoBinding<'b, Option<usize>>) -> Self { self.open = Some(open.into_binding()); self }
     /// A menu titled `title`.
     pub fn menu(mut self, title: &str, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menus.push((String::from(title), build(PopupMenu::new()))); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl Default for MenuBar<'_> {
@@ -459,3 +458,8 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
     }
 }
 
+controls! {
+    { ['b] DropdownMenu<'b> => id }
+    { ['b] ContextMenu<'b> => id }
+    { ['b] MenuBar<'b> => id }
+}

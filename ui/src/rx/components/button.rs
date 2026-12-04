@@ -1,6 +1,8 @@
 //! Buttons: `Button`, `Toggle`, `ButtonGroup`.
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
@@ -109,14 +111,11 @@ impl<'b> Button<'b> {
     pub fn outline(mut self) -> Self { self.outline = true; self }
     pub fn compact(mut self) -> Self { self.compact = true; self }
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
-    /// Disabled while `f` holds: not clickable, styled and announced so.
-    pub fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// Selected while `f` holds (a toggle, the chosen option).
     pub fn selected(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b> From<Button<'b>> for View<'b> {
@@ -188,7 +187,6 @@ impl<'b> Toggle<'b> {
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.button.message = Some(crate::rx::msg(message).into()); self }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
     pub fn outline(mut self) -> Self { self.button.outline = true; self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.button = self.button.id(key); self }
 }
 
 impl<'b> From<Toggle<'b>> for View<'b> {
@@ -226,7 +224,6 @@ impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     pub fn ghost(mut self) -> Self { self.variant = Some(ButtonVariant::Ghost); self }
     pub fn outline(mut self) -> Self { self.outline = true; self }
     pub fn compact(mut self) -> Self { self.compact = true; self }
-    pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
@@ -267,4 +264,10 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
             row.into()
         })
     }
+}
+
+controls! {
+    { ['b] Button<'b> => id; disabled: disabled }
+    { ['b] Toggle<'b> => button.id; disabled: button.disabled }
+    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id }
 }

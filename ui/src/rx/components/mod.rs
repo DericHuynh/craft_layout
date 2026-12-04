@@ -23,11 +23,33 @@ pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx) -> T + 'b>;
 /// An option as a component keeps it until it mounts: a value, or a rule
 /// that follows cells. Builders take rules (`.disabled(move |cx| cx[busy])`,
 /// so closures infer their argument); a component may also keep a value.
-pub(crate) enum Prop<'b, T> {
+pub enum Prop<'b, T> {
     #[allow(dead_code)]
     Const(T),
     Rule(Rule<'b, T>),
 }
+
+/// What every kit component takes: an id (`.id(Ids::Save)`), by which
+/// tests, scripts and assistive technology find it and its parts. An app's
+/// own component gets `.id` by giving the place it keeps it
+/// (`Option<NameId>`, put on its element with `Element::named`).
+pub trait Control: Sized {
+    /// Where it keeps its id.
+    fn id_slot(&mut self) -> &mut Option<crate::name::NameId>;
+    /// Names it.
+    fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { *self.id_slot() = Some(crate::name::intern(&key)); self }
+}
+
+/// A component that can take no input for a while: dimmed, out of the tab
+/// order, its clicks and keys ignored while `f` holds.
+pub trait Disable<'b>: Sized {
+    /// Where it keeps the rule.
+    fn disabled_slot(&mut self) -> &mut Option<Prop<'b, bool>>;
+    /// Disabled while `f` holds (`.disabled(move |cx| cx[saving])`;
+    /// always: `.disabled(|_| true)`).
+    fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { *self.disabled_slot() = Some(Prop::Rule(Box::new(f))); self }
+}
+
 
 /// A prop as the view reads it: a value of this scope or a cell of it.
 /// `Copy`, so any number of closures read it.
