@@ -19,7 +19,7 @@ fn list<'b>(cx: &mut Ui<'b>, presence: bool) -> View<'b> {
         .child(column().id(Ids::Remove).w(px(40.0)).h(px(20.0)).on_click(move |cx| { cx[items].retain(|&n| n != 2) }))
         .child(list.row(|Row { cx, item, .. }| {
             let n = *cx.ctx().untracked(item);
-            text(move |cx| format!("item {}", cx[item])).id(Ids::Item(n)).into()
+            text(move |cx| Text::data(format!("item {}", cx[item]))).id(Ids::Item(n)).into()
         }))
         .into()
 }
@@ -44,7 +44,7 @@ fn an_empty_list_shows_its_empty_state() {
 #[test]
 fn pairs_key_rows_by_the_pairs_key() {
     let app = Harness::rx(300.0, 300.0, |_| for_each(|_| [(10u32, "a"), (20, "b")]).pairs().row(|Row { cx, item, .. }| {
-        text(move |cx| format!("value {}", cx[item])).into()
+        text(move |cx| Text::data(format!("value {}", cx[item]))).into()
     }));
     assert_eq!(app.texts(), ["value a", "value b"]);
 }
@@ -71,7 +71,7 @@ fn rows_read_their_presence() {
             .child(column().id(Ids::Add).w(px(40.0)).h(px(20.0)).on_click(move |cx| cx[items].push(2)))
             .child(for_each(move |cx| cx[items].clone()).key(|n| *n).presence(Motion::Normal).row(|Row { cx, item, presence, .. }| {
                 let n = *cx.ctx().untracked(item);
-                text(move |cx| format!("{} {}", n, if presence.leaving(cx) { "leaving" } else { "here" })).id(Ids::Item(n)).into()
+                text(move |cx| Text::data(format!("{} {}", n, if presence.leaving(cx) { "leaving" } else { "here" }))).id(Ids::Item(n)).into()
             }))
             .into()
     });

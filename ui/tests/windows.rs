@@ -16,10 +16,10 @@ fn counter(start: u32) -> Harness {
         let n = cx.input(start);
         let draft = cx.input(String::new());
         column()
-            .child(text(move |cx| cx[n].to_string()).id(Ids::Count))
+            .child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count))
             .child(Button::new(Text::fixed("+")).id(Ids::Plus).on_click(move |cx| cx.ctx()[n] += 1))
             .child(TextInput::new(draft).id(Ids::Field))
-            .child(text(move |cx| cx[draft].clone()).id(Ids::Value))
+            .child(text(move |cx| Text::data(cx[draft].clone())).id(Ids::Value))
             .into()
     })
 }

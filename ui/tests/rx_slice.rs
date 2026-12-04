@@ -14,7 +14,7 @@ impl Names<kind::Id> for Ids {}
 fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     div()
-        .child(div().id(Ids::Count).child(text(|cx| format!("{}", cx[count]))))
+        .child(div().id(Ids::Count).child(text(|cx| Text::data(format!("{}", cx[count])))))
         .child(rx::button().child(Text::fixed("+")).id(Ids::Plus).on_click(|cx| cx[count] += 1))
         .into()
 }
@@ -35,7 +35,7 @@ fn branchy<'b>(cx: &mut Ui<'b>) -> View<'b> {
             // The branch's own state: fresh each time it shows.
             let n = cx.input(0);
             div().id(Ids::Branch)
-                .child(div().id(Ids::BranchCount).child(text(move |cx| format!("{}", cx[n]))))
+                .child(div().id(Ids::BranchCount).child(text(move |cx| Text::data(format!("{}", cx[n])))))
                 .child(rx::button().child(Text::fixed("+")).id(Ids::BranchPlus).on_click(move |cx| cx[n] += 1))
                 .into()
         }))
@@ -92,7 +92,7 @@ fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(div().id(More::Keys).w(px(100.0)).h(px(20.0)).focusable()
             .on_key_down(|cx, e| if let Key::Char(c) = e.key { cx[keys].push(c) })
             .on_text(|cx, t| cx[keys].push_str(t))
-            .child(div().id(More::Typed).child(text(|cx| cx[keys].clone()))))
+            .child(div().id(More::Typed).child(text(|cx| Text::data(cx[keys].clone())))))
         .child(div().id(More::Hover).w(px(40.0)).h(px(40.0)).on_hover(|cx, on| cx[hovered] = on)
             .style_with(|cx, s| if cx[hovered] { s.w(px(60.0)) } else { s }))
         .into()
@@ -129,7 +129,7 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(rx::button().child(Text::fixed("open 7")).id(Route::Open(7)).on_click(|cx| cx[screen] = Screen::Item(7)))
         .child(show(|cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }).then(move |Row { cx: _, item: id, .. }| {
             div().id(Route::Detail)
-                .child(text(move |cx| format!("item {}", cx[id])))
+                .child(text(move |cx| Text::data(format!("item {}", cx[id]))))
                 .child(rx::button().child(Text::fixed("back")).id(Route::Back).on_click(move |cx| cx[screen] = Screen::List))
                 .child(rx::button().child(Text::fixed("load")).id(Route::Load).on_click(move |cx| {
                     let id = cx[id];
@@ -137,7 +137,7 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 }))
                 .into()
         }))
-        .child(div().id(Route::Loaded).child(text(|cx| cx[loaded].clone())))
+        .child(div().id(Route::Loaded).child(text(|cx| Text::data(cx[loaded].clone()))))
         .into()
 }
 
@@ -264,7 +264,7 @@ fn a_rule_follows_an_elements_laid_out_bounds() {
     let mut app = Harness::rx(600.0, 200.0, |_| craft_ui::rx::column().id(Query::Root).size_full().child(craft_ui::rx::view(|cx| {
         let bounds = cx.bounds_cell();
         div().id(Query::Box).w_full().bounds(bounds)
-            .child(div().id(Query::Mode).child(text(move |cx| if cx[bounds].width < 400.0 { "narrow".into() } else { "wide".into() })))
+            .child(div().id(Query::Mode).child(text(move |cx| Text::data(if cx[bounds].width < 400.0 { "narrow" } else { "wide" }))))
             .into()
     })).into());
     assert_eq!(app.text(Query::Mode), "wide");
@@ -294,7 +294,7 @@ fn a_handler_that_removes_its_element_leaves_the_rest_stale() {
                     .on_click(move |cx| cx[clicks] += 1)
                     .into()
             }))
-            .child(div().id(Gone::Log).child(text(move |cx| format!("{} {}", cx[open], cx[clicks]))))
+            .child(div().id(Gone::Log).child(text(move |cx| Text::data(format!("{} {}", cx[open], cx[clicks])))))
             .into()
     })).into());
     app.click(Gone::Closer);
@@ -339,12 +339,12 @@ impl Names<kind::Id> for Said {}
 #[test]
 fn a_message_is_found_by_its_key() {
     use craft_ui::strings::{KitMessage, Locale};
-    let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::msg(KitMessage::Next)).child(rx::components::Button::new(KitMessage::Close)).into())).into());
+    let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::label(KitMessage::Next)).child(rx::components::Button::new(KitMessage::Close)).into())).into());
     assert!(app.exists(Role::Text.named(KitMessage::Next)), "found by its key");
     assert!(app.exists(Role::Button.named(KitMessage::Close)), "a button named by its message");
     assert_eq!(app.text(Said::Text), "Next Close");
     env::set(env::Locale, Locale::Identity);
-    rx::mount(Said::Root, |_| div().child(rx::msg(KitMessage::Previous)).into());
+    rx::mount(Said::Root, |_| div().child(rx::label(KitMessage::Previous)).into());
     assert!(app.exists(Role::Text.named(KitMessage::Previous)));
     assert!(app.accessibility().iter().any(|n| n.name.contains("KitMessage::Previous")), "its key in the identity locale");
     env::set(env::Locale, Locale::Translated);
@@ -412,14 +412,14 @@ fn a_resource_follows_its_key_and_a_like_is_optimistic() {
         let server = cx.input(41u32);
         let shown = cx.input(41u32);
         div()
-            .child(div().id(Data::Shown).child(text(move |cx| format!("{} {}", cx[people.value].clone().unwrap_or_else(|| "-".into()), if cx[people.pending] { "loading" } else { "ready" }))))
+            .child(div().id(Data::Shown).child(text(move |cx| Text::data(format!("{} {}", cx[people.value].clone().unwrap_or_else(|| "-".into()), if cx[people.pending] { "loading" } else { "ready" })))))
             .child(rx::components::Button::new(Text::fixed("next")).id(Data::Next).on_click(move |cx| cx[page] += 1))
             .child(rx::components::Button::new(Text::fixed("reload")).id(Data::Reload).on_click(move |cx| people.reload(cx.ctx())))
             .child(rx::components::Button::new(Text::fixed("like")).id(Data::Like).on_click(move |cx| {
                 cx[shown] += 1;
                 cx.task(async { sleep(300.0).await }, move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; });
             }))
-            .child(div().id(Data::Likes).child(text(move |cx| format!("{}", cx[shown]))))
+            .child(div().id(Data::Likes).child(text(move |cx| Text::data(format!("{}", cx[shown])))))
             .into()
     })).into());
     assert_eq!(app.text(Data::Shown), "- loading");
@@ -569,7 +569,7 @@ fn a_rule_that_runs_later_reads_its_subtrees_context() {
         let n = cx.input(0u32);
         rx::column()
             .child(env::provide(env::Theme, craft_ui::theme::Theme::dark().into(), move |_| {
-                div().id(Later::Dark).child(text(move |cx| format!("{} {}", cx[n], craft_ui::theme::theme().dark))).into()
+                div().id(Later::Dark).child(text(move |cx| Text::data(format!("{} {}", cx[n], craft_ui::theme::theme().dark)))).into()
             }))
             .child(rx::button().id(Later::Bump).on_click(move |cx| cx[n] += 1).child(Text::fixed("bump")))
             .into()

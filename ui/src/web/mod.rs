@@ -748,7 +748,7 @@ mod tests {
     fn frames_encode_only_when_something_changes() {
         let count = HostCell::new(0i32);
         let c = count.clone();
-        let mut app = WebApp::rx(200.0, 100.0, move |_| column().id(Ids::Count).p_2().child(text(move |cx| alloc::format!("{}", c.get(cx)))).into());
+        let mut app = WebApp::rx(200.0, 100.0, move |_| column().id(Ids::Count).p_2().child(text(move |cx| crate::rx::Text::data(alloc::format!("{}", c.get(cx))))).into());
         let first = app.frame(0.0).expect("the first frame").to_vec();
         // The first frame repaints the whole canvas in one pass.
         assert_eq!(&first[..4], &[op::DAMAGE, first[1], 1, 1]);

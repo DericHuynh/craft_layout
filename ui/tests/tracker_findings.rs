@@ -27,7 +27,7 @@ fn a_primary_shortcut_fires_with_this_platforms_modifier() {
     keymap::bind(Shortcut::primary(Key::Char('k')), Cmd::Bump);
     let mut app = Harness::rx(200.0, 100.0, |cx| {
         let n = cx.input(0);
-        row().child(text(move |cx| cx[n].to_string()).id(Ids::Count)).on_action(Cmd::Bump, move |cx| cx[n] += 1).into()
+        row().child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count)).on_action(Cmd::Bump, move |cx| cx[n] += 1).into()
     });
     app.press_shortcut(Shortcut::primary(Key::Char('k')));
     app.press_with(Key::Char('k'), Modifiers::primary());
@@ -73,12 +73,12 @@ fn a_router_page_uses_app_state_and_follows_its_parameter() {
             .child(Button::new(Text::fixed("1")).id(Ids::Go(1)).on_click(move |cx| cx[route] = Route::Item(1)))
             .child(Button::new(Text::fixed("2")).id(Ids::Go(2)).on_click(move |cx| cx[route] = Route::Item(2)))
             .child(switch(move |cx| cx[route])
-                .content_or_default(Route::Home, move |_| text(move |cx| format!("home {}", cx[visits])).id(Ids::Page).into())
+                .content_or_default(Route::Home, move |_| text(move |cx| Text::data(format!("home {}", cx[visits]))).id(Ids::Page).into())
                 .content_match(|r: &Route| match r { Route::Item(id) => Some(*id), _ => None }, move |cx, id| {
                     // Page state, made per item.
                     let opened = cx.input(id * 100);
                     cx.ctx()[visits] += 1;
-                    text(move |cx| format!("item {}", cx[opened])).id(Ids::Page).into()
+                    text(move |cx| Text::data(format!("item {}", cx[opened]))).id(Ids::Page).into()
                 }))
             .into()
     });
@@ -107,15 +107,15 @@ fn selections_follow_cells_and_inputs_bind_to_records() {
         let title = cx.alloc(lens(one, |t: &Task| &t.title, |t: &mut Task| &mut t.title));
         column()
             .child(TextInput::new(query).id(Ids::Query))
-            .child(text(move |cx| cx.iter(tasks).filter(|(_, t)| t.title.contains(cx[query].as_str())).count().to_string()).id(Ids::Shown))
+            .child(text(move |cx| Text::data(cx.iter(tasks).filter(|(_, t)| t.title.contains(cx[query].as_str())).count().to_string())).id(Ids::Shown))
             .child(for_each_in(shown).row(|EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
-                text(move |cx| cx[item].title.clone()).id(Ids::Name(id)).into()
+                text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)).into()
             }))
             // The first task's title, edited in place.
             .child(TextInput::new(title).id(Ids::Field))
             .child(Select::new(Binding::split(move |cx| Some(cx[one].status), move |cx, s| if let Some(s) = s { cx[one].status = s })).items([0u8, 1, 2]).id(Ids::Status))
-            .child(text(move |cx| format!("{} / {}", cx[one].title, cx[one].status)).id(Ids::Title))
+            .child(text(move |cx| Text::data(format!("{} / {}", cx[one].title, cx[one].status))).id(Ids::Title))
             .child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Text::fixed("Dark")).id(Ids::Dark))
             .into()
     });
@@ -145,7 +145,7 @@ fn windows_share_a_collection() {
         let open = cx.filter(shared, |_, t| !t.done);
         column().child(for_each_in(open).row(|EntryRow { cx: _, item, .. }| {
             let id = *item.key();
-            row().child(text(move |cx| cx[item].title.clone()).id(Ids::Name(id)))
+            row().child(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)))
                 .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| cx[item].done = true))
                 .into()
         })).into()
@@ -179,7 +179,7 @@ impl Names<kind::Id> for More {}
 #[test]
 fn an_explicit_minimum_does_not_hide_content_from_a_fitted_parent() {
     let app = Harness::rx(400.0, 100.0, |_| {
-        row().child(div().w_fit().child(div().id(More::Chip).min_w_4().child(text(|_| "99+".to_string())))).into()
+        row().child(div().w_fit().child(div().id(More::Chip).min_w_4().child(text(|_| Text::data("99+".to_string()))))).into()
     });
     assert!(app.bounds(More::Chip).width > 20.0, "content wider than the 16px minimum: {:?}", app.bounds(More::Chip));
 }
@@ -201,10 +201,10 @@ fn the_smaller_conveniences() {
         let first_two = cx.first(by_name, 2);
         let fetch = cx.resource(|_| (), |_| async { craft_ui::tasks::sleep(100.0).await; 42 });
         column()
-            .child(Select::labeled(chosen, move |cx, id| cx.get(people, id).map(|p| p.name.to_string()).unwrap_or_default()).items([1, 2, 3]).id(More::Pick))
-            .child(for_each_in(first_two).row(|EntryRow { cx: _, item, .. }| { let id = *item.key(); text(move |cx| cx[item].name.to_string()).id(More::Recent(id)).into() }))
+            .child(Select::labeled(chosen, move |cx, id| Text::data(cx.get(people, id).map(|p| p.name.to_string()).unwrap_or_default())).items([1, 2, 3]).id(More::Pick))
+            .child(for_each_in(first_two).row(|EntryRow { cx: _, item, .. }| { let id = *item.key(); text(move |cx| Text::data(cx[item].name.to_string())).id(More::Recent(id)).into() }))
             .child(div().id(More::Bar).w(px(200.0)).child(craft_ui::rx::components::Progress::fraction(|_| Some(0.5))))
-            .child(text(move |cx| match fetch.loaded(cx) { Some(n) => n.to_string(), None => "loading".into() }).id(More::Load))
+            .child(text(move |cx| Text::data(match fetch.loaded(cx) { Some(n) => n.to_string(), None => "loading".into() })).id(More::Load))
             .child(div().bg(ColorToken::Card).border_color(ColorToken::Destructive))
             .child(craft_ui::rx::components::Tag::new(Text::fixed("x")).with_variant(craft_ui::components::TagVariant::Danger))
             .into()

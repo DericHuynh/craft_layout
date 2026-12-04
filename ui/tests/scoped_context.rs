@@ -21,7 +21,7 @@ impl Names<kind::Id> for Ids {}
 /// Deep inside the tree, a button pushes a notification through the
 /// handle it was given.
 fn deep_button<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
-    Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").autohide(None)); }).into()
+    Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::fixed("Saved")).autohide(None)); }).into()
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn a_nested_component_reaches_a_handle_passed_down() {
         let toasts = Toasts::new(cx);
         column()
             .child(view(move |_| column().child(view(move |_| deep_button(toasts))).into()))
-            .child(text(move |cx| format!("{}", toasts.len(cx))).id(Ids::Seen))
+            .child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Seen))
             .child(toaster(toasts))
             .into()
     });

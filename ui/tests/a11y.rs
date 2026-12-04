@@ -36,7 +36,7 @@ fn the_tree_names_roles_and_follows_focus() {
             .child(rx::button().id(Ids::Save).w_16().h_8().on_click(move |cx| cx[count] += 1).child(Text::fixed("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::fixed("Close")).child(Text::fixed("×")))
             .child(column().id(Ids::Docs).child(Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
-            .child(text(move |cx| format!("saved {}", cx[count])))
+            .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
             .into()
     });
     web.frame(0.0);
@@ -116,7 +116,7 @@ fn a_popover_menu_works_from_the_keyboard() {
                 }),
             )
             .child(Button::new(Text::fixed("After")).id(Ids::After))
-            .child(text(move |cx| String::from(cx[chosen])).id(Ids::Docs))
+            .child(text(move |cx| Text::data(String::from(cx[chosen]))).id(Ids::Docs))
             .into()
     });
         let focused = |app: &Harness| app.accessibility().into_iter().find(|node| node.focused).map(|node| node.name);

@@ -11,7 +11,7 @@
 #[allow(unused_imports)]
 use crate::rx::components::Control;
 use crate::alloc_prelude::*;
-use super::{Ctx, Ui, View, div, text};
+use super::{Ctx, Text, Ui, View, div, text};
 use crate::a11y::Role;
 use crate::editing::{next_boundary, prev_boundary, word_after, word_before};
 use crate::events::{Key, MouseButton};
@@ -374,7 +374,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             None => s.invisible().w(px(0.0)).h(px(0.0)),
         }), |at| at)
         // One line tall even while empty; the placeholder overlays it.
-        .child(div().text_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(shown)))
+        .child(div().text_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
         .overlay(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()), |at| at.left(px(0.0)).top(px(0.0)))

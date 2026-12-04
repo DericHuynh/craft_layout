@@ -65,7 +65,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
                 .tab_stop(move |cx| !disabled.holds(cx))
                 .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
                 .aria_value(move |cx| Some([cx[value] as f32, 0.0, max as f32]))
-                .aria_value_text(move |cx| crate::strings::text(&crate::strings::KitMessage::RatingOf(cx[value], max)))
+                .aria_value_text(move |cx| crate::strings::KitMessage::RatingOf(cx[value], max))
                 .on_hover(move |cx, on| if !on && cx[hovered] != 0 { cx[hovered] = 0 })
                 .on_key_down(move |cx, event| {
                     let now = cx[value];
@@ -170,7 +170,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                         None => crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(14.0)).into()).into_view(),
                     })
                     .child(if step.icon.is_none() {
-                        crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::plain(&alloc::format!("{}", at + 1)).into()).into_view()
+                        crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()).into_view()
                     } else { View::empty() });
                 let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(step.title.element()));
                 if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(d.element())); }
@@ -286,7 +286,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
                 let active = move |cx: &Ctx| cx[focused] && cx[draft].chars().count().min(length - 1) == at;
                 cells = cells.child(crate::rx::row().look(&look(OtpPart::Cell))
                     .style_with(move |cx, s| if active(cx) { let mut s = s; s.refine(&when_active); s } else { s })
-                    .child(crate::rx::text(move |cx| match cx[draft].chars().nth(at) { Some(_) if masked => String::from("•"), Some(c) => c.to_string(), None => String::new() })));
+                    .child(crate::rx::text(move |cx| crate::rx::Text::data(match cx[draft].chars().nth(at) { Some(_) if masked => String::from("•"), Some(c) => c.to_string(), None => String::new() }))));
             }
             // The field itself, invisible over the boxes: it takes the keys,
             // the input method and the clipboard, and is what assistive

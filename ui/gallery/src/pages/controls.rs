@@ -1,6 +1,5 @@
 //! Form controls, navigation and display components, each wired to state.
 
-use crate::ui::t;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
@@ -80,6 +79,7 @@ pub enum ControlsMsg in controls_msg_views {
     Redo => "Redo",
     Plain => "Plain text",
     Edits(u32) => "{0} edits",
+    StarsOf(u32, u32) => "{0} / {1}",
     Position(u32, u32) => "Ln {0}, Col {1}",
     Utf8 => "UTF-8",
     ArrowsNote => "With a toolbar control focused, Left and Right move along it; Tab leaves it. The status bar reads the field's caret, which the field keeps in the page's cell.",
@@ -241,7 +241,7 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         group = group.child(Checkbox::new(Binding::split(move |cx| cx[picked][i], move |cx, on| cx[picked][i] = on)).label(label));
     }
     card()
-        .child(card_title(M::Choices, caption(rx::text(move |cx| t(M::OnCount(cx[picked].iter().filter(|&&on| on).count()))))))
+        .child(card_title(M::Choices, caption(rx::text(move |cx| M::OnCount(cx[picked].iter().filter(|&&on| on).count())))))
         .child(Checkbox::new(Binding::split(all, move |cx, on| cx[picked] = [on; 3])).id(Ids::NotifyAll).label(M::AllNotifications)
             .indeterminate(move |cx| cx[picked].iter().any(|&on| on) && !all(cx)))
         .child(group)
@@ -259,11 +259,11 @@ fn ranges<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let volume = cx.input(40.0f32);
     let upload = cx.input(64.0f32);
     card()
-        .child(card_title(M::Ranges, caption(rx::text(move |cx| t(M::Percent((cx[volume] + 0.5) as u32))))))
+        .child(card_title(M::Ranges, caption(rx::text(move |cx| M::Percent((cx[volume] + 0.5) as u32)))))
         .child(Slider::new(volume).id(Ids::Volume).step(5.0))
         .child(Progress::new(move |cx| Some(cx[volume])).label(M::Volume))
         .child(Separator::horizontal())
-        .child(rx::row().items_center().justify_between().child(caption(rx::msg(M::Upload))).child(caption(rx::text(move |cx| t(M::Megabytes((cx[upload] + 0.5) as u32))))))
+        .child(rx::row().items_center().justify_between().child(caption(rx::label(M::Upload))).child(caption(rx::text(move |cx| M::Megabytes((cx[upload] + 0.5) as u32)))))
         .child(Progress::new(move |cx| Some(cx[upload])).label(M::Upload))
         .child(Slider::new(upload).id(Ids::Upload).step(1.0))
         .child(Alert::new(AlertVariant::Success, M::SavedAsYouChange).title(M::Saved))
@@ -278,15 +278,15 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let edits = cx.input(3u32);
     // The field's text and caret live here: the status bar reads the
     // caret, as an editor's does.
-    let draft = cx.input(t(M::Draft));
+    let draft = cx.input(craft_ui::strings::text(&M::Draft));
     let caret = cx.input(0usize);
     // The styles on, each its own message (a sentence is never built
     // from translated words).
     let mut styles = rx::row().gap_2();
     for (cell, name) in [(bold, M::Bold), (italic, M::Italic), (underline, M::Underline)] {
-        styles = styles.child(rx::show(move |cx| cx[cell]).then(move |_| rx::msg(name.clone()).into()));
+        styles = styles.child(rx::show(move |cx| cx[cell]).then(move |_| rx::label(name.clone()).into()));
     }
-    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline]).then(|_| rx::msg(M::Plain).into()));
+    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline]).then(|_| rx::label(M::Plain).into()));
     let bar = Toolbar::new().label(M::Formatting).id(Ids::Editor)
         .child(ToolbarGroup::new(M::Formatting)
             .child(Toggle::new(bold).label(M::Bold).id(Ids::Bold))
@@ -308,12 +308,12 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                     let text = &cx[draft];
                     let at = cx[caret].min(text.len());
                     let col = text.get(..at).map_or(0, |s| s.chars().count()) as u32 + 1;
-                    t(M::Position(1, col))
+                    Text::from(M::Position(1, col))
                 }))
                 .child(styles)
-                .right(rx::text(move |cx| t(M::Edits(cx[edits]))))
-                .right(rx::msg(M::Utf8))))
-        .child(caption(rx::msg(M::ArrowsNote)))
+                .right(rx::text(move |cx| M::Edits(cx[edits])))
+                .right(rx::label(M::Utf8))))
+        .child(caption(rx::label(M::ArrowsNote)))
 }
 
 /// A star rating, a checkout's steps, and a one-time code.
@@ -326,8 +326,8 @@ fn entry<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let verified = cx.input(None::<String>);
     const STEPS: usize = 4;
     card()
-        .child(card_title(M::Entry, caption(rx::text(move |cx| alloc::format!("{} / 5", cx[stars])))))
-        .child(rx::row().items_center().gap_3().child(caption(rx::msg(M::RateIt))).child(Rating::new(stars).label(M::RateIt).id(Ids::Stars)))
+        .child(card_title(M::Entry, caption(rx::text(move |cx| M::StarsOf(cx[stars] as u32, 5)))))
+        .child(rx::row().items_center().gap_3().child(caption(rx::label(M::RateIt))).child(Rating::new(stars).label(M::RateIt).id(Ids::Stars)))
         .child(Separator::horizontal())
         .child(Stepper::new(step).id(Ids::Steps)
             .step(Step::new(M::StepAccount).description(M::YourDetails))
@@ -339,11 +339,11 @@ fn entry<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(Button::new(M::NextStep).id(Ids::StepNext).with_size(Size::Small).disabled(move |cx| cx[step] + 1 >= STEPS).on_click(move |cx| cx[step] = (cx[step] + 1).min(STEPS - 1))))
         .child(Separator::horizontal())
         .child(rx::div().gap_2()
-            .child(rx::div().text_sm().font_medium().child(rx::msg(M::VerificationCode)))
+            .child(rx::div().text_sm().font_medium().child(rx::label(M::VerificationCode)))
             .child(OtpInput::new(code).length(6).label(M::VerificationCode).id(Ids::Code).on_complete(move |cx, c| cx[verified] = Some(String::from(c))))
             .child(caption(rx::text(move |cx| match (&cx[verified], cx[code].len()) {
-                (Some(c), 6) => t(M::CodeDone(c.clone())),
-                _ => t(M::CodeHint),
+                (Some(c), 6) => Text::from(M::CodeDone(c.clone())),
+                _ => Text::from(M::CodeHint),
             }))))
 }
 
@@ -379,7 +379,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .tab(SettingsTab::Security, M::Security)
             .tab(SettingsTab::Billing, M::Billing)
             .disabled_tab(SettingsTab::Team, M::Team))
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).min_h(px(40.0)).child(rx::text(move |cx| t(panel(cx[tab])))))
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).min_h(px(40.0)).child(rx::text(move |cx| panel(cx[tab]))))
         .child(
             // Two bars side by side while they fit (longer translations
             // put the second under the first).
@@ -398,14 +398,14 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let open = cx.input(alloc::vec![0u32]);
     let more = cx.input(false);
     card()
-        .child(card_title(M::Disclosure, caption(rx::msg(M::OneOpen))))
+        .child(card_title(M::Disclosure, caption(rx::label(M::OneOpen))))
         .child(Accordion::new(open)
-            .section(0, M::Accessible, |_| rx::msg(M::AccessibleAnswer).into())
-            .section(1, M::Styled, |_| rx::msg(M::StyledAnswer).into())
+            .section(0, M::Accessible, |_| rx::label(M::AccessibleAnswer).into())
+            .section(1, M::Styled, |_| rx::label(M::StyledAnswer).into())
             .disabled_section(2, M::Animated))
         .child(Collapsible::new(more)
-            .trigger(Button::blank().id(Ids::More).ghost().label_with(move |cx| t(if cx[more] { M::ShowLess } else { M::ShowMore })).on_click(move |cx| cx[more] = !cx[more]))
-            .content(|_| crate::ui::rx::caption(rx::msg(M::Unmounted)).into()))
+            .trigger(Button::blank().id(Ids::More).ghost().label_with(move |cx| if cx[more] { M::ShowLess } else { M::ShowMore }).on_click(move |cx| cx[more] = !cx[more]))
+            .content(|_| crate::ui::rx::caption(rx::label(M::Unmounted)).into()))
 }
 
 /// A breadcrumb over a paginated list.
@@ -415,11 +415,11 @@ fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let page = cx.input(4usize);
     let folder = cx.input(M::Reports);
     card()
-        .child(card_title(M::Navigation, caption(rx::text(move |cx| t(M::PageOf(cx[page]))))))
+        .child(card_title(M::Navigation, caption(rx::text(move |cx| M::PageOf(cx[page])))))
         .child(Breadcrumb::new()
             .icon_step(IconName::House, M::Home, move |cx| cx[folder] = M::Home)
             .step(M::Documents, move |cx| cx[folder] = M::Documents)
-            .current_with(move |cx| t(cx[folder].clone())))
+            .current_with(move |cx| cx[folder].clone()))
         .child(Pagination::new(page, 24).id(Ids::Pages))
         .child(Pagination::new(page, 24).id(Ids::PagesCompact).compact())
 }
@@ -433,9 +433,9 @@ fn display<'b>() -> rx::Element<'b> {
         .child(
             DescriptionList::new()
                 .columns(2)
-                .item(M::Name, rx::msg(M::SampleName), 1)
-                .item(M::Role, Badge::new().child(rx::msg(M::Admin)), 1)
-                .item(M::Email, rx::msg(M::SampleEmail), 2),
+                .item(M::Name, rx::label(M::SampleName), 1)
+                .item(M::Role, Badge::new().child(rx::label(M::Admin)), 1)
+                .item(M::Email, rx::label(M::SampleEmail), 2),
         )
         .child(GroupBox::new().title(M::Inbox).with_variant(GroupBoxVariant::Fill)
             .child(Empty::new().media(rx::icon(IconName::Inbox)).title(M::NoMessages).description(M::NewMessagesHere)
@@ -453,7 +453,7 @@ enum Priority {
 
 impl core::fmt::Display for Priority {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&t(match self {
+        f.write_str(&Text::from(match self {
             Priority::Low => M::Low,
             Priority::Normal => M::Normal,
             Priority::High => M::High,
@@ -472,14 +472,14 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
     let confirm = cx.input(false);
     let filters = cx.input(false);
     let priority = cx.input(Some(Priority::Normal));
-    let name = cx.input(t(M::SampleName));
+    let name = cx.input(craft_ui::strings::text(&M::SampleName));
     let pinned = cx.input(true);
     let only_open = cx.input(true);
     let mine = cx.input(false);
     // F2 renames: bound in the keymap, shown by the menu item.
     craft_ui::keymap::rebind(EditAction::Rename, [craft_ui::shortcut!("f2")]);
     card()
-        .child(card_title(M::Overlays, caption(rx::msg(M::FocusMoves))))
+        .child(card_title(M::Overlays, caption(rx::label(M::FocusMoves))))
         .child(
             rx::row().items_center()
                 .gap_3()
@@ -491,20 +491,20 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .child(DropdownMenu::new().id(Ids::MoreMenu).trigger(Button::new(M::More).id(Ids::MoreTrigger).dropdown_caret().outline()).menu(move |menu| {
                     menu.label(M::Project)
                         .action_item(M::Rename, EditAction::Rename)
-                        .item(M::Duplicate, move |cx| { toasts.push(cx.ctx(), Notification::info(t(M::Duplicated))); })
+                        .item(M::Duplicate, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::Duplicated))); })
                         .disabled_item(M::Archive)
                         .separator()
                         .check_item(M::Pinned, move |cx| cx[pinned], move |cx| cx[pinned] = !cx[pinned])
                 }))
                 .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0)))
-                .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(t(M::ChangesSaved)).title(t(M::Saved))); })),
+                .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); })),
         )
         .child(
             ContextMenu::new().id(Ids::CanvasMenu)
                 .menu(move |menu| menu
-                    .item(M::Paste, move |cx| { toasts.push(cx.ctx(), Notification::info(t(M::Pasted))); })
-                    .item(M::SelectAll, move |cx| { toasts.push(cx.ctx(), Notification::info(t(M::SelectedAll))); }))
-                .child(rx::row().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(colors().border).items_center().justify_center().child(caption(rx::msg(M::RightClick)))),
+                    .item(M::Paste, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::Pasted))); })
+                    .item(M::SelectAll, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::SelectedAll))); }))
+                .child(rx::row().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(colors().border).items_center().justify_center().child(caption(rx::label(M::RightClick)))),
         )
         .child(
             Dialog::new(edit).id(Ids::EditDialog)
@@ -517,8 +517,8 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                         .child(Button::new(M::Cancel).id(Ids::EditCancel).outline().on_click(move |cx| cx[edit] = false))
                         .child(Button::new(M::Save).id(Ids::EditSave).primary().on_click(move |cx| {
                             cx[edit] = false;
-                            let saved = t(M::SavedName(cx[name].clone()));
-                            toasts.push(cx.ctx(), Notification::success(saved).title(t(M::ProfileUpdated)));
+                            let saved = Text::from(M::SavedName(cx[name].clone()));
+                            toasts.push(cx.ctx(), Notification::success(saved).title(Text::from(M::ProfileUpdated)));
                         }))
                         .into()
                 }),
@@ -530,7 +530,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .ok_text(M::Delete)
                 .danger()
                 .on_ok(move |cx| {
-                    toasts.push(cx.ctx(), Notification::error(t(M::ProjectDeleted)).title(t(M::Deleted)));
+                    toasts.push(cx.ctx(), Notification::error(Text::from(M::ProjectDeleted)).title(Text::from(M::Deleted)));
                     true
                 }),
         )

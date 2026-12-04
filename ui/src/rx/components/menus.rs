@@ -252,7 +252,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 row = row.item(div().text_no_wrap().child(text.element()), |it| it.flex_1());
                 let keys = action.as_ref().and_then(|(_, keys)| *keys).or(extra.shortcut);
                 if let Some(keys) = keys {
-                    row = row.aria_label(text.clone()).item(div().child(Kbd::new(crate::rx::Text::resolved(&keys.symbols()))), |it| it.ml_4());
+                    row = row.aria_label(text.clone()).item(div().child(Kbd::new(crate::rx::Text::data(keys.symbols()))), |it| it.ml_4());
                 }
                 if let Some(name) = &extra.name { row = row.aria_label(name.clone()); }
                 panel = panel.child(row);

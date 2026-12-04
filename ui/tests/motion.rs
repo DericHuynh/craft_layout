@@ -70,7 +70,7 @@ fn page(dialog: impl for<'b> FnOnce(&'b Input<'static, bool>) -> View<'b> + 'sta
         cx.effect(move |cx| host.get(cx), move |cx, (_, on)| cx[cell] = on);
         column()
             .child(column().id(Ids::Beneath).w(px(800.0)).h(px(80.0)).on_click(move |_| count.set(count.get() + 1)))
-            .child(text(move |cx| format!("{}", cx[cell])).id(Ids::State))
+            .child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::State))
             .child(dialog(cell))
             .into()
     });
@@ -215,7 +215,7 @@ fn closing_the_top_dialog_leaves_the_one_below_mounted() {
                 .child(view(move |cx| {
                     let cell = cx.input(false);
                     cx.effect(move |cx| host.get(cx), move |cx, on| cx[cell] = on);
-                    column().child(text(move |cx| format!("{}", cx[cell])).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::fixed("First"))).into()
+                    column().child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::fixed("First"))).into()
                 }))
                 .child(dialog(open, DialogEntrance::SlideDown))
                 .into()
@@ -325,7 +325,7 @@ fn exiting_content_rejects_clicks_focus_and_text_input() {
                 let value = cx.input(String::new());
                 let counted = counted.clone();
                 column()
-                    .child(text(move |cx| cx[value].clone()).id(Ids::Value))
+                    .child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value))
                     .child(Dialog::new(open)
                         .id(Ids::Dialog)
                         .title(Text::fixed("Form"))
@@ -452,7 +452,7 @@ fn toasts_fade_in_and_out() {
         let host = push.clone();
         let mut app = Harness::rx(600.0, 400.0, move |cx| {
             let list = Toasts::new(cx);
-            cx.effect(move |cx| host.get(cx), move |cx, n| if n > 0 { list.push(cx.ctx(), Notification::info("Saved").autohide(Some(1000.0))); });
+            cx.effect(move |cx| host.get(cx), move |cx, n| if n > 0 { list.push(cx.ctx(), Notification::info(Text::fixed("Saved")).autohide(Some(1000.0))); });
             toaster(list)
         });
         push.set(1);

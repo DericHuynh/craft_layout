@@ -25,7 +25,7 @@ fn row17_mute_and_its_indicator_without_an_event_type() {
         let muted = cx.input(false);
         row().gap_2()
             .child(Button::new(Text::fixed("Mute")).id(Ids::Mute).selected(move |cx| cx[muted]).on_click(move |cx| cx[muted] = !cx[muted]))
-            .child(text(move |cx| String::from(if cx[muted] { "Muted" } else { "Sound on" })).id(Ids::Indicator))
+            .child(text(move |cx| Text::data(String::from(if cx[muted] { "Muted" } else { "Sound on" }))).id(Ids::Indicator))
             .into()
     });
     assert_eq!(app.text(Ids::Indicator), "Sound on");
@@ -104,7 +104,7 @@ fn row19_closing_a_timeline_cancels_its_page_load() {
                 d.set(d.get() + 1);
                 cx.ctx()[pages] = page;
             });
-            column().id(Ids::Panel).child(text(move |cx| format!("{} pages", cx[pages]))).into()
+            column().id(Ids::Panel).child(text(move |cx| Text::data(format!("{} pages", cx[pages])))).into()
         }))
         .into());
     app.advance(200.0);
@@ -133,7 +133,7 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
             let opened = row.cx.input(0u32);
             rx::row().id(Ids::Row(id))
                 .child(TextInput::new(records[id as usize]).id(Ids::Field(id)))
-                .child(Button::new(Text::fixed("+")).id(Ids::Count(id)).label_with(move |cx| format!("{}", cx[opened])).on_click(move |cx| cx.ctx()[opened] += 1))
+                .child(Button::new(Text::fixed("+")).id(Ids::Count(id)).label_with(move |cx| Text::data(format!("{}", cx[opened]))).on_click(move |cx| cx.ctx()[opened] += 1))
                 .into()
         })).into()
     });
@@ -165,7 +165,7 @@ fn row21_one_badge_change_costs_one_row() {
         column().children((0..100u32).map(|i| {
             let r = r.clone();
             rx::row().h(px(28.0)).gap_2().child(label(Text::data(&format!("Row {i}"))))
-                .child(text(move |cx| { r.set(r.get() + 1); format!("{}", cx[cells[i as usize]]) }).id(Ids::Badge(i)))
+                .child(text(move |cx| Text::data({ r.set(r.get() + 1); format!("{}", cx[cells[i as usize]]) })).id(Ids::Badge(i)))
         })).into()
     });
     app.frame();
@@ -224,7 +224,7 @@ fn row23_editing_a_field_while_its_save_is_in_flight_is_safe() {
                     cx.ctx()[status] = if saved == now { format!("saved {saved}") } else { format!("saved {saved}; {now} unsaved") };
                 });
             }))
-            .child(text(move |cx| cx[status].clone()).id(Ids::Status))
+            .child(text(move |cx| Text::data(cx[status].clone())).id(Ids::Status))
             .into()
     });
     app.click(Ids::Save);
@@ -262,7 +262,7 @@ fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
     }
     let mut app = Harness::rx(600.0, 400.0, |_| env::provide(Shared, Some(Answer(HostCell::new(None))), |_| row()
         .child(column().child(keypad(6)))
-        .child(view(|cx| { let out = env::get(cx.ctx(), Shared).expect("provided").0; text(move |cx| out.get(cx).map_or(String::from("–"), |v| v.to_string())).id(Ids::Result).into() }))
+        .child(view(|cx| { let out = env::get(cx.ctx(), Shared).expect("provided").0; text(move |cx| Text::data(out.get(cx).map_or(String::from("–"), |v| v.to_string()))).id(Ids::Result).into() }))
         .into()));
     app.click(Ids::Run);
     app.advance(100.0);
@@ -283,7 +283,7 @@ fn row26_a_late_completion_after_the_panel_is_removed_is_dropped() {
         let hits = cx.input(0u32);
         let (d, g) = (d.clone(), g.clone());
         cx.task(on_worker(move || { while !*g.lock().unwrap() { std::thread::sleep(std::time::Duration::from_millis(2)); } 12u32 }), move |cx, n| { d.set(d.get() + 1); cx.ctx()[hits] = n; });
-        column().id(Ids::Panel).child(text(move |cx| format!("{} hits", cx[hits]))).into()
+        column().id(Ids::Panel).child(text(move |cx| Text::data(format!("{} hits", cx[hits])))).into()
     })).into());
     shown.set(false);
     app.frame();
@@ -307,7 +307,7 @@ fn row27_a_blocking_service_on_a_worker_leaves_the_ui_responsive() {
         column()
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Menu")).id(Ids::Menu)).menu(|m| m.item(Text::fixed("Open"), |_| {})).id(Ids::Item))
             .child(TextInput::new(draft).id(Ids::Field0))
-            .child(text(move |cx| format!("{}|{}", cx[result], cx[draft])).id(Ids::Status))
+            .child(text(move |cx| Text::data(format!("{}|{}", cx[result], cx[draft]))).id(Ids::Status))
             .into()
     });
     app.click(Ids::Menu);
@@ -385,7 +385,7 @@ fn row29_a_command_runs_without_a_window_and_from_the_toolbar() {
         let doc = cx.input(Doc { text: String::from("toolbar text"), words: 2 });
         column()
             .child(Button::new(Text::fixed("Uppercase")).id(Ids::Run).on_click(move |cx| uppercase(&mut cx.ctx()[doc])))
-            .child(text(move |cx| cx[doc].text.clone()).id(Ids::Result))
+            .child(text(move |cx| Text::data(cx[doc].text.clone())).id(Ids::Result))
             .into()
     });
     app.click(Ids::Run);

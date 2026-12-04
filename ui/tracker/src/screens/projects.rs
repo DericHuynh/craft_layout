@@ -29,11 +29,11 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
             let project = *item.key();
             let open = cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| i.project == project && i.status != Status::Done).count());
             row().id(Ids::ProjectRow(project)).gap_4().p_4().rounded_lg().border_1().border_color(ColorToken::Border)
-                .child(text(move |cx| cx[item].key.clone()).font_bold().w(px(48.0)))
+                .child(text(move |cx| craft_ui::rx::Text::data(cx[item].key.clone())).font_bold().w(px(48.0)))
                 .item(column()
-                    .child(text(move |cx| cx[item].name.clone()).font_semibold())
-                    .child(text(move |cx| cx[item].description.clone()).text_sm().text_color(ColorToken::MutedForeground)), |it| it.flex_1())
-                .child(text(move |cx| format!("{} open", cx[open])).text_sm())
+                    .child(text(move |cx| craft_ui::rx::Text::data(cx[item].name.clone())).font_semibold())
+                    .child(text(move |cx| craft_ui::rx::Text::data(cx[item].description.clone())).text_sm().text_color(ColorToken::MutedForeground)), |it| it.flex_1())
+                .child(text(move |cx| craft_ui::rx::Text::data(format!("{} open", cx[open]))).text_sm())
                 .into()
         }))
         .child(Dialog::new(creating)
@@ -42,7 +42,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
                 column().gap_3()
                     .child(Field::new(Text::fixed("Name"), TextInput::new(name)).id(Ids::ProjectName))
                     .child(Field::new(Text::fixed("Key"), TextInput::new(key).placeholder(Text::fixed("ABC"))).description(Text::fixed("Three capital letters, used in issue ids")).id(Ids::ProjectKey))
-                    .child(text(move |cx| cx[problem].unwrap_or_default().to_string()).id(Ids::ProjectError).text_sm().text_color(ColorToken::Danger))
+                    .child(text(move |cx| craft_ui::rx::Text::data(cx[problem].unwrap_or_default().to_string())).id(Ids::ProjectError).text_sm().text_color(ColorToken::Danger))
                     .into()
             })
             .footer(move |_| {
@@ -56,7 +56,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
                         cx[name].clear();
                         cx[key].clear();
                         cx[creating] = false;
-                        toasts.push(cx.ctx(), Notification::new(message));
+                        toasts.push(cx.ctx(), Notification::new(craft_ui::rx::Text::data(message)));
                     }))
                     .into()
             }))

@@ -26,7 +26,7 @@ fn a_self_feeding_effect_cannot_hang_a_settle() {
         let h = Harness::rx(100.0, 100.0, |cx| {
             let n = cx.input(0u64);
             cx.effect(move |cx| cx[n], move |cx, v| cx[n] = v + 1);
-            text(move |cx| cx[n].to_string()).id(Ids::N).into()
+            text(move |cx| Text::data(cx[n].to_string())).id(Ids::N).into()
         });
         settle();
         done.send(h.text(Ids::N).parse::<u64>().unwrap_or(0)).unwrap();
@@ -41,7 +41,7 @@ fn an_effect_that_converges_settles() {
     let h = Harness::rx(100.0, 100.0, |cx| {
         let n = cx.input(0);
         cx.effect(move |cx| cx[n], move |cx, v| if v < 10 { cx[n] = v + 1 });
-        text(move |cx| cx[n].to_string()).id(Ids::N).into()
+        text(move |cx| Text::data(cx[n].to_string())).id(Ids::N).into()
     });
     settle();
     assert_eq!(h.text(Ids::N), "10");
@@ -58,7 +58,7 @@ fn repeated_keys_keep_their_own_rows() {
             .child(column().id(Ids::L).child(for_each(move |cx| cx[items].clone()).key(|x: &i32| *x).row(move |row| {
                 counted.set(counted.get() + 1);
                 let item = row.item;
-                text(move |cx| cx[item].to_string()).into()
+                text(move |cx| Text::data(cx[item].to_string())).into()
             })))
             .child(button().id(Ids::Add).on_click(move |cx| cx[items] = vec![2, 1, 1, 1]).child(Text::fixed("go")))
             .into()

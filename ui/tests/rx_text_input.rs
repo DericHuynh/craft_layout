@@ -22,7 +22,7 @@ fn field(initial: &'static str) -> WebApp {
         let value = cx.input(String::from(initial));
         column().id(Ids::Root).p_4()
             .child(TextInput::new(value).placeholder(Text::fixed("Your name")).id(Ids::Field))
-            .child(div().id(Ids::Value).child(text(move |cx| cx[value].clone())))
+            .child(div().id(Ids::Value).child(text(move |cx| Text::data(cx[value].clone()))))
             .into()
     });
     web.frame(16.0);
@@ -101,7 +101,7 @@ fn enter_commits_an_open_composition_before_submitting() {
         let value = cx.input(String::new());
         column().id(Ids::Root).p_4()
             .child(TextInput::new(value).id(Ids::Field).on_submit(move |cx| { s.borrow_mut().push(cx[value].clone()); cx[value] = String::new(); }))
-            .child(div().id(Ids::Value).child(text(move |cx| cx[value].clone())))
+            .child(div().id(Ids::Value).child(text(move |cx| Text::data(cx[value].clone()))))
             .into()
     });
     web.frame(16.0);
@@ -158,7 +158,7 @@ fn a_number_field_takes_a_composed_number() {
         cx.effect(move |cx| cx[amount], move |_, v| s.set(v));
         column().p_4().gap_2()
             .child(NumberInput::new(amount).label(Text::fixed("Amount")).id(Ids::Field))
-            .child(div().id(Ids::Value).child(text(|_| String::from("elsewhere"))))
+            .child(div().id(Ids::Value).child(text(|_| Text::data(String::from("elsewhere")))))
             .into()
     });
     web.frame(16.0);
@@ -178,7 +178,7 @@ fn a_select_search_takes_a_composed_query() {
         let value = cx.input(None::<&'static str>);
         column().p_4().gap_2()
             .child(Select::new(value).id(Ids::Field).items(vec!["Apple", "Banana", "Cherry", "Durian", "Elderberry"]).placeholder(Text::fixed("Pick a fruit")).searchable(true))
-            .child(div().id(Ids::Value).child(text(move |cx| format!("{:?}", cx[value]))))
+            .child(div().id(Ids::Value).child(text(move |cx| Text::data(format!("{:?}", cx[value])))))
             .into()
     });
     web.frame(16.0);

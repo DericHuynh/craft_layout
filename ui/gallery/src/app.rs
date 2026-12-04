@@ -2,7 +2,6 @@
 //! and the page that is showing.
 
 use crate::pages::{self, Density, Task};
-use crate::ui::t;
 use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
@@ -169,10 +168,10 @@ fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, V
             })
             .child(rx::icon(this.icon()).size(px(16.0)))
             // In the strip, a label keeps to one line.
-            .item(rx::div().style_with(move |cx, s| if cx[narrow] { s.text_no_wrap() } else { s }).child(rx::msg(this.title())), |it| it.flex_1());
+            .item(rx::div().style_with(move |cx, s| if cx[narrow] { s.text_no_wrap() } else { s }).child(rx::label(this.title())), |it| it.flex_1());
         if this == Page::Tasks {
             link = link.child(rx::div().px_1p5().rounded_full().bg(colors().muted).text_xs().font_semibold().text_color(colors().muted_foreground)
-                .child(rx::text(move |cx| t(ShellMsg::Count(cx[tasks].iter().filter(|task| !task.done).count())))));
+                .child(rx::text(move |cx| ShellMsg::Count(cx[tasks].iter().filter(|task| !task.done).count()))));
         }
         list = list.child(link);
     }
@@ -197,7 +196,7 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
                 .pb_4()
                 .style_with(move |cx, s| if cx[narrow] { s.pb_0() } else { s })
                 .child(rx::row().size_8().rounded_lg().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).items_center().justify_center().child(rx::icon(IconName::Palette).size(px(16.0)).text_color(rgb(0xffffff))))
-                .child(rx::div().child(rx::div().text_sm().font_bold().child(rx::msg(ShellMsg::Product))).child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::msg(ShellMsg::PatternGallery)))),
+                .child(rx::div().child(rx::div().text_sm().font_bold().child(rx::label(ShellMsg::Product))).child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery)))),
         )
         // The pages: a list down the sidebar, or, in the top bar, a strip
         // on a line of its own after the settings, scrolling sideways.
@@ -220,6 +219,6 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
 fn setting<'b>(label: ShellMsg, control: impl rx::IntoView<'b>, narrow: &'b rx::Derived<'static, bool>) -> rx::Element<'b> {
     rx::row().items_center().justify_between().px_2()
         .style_with(move |cx, s| if cx[narrow] { s.px_0() } else { s })
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s }).child(rx::msg(label)))
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s }).child(rx::label(label)))
         .child(control)
 }

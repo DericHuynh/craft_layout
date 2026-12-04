@@ -24,7 +24,7 @@ fn field(initial: &str, width: f32) -> WebApp {
         let value = cx.input(initial);
         column().p(px(40.0)).gap_2()
             .child(column().w(px(width)).child(TextInput::new(value).id(Ids::Field)))
-            .child(text(move |cx| cx[value].clone()).id(Ids::Value))
+            .child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value))
             .into()
     });
     web.frame(0.0);
@@ -164,11 +164,10 @@ impl craft_ui::strings::Strings<Game> for French {
 /// translation shows its key under the identity locale (the diagnostic).
 #[test]
 fn row48_a_colored_name_moved_by_translation_keeps_its_color() {
-    use craft_ui::view::span;
     let red = rgb(0xdc2626);
     for (n, expect) in [(0u32, "0 joueur : Ana a rejoint"), (1, "1 joueur : Ana a rejoint"), (7, "7 joueurs : Ana a rejoint")] {
         let app = Harness::rx(600.0, 100.0, move |_| env::refine(env::Messages::<Game>::KEY, French, move |_|
-            craft_ui::rx::msg_styled(Game::Joined(String::from("Ana"), n), [(0, span("").text_color(red))]).id(Ids::Name).into()));
+            label(Text::from(Game::Joined(String::from("Ana"), n)).style_arg(0, |name| name.text_color(red))).id(Ids::Name).into()));
         assert_eq!(app.text(Ids::Name), expect);
         // The red glyphs are the name's, wherever the translation put it.
         let scene = app.paint();
@@ -180,7 +179,7 @@ fn row48_a_colored_name_moved_by_translation_keeps_its_color() {
         assert!(reds.iter().all(|x| *x > 30.0), "the name comes after the count, where French puts it (English starts with it): {reds:?}");
     }
     env::set(env::Locale, craft_ui::strings::Locale::Identity);
-    let app = Harness::rx(600.0, 100.0, |_| craft_ui::rx::msg(Game::Joined(String::from("Ana"), 2)).id(Ids::Name).into());
+    let app = Harness::rx(600.0, 100.0, |_| craft_ui::rx::label(Game::Joined(String::from("Ana"), 2)).id(Ids::Name).into());
     assert_eq!(app.text(Ids::Name), "⟦Game::Joined(\"Ana\", 2)⟧", "the identity locale names the message, for finding what is untranslated");
     env::set(env::Locale, craft_ui::strings::Locale::default());
 }
@@ -234,7 +233,7 @@ fn outline<'b>(cx: &mut Ui<'b>, rows: u32, cells: bool) -> View<'b> {
             let next = (at as i64 + step).clamp(0, rows as i64 - 1) as u32;
             if handle.focus(cx.ctx(), &next) { event.stop_propagation(); }
         }).child(list))
-        .child(text(move |cx| cx[values][5].clone()).id(Ids::Value))
+        .child(text(move |cx| Text::data(cx[values][5].clone())).id(Ids::Value))
         .into()
 }
 
@@ -343,8 +342,8 @@ fn row53_a_launcher_search_is_heard_without_looking() {
                 }
                 event.stop_propagation();
             }).child(TextInput::new(query).label(Text::fixed("Search files")).id(Ids::Field)))
-            .child(text(move |cx| match results(cx).len() { 0 if cx[query].is_empty() => String::new(), 0 => String::from("No results"), 1 => String::from("1 result"), n => format!("{n} results") }).live())
-            .child(text(move |cx| { let r = results(cx); r.get(cx[selected]).map_or(String::new(), |f| format!("{f}, {} of {}", cx[selected] + 1, r.len())) }).live())
+            .child(text(move |cx| Text::data(match results(cx).len() { 0 if cx[query].is_empty() => String::new(), 0 => String::from("No results"), 1 => String::from("1 result"), n => format!("{n} results") })).live())
+            .child(text(move |cx| Text::data({ let r = results(cx); r.get(cx[selected]).map_or(String::new(), |f| format!("{f}, {} of {}", cx[selected] + 1, r.len())) })).live())
             .into()
     });
     app.click(Ids::Field);

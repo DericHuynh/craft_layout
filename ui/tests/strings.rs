@@ -201,7 +201,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     // A cell: the checkbox writes it.
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let agreed = cx.input(false);
-        column().child(Checkbox::new(agreed).id(Ids::Agree).label(Text::fixed("Agree"))).child(text(move |cx| format!("{}", cx[agreed])).id(Shown::Value)).into()
+        column().child(Checkbox::new(agreed).id(Ids::Agree).label(Text::fixed("Agree"))).child(text(move |cx| Text::data(format!("{}", cx[agreed]))).id(Shown::Value)).into()
     });
     app.click(Ids::Agree);
     assert_eq!(app.text(Shown::Value), "true");
@@ -212,7 +212,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
         let settings = cx.input(Settings::default());
         column()
             .child(Checkbox::new(Binding::split(move |cx| cx[settings].agreed, move |cx, v| cx[settings].agreed = v)).id(Ids::Agree).label(Text::fixed("Agree")))
-            .child(text(move |cx| format!("{}", cx[settings].agreed)).id(Shown::Value))
+            .child(text(move |cx| Text::data(format!("{}", cx[settings].agreed))).id(Shown::Value))
             .into()
     });
     app.click(Ids::Agree);
@@ -224,7 +224,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
         let asked = cx.input(None::<bool>);
         column()
             .child(Checkbox::new(Binding::split(|_| false, move |cx, v| cx[asked] = Some(v))).id(Ids::Agree).label(Text::fixed("Agree")))
-            .child(text(move |cx| format!("{:?}", cx[asked])).id(Shown::Value))
+            .child(text(move |cx| Text::data(format!("{:?}", cx[asked]))).id(Shown::Value))
             .into()
     });
     app.click(Ids::Agree);
@@ -256,8 +256,8 @@ impl craft_ui::components::IconKey for AppIcon {
         "M3 3h18v18H3z"
     }
 
-    fn label(&self) -> craft_ui::view::TextSource<'static> {
-        craft_ui::view::msg(AppIconMsg::Logo)
+    fn label(&self) -> Text {
+        AppIconMsg::Logo.into()
     }
 }
 

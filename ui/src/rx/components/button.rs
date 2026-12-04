@@ -44,7 +44,7 @@ pub struct Button<'b> {
     /// While it holds: a spinner in place of the icon, and not clickable.
     loading: Option<super::Prop<'b, bool>>,
     /// A label that follows cells.
-    label_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>,
+    label_with: Option<Box<dyn Fn(&Ctx) -> crate::rx::Text + 'b>>,
     variant: ButtonVariant,
     outline: bool,
     size: Size,
@@ -80,7 +80,7 @@ impl<'b> Button<'b> {
     /// tooltip. An icon button with a fixed name is
     /// [`icon_only`](Self::icon_only).
     #[track_caller]
-    pub fn blank() -> Self { Button::new(crate::rx::Text::resolved("")) }
+    pub fn blank() -> Self { Button::new(crate::rx::Text::default()) }
     /// An icon button, named by `message`: its accessible name and its
     /// tooltip (`Button::icon_only(IconName::Undo, EditMsg::Undo)`).
     #[track_caller]
@@ -97,8 +97,8 @@ impl<'b> Button<'b> {
     /// While `f` holds, a spinner in place of its icon, and it does not
     /// click (an action in flight).
     pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(super::Prop::Rule(Box::new(f))); self }
-    /// A label that follows cells: `label_with(|cx| t(if cx[more] { Less } else { More }))`.
-    pub fn label_with(mut self, f: impl Fn(&Ctx) -> String + 'b) -> Self { self.label_with = Some(Box::new(f)); self }
+    /// A label that follows cells: `label_with(|cx| if cx[more] { M::Less } else { M::More })`.
+    pub fn label_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx) -> T + 'b) -> Self { self.label_with = Some(Box::new(move |cx| f(cx).into())); self }
     /// A chevron after the label: the button opens a menu.
     pub fn dropdown_caret(mut self) -> Self { self.caret = true; self }
     /// A tooltip, shown after the hover delay; an icon button's name.
@@ -144,7 +144,7 @@ impl<'b> From<Button<'b>> for View<'b> {
                 })
                 .state(State::Disabled, off)
                 .state(State::Selected, move |cx| selected.holds(cx));
-            let icon_name = icon.as_ref().map(|g| g.label.text_and_key());
+            let icon_name = icon.as_ref().map(|g| g.label.clone());
             let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
             let spinning = loading.0.is_some();
             if spinning { root = root.child(crate::rx::show(move |cx| loading.holds(cx)).then(|_| spinner().into())); }
@@ -158,7 +158,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             // An icon button always has a name: its tooltip's, else its icon's.
             match (icon_only, &tooltip, icon_name) {
                 (true, Some(tip), _) => root = root.aria_label(tip.clone()),
-                (true, None, Some((name, key))) => { root = root.aria_label(crate::rx::Text::resolved(&crate::strings::strip_isolates(&name).0)); root.semantics_part().label_message = key; }
+                (true, None, Some(name)) => root = root.aria_label(name),
                 _ => {}
             }
             root.style.refine(&style);

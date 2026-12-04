@@ -65,7 +65,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
         // The work is a stack: pushed last to first, mounted first to last.
         Inner::Many(views) => for view in views.into_iter().rev() { work.push(Work::Mount(view, parent)) },
         Inner::Element(element) => {
-            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, origin, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
+            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
             use super::element::{Drawing, Overlay, Scrolling, Semantics};
             // Several reactive styles: each its own rule, computing what it
             // changes, so a change runs only the rules that read it; the
@@ -79,7 +79,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             let Semantics { role, label, label_message, description, live, href, value, value_text } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset } = scrolling.map(|p| *p).unwrap_or_default();
-            let Drawing { icon, image, canvas, spans } = drawing.map(|p| *p).unwrap_or_default();
+            let Drawing { icon, image, canvas } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
             let layout = crate::style::scoped_layout();
@@ -106,15 +106,35 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 graph::with(|graph| graph.tools.made_at.insert(el, made_at));
             }
             if let Some(f) = text {
-                cx.effect(move |cx| f(cx), move |_, s| graph::send(Command::Text(el, ElementText::Owned(s))));
-            }
-            if let Some(spans) = spans {
-                // Resolved under the theme; again when it changes.
-                let spans: &'b Vec<crate::view::SpanRange> = cx.alloc(spans);
+                // Run where it was built: a message is in the subtree's
+                // strings, a run's color in its theme, each time it runs.
+                let f = super::context::rule(f);
                 let own = subtree_theme();
-                cx.rule_effect(move |cx| super::env::track(cx, super::env::Env::Theme), move |_, _| {
-                    let theme = own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
-                    graph::send(Command::TextSpans(el, spans.iter().map(|span| span.resolve(&theme)).collect()));
+                // What it last sent: runs to clear, a key to clear (a key it
+                // did not set is an `aria_label`'s, and stays).
+                let had: &'b core::cell::Cell<(bool, bool)> = cx.alloc(core::cell::Cell::new((false, false)));
+                cx.effect(move |cx| {
+                    let text = f(cx);
+                    // Runs' colors follow the theme (its version is part of
+                    // what changes); plain words do not.
+                    let theme = if text.runs().is_empty() { 0 } else { super::env::track(cx, super::env::Env::Theme) };
+                    (text, theme)
+                }, move |_, (text, _)| {
+                    graph::send(Command::Text(el, ElementText::Owned(text.shown())));
+                    let (had_runs, had_key) = had.get();
+                    if !text.runs().is_empty() || had_runs {
+                        let theme = own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
+                        graph::send(Command::TextSpans(el, text.runs().iter().map(|run| run.resolve(&theme)).collect()));
+                    }
+                    let (key, origin) = (text.key(), text.origin());
+                    had.set((!text.runs().is_empty(), key.is_some()));
+                    graph::with(|graph| if let Some(data) = graph.data_mut(el) {
+                        let extra = data.extra_mut();
+                        if key.is_some() || had_key {
+                            extra.semantics.get_or_insert_with(Default::default).label_message = key;
+                        }
+                        extra.text_origin = Some(origin);
+                    });
                 });
             }
             if names.iter().any(Option::is_some) {
@@ -170,14 +190,6 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 graph::send(Command::Layers(el, layers));
             }
             let conditions: Vec<StyleRefinement> = conditions.into_iter().map(|(_, r)| r).collect();
-            if let Some(key) = message {
-                graph::with(|graph| if let Some(data) = graph.data_mut(el) {
-                    data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = Some(key);
-                });
-            }
-            if let Some(origin) = origin {
-                graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().text_origin = Some(origin); });
-            }
             // Whether its style follows the window's theme: it uses a token
             // (a subtree theme is built over the window's, so it follows too).
             let themed = base.uses_theme() || !reactive.is_empty();
@@ -305,7 +317,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 cx.rule_effect(move |cx| f(cx), move |_, v| graph::send(Command::Value(el, v)));
             }
             if let Some(f) = value_text {
-                cx.rule_effect(move |cx| f(cx), move |_, text| graph::send(Command::ValueText(el, crate::graph::ElementText::Owned(text))));
+                let f = super::context::rule(f);
+                cx.rule_effect(move |cx| f(cx), move |_, text| graph::send(Command::ValueText(el, crate::graph::ElementText::Owned(text.into_words()))));
             }
             if let Some(f) = inert {
                 cx.rule_effect(move |cx| f(cx), move |_, on| graph::send(Command::Inert(el, on)));

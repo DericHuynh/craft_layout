@@ -33,7 +33,7 @@ fn row100_a_settings_panel_in_familiar_utility_names() {
             .child(TextInput::new(name).label(Text::fixed("Display name")))
             .child(Switch::new(dark).label(Text::fixed("Dark mode")))
             .child(Button::new(Text::fixed("Save")).primary().id(Ids::Save).on_click(move |cx| { let cx = cx.ctx(); cx[status] = save_settings(cx[dark], &cx[name]); }))
-            .child(text(move |cx| cx[status].clone()).id(Ids::Status).text_sm())
+            .child(text(move |cx| Text::data(cx[status].clone())).id(Ids::Status).text_sm())
             .into()
     });
     app.click("Dark mode").click(Ids::Save);
@@ -114,7 +114,7 @@ fn row107_newer_queries_cancel_older_ones_and_stale_answers_never_land() {
         let results = cx.resource(move |cx| cx[query].clone(), move |q| Request { server: s.clone(), query: q, done: false });
         column()
             .child(TextInput::new(query).label(Text::fixed("Search")).id(Ids::Query))
-            .child(text(move |cx| cx[results.value].clone().unwrap_or_default()).id(Ids::Result))
+            .child(text(move |cx| Text::data(cx[results.value].clone().unwrap_or_default())).id(Ids::Result))
             .into()
     });
     app.click(Ids::Query);
@@ -153,7 +153,7 @@ fn row101_the_ui_and_the_server_share_one_domain_type() {
         let input = cx.input(String::new());
         column()
             .child(TextInput::new(input).label(Text::fixed("Order")).id(Ids::Query))
-            .child(text(move |cx| match OrderId::parse(&cx[input]) { Ok(id) => server_lookup(id), Err(e) => e }).id(Ids::Result))
+            .child(text(move |cx| Text::data(match OrderId::parse(&cx[input]) { Ok(id) => server_lookup(id), Err(e) => e })).id(Ids::Result))
             .into()
     });
     app.click(Ids::Query).type_text("ORD-42");

@@ -34,7 +34,7 @@ fn a_row_index_follows_its_place() {
         column().child(for_each(move |cx| l.get(cx)).key(|n| *n).row(move |Row { cx, item, index, .. }| {
             let id = *cx.ctx().untracked(item);
             let r = r.clone();
-            text(move |cx| { r.set(r.get() + 1); format!("{}. {}", cx[index] + 1, id) }).id(Ids::Row(id)).into()
+            text(move |cx| Text::data({ r.set(r.get() + 1); format!("{}. {}", cx[index] + 1, id) })).id(Ids::Row(id)).into()
         })).into()
     });
     assert_eq!(app.text(Ids::Row(30)), "3. 30");
@@ -84,8 +84,8 @@ fn errored_shows_a_failure_and_recovers() {
             craft_ui::tasks::sleep(10.0).await;
             if n == 0 { Err(String::from("offline")) } else { Ok(format!("data {n}")) }
         });
-        column().child(show(move |cx| cx[result.value].clone().unwrap_or(Ok(String::from("…")))).then(|Row { item, .. }| text(move |cx| cx[item].clone()).id(Ids::Shown).into()).otherwise(move |Row { item, .. }| column()
-                .child(text(move |cx| format!("failed: {}", cx[item])).id(Ids::Fail))
+        column().child(show(move |cx| cx[result.value].clone().unwrap_or(Ok(String::from("…")))).then(|Row { item, .. }| text(move |cx| Text::data(cx[item].clone())).id(Ids::Shown).into()).otherwise(move |Row { item, .. }| column()
+                .child(text(move |cx| Text::data(format!("failed: {}", cx[item]))).id(Ids::Fail))
                 .child(Button::new(Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
                 .into())).into()
     });
@@ -130,7 +130,7 @@ fn an_action_shows_its_optimistic_value_until_the_reload_lands() {
         let shown = cx.optimistic(move |cx| cx[todos.value].clone().unwrap_or_default());
         cx.effect(move |cx| cx[shown].len(), move |_, n| log.borrow_mut().push(n));
         column()
-            .child(text(move |cx| cx[shown].len().to_string()).id(Ids::Count))
+            .child(text(move |cx| Text::data(cx[shown].len().to_string())).id(Ids::Count))
             .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| {
                 let srv = srv.clone();
                 cx.action(move |cx| {

@@ -29,7 +29,7 @@ fn the_offset_cell_follows_scrolling_and_writing_it_scrolls_clamped() {
                     if i == 60 { el = el.bounds_in_content(target); }
                     el.into()
                 })))
-            .child(div().id(Ids::Offset).child(text(move |cx| format!("{}", cx[offset].1))))
+            .child(div().id(Ids::Offset).child(text(move |cx| Text::data(format!("{}", cx[offset].1)))))
             // Scroll-to-item (sheet row 35) is a write of the item's place
             // in the content.
             .child(Button::new(Text::fixed("Jump to 60")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, cx[target].y)))
@@ -114,7 +114,7 @@ fn a_layout_reads_its_size_as_a_cell() {
             .style_with(move |cx, s| if cx[wide] { s.flex_row() } else { s })
             .child(div().w(px(100.0)).h(px(40.0)).child(rx::label(Text::fixed("Avatar"))))
             .child(div().w(px(100.0)).h(px(40.0)).child(rx::label(Text::fixed("Name"))))
-            .child(div().id(Card::Mode).child(text(move |cx| String::from(if cx[wide] { "wide" } else { "narrow" }))))
+            .child(div().id(Card::Mode).child(text(move |cx| Text::data(String::from(if cx[wide] { "wide" } else { "narrow" })))))
             .into()
     })).into());
     assert_eq!(app.text(Card::Mode), "wide");

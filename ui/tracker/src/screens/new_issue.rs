@@ -17,7 +17,7 @@ pub fn dialog<'b>(store: &'b Store<'b>, open: &'b Input<'static, bool>, toasts: 
             .content(move |_| {
                 column().gap_3()
                     .child(Field::new(Text::fixed("Title"), TextInput::new(title).placeholder(Text::fixed("What needs doing?"))).id(Ids::NewTitle))
-                    .child(Select::labeled(project, move |cx, id| cx.get(store.projects, id).map(|p| p.name.clone()).unwrap_or_default())
+                    .child(Select::labeled(project, move |cx, id| Text::data(cx.get(store.projects, id).map(|p| p.name.clone()).unwrap_or_default()))
                         .items_with(move |cx| cx.keys(store.projects).copied().collect())
                         .placeholder(Text::fixed("Project"))
                         .id(Ids::NewProjectPick))
@@ -36,7 +36,7 @@ pub fn dialog<'b>(store: &'b Store<'b>, open: &'b Input<'static, bool>, toasts: 
                             cx.ctx().insert(store.issues, id, issue);
                             cx[title].clear();
                             cx[open] = false;
-                            toasts.push(cx.ctx(), Notification::new(format!("Created issue #{id}")));
+                            toasts.push(cx.ctx(), Notification::new(craft_ui::rx::Text::data(format!("Created issue #{id}"))));
                             go(cx, store, Route::Issue(id));
                         }))
                     .into()

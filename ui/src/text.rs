@@ -77,7 +77,7 @@ impl Default for TextFormat {
 }
 
 /// What a run of a rich text sets apart from its element's style
-/// ([`text_spans`](crate::view::text_spans)). An unset field follows the
+/// ([`Text::spans`](crate::rx::Text::spans)). An unset field follows the
 /// element.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct SpanStyle {

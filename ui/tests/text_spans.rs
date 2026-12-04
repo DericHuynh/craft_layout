@@ -41,7 +41,7 @@ const RED: Rgba = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
 #[test]
 fn a_bold_run_takes_its_own_font_and_widens_the_text() {
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
-        .child(text_spans([span("Deploy "), span("failed").font_bold(), span(" today")]).id(Ids::T))
+        .child(label([span(Text::fixed("Deploy ")), span(Text::fixed("failed")).font_bold(), span(Text::fixed(" today"))]).id(Ids::T))
         .child(label(Text::fixed("Deploy failed today")).id(Ids::Plain))
         .into());
     let (runs, _) = painted(&app);
@@ -61,7 +61,7 @@ fn a_bold_run_takes_its_own_font_and_widens_the_text() {
 #[test]
 fn a_colored_run_paints_its_glyphs_in_its_color() {
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
-        .child(text_spans([span("3 of 5 checks "), span("failed").text_color(RED)]).id(Ids::T))
+        .child(label([span(Text::fixed("3 of 5 checks ")), span(Text::fixed("failed")).text_color(RED)]).id(Ids::T))
         .into());
     let (runs, _) = painted(&app);
     assert_eq!(runs.len(), 2);
@@ -78,7 +78,7 @@ fn a_colored_run_paints_its_glyphs_in_its_color() {
 #[test]
 fn a_decoration_lies_under_its_run_only() {
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
-        .child(text_spans([span("See "), span("the report").underline().text_color(RED), span(" and "), span("old").line_through()]).id(Ids::T))
+        .child(label([span(Text::fixed("See ")), span(Text::fixed("the report")).underline().text_color(RED), span(Text::fixed(" and ")), span(Text::fixed("old")).line_through()]).id(Ids::T))
         .into());
     let (runs, quads) = painted(&app);
     assert_eq!(runs.iter().map(|run| run.count).collect::<Vec<_>>(), [4, 10, 8]);
@@ -100,7 +100,7 @@ fn runs_break_into_lines_as_one_text() {
     // Wide enough for "aaaa bbbb" but not for the third word: the break
     // falls inside the bold run, which then paints on both lines.
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
-        .child(text_spans([span("aaaa "), span("bbbb cccc").font_bold()]).id(Ids::T).w(px(90.0)))
+        .child(label([span(Text::fixed("aaaa ")), span(Text::fixed("bbbb cccc")).font_bold()]).id(Ids::T).w(px(90.0)))
         .into());
     let (runs, _) = painted(&app);
     // The space the first line ends on hangs unpainted: 13 of 14.
@@ -119,7 +119,7 @@ fn runs_break_into_lines_as_one_text() {
 #[test]
 fn an_italic_run_slants_and_the_element_style_fills_the_rest() {
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
-        .child(text_spans([span("plain "), span("slanted").italic()]).id(Ids::T).font_bold().text_color(RED))
+        .child(label([span(Text::fixed("plain ")), span(Text::fixed("slanted")).italic()]).id(Ids::T).font_bold().text_color(RED))
         .into());
     let (runs, _) = painted(&app);
     assert_eq!(runs.len(), 2);
@@ -133,7 +133,7 @@ fn an_italic_run_slants_and_the_element_style_fills_the_rest() {
 #[test]
 fn a_token_color_follows_the_theme() {
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
-        .child(text_spans([span("status: "), span("failed").text_color(craft_ui::theme::colors().danger)]).id(Ids::T))
+        .child(label([span(Text::fixed("status: ")), span(Text::fixed("failed")).text_color(craft_ui::theme::colors().danger)]).id(Ids::T))
         .into());
     let theme = craft_ui::theme::colors();
     let (before, base) = (painted(&app).0[1].color, painted(&app).0[0].color);

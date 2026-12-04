@@ -106,7 +106,7 @@ impl Graph {
         self.focus.modals.iter().any(|&(el, ..)| path.contains(&el))
     }
 
-    /// The runs of `el`'s text with styles of their own (`text_spans`).
+    /// The runs of `el`'s text with styles of their own (`Text::spans`).
     /// The focusable element arrow navigation moves to from the focused one
     /// in `direction` (`(dx, dy)`, one of the four), inside the nearest
     /// ancestor that navigates by arrows: of the candidates wholly past the

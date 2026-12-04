@@ -3,7 +3,6 @@
 //! caught by `show(..).otherwise(..)` over a `Result`, with a retry, and an optimistic "like".
 
 use craft_ui::tasks::sleep;
-use crate::ui::t;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -79,7 +78,7 @@ struct Person {
 /// A page of people, as a server would send it.
 async fn fetch_people(page: usize) -> Vec<Person> {
     sleep(LATENCY).await;
-    (0..4).map(|i| page * 4 + i).map(|n| Person { name: t(NAMES[n % NAMES.len()].clone()), commits: (n as u32 * 37 + 11) % 400 }).collect()
+    (0..4).map(|i| page * 4 + i).map(|n| Person { name: craft_ui::strings::text(&NAMES[n % NAMES.len()].clone()), commits: (n as u32 * 37 + 11) % 400 }).collect()
 }
 
 /// The page on the new API (`craft_ui::rx`): server state is a resource
@@ -124,7 +123,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(
             rx::row().items_center()
                 .justify_between()
-                .child(caption(rx::text(move |cx| t(M::Page(cx[page] + 1)))))
+                .child(caption(rx::text(move |cx| M::Page(cx[page] + 1))))
                 .child(
                     rx::row().items_center()
                         .gap_2()
@@ -142,7 +141,7 @@ fn person_row<'c>(person: Person, cell: &'c rx::Input<'static, Person>) -> rx::V
         .gap_3()
         .py_1()
         .child(Avatar::new().name(Text::data(&person.name)).with_size(Size::Small))
-        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&person.name)))).child(caption(rx::text(move |cx| t(M::Commits(cx[cell].commits))))), |it| it.flex_1())
+        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&person.name)))).child(caption(rx::text(move |cx| M::Commits(cx[cell].commits)))), |it| it.flex_1())
         .into()
 }
 
@@ -153,21 +152,21 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let attempt = cx.input(1u32);
     let status = cx.resource(move |cx| cx[attempt], |attempt| async move {
         sleep(LATENCY).await;
-        if attempt % 2 == 0 { Err(t(M::ServerError)) } else { Ok(t(M::Succeeded(attempt))) }
+        if attempt % 2 == 0 { Err(Text::from(M::ServerError)) } else { Ok(Text::from(M::Succeeded(attempt))) }
     });
     let value = status.value;
     // A row per case (waiting, succeeded, failed): rebuilt when the case
     // changes, its item following the value within a case.
-    let case = |v: &Option<Result<String, String>>| match v { None => 0u8, Some(Ok(_)) => 1, Some(Err(_)) => 2 };
+    let case = |v: &Option<Result<Text, Text>>| match v { None => 0u8, Some(Ok(_)) => 1, Some(Err(_)) => 2 };
     let body = for_each(move |cx| { let v = cx[value].clone(); vec![(case(&v), v)] }).pairs().row(move |row| {
         match row.cx.ctx()[row.item].clone() {
-            None => rx::row().items_center().gap_2().child(spinner().size(px(14.0))).child(caption(rx::msg(M::Requesting))).into(),
+            None => rx::row().items_center().gap_2().child(spinner().size(px(14.0))).child(caption(rx::label(M::Requesting))).into(),
             Some(Ok(_)) => rx::row().items_center().gap_2()
                 .child(rx::icon(IconName::CircleCheck).size(px(16.0)).text_color(rgb(0x16a34a)))
-                .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => String::new() })))
+                .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => Text::default() })))
                 .into(),
             Some(Err(error)) => rx::div().gap_2()
-                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(Text::data(&error)))))
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(error))))
                 .child(rx::row().child(Button::new(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
                 .into(),
         }
@@ -187,7 +186,7 @@ fn likes<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let shown = cx.input(41u32);
     let saving = cx.input(false);
     card()
-        .child(card_title(M::Optimistic, caption(rx::text(move |cx| t(if cx[saving] { M::Saving } else { M::Saved })))))
+        .child(card_title(M::Optimistic, caption(rx::text(move |cx| if cx[saving] { M::Saving } else { M::Saved }))))
         .child(
             rx::row().items_center()
                 .gap_3()
@@ -196,7 +195,7 @@ fn likes<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                     cx[saving] = true;
                     cx.task(sleep(LATENCY), move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; cx[saving] = false; });
                 }))
-                .child(rx::div().text_xl().font_bold().child(rx::text(move |cx| t(M::Count(cx[shown])))))
+                .child(rx::div().text_xl().font_bold().child(rx::text(move |cx| M::Count(cx[shown]))))
         )
-        .child(caption(rx::msg(M::MovesFirst)))
+        .child(caption(rx::label(M::MovesFirst)))
 }

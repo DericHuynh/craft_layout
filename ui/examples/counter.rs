@@ -51,10 +51,10 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
             row().items_center()
                 .gap_3()
                 .child(step("-", Ids::Dec, -1))
-                .child(text(move |cx| cx[count].to_string()).id(Ids::Value).w(px(48.)).text_2xl().font_bold().text_center())
+                .child(text(move |cx| Text::data(cx[count].to_string())).id(Ids::Value).w(px(48.)).text_2xl().font_bold().text_center())
                 .child(step("+", Ids::Inc, 1)),
         )
-        .child(text(move |cx| format!("doubled: {}", cx[doubled])).text_color(colors().muted_foreground))
+        .child(text(move |cx| Text::data(format!("doubled: {}", cx[doubled]))).text_color(colors().muted_foreground))
         .child(show(move |cx| cx[count] >= 3).then(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::fixed("High score!")).into()))
         .child(show(move |cx| cx[count] < 3).then(|_| label(Text::fixed("Click + three times")).text_xs().text_color(colors().muted_foreground).into()))
         .into()

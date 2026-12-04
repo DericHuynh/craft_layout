@@ -21,7 +21,7 @@ fn ten_thousand_rows_mount_a_window_and_jump_to_a_row() {
         let (offset, tops) = (list.offset, list.tops());
         div()
             .child(Button::new(Text::fixed("jump")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx.cx(), tops, 6000))))
-            .child(div().id(Ids::Offset).child(text(move |cx| format!("{}", cx[offset].1))))
+            .child(div().id(Ids::Offset).child(text(move |cx| Text::data(format!("{}", cx[offset].1)))))
             .child(list)
             .into()
     })).into());

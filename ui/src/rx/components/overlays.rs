@@ -176,7 +176,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 }
                 if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
                 if close_button {
-                    let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::rx::Text::resolved("Close")).focusable().cursor_pointer()
+                    let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
                         .on_click(move |cx| close(cx.ctx(), CloseReason::CloseButton));
@@ -325,8 +325,8 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         AlertVariant::Error => (colors.danger, IconName::CircleX),
     };
     let mut body = div().gap_1().text_sm();
-    if let Some(title) = &n.title { body = body.child(div().font_semibold().child(plain(title))); }
-    body = body.child(div().text_color(colors.muted_foreground).child(plain(&n.message)));
+    if let Some(title) = &n.title { body = body.child(div().font_semibold().child(title.element())); }
+    body = body.child(div().text_color(colors.muted_foreground).child(n.message.element()));
     // Named by its id if it has one, else by its key.
     let part = match n.id { Some(id) => crate::components::ToastId::Named(id), None => crate::components::ToastId::Auto(key) };
     crate::rx::row().part(part).items_start().gap_3().p_4().role(Role::Alert)
@@ -335,7 +335,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
         .child(div().pt_0p5().text_color(color).child(crate::rx::icon(icon)))
         .item(body, |it| it.flex_1())
-        .child(Button::new(crate::rx::Text::resolved(&crate::strings::text(&crate::strings::KitMessage::Close))).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx.ctx(), key)))
+        .child(Button::new(crate::strings::KitMessage::Close).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx.ctx(), key)))
         .into()
 }
 
@@ -417,7 +417,7 @@ pub struct AlertDialog<'b> {
     /// The OK button's text; `None`: the kit's message (`KitMessage::Ok`).
     ok: Option<crate::rx::Text>,
     /// The Cancel button's text; `Some(None)`: no Cancel button.
-    cancel: Option<Option<String>>,
+    cancel: Option<Option<crate::rx::Text>>,
     danger: bool,
     on_ok: Option<Rc<dyn Fn(&mut Ui<'b>) -> bool + 'b>>,
     /// Run when it is cancelled: by Cancel or Escape.
@@ -441,8 +441,10 @@ impl<'b> AlertDialog<'b> {
     /// The OK button in the danger color (a deletion).
     pub fn danger(mut self) -> Self { self.danger = true; self }
     pub fn on_ok(mut self, f: impl Fn(&mut Ui<'b>) -> bool + 'b) -> Self { self.on_ok = Some(Rc::new(f)); self }
-    /// The Cancel button's text; `None`: no Cancel button.
-    pub fn cancel_text(mut self, text: Option<&str>) -> Self { self.cancel = Some(text.map(String::from)); self }
+    /// The Cancel button's text (the kit's "Cancel" by default).
+    pub fn cancel_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.cancel = Some(Some(text.into())); self }
+    /// No Cancel button: OK is the only answer.
+    pub fn no_cancel(mut self) -> Self { self.cancel = Some(None); self }
     /// Run when it is cancelled, by Cancel or Escape.
     pub fn on_cancel(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_cancel = Some(Rc::new(f)); self }
     /// Whether Escape cancels it (it does by default).
@@ -475,7 +477,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
             let (on_cancel, cancel_scope) = (on_cancel.clone(), scope.clone());
             let cancel_button = match &cancel {
                 Some(None) => None,
-                Some(Some(text)) => Some(Button::new(crate::rx::Text::resolved(text))),
+                Some(Some(text)) => Some(Button::new(text.clone())),
                 None => Some(Button::new(crate::strings::KitMessage::Cancel)),
             }.map(|b| b.outline().on_click(move |cx| {
                 if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx.ctx(), s, |cx| f(cx)); }

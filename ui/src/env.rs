@@ -11,8 +11,8 @@
 //! impl EnvKey for Density { type Value = u8; fn default() -> u8 { 1 } }
 //! # #[allow(deprecated)]
 //! let app = Harness::rx(300.0, 200.0, |_| column()
-//!     .child(text(|cx| format!("{}", env::get(cx, Density))))
-//!     .child(env::provide(Density, 3, |_| text(|cx| format!("{}", env::get(cx, Density))).into()))
+//!     .child(text(|cx| Text::data(env::get(cx, Density).to_string())))
+//!     .child(env::provide(Density, 3, |_| text(|cx| Text::data(env::get(cx, Density).to_string())).into()))
 //!     .into());
 //! assert_eq!(app.texts(), ["1", "3"]);
 //! ```

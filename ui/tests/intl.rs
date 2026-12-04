@@ -81,15 +81,15 @@ fn a_german_date_under_english_messages() {
     // under `with_region`, and English beside it.
     let app = Harness::rx(600.0, 200.0, move |_| column().items_start()
         .child(env::provide(env::Region, language!("de"), move |_| column()
-            .child(msg(TaskMsg::Due(day)).id(Ids::A))
-            .child(msg(TaskMsg::Open(Quantity::from(12500u32))).id(Ids::B))
+            .child(label(TaskMsg::Due(day)).id(Ids::A))
+            .child(label(TaskMsg::Open(Quantity::from(12500u32))).id(Ids::B))
             .into()))
         .into());
     assert_eq!(app.text(Ids::A), "Due 01.12.2026");
     assert_eq!(app.text(Ids::B), "12.500 open");
     let app = Harness::rx(600.0, 200.0, move |_| column().items_start()
-        .child(msg(TaskMsg::Due(day)).id(Ids::A))
-        .child(msg(TaskMsg::Open(Quantity::from(12500u32))).id(Ids::B))
+        .child(label(TaskMsg::Due(day)).id(Ids::A))
+        .child(label(TaskMsg::Open(Quantity::from(12500u32))).id(Ids::B))
         .into());
     assert_eq!(app.text(Ids::A), "Due Dec 1, 2026");
     assert_eq!(app.text(Ids::B), "12,500 open");
@@ -139,9 +139,9 @@ fn a_negotiated_chain_falls_back_message_by_message() {
     let app = Harness::rx(600.0, 200.0, move |_| {
         let strings = catalog().negotiate(&[language!("de-CH"), language!("fr")]);
         env::refine(env::Messages::<TaskMsg>::KEY, strings, move |_| env::provide(env::Region, language!("de-CH"), move |_| column().items_start()
-            .child(msg(TaskMsg::Title).id(Ids::A))
-            .child(msg(TaskMsg::Due(day)).id(Ids::B))
-            .child(msg(TaskMsg::Archive).id(Ids::C))
+            .child(label(TaskMsg::Title).id(Ids::A))
+            .child(label(TaskMsg::Due(day)).id(Ids::B))
+            .child(label(TaskMsg::Archive).id(Ids::C))
             .into()))
     });
     // The title from Swiss German, the due date from German (written for
@@ -202,9 +202,9 @@ fn a_message_carries_its_other_texts() {
     let app = Harness::rx(600.0, 200.0, move |_| env::refine(env::Messages::<ToolMsg>::KEY, GermanTools, move |_| {
         let save = ToolMsg::Save("notes.txt".into());
         column().items_start()
-            .child(msg(save.clone()).id(Ids::A))
-            .child(msg_part(save.clone(), MessagePart::Tooltip).expect("a tooltip").id(Ids::B))
-            .child(msg_part(save, MessagePart::AccessKey).expect("an access key").id(Ids::C))
+            .child(label(save.clone()).id(Ids::A))
+            .child(label(Text::part(save.clone(), MessagePart::Tooltip).expect("a tooltip")).id(Ids::B))
+            .child(label(Text::part(save, MessagePart::AccessKey).expect("an access key")).id(Ids::C))
             .into()
     }));
     assert_eq!(app.text(Ids::A), "notes.txt speichern");

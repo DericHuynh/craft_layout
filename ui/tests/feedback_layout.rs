@@ -86,7 +86,7 @@ fn row33_sorting_a_large_table_while_a_cell_is_edited_keeps_the_row() {
             craft_ui::rx::row().id(Ids::Row(id)).h(px(28.0)).gap_2()
                 .child(label(Text::data(&format!("Item {id}"))))
                 .child(TextInput::new(draft).id(Ids::Cell(id)))
-                .child(Button::new(Text::fixed("·")).id(Ids::Sort).label_with(move |cx| format!("{}", cx[touched])).on_click(move |cx| cx.ctx()[touched] += 1))
+                .child(Button::new(Text::fixed("·")).id(Ids::Sort).label_with(move |cx| Text::data(format!("{}", cx[touched]))).on_click(move |cx| cx.ctx()[touched] += 1))
                 .into()
         }).id(Ids::List).h(px(400.0));
         column().child(list).into()
@@ -156,7 +156,7 @@ fn row35_jump_to_a_result_then_back_to_the_newest() {
             .child(list)
             .child(Button::new(Text::fixed("Find")).id(Ids::Target).on_click(move |cx| { handle.scroll_to(cx.ctx(), &4_321, craft_ui::rx::Align::Start); }))
             .child(Button::new(Text::fixed("Newest")).id(Ids::Label).on_click(move |cx| handle.scroll_to_end(cx.ctx())))
-            .child(text(move |cx| { let v = handle.visible(cx); format!("{}..{} end {}", v.start, v.end, handle.at_end(cx)) }).id(Ids::Status))
+            .child(text(move |cx| Text::data({ let v = handle.visible(cx); format!("{}..{} end {}", v.start, v.end, handle.at_end(cx)) })).id(Ids::Status))
             .into()
     });
     assert_eq!(app.text(Ids::Status), "0..10 end false");

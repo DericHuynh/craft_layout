@@ -32,7 +32,7 @@ fn row60_a_document_and_a_deep_link_reach_the_running_app() {
                 OpenRequest::Url(url) => if let Some(id) = url.strip_prefix("craft://doc/") { cx[docs].push(format!("doc {id}")) },
             }
         });
-        column().child(text(move |cx| cx[docs].join(", ")).id(Ids::Docs)).into()
+        column().child(text(move |cx| Text::data(cx[docs].join(", "))).id(Ids::Docs)).into()
     });
     assert!(window::open(OpenRequest::File(String::from("/home/ada/report.pdf"))), "the running app takes the document");
     assert!(window::open(OpenRequest::Url(String::from("craft://doc/42"))));
@@ -57,7 +57,7 @@ fn row61_closing_with_unsaved_changes_asks_and_cancel_keeps_the_document() {
             if cx[dirty] { cx[asking] = true; false } else { true }
         });
         column()
-            .child(text(move |cx| String::from(if cx[dirty] { "report.md (unsaved)" } else { "report.md" })).id(Ids::Docs))
+            .child(text(move |cx| Text::data(String::from(if cx[dirty] { "report.md (unsaved)" } else { "report.md" }))).id(Ids::Docs))
             .child(Dialog::new(properties).title(Text::fixed("Properties")).content(|_| column().child(Text::fixed("Size: 2 KB")).into()))
             .child(Dialog::new(asking).title(Text::fixed("Save changes to report.md?"))
                 .footer(move |_| row().gap_2()
@@ -135,7 +135,7 @@ fn row64_a_drag_keeps_capture_and_logical_coordinates_across_scales() {
             .child(column().id(Ids::Area).w(px(300.0)).h(px(200.0)).bg(rgb(0xf3f4f6))
                 .on_mouse_down(MouseButton::Left, move |cx, e| cx.ctx()[rect] = Some((e.position, e.position)))
                 .on_mouse_move(move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[rect] { cx[rect] = Some((a, e.position)); } }))
-            .child(text(move |cx| cx[rect].map_or(String::new(), |(a, b)| format!("{:.0},{:.0} {:.0},{:.0}", a.0, a.1, b.0, b.1))).id(Ids::Status))
+            .child(text(move |cx| Text::data(cx[rect].map_or(String::new(), |(a, b)| format!("{:.0},{:.0} {:.0},{:.0}", a.0, a.1, b.0, b.1)))).id(Ids::Status))
             .into()
     });
     web.frame(0.0);
@@ -164,7 +164,7 @@ fn row66_an_editor_opened_closed_and_reopened_by_its_host() {
     for round in 0..3 {
         let mut web = WebApp::rx(400.0, 300.0, |cx| {
             let gain = cx.input(String::from("0.5"));
-            column().child(TextInput::new(gain).label(Text::fixed("Gain")).id(Ids::Editor)).child(text(move |cx| cx[gain].clone()).id(Ids::Status)).into()
+            column().child(TextInput::new(gain).label(Text::fixed("Gain")).id(Ids::Editor)).child(text(move |cx| Text::data(cx[gain].clone())).id(Ids::Status)).into()
         });
         web.frame(0.0);
         web.resize(640.0, 360.0);
@@ -187,7 +187,7 @@ fn row69_a_draft_survives_fold_split_and_density_changes() {
         let draft = cx.input(String::new());
         column().size_full().child(column().child(Text::fixed("Conversation")))
             .child(TextInput::new(draft).label(Text::fixed("Message")).id(Ids::Draft))
-            .child(text(move |cx| cx[draft].clone()).id(Ids::Status))
+            .child(text(move |cx| Text::data(cx[draft].clone())).id(Ids::Status))
             .into()
     });
     web.frame(0.0);

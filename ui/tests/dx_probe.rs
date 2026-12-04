@@ -39,8 +39,8 @@ fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static
         .gap_2()
         .child(rx::button().id(Ids::T(id)).on_click(move |cx| {
             if let Some(todo) = cx[todos].iter_mut().find(|todo| todo.id == id) { todo.done = !todo.done; }
-        }).child(text(move |cx| String::from(if cx[todo].done { "[x]" } else { "[ ]" }))))
-        .child(text(move |cx| cx[todo].title.clone()))
+        }).child(text(move |cx| Text::data(String::from(if cx[todo].done { "[x]" } else { "[ ]" })))))
+        .child(text(move |cx| Text::data(cx[todo].title.clone())))
         .into()
 }
 
@@ -68,8 +68,8 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
             let id = row.cx.ctx()[row.item].id;
             todo_row(row.item, todos, id)
         }))
-        .child(text(move |cx| cx[value].map_or_else(|| String::from("..."), |n| format!("server {n}"))))
-        .child(text(move |cx| match &cx[failed] { Ok(v) => v.clone(), Err(error) => format!("error: {error}") }))
+        .child(text(move |cx| Text::data(cx[value].map_or_else(|| String::from("..."), |n| format!("server {n}")))))
+        .child(text(move |cx| Text::data(match &cx[failed] { Ok(v) => v.clone(), Err(error) => format!("error: {error}") })))
         .into()
 }
 

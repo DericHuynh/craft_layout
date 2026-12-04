@@ -110,7 +110,7 @@ fn an_international_text_field() {
     craft_ui::text::set_fallback_source(craft_ui::text::system_fallback_source);
     let mut web = WebApp::rx(500.0, 200.0, |cx| {
         let v = cx.input(String::from("hello مرحبا 👨‍👩‍👧‍👦"));
-        column().child(TextInput::new(v).id(Ids::Field)).child(text(move |cx| cx[v].clone()).id(Ids::Value)).into()
+        column().child(TextInput::new(v).id(Ids::Field)).child(text(move |cx| Text::data(cx[v].clone())).id(Ids::Value)).into()
     });
     web.frame(0.0);
     web.harness().click(Ids::Field);
@@ -192,7 +192,7 @@ fn a_virtualized_screen_reader_outline() {
             let Some(at) = cx.ctx()[current] else { return };
             let next = (at as i64 + step).clamp(0, 59) as u32;
             if handle.focus(cx.ctx(), &next) { e.stop_propagation(); }
-        }).child(list).child(text(move |cx| cx[names][25].clone()).id(Ids::Value)).into()
+        }).child(list).child(text(move |cx| Text::data(cx[names][25].clone())).id(Ids::Value)).into()
     });
     web.frame(0.0);
     web.key_down(Key::Tab, Modifiers::default());
@@ -240,7 +240,7 @@ fn a_background_search() {
             let query = cx.input(String::new());
             let s = s.clone();
             let results = cx.resource(move |cx| cx[query].clone(), move |q| Request { server: s.clone(), query: q, done: false });
-            column().id(Ids::Panel).child(TextInput::new(query).label(Text::fixed("Search")).id(Ids::Query)).child(text(move |cx| cx[results.value].clone().unwrap_or_default()).id(Ids::Result)).into()
+            column().id(Ids::Panel).child(TextInput::new(query).label(Text::fixed("Search")).id(Ids::Query)).child(text(move |cx| Text::data(cx[results.value].clone().unwrap_or_default())).id(Ids::Result)).into()
         })).into()
     });
     app.click(Ids::Query);
@@ -316,7 +316,7 @@ fn a_desktop_document_lifecycle() {
         cx.on_open(move |cx, r| if let OpenRequest::File(p) = r { cx.ctx()[docs].push((p.rsplit('/').next().unwrap_or(p).to_string(), true)); });
         cx.on_close_request(move |cx| { let cx = cx.ctx(); if cx[docs].iter().any(|d| d.1) { cx[asking] = true; false } else { true } });
         column()
-            .child(text(move |cx| cx[docs].iter().map(|d| if d.1 { format!("{} •", d.0) } else { d.0.clone() }).collect::<Vec<_>>().join(", ")).id(Ids::Docs))
+            .child(text(move |cx| Text::data(cx[docs].iter().map(|d| if d.1 { format!("{} •", d.0) } else { d.0.clone() }).collect::<Vec<_>>().join(", "))).id(Ids::Docs))
             .child(Button::new(Text::fixed("About")).on_click(move |cx| cx.ctx()[about] = true))
             .child(Dialog::new(about).title(Text::fixed("About")).content(|_| column().child(Text::fixed("craft")).into()))
             .child(Dialog::new(asking).title(Text::fixed("Save changes?")).footer(move |_| row().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[asking] = false)).into()))

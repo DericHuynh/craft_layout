@@ -44,7 +44,7 @@ fn rows_keep_their_state_and_edits_go_to_the_list() {
                     let clicks = cx.input(0u32);
                     row()
                         .id(Ids::Row(id))
-                        .child(text(move |cx| format!("{} {}", cx[item].title, cx[clicks])))
+                        .child(text(move |cx| Text::data(format!("{} {}", cx[item].title, cx[clicks]))))
                         .child(Button::new(Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
                         // An edit goes to the list, not to the row's copy.
                         .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| {

@@ -19,9 +19,9 @@ fn m01_m03_wrapping_is_one_setting() {
     let prose = "words that will not fit on one line of this box";
     let app = Harness::rx(400.0, 300.0, move |_| {
         column().w(px(120.0))
-            .child(text(move |_| prose.into()).id(Ids::A).text_no_wrap())
-            .child(text(move |_| prose.into()).id(Ids::B).text_no_wrap().text_wrap())
-            .child(text(move |_| prose.into()).id(Ids::C).text_no_wrap().text_balance())
+            .child(label(Text::fixed(prose)).id(Ids::A).text_no_wrap())
+            .child(label(Text::fixed(prose)).id(Ids::B).text_no_wrap().text_wrap())
+            .child(label(Text::fixed(prose)).id(Ids::C).text_no_wrap().text_balance())
             .into()
     });
     let line = app.bounds(Ids::A).height;
@@ -65,7 +65,7 @@ fn m18_m24_m39_z_order_works_on_any_element() {
         grid().grid_cols(1)
             .item(column().id(Ids::A).size(px(100.0)).bg(rgb(0xff0000)).z_order(1).on_click(move |cx| cx[hit] = "first"), |it| it.grid_cell(1, 1))
             .item(column().id(Ids::B).size(px(100.0)).bg(rgb(0x0000ff)).on_click(move |cx| cx[hit] = "second"), |it| it.grid_cell(1, 1))
-            .child(text(move |cx| cx[hit].to_string()).id(Ids::Text))
+            .child(text(move |cx| Text::data(cx[hit].to_string())).id(Ids::Text))
             .into()
     });
     app.click((50.0, 50.0));
@@ -81,7 +81,7 @@ fn m36_an_ellipsis_does_not_depend_on_clipping() {
     let prose = "a single line far too long for this narrow box";
     let glyphs = |ellipsis: bool| {
         let app = Harness::rx(400.0, 100.0, move |_| {
-            let t = text(move |_| prose.into()).text_no_wrap();
+            let t = label(Text::fixed(prose)).text_no_wrap();
             column().w(px(80.0)).child(if ellipsis { t.text_ellipsis() } else { t }).into()
         });
         app.paint().glyphs.ids.len()
@@ -96,8 +96,8 @@ fn m37_an_explicit_width_is_inflexible() {
     let app = Harness::rx(400.0, 100.0, |_| {
         column()
             .child(row().w(px(100.0)).child(column().id(Ids::A).w(px(80.0)).h(px(10.0))).child(column().w(px(80.0)).h(px(10.0))))
-            .child(row().w(px(100.0)).child(text(|_| "auto width text here".into()).id(Ids::B)).child(column().w(px(80.0)).h(px(10.0))))
-            .child(row().child(text(|_| "width".into()).id(Ids::C)))
+            .child(row().w(px(100.0)).child(label(Text::fixed("auto width text here")).id(Ids::B)).child(column().w(px(80.0)).h(px(10.0))))
+            .child(row().child(label(Text::fixed("width")).id(Ids::C)))
             .into()
     });
     assert_eq!(app.bounds(Ids::A).width, 80.0, "an explicit width keeps its size");
@@ -159,8 +159,8 @@ fn m48_alignment_by_axis_whatever_the_direction() {
 fn m49_relative_line_height_inherits_as_a_ratio() {
     let app = Harness::rx(400.0, 200.0, |_| {
         column().text_sm().leading_tight()
-            .child(text(|_| "small".into()).id(Ids::A))
-            .child(text(|_| "large".into()).id(Ids::B).text_2xl())
+            .child(label(Text::fixed("small")).id(Ids::A))
+            .child(label(Text::fixed("large")).id(Ids::B).text_2xl())
             .into()
     });
     let (small, large) = (app.bounds(Ids::A).height, app.bounds(Ids::B).height);

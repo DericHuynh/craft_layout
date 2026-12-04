@@ -113,7 +113,7 @@ pub trait Message: Name {
     }
 
     /// Its arguments' texts, in declaration order (`messages!` makes it):
-    /// how a styled argument is found in any translation (`rx::msg_styled`).
+    /// how a styled argument is found in any translation (`Text::style_arg`).
     #[doc(hidden)]
     fn arg_texts(&self) -> Vec<String> {
         Vec::new()

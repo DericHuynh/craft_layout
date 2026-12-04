@@ -33,6 +33,45 @@
 //! `Harness::fixed_texts()` lists the `Text::fixed` words on screen: an
 //! app's identity test asserts it is empty.
 //!
+//! ## One text: `label` for words, `text` for a rule
+//!
+//! `msg`, `msg_part`, `msg_styled`, `msg_text`, `text_spans` and
+//! `aria_label_message` are gone, and a `text` rule returns `Text`, not a
+//! `String`:
+//!
+//! | Before | After |
+//! |---|---|
+//! | `msg(M::Save)` | `label(M::Save)` |
+//! | `msg_part(m, part)` | `Text::part(m, part).map(label)` |
+//! | `msg_styled(m, [(0, span("").text_color(c))])` | `label(Text::from(m).style_arg(0, \|s\| s.text_color(c)))` |
+//! | `text_spans([span("a"), span("b").font_bold()])` | `label([span(M::A), span(M::B).font_bold()])` |
+//! | `text(move \|cx\| t(M::Count(cx[n])))` | `text(move \|cx\| M::Count(cx[n]))` |
+//! | `text(move \|cx\| cx[note].title.clone())` | `text(move \|cx\| Text::data(cx[note].title.clone()))` |
+//! | `.aria_label_message(m)` | `.aria_label(m)` |
+//! | `.label_with(\|cx\| String)`, `.aria_value_text(\|cx\| String)` | the rule returns `impl Into<Text>` |
+//! | `AlertDialog::cancel_text(Some("No"))`, `cancel_text(None)` | `.cancel_text(M::No)`, `.no_cancel()` |
+//! | `Notification::new("Saved")` | `Notification::new(M::Saved)` |
+//! | `impl IconKey { fn label(&self) -> TextSource }` | `fn label(&self) -> Text` |
+//!
+//! `span` takes `impl Into<Text>`, so a run is a message, data or fixed
+//! like any text. A `text` rule runs again under the strings and theme it
+//! was built in, and its element follows the message key as it changes.
+//! `strings::text(&m)` still gives a message's words as a `String`, for
+//! what is not shown in an element (a window title, the clipboard, an
+//! app's seeded data).
+//!
+//! ```
+//! use craft_ui::prelude::*;
+//! craft_ui::messages! { enum Msg in msg_views { Count(u32) => "{0} items", Joined(String) => "{0} joined" } }
+//! let _ = Harness::rx(300.0, 100.0, |cx| {
+//!     let n = cx.input(3u32);
+//!     column()
+//!         .child(text(move |cx| Msg::Count(cx[n])))
+//!         .child(label(Text::from(Msg::Joined(String::from("Ana"))).style_arg(0, |name| name.font_bold())))
+//!         .into()
+//! });
+//! ```
+//!
 //! ## Lists are `for_each`
 //!
 //! `each`, `keyed`, `repeat`, `each_of`, `Element::each`, `virtual_list`
@@ -75,7 +114,7 @@
 //! let _ = Harness::rx(200.0, 100.0, |cx| {
 //!     let picked = cx.input(None::<u32>);
 //!     column().child(show(move |cx| cx[picked]).then(|Row { cx, item, .. }| {
-//!         text(move |cx| format!("#{}", cx[item])).into()
+//!         text(move |cx| Text::data(format!("#{}", cx[item]))).into()
 //!     }).otherwise(|_| label(Text::fixed("Nothing picked")).into())).into()
 //! });
 //! ```
@@ -111,7 +150,7 @@
 //! struct Server;
 //! impl env::EnvKey for Server { type Value = &'static str; fn default() -> &'static str { "prod" } }
 //! let app = Harness::rx(300.0, 100.0, |_| env::provide(Server, "staging", |_| {
-//!     text(|cx| String::from(env::get(cx, Server))).into()
+//!     text(|cx| Text::data(env::get(cx, Server))).into()
 //! }));
 //! assert_eq!(app.texts(), ["staging"]);
 //! env::set(env::Theme, Theme::dark().into());

@@ -6,7 +6,7 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use super::{Ctx, Element, IntoView, Ui, View, div, plain};
+use super::{Ctx, Element, IntoView, Ui, View, div};
 use crate::a11y::{Role, State};
 use crate::components::{ButtonVariant, Size};
 use crate::recipe::{Kit, Look, Recipe};

@@ -279,7 +279,7 @@ mod radio {
             let size = cx.input(Some(0usize));
             let mut g = RadioGroup::new(size).id(Ids::Size).option(0, Text::fixed("Small")).option(1, Text::fixed("Medium")).option(2, Text::fixed("Large")).disabled(move |_| disabled);
             if horizontal { g = g.horizontal(); }
-            column().child(g).child(text(move |cx| format!("{:?}", cx[size])).id(Ids::Value)).into()
+            column().child(g).child(text(move |cx| Text::data(format!("{:?}", cx[size]))).id(Ids::Value)).into()
         })
     }
 
@@ -311,7 +311,7 @@ mod radio {
 fn slider(value: f32, width: f32, build: impl for<'b> Fn(Slider<'b>) -> Slider<'b> + 'static) -> Harness {
     Harness::rx(300.0, 100.0, move |cx| {
         let v = cx.input(value);
-        column().child(div().w(px(width)).p_4().child(build(Slider::new(v).id(Ids::Volume)))).child(text(move |cx| format!("{}", cx[v])).id(Ids::Value)).into()
+        column().child(div().w(px(width)).p_4().child(build(Slider::new(v).id(Ids::Volume)))).child(text(move |cx| Text::data(format!("{}", cx[v]))).id(Ids::Value)).into()
     })
 }
 
@@ -489,7 +489,7 @@ mod tabs {
             cx.effect(move |cx| cx[selected], move |_, _| if !first.replace(false) { bump(&c) });
             column()
                 .child(TabBar::new(selected).id(Ids::Tabs).tab(0, Text::fixed("Account")).tab(1, Text::fixed("Password")).disabled_tab(2, Text::fixed("Billing")).tab(3, Text::fixed("Team")))
-                .child(text(move |cx| format!("{}", cx[selected])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{}", cx[selected]))).id(Ids::Value))
                 .into()
         });
         (chosen, app)
@@ -581,7 +581,7 @@ mod radio_group {
             column()
                 .child(RadioGroup::new(size).vertical().id(Ids::Size).option(0, Text::fixed("Small")).option(1, Text::fixed("Medium")).option(2, Text::fixed("Large")))
                 .child(Button::new(Text::fixed("After")).id(Ids::After))
-                .child(text(move |cx| format!("{:?}", cx[size])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[size]))).id(Ids::Value))
                 .into()
         });
         app.press(Key::Tab);
@@ -716,7 +716,7 @@ mod navigation {
     fn pages(total: usize) -> Harness {
         Harness::rx(700.0, 100.0, move |cx| {
             let page = cx.input(1usize);
-            column().child(Pagination::new(page, total).id(Ids::P)).child(text(move |cx| format!("{}", cx[page])).id(Ids::Value)).into()
+            column().child(Pagination::new(page, total).id(Ids::P)).child(text(move |cx| Text::data(format!("{}", cx[page]))).id(Ids::Value)).into()
         })
     }
 
@@ -867,7 +867,7 @@ mod dialog {
                 .gap_2()
                 .child(Button::new(Text::fixed("Open")).id(Ids::Open).on_click(move |cx| cx[cell] = true))
                 .child(Button::new(Text::fixed("Beneath")).id(Ids::Beneath).on_click(move |_| bump(&b)))
-                .child(text(move |cx| format!("{}", cx[cell])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::Value))
                 .child(dialog(cx, cell))
                 .into()
         });
@@ -987,7 +987,7 @@ mod dialog {
             column()
                 .child(Dialog::new(open).id(Ids::First).title(Text::fixed("First")).content(move |_| Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[second] = true).into()))
                 .child(Dialog::new(second).id(Ids::Second).title(Text::fixed("Second")))
-                .child(text(move |cx| format!("{}", cx[second])).id(Ids::SecondContent))
+                .child(text(move |cx| Text::data(format!("{}", cx[second]))).id(Ids::SecondContent))
                 .into()
         });
         p.set(true);
@@ -1059,7 +1059,7 @@ mod dialog {
     // gpui-component: dialog/alert_dialog.rs
     #[test]
     fn the_direct_builders_match_button_props() {
-        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title(Text::fixed("Sure?")).ok_text(Text::fixed("Yes")).cancel_text(None).into());
+        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title(Text::fixed("Sure?")).ok_text(Text::fixed("Yes")).no_cancel().into());
         p.set(true);
         assert!(p.app.exists("Yes") && !p.app.exists("Cancel"));
         p.app.click("Yes");
@@ -1160,7 +1160,7 @@ mod menu {
                                 .entry(MenuItem::new(Text::fixed("⌫")).accessibility_label(Text::fixed("Delete")).on_click(move |_| l3.borrow_mut().push("delete")))
                         }),
                 )
-                .child(text(move |cx| format!("{}", cx[wrap])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{}", cx[wrap]))).id(Ids::Value))
                 .into()
         });
         (log, wrap_on, app)
@@ -1291,7 +1291,7 @@ mod select {
             column().p_4().gap_2()
                 .child(configure(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()).placeholder(Text::fixed("Pick a fruit"))))
                 .child(Button::new(Text::fixed("After")).id(Ids::After))
-                .child(text(move |cx| format!("{:?}", cx[value])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()
         });
         (outside, app)
@@ -1390,7 +1390,7 @@ mod select {
             let value = cx.input(None::<&'static str>);
             div().on_key_down(move |_, event| if event.key == Key::Enter { bump(&s) })
                 .child(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()))
-                .child(text(move |cx| format!("{:?}", cx[value])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()
         });
         app.press(Key::Tab);
@@ -1447,7 +1447,7 @@ mod select {
         let i = items.clone();
         let mut app = Harness::rx(400.0, 400.0, move |cx| {
             let value = cx.input(Some("Cherry"));
-            column().child(Select::new(value).id(Ids::Fruit).items_with(move |cx| i.get(cx))).child(text(move |cx| format!("{:?}", cx[value])).id(Ids::Value)).into()
+            column().child(Select::new(value).id(Ids::Fruit).items_with(move |cx| i.get(cx))).child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value)).into()
         });
         items.set(vec!["Apple", "Cherry"]);
         app.advance(0.0);
@@ -1525,8 +1525,8 @@ mod notification {
             d.attach(cx, toasts);
             column()
                 .p_4()
-                .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Your changes were saved.").title("Saved")); }))
-                .child(text(move |cx| format!("{}", toasts.len(cx))).id(Ids::Value))
+                .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::fixed("Your changes were saved.")).title(Text::fixed("Saved"))); }))
+                .child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Value))
                 .child(toaster(toasts))
                 .into()
         });
@@ -1536,10 +1536,10 @@ mod notification {
     // gpui-component: notification.rs
     #[test]
     fn test_notification_builder() {
-        let n = Notification::warning("Disk almost full").title("Storage").id(Toast::Disk).autohide(None);
+        let n = Notification::warning(Text::fixed("Disk almost full")).title(Text::fixed("Storage")).id(Toast::Disk).autohide(None);
         assert_eq!(n.kind(), AlertVariant::Warning);
-        assert_eq!(n, Notification::warning("Disk almost full").autohide(None).id(Toast::Disk).title("Storage"), "setters commute");
-        assert_ne!(n, Notification::warning("Disk almost full").title("Storage").id(Toast::Disk), "autohide is 5 s by default");
+        assert_eq!(n, Notification::warning(Text::fixed("Disk almost full")).autohide(None).id(Toast::Disk).title(Text::fixed("Storage")), "setters commute");
+        assert_ne!(n, Notification::warning(Text::fixed("Disk almost full")).title(Text::fixed("Storage")).id(Toast::Disk), "autohide is 5 s by default");
     }
 
     #[test]
@@ -1594,9 +1594,9 @@ mod notification {
     #[test]
     fn close_with_id_and_element_id_removes_only_matching_key() {
         let (list, mut app) = app();
-        list.send(Op::Push(Notification::info("Syncing 1 of 3").id(Toast::Sync).autohide(None)));
-        list.send(Op::Push(Notification::info("Other")));
-        list.send(Op::Push(Notification::info("Syncing 2 of 3").id(Toast::Sync).autohide(None)));
+        list.send(Op::Push(Notification::info(Text::fixed("Syncing 1 of 3")).id(Toast::Sync).autohide(None)));
+        list.send(Op::Push(Notification::info(Text::fixed("Other"))));
+        list.send(Op::Push(Notification::info(Text::fixed("Syncing 2 of 3")).id(Toast::Sync).autohide(None)));
         app.advance(0.0);
         assert!(!app.exists("Syncing 1 of 3") && app.exists("Syncing 2 of 3") && app.exists("Other"), "the same id replaces");
         list.send(Op::DismissNamed(Toast::Sync));
@@ -1609,7 +1609,7 @@ mod notification {
     #[test]
     fn close_by_type_with_no_match_is_noop() {
         let (list, mut app) = app();
-        list.send(Op::Push(Notification::info("Here").autohide(None)));
+        list.send(Op::Push(Notification::info(Text::fixed("Here")).autohide(None)));
         list.send(Op::DismissNamed(Toast::Missing));
         app.advance(1000.0);
         assert_eq!(count(&app), 1);
@@ -1648,9 +1648,9 @@ mod overlay_layout {
             let open = cx.input(true);
             let toasts = Toasts::new(cx);
             d.attach(cx, toasts);
-            column().child(Sheet::new(open).id(Ids::S).title(Text::fixed("Sheet"))).child(text(move |cx| format!("{}", toasts.len(cx))).id(Ids::Value)).child(toaster(toasts)).into()
+            column().child(Sheet::new(open).id(Ids::S).title(Text::fixed("Sheet"))).child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Value)).child(toaster(toasts)).into()
         });
-        driver.send(Op::Push(Notification::info("Hello").autohide(None)));
+        driver.send(Op::Push(Notification::info(Text::fixed("Hello")).autohide(None)));
         app.advance(500.0);
         let close = app.bounds(Id::new(Part::Toaster).child(ToastId::Auto(1)).child(Part::Close));
         app.click((close.x + close.width / 2.0, close.y + close.height / 2.0));
@@ -1942,7 +1942,7 @@ mod toolbar {
             let (bold, italic) = (cx.input(false), cx.input(true));
             column()
                 .child(Toolbar::new().label(Text::fixed("Text style")).child(Toggle::new(bold).label(Text::fixed("Bold")).id(Ids::A)).child(Toggle::new(italic).label(Text::fixed("Italic")).id(Ids::B)))
-                .child(text(move |cx| format!("{} {}", cx[bold], cx[italic])).id(Ids::Value))
+                .child(text(move |cx| Text::data(format!("{} {}", cx[bold], cx[italic]))).id(Ids::Value))
                 .into()
         });
         app.click(Ids::A);
@@ -1991,7 +1991,7 @@ fn rating(start: usize, build: impl for<'b> FnOnce(Rating<'b>) -> Rating<'b> + '
         let value = cx.input(start);
         column().p_4()
             .child(build(Rating::new(value).label(Text::fixed("Your rating")).id(Ids::Volume)))
-            .child(text(move |cx| cx[value].to_string()).id(Ids::Value))
+            .child(text(move |cx| Text::data(cx[value].to_string())).id(Ids::Value))
             .into()
     })
 }
@@ -2066,7 +2066,7 @@ fn stepper(build: impl for<'b> FnOnce(Stepper<'b>) -> Stepper<'b> + 'static) -> 
         let current = cx.input(1usize);
         column().p_4()
             .child(build(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::fixed("Account")).description(Text::fixed("Your details")), Step::new(Text::fixed("Plan")), Step::new(Text::fixed("Pay"))])))
-            .child(text(move |cx| cx[current].to_string()).id(Ids::Value))
+            .child(text(move |cx| Text::data(cx[current].to_string())).id(Ids::Value))
             .into()
     })
 }
@@ -2101,7 +2101,7 @@ mod stepper {
             let current = cx.input(0usize);
             column()
                 .child(Stepper::new(current).step(Step::new(Text::fixed("One"))).step(Step::new(Text::fixed("Two")).disabled()))
-                .child(text(move |cx| cx[current].to_string()).id(Ids::Value))
+                .child(text(move |cx| Text::data(cx[current].to_string())).id(Ids::Value))
                 .into()
         });
         app.click("Two");
@@ -2164,7 +2164,7 @@ fn otp(build: impl for<'b> FnOnce(OtpInput<'b>) -> OtpInput<'b> + 'static) -> (R
         let d = d.clone();
         column().p_4()
             .child(build(OtpInput::new(code).length(4).label(Text::fixed("Code")).id(Ids::Field).on_complete(move |_, _| bump(&d))))
-            .child(text(move |cx| cx[code].clone()).id(Ids::Value))
+            .child(text(move |cx| Text::data(cx[code].clone())).id(Ids::Value))
             .into()
     });
     (done, app)
@@ -2199,7 +2199,7 @@ mod otp_input {
         let app = Harness::rx(500.0, 200.0, move |cx| {
             let value = cx.input(String::new());
             cx.effect(move |cx| c.get(cx), move |cx, v| cx[value] = v);
-            column().child(OtpInput::new(value).length(2)).child(text(move |cx| cx[value].clone()).id(Ids::Value)).into()
+            column().child(OtpInput::new(value).length(2)).child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value)).into()
         });
         code.set(String::from("token-98-over-length"));
         let mut app = app;
@@ -2213,7 +2213,7 @@ mod otp_input {
         for composed in [false, true] {
             let mut web = craft_ui::web::WebApp::rx(500.0, 200.0, |cx| {
                 let code = cx.input(String::new());
-                column().p_4().child(OtpInput::new(code).length(4).label(Text::fixed("Code")).id(Ids::Field)).child(text(move |cx| cx[code].clone()).id(Ids::Value)).into()
+                column().p_4().child(OtpInput::new(code).length(4).label(Text::fixed("Code")).id(Ids::Field)).child(text(move |cx| Text::data(cx[code].clone())).id(Ids::Value)).into()
             });
             web.frame(16.0);
             web.harness().click(Ids::Field);

@@ -27,7 +27,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
             .refine_style(card())
             .id(Ids::Stat(n))
             .child(label(Text::data(title)).text_sm().text_color(ColorToken::MutedForeground))
-            .child(text(move |cx| cx[value].to_string()).text_2xl().font_bold())
+            .child(text(move |cx| craft_ui::rx::Text::data(cx[value].to_string())).text_2xl().font_bold())
     };
     // My open issues, most urgent first: a selection of the collection.
     let me = store.me;
@@ -49,7 +49,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
             .child(row().child(label(Text::fixed("Activity")).font_semibold()).item(div(), |it| it.flex_1())
                 .child(Button::new(Text::fixed("Retry")).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
             .child(show(move |cx| activity.loading(cx)).then(|_| label(Text::fixed("Loading…")).text_sm().text_color(ColorToken::MutedForeground).into()))
-            .child(text(move |cx| match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() }).text_sm().text_color(ColorToken::Danger))
+            .child(text(move |cx| craft_ui::rx::Text::data(match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() })).text_sm().text_color(ColorToken::Danger))
             .child(for_each(move |cx| match activity.loaded(cx) { Some(Ok(lines)) => lines.clone(), _ => Vec::new() }).key(|line| line.clone()).row(|Row { cx, item, .. }| label(Text::data(cx[item].clone())).text_sm().into())))
         .child(grid().grid_cols(4).gap_4()
             .child(stat(0, "Open", open))
@@ -66,7 +66,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         if all == 0 { 0.0 } else { finished as f32 / all as f32 }
                     });
                     column().id(Ids::ProjectProgress(project)).gap_1()
-                        .child(row().child(text(move |cx| cx[item].name.clone()).text_sm()).item(div(), |it| it.flex_1()).child(text(move |cx| format!("{:.0}%", cx[progress] * 100.0)).text_sm()))
+                        .child(row().child(text(move |cx| craft_ui::rx::Text::data(cx[item].name.clone())).text_sm()).item(div(), |it| it.flex_1()).child(text(move |cx| craft_ui::rx::Text::data(format!("{:.0}%", cx[progress] * 100.0))).text_sm()))
                         // Progress takes 0 to 100, not a fraction.
                         .child(Progress::fraction(move |cx| Some(cx[progress])))
                         .into()
@@ -79,7 +79,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .hover(|s| s.bg(ColorToken::Accent))
                         .on_click(move |cx| go(cx, store, Route::Issue(id)))
                         .child({ let tag = Tag::new(Text::data(&cx[item].priority.to_string())); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
-                        .item(text(move |cx| cx[item].title.clone()).text_sm(), |it| it.flex_1())
+                        .item(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm(), |it| it.flex_1())
                         .into()
                 }))))
         .child(column().refine_style(card()).gap_2()
@@ -87,7 +87,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
             .child(for_each_in(recent).row(move |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
                 row().id(Ids::Recent(id)).gap_2().on_click(move |cx| go(cx, store, Route::Issue(id)))
-                    .child(text(move |cx| cx[item].title.clone()).text_sm())
+                    .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm())
                     .into()
             })))
         .into()

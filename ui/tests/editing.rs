@@ -27,7 +27,7 @@ fn field(initial: &str, outside: HostCell<Option<String>>) -> WebApp {
         cx.effect(move |cx| outside.get(cx), move |cx, set| if let Some(text) = set { cx[value] = text; });
         column().p_4()
             .child(TextInput::new(value).id(Ids::Name).placeholder(Text::fixed("Your name")))
-            .child(text(move |cx| format!("[{}]", cx[value])).id(Ids::Value))
+            .child(text(move |cx| Text::data(format!("[{}]", cx[value]))).id(Ids::Value))
             .into()
     })
 }

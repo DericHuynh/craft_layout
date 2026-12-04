@@ -7,7 +7,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 // Views
 
-pub type TextFn<'b> = Box<dyn Fn(&Ctx) -> String + 'b>;
+pub type TextFn<'b> = Box<dyn Fn(&Ctx) -> super::Text + 'b>;
 
 /// What a component returns.
 pub struct View<'b>(pub(crate) Inner<'b>);
@@ -95,10 +95,6 @@ pub struct Element<'b> {
     /// Whether its id is a kit part's: under the nearest ancestor with an
     /// id (or, in a portal, the portal's owner), not under the id scope.
     pub(crate) part: bool,
-    /// The message its text came from ([`msg`]): it is found by the key.
-    pub(crate) message: Option<crate::name::NameId>,
-    /// Where its words came from (`Text`), for the identity check.
-    pub(crate) origin: Option<super::words::TextOrigin>,
     /// Styles under conditions on the graph's state (a group's hover, a
     /// peer's check, a layout fact, a container's size), in order.
     pub(crate) conditions: Vec<(crate::condition::Condition, StyleRefinement)>,
@@ -153,7 +149,7 @@ pub(crate) struct Semantics<'b> {
     /// A range's value, minimum and maximum, following cells.
     pub(crate) value: Option<Box<dyn Fn(&Ctx) -> Option<[f32; 3]> + 'b>>,
     /// Its value as text, for assistive technology.
-    pub(crate) value_text: Option<Box<dyn Fn(&Ctx) -> String + 'b>>,
+    pub(crate) value_text: Option<Box<dyn Fn(&Ctx) -> super::Text + 'b>>,
 }
 
 /// Being an overlay or a focus scope: where it is placed, what dismisses it, when it is inert. An element has this part only when one of its builders set
@@ -193,8 +189,6 @@ pub(crate) struct Drawing<'b> {
     pub(crate) image: Option<crate::image::ImageId>,
     /// Paints the element from cells it reads (its size, the clock).
     pub(crate) canvas: Option<Box<dyn Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
-    /// A rich text's styled runs ([`text_spans`]).
-    pub(crate) spans: Option<Vec<crate::view::SpanRange>>,
 }
 
 impl<'b> Element<'b> {
@@ -325,7 +319,7 @@ pub fn row<'b>() -> Element<'b> {
 /// A box.
 #[track_caller]
 pub fn div<'b>() -> Element<'b> {
-    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, message: None, origin: None, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
+    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
 }
 
 /// An icon from the kit's set or the app's (`IconKey`): 16 px, in the text
@@ -344,81 +338,17 @@ pub fn icon<'b>(key: impl crate::components::IconKey) -> Element<'b> {
     element
 }
 
-/// A box of text that follows `f`.
+/// A box of text that follows `f`: a message (`text(move |cx| M::Count(cx[n]))`),
+/// the user's words (`text(move |cx| Text::data(cx[note].title.clone()))`)
+/// or runs ([`Text::spans`](super::Text::spans)). A message is recorded
+/// with its key, so tests and scripts find it in any language; `f` runs
+/// again where it was built (under the same strings and theme) when what
+/// it reads changes.
 #[track_caller]
-pub fn text<'b>(f: impl Fn(&Ctx) -> String + 'b) -> Element<'b> {
+pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx) -> T + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;
-    element.text = Some(Box::new(f));
-    element
-}
-
-/// A message's text (see [`crate::strings`]), recorded with its key:
-/// `msg(TasksMsg::NewTask)`. As in the old API, the text is the locale's
-/// when it is built.
-pub fn msg<'b>(message: impl crate::name::Message) -> Element<'b> {
-    let (key, shown) = message_parts(&message);
-    let mut element = text(move |_| shown.clone());
-    element.message = Some(key);
-    element
-}
-
-/// A message's key and its text as the graph takes it.
-pub(crate) fn message_parts(message: &impl crate::name::Message) -> (crate::name::NameId, String) {
-    let (text, isolates) = crate::strings::strip_isolates(&crate::strings::marked_text(message));
-    // The graph takes isolated values marked, and strips the marks.
-    let text = if isolates.is_empty() { text } else { crate::strings::mark_isolates(&text, &isolates) };
-    (crate::name::intern(message), text)
-}
-
-
-/// One of a message's other texts ([`MessagePart`](crate::strings::MessagePart):
-/// its tooltip, its access key), recorded with the message's key; `None`
-/// when the message has none.
-pub fn msg_part<'b>(message: impl crate::name::Message, part: crate::strings::MessagePart) -> Option<Element<'b>> {
-    let (text, isolates) = crate::strings::strip_isolates(&crate::strings::marked_part(&message, part)?);
-    let shown = if isolates.is_empty() { text } else { crate::strings::mark_isolates(&text, &isolates) };
-    let mut element = plain(&shown);
-    element.message = Some(crate::name::intern(&message));
-    Some(element)
-}
-
-/// A message whose arguments are styled: `styles` pairs an argument's
-/// index (in the message's declaration) with a span giving its style
-/// (`span("").text_color(..)`; its text is not used). A translation may
-/// move an argument anywhere in its sentence, and its style moves with it:
-/// each argument is found where the translation inserted it (its isolated
-/// range), not where the English has it.
-pub fn msg_styled<'b, 'a>(message: impl crate::name::Message, styles: impl IntoIterator<Item = (usize, crate::view::Span<'a>)>) -> Element<'b> {
-    let (text, isolates) = crate::strings::strip_isolates(&crate::strings::marked_text(&message));
-    let args: Vec<String> = message.arg_texts().iter().map(|a| crate::strings::strip_isolates(a).0).collect();
-    let mut used = alloc::vec![false; isolates.len()];
-    let mut ranges = Vec::new();
-    for (index, style) in styles {
-        let Some(value) = args.get(index) else { continue };
-        let found = isolates.iter().enumerate().find(|(i, (start, end))| !used[*i] && text.get(*start as usize..*end as usize) == Some(value.as_str()));
-        if let Some((i, &(start, end))) = found {
-            used[i] = true;
-            if let Some(range) = style.range(start, end) { ranges.push(range); }
-        }
-    }
-    ranges.sort_by_key(|r| r.start);
-    let shown = if isolates.is_empty() { text } else { crate::strings::mark_isolates(&text, &isolates) };
-    let mut element = plain(&shown);
-    element.message = Some(crate::name::intern(&message));
-    if !ranges.is_empty() { element.drawing_part().spans = Some(ranges); }
-    element
-}
-
-/// A message's text as a string, for builders that take one.
-pub fn msg_text(message: impl crate::name::Message) -> String { crate::strings::text(&message) }
-
-/// Text in runs, each in the element's style until it says otherwise:
-/// `text_spans([span("Build "), span("failed").font_bold()])`.
-pub fn text_spans<'b, 'a>(spans: impl IntoIterator<Item = crate::view::Span<'a>>) -> Element<'b> {
-    let (joined, ranges) = crate::view::join_spans(spans);
-    let mut element = plain(&joined);
-    element.drawing_part().spans = Some(ranges);
+    element.text = Some(Box::new(move |cx| f(cx).into()));
     element
 }
 
@@ -428,16 +358,10 @@ pub fn style() -> StyleRefinement {
     StyleRefinement::default()
 }
 
-/// Fixed text.
+/// Words that do not change once built ([`Text`](super::Text)):
+/// `label(M::Save)`, `label(Text::data(name))`.
 #[track_caller]
 pub fn label<'b>(words: impl Into<super::Text>) -> Element<'b> { words.into().element() }
-
-/// Words a component already holds, shown as they are.
-#[track_caller]
-pub(crate) fn plain<'b>(s: impl AsRef<str>) -> Element<'b> {
-    let s = String::from(s.as_ref());
-    text(move |_| s.clone())
-}
 
 /// A plain button: a box with the button role, focusable, with a pointer
 /// cursor, activated by clicks and the keyboard (`on_click`); its children
@@ -648,9 +572,9 @@ impl<'b> Element<'b> {
     pub fn aria_value(mut self, f: impl Fn(&Ctx) -> Option<[f32; 3]> + 'b) -> Self { self.semantics_part().value = Some(Box::new(f)); self }
     /// Its value as assistive technology reads it, following cells (a
     /// combobox's chosen item).
-    pub fn aria_value_text(self, f: impl Fn(&Ctx) -> String + 'b) -> Self {
+    pub fn aria_value_text<T: Into<super::Text>>(self, f: impl Fn(&Ctx) -> T + 'b) -> Self {
         let mut this = self;
-        this.semantics_part().value_text = Some(Box::new(f));
+        this.semantics_part().value_text = Some(Box::new(move |cx| f(cx).into()));
         this
     }
     /// Its accessible name, when its text does not say it.
@@ -695,15 +619,6 @@ impl<'b> Element<'b> {
     pub fn live(mut self) -> Self {
         self.semantics_part().live = true;
         if self.semantics_part().role.is_none() { self.semantics_part().role = Some(crate::a11y::Role::Status); }
-        self
-    }
-    /// Its name for assistive technology from a message: its text, and its
-    /// key, so tests find it by the message (an icon button's).
-    pub fn aria_label_message(mut self, message: impl crate::name::Message) -> Self {
-        // The plain text: isolate marks are for text the graph lays out.
-        let (text, _) = crate::strings::strip_isolates(&crate::strings::marked_text(&message));
-        self.semantics_part().label = Some(text);
-        self.semantics_part().label_message = Some(crate::name::intern(&message));
         self
     }
     /// A state (`Disabled`, `Selected`, `Checked`…) that follows `f`: what

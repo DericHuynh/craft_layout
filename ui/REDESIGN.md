@@ -795,6 +795,23 @@ framework is never half-moved:
    elements record where their words came from, so
    `Harness::fixed_texts()` lists `Text::fixed` on screen and the
    gallery's identity test asserts none ships.
+   *5c done 2026-12-04:* the rest of 3.2. `text(rule)` takes a rule
+   returning `impl Into<Text>` (a message, `Text::data`, runs), run again
+   under the strings and theme it was built in, its element following the
+   message key and origin as they change; `label(text)` for words that do
+   not change. `Text` carries styled runs: `span(impl Into<Text>)`,
+   `Text::spans`/`From<[Span; N]>`, and `Text::style_arg` (a message's
+   argument styled wherever a translation puts it); `Text::part` for a
+   message's other texts. Removed, callers migrated: `msg`, `msg_part`,
+   `msg_styled`, `msg_text`, `text_spans`, `aria_label_message`,
+   `view::{Text, TextSource, IntoText, msg, msg_part, Span, span}` and
+   `Text::resolved`. Builders that took `String` rules (`label_with`,
+   `current_with`, `Select::labeled`, `aria_value_text`) take rules
+   returning `Text`; `Notification`, `AlertDialog::cancel_text`
+   (`no_cancel` for none) and `IconKey::label` take `Text`. The gallery's
+   `t()` (a message flattened to a `String`) is gone: it passes messages.
+   `label` and `text` stay two functions because a parameter that takes
+   a value or a closure loses the closure's argument inference (3.1).
 6. **Environment** (3.5): theme first (already reactive through
    `rx::env`), then strings, region, prefs, keymap, layout defaults.
    *Done 2026-12-04:* `craft_ui::env` (in the prelude): `EnvKey` (a value

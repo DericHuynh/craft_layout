@@ -1,7 +1,6 @@
 //! A responsive grid of animated stat tiles, a chart drawn on a canvas,
 //! and a card that keeps a dark theme of its own.
 
-use crate::ui::t;
 use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
@@ -120,10 +119,10 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
         .child(
             rx::row().items_center()
                 .justify_between()
-                .child(caption(rx::msg(metric.label.clone())))
+                .child(caption(rx::label(metric.label.clone())))
                 .child(rx::icon(metric.icon).size(px(16.0)).text_color(colors().muted_foreground)),
         )
-        .child(rx::div().text_2xl().font_bold().child(rx::text(move |cx| t((metric.unit)((cx[eased] * metric.goal + 0.5) as u32)))))
+        .child(rx::div().text_2xl().font_bold().child(rx::text(move |cx| (metric.unit)((cx[eased] * metric.goal + 0.5) as u32))))
         .child(rx::div().h_2().w_full().rounded_full().bg(colors().muted).child(rx::div().h_full().rounded_full().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0x22d3ee))).style_with(move |cx, s| s.w(relative(cx[eased])))))
         .child(
             rx::row().items_center()
@@ -131,7 +130,7 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
                 .style_with(move |cx, s| s.text_color(if rising(cx) { colors().success } else { colors().danger }))
                 .child(rx::show(move |cx| rising(cx)).then(|_| rx::icon(IconName::TrendingUp).size(px(14.0)).into()))
                 .child(rx::show(move |cx| !rising(cx)).then(|_| rx::icon(IconName::TrendingDown).size(px(14.0)).into()))
-                .child(rx::div().text_xs().child(rx::text(move |cx| t(if rising(cx) { M::AboveTarget } else { M::BelowTarget })))),
+                .child(rx::div().text_xs().child(rx::text(move |cx| if rising(cx) { M::AboveTarget } else { M::BelowTarget }))),
         )
 }
 
@@ -160,12 +159,12 @@ fn dark_card<'b>() -> rx::View<'b> {
     use rx::components::{Kbd, Tag};
     let mut c = card()
         .child(card_title(M::Deploys, Tag::new(M::Healthy).success()))
-        .child(caption(rx::msg(M::OwnTheme)));
+        .child(caption(rx::label(M::OwnTheme)));
     for service in [M::Api, M::Web, M::Worker] {
         c = c.child(rx::row().items_center()
             .gap_2()
             .child(rx::div().size_2().rounded_full().bg(rgb(0x22c55e)))
-            .item(rx::div().text_sm().child(rx::msg(service)), |it| it.flex_1())
+            .item(rx::div().text_sm().child(rx::label(service)), |it| it.flex_1())
             .child(Kbd::new(Text::data(&craft_ui::shortcut!("cmd-enter").symbols()))));
     }
     env::provide(env::Theme, Theme::dark().into(), move |_| c.into())

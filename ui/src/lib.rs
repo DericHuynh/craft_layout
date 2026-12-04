@@ -206,8 +206,8 @@ pub mod prelude {
     pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
     pub use crate::motion::{Motion, Props};
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
-    pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem, Span, span};
-    pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, msg, msg_part, msg_text, out_of_flow, portal, Presence, row, show, switch, text, text_spans, view};
+    pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
+    pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, out_of_flow, portal, Presence, row, show, span, Span, switch, text, view};
     pub use crate::rx::components::{Binding, Control, Disable};
     pub use crate::rx::Text;
     pub use crate::env;

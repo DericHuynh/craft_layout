@@ -200,7 +200,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
 pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, style: StyleRefinement }
 
 /// A breadcrumb step's text, and its icon.
-struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>, icon: Option<crate::components::IconName> }
+struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName> }
 
 impl Styled for Breadcrumb<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -215,7 +215,7 @@ impl<'b> Breadcrumb<'b> {
     /// The current page.
     pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, None)); self }
     /// The current page, its text following cells.
-    pub fn current_with(mut self, f: impl Fn(&Ctx) -> String + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(f)), icon: None }, None)); self }
+    pub fn current_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx) -> T + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(move |cx| f(cx).into())), icon: None }, None)); self }
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
@@ -231,7 +231,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
         let count = b.steps.len();
         let mut root = crate::rx::row().items_center().role(Role::Navigation).look(&look(BreadcrumbPart::Root));
         // Its landmark's name: the app's, else the kit's message.
-        root = match b.label.as_deref() { Some(name) => root.aria_label(crate::rx::Text::resolved(name)), None => root.aria_label_message(crate::strings::KitMessage::Breadcrumb) };
+        root = root.aria_label(b.label.clone().unwrap_or_else(|| crate::strings::KitMessage::Breadcrumb.into()));
         for (index, (Step { text, text_with, icon }, on_click)) in b.steps.into_iter().enumerate() {
             let last = index + 1 == count;
             let mut step = crate::rx::row().items_center();
@@ -367,7 +367,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         // The page whose button takes focus once it mounts: an ellipsis
         // chosen from the keyboard is gone after its jump.
         let focus_to: &'b craft_reactive::Input<'static, Option<usize>> = cx.input(None);
-        use crate::strings::{KitMessage, text as msg};
+        use crate::strings::KitMessage;
         let Pagination { value, total_pages, visible_pages, label: name, compact, id, style } = p;
         let value = cx.place(value);
         let get = move |cx: &Ctx| cx[value].clone();
@@ -377,9 +377,9 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
         let nav = |previous: bool| {
             let target = move |s: PaginationState| if previous { s.previous_page() } else { s.next_page() };
-            let words = msg(if previous { &KitMessage::Previous } else { &KitMessage::Next });
+            let words = crate::rx::Text::from(if previous { KitMessage::Previous } else { KitMessage::Next });
             let icon = if previous { crate::components::IconName::ChevronLeft } else { crate::components::IconName::ChevronRight };
-            let button = if compact { Button::blank().icon(icon).tooltip(crate::rx::Text::resolved(&words)) } else { Button::new(crate::rx::Text::resolved(&words)).icon(icon) };
+            let button = if compact { Button::blank().icon(icon).tooltip(words) } else { Button::new(words).icon(icon) };
             button.ghost().compact()
                 .disabled(move |cx| target(cx[state]).is_none())
                 .on_click(move |cx| if let Some(page) = target(cx[state]) { set(cx, page) })
@@ -393,7 +393,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                             if let Some(el) = cx[slot] { el.focus(); }
                             crate::rx::enter(cx.ctx(), this, move |cx| cx[focus_to] = None);
                         });
-                        Button::new(crate::rx::Text::resolved(&page.to_string())).compact().ghost().node_ref(slot)
+                        Button::new(crate::rx::Text::data(page.to_string())).compact().ghost().node_ref(slot)
                             .selected(move |cx| cx[state].current_page() == page)
                             .on_click(move |cx| { crate::rx::enter(cx.ctx(), this, move |cx| set(cx, page)); }).into()
                     }
@@ -402,7 +402,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                         // Named by the page it jumps to.
                         let to = { let current = row.cx.ctx()[state].current_page(); if hidden.start > current { hidden.start } else { hidden.end - 1 } };
                         Button::blank().icon(crate::components::IconName::Ellipsis).part(crate::name::Part::Ellipsis(hidden.start as u32, hidden.end as u32))
-                            .tooltip(crate::rx::Text::resolved(&crate::strings::strip_isolates(&crate::strings::text(&crate::strings::KitMessage::Page(to))).0))
+                            .tooltip(crate::strings::KitMessage::Page(to))
                             .node_ref(slot)
                             .compact().ghost().on_click(move |cx| {
                             let current = cx[state].current_page();
@@ -416,7 +416,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         // Its controls wrap onto another line where they do not fit.
         let mut root = crate::rx::row().items_center().gap_1().flex_wrap().role(Role::Navigation);
         // Its landmark's name: the app's, else the kit's message.
-        root = match name.as_deref() { Some(name) => root.aria_label(crate::rx::Text::resolved(name)), None => root.aria_label_message(KitMessage::Pagination) };
+        root = root.aria_label(name.clone().unwrap_or_else(|| KitMessage::Pagination.into()));
         root = root.child(nav(true));
         if !compact { root = root.child(crate::rx::row().items_center().gap_1().child(pages)); }
         root = root.child(nav(false));

@@ -39,9 +39,9 @@ fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let locked = cx.input(false);
     div()
         .child(Button::new(Text::fixed("Save")).primary().id(Ids::New).disabled(|cx| cx[locked]).on_click(|cx| cx[count] += 1))
-        .child(div().id(Ids::Count).child(text(|cx| format!("{}", cx[count]))))
+        .child(div().id(Ids::Count).child(text(|cx| Text::data(format!("{}", cx[count])))))
         .child(Button::new(Text::fixed("Lock")).id(Ids::Lock).on_click(|cx| cx[locked] = true))
-        .child(div().id(Ids::Locked).child(text(|cx| format!("{}", cx[locked]))))
+        .child(div().id(Ids::Locked).child(text(|cx| Text::data(format!("{}", cx[locked])))))
         .into()
 }
 
@@ -103,7 +103,7 @@ fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
             .child(Checkbox::new(prefs.email).label(Text::fixed("Email me")).id(Boxes::Email))
             .child(Checkbox::new(prefs.sms).label(Text::fixed("Text me")).id(Boxes::Sms).disabled(|cx| cx[locked]))
             .child(Button::new(Text::fixed("Lock")).id(Boxes::Lock).on_click(|cx| cx[locked] = true))
-            .child(div().id(Boxes::State).child(text(|cx| format!("{:?}", cx[prefs]))))
+            .child(div().id(Boxes::State).child(text(|cx| Text::data(format!("{:?}", cx[prefs])))))
             .into()
     })).into());
     let n = app.bounds(Boxes::Email);
@@ -134,7 +134,7 @@ fn a_switch_and_a_radio_group_choose_and_are_announced() {
         div().items_start()
             .child(Switch::new(wifi).label(Text::fixed("Wi-Fi")).id(Choice::NewSwitch))
             .child(RadioGroup::new(plan).id(Choice::Group).option(Plan::Free, Text::fixed("Free")).option(Plan::Pro, Text::fixed("Pro")).option(Plan::Team, Text::fixed("Team")))
-            .child(div().id(Choice::State).child(text(move |cx| format!("{} {:?}", cx[wifi], cx[plan]))))
+            .child(div().id(Choice::State).child(text(move |cx| Text::data(format!("{} {:?}", cx[wifi], cx[plan])))))
             .into()
     })).into());
     let n = app.bounds(Choice::NewSwitch);
@@ -195,7 +195,7 @@ fn a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger() {
                     // Built in the panel's scope while it is open.
                     let n = cx.input(0);
                     div().id(Pop::Panel)
-                        .child(div().id(Pop::Count).child(text(move |cx| format!("{}", cx[n]))))
+                        .child(div().id(Pop::Count).child(text(move |cx| Text::data(format!("{}", cx[n])))))
                         .child(Button::new(Text::fixed("+")).id(Pop::Bump).on_click(move |cx| cx[n] += 1))
                         .into()
                 }))
@@ -235,7 +235,7 @@ fn a_dialog_opens_centered_traps_focus_and_closes_three_ways() {
             .child(Dialog::new(open).id(Dlg::Panel).title(Text::fixed("Edit profile")).description(Text::fixed("Change your name."))
                 .content(|cx| {
                     let n = cx.input(0);
-                    div().child(div().id(Dlg::Count).child(text(move |cx| format!("{}", cx[n]))))
+                    div().child(div().id(Dlg::Count).child(text(move |cx| Text::data(format!("{}", cx[n])))))
                         .child(Button::new(Text::fixed("+")).id(Dlg::Bump).on_click(move |cx| cx[n] += 1)).into()
                 }))
             .into()
@@ -314,7 +314,7 @@ fn a_tab_bar_chooses_by_click_and_arrows_skipping_disabled_tabs() {
         let section = cx.input(Section::General);
         div()
             .child(TabBar::new(section).tab(Section::General, Text::fixed("General")).tab(Section::Billing, Text::fixed("Billing")).disabled_tab(Section::Team, Text::fixed("Team")).tab(Section::Danger, Text::fixed("Danger")))
-            .child(div().id(TabIds::State).child(text(move |cx| format!("{:?}", cx[section]))))
+            .child(div().id(TabIds::State).child(text(move |cx| Text::data(format!("{:?}", cx[section])))))
             .into()
     })).into());
     app.click("Billing");
@@ -347,7 +347,7 @@ fn a_breadcrumb_matches_the_old_one_and_a_collapsible_toggles() {
                 .step(Text::fixed("Home"), move |cx| cx[page] = "Home")
                 .step(Text::fixed("Settings"), move |cx| cx[page] = "Settings")
                 .current(Text::fixed("Profile"))))
-            .child(div().id(Nav::Page).child(text(move |cx| String::from(cx[page]))))
+            .child(div().id(Nav::Page).child(text(move |cx| Text::data(String::from(cx[page])))))
             .child(Collapsible::new(open)
                 .trigger(Button::new(Text::fixed("More")).id(Nav::Toggle).on_click(move |cx| cx[open] = !cx[open]))
                 .content(|_| div().id(Nav::Details).child(rx::label(Text::fixed("Advanced settings"))).into()))
@@ -381,7 +381,7 @@ fn a_tooltip_waits_then_shows_above_and_a_slider_moves() {
             .child(with_tooltip(div().id(Tips::Target).w(px(80.0)).h(px(24.0)), Text::fixed("Save changes")))
             .child(div().id(Tips::Away).w(px(80.0)).h(px(24.0)))
             .child(div().id(Tips::Volume).w(px(200.0)).child(Slider::new(volume).range(0.0, 100.0).step(10.0)))
-            .child(div().id(Tips::State).child(text(move |cx| format!("{}", cx[volume]))))
+            .child(div().id(Tips::State).child(text(move |cx| Text::data(format!("{}", cx[volume])))))
             .into()
     })).into());
     app.hover(Tips::Target);
@@ -426,7 +426,7 @@ fn a_dropdown_menu_moves_focus_skips_disabled_items_runs_and_closes() {
                 .item(Text::fixed("Paste"), move |cx| cx[log].push_str("paste "))
                 .separator()
                 .check_item(Text::fixed("Word wrap"), move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])))
-            .child(div().id(Menus::Log).child(text(move |cx| format!("{}| wrap {}", cx[log], cx[wrap]))))
+            .child(div().id(Menus::Log).child(text(move |cx| Text::data(format!("{}| wrap {}", cx[log], cx[wrap])))))
             .into()
     })).into());
     app.click(Menus::Trigger);
@@ -467,7 +467,7 @@ fn a_select_opens_moves_over_enabled_options_and_chooses() {
         let fruit = cx.input(None::<Fruit>);
         div().items_start()
             .child(Select::new(fruit).id(Picks::Trigger).placeholder(Text::fixed("Fruit")).items([Fruit::Apple, Fruit::Banana, Fruit::Cherry, Fruit::Durian]).disabled_items(|f| *f == Fruit::Banana))
-            .child(div().id(Picks::State).child(text(move |cx| format!("{:?}", cx[fruit]))))
+            .child(div().id(Picks::State).child(text(move |cx| Text::data(format!("{:?}", cx[fruit])))))
             .into()
     })).into());
     assert_eq!(app.text(Picks::Trigger), "Fruit", "the placeholder");
@@ -505,7 +505,7 @@ fn a_context_menu_opens_at_the_pointer_and_runs_its_item() {
             .child(ContextMenu::new().id(Ctx2::Area).w(px(300.0)).h(px(200.0))
                 .child(rx::label(Text::fixed("Canvas")))
                 .menu(|m| m.item(Text::fixed("Duplicate"), move |cx| cx[log].push_str("dup")).item(Text::fixed("Delete"), move |cx| cx[log].push_str("del"))))
-            .child(div().id(Ctx2::Log).child(text(move |cx| cx[log].clone())))
+            .child(div().id(Ctx2::Log).child(text(move |cx| Text::data(cx[log].clone()))))
             .into()
     })).into());
     assert!(!app.accessibility().iter().any(|n| n.role == Role::Menu));
@@ -565,7 +565,7 @@ fn pagination_moves_between_pages_and_folds_long_runs() {
         let page = cx.input(1usize);
         div().items_start()
             .child(Pagination::new(page, 20))
-            .child(div().id(Pages::State).child(text(move |cx| format!("{}", cx[page]))))
+            .child(div().id(Pages::State).child(text(move |cx| Text::data(format!("{}", cx[page])))))
             .into()
     })).into());
     let buttons = |app: &Harness| app.accessibility().into_iter().filter(|n| n.role == Role::Button).map(|n| n.name).collect::<Vec<_>>();
@@ -617,9 +617,9 @@ fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
     let mut app = Harness::rx(800.0, 600.0, |_| craft_ui::rx::column().id(Toast::Root).child(craft_ui::rx::view(|cx| {
         let toasts = Toasts::new(cx);
         div()
-            .child(Button::new(Text::fixed("Save")).id(Toast::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").title("Draft")); }))
-            .child(Button::new(Text::fixed("Fail")).id(Toast::Fail).on_click(move |cx| { toasts.push(cx.ctx(), Notification::error("Upload failed").autohide(None)); }))
-            .child(div().id(Toast::Count).child(text(move |cx| format!("{}", toasts.len(cx)))))
+            .child(Button::new(Text::fixed("Save")).id(Toast::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::fixed("Saved")).title(Text::fixed("Draft"))); }))
+            .child(Button::new(Text::fixed("Fail")).id(Toast::Fail).on_click(move |cx| { toasts.push(cx.ctx(), Notification::error(Text::fixed("Upload failed")).autohide(None)); }))
+            .child(div().id(Toast::Count).child(text(move |cx| Text::data(format!("{}", toasts.len(cx))))))
             .child(toaster(toasts))
             .into()
     })).into());
@@ -689,7 +689,7 @@ fn a_button_group_chooses_a_toggle_toggles_and_both_match_the_old_ones() {
                 .option(Filter::All, Button::new(Text::fixed("All"))).option(Filter::Open, Button::new(Text::fixed("Open"))).option(Filter::Done, Button::new(Text::fixed("Done")))))
             .child(rx::row().id(Grp::NewToggle).child(Toggle::new(dark).icon(IconName::Moon)))
             .child(rx::row().id(Grp::NewIcon).child(Button::new(Text::fixed("Add")).icon(IconName::Plus)))
-            .child(div().id(Grp::State).child(text(move |cx| format!("{:?} {}", cx[filter], cx[dark]))))
+            .child(div().id(Grp::State).child(text(move |cx| Text::data(format!("{:?} {}", cx[filter], cx[dark])))))
             .into()
     })).into());
     for n in [Grp::NewGroup, Grp::NewToggle, Grp::NewIcon] {
@@ -784,7 +784,7 @@ fn an_action_runs_from_its_menu_item_and_its_shortcut() {
             .on_action(EditAction::Rename, move |cx| cx[renames] += 1)
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("More")).id(Act::Trigger)).menu(|m| m.action_item(Text::fixed("Rename"), EditAction::Rename)))
             .child(div().id(Act::Field).focusable().w(px(40.0)).h(px(20.0)))
-            .child(div().id(Act::Log).child(text(move |cx| format!("{}", cx[renames]))))
+            .child(div().id(Act::Log).child(text(move |cx| Text::data(format!("{}", cx[renames])))))
             .into()
     })).into());
     app.click(Act::Trigger);

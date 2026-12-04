@@ -197,7 +197,7 @@ fn a_sleeping_scroll_layer_keeps_up_with_changes() {
                 .child(column().p_4().gap_2().children((0..60).map(move |i| {
                     let row = row().h(px(40.0)).px_3().items_center().bg(rgb(0xffffff));
                     let n = n.clone();
-                    if i % 7 == 3 { row.child(text(move |cx| format!("Count {}", n.get(cx) * (i + 1)))) } else { row.child(label(craft_ui::rx::Text::data(&format!("Row {i}")))) }
+                    if i % 7 == 3 { row.child(text(move |cx| Text::data(format!("Count {}", n.get(cx) * (i + 1))))) } else { row.child(label(craft_ui::rx::Text::data(&format!("Row {i}")))) }
                 }))))
             // A translucent group: it cannot be an overlap layer (that needs
             // opacity 1), so the page's layer sleeps while it shows.
@@ -366,7 +366,7 @@ fn a_button_over_a_scrolling_list_gets_a_layer_of_its_own() {
         column().size_full()
             .child(column().size_full().overflow_y_scroll().bg(rgb(0xf5f5f5))
                 .child(column().p_4().gap_2().children((0..60).map(|i| row().h(px(40.0)).px_3().items_center().bg(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(&format!("Row {i}"))))))))
-            .overlay(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child(text(move |cx| format!("New item {}", n.get(cx)))), |at| at.right(px(16.0)).bottom(px(16.0)))
+            .overlay(row().px_4().h(px(48.0)).items_center().rounded_full().bg(rgb(0x2255cc)).text_color(rgb(0xffffff)).child(text(move |cx| Text::data(format!("New item {}", n.get(cx))))), |at| at.right(px(16.0)).bottom(px(16.0)))
             .into()
     });
     app.set_pixel_scale(scale);

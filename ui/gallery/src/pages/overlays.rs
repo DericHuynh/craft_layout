@@ -1,7 +1,6 @@
 //! Overlays: a popover menu that closes on a choice, an outside press or
 //! Escape; tooltips; and a hover card.
 
-use crate::ui::t;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
@@ -93,7 +92,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         .hover(|s| s.bg(colors().accent))
                         .on_click(move |cx| { cx[chosen] = label; cx[open] = false; })
                         .child(rx::icon(icon).size(px(14.0)))
-                        .item(rx::div().child(rx::msg(label)), |it| it.flex_1())
+                        .item(rx::div().child(rx::label(label)), |it| it.flex_1())
                         .child(Kbd::new(Text::data(&keys.symbols()))),
                 );
             }
@@ -113,10 +112,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                     card().min_w(px(220.0))
                         .child(card_title(M::PopoverMenu, Kbd::new(Text::data(&craft_ui::shortcut!("esc").symbols()))))
                         .child(rx::row().items_center().child(menu))
-                        .child(caption(rx::text(move |cx| t(M::Chose(cx[chosen]))))), |it| it.flex_1())
+                        .child(caption(rx::text(move |cx| M::Chose(cx[chosen])))), |it| it.flex_1())
                 .item(
                     card().min_w(px(220.0))
-                        .child(card_title(M::Tooltips, caption(rx::msg(M::HoverThenWait))))
+                        .child(card_title(M::Tooltips, caption(rx::label(M::HoverThenWait))))
                         .child(
                             rx::row().items_center()
                                 .gap_2()
@@ -127,8 +126,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         ), |it| it.flex_1())
                 .item(
                     card().min_w(px(220.0))
-                        .child(card_title(M::HoverCard, caption(rx::msg(M::HoverTheAvatar))))
-                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::msg(M::Handle))), |_| profile())), |it| it.flex_1()),
+                        .child(card_title(M::HoverCard, caption(rx::label(M::HoverTheAvatar))))
+                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::label(M::Handle))), |_| profile())), |it| it.flex_1()),
         )
         .into()
 }
@@ -138,8 +137,8 @@ fn profile<'c>() -> rx::View<'c> {
     use rx::components::{Avatar, Tag};
     rx::div()
         .gap_2()
-        .child(rx::row().items_center().gap_3().child(Avatar::new().name(M::Grace).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::msg(M::Grace))).child(caption(rx::msg(M::GraceTitle)))))
-        .child(rx::div().text_sm().child(rx::msg(M::GraceBio)))
+        .child(rx::row().items_center().gap_3().child(Avatar::new().name(M::Grace).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::label(M::Grace))).child(caption(rx::label(M::GraceTitle)))))
+        .child(rx::div().text_sm().child(rx::label(M::GraceBio)))
         .child(rx::row().items_center().gap_2().child(Tag::new(M::Cobol).primary()).child(Tag::new(M::A0).info()))
         .into()
 }

@@ -88,7 +88,7 @@ mod craft {
                             .child(label(Text::fixed("-")))
                             .on_click(move |_| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
                     )
-                    .child(div().w_12().text_2xl().font_bold().child(text(move |cx| count.get(cx).to_string()).id(Ids::Count)))
+                    .child(div().w_12().text_2xl().font_bold().child(text(move |cx| Text::data(count.get(cx).to_string())).id(Ids::Count)))
                     .child(
                         button()
                             .id(Ids::Inc)
@@ -137,7 +137,7 @@ mod craft {
     }
 
     fn list_row<'b>(i: usize, value: impl Fn(&Ctx) -> i32 + 'b, target: bool) -> Element<'b> {
-        let mut value_text = text(move |cx| value(cx).to_string());
+        let mut value_text = text(move |cx| Text::data(value(cx).to_string()));
         if target {
             value_text = value_text.id(Ids::Target);
         }

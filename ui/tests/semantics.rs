@@ -66,7 +66,7 @@ fn issues<'b>(cx: &mut Ui<'b>) -> View<'b> {
         let done = cx.input(false);
         list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(done).label(IssueMsg::Done)).child(label(Text::data(&format!("Issue {n}")))));
     }
-    list.child(rx::button().aria_label_message(SettingsMsg::SignOut).child(rx::icon(IconName::Close))).into()
+    list.child(rx::button().aria_label(SettingsMsg::SignOut).child(rx::icon(IconName::Close))).into()
 }
 
 use craft_ui::components::IconName;
@@ -115,7 +115,7 @@ fn tests_target_role_and_typed_name_within_an_id() {
         for n in [1u32, 2] {
             list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(Binding::split(|_| false, move |cx, _| cx[clicked] = Some(n))).label(IssueMsg::Done)).child(label(Text::data(&format!("Issue {n}")))));
         }
-        list.child(row().id(Issues::Row(9)).child(text(move |cx| format!("{:?}", cx[clicked])))).into()
+        list.child(row().id(Issues::Row(9)).child(text(move |cx| Text::data(format!("{:?}", cx[clicked]))))).into()
     });
     assert!(app.exists(Role::Button.named(IssueMsg::NewIssue)));
     assert!(!app.exists(Role::Checkbox.named(IssueMsg::NewIssue)), "the role must match too");

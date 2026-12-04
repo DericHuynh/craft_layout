@@ -7,7 +7,7 @@
 //! ```ignore
 //! fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
 //!     let count = cx.input(0);
-//!     div().child(text(|cx| format!("{}", cx[count])))
+//!     div().child(text(|cx| Text::data(cx[count].to_string())))
 //!         .child(button("+").on_click(|cx| cx[count] += 1))
 //!         .into()
 //! }
@@ -53,7 +53,7 @@ mod root;
 pub(crate) mod env;
 mod element;
 pub(crate) mod words;
-pub use words::Text;
+pub use words::{Span, Text, span};
 mod context;
 pub(crate) mod regions;
 mod for_each;

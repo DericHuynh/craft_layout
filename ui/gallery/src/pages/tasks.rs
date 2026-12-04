@@ -2,7 +2,6 @@
 //! reorders and filters, counts derived with memos, and an input that adds
 //! on Enter.
 
-use crate::ui::t;
 use alloc::vec;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -94,7 +93,7 @@ pub fn starter() -> Vec<Task> {
     [(M::Sketch, Priority::High, false), (M::Review, Priority::Normal, true), (M::ReleaseNotes, Priority::Normal, false), (M::Plants, Priority::Low, false)]
         .into_iter()
         .zip(1..)
-        .map(|((title, priority, done), id)| Task { id, title: t(title), done, priority })
+        .map(|((title, priority, done), id)| Task { id, title: craft_ui::strings::text(&title), done, priority })
         .collect()
 }
 
@@ -162,11 +161,11 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                     rx::row().items_center()
                         .justify_between()
                         .child(filters)
-                        .child(caption(rx::text(move |cx| t(M::DoneOf(cx[done], cx[tasks].len()))))),
+                        .child(caption(rx::text(move |cx| M::DoneOf(cx[done], cx[tasks].len())))),
                 )
                 .child(Separator::horizontal())
                 .child(rx::show(move |cx| cx[shown].is_empty()).then(|_| {
-                    rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::msg(M::NothingHere))).into()
+                    rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::label(M::NothingHere))).into()
                 }))
                 .child(list)
                 .child(
@@ -218,7 +217,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
                 .on_click(move |cx| edit(cx.ctx(), |task| task.done = !task.done))
                 .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(px(12.0)).into())),
         )
-        .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| cx[task].title.clone())), |it| it.flex_1())
+        .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))), |it| it.flex_1())
         .child(rx::components::with_tooltip(
             rx::button().aria_label(M::ChangePriority)
                 .on_click(move |cx| edit(cx.ctx(), |task| task.priority = task.priority.next()))

@@ -15,7 +15,7 @@ impl EnvKey for Density {
     fn default() -> u8 { 1 }
 }
 
-fn shown<'b>(id: Ids) -> Element<'b> { text(|cx| format!("{}", env::get(cx, Density))).id(id) }
+fn shown<'b>(id: Ids) -> Element<'b> { text(|cx| Text::data(format!("{}", env::get(cx, Density)))).id(id) }
 
 #[test]
 fn a_key_reads_its_default_the_windows_value_and_the_nearest_provided() {
@@ -49,8 +49,8 @@ fn a_provided_rule_is_followed_below() {
 #[test]
 fn the_kits_keys_follow_their_shorthands() {
     let mut app = Harness::rx(300.0, 200.0, |_| column()
-        .child(text(|cx| format!("{}", env::get(cx, env::Theme).dark)).id(Ids::Outer))
-        .child(text(|cx| format!("{:?}", env::get(cx, env::Locale))).id(Ids::Inner))
+        .child(text(|cx| Text::data(format!("{}", env::get(cx, env::Theme).dark))).id(Ids::Outer))
+        .child(text(|cx| Text::data(format!("{:?}", env::get(cx, env::Locale)))).id(Ids::Inner))
         .into());
     assert_eq!(app.text(Ids::Outer), "false");
     env::set(env::Theme, Theme::dark().into());

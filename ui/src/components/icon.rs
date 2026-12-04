@@ -5,7 +5,6 @@
 use crate::alloc_prelude::*;
 
 
-use crate::view::TextSource;
 
 macro_rules! icons {
     ($($name:ident => $data:expr),* $(,)?) => {
@@ -131,8 +130,8 @@ icons! {
 pub trait IconKey: crate::name::Name {
     /// The path data, on a 24 × 24 grid, stroked.
     fn path(&self) -> &'static str;
-    /// What it is called (a message: `msg(AppMessage::Logo)`).
-    fn label(&self) -> TextSource<'static>;
+    /// What it is called (a message: `AppMessage::Logo.into()`).
+    fn label(&self) -> crate::rx::Text;
     /// The path drawn right to left (`Dir::Rtl`), for an icon that points
     /// along the line (an arrow, a chevron); `None` draws it as it is.
     fn mirrored(&self) -> Option<&'static str> { None }
@@ -145,8 +144,8 @@ impl IconKey for IconName {
     }
 
     /// `KitMessage::Icon(self)`: "Chevron down".
-    fn label(&self) -> TextSource<'static> {
-        crate::view::msg(crate::strings::KitMessage::Icon(*self))
+    fn label(&self) -> crate::rx::Text {
+        crate::strings::KitMessage::Icon(*self).into()
     }
 
     /// Arrows and chevrons along the line point the other way: each draws
@@ -198,7 +197,7 @@ pub(crate) fn rx_icons_node(inherit: Option<crate::inherit::Inherit<SharedIcons>
 pub struct Glyph {
     pub(crate) path: &'static str,
     pub(crate) mirrored: Option<&'static str>,
-    pub(crate) label: TextSource<'static>,
+    pub(crate) label: crate::rx::Text,
 }
 
 impl Glyph {

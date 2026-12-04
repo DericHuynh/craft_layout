@@ -13,7 +13,6 @@ use super::alert::AlertVariant;
 
 
 
-use alloc::string::String;
 
 
 
@@ -35,33 +34,33 @@ pub enum ToastTransitionStatus in toast_transition_status_views {
 pub struct Notification {
     pub(crate) id: Option<crate::name::Id>,
     pub(crate) kind: AlertVariant,
-    pub(crate) title: Option<String>,
-    pub(crate) message: String,
+    pub(crate) title: Option<crate::rx::Text>,
+    pub(crate) message: crate::rx::Text,
     pub(crate) autohide: Option<f64>,
 }
 
 impl Notification {
-    pub fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<crate::rx::Text>) -> Self {
         Self { id: None, kind: AlertVariant::Info, title: None, message: message.into(), autohide: Some(5000.0) }
     }
 
-    pub fn info(message: impl Into<String>) -> Self {
+    pub fn info(message: impl Into<crate::rx::Text>) -> Self {
         Self::new(message)
     }
 
-    pub fn success(message: impl Into<String>) -> Self {
+    pub fn success(message: impl Into<crate::rx::Text>) -> Self {
         Self { kind: AlertVariant::Success, ..Self::new(message) }
     }
 
-    pub fn warning(message: impl Into<String>) -> Self {
+    pub fn warning(message: impl Into<crate::rx::Text>) -> Self {
         Self { kind: AlertVariant::Warning, ..Self::new(message) }
     }
 
-    pub fn error(message: impl Into<String>) -> Self {
+    pub fn error(message: impl Into<crate::rx::Text>) -> Self {
         Self { kind: AlertVariant::Error, ..Self::new(message) }
     }
 
-    pub fn title(mut self, title: impl Into<String>) -> Self {
+    pub fn title(mut self, title: impl Into<crate::rx::Text>) -> Self {
         self.title = Some(title.into());
         self
     }

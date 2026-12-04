@@ -79,7 +79,7 @@ craft_ui::messages! {
 #[test]
 fn inserted_values_are_isolated_without_isolation_characters() {
     let colon = Harness::rx(200.0, 100.0, |_| column().child(Text::fixed(":")).into()).paint().glyphs.get(0).id;
-    let app = Harness::rx(600.0, 100.0, |_| column().items_start().child(msg(NoteMsg::Replied("שלום".into())).id(Ids::A)).into());
+    let app = Harness::rx(600.0, 100.0, |_| column().items_start().child(label(NoteMsg::Replied("שלום".into())).id(Ids::A)).into());
     let text = app.text(Ids::A);
     assert_eq!(text, "שלום: 5 new");
     assert!(!text.contains(['\u{2068}', '\u{2069}']));

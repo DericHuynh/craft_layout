@@ -27,7 +27,7 @@ pub fn id_scope<'b>(key: impl crate::name::Names<crate::name::kind::Id>, view: i
 /// change to the list puts the list's value back): to edit an item, write
 /// the list it came from (`cx[tasks][i].done = true`).
 /// Destructure it to read the item as any cell:
-/// `keyed(items, |Row { cx, item, .. }| plain(&cx[item].name).into())`; a rule
+/// `keyed(items, |Row { cx, item, .. }| label(Text::data(cx[item].name.clone())).into())`; a rule
 /// that should follow the item's changes reads it the same way
 /// (`text(move |cx| cx[item].name.clone())`).
 /// (One argument, not two: a closure taking the context and the item
@@ -39,7 +39,7 @@ pub struct Row<'a, 'c, 'b, T: 'static> {
     pub item: &'c Input<'static, T>,
     /// Where the row stands, from 0, as Solid's `For` index: it follows the
     /// list as rows move, and its readers re-run only when this row's place
-    /// changes (`text(move |cx| format!("{}.", cx[index] + 1))`).
+    /// changes (`text(move |cx| Text::data(format!("{}.", cx[index] + 1)))`).
     pub index: &'c Input<'static, usize>,
     /// Its coming and going: with `.presence(motion)` on the list or
     /// branch, a row on its way out stays mounted while its progress eases

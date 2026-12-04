@@ -1149,7 +1149,7 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
             };
             let start = glyphs.len() as u32;
             let mut spans = Vec::new();
-            // Runs with their own styles (`text_spans`); a text transform
+            // Runs with their own styles (`Text::spans`); a text transform
             // moves the bytes they cover, so it drops them.
             let runs = if resolved.transform == crate::style::Transform::None { data.text_spans() } else { &[] };
             let decorated = resolved.decoration != Decoration::None

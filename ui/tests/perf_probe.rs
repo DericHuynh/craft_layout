@@ -26,7 +26,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
             let own = cx.input(0);
             row().items_center().gap_2().px_3().py_1().border_b_1().border_color(rgb(0xe5e5e5))
                 .item(column().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
-                .child(text(move |cx| format!("{}", cx[own])))
+                .child(text(move |cx| Text::data(format!("{}", cx[own]))))
                 .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::fixed("tag"))))
                 .h_8()
         }).collect::<Vec<_>>()))
@@ -77,7 +77,7 @@ fn list_scenario(scen: &str, n: usize, rows: u32) {
         let list = if kind.starts_with("rows_each") {
             column().child(for_each(move |cx| 0..cx[count]).key(|i| *i).row(|Row { cx, item, .. }| label(Text::data(format!("Row {}", cx[item]))).into()))
         } else {
-            column().child(for_each_in(sorted).row(|EntryRow { cx: _, item, .. }| text(move |cx| cx[item].title.clone()).into()))
+            column().child(for_each_in(sorted).row(|EntryRow { cx: _, item, .. }| text(move |cx| Text::data(cx[item].title.clone())).into()))
         };
         column().child(controls).child(list).into()
     });

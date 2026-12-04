@@ -40,7 +40,7 @@ fn row71_a_custom_document_canvas_keeps_input_and_selection_in_a_new_shell() {
         craft_ui::rx::row().id(Ids::Shell).size_full()
             .child(column().style_with(move |cx, s| s.w(px(i2.get(cx)))))
             .child(column().p(px(10.0)).child(doc))
-            .child(text(move |cx| cx[selection].map_or(String::new(), |(a, b)| format!("{a}-{b}"))).id(Ids::Status))
+            .child(text(move |cx| Text::data(cx[selection].map_or(String::new(), |(a, b)| format!("{a}-{b}")))).id(Ids::Status))
             .into()
     });
     web.frame(0.0);
@@ -96,7 +96,7 @@ fn row73_74_a_still_window_sleeps_and_a_spinner_wakes_it_alone() {
     let mut timed = WebApp::rx(400.0, 300.0, |cx| {
         let done = cx.input(false);
         cx.task(async { craft_ui::tasks::sleep(500.0).await; }, move |cx, ()| cx.ctx()[done] = true);
-        text(move |cx| String::from(if cx[done] { "done" } else { "waiting" })).into()
+        text(move |cx| Text::data(String::from(if cx[done] { "done" } else { "waiting" }))).into()
     });
     timed.frame(0.0);
     match timed.next_wakeup() {
@@ -160,7 +160,7 @@ fn row76_sparse_and_structural_changes_measured_apart_and_checked() {
             let i = row.cx.ctx()[row.item];
             let b = b.clone();
             craft_ui::rx::row().id(Ids::Row(i)).h(px(18.0)).gap_2().child(label(Text::data(&format!("Row {i}"))))
-                .child(text(move |cx| if i == 7 { format!("{}", b.get(cx)) } else { String::from("0") }).id(Ids::Badge(i))).into()
+                .child(text(move |cx| Text::data(if i == 7 { format!("{}", b.get(cx)) } else { String::from("0") })).id(Ids::Badge(i))).into()
         })).into()
     });
     web.check_frames();

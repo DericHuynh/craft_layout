@@ -29,7 +29,7 @@ fn row82_design_edits_while_running_keep_the_interaction() {
         column()
             .child(TextInput::new(draft).label(Text::fixed("Name")).id(Ids::Field))
             .child(Popover::new().open(open).trigger(Button::new(Text::fixed("Details")).id(Ids::Open)).content(|_| column().id(Ids::Panel).child(Text::fixed("Details panel")).into()))
-            .child(text(move |cx| cx[draft].clone()).id(Ids::Status))
+            .child(text(move |cx| Text::data(cx[draft].clone())).id(Ids::Status))
             .into()
     });
     app.click(Ids::Field).type_text("Ada L");
@@ -95,7 +95,7 @@ fn row89_a_two_size_fixture_renders_the_same_every_time() {
         let app = Harness::rx(w, 300.0, |cx| {
             let selected = cx.input(2u32);
             column().children((0..5u32).map(|i| Button::new(Text::data(&format!("Item {i}"))).id(Ids::Row(i)).selected(move |cx| cx[selected] == i)))
-                .child(text(move |cx| format!("selected {}", cx[selected])).id(Ids::Selected)).into()
+                .child(text(move |cx| Text::data(format!("selected {}", cx[selected]))).id(Ids::Selected)).into()
         });
         let selected = app.accessibility().into_iter().filter(|n| n.selected == Some(true)).map(|n| n.name).collect::<Vec<_>>();
         (app.texts(), selected, app.svg())
@@ -119,7 +119,7 @@ fn picker<'b>(cx: &mut Ui<'b>) -> View<'b> {
             let at = cx[selected];
             if at < cx[rows].len() { cx[rows].remove(at); }
         }).children((0..3u32).map(|i| Button::new(Text::data(&format!("Pick {i}"))).id(Ids::Row(i)).on_click(move |cx| cx.ctx()[selected] = i as usize))))
-        .child(text(move |cx| cx[rows].get(cx[selected]).cloned().unwrap_or_else(|| String::from("(none)"))).id(Ids::Selected))
+        .child(text(move |cx| Text::data(cx[rows].get(cx[selected]).cloned().unwrap_or_else(|| String::from("(none)")))).id(Ids::Selected))
         .into()
 }
 
@@ -150,7 +150,7 @@ fn row91_the_documented_counter_runs() {
         let count = cx.input(0u32);
         row().gap_2()
             .child(Button::new(Text::fixed("+")).id(Ids::Open).on_click(move |cx| cx.ctx()[count] += 1))
-            .child(text(move |cx| format!("{}", cx[count])).id(Ids::Status))
+            .child(text(move |cx| Text::data(format!("{}", cx[count]))).id(Ids::Status))
             .into()
     });
     app.click(Ids::Open).click(Ids::Open);

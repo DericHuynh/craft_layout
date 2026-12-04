@@ -24,7 +24,7 @@ fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx) -> String + 'c, d
     let clicks = cx.input(0u32);
     row()
         .id(Ids::Row(id))
-        .child(text(move |cx| format!("{} {}", title(cx), cx[clicks])))
+        .child(text(move |cx| Text::data(format!("{} {}", title(cx), cx[clicks]))))
         .child(Button::new(Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
         .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| done(cx)))
         .into()
@@ -134,7 +134,7 @@ fn select_filters_and_orders() {
                 let r = r.clone();
                 row()
                     .id(Ids::Row(id))
-                    .child(text(move |cx| { r.set(r.get() + 1); cx[item].title.clone() }))
+                    .child(text(move |cx| Text::data({ r.set(r.get() + 1); cx[item].title.clone() })))
                     .child(Button::new(Text::fixed("up")).id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
                     .child(Button::new(Text::fixed("edit")).id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
                     .child(Button::new(Text::fixed("x")).id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))

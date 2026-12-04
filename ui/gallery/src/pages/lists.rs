@@ -3,7 +3,6 @@
 //! context.
 
 use super::Density;
-use crate::ui::t;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -56,7 +55,7 @@ const ROWS: u32 = 10_000;
 const TEAMS: [Team; 6] = [Team::Platform, Team::Design, Team::Growth, Team::Infra, Team::Research, Team::Support];
 
 fn title(n: u32) -> String {
-    t(M::Ticket(format!("{n:05}"), TEAMS[n as usize % TEAMS.len()].clone()))
+    craft_ui::strings::text(&M::Ticket(format!("{n:05}"), TEAMS[n as usize % TEAMS.len()].clone()))
 }
 
 /// The page on the new API (`craft_ui::rx`).
@@ -86,7 +85,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                     rx::row().items_center()
                         .gap_3()
                         .item(rx::div().child(rx::components::TextInput::new(query).id(Ids::Filter).placeholder(M::FilterHint).label(M::Filter)), |it| it.flex_1())
-                        .child(caption(rx::text(move |cx| t(M::Matches(cx[matches].len(), ROWS))))),
+                        .child(caption(rx::text(move |cx| M::Matches(cx[matches].len(), ROWS)))),
                 )
                 .child(list),
         )
@@ -118,6 +117,6 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
                 }),
         );
     if n % 2 == 1 { row = row.bg(colors().list_even); }
-    if detailed { row = row.child(caption(rx::msg(M::Longer))); }
+    if detailed { row = row.child(caption(rx::label(M::Longer))); }
     row.into()
 }

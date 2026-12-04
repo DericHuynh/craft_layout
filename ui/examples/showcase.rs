@@ -93,7 +93,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
         .refine_style(panel_style())
         .w(px(360.0))
         .child(label(Text::data(title)).id(Ids::Title).text_lg().font_semibold())
-        .child(text(move |cx| status.get(cx)).id(Ids::Status).text_sm().text_color(ColorToken::MutedForeground))
+        .child(text(move |cx| Text::data(status.get(cx))).id(Ids::Status).text_sm().text_color(ColorToken::MutedForeground))
         .child(
             row()
                 .gap_2()
@@ -112,7 +112,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
                         }),
                 ),
         )
-        .child(text(move |cx| format!("{} done", cx[finished])).id(Ids::Count))
+        .child(text(move |cx| Text::data(format!("{} done", cx[finished]))).id(Ids::Count))
         // A row per open task; the row's item is the task itself.
         .child(for_each_in(open).row(|EntryRow { cx, item, .. }| task_row(cx, item)))
         // A computed list: a tick per finished task.
@@ -143,8 +143,8 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
                 .accessibility_label(Text::fixed("Done"))
                 .id(Ids::Done(id)),
         )
-        .item(text(move |cx| cx[item].title.clone()).id(Ids::Name(id)), |it| it.flex_1())
-        .child(text(move |cx| if cx[raised] > 0 { format!("↑{}", cx[raised]) } else { String::new() }).text_xs())
+        .item(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)), |it| it.flex_1())
+        .child(text(move |cx| Text::data(if cx[raised] > 0 { format!("↑{}", cx[raised]) } else { String::new() })).text_xs())
         .child(Button::new(Text::fixed("↑")).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
         // Hidden until the row is hovered: a group condition.
         .child(label(Text::fixed("⋮")).id(Ids::Handle(id)).opacity(0.0).group_hover(Card::Row, |s| s.opacity(1.0)))
@@ -179,7 +179,7 @@ fn inspector<'b>(status: HostCell<String>) -> View<'b> {
     let shown = status.clone();
     column()
         .refine_style(panel_style())
-        .child(text(move |cx| format!("Status: {}", shown.get(cx))).id(Inspector::Status))
+        .child(text(move |cx| Text::data(format!("Status: {}", shown.get(cx)))).id(Inspector::Status))
         .child(Button::new(Text::fixed("Go online")).id(Inspector::Set).on_click(move |_| status.set(String::from("Online"))))
         .into()
 }

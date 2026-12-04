@@ -395,7 +395,7 @@ pub struct Select<'b, T: 'static> {
     value: super::Binding<'b, Option<T>>,
     items: Rule<'b, Vec<T>>,
     /// An item's text: its `Display`, or `label_with`'s.
-    label: Box<dyn Fn(&Ctx, &T) -> String + 'b>,
+    label: Box<dyn Fn(&Ctx, &T) -> crate::rx::Text + 'b>,
     disabled_items: Option<Box<dyn Fn(&T) -> bool + 'b>>,
     placeholder: crate::rx::Text,
     /// The name assistive technology reads; else the placeholder.
@@ -420,7 +420,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> Select<'b, T> {
     /// `Binding::split(get, set)` for a value that is not an `Option` cell,
     /// a field of a record), its items shown by their `Display`.
     pub fn new(value: impl super::IntoBinding<'b, Option<T>>) -> Self {
-        Select::labeled(value, |_, item: &T| item.to_string())
+        Select::labeled(value, |_, item: &T| crate::rx::Text::data(item.to_string()))
     }
 }
 
@@ -428,11 +428,11 @@ impl<'b, T: Clone + PartialEq + 'static> Select<'b, T> {
     /// A select over `value` whose items `label` names (ids shown as
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
-    pub fn labeled(value: impl super::IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(label), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, id: None, style: StyleRefinement::default() }
+    pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self {
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
     /// Names items with `label` instead of their `Display`.
-    pub fn label_with(mut self, label: impl Fn(&Ctx, &T) -> String + 'b) -> Self { self.label = Box::new(label); self }
+    pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Box::new(move |_: &Ctx| items.clone()); self }
     /// Items that follow cells; a chosen value no longer among them is
     /// cleared.
@@ -467,7 +467,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
     // What the view reads, once each: the choice, the items, whether it is
     // disabled; and what it calls, kept in the scope.
     let (chosen, items, disabled) = (cx.derive(get), cx.derive(items), cx.flag(disabled));
-    let name: &'b dyn Fn(&Ctx, &T) -> String = cx.alloc(name);
+    let name: &'b dyn Fn(&Ctx, &T) -> crate::rx::Text = cx.alloc(name);
     let set: &'b dyn Fn(&mut Ui<'b>, Option<T>) = cx.alloc(set);
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
     let open = cx.bound_or(open, false);
@@ -489,8 +489,8 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         cx[open] = now;
     };
     let shown_placeholder = placeholder.clone();
-    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(crate::rx::Text::resolved(accessibility_label.as_deref().unwrap_or(&placeholder)))
-        .aria_value_text(move |cx| cx[chosen].as_ref().map_or_else(String::new, |v| name(cx, v)))
+    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(accessibility_label.clone().unwrap_or_else(|| placeholder.clone()))
+        .aria_value_text(move |cx| cx[chosen].as_ref().map_or_else(crate::rx::Text::default, |v| name(cx, v)))
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .focusable().cursor_pointer().look(&trigger_look)
@@ -506,7 +506,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         })
         .item(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis()
             .style_with(move |cx, s| { let mut s = s; if cx[chosen].is_none() { s.refine(&placeholder_look.base) } s })
-            .child(crate::rx::text(move |cx| cx[chosen].as_ref().map_or_else(|| shown_placeholder.to_string(), |v| name(cx, v)))), |it| it.flex_1())
+            .child(crate::rx::text(move |cx| cx[chosen].as_ref().map_or_else(|| shown_placeholder.clone(), |v| name(cx, v)))), |it| it.flex_1())
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     trigger.id = id;
     trigger.style.refine(&style);
@@ -559,7 +559,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
                 event.stop_propagation();
             });
         if searchable {
-            list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(crate::rx::Text::resolved(&crate::strings::text(&crate::strings::KitMessage::Search))));
+            list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search));
         }
         let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx.ctx()[row.item];

@@ -8,7 +8,6 @@
 //! values (`cx[note].title`, `cx[nb].sync.pending`): the case for field
 //! tracking, measured.
 
-use crate::ui::t;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -63,6 +62,7 @@ pub enum NotebookMsg in notebook_msg_views {
     TextSize => "Text size",
     SizeOf(u32) => "{0} px",
     Wrapping => "wrapping",
+    Separator => " · ",
     OneLine => "one line",
     Words(usize) => "{0} words",
     Unsaved(u32) => "{0} unsaved",
@@ -145,7 +145,7 @@ fn starter() -> Notebook {
 
 fn starter_notes(cx: &mut rx::Ctx, notes: &Notes) {
     for (id, title, body) in [(1, M::Ideas, M::IdeasBody), (2, M::Groceries, M::GroceriesBody), (3, M::Trip, M::TripBody)] {
-        cx.insert(notes, id, Note { title: t(title), body: t(body) });
+        cx.insert(notes, id, Note { title: craft_ui::strings::text(&title), body: craft_ui::strings::text(&body) });
     }
 }
 
@@ -194,7 +194,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(card()
             .child(card_title(M::Inspector, rx::components::Switch::new(whole).label(M::ReadWhole).id(Nb::Whole)))
             .child(inspector(cx, counts))
-            .child(caption(rx::msg(M::InspectorNote))))
+            .child(caption(rx::label(M::InspectorNote))))
         .into()
 }
 
@@ -233,7 +233,7 @@ fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &
             counts.bump(2);
             let size = read!(cx, nb, whole, editor.size);
             let wrap = read!(cx, nb, whole, editor.wrap);
-            alloc::format!("{} · {}", t(M::SizeOf(size as u32)), t(if wrap { M::Wrapping } else { M::OneLine }))
+            Text::spans([span(M::SizeOf(size as u32)), span(M::Separator), span(if wrap { M::Wrapping } else { M::OneLine })])
         })))
         .child(Separator::vertical())
         .child(Button::new(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
@@ -266,7 +266,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
             .child(rx::text(move |cx| {
                 counts.bump(0);
                 let title = if cx[whole] { cx[note].title.clone() } else { cx[note.title].clone() };
-                if title.is_empty() { t(M::Untitled) } else { title }
+                if title.is_empty() { Text::from(M::Untitled) } else { Text::data(title) }
             }))
             .into()
     });
@@ -277,7 +277,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
             .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
                 let q = cx[nb.view.search].to_lowercase();
                 n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
-            })).then(|_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NoMatches)).into())))
+            })).then(|_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NoMatches)).into())))
         .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
             let id = cx[nb.next];
             cx[nb.next] += 1;
@@ -297,7 +297,7 @@ fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
         let preview = rx::text(move |cx| {
             counts.bump(1);
             let body = if cx[whole] { cx[note].body.clone() } else { cx[note.body].clone() };
-            if body.is_empty() { t(M::Empty) } else { body }
+            if body.is_empty() { Text::from(M::Empty) } else { Text::data(body) }
         });
         rx::div().gap_3()
             .child(TextInput::new(note.title).placeholder(M::Untitled).label(M::NoteTitle).id(Nb::Title))
@@ -327,16 +327,16 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
         rx::text(move |cx| {
             counts.bump(3);
             let body = if cx[whole] { &cx[note].body } else { &cx[note.body] };
-            t(M::Words(body.split_whitespace().count()))
+            Text::from(M::Words(body.split_whitespace().count()))
         }).into()
     });
     let bar = rx::view(move |cx| {
         let state = cx.derive(sync);
         StatusBar::new().id(Nb::Status)
             .left(words)
-            .child(rx::show(move |cx| cx[state].4).then(|_| rx::msg(M::SpellOn).into()))
-            .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { t(M::Offline) } else if s.0 > 0 { t(M::Unsaved(s.0)) } else { t(M::Saved(s.1)) } }))
-            .right(rx::text(move |cx| t(M::Checked(cx[state].2))))
+            .child(rx::show(move |cx| cx[state].4).then(|_| rx::label(M::SpellOn).into()))
+            .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { Text::from(M::Offline) } else if s.0 > 0 { Text::from(M::Unsaved(s.0)) } else { Text::from(M::Saved(s.1)) } }))
+            .right(rx::text(move |cx| M::Checked(cx[state].2)))
             .into()
     });
     rx::div().border_t_1().border_color(colors().border).child(bar).into()
@@ -348,7 +348,7 @@ fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
         .content(move |_| rx::div().gap_4()
             .child(Switch::new(nb.editor.spellcheck).label(M::Spellcheck))
             .child(Switch::new(nb.sync.online).label(M::Online).id(Nb::Online))
-            .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::msg(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0)))
+            .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::label(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0)))
             .into())
         .into()
 }
@@ -365,8 +365,8 @@ fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     let mut grid = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
         grid = grid.item(rx::div().p_3().gap_1().rounded_md().border_1().border_color(colors().border).min_w(px(120.0))
-            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::msg(panel)))
-            .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; t(M::Runs(counts.0[i].get())) }))),
+            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(panel)))
+            .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Runs(counts.0[i].get())) }))),
             |it| it.flex_1().flex_basis(px(120.0)));
     }
     rx::div().gap_3()

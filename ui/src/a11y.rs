@@ -141,7 +141,7 @@ impl Role {
 pub struct Semantics {
     pub role: Option<Role>,
     pub(crate) label: Option<crate::graph::ElementText>,
-    /// The message the label came from (`aria_label_message`).
+    /// The message the label came from (`aria_label` with a message).
     pub(crate) label_message: Option<crate::name::NameId>,
     pub(crate) href: Option<crate::graph::ElementText>,
     pub checked: Option<bool>,

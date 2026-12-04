@@ -14,7 +14,6 @@
 //! Switched to whole-entry reads, every rule on a shape runs for every
 //! write to it.
 
-use crate::ui::t;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
@@ -238,14 +237,14 @@ macro_rules! read {
 }
 
 fn shape(kind: Kind, name: M, x: f32, y: f32, w: f32, h: f32, fill: u32, parent: u32) -> Shape {
-    Shape { name: t(name), kind, text: String::new(), x, y, w, h, radius: if kind == Kind::Frame { 12.0 } else { 6.0 }, fill, opacity: 1.0, visible: true, parent, children: Vec::new() }
+    Shape { name: craft_ui::strings::text(&name), kind, text: String::new(), x, y, w, h, radius: if kind == Kind::Frame { 12.0 } else { 6.0 }, fill, opacity: 1.0, visible: true, parent, children: Vec::new() }
 }
 
 fn starter(cx: &mut rx::Ctx, shapes: &Shapes) -> Doc {
     let mut hero = shape(Kind::Frame, M::Hero, 24.0, 24.0, 320.0, 200.0, 5, 0);
     hero.children = alloc::vec![2, 3, 4];
     let mut headline = shape(Kind::Text, M::Headline, 20.0, 20.0, 240.0, 40.0, INK, 1);
-    headline.text = t(M::Headline);
+    headline.text = craft_ui::strings::text(&M::Headline);
     cx.insert(shapes, 1, hero);
     cx.insert(shapes, 2, headline);
     cx.insert(shapes, 3, shape(Kind::Rectangle, M::Button, 20.0, 130.0, 112.0, 40.0, 0, 1));
@@ -276,12 +275,12 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                     .item(layers(env), |it| it.flex_basis(px(180.0)).grow(1.0))
                     .item(canvas(env), |it| it.flex_basis(px(440.0)).grow(4.0))
                     .item(inspector(env), |it| it.flex_basis(px(220.0)).grow(1.0))))
-            .child(caption(rx::msg(M::Hint))))
+            .child(caption(rx::label(M::Hint))))
         .child(card()
             .child(card_title(M::Runs, rx::components::Switch::new(env.whole).label(M::ReadWhole).id(Ds::Whole)))
             .child(counters(cx, env))
-            .child(caption(rx::msg(M::RunsNote)))
-            .child(caption(rx::msg(M::ScopesNote))))
+            .child(caption(rx::label(M::RunsNote)))
+            .child(caption(rx::label(M::ScopesNote))))
         .into()
 }
 
@@ -352,8 +351,8 @@ fn add(cx: &mut rx::Ctx, env: &Env, kind: Kind) {
     let (w, h) = match kind { Kind::Text => (160.0, 32.0), Kind::Frame => (200.0, 140.0), _ => (96.0, 72.0) };
     let fill = if kind == Kind::Text { INK } else { id % INK };
     let mut s = shape(kind, M::Rectangle, offset, offset, w, h, fill, parent);
-    s.name = t(M::Named(kind.word(), id));
-    if kind == Kind::Text { s.text = t(M::Headline); }
+    s.name = craft_ui::strings::text(&M::Named(kind.word(), id));
+    if kind == Kind::Text { s.text = craft_ui::strings::text(&M::Headline); }
     cx.insert(env.shapes, id, s);
     set_children(cx, env, parent, |c| c.push(id));
     cx[env.doc.selected] = id;
@@ -513,7 +512,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
             e.stop_propagation();
         });
     if kind == Kind::Text {
-        el = el.child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| read!(cx, env, s.text))));
+        el = el.child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| Text::data(read!(cx, env, s.text)))));
     }
     if kind == Kind::Frame {
         el = el.child(shapes(env, move |cx| read!(cx, env, s.children)));
@@ -529,7 +528,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
 
 fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     rx::div().p_2().gap_1().border_r_1().border_color(colors().border).min_w_0()
-        .child(rx::div().px_2().py_1().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::msg(M::Layers)))
+        .child(rx::div().px_2().py_1().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Layers)))
         .child(layer_rows(env, 0, move |cx| cx[env.doc.roots].clone()))
 }
 
@@ -564,7 +563,7 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
             if on { cx[env.doc.hovered] = id } else if cx[env.doc.hovered] == id { cx[env.doc.hovered] = 0 }
         })
         .child(rx::icon(kind.icon()).text_color(colors().muted_foreground))
-        .item(rx::text(move |cx| { env.bump(1); read!(cx, env, s.name) }).text_ellipsis().min_w_0(), |it| it.flex_1())
+        .item(rx::text(move |cx| Text::data({ env.bump(1); read!(cx, env, s.name) })).text_ellipsis().min_w_0(), |it| it.flex_1())
         .child(eye);
     let mut el = rx::div().child(line);
     if kind == Kind::Frame {
@@ -583,8 +582,8 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
         panel(row.cx, env, id)
     });
     rx::div().p_3().gap_3().border_l_1().border_color(colors().border).min_w_0()
-        .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::msg(M::Inspector)))
-        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NothingSelected)).into()))
+        .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Inspector)))
+        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NothingSelected)).into()))
         .child(panel)
 }
 
@@ -597,9 +596,9 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     cx.on_cleanup(move |_| env.live[2].set(env.live[2].get() - 1));
     // A number field bound straight to an `f32` field of the shape.
     let number = |field: &'c dyn rx::PlaceMut<'static, Value = f32>, name: M, id: Ds| rx::row().items_center().gap_2()
-        .child(rx::div().w(px(14.0)).text_xs().text_color(colors().muted_foreground).child(rx::msg(name)))
+        .child(rx::div().w(px(14.0)).text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
         .item(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)), |it| it.flex_1());
-    let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::msg(m));
+    let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(m));
     let mut fills = rx::row().gap_2().flex_wrap();
     for (i, fill) in FILLS.into_iter().enumerate() {
         fills = fills.child(rx::div().id(Ds::Fill(i)).w(px(22.0)).h(px(22.0)).rounded_full().bg(rgb(fill)).cursor_pointer().border_1().border_color(colors().border)
@@ -636,8 +635,8 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
     }
     refresh(cx, tick);
     let tile = move |name: M, id: Ds, cell: &'b Cell<u32>| rx::div().p_3().gap_1().rounded_md().border_1().border_color(colors().border).min_w(px(110.0))
-        .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::msg(name)))
-        .child(rx::div().text_lg().font_semibold().id(id).child(rx::text(move |cx| { let _ = cx[tick]; t(M::Count(cell.get())) })));
+        .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
+        .child(rx::div().text_lg().font_semibold().id(id).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Count(cell.get())) })));
     let mut runs = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
         runs = runs.item(tile(panel, Ds::Runs(i), &env.runs[i]), |it| it.flex_1().flex_basis(px(110.0)));
@@ -648,7 +647,7 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
     }
     rx::div().gap_3()
         .child(runs)
-        .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::msg(M::Scopes)))
+        .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Scopes)))
         .child(live)
         .child(rx::row().child(Button::new(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
             for c in &env.runs { c.set(0); }

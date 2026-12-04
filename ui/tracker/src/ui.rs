@@ -53,13 +53,13 @@ pub fn topbar<'b>(store: &'b Store<'b>, creating: &'b Input<'static, bool>) -> E
         .border_b_1()
         .border_color(ColorToken::Border)
         .child(Button::new(Text::fixed("←")).ghost().compact().id(Ids::Back).disabled(move |cx| cx[store.history].is_empty()).on_click(move |cx| back(cx, store)))
-        .item(text(move |cx| match cx[store.route] {
+        .item(text(move |cx| craft_ui::rx::Text::data(match cx[store.route] {
             Route::Dashboard => "Dashboard".to_string(),
             Route::Issues => "Issues".to_string(),
             Route::Issue(id) => format!("Issue #{id}"),
             Route::Board => "Board".to_string(),
             Route::Projects => "Projects".to_string(),
             Route::Settings => "Settings".to_string(),
-        }).id(Ids::Title).text_lg().font_semibold(), |it| it.flex_1())
+        })).id(Ids::Title).text_lg().font_semibold(), |it| it.flex_1())
         .child(Button::new(Text::fixed("New issue")).primary().id(Ids::NewIssue).on_click(move |cx| cx[creating] = true))
 }

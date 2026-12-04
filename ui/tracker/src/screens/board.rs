@@ -19,7 +19,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 .p_3()
                 .rounded_lg()
                 .bg(ColorToken::Muted)
-                .child(row().child(label(Text::data(status.to_string())).font_semibold()).item(div(), |it| it.flex_1()).child(text(move |cx| cx[count].to_string()).text_sm()))
+                .child(row().child(label(Text::data(status.to_string())).font_semibold()).item(div(), |it| it.flex_1()).child(text(move |cx| craft_ui::rx::Text::data(cx[count].to_string())).text_sm()))
                 .child(for_each_in(cards).row(move |EntryRow { cx: _, item, .. }| {
                     let id = *item.key();
                     column()
@@ -31,9 +31,9 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .border_1()
                         .border_color(ColorToken::Border)
                         .hover(|s| s.border_color(ColorToken::Ring))
-                        .child(text(move |cx| cx[item].title.clone()).text_sm().on_click(move |cx| go(cx, store, Route::Issue(id))))
+                        .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm().on_click(move |cx| go(cx, store, Route::Issue(id))))
                         .child(row().gap_1()
-                            .child(text(move |cx| format!("#{id} · {}", cx[item].priority)).text_xs().text_color(ColorToken::MutedForeground))
+                            .child(text(move |cx| craft_ui::rx::Text::data(format!("#{id} · {}", cx[item].priority))).text_xs().text_color(ColorToken::MutedForeground))
                             .item(div(), |it| it.flex_1())
                             .child(Button::new(Text::fixed("←")).ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
                             .child(Button::new(Text::fixed("→")).ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))

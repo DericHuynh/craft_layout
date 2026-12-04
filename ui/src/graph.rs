@@ -474,7 +474,7 @@ pub(crate) struct TextPart {
     /// Byte ranges of inserted values (a message's arguments) that bidi
     /// isolates (`strings::isolate`).
     isolates: Vec<(u32, u32)>,
-    /// Its runs with styles of their own (`view::text_spans`), colors
+    /// Its runs with styles of their own (`Text::spans`), colors
     /// resolved; boxed, since few texts have any.
     spans: Option<Box<Vec<crate::text::TextSpan>>>,
     block: Watched<Option<TextBlock>, { class::TEXT }>,
@@ -2823,7 +2823,7 @@ mod tests {
                     .id(Ids::List)
                     .h_64()
                     .overflow_y_scroll()
-                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(crate::rx::plain(&alloc::format!("Row {i}"))).on_click(|_| {}))),
+                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(crate::rx::label(crate::rx::Text::data(alloc::format!("Row {i}")))).on_click(|_| {}))),
             )
             .into()
     }
@@ -2861,7 +2861,7 @@ mod tests {
             let inner = cx.derive(move |cx| i.get(cx));
             column().text_color(rgb(0x112233)).child(show(move |cx| sh.get(cx)).then(move |_| {
                 column().id(Ids::D(0)).style_with(move |cx, s| match cx[inner] { Some(c) => s.text_color(rgb(c)), None => s })
-                    .child(column().child(crate::rx::plain("deep").id(Ids::D(1))))
+                    .child(column().child(crate::rx::label(crate::rx::Text::data("deep")).id(Ids::D(1))))
                     .into()
             })).into()
         });
@@ -2909,7 +2909,7 @@ mod tests {
         let mut h = Harness::rx(200.0, 200.0, move |_| crate::rx::for_each(move |cx| i.get(cx)).key(|row: &u32| *row).row(move |row| {
             let item = row.item;
             let noisy: &Noisy = row.cx.alloc(Noisy(d.clone()));
-            column().h_4().child(text(move |cx| alloc::format!("Row {}", cx[item]))).on_click(move |_| { let _ = noisy; }).into()
+            column().h_4().child(text(move |cx| crate::rx::Text::data(alloc::format!("Row {}", cx[item])))).on_click(move |_| { let _ = noisy; }).into()
         }));
         h.frame();
         items.set(alloc::vec![2]);
@@ -2959,7 +2959,7 @@ mod tests {
             let n = cx.input(3i32);
             m.update(|c| *c += 1);
             column()
-                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |cx| cx[n] = i).child(text(move |cx| alloc::format!("{}", cx[n])))))
+                .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |cx| cx[n] = i).child(text(move |cx| crate::rx::Text::data(alloc::format!("{}", cx[n]))))))
                 .child(show(move |cx| cx[n] > 1).then(|_| column().child(crate::rx::Text::fixed("shown")).into()))
                 .into()
         });
@@ -3006,7 +3006,7 @@ mod tests {
             .overflow_y_scroll()
             .child(crate::rx::for_each(move |cx| (0..c.get(cx)).collect::<alloc::vec::Vec<_>>()).key(|i: &usize| *i).row(|row| {
                 let i = row.cx.ctx()[row.item];
-                column().h_6().child(crate::rx::plain(&alloc::format!("Row {i}"))).into()
+                column().h_6().child(crate::rx::label(crate::rx::Text::data(alloc::format!("Row {i}")))).into()
             }))
             .into());
         let state = |h: &mut Harness| {

@@ -1,21 +1,48 @@
 //! [`Text`]: everything a person reads, as one type. A message (`M::Save`,
 //! translated and recorded by its key), the user's or a server's words
-//! ([`Text::data`]), or English written in place ([`Text::fixed`], which
-//! warns). A plain `&str` is not text: a literal is a message, data, or
-//! fixed, and the type says which.
+//! ([`Text::data`]), English written in place ([`Text::fixed`], which
+//! warns), a message's other text ([`Text::part`]), or runs of these in
+//! styles of their own ([`span`], [`Text::spans`]). A plain `&str` is not
+//! text: a literal is a message, data, or fixed, and the type says which.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::view::SpanRange;
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// What a person reads (`REDESIGN.md` 3.2). Builders that show words take
 /// `impl Into<Text>`: a message converts by itself; anything else says what
 /// it is.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Text(Kind);
+pub struct Text {
+    /// Its words, as read (inserted values not marked).
+    words: Cow<'static, str>,
+    /// The byte ranges of its inserted values, which bidi isolates.
+    isolates: Vec<(u32, u32)>,
+    /// Runs in styles of their own, over `words`.
+    runs: Vec<SpanRange>,
+    source: Source,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+    /// A message: its key, its tooltip when it has one, and where each of
+    /// its arguments landed in `words` (a translation may move them).
+    Message { key: crate::name::NameId, tooltip: Option<Box<Text>>, args: Vec<Option<(u32, u32)>> },
+    /// The user's or a server's words: not the app's to translate.
+    Data,
+    /// English written in place, not yet a message.
+    Fixed,
+    /// Runs joined ([`Text::spans`]): where the least translated run came
+    /// from.
+    Joined(TextOrigin),
+}
 
 /// Where an element's words came from: what the identity check asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TextOrigin {
     Message,
     Data,
@@ -25,85 +52,196 @@ pub(crate) enum TextOrigin {
 impl core::ops::Deref for Text {
     type Target = str;
     /// Its words (a message's in the language it was built in).
-    fn deref(&self) -> &str {
-        match &self.0 { Kind::Message(_, _, words, _) | Kind::Data(words) => words, Kind::Fixed(english) => english }
-    }
+    fn deref(&self) -> &str { &self.words }
 }
 
 impl Default for Text {
     /// No words.
-    fn default() -> Self { Text(Kind::Data(String::new())) }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Kind {
-    /// A message: its key, its text as the graph takes it (bidi isolates
-    /// marked), its words, and its tooltip when it has one.
-    Message(crate::name::NameId, String, String, Option<String>),
-    /// The user's or a server's words: not the app's to translate.
-    Data(String),
-    /// English written in place, not yet a message.
-    Fixed(&'static str),
+    fn default() -> Self { Text::data(String::new()) }
 }
 
 impl Text {
+    fn new(words: impl Into<Cow<'static, str>>, isolates: Vec<(u32, u32)>, source: Source) -> Self {
+        Text { words: words.into(), isolates, runs: Vec::new(), source }
+    }
+
     /// The user's or a server's words (a note's title, a person's name, a
-    /// file name): shown as they are, never translated.
-    pub fn data(words: impl Into<String>) -> Self { Text(Kind::Data(words.into())) }
+    /// file name, a count): shown as they are, never translated.
+    pub fn data(words: impl Into<String>) -> Self { Text::new(words.into(), Vec::new(), Source::Data) }
 
     /// English written in place, not a message: for tests, examples and
     /// prototypes. It warns wherever it is used, so it does not ship by
     /// accident; where English is meant, allow it on the item, module or
     /// test file (`#![allow(deprecated)]`).
     #[deprecated(note = "fixed text is not translated: write a message (`messages!`), or `Text::data` for the user's words; where English is meant (tests, examples, prototypes), allow it with `#[allow(deprecated)]`")]
-    pub fn fixed(english: &'static str) -> Self { Text(Kind::Fixed(english)) }
+    pub fn fixed(english: &'static str) -> Self { Text::new(english, Vec::new(), Source::Fixed) }
 
-    /// Words the kit already has in the active strings (a translated
-    /// tooltip it passes on, a name it was given): shown as they are.
-    pub(crate) fn resolved(words: impl AsRef<str>) -> Self { Text(Kind::Data(String::from(words.as_ref()))) }
+    /// One of a message's other texts ([`MessagePart`](crate::strings::MessagePart):
+    /// its tooltip, its access key), recorded with the message's key; `None`
+    /// when the message has none.
+    pub fn part(message: impl crate::name::Message, part: crate::strings::MessagePart) -> Option<Text> {
+        let (words, isolates) = crate::strings::strip_isolates(&crate::strings::marked_part(&message, part)?);
+        Some(Text::new(words, isolates, Source::Message { key: crate::name::intern(&message), tooltip: None, args: Vec::new() }))
+    }
+
+    /// Runs joined into one text, each in its own style
+    /// (`Text::spans([span(M::Build), span(M::Failed).font_bold()])`).
+    pub fn spans(spans: impl IntoIterator<Item = Span>) -> Text {
+        let (mut words, mut isolates, mut runs) = (String::new(), Vec::new(), Vec::new());
+        let mut origin = TextOrigin::Message;
+        for span in spans {
+            let at = words.len() as u32;
+            words.push_str(&span.text.words);
+            isolates.extend(span.text.isolates.iter().map(|&(a, b)| (a + at, b + at)));
+            runs.extend(span.text.runs.iter().map(|r| SpanRange { start: r.start + at, end: r.end + at, ..*r }));
+            if let Some(run) = span.range(at, words.len() as u32) { runs.push(run); }
+            origin = origin.max(span.text.origin());
+        }
+        runs.sort_by_key(|r| r.start);
+        Text { words: words.into(), isolates, runs, source: Source::Joined(origin) }
+    }
+
+    /// The message's argument `index` (in its declaration's order) in a
+    /// style of its own, wherever the translation put it: `style` gets the
+    /// argument as a span (`.style_arg(0, |name| name.text_color(red))`).
+    /// A text that is not a message, or an index it has no argument at, is
+    /// left as it is.
+    pub fn style_arg(mut self, index: usize, style: impl FnOnce(Span) -> Span) -> Text {
+        let Source::Message { args, .. } = &self.source else { return self };
+        let Some(&Some((start, end))) = args.get(index) else { return self };
+        let words = String::from(&self.words[start as usize..end as usize]);
+        if let Some(run) = style(span(Text::data(words))).range(start, end) {
+            self.runs.push(run);
+            self.runs.sort_by_key(|r| r.start);
+        }
+        self
+    }
 
     /// Its words now, in the active strings (for names, tooltips and
     /// placeholders).
-    pub fn words(&self) -> String {
-        match &self.0 { Kind::Message(_, _, words, _) | Kind::Data(words) => words.clone(), Kind::Fixed(english) => String::from(*english) }
-    }
+    pub fn words(&self) -> String { String::from(&*self.words) }
 
     /// Its words now, taking it.
-    pub fn into_words(self) -> String {
-        match self.0 { Kind::Message(_, _, words, _) | Kind::Data(words) => words, Kind::Fixed(english) => String::from(english) }
+    pub fn into_words(self) -> String { self.words.into_owned() }
+
+    /// A message's key and its text as the graph takes it (inserted values
+    /// marked); `None` for words that are not a message.
+    pub(crate) fn message_parts(&self) -> Option<(crate::name::NameId, String)> {
+        match &self.source { Source::Message { key, .. } => Some((*key, self.shown())), _ => None }
     }
 
-    /// A message's key and its text as the graph takes it; `None` for
-    /// words that are not a message.
-    pub(crate) fn message_parts(&self) -> Option<(crate::name::NameId, String)> {
-        match &self.0 { Kind::Message(key, shown, _, _) => Some((*key, shown.clone())), _ => None }
+    /// A message's key, if it is one.
+    pub(crate) fn key(&self) -> Option<crate::name::NameId> {
+        match &self.source { Source::Message { key, .. } => Some(*key), _ => None }
     }
 
     /// A message's tooltip, when it has one (`Save => "Save" { Tooltip: .. }`).
     pub(crate) fn tooltip_part(&self) -> Option<Text> {
-        match &self.0 { Kind::Message(_, _, _, Some(tip)) => Some(Text::resolved(tip)), _ => None }
+        match &self.source { Source::Message { tooltip: Some(tip), .. } => Some((**tip).clone()), _ => None }
     }
 
-    /// Whether it is English written in place ([`Text::fixed`]): what the
-    /// identity check reports on a shipped screen.
-    pub fn is_fixed(&self) -> bool { matches!(self.0, Kind::Fixed(_)) }
+    /// Its text as the graph takes it: inserted values marked for
+    /// isolation (the graph strips the marks).
+    pub(crate) fn shown(&self) -> String {
+        if self.isolates.is_empty() { self.words() } else { crate::strings::mark_isolates(&self.words, &self.isolates) }
+    }
+
+    /// Its styled runs.
+    pub(crate) fn runs(&self) -> &[SpanRange] { &self.runs }
+
+    /// Where its words came from.
+    pub(crate) fn origin(&self) -> TextOrigin {
+        match self.source { Source::Message { .. } => TextOrigin::Message, Source::Data => TextOrigin::Data, Source::Fixed => TextOrigin::Fixed, Source::Joined(origin) => origin }
+    }
+
+    /// Whether it is English written in place ([`Text::fixed`]), or has a
+    /// run that is: what the identity check reports on a shipped screen.
+    pub fn is_fixed(&self) -> bool { self.origin() == TextOrigin::Fixed }
 
     /// An element showing it: a message recorded by its key, so tests and
     /// scripts find it by the message in any language.
     #[track_caller]
     pub fn element<'b>(&self) -> super::Element<'b> {
-        match &self.0 {
-            Kind::Message(key, shown, _, _) => { let mut e = super::plain(shown); e.message = Some(*key); e.origin = Some(TextOrigin::Message); e }
-            Kind::Data(words) => { let mut e = super::plain(words); e.origin = Some(TextOrigin::Data); e }
-            Kind::Fixed(english) => { let mut e = super::plain(english); e.origin = Some(TextOrigin::Fixed); e }
-        }
+        let text = self.clone();
+        super::text(move |_| text.clone())
     }
 }
 
 impl<M: crate::name::Message> From<M> for Text {
     fn from(message: M) -> Self {
-        let (key, shown) = super::message_parts(&message);
-        let tooltip = crate::strings::part(&message, crate::strings::MessagePart::Tooltip);
-        Text(Kind::Message(key, shown, crate::strings::text(&message), tooltip))
+        let (words, isolates) = crate::strings::strip_isolates(&crate::strings::marked_text(&message));
+        // Each argument where the translation inserted it: the first unused
+        // isolated range holding its value.
+        let values: Vec<String> = message.arg_texts().iter().map(|a| crate::strings::strip_isolates(a).0).collect();
+        let mut used = alloc::vec![false; isolates.len()];
+        let args = values.iter().map(|value| {
+            let (i, &range) = isolates.iter().enumerate().find(|(i, (a, b))| !used[*i] && words.get(*a as usize..*b as usize) == Some(value.as_str()))?;
+            used[i] = true;
+            Some(range)
+        }).collect();
+        let key = crate::name::intern(&message);
+        let tooltip = Text::part(message, crate::strings::MessagePart::Tooltip).map(Box::new);
+        Text::new(words, isolates, Source::Message { key, tooltip, args })
+    }
+}
+
+impl<const N: usize> From<[Span; N]> for Text {
+    /// Runs joined ([`Text::spans`]).
+    fn from(spans: [Span; N]) -> Self { Text::spans(spans) }
+}
+
+/// One run of a rich text ([`Text::spans`]): its words, and what it sets
+/// apart from the element's style. What it leaves unset follows the element.
+#[derive(Clone, Debug)]
+pub struct Span {
+    text: Text,
+    weight: Option<u16>,
+    italic: Option<bool>,
+    color: Option<crate::style::Color>,
+    decoration: Option<crate::style::Decoration>,
+}
+
+/// A run of text, in the element's style until it says otherwise:
+/// `span(M::Failed).font_bold().text_color(ColorToken::Destructive)`.
+pub fn span(text: impl Into<Text>) -> Span {
+    Span { text: text.into(), weight: None, italic: None, color: None, decoration: None }
+}
+
+impl Span {
+    pub fn font_weight(mut self, weight: crate::style::FontWeight) -> Self {
+        self.weight = Some(weight.0);
+        self
+    }
+
+    pub fn font_medium(self) -> Self { self.font_weight(crate::style::FontWeight::MEDIUM) }
+
+    pub fn font_semibold(self) -> Self { self.font_weight(crate::style::FontWeight::SEMIBOLD) }
+
+    pub fn font_bold(self) -> Self { self.font_weight(crate::style::FontWeight::BOLD) }
+
+    pub fn italic(mut self) -> Self {
+        self.italic = Some(true);
+        self
+    }
+
+    pub fn text_color(mut self, color: impl Into<crate::style::Color>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    pub fn underline(mut self) -> Self {
+        self.decoration = Some(crate::style::Decoration::Underline);
+        self
+    }
+
+    pub fn line_through(mut self) -> Self {
+        self.decoration = Some(crate::style::Decoration::LineThrough);
+        self
+    }
+
+    /// This span's style over bytes `start..end` of a text, if it has one.
+    fn range(&self, start: u32, end: u32) -> Option<SpanRange> {
+        let styled = self.weight.is_some() || self.italic.is_some() || self.color.is_some() || self.decoration.is_some();
+        (styled && end > start).then(|| SpanRange { start, end, weight: self.weight, italic: self.italic, color: self.color, decoration: self.decoration })
     }
 }

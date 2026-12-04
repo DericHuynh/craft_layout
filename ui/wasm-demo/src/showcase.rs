@@ -47,10 +47,10 @@ fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
             row().items_center()
                 .gap_3()
                 .child(Button::new(Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[count] -= 1))
-                .child(column().w_12().text_center().text_2xl().font_bold().child(text(move |cx| format!("{}", cx[count])).id(Ids::Count)))
+                .child(column().w_12().text_center().text_2xl().font_bold().child(text(move |cx| Text::data(format!("{}", cx[count]))).id(Ids::Count)))
                 .child(Button::new(Text::fixed("")).id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |cx| cx[count] += 1)),
         )
-        .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| format!("Doubled, {} is {}.", cx[count], cx[count] * 2))))
+        .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| Text::data(format!("Doubled, {} is {}.", cx[count], cx[count] * 2)))))
         .into()
 }
 
@@ -131,7 +131,7 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
             // Changes under an opaque cover repaint only where they show.
             column()
                 .h_12()
-                .child(text(move |cx| format!("Ticks under the cover: {}", cx[tick])).text_sm())
+                .child(text(move |cx| Text::data(format!("Ticks under the cover: {}", cx[tick]))).text_sm())
                 .item(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))), |it| it.mt_1())
                 .child(show(move |cx| cx[covered]).then(|_| out_of_flow(column().w_48().h_12().rounded_lg().border_2().border_color(rgb(0x0f172a)).bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(64.0))).into())))
         .child(

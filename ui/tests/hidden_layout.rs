@@ -12,7 +12,7 @@ fn build(big: HostCell<bool>, shown: HostCell<bool>, label: HostCell<String>) ->
     move |_| column().size_full()
         .child(column().style_with(move |cx, s| if shown.get(cx) { s } else { s.hidden() })
             .child(row().id(Ids::Row).gap_2().items_center()
-                .child(text(move |cx| label.get(cx)))
+                .child(text(move |cx| Text::data(label.get(cx))))
                 .child(column().id(Ids::Grow).style_with(move |cx, s| s.h(px(if big.get(cx) { 40.0 } else { 24.0 })).w(px(24.0)))))
             .child(column().id(Ids::Below).h(px(20.0))))
         .into()

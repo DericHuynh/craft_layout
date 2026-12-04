@@ -167,7 +167,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
             if dot { return div().look(&dot_look).into(); }
             if let Some(icon) = icon { return div().look(&icon_look).child(crate::rx::icon(icon).size_3()).into(); }
             let text = row.item;
-            div().look(&count_look).text_center().child(crate::rx::text(move |cx| cx[text].clone())).into()
+            div().look(&count_look).text_center().child(crate::rx::text(move |cx| crate::rx::Text::data(cx[text].clone()))).into()
         }).into();
         // As big as what it marks; the mark over its top-right corner,
         // further out the bigger it is.
@@ -377,7 +377,7 @@ impl<'b> From<Avatar> for View<'b> {
         root = if name.is_empty() {
             root.child(crate::rx::icon(crate::components::IconName::User).size(crate::style::px(side * 0.55)))
         } else {
-            root.child(crate::rx::msg(crate::strings::KitMessage::Initials(crate::components::avatar::initials(&name))))
+            root.child(crate::rx::label(crate::strings::KitMessage::Initials(crate::components::avatar::initials(&name))))
         };
         root.style.refine(&a.style);
         root.into()

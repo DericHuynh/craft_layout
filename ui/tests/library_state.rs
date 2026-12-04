@@ -32,7 +32,7 @@ fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
         let model = cx.model(Chrome::default());
         column()
             .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.settings] = true))
-            .child(text(move |cx| format!("settings {}", cx[model.settings])).id(Ids::Shown))
+            .child(text(move |cx| Text::data(format!("settings {}", cx[model.settings]))).id(Ids::Shown))
             .child(Dialog::new(model.settings).title(Text::fixed("Settings")))
             .into()
     });
@@ -55,7 +55,7 @@ fn a_dropdown_menu_opens_from_outside_and_the_app_hears_it_open() {
         cx.effect(move |cx| cx[model.menu], move |cx, on| if on { cx.ctx()[opened] += 1 });
         column()
             .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| cx[model.menu] = true))
-            .child(text(move |cx| format!("opened {}", cx[opened])).id(Ids::Shown))
+            .child(text(move |cx| Text::data(format!("opened {}", cx[opened]))).id(Ids::Shown))
             .child(DropdownMenu::new().open(model.menu).trigger(column().id(Ids::Trigger).w(px(80.0)).h(px(30.0)).child(Text::fixed("Actions"))).menu(|m| m.item(Text::fixed("Rename"), |_| {})))
             .into()
     });
@@ -79,7 +79,7 @@ fn a_selects_open_state_and_search_text_are_the_apps() {
         let query = cx.input(String::new());
         column()
             .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on_click(move |cx| { cx[query] = "ap".into(); cx[open] = true; }))
-            .child(text(move |cx| format!("open {} query {:?}", cx[open], cx[query])).id(Ids::Shown))
+            .child(text(move |cx| Text::data(format!("open {} query {:?}", cx[open], cx[query]))).id(Ids::Shown))
             .child(Select::new(value).items(["Apple", "Grape", "Pear"]).searchable(true).open(open).query(query))
             .into()
     });
@@ -109,7 +109,7 @@ fn a_fields_caret_and_selection_are_the_apps_to_read_and_move() {
                 cx[caret] = 11;
                 if let Some(el) = cx[field] { el.focus(); }
             }))
-            .child(text(move |cx| format!("{} {} {}", cx[anchor], cx[caret], cx[value])).id(Ids::Shown))
+            .child(text(move |cx| Text::data(format!("{} {} {}", cx[anchor], cx[caret], cx[value]))).id(Ids::Shown))
             .into()
     });
     app.click(Ids::Field);
@@ -128,7 +128,7 @@ fn a_ratings_hover_preview_is_the_apps() {
         let hovered = cx.input(0usize);
         column()
             .child(Rating::new(value).hovered(hovered).id(Ids::Field))
-            .child(text(move |cx| match cx[hovered] { 0 => String::from("none"), n => format!("would give {n}") }).id(Ids::Shown))
+            .child(text(move |cx| Text::data(match cx[hovered] { 0 => String::from("none"), n => format!("would give {n}") })).id(Ids::Shown))
             .into()
     });
     let stars = app.bounds(Ids::Field);

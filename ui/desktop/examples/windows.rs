@@ -27,7 +27,7 @@ fn app(note: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
             .p_6()
             .gap_3()
             .items_start()
-            .child(text(move |cx| format!("Shared note: {}", note_main.get(cx))))
+            .child(text(move |cx| Text::data(format!("Shared note: {}", note_main.get(cx)))))
             .child(Button::new(craft_ui::rx::Text::fixed("Open an inspector")).primary().on_click({
                 let note = note.clone();
                 move |cx| {
@@ -41,8 +41,8 @@ fn app(note: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
                         column()
                             .p_4()
                             .gap_2()
-                            .child(text(move |cx| format!("Inspector {n}: {} clicks", cx[clicks])))
-                            .child(text(move |cx| format!("Shared note: {}", shown.get(cx))))
+                            .child(text(move |cx| Text::data(format!("Inspector {n}: {} clicks", cx[clicks]))))
+                            .child(text(move |cx| Text::data(format!("Shared note: {}", shown.get(cx)))))
                             .child(Button::new(craft_ui::rx::Text::fixed("Click")).on_click(move |cx| cx.ctx()[clicks] += 1))
                             .child(Button::new(craft_ui::rx::Text::fixed("Set the shared note")).outline().on_click(move |_| note.set(format!("set by inspector {n}"))))
                             .into()

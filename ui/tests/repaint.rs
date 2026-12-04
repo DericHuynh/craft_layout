@@ -81,7 +81,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
             row().items_center()
                 .gap_2()
                 .child(Button::new(Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[pressed] -= 1))
-                .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move |cx| format!("{}", cx[count]))))
+                .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move |cx| Text::data(format!("{}", cx[count])))))
                 .child(Button::new(Text::fixed("Add")).id(Ids::Inc).primary().on_click(move |cx| cx[pressed] += 1)),
         )
         .child(
@@ -91,7 +91,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .border_1()
                 .style_with(move |cx, s| if cx[accent] { s.bg(rgb(0xdbeafe)).border_color(rgb(0x2563eb)).shadow_md() } else { s.bg(rgb(0xffffff)) })
                 .style_with(move |cx, s| if cx[wide] { s.w_full() } else { s.w_64() })
-                .child(text(move |cx| format!("Accent {} wide {}", cx[accent], cx[wide])).text_sm()),
+                .child(text(move |cx| Text::data(format!("Accent {} wide {}", cx[accent], cx[wide]))).text_sm()),
         )
         .child(show(move |cx| !cx[hidden]).then(|_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child(Text::fixed("A panel that comes and goes")).into()))
         .child(
@@ -122,7 +122,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .id(Ids::Covered)
                 .h_16()
                 .w_64()
-                .child(text(move |cx| format!("Under the cover {}", cx[ticker])).text_sm())
+                .child(text(move |cx| Text::data(format!("Under the cover {}", cx[ticker]))).text_sm())
                 .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
                 .child(show(move |cx| cx[cover]).then(|_| out_of_flow(column().w_32().h_16().rounded_md().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(24.0))).into())))
         .child(
@@ -133,7 +133,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 // A solid box moved (by a wrapper's padding).
                 .child(column().style_with(move |cx, s| s.pl(px(7.0 * cx[bar] as f32))).child(column().h_3().w_12().bg(rgb(0x9333ea))))
                 // Text overflowing a narrow box: its ancestors' extents grow.
-                .child(column().w_8().text_no_wrap().text_xs().child(text(move |cx| "=".repeat(1 + 3 * cx[bar] as usize)))),
+                .child(column().w_8().text_no_wrap().text_xs().child(text(move |cx| Text::data("=".repeat(1 + 3 * cx[bar] as usize))))),
         )
         .child(div().paint(move |cx, c, b| {
             let v = cx[wave] as f32;
@@ -154,7 +154,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                         .px_2()
                         .gap_2()
                         .hover(|s| s.bg(rgb(0xf4f4f5)))
-                        .item(column().child(text(move |cx| cx[item].1.clone())), |it| it.flex_1())
+                        .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
                         .child(Tag::new(Text::fixed("tag")).info())
                         .into()
                 })),
@@ -551,12 +551,12 @@ fn frames_repaint_only_what_shows_a_change() {
                 column()
                     .w_32()
                     .h_16()
-                    .child(text(move |cx| format!("Ticker {}", cx[ticker])))
+                    .child(text(move |cx| Text::data(format!("Ticker {}", cx[ticker]))))
                     .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
                     .overlay(column().w_full().h_full().bg(rgb(0x334155)), |at| at.top(px(0.0)).left(px(0.0))))
             .child(column().h_8().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(cx[width]))))
             .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new(Text::fixed("Hover me")).id(Ids::B).outline()))
-            .child(text(move |cx| format!("Total: {}", cx[label])))
+            .child(text(move |cx| Text::data(format!("Total: {}", cx[label]))))
             .into()
     });
     app.check_frames();
@@ -610,7 +610,7 @@ fn long_lists_repaint_exactly() {
                     .px_2()
                     .border_b_1()
                     .hover(|s| s.bg(rgb(0xf4f4f5)))
-                    .item(column().child(text(move |cx| cx[item].1.clone())), |it| it.flex_1())
+                    .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
                     .child(column().w_8().h_3().bg(rgb(0x2563eb)))
                     .into()
             })))
@@ -678,7 +678,7 @@ fn every_command<'b>(cx: &mut Ui<'b>, step: HostCell<i32>) -> View<'b> {
         .child(rx::icon(IconName::Star))
         // An image (`IMAGE` on the wire).
         .child(div().w_8().h_8().image(craft_ui::image::add(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 128])))
-        .child(text(move |cx| format!("Step {}", cx[step])))
+        .child(text(move |cx| Text::data(format!("Step {}", cx[step]))))
         .child(
             column().rounded_lg().overflow_hidden().w_48().h_16().child(div().size_full().paint(move |cx, c, b| {
                 let v = cx[step] as f32;

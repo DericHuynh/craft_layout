@@ -34,7 +34,7 @@ fn row30_an_anchored_button_stays_anchored_through_resize_and_relabel() {
     let label = HostCell::new(String::from("Save"));
     let l = label.clone();
     let mut app = Harness::rx(400.0, 300.0, move |_| column().id(Ids::Panel).size_full().p(px(12.0)).justify_end().items_end()
-        .child(button().id(Ids::Anchored).px(px(12.0)).py(px(6.0)).child(text(move |cx| l.get(cx)))).into());
+        .child(button().id(Ids::Anchored).px(px(12.0)).py(px(6.0)).child(text(move |cx| Text::data(l.get(cx))))).into());
     let check = |app: &Harness, w: f32, h: f32| {
         let b = app.bounds(Ids::Anchored);
         assert!((b.right() - (w - 12.0)).abs() < 0.51 && (b.bottom() - (h - 12.0)).abs() < 0.51, "anchored at {w}x{h}: {b:?}");
@@ -133,8 +133,8 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
             let id = row.cx.ctx()[item].0;
             let count = row.cx.input(0u32);
             column().id(Ids::Row(id)).w(px(150.0))
-                .child(text(move |cx| cx[item].1.clone()))
-                .child(button().id(Ids::Bump(id as u8)).child(text(move |cx| format!("{}", cx[count]))).on_click(move |cx| cx[count] += 1))
+                .child(text(move |cx| Text::data(cx[item].1.clone())))
+                .child(button().id(Ids::Bump(id as u8)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on_click(move |cx| cx[count] += 1))
                 .into()
         })).into());
     app.click(Ids::Bump(2));
@@ -154,7 +154,7 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
 fn row24_a_conditional_panel_does_not_shift_its_siblings_state() {
     fn counter<'b>(cx: &mut Ui<'b>, i: u8) -> View<'b> {
         let count = cx.input(0u32);
-        button().id(Ids::Bump(i)).child(text(move |cx| format!("{}", cx[count]))).on_click(move |cx| cx[count] += 1).into()
+        button().id(Ids::Bump(i)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on_click(move |cx| cx[count] += 1).into()
     }
     let shown = HostCell::new(false);
     let s = shown.clone();
@@ -186,7 +186,7 @@ fn row22_normalizing_an_entry_from_its_change_handler_settles() {
             let upper = v.to_uppercase();
             if upper != v { cx[value] = upper; }
         });
-        column().child(TextInput::new(value).id(Ids::Field)).child(text(move |cx| cx[value].clone()).id(Ids::Value)).into()
+        column().child(TextInput::new(value).id(Ids::Field)).child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value)).into()
     });
     web.frame(0.0);
     web.harness().click(Ids::Field);
@@ -205,7 +205,7 @@ fn field(initial: &str, beside: bool) -> WebApp {
         let value = cx.input(initial);
         let mut r = row().child(TextInput::new(value).id(Ids::Field));
         if beside { r = r.child(button().id(Ids::Other).child(Text::fixed("Next"))); }
-        column().child(r).child(text(move |cx| cx[value].clone()).id(Ids::Value)).into()
+        column().child(r).child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value)).into()
     });
     web.frame(0.0);
     web.harness().click(Ids::Field);
@@ -265,7 +265,7 @@ fn row56_escape_closes_the_menu_and_the_draft_continues() {
         column()
             .child(Popover::new().open(open).trigger(TextInput::new(value).id(Ids::Field))
                 .content(|_| column().id(Ids::Menu).child(Text::fixed("@ada")).child(Text::fixed("@grace")).into()))
-            .child(text(move |cx| format!("{}|{}", cx[value], cx[open])).id(Ids::Value))
+            .child(text(move |cx| Text::data(format!("{}|{}", cx[value], cx[open]))).id(Ids::Value))
             .into()
     });
     web.frame(0.0);
