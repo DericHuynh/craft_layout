@@ -65,6 +65,8 @@ enum Ids {
     Bar,
     Third,
     Languages,
+    Files,
+    Reveal,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -2343,5 +2345,101 @@ mod list {
         assert_eq!(options.len(), 5);
         let chosen: Vec<_> = options.iter().filter(|n| n.selected == Some(true)).map(|n| n.name.clone()).collect();
         assert_eq!(chosen, ["Zig"]);
+    }
+}
+
+mod tree {
+    //! GPUI's `Tree` (gpui-base's `TreeState`): flattening and revealing
+    //! are unit tests in `rx::components::tree`; these drive the component.
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn item(key: &'static str) -> TreeItem<&'static str> { TreeItem::new(key, Text::fixed(key)) }
+
+    fn files(open: Rc<std::cell::RefCell<BTreeSet<&'static str>>>, confirmed: Rc<std::cell::RefCell<Vec<&'static str>>>) -> Harness {
+        Harness::rx(300.0, 400.0, move |cx| {
+            let selected = cx.input(None::<&'static str>);
+            let expanded = cx.input(BTreeSet::new());
+            let (o, c) = (open.clone(), confirmed.clone());
+            cx.effect(move |cx| cx[expanded].clone(), move |_, now| *o.borrow_mut() = now);
+            column()
+                .child(Tree::new(selected, |_| vec![
+                    item("src").child(item("lib.rs")).child(item("ui").child(item("view.rs"))),
+                    item("locked").child(item("secret.rs")).disabled(true),
+                    item("README"),
+                ]).expanded(expanded).label(Text::fixed("Files")).on_confirm(move |_, k| c.borrow_mut().push(k)).id(Ids::Files))
+                .child(Button::new(Text::fixed("Reveal")).id(Ids::Reveal).on_click(move |cx| cx[selected] = Some("view.rs")))
+                .child(text(move |cx| Text::data(cx[selected].unwrap_or("none"))).id(Ids::Value))
+                .into()
+        })
+    }
+
+    fn shown_items(app: &Harness) -> Vec<String> {
+        app.accessibility().into_iter().filter(|n| n.role == Role::TreeItem).map(|n| n.name).collect()
+    }
+
+    /// `entries_select_and_toggle_on_click_not_mouse_down` and
+    /// `toggling_folder_rebuilds_visible_entries`.
+    #[test]
+    fn a_click_selects_and_opens_or_closes_a_folder() {
+        let open: Rc<std::cell::RefCell<BTreeSet<&'static str>>> = Default::default();
+        let mut app = files(open.clone(), Default::default());
+        assert_eq!(shown_items(&app), ["src", "locked", "README"]);
+        app.click("src");
+        assert_eq!(shown(&app), "src");
+        assert_eq!(shown_items(&app), ["src", "lib.rs", "ui", "locked", "README"]);
+        assert!(open.borrow().contains("src"), "the app's set of open folders follows");
+        app.click("src");
+        assert_eq!(shown_items(&app), ["src", "locked", "README"]);
+    }
+
+    /// `right_click_neither_selects_nor_toggles` and
+    /// `clicking_a_disabled_entry_does_nothing`.
+    #[test]
+    fn a_right_click_or_a_disabled_item_changes_nothing() {
+        let mut app = files(Default::default(), Default::default());
+        app.right_click("src");
+        assert_eq!(shown(&app), "none");
+        assert_eq!(shown_items(&app).len(), 3);
+        app.click("locked");
+        assert_eq!(shown(&app), "none");
+        assert_eq!(shown_items(&app).len(), 3);
+    }
+
+    /// `selecting_hidden_item_expands_its_ancestors`.
+    #[test]
+    fn selecting_a_hidden_item_opens_its_folders() {
+        let mut app = files(Default::default(), Default::default());
+        app.click(Ids::Reveal);
+        assert_eq!(shown_items(&app), ["src", "lib.rs", "ui", "view.rs", "locked", "README"]);
+        let node = app.accessibility().into_iter().find(|n| n.name == "view.rs").unwrap();
+        assert_eq!(node.selected, Some(true));
+    }
+
+    #[test]
+    fn arrows_move_open_and_close_skipping_disabled_items() {
+        let confirmed: Rc<std::cell::RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = files(Default::default(), confirmed.clone());
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("Files"));
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "src");
+        app.press(Key::Right);
+        assert_eq!(shown_items(&app).len(), 5, "Right opens");
+        app.press(Key::Right);
+        assert_eq!(shown(&app), "lib.rs", "and then goes in");
+        app.press(Key::Enter);
+        assert_eq!(*confirmed.borrow(), ["lib.rs"]);
+        app.press(Key::Left);
+        assert_eq!(shown(&app), "src", "Left goes to the parent");
+        app.press(Key::Left);
+        assert_eq!(shown_items(&app).len(), 3, "and then closes it");
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "README", "past the disabled folder");
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "src", "around the end");
+        let folder = app.accessibility().into_iter().find(|n| n.name == "src").unwrap();
+        assert_eq!(folder.expanded, Some(false));
+        assert_eq!(node(&app, Role::Tree).name, "Files");
     }
 }

@@ -214,6 +214,7 @@ mod layout;
 mod list;
 mod menus;
 mod overlays;
+mod tree;
 pub use bars::*;
 pub use button::*;
 pub use display::*;
@@ -224,6 +225,7 @@ pub use layout::*;
 pub use list::{IndexPath, List, ListSection};
 pub use menus::*;
 pub use overlays::*;
+pub use tree::{Tree, TreeItem};
 
 /// The kit's look for `C`.
 pub(crate) fn kit_look<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Recipe<C> { kit::<C>(options) }

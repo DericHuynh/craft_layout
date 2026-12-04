@@ -16,6 +16,7 @@ enum Ids {
     Filter,
     Tickets,
     Teams,
+    Files,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -40,6 +41,10 @@ pub enum ListsMsg in lists_msg_views {
     Engineering => "Engineering",
     Chosen => "Chosen",
     NoneChosen => "No team chosen",
+    Files => "Files",
+    /// A file's name, which is data.
+    File(String) => "{0}",
+    FilesHint => "Click or Enter opens a folder; Left and Right close and open it.",
 }
 }
 
@@ -86,7 +91,9 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
-        .child(teams(cx))
+        .child(rx::row().gap_6().items_start()
+            .item(rx::div().child(teams(cx)), |it| it.flex_1())
+            .item(rx::div().child(files(cx)), |it| it.flex_1()))
         .child(
             card()
                 .child(
@@ -117,6 +124,24 @@ fn teams<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(card_title(M::Teams, caption(rx::label(M::TeamsHint))))
         .child(rx::div().max_w(px(360.0)).child(list))
         .child(caption(rx::text(move |cx| match cx[chosen].clone() { Some(team) => Text::from(team), None => Text::from(M::NoneChosen) })))
+        .into()
+}
+
+/// A file tree; file names are data, passed through a message.
+fn files<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Tree, TreeItem};
+    let item = |name: &'static str| TreeItem::new(name, M::File(name.into()));
+    let chosen = cx.input(Some("view.rs"));
+    let tree = Tree::new(chosen, move |_| alloc::vec![
+        item("src").children([item("lib.rs"), item("ui").children([item("view.rs"), item("theme.rs")]), item("main.rs")]),
+        item("tests").children([item("kit.rs"), item("tree.rs")]),
+        item("Cargo.toml"),
+        item("README.md"),
+    ]).label(M::Files).id(Ids::Files);
+    card()
+        .child(card_title(M::Files, caption(rx::label(M::FilesHint))))
+        .child(tree)
         .into()
 }
 
