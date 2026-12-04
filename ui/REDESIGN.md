@@ -1017,6 +1017,26 @@ framework is never half-moved:
     moved to a new name, `rename-field`, `delete`, `reword`) to
     `M.lock.migrations` as a new version. Splits and merges are written by
     hand. Tests: `tests/message_schema.rs`.
+    *12d done 2026-12-04 (fix 1, fix 5 layer 4, the exporter, fix 4):*
+    `strings::Catalog<M>` loads a language at run time from text (an
+    entry a line: `DueOn #3f2a1b2c = Fällig am {day}`, a plural choice
+    `{0 -> one: …; other: …}`, other texts as `Name.tooltip`), checks each
+    entry against the binary's schema (a message it lacks or a placeholder
+    its message lacks is a reported problem, never fatal) and implements
+    `Strings<M>`. `Catalog::load_migrating(text, migrations)` first brings
+    an older catalog to the binary's version by the recorded migrations
+    (renames, field renames with placeholders remapped, deletions;
+    rewordings stay, stale by stamp). `craft_ui_strings::to_catalog` emits
+    a catalog from a resource file for a build to ship beside the binary.
+    `strings::xliff::export/import` hand a vendor XLIFF 2.0 (source,
+    target, the doc comment as a note; the schema now carries attributes
+    and part templates) and read its work back as a catalog.
+    `craft_ui_strings::message_root(src, name, with_kit)` writes the
+    root enum from the `messages!` enums it finds, for a build script to
+    `include!`. Tests: `tests/catalogs.rs`, the strings crate's.
+    *Left in 12:* `select!` and terms inside `translations!`; the rest of
+    the table-driven macro (encode, decode and arguments are still a
+    `match` arm per variant; English is already a table row).
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075

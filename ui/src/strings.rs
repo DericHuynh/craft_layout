@@ -88,7 +88,7 @@ pub trait Strings<M>: 'static {
     /// The stamp each of its entries records (`#[from(..)]` in
     /// `translations!`): the schema stamp of the English it was translated
     /// from, by message path. [`stale`] compares them with today's.
-    fn stamps(&self) -> &'static [(&'static str, u32)] { &[] }
+    fn stamps(&self) -> Vec<(&'static str, u32)> { Vec::new() }
 }
 
 /// The messages whose English changed since `strings` translated them:
@@ -641,12 +641,32 @@ pub struct Schema {
     /// A hash of its English and its arguments' names: what a translation
     /// records as the text it was made from (`#[from(..)]`).
     pub stamp: u32,
+    /// Its attributes as written, doc comments among them: the translator's
+    /// note ([`Schema::note`]).
+    pub attributes: &'static str,
+    /// Its other texts' English, by part name (`Tooltip`).
+    pub parts: &'static [(&'static str, &'static str)],
 }
 
 impl Schema {
     #[doc(hidden)]
-    pub const fn new(name: &'static str, arity: usize, names: &'static [&'static str], english: &'static str) -> Schema {
-        Schema { name, arity, names, english, stamp: stamp(english, arity, names) }
+    pub const fn new(name: &'static str, arity: usize, names: &'static [&'static str], english: &'static str, attributes: &'static str, parts: &'static [(&'static str, &'static str)]) -> Schema {
+        Schema { name, arity, names, english, stamp: stamp(english, arity, names), attributes, parts }
+    }
+
+    /// Its doc comment: what a translator reads beside it.
+    pub fn note(&self) -> String {
+        let mut note = String::new();
+        for attribute in self.attributes.split('\n') {
+            let Some(literal) = attribute.trim().strip_prefix("doc = ") else { continue };
+            // A doc comment reads back as a raw string (`r" text"`), a
+            // `#[doc = "…"]` as a plain one.
+            let (raw, literal) = match literal.strip_prefix('r') { Some(rest) => (true, rest.trim_matches('#')), None => (false, literal) };
+            let Some(text) = literal.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else { continue };
+            if !note.is_empty() { note.push(' '); }
+            if raw { note.push_str(text.trim()); } else { note.push_str(text.trim().replace("\\\"", "\"").as_str()); }
+        }
+        note
     }
 
     /// Its line in a lock file: `Due { date } "Due on {date}" #3f2a1b2c`.
@@ -679,6 +699,11 @@ pub const fn stamp(english: &str, arity: usize, names: &[&str]) -> u32 {
 /// Message schemas on disk (`REDESIGN.md` 3.10, fix 5, layers 2 and 3).
 #[cfg(feature = "std")]
 pub mod lock;
+/// Translations loaded at run time, migrated as they load.
+pub mod catalog;
+pub use catalog::Catalog;
+/// Catalogs to and from XLIFF, for a translation vendor.
+pub mod xliff;
 
 /// Declare a message enum: each variant with its English, from which the
 /// enum, its exhaustive views (as `open_enum!`), its [`Message`] impl with
@@ -866,9 +891,13 @@ macro_rules! messages {
                 }
             }
 
+            fn variant_name(&self) -> &'static str { self.__variant() }
+
+            fn args(&self) -> $crate::__private::Vec<$crate::strings::Arg> { self.__args() }
+
             fn schema() -> &'static [$crate::strings::Schema] {
                 const SCHEMA: &[$crate::strings::Schema] = &[$(
-                    $crate::strings::Schema::new(::core::stringify!($variant), $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant)), $fmt),
+                    $crate::strings::Schema::new(::core::stringify!($variant), $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant)), $fmt, ::core::concat!($(::core::stringify!($vmeta), "\n"),*), &[$( $( (::core::stringify!($part), $pfmt) ),* )?]),
                 )*];
                 SCHEMA
             }
@@ -1046,8 +1075,8 @@ macro_rules! translations {
                 $crate::__translations!(@part message; part; $lang; []; $($entries)*)
             }
 
-            fn stamps(&self) -> &'static [(&'static str, u32)] {
-                $crate::__translations!(@stamps []; $($entries)*)
+            fn stamps(&self) -> $crate::__private::Vec<(&'static str, u32)> {
+                $crate::__private::Vec::from($crate::__translations!(@stamps []; $($entries)*))
             }
         }
     };
@@ -1065,12 +1094,12 @@ macro_rules! __translations {
         ::core::option::Option::None
     };
     (@stamps [$($acc:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
-        &[]
+        []
     };
 
     // Stamps: the entries that record the English they were made from.
     (@stamps [$($acc:tt)*];) => {
-        &[$($acc)*]
+        [$($acc)*]
     };
     (@stamps [$($acc:tt)*]; #[from($st:expr)] $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
         $crate::__translations!(@stamps [$($acc)* (::core::stringify!($($seg)::+), $st),]; $($($rest)*)?)

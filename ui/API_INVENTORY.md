@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias, 7 macro, 1 static.
+Items: 237 struct, 233 function, 122 enum, 43 trait, 24 constant, 13 type_alias, 7 macro, 1 static.
 
-672 items at 857 paths; 0 reachable at more than one path outside the prelude.
+680 items at 866 paths; 1 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -350,7 +350,7 @@ Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **enum** `Part` — variants: Trigger, Content, Close, Ok, Cancel, List, Search, Item, Page, Previous, Next, Ellipsis, Toaster; methods (2): into_exhaustive, as_exhaustive; implements: Names *(also: `craft_ui::prelude::Part`)*
 - **struct** `Id` — methods (7): new, child, within, parent, last, get, starts_with; implements: Display, From *(also: `craft_ui::prelude::Id`)*
 - **struct** `NameId`
-- **trait** `Message` — items (5): english, english_part, encode, decode, from_message *(also: `craft_ui::prelude::Message`)*
+- **trait** `Message` — items (6): english, english_part, schema, encode, decode, from_message *(also: `craft_ui::prelude::Message`)*
 - **trait** `Name` — items (0): 
 - **trait** `Names` — items (0):  *(also: `craft_ui::prelude::Names`)*
 
@@ -627,12 +627,26 @@ Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **function** `locale` — ()
 - **function** `part` — (message, part)
 - **function** `pseudo` — (english)
+- **function** `stale` — (strings)
 - **function** `text` — (message)
 - **struct** `Arg` — fields: text, quantity, name; methods (2): of, named
+- **struct** `Catalog` — fields: problems; methods (4): load, load_migrating, entry, version; implements: Strings *(also: `craft_ui::strings::catalog::Catalog`)*
 - **struct** `English` — implements: Strings
+- **struct** `Schema` — fields: name, arity, names, english, stamp, attributes, parts; methods (2): note, line
 - **trait** `MessageArg` — items (4): english, quantity, encode, decode
-- **trait** `Strings` — items (3): text, part, has *(also: `craft_ui::prelude::Strings`)*
+- **trait** `Strings` — items (4): text, part, has, stamps *(also: `craft_ui::prelude::Strings`)*
 - **type_alias** `SharedStrings`
+
+### `craft_ui::strings::lock`
+
+- **function** `check` — (path)
+- **function** `stamp_file` — (path, enum_name, reviewed)
+- **function** `text` — ()
+
+### `craft_ui::strings::xliff`
+
+- **function** `export` — (translated, language)
+- **function** `import` — (xliff, version)
 
 ### `craft_ui::style`
 

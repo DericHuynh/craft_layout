@@ -119,6 +119,15 @@ pub trait Message: Name {
         Vec::new()
     }
 
+    /// Its variant's name (`messages!` makes it).
+    #[doc(hidden)]
+    fn variant_name(&self) -> &'static str { "" }
+
+    /// Its arguments as a translation fills them, a struct variant's with
+    /// their names (`messages!` makes it).
+    #[doc(hidden)]
+    fn args(&self) -> Vec<crate::strings::Arg> { Vec::new() }
+
     /// Every message of this type as a schema: its name, its arguments,
     /// its English and their stamp (`messages!` makes it). Lock files and
     /// staleness checks read it (`REDESIGN.md` 3.10, fix 5).
