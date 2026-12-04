@@ -84,6 +84,24 @@ pub trait Strings<M>: 'static {
     /// strings that answer only some messages pass the rest to what they
     /// inherit.
     fn has(&self, _message: &M) -> bool { true }
+
+    /// The stamp each of its entries records (`#[from(..)]` in
+    /// `translations!`): the schema stamp of the English it was translated
+    /// from, by message path. [`stale`] compares them with today's.
+    fn stamps(&self) -> &'static [(&'static str, u32)] { &[] }
+}
+
+/// The messages whose English changed since `strings` translated them:
+/// entries whose recorded stamp (`#[from(..)]`) is not the schema's now.
+/// The translation keeps being shown (better than English) until a
+/// translator reviews it and the stamp is written again ([`lock::stamp_file`]).
+pub fn stale<M: Message, S: Strings<M>>(strings: &S) -> Vec<&'static str> {
+    let schema = M::schema();
+    strings.stamps().iter().filter_map(|(path, stamp)| {
+        let name = path.rsplit("::").next().unwrap_or(path).trim();
+        let now = schema.iter().find(|s| s.name == name)?;
+        (now.stamp != *stamp).then_some(now.name)
+    }).collect()
 }
 
 /// Shared strings for `M`: what a provider resolves to, and a
@@ -608,6 +626,60 @@ pub fn named_part<'k>(part: &'k str, name: &str) -> Option<&'k str> {
     (field.trim() == name).then(|| value.trim())
 }
 
+/// One message as a schema (`REDESIGN.md` 3.10, fix 5): what a lock file
+/// records and a translation's stamp is checked against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Schema {
+    /// The variant's name.
+    pub name: &'static str,
+    /// How many arguments it has.
+    pub arity: usize,
+    /// A struct variant's field names, in order; empty otherwise.
+    pub names: &'static [&'static str],
+    /// Its English.
+    pub english: &'static str,
+    /// A hash of its English and its arguments' names: what a translation
+    /// records as the text it was made from (`#[from(..)]`).
+    pub stamp: u32,
+}
+
+impl Schema {
+    #[doc(hidden)]
+    pub const fn new(name: &'static str, arity: usize, names: &'static [&'static str], english: &'static str) -> Schema {
+        Schema { name, arity, names, english, stamp: stamp(english, arity, names) }
+    }
+
+    /// Its line in a lock file: `Due { date } "Due on {date}" #3f2a1b2c`.
+    pub fn line(&self) -> String {
+        let shape = if !self.names.is_empty() { alloc::format!(" {{ {} }}", self.names.join(", ")) } else if self.arity > 0 { alloc::format!("({})", self.arity) } else { String::new() };
+        alloc::format!("{}{} {:?} #{:08x}", self.name, shape, self.english, self.stamp)
+    }
+}
+
+/// FNV-1a over a message's English, its argument count and its field
+/// names: changes when what a translator translated changes.
+#[doc(hidden)]
+pub const fn stamp(english: &str, arity: usize, names: &[&str]) -> u32 {
+    let mut hash: u32 = 0x811c9dc5;
+    let mut i = 0;
+    let bytes = english.as_bytes();
+    while i < bytes.len() { hash = (hash ^ bytes[i] as u32).wrapping_mul(0x01000193); i += 1; }
+    hash = (hash ^ (arity as u32 + 0x100)).wrapping_mul(0x01000193);
+    let mut n = 0;
+    while n < names.len() {
+        let name = names[n].as_bytes();
+        let mut k = 0;
+        while k < name.len() { hash = (hash ^ name[k] as u32).wrapping_mul(0x01000193); k += 1; }
+        hash = (hash ^ 0x2c).wrapping_mul(0x01000193);
+        n += 1;
+    }
+    hash
+}
+
+/// Message schemas on disk (`REDESIGN.md` 3.10, fix 5, layers 2 and 3).
+#[cfg(feature = "std")]
+pub mod lock;
+
 /// Declare a message enum: each variant with its English, from which the
 /// enum, its exhaustive views (as `open_enum!`), its [`Message`] impl with
 /// a stable key (`KitMessage::Page(3)`, from variant names and arguments,
@@ -794,6 +866,13 @@ macro_rules! messages {
                 }
             }
 
+            fn schema() -> &'static [$crate::strings::Schema] {
+                const SCHEMA: &[$crate::strings::Schema] = &[$(
+                    $crate::strings::Schema::new(::core::stringify!($variant), $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant)), $fmt),
+                )*];
+                SCHEMA
+            }
+
             fn encode(&self) -> $crate::__private::String {
                 $crate::__messages_arms!(@encode self; $name; []; $( [$variant $( ( $($t),* ) )? $( { $($fname),* } )?] )*)
             }
@@ -966,6 +1045,10 @@ macro_rules! translations {
             fn part(&self, message: &$msg, part: $crate::strings::MessagePart) -> ::core::option::Option<$crate::__private::String> {
                 $crate::__translations!(@part message; part; $lang; []; $($entries)*)
             }
+
+            fn stamps(&self) -> &'static [(&'static str, u32)] {
+                $crate::__translations!(@stamps []; $($entries)*)
+            }
         }
     };
 }
@@ -975,18 +1058,32 @@ macro_rules! translations {
 #[macro_export]
 macro_rules! __translations {
     // A shorthand field: the editor's rename would miss its text.
-    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
         ::core::compile_error!(::core::concat!("write each field as `field: binding` (`", ::core::stringify!($($seg)::+), " { ", $(::core::stringify!($f), ": ", ::core::stringify!($f), ", ",)+ "}`), so an editor's rename of the field reaches this file"))
     };
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
         ::core::option::Option::None
+    };
+    (@stamps [$($acc:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+        &[]
+    };
+
+    // Stamps: the entries that record the English they were made from.
+    (@stamps [$($acc:tt)*];) => {
+        &[$($acc)*]
+    };
+    (@stamps [$($acc:tt)*]; #[from($st:expr)] $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@stamps [$($acc)* (::core::stringify!($($seg)::+), $st),]; $($($rest)*)?)
+    };
+    (@stamps [$($acc:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@stamps [$($acc)*]; $($($rest)*)?)
     };
 
     // Text: the match, once every entry is an arm.
     (@text $m:ident; $lang:literal; [$($arms:tt)*];) => {
         match $m { $($arms)* }
     };
-    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
+    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
         $crate::__translations!(@text $m; $lang; [$($arms)*
             $($seg)::+ $( ( $($b),* ) )? $( { $($f: $fb),* } )? => {
                 let args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
@@ -1006,10 +1103,10 @@ macro_rules! __translations {
         #[allow(unreachable_patterns)]
         match $m { $($arms)* _ => ::core::option::Option::None }
     };
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $(, $($rest:tt)*)?) => {
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $(, $($rest:tt)*)?) => {
         $crate::__translations!(@part $m; $p; $lang; [$($arms)*]; $($($rest)*)?)
     };
-    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } $(, $($rest:tt)*)?) => {
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $(#[from($st:expr)])? $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } $(, $($rest:tt)*)?) => {
         $crate::__translations!(@part $m; $p; $lang; [$($arms)*
             $($seg)::+ $( ( $($b),* ) )? $( { $($f: $fb),* } )? => {
                 let args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);

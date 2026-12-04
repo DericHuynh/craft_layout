@@ -1004,6 +1004,19 @@ framework is never half-moved:
     shape (`Shape::{Unit, Tuple, Struct}`, from `__arity`/`__names`);
     `tests/translations.rs` compiles its output as written. `select!` and
     terms in the macro, and the runtime catalogs, are next.
+    *12c done 2026-12-04 (fix 5, layers 1 to 3):* `messages!` makes a const
+    schema table (`Message::schema()`: each message's name, arity, field
+    names, English and stamp, an FNV hash of the three). Layer 1: a
+    `translations!` entry records the stamp it was made from
+    (`#[from(0x..)]`), `strings::stale(&German)` lists the entries whose
+    English changed since, and `strings::lock::stamp_file` writes stamps
+    again after review. Layers 2 and 3: `strings::lock::check::<M>(path)`
+    compares the enum with its committed lock file and fails naming each
+    change; with `CRAFT_UPDATE_LOCKS=1` it writes the lock and appends the
+    migrations it can tell by itself (`rename` for a message whose schema
+    moved to a new name, `rename-field`, `delete`, `reword`) to
+    `M.lock.migrations` as a new version. Splits and merges are written by
+    hand. Tests: `tests/message_schema.rs`.
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075

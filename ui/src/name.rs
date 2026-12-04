@@ -119,6 +119,11 @@ pub trait Message: Name {
         Vec::new()
     }
 
+    /// Every message of this type as a schema: its name, its arguments,
+    /// its English and their stamp (`messages!` makes it). Lock files and
+    /// staleness checks read it (`REDESIGN.md` 3.10, fix 5).
+    fn schema() -> &'static [crate::strings::Schema] where Self: Sized { &[] }
+
     /// The message's key, `KitMessage::Page(3)`: what the identity locale
     /// shows and scripts decode. `messages!` makes it from variant names
     /// and arguments; written by hand, it is the `Debug` form.
