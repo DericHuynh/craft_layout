@@ -33,7 +33,7 @@ fn margins_collapse_between_siblings_and_through_an_empty_box() {
         margin: Xy::new(edges(Lu::px(2), Lu::px(3)), edges(Lu::px(12), Lu::px(20))),
         ..LayoutParams::DEFAULT
     }).unwrap();
-    tree.add_node(&root, LayoutParams { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::ZERO)), margin: Xy::new(edges(Lu::ZERO, Lu::ZERO), edges(Lu::px(-8), Lu::px(-15))), ..LayoutParams::DEFAULT }).unwrap();
+    let empty = tree.add_node(&root, LayoutParams { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::ZERO)), margin: Xy::new(edges(Lu::ZERO, Lu::ZERO), edges(Lu::px(-8), Lu::px(-15))), children_layout: column(), ..LayoutParams::DEFAULT }).unwrap();
     let centered = tree.add_node(&root, LayoutParams {
         size: Xy::new(Size::Pixels(Lu::px(30)), Size::Pixels(Lu::px(5))),
         margin: Xy::new(edges(Lu::ZERO, Lu::ZERO), edges(Lu::px(7), Lu::px(9))),
@@ -41,6 +41,8 @@ fn margins_collapse_between_siblings_and_through_an_empty_box() {
     }).unwrap();
     let mut flow = BlockFlow::new();
     flow.container(&root);
+    // An empty block box: its margins pass through it.
+    flow.container(&empty);
     flow.auto_margins(&centered, [true, true]);
     flow.lower(&mut tree).unwrap();
 
@@ -50,6 +52,36 @@ fn margins_collapse_between_siblings_and_through_an_empty_box() {
     assert_eq!(tree.layout(&centered).unwrap(), rect([Lu::px(35), Lu::px(65)], [Lu::px(27), Lu::px(32)]));
     assert_eq!(tree.layout(&root).unwrap().y, [Lu::ZERO, Lu::px(41)], "with the last bottom margin, 9");
     assert!(tree.warnings().is_empty(), "{:?}", tree.warnings());
+}
+
+/// A box that is a formatting context of its own, empty or not, keeps its
+/// margins apart: an empty flex container (not marked a block container) and
+/// an empty scroll container both separate the margins around them.
+#[test]
+fn a_formatting_context_of_its_own_does_not_let_margins_through() {
+    for scrolls in [false, true] {
+        let mut tree: LayoutTree = LayoutTree::new();
+        let root = tree.root();
+        tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::Fill, Size::FitContent), children_layout: column(), ..LayoutParams::DEFAULT }).unwrap();
+        let empty = tree.add_node(&root, LayoutParams {
+            size: Xy::new(Size::Fill, Size::FitContent),
+            margin: Xy::new(edges(Lu::ZERO, Lu::ZERO), edges(Lu::px(10), Lu::px(10))),
+            scrolls: Xy::new(scrolls, scrolls),
+            children_layout: column(),
+            ..LayoutParams::DEFAULT
+        }).unwrap();
+        let after = tree.add_node(&root, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(5))), margin: Xy::new(edges(Lu::ZERO, Lu::ZERO), edges(Lu::px(10), Lu::ZERO)), ..LayoutParams::DEFAULT }).unwrap();
+        let mut flow = BlockFlow::new();
+        flow.container(&root);
+        // Marked a block container only as a scroll container: without the
+        // mark it stands for a flex container.
+        if scrolls { flow.container(&empty); }
+        flow.lower(&mut tree).unwrap();
+        tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
+        // 10 above it, then its bottom 10 and the next top 10 meet: 10.
+        assert_eq!(tree.layout(&empty).unwrap().y, [Lu::px(10), Lu::px(10)], "scrolls {scrolls}");
+        assert_eq!(tree.layout(&after).unwrap().y, [Lu::px(20), Lu::px(25)], "scrolls {scrolls}");
+    }
 }
 
 /// A first child's top margin passes to its container when nothing separates

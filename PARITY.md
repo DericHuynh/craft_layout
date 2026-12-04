@@ -54,3 +54,4 @@ Each is a hypothesis until phase work reproduces Chrome's number exactly; only t
 ## Record
 
 - 2026-12-04: plan, inventory, `diverges.txt` and the runner's `diverges` column.
+- 2026-12-04, 2,951 → 3,113: a scroll container is a block formatting context of its own (its children's margins stay in, it never collapses through), and so is any box that is not a block container (an empty flex or grid container), in `craft_css`; a stretched flex item counts its content and margins toward its line's cross size, then fills the line less its margins (css-flexbox §9.4), unless the line is a definite single line (§9.8), where it stays a definite `Fill` that its percentages read. blockgrid complete (56/56).

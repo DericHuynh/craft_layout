@@ -10,13 +10,17 @@
 //! column (`ChildrenLayout::Sequence` along Y, no gap or lines), and [`BlockFlow`] works
 //! out, from the tree before layout, the margins its children and itself
 //! then take, so the column places every box where CSS would. Collapsing is
-//! decided statically, as CSS defines it: a box lets its margins through when
-//! it has no in-flow children and no content of its own, no padding or
-//! border, a zero or automatic height and a zero minimum.
+//! decided statically, as CSS defines it: a block box lets its margins
+//! through when it has no in-flow children and no content of its own, no
+//! padding or border, a zero or automatic height and a zero minimum. A box
+//! that is a formatting context of its own keeps its children's margins
+//! inside and never lets its margins through: a scroll container, and any
+//! box not marked a block container (a flex or grid container, a replaced
+//! element), empty or not.
 //!
 //! Build the tree with block containers as columns, mark each with
-//! [`BlockFlow::container`], then call [`BlockFlow::lower`] once before the
-//! first layout.
+//! [`BlockFlow::container`] (an empty block box too), then call
+//! [`BlockFlow::lower`] once before the first layout.
 
 #![no_std]
 extern crate alloc;
@@ -86,7 +90,9 @@ impl BlockFlow {
             let block_item = parent_block && !params.free_placement;
             // Its own margins pass through its edges when it is a block item
             // with nothing of its own between them and its children.
-            let adjoins = block_item && can_collapse(&params);
+            // A box that starts a block formatting context of its own (a
+            // scroll container) keeps its children's margins inside.
+            let adjoins = block_item && can_collapse(&params) && !own_context(&params);
             let mut flow = Flow::new(
                 adjoins && params.padding.y[0] == Lu::ZERO,
                 adjoins && params.padding.y[1] == Lu::ZERO && params.size.y == Size::FitContent && zero_minimum(&params),
@@ -106,7 +112,10 @@ impl BlockFlow {
                 let item = BlockItem::new(
                     margin_px(child_params.margin.y[0]),
                     margin_px(child_params.margin.y[1]),
-                    through_candidate(&child_params, nested, in_flow),
+                    // Only a block box collapses through; a flex or grid
+                    // container is a formatting context of its own, empty
+                    // or not.
+                    is_container(child) && through_candidate(&child_params, nested, in_flow),
                     !in_flow,
                     nested,
                 );
@@ -214,7 +223,15 @@ fn through_candidate(params: &LayoutParams, nested: Option<BlockMargins>, in_flo
         },
         _ => false,
     };
-    zero_height && params.padding.y == [Lu::ZERO; 2] && can_collapse(params) && zero_minimum(params)
+    zero_height && params.padding.y == [Lu::ZERO; 2] && can_collapse(params) && !own_context(params) && zero_minimum(params)
+}
+
+/// Whether it starts a block formatting context of its own (CSS 2.2
+/// §9.4.1): its margins collapse with its siblings' but neither with its
+/// children's nor through itself. A scroll container does (`overflow`
+/// other than `visible`).
+fn own_context(params: &LayoutParams) -> bool {
+    params.scrolls.x || params.scrolls.y
 }
 
 fn has_in_flow_children<T>(tree: &LayoutTree<T>, node: &NodeId) -> Result<bool, TreeError> {

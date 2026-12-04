@@ -19,8 +19,10 @@ pub enum Parent {
     /// The fixture root, placed in the window's top-left corner.
     Viewport { definite: Xy<bool> },
     /// `rtl`: the parent lays out right to left (its X origin flipped).
-    /// `wraps`: its lines break (`flex-wrap`).
-    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool },
+    /// `wraps`: its lines break (`flex-wrap`). `definite_cross`: its own
+    /// cross size is definite (css-flexbox §9.8), so a single line's
+    /// stretched items are too.
+    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, definite_cross: bool },
     Block { rtl: bool },
     /// A grid: its items stretch on both axes unless they align. `content`:
     /// whether its tracks on each axis read their items.
@@ -419,7 +421,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 }
             }
         }
-        Parent::Flex { main, align_items, wraps, .. } => {
+        Parent::Flex { main, align_items, wraps, definite_cross, .. } => {
             let cross = main.other();
             if grow > Lu::ZERO {
                 if !matches!(basis, Some(Value::Px(v)) if v == Lu::ZERO) && !matches!(basis, Some(Value::Percent(p)) if p == Lu::ZERO) {
@@ -453,7 +455,21 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             }
             let alignment = align_self.unwrap_or(align_items);
             if declared[cross].is_none() {
-                declared[cross] = Some(if alignment == Align::Stretch && aspect.is_none() { Size::Fill } else { Size::FitContent });
+                // A stretched item counts its content (and margins) toward
+                // the line's cross size, then fills the line less its
+                // margins (css-flexbox §9.4 steps 8 and 11): its content
+                // size, a `Fill` maximum it takes as its size. In a single
+                // line of a container whose cross size is definite, the line
+                // is that size and the stretched item is definite (§9.8):
+                // a plain `Fill`, which its percentages resolve against.
+                let stretch = alignment == Align::Stretch && aspect.is_none();
+                if stretch && params.max_size[cross].is_none() && (wraps || !definite_cross) {
+                    declared[cross] = Some(Size::FitContent);
+                    params.max_size[cross] = Some(Size::Fill);
+                    params.size_rule[cross].base = SizeBase::Maximum;
+                } else {
+                    declared[cross] = Some(if stretch { Size::Fill } else { Size::FitContent });
+                }
             }
             let (pos, anchor) = match alignment {
                 Align::Stretch | Align::Start => (Pos::Start, Anchor::Start),
@@ -557,7 +573,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     }
     flow.auto_margins(&node, [left_auto, right_auto]);
     let child_context = match (own_flex_main, display) {
-        (Some(main), _) => Parent::Flex { main, align_items: own_align, rtl, wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }) },
+        (Some(main), _) => Parent::Flex {
+            main,
+            align_items: own_align,
+            rtl,
+            wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }),
+            definite_cross: matches!(params_of_node.size[main.other()], Size::Pixels(_) | Size::Fill),
+        },
         (None, "block") => Parent::Block { rtl },
         (None, "grid") => {
             // Where tracks read their items, an item measures its min-content
