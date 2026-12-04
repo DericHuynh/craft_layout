@@ -237,6 +237,17 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     fn open_scope<R>(&mut self, parent: u32, build: impl FnOnce(&mut Self) -> R) -> (Child<'s>, R) {
+        let (index, generation) = self.push_scope(parent);
+        // Built in a transaction: its effects deliver once it is complete.
+        let out = self.transaction(|cx| build(cx));
+        self.building.pop();
+        (Child { index, generation, _brand: PhantomData }, out)
+    }
+
+    /// A new scope under `parent`, being built: one copy for every scope's
+    /// (`open_scope` is made once per build closure).
+    #[inline(never)]
+    fn push_scope(&mut self, parent: u32) -> (u32, u32) {
         let rec = ScopeRec { parent, generation: 0, live: true, children: Vec::new(), nodes: Vec::new(), effects: Vec::new(), tasks: Vec::new(), cleanups: Vec::new(), owned: Vec::new(), handlers: Vec::new(), collections: Vec::new() };
         let index = match self.free_scopes.pop() {
             Some(i) => {
@@ -252,10 +263,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         if parent != NO_SCOPE { self.scopes[parent as usize].children.push(index); }
         let generation = self.scopes[index as usize].generation;
         self.building.push(index);
-        // Built in a transaction: its effects deliver once it is complete.
-        let out = self.transaction(|cx| build(cx));
-        self.building.pop();
-        (Child { index, generation, _brand: PhantomData }, out)
+        (index, generation)
     }
 
     fn scoped<'b, 'p>(&mut self) -> &mut Scoped<'b, 'p, 's, 'env> {
@@ -380,6 +388,14 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
             if let Some(event) = event.downcast_ref::<E>() { f(cx.scoped(), event) }
         };
         let f = erase!(wrapped, dyn Fn(&mut Cx<'s, 'env>, &dyn core::any::Any) + 'b => dyn Fn(&mut Cx<'s, 'env>, &dyn core::any::Any) + 's);
+        let (slot, generation) = self.add_handler(f);
+        HandlerId { slot, generation, _event: PhantomData }
+    }
+
+    /// A handler's slot, apart from its closure's type: one copy for every
+    /// handler's (`handler` is made once per closure).
+    #[inline(never)]
+    fn add_handler(&mut self, f: HandlerFn<'s, 'env>) -> (u32, u32) {
         let scope = self.index();
         let slot = match self.cx.free_handlers.pop() {
             Some(slot) => {
@@ -394,7 +410,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
             }
         };
         self.rec().handlers.push(slot);
-        HandlerId { slot, generation: self.cx.handlers[slot as usize].generation, _event: PhantomData }
+        (slot, self.cx.handlers[slot as usize].generation)
     }
 
     /// This scope, to make scopes under it later ([`Cx::scope_in`]).

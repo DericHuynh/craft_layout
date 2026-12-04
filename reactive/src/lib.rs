@@ -600,6 +600,21 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
 
 /// An effect's compute: always counts as changed, and leaves its result
 /// for the effect's `apply`.
+/// A run's guard: if its rule panics, the cell keeps its previous value
+/// and is left dirty, so the next read runs it again (§18).
+struct Unwind<'a, 's, 'env> { graph: &'a RefCell<Graph<'s, 'env>>, id: u32, outer: Option<(u32, u64)>, done: bool }
+
+impl Drop for Unwind<'_, '_, '_> {
+    fn drop(&mut self) {
+        if self.done { return; }
+        if let Ok(mut graph) = self.graph.try_borrow_mut() {
+            let state = graph.end_run(self.id, self.outer);
+            graph.settle(self.id, state);
+            graph.nodes[self.id as usize].mark = Mark::Dirty;
+        }
+    }
+}
+
 struct EffectCompute<T, F> {
     /// The result waiting for `apply`.
     value: UnsafeCell<Option<T>>,
@@ -2326,16 +2341,10 @@ impl<'s, 'env> Cx<'s, 'env> {
         let id = self.add_node(Kind::Input);
         let first = self.run_tracked(id, || compute(self));
         // Owned by the effect's slot, not the root: a disposed effect frees it.
-        let slot = Box::into_raw(Box::new(EffectCompute { value: UnsafeCell::new(None), last: UnsafeCell::new(Some(first.clone())), compute }));
+        let slot = Box::into_raw(Box::new(EffectCompute { value: UnsafeCell::new(Some(first.clone())), last: UnsafeCell::new(Some(first)), compute }));
         let compute_owned = owned_box(slot);
         let recompute: *const (dyn Recompute<'s, 'env> + 's) = slot;
-        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(recompute);
         let index = self.free_outputs.pop().unwrap_or(self.outputs.len());
-        let out = self.add_node(Kind::Output(index));
-        let graph = self.graph.get_mut();
-        graph.nodes[id as usize].subscribers.push(out);
-        graph.nodes[out as usize].sources.push((id, ALL));
-        let seen = graph.nodes[id as usize].version;
         let run = move |cx: &mut Cx<'s, 'env>| {
             // SAFETY: `&mut Cx`: the effect's compute is not running, and
             // nothing else reads its slot.
@@ -2350,14 +2359,27 @@ impl<'s, 'env> Cx<'s, 'env> {
                 cx.applying = outer;
             }
         };
+        self.install_effect(id, index, recompute, compute_owned, Box::new(run), fetcher)
+    }
+
+    /// An effect's nodes and output, apart from its value's and closures'
+    /// types (one copy for every effect's): `id` computes through
+    /// `recompute`, output `index` runs `run`; its first value is applied
+    /// now.
+    #[inline(never)]
+    fn install_effect(&mut self, id: u32, index: usize, recompute: *const (dyn Recompute<'s, 'env> + 's), compute_owned: Owned, run: Sink<'s, 'env>, fetcher: bool) -> Effect<'s> {
+        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(recompute);
+        let out = self.add_node(Kind::Output(index));
+        let graph = self.graph.get_mut();
+        graph.nodes[id as usize].subscribers.push(out);
+        graph.nodes[out as usize].sources.push((id, ALL));
+        let seen = graph.nodes[id as usize].version;
         // A reused slot's next generation; slots whose generation would reach
         // `u32::MAX` are never freed for reuse (see `dispose`), so this
         // does not wrap and a stale handle never matches.
         let generation = self.outputs.get(index).map_or(0, |o| o.generation + 1);
-        let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(Box::new(run)), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation };
+        let output = OutputNode { node: out, sources: alloc::vec![id], seen: alloc::vec![seen], run: Some(run), removed: false, cleanups: Vec::new(), first: fetcher, compute: Some(compute_owned), generation };
         if index == self.outputs.len() { self.outputs.push(output); } else { self.outputs[index] = output; }
-        // SAFETY: as above.
-        unsafe { *(*slot).value.get() = Some(first) };
         self.transaction(|cx| cx.deliver_now(index));
         Effect { index, generation, _brand: PhantomData }
     }
@@ -2929,9 +2951,16 @@ impl<'s, 'env> Cx<'s, 'env> {
     pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.depth += 1;
         let out = f(self);
+        self.end_transaction();
+        out
+    }
+
+    /// A transaction's end, apart from its closure: one copy for every
+    /// transaction's (`transaction` is generic, and made once per closure).
+    #[inline(never)]
+    fn end_transaction(&mut self) {
         self.depth -= 1;
         if self.depth == 0 { self.flush(); self.free_ended(); self.revert_outside_actions(); }
-        out
     }
 
     /// Undoes the optimistic writes made outside actions, once their
@@ -2992,7 +3021,34 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     #[inline]
     fn read<H: Read<'s> + ?Sized>(&self, handle: &H, track: bool) -> &H::Value {
-        let id = handle.node();
+        // The graph's part is the same for every handle; only where the
+        // value is differs (`read_prepare`).
+        let ptr = match self.read_prepare(handle.node(), handle.aspects(), track) {
+            None => handle.value_ptr(),
+            Some((hold, held)) => {
+                // During a transition, a read outside rules sees the
+                // committed value: "not ready" while loading, the committed
+                // copy while held.
+                match (hold != 0).then(|| handle.outside_ptr()).flatten() {
+                    Some(ptr) => ptr,
+                    None => match held { Some(held) => handle.held_ptr(held), None => handle.value_ptr() },
+                }
+            }
+        };
+        // SAFETY: the value (or its held copy, see `release`) lives as long
+        // as the context. It is clean (a cyclic read panicked in
+        // `read_prepare`), so by S4 nothing writes it while this shared
+        // borrow of the context lasts.
+        unsafe { &*ptr }
+    }
+
+    /// A read of node `id`, apart from where its value is: brings it up to
+    /// date and tracks `aspects` of it (if `track`). `None`: read the
+    /// current value; `Some((hold, held))`: a read outside rules during a
+    /// transition, which sees what the handle shows while `hold`, else the
+    /// held copy if any.
+    #[inline(never)]
+    fn read_prepare(&self, id: u32, aspects: Aspects, track: bool) -> Option<(u8, Option<*const u8>)> {
         // Fast path, one borrow: nothing queued, and the cell needs no
         // refresh (an input, or a clean derived cell).
         {
@@ -3001,37 +3057,19 @@ impl<'s, 'env> Cx<'s, 'env> {
             let current = !matches!(node.kind, Kind::Derived(_)) || node.mark == Mark::Clean;
             let hold = node.hold;
             if current {
-                if track { graph.track(id, handle.aspects()); }
-                if graph.computing.is_none() && (hold != 0 || !graph.held.is_empty()) && let Some(ptr) = Self::outside(&graph, handle, id, hold) {
-                    // SAFETY: as below, for the held copy (see `release`).
-                    return unsafe { &*ptr };
+                if track { graph.track(id, aspects); }
+                if graph.computing.is_none() && (hold != 0 || !graph.held.is_empty()) {
+                    return Some((hold, graph.held.get(&id).map(|held| held.ptr as *const u8)));
                 }
-                // SAFETY: as below.
-                return unsafe { &*handle.value_ptr() };
+                return None;
             }
         }
         self.refresh(id);
         let mut graph = self.graph.borrow_mut();
-        if track { graph.track(id, handle.aspects()); }
-        // During a transition, a read outside rules sees the committed value.
+        if track { graph.track(id, aspects); }
         let hold = graph.nodes[id as usize].hold;
-        if graph.computing.is_none() && let Some(ptr) = Self::outside(&graph, handle, id, hold) {
-            // SAFETY: as below, for the held copy (see `release`).
-            return unsafe { &*ptr };
-        }
-        drop(graph);
-        // SAFETY: the value lives as long as the context. It is clean (a
-        // cyclic read panicked above), so by S4 nothing writes it while this
-        // shared borrow of the context lasts.
-        unsafe { &*handle.value_ptr() }
-    }
-
-    /// What a read outside rules sees instead of the current value, if
-    /// anything: "not ready" while loading, the committed copy while held.
-    #[inline]
-    fn outside<H: Read<'s> + ?Sized>(graph: &Graph<'s, 'env>, handle: &H, id: u32, hold: u8) -> Option<*const H::Value> {
-        if hold != 0 && let Some(ptr) = handle.outside_ptr() { return Some(ptr); }
-        graph.held.get(&id).map(|held| handle.held_ptr(held.ptr))
+        if graph.computing.is_none() { return Some((hold, graph.held.get(&id).map(|held| held.ptr as *const u8))); }
+        None
     }
 
     /// Brings a derived cell up to date. Panics if it is computing (a cycle).
@@ -3097,35 +3135,35 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// [`Cx::run_tracked`], also returning whether the run is pending.
     #[inline]
     fn run_tracked_pending<T>(&self, id: u32, f: impl FnOnce() -> T) -> (T, u8) {
-        let outer = {
-            let mut graph = self.graph.borrow_mut();
-            graph.runs.push(Run { cursor: 0, tail: None, hold: 0, group: 0 });
-            graph.nodes[id as usize].mark = Mark::Computing;
-            graph.epoch += 1;
-            let epoch = graph.epoch;
-            graph.computing.replace((id, epoch))
-        };
+        let outer = self.begin_run(id);
         // If the rule panics, the cell keeps its previous value and is left
         // dirty, so the next read runs it again (§18).
-        struct Unwind<'a, 's, 'env> { graph: &'a RefCell<Graph<'s, 'env>>, id: u32, outer: Option<(u32, u64)>, done: bool }
-        impl Drop for Unwind<'_, '_, '_> {
-            fn drop(&mut self) {
-                if self.done { return; }
-                if let Ok(mut graph) = self.graph.try_borrow_mut() {
-                    let state = graph.end_run(self.id, self.outer);
-                    graph.settle(self.id, state);
-                    graph.nodes[self.id as usize].mark = Mark::Dirty;
-                }
-            }
-        }
         let mut unwind = Unwind { graph: &self.graph, id, outer, done: false };
         let out = f();
         unwind.done = true;
+        (out, self.finish_run(id, outer))
+    }
+
+    /// A run's start, apart from its rule (one copy for every rule's).
+    #[inline(never)]
+    fn begin_run(&self, id: u32) -> Option<(u32, u64)> {
+        let mut graph = self.graph.borrow_mut();
+        graph.runs.push(Run { cursor: 0, tail: None, hold: 0, group: 0 });
+        graph.nodes[id as usize].mark = Mark::Computing;
+        graph.epoch += 1;
+        let epoch = graph.epoch;
+        graph.computing.replace((id, epoch))
+    }
+
+    /// A run's end after its rule returned: its sources settled, the cell
+    /// clean; whether it is pending.
+    #[inline(never)]
+    fn finish_run(&self, id: u32, outer: Option<(u32, u64)>) -> u8 {
         let mut graph = self.graph.borrow_mut();
         let state = graph.end_run(id, outer);
         graph.settle(id, state);
         graph.nodes[id as usize].mark = Mark::Clean;
-        (out, state.0)
+        state.0
     }
 
     #[inline]
