@@ -324,7 +324,17 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
         "block" => {
             // A column, its margins collapsed by `craft_css::BlockFlow`.
-            params.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None };
+            // `align-content` aligns its content as one subject in its
+            // height (css-align-3 §5.4); distribution falls back as for a
+            // single subject. `align-items` does not apply to it.
+            let arrange = match style.keyword("align-content", "normal") {
+                "normal" | "start" | "flex-start" | "baseline" | "space-between" | "stretch" => Arrange::Start,
+                "center" | "space-around" | "space-evenly" => Arrange::Center,
+                "end" | "flex-end" => Arrange::End,
+                other => return unsupported(format!("align-content={other}")),
+            };
+            let _ = style.keyword("align-items", "normal");
+            params.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange, spacing: Lu::ZERO, lines: None };
             params.children_origin_flipped.x = rtl;
         }
         "grid" => {
