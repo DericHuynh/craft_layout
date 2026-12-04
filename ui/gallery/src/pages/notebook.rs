@@ -192,7 +192,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .child(status(nb, notes, whole, counts)))
             .child(settings(nb)))
         .child(card()
-            .child(card_title(M::Inspector, rx::components::Switch::new(whole).message(M::ReadWhole).id(Nb::Whole)))
+            .child(card_title(M::Inspector, rx::components::Switch::new(whole).label(M::ReadWhole).id(Nb::Whole)))
             .child(inspector(cx, counts))
             .child(caption(rx::msg(M::InspectorNote))))
         .into()
@@ -223,10 +223,10 @@ fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: &'b Cells<'b>) {
 fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     Toolbar::new().label(M::Settings)
-        .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).message(M::Sidebar).id(Nb::Sidebar))
+        .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).label(M::Sidebar).id(Nb::Sidebar))
         .child(Separator::vertical())
-        .child(Toggle::new(nb.editor.wrap).message(M::Wrap).id(Nb::Wrap))
-        .child(Toggle::new(nb.editor.spellcheck).message(M::Spellcheck).id(Nb::Spellcheck))
+        .child(Toggle::new(nb.editor.wrap).label(M::Wrap).id(Nb::Wrap))
+        .child(Toggle::new(nb.editor.spellcheck).label(M::Spellcheck).id(Nb::Spellcheck))
         .child(Separator::vertical())
         .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).w(px(96.0)))
         .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| {
@@ -236,7 +236,7 @@ fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &
             alloc::format!("{} · {}", t(M::SizeOf(size as u32)), t(if wrap { M::Wrapping } else { M::OneLine }))
         })))
         .child(Separator::vertical())
-        .child(Button::message(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
+        .child(Button::new(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
         .into()
 }
 
@@ -278,7 +278,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
                 let q = cx[nb.view.search].to_lowercase();
                 n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
             }), |_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NoMatches)).into())))
-        .child(rx::row().child(Button::message(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
+        .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
             let id = cx[nb.next];
             cx[nb.next] += 1;
             cx.ctx().insert(notes, id, Note { title: String::new(), body: String::new() });
@@ -346,8 +346,8 @@ fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
     use rx::components::{Dialog, Slider, Switch};
     Dialog::new(nb.view.settings).title(M::Settings).description(M::SettingsNote)
         .content(move |_| rx::div().gap_4()
-            .child(Switch::new(nb.editor.spellcheck).message(M::Spellcheck))
-            .child(Switch::new(nb.sync.online).message(M::Online).id(Nb::Online))
+            .child(Switch::new(nb.editor.spellcheck).label(M::Spellcheck))
+            .child(Switch::new(nb.sync.online).label(M::Online).id(Nb::Online))
             .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::msg(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0)))
             .into())
         .into()
@@ -371,7 +371,7 @@ fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     }
     rx::div().gap_3()
         .child(grid)
-        .child(rx::row().child(Button::message(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
+        .child(rx::row().child(Button::new(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
             for c in &counts.0 { c.set(0); }
             cx[tick] += 1;
         })))

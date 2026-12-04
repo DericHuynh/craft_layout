@@ -8,11 +8,11 @@ use super::*;
 use crate::rx::{IntoView, Sub};
 
 enum Entry<'b> {
-    Item { label: String, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra },
+    Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra },
     /// An item that opens a menu beside it.
-    Submenu { label: String, menu: PopupMenu<'b> },
+    Submenu { label: crate::rx::Text, menu: PopupMenu<'b> },
     Separator,
-    Label(String),
+    Label(crate::rx::Text),
 }
 
 /// A menu's entries, after the kit's `PopupMenu`.
@@ -21,23 +21,23 @@ pub struct PopupMenu<'b> { entries: Vec<Entry<'b>>, min_width: f32 }
 impl<'b> PopupMenu<'b> {
     pub fn new() -> Self { PopupMenu { entries: Vec::new(), min_width: 160.0 } }
     /// An item that runs `f` and closes the menu.
-    pub fn item(mut self, label: impl Into<crate::rx::Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into().into_words(), on_click: Some(Box::new(f)), disabled: false, checked: None, action: None, extra: ItemExtra::default() }); self }
+    pub fn item(mut self, label: impl Into<crate::rx::Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: Some(Box::new(f)), disabled: false, checked: None, action: None, extra: ItemExtra::default() }); self }
     /// An item shown checked while `checked` holds.
-    pub fn check_item(mut self, label: impl Into<crate::rx::Text>, checked: impl Fn(&Ctx) -> bool + 'b, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into().into_words(), on_click: Some(Box::new(f)), disabled: false, checked: Some(Box::new(checked)), action: None, extra: ItemExtra::default() }); self }
+    pub fn check_item(mut self, label: impl Into<crate::rx::Text>, checked: impl Fn(&Ctx) -> bool + 'b, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: Some(Box::new(f)), disabled: false, checked: Some(Box::new(checked)), action: None, extra: ItemExtra::default() }); self }
     /// An item that opens `build`'s menu beside it: on hover, Right, Enter
     /// or Space; Left or Escape close it and return to the item. Choosing
     /// an item inside closes every menu. At the window's edge it opens on
     /// the other side.
     pub fn submenu(mut self, label: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
-        self.entries.push(Entry::Submenu { label: label.into().into_words(), menu: build(PopupMenu::new()) });
+        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()) });
         self
     }
-    pub fn disabled_item(mut self, label: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Item { label: label.into().into_words(), on_click: None, disabled: true, checked: None, action: None, extra: ItemExtra::default() }); self }
+    pub fn disabled_item(mut self, label: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: None, disabled: true, checked: None, action: None, extra: ItemExtra::default() }); self }
     /// An item that runs `action` (`keymap::Action`) and shows its
     /// shortcut, after the kit's `MenuItem::action`.
     pub fn action_item(mut self, label: impl Into<crate::rx::Text>, action: impl crate::keymap::Action) -> Self {
         let shortcut = crate::keymap::shortcut_for(action.clone());
-        self.entries.push(Entry::Item { label: label.into().into_words(), on_click: None, disabled: false, checked: None, action: Some((crate::name::intern(&action), shortcut)), extra: ItemExtra::default() });
+        self.entries.push(Entry::Item { label: label.into(), on_click: None, disabled: false, checked: None, action: Some((crate::name::intern(&action), shortcut)), extra: ItemExtra::default() });
         self
     }
     /// An item built with [`MenuItem`]: an icon, a shortcut hint, a name
@@ -48,7 +48,7 @@ impl<'b> PopupMenu<'b> {
         self
     }
     pub fn separator(mut self) -> Self { self.entries.push(Entry::Separator); self }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Label(text.into().into_words())); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Label(text.into())); self }
     pub fn min_width(mut self, width: f32) -> Self { self.min_width = width; self }
 }
 
@@ -59,29 +59,29 @@ struct ItemExtra {
     /// Shown at the end; it does not bind the keys (see `action_item`).
     shortcut: Option<crate::keymap::Shortcut>,
     /// What assistive technology reads instead of the label.
-    name: Option<String>,
+    name: Option<crate::rx::Text>,
 }
 
 /// A menu item with more than a label, after the kit's `MenuItem`, for
 /// [`PopupMenu::entry`].
 pub struct MenuItem<'b> {
-    label: String,
+    label: crate::rx::Text,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     disabled: bool,
     icon: Option<crate::components::IconName>,
     shortcut: Option<crate::keymap::Shortcut>,
-    name: Option<String>,
+    name: Option<crate::rx::Text>,
 }
 
 impl<'b> MenuItem<'b> {
-    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into().into_words(), on_click: None, disabled: false, icon: None, shortcut: None, name: None } }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None } }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
     /// A shortcut hint at the end of the row.
     pub fn shortcut(mut self, keys: crate::keymap::Shortcut) -> Self { self.shortcut = Some(keys); self }
     /// What assistive technology reads instead of the label.
-    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into().into_words()); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
 }
 
 impl Default for PopupMenu<'_> {
@@ -221,7 +221,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
     for entry in &menu.entries {
         match entry {
             Entry::Separator => panel = panel.child(div().look(&look(ListPart::Separator))),
-            Entry::Label(text) => panel = panel.child(div().look(&look(ListPart::Label)).child(plain(text))),
+            Entry::Label(text) => panel = panel.child(div().look(&look(ListPart::Label)).child(text.element())),
             Entry::Item { label: text, on_click, disabled, checked, action, extra } => {
                 let at = index;
                 index += 1;
@@ -249,12 +249,12 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 if let Some(icon) = extra.icon {
                     row = row.item(div().size_4().child(crate::rx::icon(icon)), |it| it.flex_shrink_0().mr_2());
                 }
-                row = row.item(div().text_no_wrap().child(plain(text)), |it| it.flex_1());
+                row = row.item(div().text_no_wrap().child(text.element()), |it| it.flex_1());
                 let keys = action.as_ref().and_then(|(_, keys)| *keys).or(extra.shortcut);
                 if let Some(keys) = keys {
-                    row = row.aria_label(crate::rx::Text::resolved(text)).item(div().child(Kbd::new(crate::rx::Text::resolved(&keys.symbols()))), |it| it.ml_4());
+                    row = row.aria_label(text.clone()).item(div().child(Kbd::new(crate::rx::Text::resolved(&keys.symbols()))), |it| it.ml_4());
                 }
-                if let Some(name) = &extra.name { row = row.aria_label(crate::rx::Text::resolved(name)); }
+                if let Some(name) = &extra.name { row = row.aria_label(name.clone()); }
                 panel = panel.child(row);
             }
             Entry::Submenu { label: text, menu: sub } => {
@@ -284,7 +284,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                         }
                     });
                 row.style.refine(&row_look.base);
-                row = row.item(div().text_no_wrap().child(plain(text)), |it| it.flex_1())
+                row = row.item(div().text_no_wrap().child(text.element()), |it| it.flex_1())
                     .item(div().size_4().child(crate::rx::icon(crate::components::IconName::ChevronRight)), |it| it.flex_shrink_0().ml_4());
                 row = row.child(crate::rx::presence(move |cx| cx[sub_open], crate::motion::Motion::Fast, move |cx, shown| {
                     // Choosing inside closes this submenu and every menu above.
@@ -394,7 +394,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
 /// desktop menu bars do: a click opens a menu; while one is open, the
 /// pointer moving onto another title opens that one; in an open menu,
 /// Left and Right open the next menu; Down or Enter on a title opens it.
-pub struct MenuBar<'b> { menus: Vec<(String, PopupMenu<'b>)>, open: Option<super::Binding<'b, Option<usize>>>, id: Option<crate::name::NameId> }
+pub struct MenuBar<'b> { menus: Vec<(crate::rx::Text, PopupMenu<'b>)>, open: Option<super::Binding<'b, Option<usize>>>, id: Option<crate::name::NameId> }
 
 impl<'b> MenuBar<'b> {
     pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None } }
@@ -402,7 +402,7 @@ impl<'b> MenuBar<'b> {
     /// says.
     pub fn open(mut self, open: impl super::IntoBinding<'b, Option<usize>>) -> Self { self.open = Some(open.into_binding()); self }
     /// A menu titled `title`.
-    pub fn menu(mut self, title: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menus.push((title.into().into_words(), build(PopupMenu::new()))); self }
+    pub fn menu(mut self, title: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menus.push((title.into(), build(PopupMenu::new()))); self }
 }
 
 impl Default for MenuBar<'_> {
@@ -414,7 +414,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
         crate::rx::view(move |cx| {
             let MenuBar { menus, open, id } = bar;
             let count = menus.len();
-            let menus: &'b Vec<(String, PopupMenu<'b>)> = cx.alloc(menus);
+            let menus: &'b Vec<(crate::rx::Text, PopupMenu<'b>)> = cx.alloc(menus);
             let open = cx.bound_or(open, None);
             let this = cx.this();
             let look = kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: crate::components::ButtonVariant::Ghost, outline: false, size: crate::components::Size::Small, compact: false, icon_only: false });
@@ -442,7 +442,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                             event.stop_propagation();
                         }
                     })
-                    .child(plain(title))
+                    .child(title.element())
                     .child(crate::rx::presence(move |cx| cx[shown], crate::motion::Motion::Fast, move |cx, presence| {
                         let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = None);
                         let sideways: &dyn Fn(&mut Ui<'_>, isize) = cx.alloc(move |cx: &mut Ui<'_>, step: isize| {

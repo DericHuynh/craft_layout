@@ -80,8 +80,8 @@ pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Vi
 /// yet.)
 pub struct Dialog<'b> {
     open: super::Binding<'b, bool>,
-    title: Option<String>,
-    description: Option<String>,
+    title: Option<crate::rx::Text>,
+    description: Option<crate::rx::Text>,
     content: Option<Part<'b>>,
     footer: Option<Part<'b>>,
     width: f32,
@@ -112,8 +112,8 @@ impl<'b> Dialog<'b> {
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         Dialog { open: open.into_binding(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
     }
-    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().into_words()); self }
-    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into().into_words()); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
     pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
     pub fn width(mut self, width: f32) -> Self { self.width = width; self }
@@ -157,8 +157,8 @@ impl<'b> From<Dialog<'b>> for View<'b> {
             crate::rx::presence(move |cx| cx[open], motion, move |cx, shown| {
                 let mut header = div().gap_1p5();
                 if close_button { header = header.pr_6(); }
-                if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(plain(t))); }
-                if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(plain(d))); }
+                if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(t.element())); }
+                if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element())); }
                 use crate::components::Edge;
                 let mut panel = div().role(role).gap_4().p_6().look(surface);
                 panel = match sheet {
@@ -167,7 +167,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     Some((_, size)) => panel.h(crate::style::px(size)),
                 };
                 panel = panel.child(header);
-                if let Some(t) = title { panel = panel.aria_label(crate::rx::Text::resolved(t)); }
+                if let Some(t) = title { panel = panel.aria_label(t.clone()); }
                 if let Some(content) = content {
                     // A sheet's body takes the height between header and
                     // footer; a dialog's is its content's.
@@ -419,7 +419,7 @@ pub struct AlertDialog<'b> {
     /// Resolved when it mounts, and shared with `dialog`.
     open: super::Binding<'b, bool>,
     /// The OK button's text; `None`: the kit's message (`KitMessage::Ok`).
-    ok: Option<String>,
+    ok: Option<crate::rx::Text>,
     /// The Cancel button's text; `Some(None)`: no Cancel button.
     cancel: Option<Option<String>>,
     danger: bool,
@@ -440,7 +440,7 @@ impl<'b> AlertDialog<'b> {
     }
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.title(text); self }
     pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.description(text); self }
-    pub fn ok_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.ok = Some(text.into().into_words()); self }
+    pub fn ok_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.ok = Some(text.into()); self }
     pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.dialog = self.dialog.entrance(entrance); self }
     /// The OK button in the danger color (a deletion).
     pub fn danger(mut self) -> Self { self.danger = true; self }
@@ -480,12 +480,12 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
             let cancel_button = match &cancel {
                 Some(None) => None,
                 Some(Some(text)) => Some(Button::new(crate::rx::Text::resolved(text))),
-                None => Some(Button::message(crate::strings::KitMessage::Cancel)),
+                None => Some(Button::new(crate::strings::KitMessage::Cancel)),
             }.map(|b| b.outline().on_click(move |cx| {
                 if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx.ctx(), s, |cx| f(cx)); }
                 cx[open] = false;
             }));
-            let mut confirm = match &ok { Some(text) => Button::new(crate::rx::Text::resolved(text)), None => Button::message(crate::strings::KitMessage::Ok) };
+            let mut confirm = match &ok { Some(text) => Button::new(text.clone()), None => Button::new(crate::strings::KitMessage::Ok) };
             confirm = if danger { confirm.danger() } else { confirm.primary() };
             let scope = scope.clone();
             let confirm = confirm.on_click(move |cx| {

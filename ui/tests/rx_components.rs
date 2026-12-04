@@ -755,7 +755,7 @@ fn message_and_icon_tabs_match_the_old_ones() {
     use craft_ui::strings::KitMessage;
     let app = Harness::rx(600.0, 300.0, |_| column().id(TabIds2::Root).items_start().child(rx::view(|cx| {
         let tab = cx.input(0u32);
-        rx::row().id(TabIds2::NewBar).child(TabBar::new(tab).segmented().message_tab(0, KitMessage::Previous).icon_tab(1, IconName::Menu, craft_ui::rx::Text::fixed("List"))).into()
+        rx::row().id(TabIds2::NewBar).child(TabBar::new(tab).segmented().tab(0, KitMessage::Previous).icon_tab(1, IconName::Menu, craft_ui::rx::Text::fixed("List"))).into()
     })).into());
     let n = app.bounds(TabIds2::NewBar);
     frozen("message and icon tabs size", (n.width, n.height));

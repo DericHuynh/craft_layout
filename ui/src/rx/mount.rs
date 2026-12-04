@@ -64,16 +64,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
         Inner::Empty => {}
         // The work is a stack: pushed last to first, mounted first to last.
         Inner::Many(views) => for view in views.into_iter().rev() { work.push(Work::Mount(view, parent)) },
-        Inner::Message(key, text) => {
-            let Some(el) = create(NodeKind::Text, parent) else { return };
-            graph::send(Command::Text(el, ElementText::Owned(text)));
-            graph::with(|graph| if let Some(data) = graph.data_mut(el) {
-                data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = Some(key);
-            });
-            cx.on_cleanup(move |_| graph::send(Command::Remove(el)));
-        }
         Inner::Element(element) => {
-            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
+            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, origin, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
             use super::element::{Drawing, Overlay, Scrolling, Semantics};
             // Several reactive styles: each its own rule, computing what it
             // changes, so a change runs only the rules that read it; the
@@ -182,6 +174,9 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 graph::with(|graph| if let Some(data) = graph.data_mut(el) {
                     data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = Some(key);
                 });
+            }
+            if let Some(origin) = origin {
+                graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().text_origin = Some(origin); });
             }
             // Whether its style follows the window's theme: it uses a token
             // (a subtree theme is built over the window's, so it follows too).

@@ -66,9 +66,9 @@ impl Priority {
     fn tag(self) -> rx::components::Tag {
         use rx::components::Tag;
         match self {
-            Priority::Low => Tag::message(M::Low),
-            Priority::Normal => Tag::message(M::Normal).info(),
-            Priority::High => Tag::message(M::High).danger(),
+            Priority::Low => Tag::new(M::Low),
+            Priority::Normal => Tag::new(M::Normal).info(),
+            Priority::High => Tag::new(M::High).danger(),
         }
     }
 
@@ -144,7 +144,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
         cx[tasks].push(Task { id, title, done: false, priority: Priority::Normal });
         cx[draft] = String::new();
     };
-    let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, this| group.option(this, Button::message(this.label())));
+    let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, this| group.option(this, Button::new(this.label())));
     let list = rx::div().gap_1().child(rx::each(move |cx| cx[shown].clone(), |task: &Task| task.id, move |row| task_row(row.cx, tasks, row.item)));
     rx::div()
         .gap_6()
@@ -156,7 +156,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                         .gap_2()
                         .on_key_down(move |cx, event| if event.is(Key::Enter) { add(cx.ctx()) })
                         .item(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(M::WhatNeedsDoing).label(M::NewTask)), |it| it.flex_1())
-                        .child(Button::message(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx.ctx()))),
+                        .child(Button::new(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx.ctx()))),
                 )
                 .child(
                     rx::row().items_center()
@@ -171,7 +171,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                 .child(list)
                 .child(
                     rx::row().items_center().justify_end().child(
-                        Button::message(M::ClearCompleted).id(Ids::Clear)
+                        Button::new(M::ClearCompleted).id(Ids::Clear)
                             .ghost()
                             .with_size(Size::Small)
                             .disabled(move |cx| cx[done] == 0)

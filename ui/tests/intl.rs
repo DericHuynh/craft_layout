@@ -225,8 +225,8 @@ fn a_message_carries_its_other_texts() {
 fn a_button_takes_all_a_message_says() {
     use craft_ui::rx::components::Button;
     let mut app = Harness::rx(600.0, 200.0, move |_| with_strings::<ToolMsg>(GermanTools, move |_| column().items_start()
-        .child(Button::message(ToolMsg::Save("notes.txt".into())).id(Ids::A))
-        .child(Button::message(ToolMsg::Close).id(Ids::B))
+        .child(Button::new(ToolMsg::Save("notes.txt".into())).id(Ids::A))
+        .child(Button::new(ToolMsg::Close).id(Ids::B))
         .into()));
     // The label is the message's value.
     assert!(app.texts().iter().any(|text| text == "notes.txt speichern"), "{:?}", app.texts());

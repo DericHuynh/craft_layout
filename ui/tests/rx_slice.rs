@@ -339,7 +339,7 @@ impl Names<kind::Id> for Said {}
 #[test]
 fn a_message_is_found_by_its_key() {
     use craft_ui::strings::{KitMessage, Locale, set_locale};
-    let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::msg(KitMessage::Next)).child(rx::components::Button::message(KitMessage::Close)).into())).into());
+    let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::msg(KitMessage::Next)).child(rx::components::Button::new(KitMessage::Close)).into())).into());
     assert!(app.exists(Role::Text.named(KitMessage::Next)), "found by its key");
     assert!(app.exists(Role::Button.named(KitMessage::Close)), "a button named by its message");
     assert_eq!(app.text(Said::Text), "Next Close");

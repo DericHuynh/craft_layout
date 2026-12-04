@@ -341,3 +341,18 @@ fn a_script_input_on_a_missing_target_is_an_error() {
     assert_eq!(craft_ui::remote::respond(&mut app, "input click:Here"), "ok");
     assert_eq!(craft_ui::remote::respond(&mut app, "input click:5,5"), "ok");
 }
+
+/// Words say where they came from: the harness reports English written in
+/// place (`Text::fixed`), not messages or the user's words, which is what
+/// an app's identity check asserts is empty.
+#[test]
+fn fixed_text_is_reported_by_its_type() {
+    craft_ui::messages! { enum Shown in shown_views { Save => "Save" } }
+    let app = Harness::rx(400.0, 200.0, |_| column()
+        .child(label(Shown::Save))
+        .child(label(Text::data("Ada Lovelace")))
+        .child(label(Text::fixed("Draft")))
+        .child(Button::new(Text::fixed("Send")))
+        .into());
+    assert_eq!(app.fixed_texts(), ["Draft", "Send"]);
+}

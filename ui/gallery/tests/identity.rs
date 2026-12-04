@@ -38,6 +38,10 @@ fn every_page_shows_only_messages() {
                 literals.push(format!("{page:?}: {text:?}"));
             }
         }
+        // By type: no English written in place (`Text::fixed`) ships.
+        for text in app.harness().fixed_texts() {
+            literals.push(format!("{page:?}: fixed {text:?}"));
+        }
     }
     strings::set_locale(Locale::Translated);
     literals.dedup();

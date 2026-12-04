@@ -39,9 +39,6 @@ pub(crate) enum Inner<'b> {
     Portal(Box<View<'b>>),
     /// A view whose ids are under `Id`.
     IdScope(crate::name::NameId, Box<View<'b>>),
-    /// A message's text in the active strings, with its key recorded so
-    /// tests and scripts name it by the key.
-    Message(crate::name::NameId, String),
     /// A view with these contexts ([`with_design`]).
     Contexts(Contexts, Box<View<'b>>),
     /// A view with a value provided ([`provide`]).
@@ -100,6 +97,8 @@ pub struct Element<'b> {
     pub(crate) part: bool,
     /// The message its text came from ([`msg`]): it is found by the key.
     pub(crate) message: Option<crate::name::NameId>,
+    /// Where its words came from (`Text`), for the identity check.
+    pub(crate) origin: Option<super::words::TextOrigin>,
     /// Styles under conditions on the graph's state (a group's hover, a
     /// peer's check, a layout fact, a container's size), in order.
     pub(crate) conditions: Vec<(crate::condition::Condition, StyleRefinement)>,
@@ -326,7 +325,7 @@ pub fn row<'b>() -> Element<'b> {
 /// A box.
 #[track_caller]
 pub fn div<'b>() -> Element<'b> {
-    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, message: None, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
+    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, message: None, origin: None, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
 }
 
 /// An icon from the kit's set or the app's (`IconKey`): 16 px, in the text
@@ -372,8 +371,6 @@ pub(crate) fn message_parts(message: &impl crate::name::Message) -> (crate::name
     (crate::name::intern(message), text)
 }
 
-/// A message view from [`message_parts`].
-pub(crate) fn message_view<'b>((key, text): (crate::name::NameId, String)) -> View<'b> { View(Inner::Message(key, text)) }
 
 /// One of a message's other texts ([`MessagePart`](crate::strings::MessagePart):
 /// its tooltip, its access key), recorded with the message's key; `None`
@@ -667,7 +664,13 @@ impl<'b> Element<'b> {
         this
     }
     /// Its accessible name, when its text does not say it.
-    pub fn aria_label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.semantics_part().label = Some(label.into().into_words()); self }
+    pub fn aria_label(mut self, label: impl Into<crate::rx::Text>) -> Self {
+        let label = label.into();
+        // A message's name is found by its key in any language.
+        if let Some((key, _)) = label.message_parts() { self.semantics_part().label_message = Some(key); }
+        self.semantics_part().label = Some(label.into_words());
+        self
+    }
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).
     pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into().into_words()); self }

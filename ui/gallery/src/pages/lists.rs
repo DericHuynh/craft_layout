@@ -111,10 +111,10 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
                 .gap_3()
                 .item(rx::div().text_sm().child(rx::label(craft_ui::rx::Text::data(&title(n)))), |it| it.flex_1())
                 .child(match n % 4 {
-                    0 => Tag::message(M::Done).success(),
-                    1 => Tag::message(M::Open).info(),
-                    2 => Tag::message(M::Review).warning(),
-                    _ => Tag::message(M::Backlog),
+                    0 => Tag::new(M::Done).success(),
+                    1 => Tag::new(M::Open).info(),
+                    2 => Tag::new(M::Review).warning(),
+                    _ => Tag::new(M::Backlog),
                 }),
         );
     if n % 2 == 1 { row = row.bg(colors().list_even); }

@@ -262,6 +262,14 @@ impl Harness {
     /// Every visible text run in the window, in reading order: in the
     /// identity locale, a run that isn't a message's key (`⟦…⟧`) never went
     /// through a message.
+    /// The texts on screen written in place with `Text::fixed` rather than
+    /// as messages: what a shipped screen should have none of.
+    pub fn fixed_texts(&self) -> Vec<String> {
+        self.window.enter();
+        settle();
+        graph::with(|graph| graph.fixed_texts()).unwrap_or_default()
+    }
+
     pub fn texts(&self) -> Vec<String> {
         self.window.enter();
         settle();

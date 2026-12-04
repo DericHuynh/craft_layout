@@ -200,6 +200,12 @@ impl Graph {
 
     /// Every visible element, in tree order.
     /// Every visible text run, in reading order.
+    /// The texts on screen written in place (`Text::fixed`), not messages.
+    pub(crate) fn fixed_texts(&self) -> Vec<String> {
+        use crate::rx::words::TextOrigin;
+        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && data.extra().and_then(|x| x.text_origin) == Some(TextOrigin::Fixed)).map(|data| String::from(data.text()))).collect()
+    }
+
     pub(crate) fn texts(&self) -> Vec<String> {
         self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && !data.text().is_empty()).map(|data| String::from(data.text()))).collect()
     }

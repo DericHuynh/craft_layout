@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 252 function, 204 struct, 114 enum, 36 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
+Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-651 items at 809 paths; 0 reachable at more than one path outside the prelude.
+650 items at 808 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -95,7 +95,7 @@ Items: 252 function, 204 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **enum** `Wakeup` — variants: Frame, At, Idle
 - **function** `animation_time` — () *(also: `craft_ui::prelude::animation_time`)*
 - **function** `settle` — () *(also: `craft_ui::prelude::settle`)*
-- **struct** `Harness` — methods (40): rx, element, is_focused, computed_style, exists, bounds, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, try_apply, apply, semantics, within, element_count; implements: Drop *(also: `craft_ui::prelude::Harness`)*
+- **struct** `Harness` — methods (41): rx, element, is_focused, computed_style, exists, bounds, fixed_texts, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, try_apply, apply, semantics, within, element_count; implements: Drop *(also: `craft_ui::prelude::Harness`)*
 - **struct** `RoleTarget` — implements: From
 - **struct** `Within` — methods (4): exists, bounds, click, hover
 
@@ -515,7 +515,7 @@ Items: 252 function, 204 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **struct** `Sub` — implements: Deref, DerefMut *(also: `craft_ui::prelude::Sub`)*
 - **struct** `Switch` — methods (9): case, case_or_default, content_case, content_or_default, content_match, child, item, unmount_hidden, id; implements: From, IntoView, Styled *(also: `craft_ui::prelude::switch::Switch`)*
 - **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SwitchItem`, `craft_ui::prelude::switch::SwitchItem`)*
-- **struct** `Text` — methods (6): data, fixed, words, into_words, is_fixed, element; implements: From, IntoView *(also: `craft_ui::prelude::Text`)*
+- **struct** `Text` — methods (6): data, fixed, words, into_words, is_fixed, element; implements: Deref, From, IntoView *(also: `craft_ui::prelude::Text`)*
 - **struct** `Ui` — methods (33): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
 - **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::prelude::View`)*
 - **struct** `VirtualList` — fields: offset; methods (3): top_of, tops, id; implements: From, IntoView, Styled
@@ -543,10 +543,9 @@ Items: 252 function, 204 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **struct** `Avatar` — methods (3): new, name, with_size; implements: From, IntoView, Styled
 - **struct** `Badge` — methods (7): new, count, max, dot, icon, color, child; implements: From, IntoView, Styled
 - **struct** `Breadcrumb` — methods (6): new, step, icon_step, current, current_with, label; implements: From, IntoView, Styled
-- **struct** `Button` — methods (21): new, blank, message, icon_only, with_variant, primary, icon, loading, label_with, dropdown_caret, tooltip, part, node_ref, danger, ghost, outline, compact, with_size, selected, on_click, on_click_event; implements: Control, Disable, From, IntoView, Styled
+- **struct** `Button` — methods (20): new, blank, icon_only, with_variant, primary, icon, loading, label_with, dropdown_caret, tooltip, part, node_ref, danger, ghost, outline, compact, with_size, selected, on_click, on_click_event; implements: Control, Disable, From, IntoView, Styled
 - **struct** `ButtonGroup` — methods (8): new, child, option, selected, primary, ghost, outline, compact; implements: Control, From, IntoView, Styled
-- **struct** `Caption` — methods (1): message; implements: From
-- **struct** `Checkbox` — methods (5): new, indeterminate, label, message, accessibility_label; implements: Control, Disable, From, IntoView, Styled
+- **struct** `Checkbox` — methods (4): new, indeterminate, label, accessibility_label; implements: Control, Disable, From, IntoView, Styled
 - **struct** `Collapsible` — methods (3): new, trigger, content; implements: From, IntoView, Styled
 - **struct** `ContextMenu` — methods (4): new, open, child, menu; implements: Control, From, IntoView, Styled
 - **struct** `DescriptionList` — methods (7): new, item, separator, columns, vertical, bordered, label_width; implements: From, IntoView, Styled
@@ -578,12 +577,12 @@ Items: 252 function, 204 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **struct** `StatusBar` — methods (4): new, left, right, child; implements: Control, From, IntoView, Styled
 - **struct** `Step` — methods (4): new, description, icon, disabled
 - **struct** `Stepper` — methods (4): new, step, steps, vertical; implements: Control, Disable, From, IntoView, Styled
-- **struct** `Switch` — methods (4): new, label, message, accessibility_label; implements: Control, Disable, From, IntoView, Styled
-- **struct** `TabBar` — methods (11): new, tab, prefix, suffix, disabled_tab, message_tab, disabled_message_tab, icon_tab, pill, segmented, with_variant; implements: Control, From, IntoView, Styled
-- **struct** `Tag` — methods (11): new, with_variant, primary, message, success, info, warning, danger, outline, rounded_full, with_size; implements: From, IntoView, Styled
+- **struct** `Switch` — methods (3): new, label, accessibility_label; implements: Control, Disable, From, IntoView, Styled
+- **struct** `TabBar` — methods (9): new, tab, prefix, suffix, disabled_tab, icon_tab, pill, segmented, with_variant; implements: Control, From, IntoView, Styled
+- **struct** `Tag` — methods (10): new, with_variant, primary, success, info, warning, danger, outline, rounded_full, with_size; implements: From, IntoView, Styled
 - **struct** `TextInput` — methods (8): new, placeholder, label, node_ref, description, caret, anchor, on_submit; implements: Control, From, IntoView
 - **struct** `Toasts` — methods (7): new, push, dismiss, clear, dismiss_named, len, is_empty
-- **struct** `Toggle` — methods (5): new, label, message, icon, outline; implements: Control, Disable, From, IntoView
+- **struct** `Toggle` — methods (4): new, label, icon, outline; implements: Control, Disable, From, IntoView
 - **struct** `Toolbar` — methods (4): new, child, vertical, label; implements: Control, Disable, From, IntoView, Styled
 - **struct** `ToolbarGroup` — methods (2): new, child; implements: From, IntoView, Styled
 - **trait** `Bind` — items (1): bound

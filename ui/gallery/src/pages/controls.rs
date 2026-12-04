@@ -238,16 +238,16 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let size = cx.input(Some(1usize));
     let mut group = rx::div().pl_6().gap_2();
     for (i, label) in NOTIFY.into_iter().enumerate() {
-        group = group.child(Checkbox::new(Binding::split(move |cx| cx[picked][i], move |cx, on| cx[picked][i] = on)).message(label));
+        group = group.child(Checkbox::new(Binding::split(move |cx| cx[picked][i], move |cx, on| cx[picked][i] = on)).label(label));
     }
     card()
         .child(card_title(M::Choices, caption(rx::text(move |cx| t(M::OnCount(cx[picked].iter().filter(|&&on| on).count()))))))
-        .child(Checkbox::new(Binding::split(all, move |cx, on| cx[picked] = [on; 3])).id(Ids::NotifyAll).message(M::AllNotifications)
+        .child(Checkbox::new(Binding::split(all, move |cx, on| cx[picked] = [on; 3])).id(Ids::NotifyAll).label(M::AllNotifications)
             .indeterminate(move |cx| cx[picked].iter().any(|&on| on) && !all(cx)))
         .child(group)
         .child(Separator::horizontal())
-        .child(Switch::new(airplane).id(Ids::Airplane).message(M::Airplane))
-        .child(Switch::new(locked).id(Ids::Locked).message(M::Managed).disabled(|_| true))
+        .child(Switch::new(airplane).id(Ids::Airplane).label(M::Airplane))
+        .child(Switch::new(locked).id(Ids::Locked).label(M::Managed).disabled(|_| true))
         .child(Separator::horizontal())
         .child(RadioGroup::new(size).horizontal().id(Ids::Size).option(0, M::Small).option(1, M::Medium).option(2, M::Large))
 }
@@ -289,13 +289,13 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline], |_| rx::msg(M::Plain).into()));
     let bar = Toolbar::new().label(M::Formatting).id(Ids::Editor)
         .child(ToolbarGroup::new(M::Formatting)
-            .child(Toggle::new(bold).message(M::Bold).id(Ids::Bold))
-            .child(Toggle::new(italic).message(M::Italic).id(Ids::Italic))
-            .child(Toggle::new(underline).message(M::Underline).id(Ids::Underline)))
+            .child(Toggle::new(bold).label(M::Bold).id(Ids::Bold))
+            .child(Toggle::new(italic).label(M::Italic).id(Ids::Italic))
+            .child(Toggle::new(underline).label(M::Underline).id(Ids::Underline)))
         .child(Separator::vertical())
         .child(ToolbarGroup::new(M::History)
-            .child(Button::message(M::Undo).id(Ids::Undo).ghost().with_size(Size::Small).disabled(move |cx| cx[edits] == 0).on_click(move |cx| cx[edits] = cx[edits].saturating_sub(1)))
-            .child(Button::message(M::Redo).id(Ids::Redo).ghost().with_size(Size::Small).on_click(move |cx| cx[edits] += 1)));
+            .child(Button::new(M::Undo).id(Ids::Undo).ghost().with_size(Size::Small).disabled(move |cx| cx[edits] == 0).on_click(move |cx| cx[edits] = cx[edits].saturating_sub(1)))
+            .child(Button::new(M::Redo).id(Ids::Redo).ghost().with_size(Size::Small).on_click(move |cx| cx[edits] += 1)));
     card()
         .child(card_title(M::Editing, rx::div()))
         .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
@@ -335,8 +335,8 @@ fn entry<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .step(Step::new(M::Payment))
             .step(Step::new(M::Confirm)))
         .child(rx::row().gap_2().justify_end()
-            .child(Button::message(M::Back).id(Ids::StepBack).outline().with_size(Size::Small).disabled(move |cx| cx[step] == 0).on_click(move |cx| cx[step] = cx[step].saturating_sub(1)))
-            .child(Button::message(M::NextStep).id(Ids::StepNext).with_size(Size::Small).disabled(move |cx| cx[step] + 1 >= STEPS).on_click(move |cx| cx[step] = (cx[step] + 1).min(STEPS - 1))))
+            .child(Button::new(M::Back).id(Ids::StepBack).outline().with_size(Size::Small).disabled(move |cx| cx[step] == 0).on_click(move |cx| cx[step] = cx[step].saturating_sub(1)))
+            .child(Button::new(M::NextStep).id(Ids::StepNext).with_size(Size::Small).disabled(move |cx| cx[step] + 1 >= STEPS).on_click(move |cx| cx[step] = (cx[step] + 1).min(STEPS - 1))))
         .child(Separator::horizontal())
         .child(rx::div().gap_2()
             .child(rx::div().text_sm().font_medium().child(rx::msg(M::VerificationCode)))
@@ -375,10 +375,10 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     card()
         .child(card_title(M::Tabs, Kbd::new(Text::data("←→"))))
         .child(TabBar::new(tab).id(Ids::SettingsTabs)
-            .message_tab(SettingsTab::Account, M::Account)
-            .message_tab(SettingsTab::Security, M::Security)
-            .message_tab(SettingsTab::Billing, M::Billing)
-            .disabled_message_tab(SettingsTab::Team, M::Team))
+            .tab(SettingsTab::Account, M::Account)
+            .tab(SettingsTab::Security, M::Security)
+            .tab(SettingsTab::Billing, M::Billing)
+            .disabled_tab(SettingsTab::Team, M::Team))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).min_h(px(40.0)).child(rx::text(move |cx| t(panel(cx[tab])))))
         .child(
             // Two bars side by side while they fit (longer translations
@@ -386,8 +386,8 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             rx::row().items_center()
                 .flex_wrap()
                 .gap_3()
-                .child(TabBar::new(segment).id(Ids::ViewTabs).segmented().icon_tab(0, IconName::Menu, M::List).message_tab(1, M::Board).message_tab(2, M::Timeline))
-                .child(TabBar::new(segment).id(Ids::PillTabs).pill().message_tab(0, M::Day).message_tab(1, M::Week).message_tab(2, M::Month)),
+                .child(TabBar::new(segment).id(Ids::ViewTabs).segmented().icon_tab(0, IconName::Menu, M::List).tab(1, M::Board).tab(2, M::Timeline))
+                .child(TabBar::new(segment).id(Ids::PillTabs).pill().tab(0, M::Day).tab(1, M::Week).tab(2, M::Month)),
         )
 }
 
@@ -411,7 +411,7 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 /// A breadcrumb over a paginated list.
 fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
-    use rx::components::{Breadcrumb, Caption, Pagination};
+    use rx::components::{Breadcrumb, Pagination};
     let page = cx.input(4usize);
     let folder = cx.input(M::Reports);
     card()
@@ -439,7 +439,7 @@ fn display<'b>() -> rx::Element<'b> {
         )
         .child(GroupBox::new().title(M::Inbox).with_variant(GroupBoxVariant::Fill)
             .child(Empty::new().media(rx::icon(IconName::Inbox)).title(M::NoMessages).description(M::NewMessagesHere)
-                .action(Button::message(M::Compose).id(Ids::Compose).outline().compact())))
+                .action(Button::new(M::Compose).id(Ids::Compose).outline().compact())))
 }
 
 /// A task's priority, as the select lists it.
@@ -485,10 +485,10 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .gap_3()
                 .flex_wrap()
                 .items_center()
-                .child(Button::message(M::EditProfile).id(Ids::OpenEdit).outline().on_click(move |cx| cx[edit] = true))
-                .child(Button::message(M::DeleteProject).id(Ids::OpenDelete).danger().on_click(move |cx| cx[confirm] = true))
-                .child(Button::message(M::Filters).id(Ids::OpenFilters).icon(IconName::Filter).outline().on_click(move |cx| cx[filters] = true))
-                .child(DropdownMenu::new().id(Ids::MoreMenu).trigger(Button::message(M::More).id(Ids::MoreTrigger).dropdown_caret().outline()).menu(move |menu| {
+                .child(Button::new(M::EditProfile).id(Ids::OpenEdit).outline().on_click(move |cx| cx[edit] = true))
+                .child(Button::new(M::DeleteProject).id(Ids::OpenDelete).danger().on_click(move |cx| cx[confirm] = true))
+                .child(Button::new(M::Filters).id(Ids::OpenFilters).icon(IconName::Filter).outline().on_click(move |cx| cx[filters] = true))
+                .child(DropdownMenu::new().id(Ids::MoreMenu).trigger(Button::new(M::More).id(Ids::MoreTrigger).dropdown_caret().outline()).menu(move |menu| {
                     menu.label(M::Project)
                         .action_item(M::Rename, EditAction::Rename)
                         .item(M::Duplicate, move |cx| { toasts.push(cx.ctx(), Notification::info(t(M::Duplicated))); })
@@ -497,7 +497,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                         .check_item(M::Pinned, move |cx| cx[pinned], move |cx| cx[pinned] = !cx[pinned])
                 }))
                 .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0)))
-                .child(Button::message(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(t(M::ChangesSaved)).title(t(M::Saved))); })),
+                .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(t(M::ChangesSaved)).title(t(M::Saved))); })),
         )
         .child(
             ContextMenu::new().id(Ids::CanvasMenu)
@@ -514,8 +514,8 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .footer(move |_| {
                     rx::row().items_center()
                         .gap_2()
-                        .child(Button::message(M::Cancel).id(Ids::EditCancel).outline().on_click(move |cx| cx[edit] = false))
-                        .child(Button::message(M::Save).id(Ids::EditSave).primary().on_click(move |cx| {
+                        .child(Button::new(M::Cancel).id(Ids::EditCancel).outline().on_click(move |cx| cx[edit] = false))
+                        .child(Button::new(M::Save).id(Ids::EditSave).primary().on_click(move |cx| {
                             cx[edit] = false;
                             let saved = t(M::SavedName(cx[name].clone()));
                             toasts.push(cx.ctx(), Notification::success(saved).title(t(M::ProfileUpdated)));
@@ -538,7 +538,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
             Sheet::new(filters).id(Ids::FiltersSheet)
                 .title(M::Filters)
                 .description(M::NarrowTasks)
-                .content(move |_| rx::div().gap_3().child(Checkbox::new(only_open).id(Ids::OnlyOpen).message(M::OnlyOpen)).child(Checkbox::new(mine).id(Ids::Mine).message(M::Mine)).into())
-                .footer(move |_| Button::message(M::Apply).id(Ids::ApplyFilters).primary().on_click(move |cx| cx[filters] = false).into()),
+                .content(move |_| rx::div().gap_3().child(Checkbox::new(only_open).id(Ids::OnlyOpen).label(M::OnlyOpen)).child(Checkbox::new(mine).id(Ids::Mine).label(M::Mine)).into())
+                .footer(move |_| Button::new(M::Apply).id(Ids::ApplyFilters).primary().on_click(move |cx| cx[filters] = false).into()),
         )
 }

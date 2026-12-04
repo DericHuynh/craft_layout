@@ -498,6 +498,9 @@ pub(crate) struct Extra {
     has: u32,
     /// A live region: text changing in it is announced.
     pub live: bool,
+    /// Where its words came from (`rx::Text`): a message, data, or
+    /// English written in place.
+    pub text_origin: Option<crate::rx::words::TextOrigin>,
     /// Arrow keys move focus spatially inside it (`arrow_navigation`).
     pub arrows: bool,
     /// Its style's layers and what each sets (`Command::Layers`).

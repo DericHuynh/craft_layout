@@ -10,7 +10,7 @@ use crate::rx::{IntoView, Sub};
 /// A header with slots: `start` (a back button), a centered `title` (the
 /// header's heading) and `end` (actions). The title stays centered in the
 /// header whatever the slots hold, as GTK's `HeaderBar` keeps it.
-pub struct Header<'b> { start: Option<View<'b>>, title: Option<String>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Header<'b> { start: Option<View<'b>>, title: Option<crate::rx::Text>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Header<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -21,7 +21,7 @@ impl<'b> Header<'b> {
     /// Before the title: navigation (a back button, a menu).
     pub fn start(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.start = Some(view.into_view()); self }
     /// The title, centered: the header's heading.
-    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().into_words()); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
     /// After the title: actions.
     pub fn end(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.end = Some(view.into_view()); self }
 }
@@ -43,7 +43,7 @@ impl<'b> From<Header<'b>> for View<'b> {
         if let Some(v) = end { end_box = end_box.child(v); }
         let mut root = crate::rx::row().w_full().items_center().gap_2().px(px(8.0)).py(px(6.0)).item(start_box, |it| it.flex_1());
         if let Some(t) = title {
-            root = root.child(div().role(Role::Heading(2)).font_semibold().text_no_wrap().child(plain(&t)));
+            root = root.child(div().role(Role::Heading(2)).font_semibold().text_no_wrap().child(t.element()));
         }
         root = root.item(end_box, |it| it.flex_1());
         root.style.refine(&style);
@@ -53,13 +53,13 @@ impl<'b> From<Header<'b>> for View<'b> {
 }
 
 /// What a tab shows.
-enum TabContent<'b> { Text(String), View(View<'b>), Icon(crate::components::IconName, String) }
+enum TabContent { Text(crate::rx::Text), Icon(crate::components::IconName, crate::rx::Text) }
 
 /// A bar of tabs choosing one value of the app's type `V`, after the kit's
 /// `TabBar`: Left, Right, Home and End move the choice and focus, skipping
 /// disabled tabs; the chosen tab is the bar's one Tab stop.
 pub struct TabBar<'b, V: 'static> {
-    tabs: Vec<(V, TabContent<'b>, bool)>,
+    tabs: Vec<(V, TabContent, bool)>,
     value: super::Binding<'b, V>,
     variant: crate::components::TabVariant,
     /// Before and after the tabs, in the bar.
@@ -77,18 +77,15 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
         TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
     }
-    pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into().into_words()), false)); self }
+    pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false)); self }
     /// Shown in the bar before the tabs.
     pub fn prefix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.prefix = Some(view.into_view()); self }
     /// Shown in the bar after the tabs.
     pub fn suffix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.suffix = Some(view.into_view()); self }
-    pub fn disabled_tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into().into_words()), true)); self }
-    /// A tab labelled by a message (found by its key).
-    pub fn message_tab(mut self, value: V, message: impl crate::name::Message) -> Self { self.tabs.push((value, TabContent::View(crate::rx::msg(message).into()), false)); self }
+    pub fn disabled_tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), true)); self }
     /// A disabled tab labelled by a message.
-    pub fn disabled_message_tab(mut self, value: V, message: impl crate::name::Message) -> Self { self.tabs.push((value, TabContent::View(crate::rx::msg(message).into()), true)); self }
     /// A tab showing only an icon, named `name` for assistive technology.
-    pub fn icon_tab(mut self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Icon(icon, name.into().into_words()), false)); self }
+    pub fn icon_tab(mut self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Icon(icon, name.into()), false)); self }
     pub fn pill(self) -> Self { self.with_variant(crate::components::TabVariant::Pill) }
     pub fn segmented(self) -> Self { self.with_variant(crate::components::TabVariant::Segmented) }
     pub fn with_variant(mut self, variant: crate::components::TabVariant) -> Self { self.variant = variant; self }
@@ -144,9 +141,8 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             .tab_stop(move |cx| cx[chosen] == index)
             .style_with(move |cx, s| { let mut s = s; if cx[chosen] == index { s.refine(&selected_style) } s });
         tab = match content {
-            TabContent::Text(text) => tab.child(plain(&text)),
-            TabContent::View(view) => tab.child(view),
-            TabContent::Icon(icon, name) => tab.aria_label(crate::rx::Text::resolved(&name)).child(crate::rx::icon(icon)),
+            TabContent::Text(text) => tab.child(text.element()),
+            TabContent::Icon(icon, name) => tab.aria_label(name.clone()).child(crate::rx::icon(icon)),
         };
         if off {
             tab = tab.state(State::Disabled, |_| true);
@@ -201,10 +197,10 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
 
 /// Where the user is, as steps they can go back to, after the kit's
 /// `Breadcrumb`. The last step is the current page.
-pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<String>, style: StyleRefinement }
+pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, style: StyleRefinement }
 
 /// A breadcrumb step's text, and its icon.
-struct Step<'b> { text: Option<Caption>, text_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>, icon: Option<crate::components::IconName> }
+struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx) -> String + 'b>>, icon: Option<crate::components::IconName> }
 
 impl Styled for Breadcrumb<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -213,14 +209,14 @@ impl Styled for Breadcrumb<'_> {
 impl<'b> Breadcrumb<'b> {
     pub fn new() -> Self { Breadcrumb { steps: Vec::new(), label: None, style: StyleRefinement::default() } }
     /// A step that goes back when clicked.
-    pub fn step(mut self, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(Caption::from(text.into())), text_with: None, icon: None }, Some(Box::new(on_click)))); self }
+    pub fn step(mut self, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, Some(Box::new(on_click)))); self }
     /// A step with an icon before its text.
-    pub fn icon_step(mut self, icon: crate::components::IconName, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(Caption::from(text.into())), text_with: None, icon: Some(icon) }, Some(Box::new(on_click)))); self }
+    pub fn icon_step(mut self, icon: crate::components::IconName, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: Some(icon) }, Some(Box::new(on_click)))); self }
     /// The current page.
-    pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(Caption::from(text.into())), text_with: None, icon: None }, None)); self }
+    pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, None)); self }
     /// The current page, its text following cells.
     pub fn current_with(mut self, f: impl Fn(&Ctx) -> String + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(f)), icon: None }, None)); self }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl Default for Breadcrumb<'_> {
@@ -241,7 +237,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
             let mut step = crate::rx::row().items_center();
             if let Some(icon) = icon { step = step.child(crate::rx::icon(icon)); }
             step = match (text, text_with) {
-                (Some(t), _) => step.child(t.view()),
+                (Some(t), _) => step.child(t.element()),
                 (None, Some(f)) => step.child(crate::rx::text(f)),
                 (None, None) => step,
             };
@@ -265,7 +261,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
 /// scope.
 pub struct Accordion<'b, V: 'static> {
     value: super::Binding<'b, Vec<V>>,
-    sections: Vec<(V, String, bool, Option<Part<'b>>)>,
+    sections: Vec<(V, crate::rx::Text, bool, Option<Part<'b>>)>,
     multiple: bool,
     bordered: bool,
     style: StyleRefinement,
@@ -279,8 +275,8 @@ impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
     pub fn new(open: impl super::IntoBinding<'b, Vec<V>>) -> Self {
         Accordion { value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
     }
-    pub fn section(mut self, value: V, title: impl Into<crate::rx::Text>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, title.into().into_words(), false, Some(Box::new(content)))); self }
-    pub fn disabled_section(mut self, value: V, title: impl Into<crate::rx::Text>) -> Self { self.sections.push((value, title.into().into_words(), true, None)); self }
+    pub fn section(mut self, value: V, title: impl Into<crate::rx::Text>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, title.into(), false, Some(Box::new(content)))); self }
+    pub fn disabled_section(mut self, value: V, title: impl Into<crate::rx::Text>) -> Self { self.sections.push((value, title.into(), true, None)); self }
     pub fn multiple(mut self, multiple: bool) -> Self { self.multiple = multiple; self }
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
 }
@@ -315,7 +311,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                         set(cx, now);
                     });
                 }
-                header = header.item(div().child(plain(&title)), |it| it.flex_1())
+                header = header.item(div().child(title.element()), |it| it.flex_1())
                     .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| cx[is_open], |_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !cx[is_open], |_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
                 let body_look = cx.alloc(look(AccordionPart::Body));
                 let mut section = div().child(header).child(crate::rx::show(move |cx| cx[is_open], move |cx| {
@@ -338,7 +334,7 @@ pub struct Pagination<'b> {
     value: super::Binding<'b, usize>,
     total_pages: usize,
     visible_pages: usize,
-    label: Option<String>,
+    label: Option<crate::rx::Text>,
     compact: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -355,7 +351,7 @@ impl<'b> Pagination<'b> {
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
     pub fn compact(mut self) -> Self { self.compact = true; self }
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl<'b> From<Pagination<'b>> for View<'b> {

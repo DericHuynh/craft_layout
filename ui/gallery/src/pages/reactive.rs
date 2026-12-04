@@ -154,8 +154,8 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(rows)
         .child(rx::row().items_end().gap_2()
             .item(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(M::WhatToAdd).label(M::NewItem).on_submit(move |cx| add(cx))), |it| it.flex_1())
-            .child(Button::message(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
-        .child(Switch::new(fails).id(Rx::Fails).message(M::ServerFails))
+            .child(Button::new(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
+        .child(Switch::new(fails).id(Rx::Fails).label(M::ServerFails))
         .child(rx::show(move |cx| cx[rejected].is_some(), move |_| rx::row().items_center().gap_2()
             .child(rx::icon(IconName::CircleAlert).size(px(14.0)).text_color(rgb(0xdc2626)))
             .child(rx::div().text_sm().child(rx::text(move |cx| t(M::Rejected(cx[rejected].clone().unwrap_or_default())))))
@@ -195,7 +195,7 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .into()
     }));
     card()
-        .child(card_title(M::IndexTitle, Button::message(M::Shuffle).id(Rx::Shuffle).outline().with_size(Size::Small).on_click(shuffle)))
+        .child(card_title(M::IndexTitle, Button::new(M::Shuffle).id(Rx::Shuffle).outline().with_size(Size::Small).on_click(shuffle)))
         .child(rows)
         .child(caption(rx::msg(M::IndexNote)))
 }
@@ -223,8 +223,8 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(stars)
         .child(skeletons)
         .child(rx::row().gap_2()
-            .child(Button::message(M::Fewer).id(Rx::Fewer).outline().with_size(Size::Small).disabled(move |cx| cx[bars] == 0).on_click(move |cx| cx[bars] = cx[bars].saturating_sub(1)))
-            .child(Button::message(M::More).id(Rx::More).outline().with_size(Size::Small).disabled(move |cx| cx[bars] >= 8).on_click(move |cx| cx[bars] += 1)))
+            .child(Button::new(M::Fewer).id(Rx::Fewer).outline().with_size(Size::Small).disabled(move |cx| cx[bars] == 0).on_click(move |cx| cx[bars] = cx[bars].saturating_sub(1)))
+            .child(Button::new(M::More).id(Rx::More).outline().with_size(Size::Small).disabled(move |cx| cx[bars] >= 8).on_click(move |cx| cx[bars] += 1)))
         .child(caption(rx::msg(M::RepeatNote)))
 }
 
@@ -249,13 +249,13 @@ fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(rx::row().items_center().gap_2()
                 .child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626)))
                 .child(rx::div().text_sm().child(rx::text(move |cx| cx[item].clone()))))
-            .child(rx::row().child(Button::message(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1)))
+            .child(rx::row().child(Button::new(M::Retry).id(Rx::Retry).outline().with_size(Size::Small).loading(move |cx| cx[pending]).on_click(move |cx| cx[attempt] += 1)))
             .into(),
     );
     card()
         .child(card_title(M::ErroredTitle, rx::show(move |cx| cx[pending], |_| spinner().size(px(14.0)).into())))
         .child(body)
-        .child(Switch::new(broken).id(Rx::Break).message(M::BreakServer))
+        .child(Switch::new(broken).id(Rx::Break).label(M::BreakServer))
         .child(caption(rx::msg(M::ErroredNote)))
 }
 

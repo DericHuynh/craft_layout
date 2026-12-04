@@ -278,7 +278,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                     .item(inspector(env), |it| it.flex_basis(px(220.0)).grow(1.0))))
             .child(caption(rx::msg(M::Hint))))
         .child(card()
-            .child(card_title(M::Runs, rx::components::Switch::new(env.whole).message(M::ReadWhole).id(Ds::Whole)))
+            .child(card_title(M::Runs, rx::components::Switch::new(env.whole).label(M::ReadWhole).id(Ds::Whole)))
             .child(counters(cx, env))
             .child(caption(rx::msg(M::RunsNote)))
             .child(caption(rx::msg(M::ScopesNote))))
@@ -397,20 +397,20 @@ fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     let mut bar = Toolbar::new().label(M::AppTitle);
     for (i, kind) in Kind::ALL.into_iter().enumerate() {
-        bar = bar.child(Button::message(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx.ctx(), env, kind)));
+        bar = bar.child(Button::new(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx.ctx(), env, kind)));
     }
     let selected = move |cx: &rx::Ctx| cx[env.doc.selected] == 0;
     bar.child(Separator::vertical())
         .child(Button::icon_only(IconName::Undo, M::Undo).ghost().with_size(Size::Small).id(Ds::Undo).on_click(move |cx| undo(cx.ctx(), env)))
         .child(Button::icon_only(IconName::Redo, M::Redo).ghost().with_size(Size::Small).id(Ds::Redo).on_click(move |cx| redo(cx.ctx(), env)))
         .child(Separator::vertical())
-        .child(Button::message(M::Duplicate).icon(IconName::Copy).ghost().with_size(Size::Small).id(Ds::Duplicate).disabled(selected)
+        .child(Button::new(M::Duplicate).icon(IconName::Copy).ghost().with_size(Size::Small).id(Ds::Duplicate).disabled(selected)
             .on_click(move |cx| { let id = cx[env.doc.selected]; duplicate(cx.ctx(), env, id) }))
-        .child(Button::message(M::Delete).icon(IconName::Trash).ghost().with_size(Size::Small).id(Ds::Delete).disabled(selected)
+        .child(Button::new(M::Delete).icon(IconName::Trash).ghost().with_size(Size::Small).id(Ds::Delete).disabled(selected)
             .on_click(move |cx| { let id = cx[env.doc.selected]; delete(cx.ctx(), env, id) }))
         .child(Separator::vertical())
-        .child(Toggle::new(env.doc.prefs.snap).message(M::Snap).id(Ds::Snap))
-        .child(Toggle::new(env.doc.prefs.outlines).message(M::Outlines).id(Ds::Outlines))
+        .child(Toggle::new(env.doc.prefs.snap).label(M::Snap).id(Ds::Snap))
+        .child(Toggle::new(env.doc.prefs.outlines).label(M::Outlines).id(Ds::Outlines))
         .into()
 }
 
@@ -619,7 +619,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
         .child(rx::div().gap_1().child(label(M::Radius)).child(Slider::new(s.radius).range(0.0, 48.0).step(1.0).id(Ds::Radius)))
         .child(rx::div().gap_1().child(label(M::Opacity)).child(Slider::new(s.opacity).range(0.0, 1.0).step(0.05).id(Ds::Opacity)))
         .child(rx::div().gap_1().child(label(M::Fill)).child(fills))
-        .child(Switch::new(s.visible).message(M::Visible))
+        .child(Switch::new(s.visible).label(M::Visible))
         .into()
 }
 
@@ -650,7 +650,7 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
         .child(runs)
         .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::msg(M::Scopes)))
         .child(live)
-        .child(rx::row().child(Button::message(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
+        .child(rx::row().child(Button::new(M::Reset).outline().with_size(Size::Small).on_click(move |cx| {
             for c in &env.runs { c.set(0); }
             cx[tick] += 1;
         })))

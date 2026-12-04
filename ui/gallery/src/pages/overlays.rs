@@ -74,7 +74,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let chosen = cx.input(OverlaysChoice::NothingYet);
     let open = cx.input(false);
     let menu = Popover::new().id(Ids::Menu).open(open)
-        .trigger(Button::message(M::Actions).id(Ids::MenuTrigger).dropdown_caret().outline())
+        .trigger(Button::new(M::Actions).id(Ids::MenuTrigger).dropdown_caret().outline())
         .content(move |_| {
             let mut list = rx::div().w_56().gap_0p5();
             for (label, icon, keys) in ACTIONS {
@@ -140,6 +140,6 @@ fn profile<'c>() -> rx::View<'c> {
         .gap_2()
         .child(rx::row().items_center().gap_3().child(Avatar::new().name(M::Grace).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::msg(M::Grace))).child(caption(rx::msg(M::GraceTitle)))))
         .child(rx::div().text_sm().child(rx::msg(M::GraceBio)))
-        .child(rx::row().items_center().gap_2().child(Tag::message(M::Cobol).primary()).child(Tag::message(M::A0).info()))
+        .child(rx::row().items_center().gap_2().child(Tag::new(M::Cobol).primary()).child(Tag::new(M::A0).info()))
         .into()
 }

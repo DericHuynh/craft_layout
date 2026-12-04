@@ -16,7 +16,7 @@ pub struct Toolbar<'b> {
     children: Vec<View<'b>>,
     vertical: bool,
     disabled: Option<super::Prop<'b, bool>>,
-    label: Option<String>,
+    label: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -31,7 +31,7 @@ impl<'b> Toolbar<'b> {
     /// Controls run down, and Up and Down move between them.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
     /// Its accessible name ("Formatting").
-    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
 }
 
 impl<'b> Default for Toolbar<'b> {
@@ -44,7 +44,7 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
         crate::rx::view(move |cx| {
             let disabled = cx.flag(disabled);
             let mut bar = roving(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled);
-            if let Some(label) = label { bar = bar.aria_label(crate::rx::Text::resolved(&label)); }
+            if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             for child in children { bar = bar.child(child); }
             bar.style.refine(&style);
             bar.id = id;
@@ -73,20 +73,20 @@ pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disab
 /// A named run of related controls inside a [`Toolbar`] ("History": Undo,
 /// Redo), read out as one group; the toolbar's arrows move through it like
 /// any of its controls.
-pub struct ToolbarGroup<'b> { label: String, children: Vec<View<'b>>, style: StyleRefinement }
+pub struct ToolbarGroup<'b> { label: crate::rx::Text, children: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for ToolbarGroup<'_> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ToolbarGroup<'b> {
-    pub fn new(label: impl Into<crate::rx::Text>) -> Self { ToolbarGroup { label: label.into().into_words(), children: Vec::new(), style: StyleRefinement::default() } }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self { ToolbarGroup { label: label.into(), children: Vec::new(), style: StyleRefinement::default() } }
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
 }
 
 impl<'b> From<ToolbarGroup<'b>> for View<'b> {
     fn from(g: ToolbarGroup<'b>) -> View<'b> {
-        let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(crate::rx::Text::resolved(&g.label));
+        let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(g.label.clone());
         for child in g.children { group = group.child(child); }
         group.style.refine(&g.style);
         group.into()

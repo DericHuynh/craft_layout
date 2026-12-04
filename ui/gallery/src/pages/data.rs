@@ -130,7 +130,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                         .gap_2()
                         .child(Button::icon_only(IconName::ChevronLeft, KitMessage::Previous).id(Ids::Prev).outline().with_size(Size::Small).disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
                         .child(Button::icon_only(IconName::ChevronRight, KitMessage::Next).id(Ids::Next).outline().with_size(Size::Small).on_click(move |cx| cx[page] += 1))
-                        .child(Button::message(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx.ctx()))),
+                        .child(Button::new(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx.ctx()))),
                 ),
         )
 }
@@ -168,14 +168,14 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .into(),
             Some(Err(error)) => rx::div().gap_2()
                 .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(craft_ui::rx::Text::data(&error)))))
-                .child(rx::row().child(Button::message(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
+                .child(rx::row().child(Button::new(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
                 .into(),
         }
     });
     card()
-        .child(card_title(M::Flaky, Tag::message(M::HalfErrors).warning()))
+        .child(card_title(M::Flaky, Tag::new(M::HalfErrors).warning()))
         .child(body)
-        .child(rx::row().child(Button::message(M::RequestAgain).id(Ids::Fail).ghost().with_size(Size::Small).on_click(move |cx| cx[attempt] += 1)))
+        .child(rx::row().child(Button::new(M::RequestAgain).id(Ids::Fail).ghost().with_size(Size::Small).on_click(move |cx| cx[attempt] += 1)))
 }
 
 /// An optimistic like: the count moves at once, and settles on the
@@ -191,7 +191,7 @@ fn likes<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(
             rx::row().items_center()
                 .gap_3()
-                .child(Button::message(M::Like).id(Ids::Like).icon(IconName::Heart).primary().loading(move |cx| cx[saving]).on_click(move |cx| {
+                .child(Button::new(M::Like).id(Ids::Like).icon(IconName::Heart).primary().loading(move |cx| cx[saving]).on_click(move |cx| {
                     cx[shown] += 1;
                     cx[saving] = true;
                     cx.task(sleep(LATENCY), move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; cx[saving] = false; });

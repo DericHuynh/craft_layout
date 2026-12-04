@@ -14,11 +14,32 @@ use alloc::string::String;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text(Kind);
 
+/// Where an element's words came from: what the identity check asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextOrigin {
+    Message,
+    Data,
+    Fixed,
+}
+
+impl core::ops::Deref for Text {
+    type Target = str;
+    /// Its words (a message's in the language it was built in).
+    fn deref(&self) -> &str {
+        match &self.0 { Kind::Message(_, _, words, _) | Kind::Data(words) => words, Kind::Fixed(english) => english }
+    }
+}
+
+impl Default for Text {
+    /// No words.
+    fn default() -> Self { Text(Kind::Data(String::new())) }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Kind {
     /// A message: its key, its text as the graph takes it (bidi isolates
-    /// marked), and its words.
-    Message(crate::name::NameId, String, String),
+    /// marked), its words, and its tooltip when it has one.
+    Message(crate::name::NameId, String, String, Option<String>),
     /// The user's or a server's words: not the app's to translate.
     Data(String),
     /// English written in place, not yet a message.
@@ -44,18 +65,23 @@ impl Text {
     /// Its words now, in the active strings (for names, tooltips and
     /// placeholders).
     pub fn words(&self) -> String {
-        match &self.0 { Kind::Message(_, _, words) | Kind::Data(words) => words.clone(), Kind::Fixed(english) => String::from(*english) }
+        match &self.0 { Kind::Message(_, _, words, _) | Kind::Data(words) => words.clone(), Kind::Fixed(english) => String::from(*english) }
     }
 
     /// Its words now, taking it.
     pub fn into_words(self) -> String {
-        match self.0 { Kind::Message(_, _, words) | Kind::Data(words) => words, Kind::Fixed(english) => String::from(english) }
+        match self.0 { Kind::Message(_, _, words, _) | Kind::Data(words) => words, Kind::Fixed(english) => String::from(english) }
     }
 
     /// A message's key and its text as the graph takes it; `None` for
     /// words that are not a message.
     pub(crate) fn message_parts(&self) -> Option<(crate::name::NameId, String)> {
-        match &self.0 { Kind::Message(key, shown, _) => Some((*key, shown.clone())), _ => None }
+        match &self.0 { Kind::Message(key, shown, _, _) => Some((*key, shown.clone())), _ => None }
+    }
+
+    /// A message's tooltip, when it has one (`Save => "Save" { Tooltip: .. }`).
+    pub(crate) fn tooltip_part(&self) -> Option<Text> {
+        match &self.0 { Kind::Message(_, _, _, Some(tip)) => Some(Text::resolved(tip)), _ => None }
     }
 
     /// Whether it is English written in place ([`Text::fixed`]): what the
@@ -67,9 +93,9 @@ impl Text {
     #[track_caller]
     pub fn element<'b>(&self) -> super::Element<'b> {
         match &self.0 {
-            Kind::Message(key, shown, _) => { let mut e = super::plain(shown); e.message = Some(*key); e }
-            Kind::Data(words) => super::plain(words),
-            Kind::Fixed(english) => super::plain(english),
+            Kind::Message(key, shown, _, _) => { let mut e = super::plain(shown); e.message = Some(*key); e.origin = Some(TextOrigin::Message); e }
+            Kind::Data(words) => { let mut e = super::plain(words); e.origin = Some(TextOrigin::Data); e }
+            Kind::Fixed(english) => { let mut e = super::plain(english); e.origin = Some(TextOrigin::Fixed); e }
         }
     }
 }
@@ -77,6 +103,7 @@ impl Text {
 impl<M: crate::name::Message> From<M> for Text {
     fn from(message: M) -> Self {
         let (key, shown) = super::message_parts(&message);
-        Text(Kind::Message(key, shown, crate::strings::text(&message)))
+        let tooltip = crate::strings::part(&message, crate::strings::MessagePart::Tooltip);
+        Text(Kind::Message(key, shown, crate::strings::text(&message), tooltip))
     }
 }

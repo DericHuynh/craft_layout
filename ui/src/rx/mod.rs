@@ -52,7 +52,7 @@ macro_rules! controls {
 mod root;
 pub(crate) mod env;
 mod element;
-mod words;
+pub(crate) mod words;
 pub use words::Text;
 mod context;
 mod regions;

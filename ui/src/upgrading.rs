@@ -23,7 +23,7 @@
 //!
 //! `Text::fixed("..")` is for tests, examples and prototypes: it is
 //! deprecated, so each use warns until allowed (`#![allow(deprecated)]` in
-//! a test file). `Caption::message(m)` is `m`; `Checkbox::label` and the
+//! a test file). `m` is `m`; `Checkbox::label` and the
 //! breadcrumb's steps take `Text` too. A button with no words yet is
 //! `Button::blank()`, an icon button `Button::icon_only(icon, message)`.
 //!
