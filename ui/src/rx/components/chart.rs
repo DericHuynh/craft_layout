@@ -105,6 +105,23 @@ pub struct Chart<'b, T: 'static> {
     id: Option<crate::name::NameId>,
 }
 
+/// The common case: a series of `(label, value)` pairs, the label any
+/// [`ItemText`](crate::rx::ItemText) (a message, a string, a number), so
+/// a chart needs no closures: `Chart::bars(rows(points))`,
+/// `Chart::lines(|_| vec![(1, 3.0), (2, 5.0)])`.
+impl<'b, L: crate::rx::ItemText + Clone + PartialEq + 'static> Chart<'b, (L, f32)> {
+    /// A bar per pair.
+    pub fn bars(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Bar, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    /// A line through the pairs, a dot at each.
+    pub fn lines(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Line { area: false, dots: true }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    /// The pairs as a filled area.
+    pub fn areas(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Line { area: true, dots: false }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    /// A slice per pair.
+    pub fn pies(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Pie { inner: 0.0 }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    /// A spoke per pair.
+    pub fn radars(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Radar, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+}
+
 impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
         Chart { kind, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None }

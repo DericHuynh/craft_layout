@@ -97,6 +97,8 @@ macro_rules! open_enum {
             $crate::__open_enum_cases!([$($cases)?] $name; $($variant),*);
         }
 
+        $crate::__open_enum_all!(@go $name; []; $( [$variant $( ( $($tty),* ) )? $( { $($fname),* } )?] )*);
+
         impl $name {
             /// This value as the exhaustive view (see `open_enum!`).
             #[inline]
@@ -136,6 +138,25 @@ macro_rules! __open_enum_cases {
     // `with cases` once made a struct of a case per variant for the old
     // view's `switch`; the new one (`rx::switch`) takes cases by key.
     ([cases] $name:ident; $($variant:ident),*) => {};
+}
+
+/// `ALL` for an `open_enum!` whose values have no fields: every value, in
+/// declaration order (`Select::new(prio).items(Prio::ALL)`). An enum with
+/// a field in any value gets none.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __open_enum_all {
+    (@go $name:ident; [$($unit:ident)*];) => {
+        impl $name {
+            /// Every value, in declaration order.
+            pub const ALL: [$name; [$(stringify!($unit)),*].len()] = [$($name::$unit),*];
+        }
+    };
+    (@go $name:ident; [$($unit:ident)*]; [$v:ident] $($rest:tt)*) => {
+        $crate::__open_enum_all!(@go $name; [$($unit)* $v]; $($rest)*);
+    };
+    // A value with fields: no `ALL`.
+    (@go $name:ident; [$($unit:ident)*]; [$v:ident $($fields:tt)+] $($rest:tt)*) => {};
 }
 
 /// The `match` behind `open_enum!`'s conversions: one arm per variant,

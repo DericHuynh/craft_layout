@@ -477,3 +477,30 @@ mod tests {
         assert_eq!(inner.within(None), inner);
     }
 }
+
+/// Name enums without the boilerplate: each gets `Clone, Copy, PartialEq,
+/// Eq, Hash, Debug` and the impl its kind needs. A kind is one of
+/// [`kind`]'s (`Id`, `Group`, `Peer`, `State`, `Pref`, `Container`, `Area`), or
+/// `Action` for a keymap action. Its values' fields must be `Copy`; write
+/// the derives and impl by hand for one whose are not.
+///
+/// ```
+/// craft_ui::names! {
+///     /// Element ids.
+///     Id: enum Ids { Save, Row(u32) }
+///     Group: enum Card { Task }
+///     Action: pub enum Act { NewTask, Save }
+/// }
+/// ```
+#[macro_export]
+macro_rules! names {
+    ($( $(#[$doc:meta])* $kind:ident : $(#[$meta:meta])* $vis:vis enum $name:ident { $($body:tt)* } )*) => {$(
+        $(#[$doc])*
+        $(#[$meta])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        $vis enum $name { $($body)* }
+        $crate::names!(@kind $kind $name);
+    )*};
+    (@kind Action $name:ident) => { impl $crate::keymap::Action for $name {} };
+    (@kind $kind:ident $name:ident) => { impl $crate::name::Names<$crate::name::kind::$kind> for $name {} };
+}

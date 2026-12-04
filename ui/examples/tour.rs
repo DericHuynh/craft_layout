@@ -8,9 +8,9 @@
 //!
 //! | Area | Where |
 //! |---|---|
-//! | Words: messages, arguments, plurals, selects, terms, parts | `M`, `Prio`, `Duty` (`messages!`) |
+//! | Words: messages, arguments, plurals, selects, terms, parts, `ALL` | `M`, `Prio`, `Duty` (`messages!`), `Prio::ALL` |
 //! | Translations, language packs, the kit's German, foreign enums | `GermanM`, `GermanPrio`, `German` (`language_pack!`), `messages_for!` |
-//! | Names: ids, groups, peers, containers, preferences, states | `Ids`, `Card`, `Pane`, `Density`, `Hint` |
+//! | Names: ids, groups, peers, containers, preferences, actions | `names!` (`Ids`, `Card`, `Hint`, `Pane`, `Density`, `Act`) |
 //! | Actions and keys | `Act` (`Action`, `NamedAction`), `keymap::bind/rebind`, `Element::shortcut`, `cx.enable` |
 //! | State | `cx.input`, `cx.derive`, `cx.derive_in_place`, `cx.effect`, `cx.transaction`, `cx.set`, `cx.selector`, `HostCell`, `Binding::split`, `lens` |
 //! | Models | `Task`, `Owner` (`model!`, nested `#[model]`), `cx.model`, `cx.entry`, field handles |
@@ -24,7 +24,7 @@
 //! | Testing | `Harness`: click, type, press, hover, advance, texts, bounds, roles, `within`, accessibility, semantics, `strings::untranslated` |
 
 use craft_ui::components::{AlertVariant, IconName, Notification};
-use craft_ui::keymap::{self, Action};
+use craft_ui::keymap;
 use craft_ui::prelude::*;
 use craft_ui::rx::components::*;
 use craft_ui::rx::NamedAction;
@@ -181,34 +181,24 @@ craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanRole, GermanH
 
 // --- Names --------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Ids { Count, New, Draft, Table, Palette, Section(u8), Row(u32), Hover, Wheel, Dropzone, Probe, Scoped, Badge, Pinned, Toast, Echo, Value, Region }
-impl Names<kind::Id> for Ids {}
+// Every name is an enum value, never a string; `names!` gives each the
+// derives and the impl its kind needs.
+craft_ui::names! {
+    /// Element ids, found by tests, scripts and assistive technology.
+    Id: enum Ids { Count, New, Draft, Table, Palette, Section(u8), Row(u32), Hover, Wheel, Dropzone, Probe, Scoped, Badge, Pinned, Toast, Echo, Value, Region }
+    /// A group: its children style themselves by its state.
+    Group: enum Card { Task }
+    /// A peer: a later sibling styles itself by its state.
+    Peer: enum Hint { Title }
+    /// A container: its children style themselves by its size.
+    Container: enum Pane { Main }
+    /// An app's own preference, per subtree.
+    Pref: enum Density { Compact }
+    /// What keys, buttons, menu items and commands do: one declaration.
+    Action: enum Act { NewTask, Commands, Save }
+}
 
-/// A group: children style themselves by its state.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Card { Task }
-impl Names<kind::Group> for Card {}
-
-/// A peer: a later sibling styles itself by its state.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Hint { Title }
-impl Names<kind::Peer> for Hint {}
-
-/// A container: children style themselves by its size.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Pane { Main }
-impl Names<kind::Container> for Pane {}
-
-/// An app's own preference, per subtree.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Density { Compact }
-impl Names<kind::Pref> for Density {}
-
-/// What keys, buttons, menu items and commands do: one declaration, named.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Act { NewTask, Commands, Save }
-impl Action for Act {}
+/// Each action names itself, so what is made from it shows its words.
 impl NamedAction for Act {
     fn label(&self) -> Text { match self { Act::NewTask => M::NewTask.into(), Act::Commands => M::Commands.into(), Act::Save => M::Save.into() } }
 }
@@ -237,11 +227,9 @@ craft_reactive::model! {
     pub struct Task: TaskCells { pub title: String, pub prio: Prio, pub points: u32, pub done: bool, #[model] pub owner: Owner }
 }
 
-const PRIOS: [Prio; 3] = [Prio::Low, Prio::High, Prio::Urgent];
-
 /// A priority's place, for sorting and grouping (a message enum is not
-/// ordered).
-fn rank(p: &Prio) -> u8 { PRIOS.iter().position(|q| q == p).unwrap_or(0) as u8 }
+/// ordered; `Prio::ALL` lists a fieldless one's values in order).
+fn rank(p: &Prio) -> u8 { Prio::ALL.iter().position(|q| q == p).unwrap_or(0) as u8 }
 
 fn task(title: &str, prio: Prio, points: u32, who: u32) -> Task {
     Task { title: title.into(), prio, points, done: false, owner: Owner { name: ["Ada", "Linus"][who as usize].into(), role: if who == 0 { Duty::Owner } else { Duty::Reviewer } } }
@@ -337,7 +325,7 @@ impl<'b> Workspace<'b> {
             text(move |cx| Text::data(format!("points {} done {} prios {} top {:?} page {:?} urgent {} lens {} owners {}",
                 cx[points], cx[done_count], cx[prios].len(), top.keys(cx), paged.keys(cx), urgent.len(cx),
                 cx.iter(titles).count(), cx.iter(owners).count()))),
-            column().children(PRIOS.map(|p| text(move |cx| Text::data(format!("{:?}: {}", p, board.len_in(cx, &rank(&p))))))),
+            column().children(Prio::ALL.map(|p| text(move |cx| Text::data(format!("{:?}: {}", p, board.len_in(cx, &rank(&p))))))),
         ))
     }
 
@@ -353,26 +341,28 @@ impl<'b> Workspace<'b> {
     }
 
     fn charts(self) -> impl IntoView<'b> {
-        let counts = move |cx: &Ctx| PRIOS.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
+        let counts = move |cx: &Ctx| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
         let series = |_: &Ctx| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
         row().h(px(160.0)).gap_2().children((
             div().w(px(160.0)).h_full().child(Chart::bar(counts, |_, (p, _): &(Prio, f32)| p.clone(), |&(_, n)| n).label(M::Points)),
-            div().w(px(100.0)).h_full().child(Chart::line(series, |_, (d, _): &(u32, f32)| Text::data(d.to_string()), |&(_, v)| v)),
-            div().w(px(100.0)).h_full().child(Chart::area(series, |_, (d, _): &(u32, f32)| Text::data(d.to_string()), |&(_, v)| v)),
+            // A series of (label, value) pairs needs no closures.
+            div().w(px(100.0)).h_full().child(Chart::lines(series)),
+            div().w(px(100.0)).h_full().child(Chart::areas(series)),
             div().w(px(100.0)).h_full().child(Chart::pie(rows(self.open), |_, t: &Task| Text::data(t.title.clone()), |t| t.points as f32).inner_radius(0.5)),
             div().w(px(80.0)).h_full().child(Chart::candlestick(|_| vec![(1u32, [1.0f32, 4.0, 0.5, 3.0])], |_, (d, _): &(u32, [f32; 4])| Text::data(d.to_string()), |&(_, ohlc)| ohlc)),
-            div().w(px(100.0)).h_full().child(Chart::radar(series, |_, (d, _): &(u32, f32)| Text::data(d.to_string()), |&(_, v)| v)),
+            div().w(px(100.0)).h_full().child(Chart::radars(series)),
             div().w(px(120.0)).h_full().child(Sankey::new(|_| vec![(M::One, M::Two, 3.0), (M::Two, M::Three, 2.0)], |_, m: &M| m.clone()).label(M::Funnel)),
         ))
     }
 
     /// A row per open task, keyed, each reading its own entry's fields.
     fn list(self) -> impl IntoView<'b> {
-        column().gap_1().group(Card::Task).child(for_each_in(self.open).row(move |entry| {
+        column().gap_1().child(for_each_in(self.open).row(move |entry| {
             let id = *entry.item.key();
             let t = entry.cx.entry(self.tasks, id);
             row()
-                .id(Ids::Row(id)).px_2().rounded_md()
+                // Each row is a group: hovering it styles its own children.
+                .id(Ids::Row(id)).group(Card::Task).px_2().rounded_md()
                 // A group's hover styles its children; a preference
                 // styles density.
                 .when(State::group(Card::Task, State::Hover), |s| s.bg(ColorToken::Accent))
@@ -381,7 +371,8 @@ impl<'b> Workspace<'b> {
                     text_of(move |cx| &cx[t.title]),
                     spacer(),
                     text(move |cx| M::Assigned { who: cx[t.owner.name].clone(), role: cx[t.owner.role].clone() }).text_xs(),
-                    Checkbox::new(Binding::split(move |cx| cx[t.done], move |cx, on| cx[t.done] = on)).label(M::Done),
+                    // A model's field binds as it is.
+                    Checkbox::new(t.done).label(M::Done),
                 ))
                 .into()
         }))
@@ -394,11 +385,11 @@ impl<'b> Workspace<'b> {
                 // empty (its `Invalid` state).
                 div().peer(Hint::Title).state(State::Invalid, move |cx| cx[self.draft].is_empty()).child(TextInput::new(self.draft).label(M::Title).id(Ids::Draft)),
                 label(M::Note).text_xs().invisible().when(State::peer(Hint::Title, State::Invalid), |s| s.visible()),
-                Select::new(self.prio).items(PRIOS).placeholder(M::Priority).clearable(),
+                Select::new(self.prio).items(Prio::ALL).placeholder(M::Priority).clearable(),
             )).into())
-            .footer(move |_| row().gap_2().children((
-                Button::new(M::Save).primary().disabled(move |cx| cx[self.draft].trim().is_empty()).on_click(move |cx| self.create(cx)),
-            )).into())
+            // The save action's own button: its words, its enabled rule
+            // (`cx.enable` in `new`) and its handler (in `app`).
+            .footer(|_| row().gap_2().child(Button::of(Act::Save).primary()).into())
     }
 
     fn palette(self) -> impl IntoView<'b> {
@@ -465,6 +456,8 @@ fn components_page<'b>(cx: &mut Ui<'b>) -> View<'b> {
         TextInput::new(code).multiline(3),
         selectable_text(M::Note),
         Checkbox::new(on).label(M::Done),
+        // A computed binding: read through one rule, written through another.
+        Switch::new(Binding::split(move |cx| cx[level] > 0.5, move |cx, loud| cx[level] = if loud { 0.9 } else { 0.1 })).label(M::Volume),
         Switch::new(on).label(M::Theme),
         RadioGroup::new(size).horizontal().option(0, M::One).option(1, M::Two),
         Slider::new(level).range(0.0, 1.0).step(0.1).label(M::Volume),
