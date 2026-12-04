@@ -385,6 +385,12 @@ impl<'b> From<Avatar> for View<'b> {
 /// after the pointer enters it and hidden when it leaves, after the kit's
 /// `.tooltip(..)`.
 pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -> View<'b> {
+    tooltip_if(element, tip, |_| true)
+}
+
+/// [`with_tooltip`], shown only while `when` holds (a collapsed sidebar's
+/// items, whose labels are hidden).
+pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx) -> bool + 'b) -> View<'b> {
     let tip = tip.into();
     crate::rx::view(move |cx| {
         let hovered = cx.input(false);
@@ -396,6 +402,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -
             if !on { cx[open] = false; return; }
             // Shown after the delay if the pointer is still there; the
             // wait is the element's, cancelled with it.
+            if !when(cx) { return; }
             cx.task(crate::tasks::sleep(crate::components::tooltip::tooltip_delay()), move |cx, ()| if cx[hovered] { cx[open] = true });
         });
         let tip = cx.alloc(tip);

@@ -344,3 +344,25 @@ fn an_item_wider_than_its_line_shrinks_to_it() {
         }
     }
 }
+
+/// A growing item in a parent sized by its content has no space to grow
+/// into: it is its content's size, as CSS's flex base size is, whether it
+/// scrolls or not (it used to be nothing, and a scrolling one clipped all
+/// it held).
+#[test]
+fn a_growing_item_in_a_content_sized_parent_is_its_content() {
+    for scrolls in [false, true] {
+        let app = Harness::rx(400.0, 300.0, move |_| {
+            let mut grows = column().id(Ids::A).child(column().w(px(40.0)).h(px(32.0)));
+            if scrolls { grows = grows.scroll_y().min_h_0(); }
+            row().child(column().id(Ids::B).item(grows, |it| it.flex_1())).into()
+        });
+        assert_eq!(app.bounds(Ids::A).height, 32.0, "scrolls: {scrolls}");
+        assert_eq!(app.bounds(Ids::B).height, 32.0, "and its column with it");
+    }
+    // With a height, the column has space and the item takes it.
+    let app = Harness::rx(400.0, 300.0, |_| {
+        row().child(column().h(px(200.0)).item(column().id(Ids::A).child(column().w(px(40.0)).h(px(32.0))), |it| it.flex_1())).into()
+    });
+    assert_eq!(app.bounds(Ids::A).height, 200.0);
+}

@@ -68,6 +68,8 @@ enum Ids {
     Files,
     Reveal,
     Palette,
+    Nav,
+    Collapse,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -2686,5 +2688,94 @@ mod command {
         assert_eq!(focused(&app).as_deref(), Some("Type a command or search…"), "the search field has focus");
         app.press(Key::Escape);
         assert!(!app.exists("Calendar"));
+    }
+}
+
+mod sidebar {
+    //! GPUI's `Sidebar` (it has no tests): groups of items, an active one,
+    //! items that open under an item, and a collapsed mode of icons.
+    use super::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Page { Inbox, Drafts, Sent, Archive }
+
+    fn sidebar(clicks: Rc<std::cell::RefCell<Vec<&'static str>>>) -> Harness {
+        Harness::rx(800.0, 600.0, move |cx| {
+            let page = cx.input(Page::Inbox);
+            let collapsed = cx.input(false);
+            let item = |label: &'static str, icon: IconName, this: Page| {
+                let c = clicks.clone();
+                SidebarItem::new(Text::fixed(label)).icon(icon).active(move |cx| cx[page] == this).on_click(move |cx| { cx[page] = this; c.borrow_mut().push(label) })
+            };
+            row()
+                .child(Sidebar::new().label(Text::fixed("Mail")).id(Ids::Nav).collapsed(move |cx| cx[collapsed])
+                    .group(SidebarGroup::new(Text::fixed("Mailboxes"))
+                        .child(item("Inbox", IconName::Inbox, Page::Inbox).suffix(text(|_| Text::data("12"))))
+                        .child(SidebarItem::new(Text::fixed("Folders")).icon(IconName::Folder).children([
+                            item("Drafts", IconName::File, Page::Drafts),
+                            item("Sent", IconName::Send, Page::Sent),
+                        ]))
+                        .child(item("Archive", IconName::Trash, Page::Archive).disabled())))
+                .child(Button::new(Text::fixed("Collapse")).id(Ids::Collapse).on_click(move |cx| cx[collapsed] = !cx[collapsed]))
+                .into()
+        })
+    }
+
+    fn buttons(app: &Harness) -> Vec<String> {
+        app.accessibility().into_iter().filter(|n| n.role == Role::Button && n.name != "Collapse").map(|n| n.name).collect()
+    }
+
+    #[test]
+    fn it_is_a_named_navigation_with_the_active_item_selected() {
+        let mut app = sidebar(Default::default());
+        assert_eq!(node(&app, Role::Navigation).name, "Mail");
+        assert!(app.exists("Mailboxes"));
+        let inbox = app.accessibility().into_iter().find(|n| n.name == "Inbox").unwrap();
+        assert_eq!(inbox.selected, Some(true));
+        assert!(app.exists("12"), "the suffix shows");
+        app.click("Folders");
+        app.click("Sent");
+        let sent = app.accessibility().into_iter().find(|n| n.name == "Sent").unwrap();
+        assert_eq!(sent.selected, Some(true));
+        let inbox = app.accessibility().into_iter().find(|n| n.name == "Inbox").unwrap();
+        assert_eq!(inbox.selected, Some(false));
+    }
+
+    #[test]
+    fn an_item_with_items_opens_and_closes_them() {
+        let clicks: Rc<std::cell::RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = sidebar(clicks.clone());
+        assert_eq!(buttons(&app), ["Inbox", "Folders", "Archive"]);
+        let folders = || |app: &Harness| app.accessibility().into_iter().find(|n| n.name == "Folders").unwrap().expanded;
+        assert_eq!(folders()(&app), Some(false));
+        app.click("Folders");
+        assert_eq!(buttons(&app), ["Inbox", "Folders", "Drafts", "Sent", "Archive"]);
+        assert_eq!(folders()(&app), Some(true));
+        app.click("Drafts");
+        app.click("Archive");
+        assert_eq!(*clicks.borrow(), ["Drafts"], "a disabled item does nothing");
+        app.click("Folders");
+        assert_eq!(buttons(&app), ["Inbox", "Folders", "Archive"]);
+    }
+
+    #[test]
+    fn collapsed_it_narrows_to_icons_and_labels_become_tooltips() {
+        let mut app = sidebar(Default::default());
+        app.click("Folders");
+        let wide = app.bounds(Ids::Nav).width;
+        app.click(Ids::Collapse);
+        let narrow = app.bounds(Ids::Nav).width;
+        assert!(narrow < wide / 3.0, "{narrow} vs {wide}");
+        assert!(!app.exists("Mailboxes") && !app.exists("12"), "headings and suffixes hide");
+        assert_eq!(buttons(&app), ["Inbox", "Folders", "Archive"], "open items hide; the rest keep their names");
+        assert!(!app.exists("Inbox"), "labels hide");
+        app.hover(Role::Button.labeled("Inbox"));
+        app.advance(2000.0);
+        assert!(app.exists("Inbox"), "the label as a tooltip");
+        app.hover(Ids::Collapse);
+        app.click(Ids::Collapse);
+        app.hover(Role::Button.labeled("Inbox"));
+        app.advance(2000.0);
+        assert_eq!(app.texts().iter().filter(|t| t.contains("Inbox")).count(), 1, "open, no tooltip repeats a shown label: {:?}", app.texts());
     }
 }

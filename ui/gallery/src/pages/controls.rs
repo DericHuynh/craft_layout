@@ -9,6 +9,8 @@ use alloc::string::String;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(dead_code)]
 enum Ids {
+    Mail,
+    CollapseMail,
     Bold,
     Italic,
     Underline,
@@ -156,6 +158,19 @@ pub enum ControlsMsg in controls_msg_views {
     SampleName => "Ada Lovelace",
     SampleEmail => "ada@example.com",
     Inbox => "Inbox",
+    SidebarTitle => "Sidebar",
+    SidebarHint => "Collapsed, it keeps its icons; labels show as tooltips.",
+    Mail => "Mail",
+    Mailboxes => "Mailboxes",
+    Drafts => "Drafts",
+    Sent => "Sent",
+    Folders => "Folders",
+    Receipts => "Receipts",
+    Travel => "Travel",
+    Collapse => "Collapse",
+    Expand => "Expand",
+    /// The unread count beside a mailbox.
+    Unread(u32) => "{0}",
     NoMessages => "No messages",
     NewMessagesHere => "New messages show up here.",
     Compose => "Compose",
@@ -219,6 +234,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(tabs(cx))
         .child(disclosure(cx))
         .child(navigation(cx))
+        .child(mail_sidebar(cx))
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -415,6 +431,34 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A mail app's sidebar beside what it shows.
+fn mail_sidebar<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Button, Sidebar, SidebarGroup, SidebarItem};
+    let shown = cx.input(M::Inbox);
+    let collapsed = cx.input(false);
+    let item = move |label: M, icon: IconName| {
+        let this = label.clone();
+        let that = label.clone();
+        SidebarItem::new(label).icon(icon).active(move |cx| cx[shown] == this).on_click(move |cx| cx[shown] = that.clone())
+    };
+    card()
+        .child(card_title(M::SidebarTitle, caption(rx::label(M::SidebarHint))))
+        .child(rx::row().h(px(300.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(Sidebar::new().label(M::Mail).id(Ids::Mail).collapsed(move |cx| cx[collapsed])
+                .group(SidebarGroup::new(M::Mailboxes)
+                    .child(item(M::Inbox, IconName::Inbox).suffix(rx::text(|_| M::Unread(12))))
+                    .child(item(M::Drafts, IconName::File))
+                    .child(item(M::Sent, IconName::Send))
+                    .child(SidebarItem::new(M::Folders).icon(IconName::Folder).children([item(M::Receipts, IconName::File), item(M::Travel, IconName::File)]))
+                    .child(item(M::Archive, IconName::Trash).disabled())))
+            .item(rx::column().p_4().gap_3().items_start()
+                .child(Button::new(M::Collapse).id(Ids::CollapseMail).outline().with_size(Size::Small)
+                    .label_with(move |cx| if cx[collapsed] { M::Expand } else { M::Collapse })
+                    .on_click(move |cx| cx[collapsed] = !cx[collapsed]))
+                .child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| cx[shown].clone()))), |it| it.flex_1()))
+}
+
 fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Breadcrumb, Pagination};

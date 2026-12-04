@@ -215,6 +215,7 @@ mod layout;
 mod list;
 mod menus;
 mod overlays;
+mod sidebar;
 mod tree;
 pub use bars::*;
 pub use button::*;
@@ -227,6 +228,7 @@ pub use layout::*;
 pub use list::{IndexPath, List, ListSection};
 pub use menus::*;
 pub use overlays::*;
+pub use sidebar::{Sidebar, SidebarGroup, SidebarItem};
 pub use tree::{Tree, TreeItem};
 
 /// The kit's look for `C`.

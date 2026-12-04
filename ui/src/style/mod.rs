@@ -1287,8 +1287,12 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
                 return if axis == Axis::Y && fitted { Size::FitContent } else { Size::Fill };
             }
             match parent_main {
+                // A growing item takes its share of the line; in a parent
+                // sized by its content there is no space to share, and it is
+                // its content's size, as CSS's flex base size is (a `flex_1`
+                // item in a column of no height is as tall as it holds).
                 Some(main) if main == axis => {
-                    if style.grow > 0.0 { Size::Fill } else { Size::FitContent }
+                    if style.grow > 0.0 && !context.parent_fit[axis_index(axis)] { Size::Fill } else { Size::FitContent }
                 }
                 Some(_) if alignment == Align::Stretch => Size::Fill,
                 Some(_) => Size::FitContent,

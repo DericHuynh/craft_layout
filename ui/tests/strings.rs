@@ -29,6 +29,9 @@ impl Strings<KitMessage> for French {
     fn text(&self, message: &KitMessage) -> String {
         match message.as_exhaustive() {
             exhaustive::KitMessageRef::Close => "Fermer".into(),
+            exhaustive::KitMessageRef::Clear => "Effacer".into(),
+            exhaustive::KitMessageRef::Commands => "Commandes".into(),
+            exhaustive::KitMessageRef::CommandSearch => "Tapez une commande ou recherchez…".into(),
             exhaustive::KitMessageRef::Ok => "Valider".into(),
             exhaustive::KitMessageRef::Cancel => "Annuler".into(),
             exhaustive::KitMessageRef::Previous => "Précédent".into(),
