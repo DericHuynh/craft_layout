@@ -27,7 +27,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
         .child(row().gap_2().items_center()
             .child(Button::new(Text::fixed("Back")).ghost().compact().on_click(move |cx| back(cx, store)))
             .child(text(move |cx| craft_ui::rx::Text::data(cx.get(store.projects, &cx[entry].project).map(|p| format!("{}-{id}", p.key)).unwrap_or_default())).text_sm().text_color(ColorToken::MutedForeground))
-            .item(div(), |it| it.flex_1())
+            .child(spacer())
             .child(Button::new(Text::fixed("Open in window")).outline().id(Ids::OpenWindow).on_click(move |_| {
                 // The window reads the same shared records: live.
                 let data = data.clone();

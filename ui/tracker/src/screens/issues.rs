@@ -54,7 +54,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
             .child(Select::new(sort).items([SortBy::Priority, SortBy::Updated, SortBy::Title]).id(Ids::SortBy)))
         .child(row().gap_2().items_center()
             .child(text(move |cx| craft_ui::rx::Text::data(format!("{} issues", cx[count]))).id(Ids::Shown).text_sm().text_color(ColorToken::MutedForeground))
-            .item(div(), |it| it.flex_1())
+            .child(spacer())
             .child(text(move |cx| craft_ui::rx::Text::data(if cx[picked].is_empty() { String::new() } else { format!("{} selected", cx[picked].len()) })).text_sm())
             .child(Button::new(Text::fixed("Mark done")).outline().id(Ids::BulkDone).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                 let ids = core::mem::take(&mut cx[picked]);

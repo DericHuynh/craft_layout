@@ -49,6 +49,23 @@ fn f2_runs_rename_and_the_menu_shows_f2() {
     keymap::reset();
 }
 
+/// A button runs an action as its key does: the nearest handler from the
+/// button up, and an inner handler wins.
+#[test]
+fn a_button_runs_its_action_through_the_nearest_handler() {
+    keymap::reset();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (outer, inner) = (log.clone(), log.clone());
+    let mut app = Harness::rx(400.0, 300.0, move |_| column()
+        .on(Edit::Rename, move |_, _| outer.borrow_mut().push("outer"))
+        .child(Button::new(Text::fixed("Rename")).action(Edit::Rename))
+        .child(column().on(Edit::Rename, move |_, _| inner.borrow_mut().push("inner")).child(Button::new(Text::fixed("Inner")).action(Edit::Rename)))
+        .into());
+    app.click("Rename");
+    app.click("Inner");
+    assert_eq!(*log.borrow(), ["outer", "inner"]);
+}
+
 #[test]
 fn an_unbound_action_shows_no_key_and_a_rebound_one_shows_its_new_key() {
     keymap::reset();

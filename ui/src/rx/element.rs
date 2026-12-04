@@ -368,6 +368,59 @@ pub fn style() -> StyleRefinement {
 #[track_caller]
 pub fn label<'b>(words: impl Into<super::Text>) -> Element<'b> { words.into().element() }
 
+/// Empty space that grows into what its sequence has left (an item with
+/// `grow(1.0)`): between a title and a row's trailing buttons.
+pub fn spacer<'b>() -> Element<'b> {
+    use crate::style::Grows;
+    use crate::view::arrange::ItemBuilder;
+    let mut el = div();
+    el.style.refine(&crate::view::arrange::AnyItem::empty().grow(1.0).into_spec().base);
+    el
+}
+
+/// What [`Element::children`] takes: views, in order. A tuple may mix
+/// view types; an array, `Vec`, `Option` or mapped iterator holds one.
+/// (Any iterator would overlap tuples under Rust's coherence rules, so a
+/// longer chain ends in `.map(..)` or `.collect::<Vec<_>>()`.)
+pub trait Children<'b> {
+    /// Pushes each view onto `into`, in order.
+    fn add_to(self, into: &mut Vec<View<'b>>);
+}
+
+impl<'b, V: IntoView<'b>, const N: usize> Children<'b> for [V; N] {
+    fn add_to(self, into: &mut Vec<View<'b>>) { into.extend(self.into_iter().map(IntoView::into_view)) }
+}
+impl<'b, V: IntoView<'b>> Children<'b> for Vec<V> {
+    fn add_to(self, into: &mut Vec<View<'b>>) { into.extend(self.into_iter().map(IntoView::into_view)) }
+}
+impl<'b, V: IntoView<'b>> Children<'b> for Option<V> {
+    fn add_to(self, into: &mut Vec<View<'b>>) { into.extend(self.map(IntoView::into_view)) }
+}
+impl<'b, I: Iterator, F: FnMut(I::Item) -> V, V: IntoView<'b>> Children<'b> for core::iter::Map<I, F> {
+    fn add_to(self, into: &mut Vec<View<'b>>) { into.extend(self.map(IntoView::into_view)) }
+}
+
+macro_rules! tuple_children {
+    ($($v:ident)+) => {
+        impl<'b, $($v: IntoView<'b>),+> Children<'b> for ($($v,)+) {
+            #[allow(non_snake_case)]
+            fn add_to(self, into: &mut Vec<View<'b>>) { let ($($v,)+) = self; $(into.push($v.into_view());)+ }
+        }
+    };
+}
+tuple_children!(A);
+tuple_children!(A B);
+tuple_children!(A B C);
+tuple_children!(A B C D);
+tuple_children!(A B C D E);
+tuple_children!(A B C D E F);
+tuple_children!(A B C D E F G);
+tuple_children!(A B C D E F G H);
+tuple_children!(A B C D E F G H I);
+tuple_children!(A B C D E F G H I J);
+tuple_children!(A B C D E F G H I J K);
+tuple_children!(A B C D E F G H I J K L);
+
 /// A plain button: a box with the button role, focusable, with a pointer
 /// cursor, activated by clicks and the keyboard (`on_click`); its children
 /// are its content and name. The kit's styled one is `components::Button`.
@@ -379,8 +432,10 @@ impl<'b> Element<'b> {
     /// the line inside the component that makes its element).
     pub(crate) fn made_at(mut self, site: &'static core::panic::Location<'static>) -> Self { self.made_at = site; self }
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
-    /// Each of `children`, in order.
-    pub fn children<V: IntoView<'b>>(mut self, children: impl IntoIterator<Item = V>) -> Self { self.children.extend(children.into_iter().map(IntoView::into_view)); self }
+    /// Each of `children`, in order: a tuple of views of any types
+    /// (`(label(..), spacer(), Button::new(..))`), or an array, `Vec`,
+    /// `Option` or `.map(..)` of one type ([`Children`]).
+    pub fn children(mut self, children: impl Children<'b>) -> Self { children.add_to(&mut self.children); self }
     /// Its id: `key` under the id scope it mounts in ([`id_scope`]), so a
     /// component's ids do not collide when it mounts twice.
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }

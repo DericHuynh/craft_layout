@@ -115,6 +115,15 @@ impl<'b> Button<'b> {
     /// Selected while `f` holds (a toggle, the chosen option).
     pub fn selected(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
+    /// On click, runs `action` (`keymap::Action`) as its shortcut would:
+    /// the nearest handler for it from this button up (`.on(action, ..)`).
+    /// One action, many ways in: a key, a menu item, a palette command,
+    /// this button.
+    pub fn action(mut self, action: impl crate::keymap::Action) -> Self {
+        let name = crate::name::intern(&action);
+        self.on_click = Some(Box::new(move |_, _| crate::rx::queue_action(name)));
+        self
+    }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }

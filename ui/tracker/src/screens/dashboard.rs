@@ -46,7 +46,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
     column()
         .gap_6()
         .child(column().refine_style(card()).gap_2().id(Ids::Activity)
-            .child(row().child(label(Text::fixed("Activity")).font_semibold()).item(div(), |it| it.flex_1())
+            .child(row().child(label(Text::fixed("Activity")).font_semibold()).child(spacer())
                 .child(Button::new(Text::fixed("Retry")).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
             .child(show(move |cx| activity.loading(cx)).then(|_| label(Text::fixed("Loading…")).text_sm().text_color(ColorToken::MutedForeground).into()))
             .child(text(move |cx| craft_ui::rx::Text::data(match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() })).text_sm().text_color(ColorToken::Danger))
@@ -66,7 +66,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         if all == 0 { 0.0 } else { finished as f32 / all as f32 }
                     });
                     column().id(Ids::ProjectProgress(project)).gap_1()
-                        .child(row().child(text(move |cx| craft_ui::rx::Text::data(cx[item].name.clone())).text_sm()).item(div(), |it| it.flex_1()).child(text(move |cx| craft_ui::rx::Text::data(format!("{:.0}%", cx[progress] * 100.0))).text_sm()))
+                        .child(row().child(text(move |cx| craft_ui::rx::Text::data(cx[item].name.clone())).text_sm()).child(spacer()).child(text(move |cx| craft_ui::rx::Text::data(format!("{:.0}%", cx[progress] * 100.0))).text_sm()))
                         // Progress takes 0 to 100, not a fraction.
                         .child(Progress::fraction(move |cx| Some(cx[progress])))
                         .into()

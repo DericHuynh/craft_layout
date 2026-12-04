@@ -211,3 +211,41 @@ fn rows_follow_random_reorders_inserts_and_removals() {
         assert!(ys.windows(2).all(|w| w[0] < w[1]), "step {step}: rows out of the items' order: {items:?} at {ys:?}");
     }
 }
+
+/// Queries compose: a filter keeps its source's order, a sort orders by
+/// its key first and its source's order after; edits move entries in and
+/// out and along.
+#[test]
+fn queries_compose_filter_and_sort_either_way() {
+    #[derive(Clone, PartialEq, Debug)]
+    struct Item { name: &'static str, size: u32, open: bool }
+    let mut app = Harness::rx(400.0, 400.0, |cx| {
+        let items = cx.keyed::<u32, Item>();
+        for (id, name, size, open) in [(1, "a", 3, true), (2, "b", 1, false), (3, "c", 2, true), (4, "d", 1, true), (5, "e", 3, true)] {
+            cx.insert(items, id, Item { name, size, open });
+        }
+        // Open by size (ties by id); and by size then filtered (same set).
+        let open = cx.filter(items, |_, i| i.open);
+        let open_by_size = cx.sort_by(open, |_, i| i.size);
+        let by_size = cx.sort_by(items, |_, i| i.size);
+        let by_size_open = cx.filter(by_size, |_, i| i.open);
+        // Sorted twice: by name descending, then (primary) by size.
+        let by_name = cx.sort_by(items, |_, i| core::cmp::Reverse(i.name));
+        let by_size_then_name = cx.sort_by(by_name, |_, i| i.size);
+        let names = |cx: &Ctx, keys: Vec<u32>| keys.iter().map(|k| cx.get(items, k).unwrap().name).collect::<String>();
+        column()
+            .child(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| { cx.insert(items, 2, Item { name: "b", size: 1, open: true }); cx.insert(items, 1, Item { name: "a", size: 0, open: true }); }))
+            .children((
+                row().id(Ids::Range(1)).child(text(move |cx| Text::data(names(cx, open_by_size.keys(cx))))),
+                row().id(Ids::Range(2)).child(text(move |cx| Text::data(names(cx, by_size_open.keys(cx))))),
+                row().id(Ids::Range(3)).child(text(move |cx| Text::data(names(cx, by_size_then_name.keys(cx))))),
+            ))
+            .into()
+    });
+    assert_eq!(app.text(Ids::Range(1)), "dcae");
+    assert_eq!(app.text(Ids::Range(2)), "dcae");
+    assert_eq!(app.text(Ids::Range(3)), "dbcea", "size first, then name descending");
+    app.click(Ids::More);
+    assert_eq!(app.text(Ids::Range(1)), "abdce", "b opened, a shrank to the front");
+    assert_eq!(app.text(Ids::Range(3)), "adbce");
+}

@@ -40,7 +40,7 @@ pub fn sidebar<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> Element<'b> {
         .child(entry("Board", Screen::Board, Route::Board, None))
         .child(entry("Projects", Screen::Projects, Route::Projects, None))
         .child(entry("Settings", Screen::Settings, Route::Settings, None))
-        .item(div(), |it| it.flex_1())
+        .child(spacer())
         .child(row().items_center().gap_2().px_3().child(Avatar::new().name(Text::fixed("Ada Lovelace"))).child(label(Text::fixed("Ada Lovelace")).text_sm()))
 }
 

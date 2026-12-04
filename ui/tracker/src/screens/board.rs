@@ -19,7 +19,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 .p_3()
                 .rounded_lg()
                 .bg(ColorToken::Muted)
-                .child(row().child(label(Text::data(status.to_string())).font_semibold()).item(div(), |it| it.flex_1()).child(text(move |cx| craft_ui::rx::Text::data(cx[count].to_string())).text_sm()))
+                .child(row().child(label(Text::data(status.to_string())).font_semibold()).child(spacer()).child(text(move |cx| craft_ui::rx::Text::data(cx[count].to_string())).text_sm()))
                 .child(for_each_in(cards).row(move |EntryRow { cx: _, item, .. }| {
                     let id = *item.key();
                     column()
@@ -34,7 +34,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm().on(Click, move |cx, _| go(cx, store, Route::Issue(id))))
                         .child(row().gap_1()
                             .child(text(move |cx| craft_ui::rx::Text::data(format!("#{id} · {}", cx[item].priority))).text_xs().text_color(ColorToken::MutedForeground))
-                            .item(div(), |it| it.flex_1())
+                            .child(spacer())
                             .child(Button::new(Text::fixed("←")).ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
                             .child(Button::new(Text::fixed("→")).ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))
                         .into()

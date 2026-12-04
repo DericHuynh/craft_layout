@@ -166,8 +166,8 @@ impl<'b> Tracker<'b> {
         row().items_center().gap_3()
             .child(label(Msg::Title).text_2xl().font_bold())
             .child(text(move |cx| Msg::Open { count: cx[self.open] }).text_sm().text_color(ColorToken::MutedForeground).id(Ids::Count))
-            .item(div(), |it| it.flex_1())
-            .child(Button::new(Msg::NewIssue).primary().id(Ids::New).on_click(move |cx| cx[self.adding] = true))
+            .child(spacer())
+            .child(Button::new(Msg::NewIssue).primary().id(Ids::New).action(Act::NewIssue))
             .into()
     }
 
