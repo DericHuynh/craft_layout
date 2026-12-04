@@ -450,6 +450,13 @@ impl<'b> Element<'b> {
     /// `.on(EditAction::Duplicate, |cx, _| ..)`,
     /// `.on(listen::<RemoveRow>(), |cx, row| ..)`).
     pub fn on<E: super::On<'b>>(self, event: E, f: impl Fn(&mut Ui<'b>, &E::Payload) + 'b) -> Self { event.attach(self, f) }
+    /// While focus is inside it, `shortcut` runs `action` (`keymap::Action`),
+    /// ahead of the app's keymap (`keymap::bind`): keys of one panel, one
+    /// plugin, one window's content. The nearest element's binding wins.
+    pub fn shortcut(self, shortcut: crate::keymap::Shortcut, action: impl crate::keymap::Action) -> Self {
+        let action = crate::name::intern(&action);
+        self.bind(move |h, _| h.shortcuts.push((shortcut, action)))
+    }
     /// A drag source: a press on it moved past a few pixels starts a drag
     /// carrying `f`'s data (it is in `State::Dragging` meanwhile), dropped
     /// where the pointer is released (`.on(Dropped, ..)`).

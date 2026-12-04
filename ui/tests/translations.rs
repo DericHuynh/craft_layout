@@ -88,3 +88,22 @@ fn select_chooses_by_a_message_argument_s_case_or_a_string_s_value() {
     assert_eq!(plan("Pro"), "Nimbus Pro");
     assert_eq!(plan("Basic"), "Nimbus: Basic");
 }
+
+/// A subtree given a translation is in its language: a message type shown
+/// there with no strings in that language is recorded (once), and one
+/// translated too is not.
+#[test]
+fn a_message_type_left_untranslated_in_a_subtree_is_noticed() {
+    use craft_ui::strings::{clear_untranslated, untranslated};
+    clear_untranslated();
+    fn shown<'b>(_: &mut Ui<'b>) -> View<'b> { column().child(label(TaskMsg::Title)).child(label(ShopMsg::Welcome)).child(label(ShopMsg::Welcome)).into() }
+    let _english = Harness::rx(300.0, 100.0, shown);
+    assert!(untranslated().is_empty(), "English everywhere: nothing to translate");
+    let _half = Harness::rx(300.0, 100.0, move |_| env::refine(env::Messages::<TaskMsg>::KEY, German, shown));
+    let missing = untranslated();
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].is::<ShopMsg>() && missing[0].language == "de");
+    clear_untranslated();
+    let _whole = Harness::rx(300.0, 100.0, move |_| env::refine(env::Messages::<TaskMsg>::KEY, German, move |_| env::refine(env::Messages::<ShopMsg>::KEY, GermanShop, shown)));
+    assert!(untranslated().is_empty(), "{:?}", untranslated());
+}

@@ -238,6 +238,9 @@ pub struct Handlers<'a> {
     pub(crate) drop: Vec<Box<dyn Fn(&DropEvent) + 'a>>,
     /// Actions it runs (`.on(action, ..)`), by interned name.
     pub(crate) actions: Vec<(crate::name::NameId, Box<dyn Fn() + 'a>)>,
+    /// Keys bound while focus is inside it (`.shortcut(..)`), ahead of
+    /// the app's keymap.
+    pub(crate) shortcuts: Vec<(crate::keymap::Shortcut, crate::name::NameId)>,
     /// App events it listens for (`.on(listen::<E>(), ..)`), by type.
     pub(crate) app: Vec<(core::any::TypeId, Box<dyn Fn(&dyn core::any::Any) + 'a>)>,
 }
@@ -800,9 +803,17 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     if stopped.get() {
         return;
     }
-    // The actions bound to the key, from the focused element up (with
-    // nothing focused, from the window's content).
-    let bound = crate::keymap::actions_for(&key, modifiers);
+    // The actions bound to the key: first those the elements from the
+    // focused one up bind (nearest first, newest first on each), then the
+    // app's keymap. Each runs from the focused element up (with nothing
+    // focused, from the window's content).
+    let primary_is_command = crate::platform::platform().primary_is_command();
+    let mut bound: Vec<crate::name::NameId> = Vec::new();
+    for &el in &path {
+        let Some((handlers, _)) = handlers(el) else { continue };
+        bound.extend(handlers.shortcuts.iter().rev().filter(|(shortcut, _)| shortcut.matches(&key, modifiers, primary_is_command)).map(|(_, action)| *action));
+    }
+    bound.extend(crate::keymap::actions_for(&key, modifiers));
     if !bound.is_empty() && run_actions(&bound) {
         settle();
         return;

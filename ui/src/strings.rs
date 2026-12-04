@@ -89,6 +89,60 @@ pub trait Strings<M>: 'static {
     /// `translations!`): the schema stamp of the English it was translated
     /// from, by message path. [`stale`] compares them with today's.
     fn stamps(&self) -> Vec<(&'static str, u32)> { Vec::new() }
+
+    /// The language these strings are in (`as "de"` in `translations!`);
+    /// `None` for the messages' own English. A subtree given a translation
+    /// is in its language: a message type shown there with no strings in
+    /// it is [`untranslated`].
+    fn language(&self) -> Option<&'static str> { None }
+}
+
+/// The language a subtree's translations are in, where one is provided.
+pub(crate) struct Language(pub(crate) &'static str);
+
+/// A message type shown, in a subtree of some language, with no strings
+/// in that language ([`untranslated`]): its English was shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Untranslated {
+    /// The subtree's language (`"de"`).
+    pub language: &'static str,
+    type_id: core::any::TypeId,
+    type_name: &'static str,
+}
+
+impl Untranslated {
+    /// Whether it is the message type `M`.
+    pub fn is<M: 'static>(&self) -> bool { self.type_id == core::any::TypeId::of::<M>() }
+    /// The message type's name, for a report.
+    pub fn type_name(&self) -> &'static str { self.type_name }
+}
+
+crate::local::ui_local! {
+    static UNTRANSLATED: core::cell::RefCell<Vec<Untranslated>> = core::cell::RefCell::new(Vec::new());
+}
+
+/// Each message type shown, so far, in a subtree whose language it has
+/// no strings for (an app translated `Msg` to German but not `Prio`):
+/// each once per language, logged when first seen. A test asserts what
+/// it expects here.
+pub fn untranslated() -> Vec<Untranslated> { UNTRANSLATED.with(|u| u.borrow().clone()) }
+
+/// Forget what [`untranslated`] has recorded.
+pub fn clear_untranslated() { UNTRANSLATED.with(|u| u.borrow_mut().clear()) }
+
+/// Records `M` as untranslated if the subtree being built has a language
+/// that `strings` (what `M` resolved to there) are not in.
+fn check_language<M: 'static>(strings: Option<&SharedStrings<M>>) {
+    let Some(want) = crate::rx::with_context::<Language, _>(|l| l.0) else { return };
+    if strings.and_then(|s| s.language()) == Some(want) { return; }
+    let seen = Untranslated { language: want, type_id: core::any::TypeId::of::<M>(), type_name: core::any::type_name::<M>() };
+    UNTRANSLATED.with(|u| {
+        let mut u = u.borrow_mut();
+        if !u.contains(&seen) {
+            crate::log::warn(alloc::format!("{} has no {want} strings: its English is shown", seen.type_name));
+            u.push(seen);
+        }
+    });
 }
 
 /// The messages whose English changed since `strings` translated them:
@@ -123,6 +177,7 @@ impl<M: 'static> Strings<M> for Layered<M> {
         own.or_else(|| self.base.part(message, part))
     }
     fn has(&self, message: &M) -> bool { self.own.has(message) || self.base.has(message) }
+    fn language(&self) -> Option<&'static str> { self.own.language().or_else(|| self.base.language()) }
 }
 
 /// The messages' own English.
@@ -226,9 +281,11 @@ pub(crate) fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<
         Locale::Identity => alloc::format!("⟦{}.{}⟧", message.encode(), part.name()),
         Locale::Pseudo => pseudo(&english),
         Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&english)),
-        _ => installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>)
-            .and_then(|strings| strings.part(message, part))
-            .unwrap_or(english),
+        _ => {
+            let strings = installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>);
+            check_language(strings.as_ref());
+            strings.and_then(|strings| strings.part(message, part)).unwrap_or(english)
+        }
     })
 }
 
@@ -319,10 +376,14 @@ pub(crate) fn marked_text<M: Message>(message: &M) -> String {
         Locale::Identity => alloc::format!("⟦{}⟧", message.encode()),
         Locale::Pseudo => pseudo(&message.english_marked()),
         Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&message.english_marked())),
-        _ => match installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>) {
-            Some(strings) => strings.text(message),
-            None => message.english_marked(),
-        },
+        _ => {
+            let strings = installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>);
+            check_language(strings.as_ref());
+            match strings {
+                Some(strings) => strings.text(message),
+                None => message.english_marked(),
+            }
+        }
     }
 }
 
@@ -1168,6 +1229,8 @@ macro_rules! translations {
             fn stamps(&self) -> $crate::__private::Vec<(&'static str, u32)> {
                 $crate::__private::Vec::from($crate::__translations!(@stamps []; $($entries)*))
             }
+
+            fn language(&self) -> ::core::option::Option<&'static str> { ::core::option::Option::Some($lang) }
         }
     };
 }

@@ -49,6 +49,38 @@ fn f2_runs_rename_and_the_menu_shows_f2() {
     keymap::reset();
 }
 
+/// Keys bound on an element apply while focus is inside it, ahead of the
+/// app's keymap; the nearest binding wins, and outside, the app's applies.
+#[test]
+fn a_subtree_binds_its_own_keys() {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Panel { Save, Run }
+    impl Action for Panel {}
+    keymap::reset();
+    keymap::bind(shortcut!("f5"), Edit::Rename);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let l = log.clone();
+    let mut app = Harness::rx(400.0, 300.0, move |_| {
+        let (a, b, c) = (l.clone(), l.clone(), l.clone());
+        column()
+            .on(Edit::Rename, move |_, _| a.borrow_mut().push("rename"))
+            .on(Panel::Save, move |_, _| b.borrow_mut().push("save"))
+            .on(Panel::Run, move |_, _| c.borrow_mut().push("run"))
+            .child(column().shortcut(shortcut!("f5"), Panel::Save).child(Button::new(Text::fixed("Editor")))
+                .child(column().shortcut(shortcut!("f5"), Panel::Run).child(Button::new(Text::fixed("Console")))))
+            .child(Button::new(Text::fixed("Outside")))
+            .into()
+    });
+    app.click("Editor");
+    app.press(Key::F(5));
+    app.click("Console");
+    app.press(Key::F(5));
+    app.click("Outside");
+    app.press(Key::F(5));
+    assert_eq!(*log.borrow(), ["save", "run", "rename"]);
+    keymap::reset();
+}
+
 /// A button runs an action as its key does: the nearest handler from the
 /// button up, and an inner handler wins.
 #[test]

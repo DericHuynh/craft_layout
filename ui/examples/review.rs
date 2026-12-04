@@ -280,5 +280,8 @@ fn main() {
     assert_eq!(german.text(Ids::Count), "3 offen");
     assert!(german.exists("Tracker"));
     assert!(german.exists("Dringend"));
+    // None of the app's message types was shown in English there (leave
+    // out GermanPrio and Prio is reported, with a warning).
+    assert!(craft_ui::strings::untranslated().iter().all(|u| !u.is::<Msg>() && !u.is::<Prio>()), "{:?}", craft_ui::strings::untranslated());
     println!("review: every check passed");
 }

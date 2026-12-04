@@ -2690,7 +2690,6 @@ impl Graph {
         crate::hit::hit::<crate::memory::Heap, _>(&mut search, self.body, prune)
     }
 
-    /// `el` and its ancestors, deepest first.
     /// `el` and its ancestors as the app built them: from the top of a
     /// portal, on through the element that opened it rather than the
     /// overlay layer it draws in.
@@ -2705,6 +2704,7 @@ impl Graph {
         path
     }
 
+    /// `el` and its ancestors, deepest first.
     pub(crate) fn path(&self, el: El) -> Vec<El> {
         let mut path = Vec::new();
         let mut current = Some(el);

@@ -88,7 +88,13 @@ pub(crate) fn provide_with<'b, T: 'static>(value: T, children: impl FnOnce(&mut 
 /// `children` with `strings` for messages of type `M` over the strings
 /// above, or over `base` ([`env::Messages`](crate::env::Messages)).
 pub(crate) fn provide_strings<'b, M: crate::name::Message>(base: Option<crate::inherit::Inherit<crate::strings::SharedStrings<M>>>, strings: crate::strings::SharedStrings<M>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
-    View(Inner::Component(Box::new(move |_| provide_with(crate::strings::rx_strings_node::<M>(base, strings, false), children))))
+    // A translation puts the subtree in its language, so a message type
+    // with no strings in it is noticed (`strings::untranslated`).
+    let language = strings.language();
+    View(Inner::Component(Box::new(move |_| provide_with(crate::strings::rx_strings_node::<M>(base, strings, false), move |_| match language {
+        Some(language) => provide_with(crate::strings::Language(language), children),
+        None => View(Inner::Component(Box::new(children))),
+    }))))
 }
 
 /// `children` with `recipe` styling every `C` built in them over the

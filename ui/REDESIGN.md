@@ -843,10 +843,15 @@ framework is never half-moved:
    taking an `Inherit` base in place of `ThemeEdit::inherit`,
    `with_icons_as` and `with_strings_as`. `choose_pref` went with them (a
    choice is a set per value); app `provide`/`context` are app keys.
-   Left: the locale, preferences and the keymap per subtree (what reads
-   them today reads the window's), the platform and font sources as
-   keys, the look recipe as a key (with 3.7's looks), and `with_design`
-   as a bundle of refinements.
+   Left: the locale and preferences per subtree (what reads them today
+   reads the window's), the platform and font sources as keys, the look
+   recipe as a key (with 3.7's looks), and `with_design` as a bundle of
+   refinements. Done 2026-12-04: keys per subtree
+   (`Element::shortcut(shortcut, action)`, nearest binding first, then
+   the app's keymap), and a subtree's language: a translation provided
+   there puts it in its language (`Strings::language`, `as "de"`), and a
+   message type shown there with no strings in it is recorded and logged
+   (`strings::untranslated`).
 7. **Regions** (3.3): `for_each` over today's region machinery
    (`region_erased` is already the shared core), then presence and
    virtualization as modifiers.
