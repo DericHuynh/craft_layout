@@ -843,7 +843,9 @@ macro_rules! __messages_ns {
 
 /// The `match`es behind `messages!`: one arm per variant, a tuple
 /// variant's fields bound to names from a pool, a struct variant's by
-/// their own names.
+/// their own names, written `field: field` (a shorthand pattern would have
+/// an editor's rename of the field rewrite the declaration as
+/// `field: binding`).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __messages_arms {
@@ -854,7 +856,7 @@ macro_rules! __messages_arms {
         $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v => $crate::__private::format!("{}::{}", $name::NAMESPACE, ::core::stringify!($v)),]; $($rest)*)
     };
     (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
-        $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v { $($f),* } => {
+        $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v { $($f: $f),* } => {
             let fields: &[$crate::__private::String] = &[$($crate::__private::format!("{}: {}", ::core::stringify!($f), $crate::strings::MessageArg::encode($f))),*];
             $crate::__private::format!("{}::{} {{ {} }}", $name::NAMESPACE, ::core::stringify!($v), fields.join(", "))
         },]; $($rest)*)
@@ -879,7 +881,7 @@ macro_rules! __messages_arms {
         $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v => $crate::__private::Vec::new(),]; $($rest)*)
     };
     (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
-        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v { $($f),* } => $crate::__private::Vec::from([$($crate::strings::Arg::named(::core::stringify!($f), $f)),*]),]; $($rest)*)
+        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v { $($f: $f),* } => $crate::__private::Vec::from([$($crate::strings::Arg::named(::core::stringify!($f), $f)),*]),]; $($rest)*)
     };
     (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
         $crate::__messages_arms!(@args_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
@@ -908,6 +910,139 @@ macro_rules! __messages_arms {
             return ::core::option::Option::Some($name::$v($(<$t as $crate::strings::MessageArg>::decode(parts.next()?)?),*));
         }
     };
+}
+
+/// A translation written where the editor sees it (`REDESIGN.md` 3.10,
+/// fix 2): each entry is a real pattern of the message enum, so renaming a
+/// variant or a field in the editor (rust-analyzer's rename) edits every
+/// language's file, and "find references" on a variant lists its text in
+/// each. It makes a unit struct implementing [`Strings`] for the enum.
+///
+/// ```
+/// craft_ui::messages! {
+///     pub enum TaskMsg in task_msg_views {
+///         Title => "Tasks",
+///         Due { date: String } => "Due on {date}",
+///         Open { count: u32 } => "{count} open tasks" { Tooltip: "Tasks left: {count}" },
+///     }
+/// }
+/// craft_ui::translations! { pub German for TaskMsg as "de" {
+///     TaskMsg::Title => "Aufgaben",
+///     TaskMsg::Due { date: d } => "Fällig am {d}",
+///     TaskMsg::Open { count: n } => plural!(n, one: "{n} offene Aufgabe", other: "{n} offene Aufgaben") { Tooltip: "Noch {n}" },
+/// }}
+/// use craft_ui::strings::{Strings, strip_isolates};
+/// assert_eq!(strip_isolates(&German.text(&TaskMsg::Due { date: "3. Mai".into() })).0, "Fällig am 3. Mai");
+/// assert_eq!(strip_isolates(&German.text(&TaskMsg::Open { count: 1 })).0, "1 offene Aufgabe");
+/// assert_eq!(strip_isolates(&German.text(&TaskMsg::Open { count: 4 })).0, "4 offene Aufgaben");
+/// ```
+///
+/// An entry binds each field it uses as `field: binding`, and its texts
+/// name the bindings (`{d}`): a rename of the field then edits `date:`
+/// and leaves the binding and the text alone. A text is a string literal,
+/// or `plural!(binding, one: "…", other: "…")` chosen by the language's
+/// plural rules (`zero`, `one`, `two`, `few`, `many`, `other`; `other` is
+/// required). Other texts of a message (`{ Tooltip: "…" }`) follow its
+/// main one. A missing message, a text naming no binding, and a
+/// shorthand field (`Due { date }`) are compile errors:
+///
+/// ```compile_fail
+/// craft_ui::messages! { pub enum TaskMsg in task_msg_views { Due { date: String } => "Due on {date}" } }
+/// craft_ui::translations! { pub German for TaskMsg as "de" {
+///     TaskMsg::Due { date } => "Fällig am {date}",
+/// }}
+/// ```
+#[macro_export]
+macro_rules! translations {
+    ($(#[$meta:meta])* $vis:vis $name:ident for $msg:ident as $lang:literal { $($entries:tt)* }) => {
+        $(#[$meta])*
+        $vis struct $name;
+
+        impl $crate::strings::Strings<$msg> for $name {
+            fn text(&self, message: &$msg) -> $crate::__private::String {
+                $crate::__translations!(@text message; $lang; []; $($entries)*)
+            }
+
+            fn part(&self, message: &$msg, part: $crate::strings::MessagePart) -> ::core::option::Option<$crate::__private::String> {
+                $crate::__translations!(@part message; part; $lang; []; $($entries)*)
+            }
+        }
+    };
+}
+
+/// The arms behind `translations!`, munched one entry at a time.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __translations {
+    // A shorthand field: the editor's rename would miss its text.
+    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+        ::core::compile_error!(::core::concat!("write each field as `field: binding` (`", ::core::stringify!($($seg)::+), " { ", $(::core::stringify!($f), ": ", ::core::stringify!($f), ", ",)+ "}`), so an editor's rename of the field reaches this file"))
+    };
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ { $($f:ident),+ $(,)? } => $($rest:tt)*) => {
+        ::core::option::Option::None
+    };
+
+    // Text: the match, once every entry is an arm.
+    (@text $m:ident; $lang:literal; [$($arms:tt)*];) => {
+        match $m { $($arms)* }
+    };
+    (@text $m:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $( { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } )? $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@text $m; $lang; [$($arms)*
+            $($seg)::+ $( ( $($b),* ) )? $( { $($f: $fb),* } )? => {
+                let args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
+                $crate::__translations!(@fill args; $lang; [$($(::core::stringify!($b)),*)? $($(::core::stringify!($fb)),*)?]; $t $( ! ($($targs)*) )?)
+            },
+        ]; $($($rest)*)?)
+    };
+    (@parts $p:ident; $args:ident; $lang:literal; $names:tt; $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),*) => {
+        match $p {
+            $( $crate::strings::MessagePart::$part => ::core::option::Option::Some($crate::__translations!(@fill $args; $lang; $names; $pt $( ! ($($ptargs)*) )?)), )*
+            _ => ::core::option::Option::None,
+        }
+    };
+
+    // Other texts: an arm per message that has some.
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*];) => {
+        #[allow(unreachable_patterns)]
+        match $m { $($arms)* _ => ::core::option::Option::None }
+    };
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@part $m; $p; $lang; [$($arms)*]; $($($rest)*)?)
+    };
+    (@part $m:ident; $p:ident; $lang:literal; [$($arms:tt)*]; $($seg:ident)::+ $( ( $($b:ident),* ) )? $( { $($f:ident : $fb:ident),* $(,)? } )? => $t:tt $( ! ($($targs:tt)*) )? { $($part:ident : $pt:tt $( ! ($($ptargs:tt)*) )?),* $(,)? } $(, $($rest:tt)*)?) => {
+        $crate::__translations!(@part $m; $p; $lang; [$($arms)*
+            $($seg)::+ $( ( $($b),* ) )? $( { $($f: $fb),* } )? => {
+                let args: $crate::__private::Vec<$crate::strings::Arg> = $crate::__private::Vec::from([$($($crate::strings::Arg::named(::core::stringify!($b), $b)),*)? $($($crate::strings::Arg::named(::core::stringify!($fb), $fb)),*)?]);
+                $crate::__translations!(@parts $p; args; $lang; [$($(::core::stringify!($b)),*)? $($(::core::stringify!($fb)),*)?]; $($part : $pt $( ! ($($ptargs)*) )?),*)
+            },
+        ]; $($($rest)*)?)
+    };
+
+    // One text: a literal, or a choice by plural category.
+    (@fill $args:ident; $lang:literal; $names:tt; $t:literal) => {{
+        const _: () = ::core::assert!($crate::strings::template_fits_args($t, 0, &$names), "a translation's text names a binding its pattern does not have, or has a brace that is not doubled");
+        $crate::strings::fill($t, &$args)
+    }};
+    (@fill $args:ident; $lang:literal; $names:tt; plural ! ($n:ident, $($cat:ident : $ct:literal),+ $(,)?)) => {{
+        const _: () = {
+            $( ::core::assert!($crate::strings::template_fits_args($ct, 0, &$names), "a translation's text names a binding its pattern does not have, or has a brace that is not doubled"); )+
+            ::core::assert!($crate::strings::has_name(&[$(::core::stringify!($cat)),+], "other"), "a plural! needs an `other` text");
+        };
+        let category = $crate::strings::arg(&$args, ::core::stringify!($n)).and_then(|arg| arg.quantity.clone())
+            .map_or($crate::intl::PluralCategory::Other, |quantity| $crate::intl::plural(&$crate::language!($lang), quantity));
+        let texts: &[(&str, &str)] = &[$((::core::stringify!($cat), $ct)),+];
+        let chosen = texts.iter().find(|(name, _)| $crate::strings::category_named(name) == ::core::option::Option::Some(category))
+            .or_else(|| texts.iter().find(|(name, _)| *name == "other"))
+            .map_or("", |(_, text)| text);
+        $crate::strings::fill(chosen, &$args)
+    }};
+}
+
+/// A plural category by its name in `plural!` (`one`, `other`).
+#[doc(hidden)]
+pub fn category_named(name: &str) -> Option<crate::intl::PluralCategory> {
+    use crate::intl::PluralCategory as P;
+    Some(match name { "zero" => P::Zero, "one" => P::One, "two" => P::Two, "few" => P::Few, "many" => P::Many, "other" => P::Other, _ => return None })
 }
 
 /// Declare an app's root message enum, composing its features' enums: each

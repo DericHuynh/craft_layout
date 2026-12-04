@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias, 6 macro, 1 static.
+Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias, 7 macro, 1 static.
 
-671 items at 856 paths; 0 reachable at more than one path outside the prelude.
+672 items at 857 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -73,6 +73,7 @@ Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **macro** `messages`
 - **macro** `open_enum`
 - **macro** `shortcut`
+- **macro** `translations`
 - **macro** `tw`
 
 ### `craft_ui::a11y`
@@ -627,7 +628,7 @@ Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **function** `part` — (message, part)
 - **function** `pseudo` — (english)
 - **function** `text` — (message)
-- **struct** `Arg` — fields: text, quantity; methods (1): of
+- **struct** `Arg` — fields: text, quantity, name; methods (2): of, named
 - **struct** `English` — implements: Strings
 - **trait** `MessageArg` — items (4): english, quantity, encode, decode
 - **trait** `Strings` — items (3): text, part, has *(also: `craft_ui::prelude::Strings`)*

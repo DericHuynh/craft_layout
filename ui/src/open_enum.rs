@@ -151,9 +151,11 @@ macro_rules! __open_enum_match {
     (@go $e:expr; [$($from:tt)*] [$($to:tt)*]; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
         $crate::__open_enum_match!(@go $e; [$($from)*] [$($to)*]; [$($arms)* $($from)*::$v => $($to)*::$v,]; $($rest)*)
     };
-    // A struct variant: its fields bind by name.
+    // A struct variant: its fields bind by name, written `field: field`
+    // (from shorthand, an editor's rename of the field would rewrite the
+    // declaration as `field: binding`).
     (@go $e:expr; [$($from:tt)*] [$($to:tt)*]; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
-        $crate::__open_enum_match!(@go $e; [$($from)*] [$($to)*]; [$($arms)* $($from)*::$v { $($f),* } => $($to)*::$v { $($f),* },]; $($rest)*)
+        $crate::__open_enum_match!(@go $e; [$($from)*] [$($to)*]; [$($arms)* $($from)*::$v { $($f: $f),* } => $($to)*::$v { $($f: $f),* },]; $($rest)*)
     };
     // A tuple variant: its fields bind to names from a pool, one per type.
     (@go $e:expr; [$($from:tt)*] [$($to:tt)*]; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {

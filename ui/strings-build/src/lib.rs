@@ -684,6 +684,108 @@ fn emit(pattern: &[Element], language: &str, indent: &str, code: &mut String) {
     }
 }
 
+/// A message's shape, as its enum declares it: what an imported pattern
+/// binds. The caller reads it from the enum (`TaskMsg::__arity(name)`,
+/// `TaskMsg::__names(name)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Unit,
+    /// A tuple variant's argument count.
+    Tuple(usize),
+    /// A struct variant's field names, in order.
+    Struct(Vec<String>),
+}
+
+/// `source` (a resource file for `message`'s strings in `language`) as a
+/// `translations!` module: what a team moving to translations written in
+/// Rust (`REDESIGN.md` 3.10, fix 2) runs once per file, with `shape`
+/// telling each message's shape (`None`: the enum has no such message).
+/// Each entry becomes the message's whole pattern (`TaskMsg::Due(a0)` for
+/// `{ $0 }`, `TaskMsg::Due { date: date }` for `{ $date }`, an argument no
+/// text uses bound as `_name`); a choice by plural category becomes
+/// `plural!`, the text around it copied into each case; other texts follow
+/// it as `{ Tooltip: "…" }`. Terms are written into the messages, as the
+/// build does.
+pub fn to_translations(source: &str, message: &str, name: &str, language: &str, shape: impl Fn(&str) -> Option<Shape>) -> Result<String, Vec<Diagnostic>> {
+    let entries = parse(source)?;
+    let unknown: Vec<Diagnostic> = entries.iter().filter(|e| shape(&e.name).is_none()).map(|e| Diagnostic { line: e.line, message: format!("{message} has no message `{}`", e.name) }).collect();
+    if !unknown.is_empty() { return Err(unknown); }
+    let mut out = String::new();
+    let _ = writeln!(out, "// Imported from a resource file by craft_ui_strings::to_translations.");
+    let _ = writeln!(out, "craft_ui::translations! {{ pub {name} for {message} as {language:?} {{");
+    for entry in &entries {
+        let mut used = Vec::new();
+        arguments(&entry.pattern, &mut used);
+        for (_, _, pattern) in &entry.parts { arguments(pattern, &mut used); }
+        let pattern = pattern_for(message, &entry.name, &shape(&entry.name).expect("checked above"), &used);
+        let mut line = format!("    {pattern} => {}", text_for(&entry.pattern));
+        if !entry.parts.is_empty() {
+            let parts: Vec<String> = entry.parts.iter().map(|(variant, _, pattern)| format!("{variant}: {}", text_for(pattern))).collect();
+            line.push_str(&format!(" {{ {} }}", parts.join(", ")));
+        }
+        let _ = writeln!(out, "{line},");
+    }
+    let _ = writeln!(out, "}}}}");
+    Ok(out)
+}
+
+/// The binding an argument gets in an imported pattern.
+fn binding(arg: &Arg) -> String {
+    match arg { Arg::Index(index) => format!("a{index}"), Arg::Name(name) => name.clone() }
+}
+
+/// The whole pattern of `variant`, each argument bound by its name (a
+/// tuple variant's `a0`, `a1`), one no text uses as `_name`.
+fn pattern_for(message: &str, variant: &str, shape: &Shape, used: &[Arg]) -> String {
+    match shape {
+        Shape::Unit => format!("{message}::{variant}"),
+        Shape::Tuple(count) => {
+            let bindings: Vec<String> = (0..*count).map(|i| if used.contains(&Arg::Index(i)) { format!("a{i}") } else { format!("_a{i}") }).collect();
+            format!("{message}::{variant}({})", bindings.join(", "))
+        }
+        Shape::Struct(fields) => {
+            let fields: Vec<String> = fields.iter().map(|f| if used.contains(&Arg::Name(f.clone())) { format!("{f}: {f}") } else { format!("{f}: _{f}") }).collect();
+            format!("{message}::{variant} {{ {} }}", fields.join(", "))
+        }
+    }
+}
+
+/// A pattern as a `translations!` text: a literal, or `plural!` when it
+/// chooses by a plural category.
+fn text_for(pattern: &[Element]) -> String {
+    match pattern.iter().position(|e| matches!(e, Element::Select { .. })) {
+        None => format!("{:?}", literal(pattern)),
+        Some(at) => {
+            let Element::Select { arg, variants, default } = &pattern[at] else { unreachable!() };
+            let cases: Vec<String> = variants.iter().enumerate().map(|(i, (category, inner))| {
+                let name = CATEGORIES.iter().find(|(_, v)| v == category).map_or("other", |(n, _)| n);
+                let name = if i == *default { "other" } else { name };
+                let mut whole: Vec<Element> = pattern[..at].to_vec();
+                whole.extend(inner.iter().cloned());
+                whole.extend(pattern[at + 1..].iter().cloned());
+                format!("{name}: {}", text_for(&whole))
+            }).collect();
+            let mut cases = cases;
+            cases.dedup();
+            format!("plural!({}, {})", binding(arg), cases.join(", "))
+        }
+    }
+}
+
+/// A pattern with no choice as a template: its text with braces doubled,
+/// its arguments as `{binding}`.
+fn literal(pattern: &[Element]) -> String {
+    let mut out = String::new();
+    for element in pattern {
+        match element {
+            Element::Text(text) => out.push_str(&text.replace('{', "{{").replace('}', "}}")),
+            Element::Arg(arg) => { out.push('{'); out.push_str(&binding(arg)); out.push('}'); }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The Rust for `resource`, whose file holds `source`: a unit struct and
 /// its `impl Strings` for the resource's message enum.
 pub fn generate(source: &str, resource: &Resource) -> Result<String, Vec<Diagnostic>> {
@@ -931,6 +1033,26 @@ Count = { $0 ->
         assert!(matches!(&wrong("-a = x\nA = { -a.gender ->\n   *[other] y\n}\n")[..], [(2, message)] if message.contains("says nothing of its gender")));
         assert!(matches!(&wrong("-a = { -b }\n-b = { -a }\nA = { -a }\n")[..], [(_, message)] if message.contains("contains itself")));
         assert!(matches!(&wrong("-a = { $0 }\n")[..], [(1, message)] if message.contains("forms, not arguments")));
+    }
+
+    #[test]
+    fn a_resource_file_imports_as_translations() {
+        let source = "Title = Aufgaben\nDue = Fällig am { $0 }\nAssigned = { $who } hat { $count }\nOpen = Noch { $0 ->\n    [one] eine Aufgabe\n   *[other] { $0 } Aufgaben\n} übrig\nSave = Speichern\n    .tooltip = Das {{Dokument}} speichern\n";
+        let shape = |name: &str| Some(match name {
+            "Title" | "Save" => Shape::Unit,
+            "Due" | "Open" => Shape::Tuple(1),
+            "Assigned" => Shape::Struct(vec!["who".into(), "count".into(), "since".into()]),
+            _ => return None,
+        });
+        let code = to_translations(source, "TaskMsg", "German", "de", shape).unwrap();
+        assert!(code.contains(r#"craft_ui::translations! { pub German for TaskMsg as "de" {"#), "{code}");
+        assert!(code.contains(r#"    TaskMsg::Title => "Aufgaben","#), "{code}");
+        assert!(code.contains(r#"    TaskMsg::Due(a0) => "Fällig am {a0}","#), "{code}");
+        assert!(code.contains(r#"    TaskMsg::Assigned { who: who, count: count, since: _since } => "{who} hat {count}","#), "{code}");
+        assert!(code.contains(r#"    TaskMsg::Open(a0) => plural!(a0, one: "Noch eine Aufgabe übrig", other: "Noch {a0} Aufgaben übrig"),"#), "{code}");
+        assert!(code.contains(r#"    TaskMsg::Save => "Speichern" { Tooltip: "Das {{Dokument}} speichern" },"#), "{code}");
+        let unknown = to_translations("Gone = Weg\n", "TaskMsg", "German", "de", shape).unwrap_err();
+        assert!(unknown[0].message.contains("no message `Gone`"), "{unknown:?}");
     }
 
     #[test]

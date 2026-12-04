@@ -987,6 +987,23 @@ framework is never half-moved:
     (`template_fits_args`, by position or by field). Resource files name
     a struct variant's arguments (`{ $date }`, `{ $count -> … }`),
     checked against the variant's fields (`__names`).
+    *12b done 2026-12-04:* `translations! { pub German for TaskMsg as "de"
+    { TaskMsg::Due { date: d } => "Fällig am {d}", .. } }` makes an
+    `impl Strings` whose `match` is the file's own patterns: a missing
+    message is a non-exhaustive match, a text naming no binding a compile
+    error, a shorthand field (`Due { date }`) a compile error saying why;
+    `plural!(n, one: .., other: ..)` chooses by the language's rules, and
+    other texts follow (`{ Tooltip: .. }`). Checked with rust-analyzer's
+    rename on a probe crate: renaming the variant edits the language file's
+    pattern, renaming the field edits `date:` there and leaves `d` and the
+    text alone. That took two fixes: `messages!` and `open_enum!` bound
+    struct fields in shorthand in their own expansions, which made the
+    field's rename rewrite the declaration as `when: when`; they now bind
+    `field: field`. `craft_ui_strings::to_translations(source, enum,
+    name, language, shape)` imports a resource file, given each message's
+    shape (`Shape::{Unit, Tuple, Struct}`, from `__arity`/`__names`);
+    `tests/translations.rs` compiles its output as written. `select!` and
+    terms in the macro, and the runtime catalogs, are next.
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075
