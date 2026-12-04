@@ -428,8 +428,10 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
     }
 
     /// A derived cell owned by this scope ([`Cx::derive`]).
+    #[track_caller]
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Derived<'s, T> {
         let id = self.cx.add_node(Kind::Input);
+        self.cx.graph.get_mut().note_made(id, core::panic::Location::caller());
         self.rec().nodes.push(id);
         let value = self.cx.run_tracked(id, || f(&self.cx));
         let compute = self.keep(Compute { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, f });
@@ -444,6 +446,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
 
     /// A derived cell you may also write, owned by this scope
     /// ([`Cx::writable`]).
+    #[track_caller]
     pub fn writable<T: PartialEq + 'b>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Writable<'s, T> {
         let cell = self.derive(f);
         // SAFETY: `Writable` is a `repr(transparent)` wrapper of `Derived`.

@@ -502,6 +502,14 @@ struct Graph<'s, 'env> {
     work: Vec<u32>,
     /// Freed node ids, reused.
     free: Vec<u32>,
+    /// Where each derived cell and effect was made, by node id: named in a
+    /// cycle's panic. Debug builds only.
+    #[cfg(debug_assertions)]
+    made: Vec<Option<&'static core::panic::Location<'static>>>,
+    /// The cells being brought up to date, outermost first: checked or
+    /// running. A cycle's panic names the loop from it. Debug builds only.
+    #[cfg(debug_assertions)]
+    path: Vec<u32>,
     /// The rule parts of nodes that run ([`Rule`]), and freed ones to reuse.
     rules: Vec<Rule<'s, 'env>>,
     free_rules: Vec<u32>,
@@ -661,6 +669,18 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
 
 /// An effect's compute: always counts as changed, and leaves its result
 /// for the effect's `apply`.
+/// Pops a cell off the debug path (`Graph::path`) as its refresh ends,
+/// panicking or not.
+#[cfg(debug_assertions)]
+struct PathEntry<'a, 's, 'env>(&'a cell::GraphCell<Graph<'s, 'env>>);
+
+#[cfg(debug_assertions)]
+impl Drop for PathEntry<'_, '_, '_> {
+    fn drop(&mut self) {
+        if let Ok(mut graph) = self.0.try_borrow_mut() { graph.path.pop(); }
+    }
+}
+
 /// A run's guard: if its rule panics, the cell keeps its previous value
 /// and is left dirty, so the next read runs it again (§18).
 struct Unwind<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, id: u32, done: bool }
@@ -1967,7 +1987,7 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: cell::GraphCell::new(Graph { nodes: Vec::new(), epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), rules: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: cell::GraphCell::new(Graph { nodes: Vec::new(), epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Arena::new(4096),
@@ -2064,8 +2084,10 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Creates a derived cell and computes it once.
+    #[track_caller]
     pub fn derive<T: PartialEq + 's>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Derived<'s, T> {
         let id = self.add_node(Kind::Input);
+        self.graph.get_mut().note_made(id, core::panic::Location::caller());
         let value = self.run_tracked(id, || f(self));
         let compute = self.alloc(Compute { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, f });
         let rule: *const (dyn Recompute<'s, 'env> + 's) = compute;
@@ -2087,6 +2109,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     ///     assert_eq!(cx[draft], "Grace");
     /// });
     /// ```
+    #[track_caller]
     pub fn writable<T: PartialEq + 's>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Writable<'s, T> {
         let cell = self.derive(f);
         // SAFETY: `Writable` is a `repr(transparent)` wrapper of `Derived`.
@@ -3317,7 +3340,11 @@ impl<'s, 'env> Cx<'s, 'env> {
         // can reach a suspended outer rule's context (through a scoped
         // thread-local, say), so the reference need not end inside this
         // run, and the write after it would invalidate it.
-        if mark == Mark::Computing { panic!("cycle: cell {id} read while it is computing"); }
+        if mark == Mark::Computing { self.graph.borrow().cycle(id) }
+        #[cfg(debug_assertions)]
+        self.graph.borrow_mut().path.push(id);
+        #[cfg(debug_assertions)]
+        let _path = PathEntry(&self.graph);
         if mark == Mark::Check {
             // Bring the sources up to date first; a changed one raises this
             // cell to dirty. Only a derived source that is not clean can
@@ -3792,6 +3819,39 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// Takes `id`'s sources, leaving none.
     fn take_sources(&mut self, id: u32) -> edges::Edges<(u32, Aspects), 1> {
         match self.nodes[id as usize].rule { NO_RULE => Default::default(), rule => core::mem::take(&mut self.rules[rule as usize].sources) }
+    }
+
+    /// Panics for a cycle: `id` was read while computing. The runs from
+    /// its own up to the one reading it are the loop.
+    #[cold]
+    #[track_caller]
+    fn cycle(&self, id: u32) -> ! {
+        // The cells on the way: in a debug build every cell being checked or
+        // run; in a release build the running ones.
+        #[cfg(debug_assertions)]
+        let way: Vec<u32> = self.path.clone();
+        #[cfg(not(debug_assertions))]
+        let way: Vec<u32> = self.runs.iter().map(|run| run.reader).collect();
+        let from = way.iter().rposition(|&cell| cell == id).unwrap_or(0);
+        let mut message = alloc::format!("cycle: cell {id} reads itself:");
+        for cell in &way[from..] { message.push_str(&alloc::format!(" {cell} ->")); }
+        message.push_str(&alloc::format!(" {id}"));
+        #[cfg(debug_assertions)]
+        for &cell in &way[from..] {
+            if let Some(Some(at)) = self.made.get(cell as usize) { message.push_str(&alloc::format!("\n  cell {cell} made at {at}")); }
+        }
+        panic!("{message}")
+    }
+
+    /// Records where a derived cell or effect was made (debug builds).
+    #[inline]
+    fn note_made(&mut self, _id: u32, _at: &'static core::panic::Location<'static>) {
+        #[cfg(debug_assertions)]
+        {
+            let id = _id as usize;
+            if self.made.len() <= id { self.made.resize(id + 1, None); }
+            self.made[id] = Some(_at);
+        }
     }
 
     /// Numbers the runs from 1 again before the counter wraps: a stamp

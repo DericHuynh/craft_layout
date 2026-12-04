@@ -75,3 +75,25 @@ fn through_a_suspended_rules_context() {
         let _ = cx[high];
     });
 }
+
+/// A cycle's panic names the loop, cell by cell, and in a debug build
+/// where each of its cells was made.
+#[test]
+fn a_cycle_names_its_loop_and_where_its_cells_were_made() {
+    let message = std::panic::catch_unwind(|| root(|cx| {
+        let x = cx.input(0);
+        let slot: Rc<Cell<Option<&Derived<i32>>>> = Rc::new(Cell::new(None));
+        let seen = slot.clone();
+        let a = cx.derive(move |cx| cx[x] + seen.get().map_or(0, |d| cx[d]));
+        let b = cx.derive(|cx| cx[a] + 1);
+        slot.set(Some(b));
+        cx[x] += 1;
+        let _ = cx[b];
+    })).unwrap_err();
+    let message = message.downcast_ref::<String>().expect("a formatted message");
+    assert!(message.starts_with("cycle: cell "), "{message}");
+    assert!(message.contains(" -> "), "the loop, cell by cell: {message}");
+    if cfg!(debug_assertions) {
+        assert!(message.matches("made at tests/probe_cycles.rs:").count() == 2, "both cells' lines: {message}");
+    }
+}

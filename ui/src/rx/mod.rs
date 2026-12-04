@@ -171,6 +171,7 @@ fn ui<'a, 'b, 'p>(scoped: &'a mut Scoped<'b, 'p, 'static, 'static>) -> &'a mut U
 
 impl<'b> Ui<'b> {
     /// A value computed from cells.
+    #[track_caller]
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
     /// The key `source` chooses, read per key (Solid's `createSelector`):
     /// each row asks `selected.is(cx, &id)`, and a new choice runs the old
