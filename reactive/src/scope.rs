@@ -72,7 +72,7 @@ pub(crate) struct ScopeRec<'s, 'env> {
     tasks: Vec<Task<'s>>,
     cleanups: Vec<Cleanup<'s, 'env>>,
     /// Its values, rules and allocations, freed newest first.
-    owned: Vec<Owned>,
+    owned: crate::arena::Arena,
     /// Its handlers' slots: freed when it ends.
     handlers: Vec<u32>,
     /// Its collections ([`Scoped::keyed`], [`Scoped::family`]): the nodes
@@ -248,7 +248,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// (`open_scope` is made once per build closure).
     #[inline(never)]
     fn push_scope(&mut self, parent: u32) -> (u32, u32) {
-        let rec = ScopeRec { parent, generation: 0, live: true, children: Vec::new(), nodes: Vec::new(), effects: Vec::new(), tasks: Vec::new(), cleanups: Vec::new(), owned: Vec::new(), handlers: Vec::new(), collections: Vec::new() };
+        let rec = ScopeRec { parent, generation: 0, live: true, children: Vec::new(), nodes: Vec::new(), effects: Vec::new(), tasks: Vec::new(), cleanups: Vec::new(), owned: crate::arena::Arena::new(256), handlers: Vec::new(), collections: Vec::new() };
         let index = match self.free_scopes.pop() {
             Some(i) => {
                 let generation = self.scopes[i as usize].generation;
@@ -324,16 +324,16 @@ impl<'s, 'env> Cx<'s, 'env> {
             }
             let graph = self.graph.get_mut();
             for &id in &nodes {
-                for (source, _) in core::mem::take(&mut graph.nodes[id as usize].sources) {
+                for (source, _) in graph.take_sources(id).iter().copied() {
                     let subs = &mut graph.nodes[source as usize].subscribers;
                     subs.retain(|&s| s != id);
                     if subs.is_empty() { graph.orphans.push(source); }
                 }
-                for reader in core::mem::take(&mut graph.nodes[id as usize].subscribers) {
-                    graph.nodes[reader as usize].sources.retain(|&(s, _)| s != id);
+                for reader in core::mem::take(&mut graph.nodes[id as usize].subscribers).iter().copied() {
+                    graph.sources_mut(reader).retain(|&(s, _)| s != id);
                 }
+                graph.set_kind(id, Kind::Free);
                 let node = &mut graph.nodes[id as usize];
-                node.kind = Kind::Free;
                 node.mark = Mark::Clean;
                 node.hold = 0;
                 node.owner = NO_OWNER;
@@ -342,11 +342,9 @@ impl<'s, 'env> Cx<'s, 'env> {
             }
             for &id in &nodes { self.release(id); }
             // Newest first: a rule is freed before the cell it writes.
-            while let Some(owned) = self.scopes[i].owned.pop() {
-                // SAFETY: the scope has ended and nothing it made runs or is
-                // reachable (module docs); each entry is freed once.
-                unsafe { (owned.drop)(owned.ptr) };
-            }
+            // The scope has ended and nothing it made runs or is reachable
+            // (module docs).
+            self.scopes[i].owned.clear();
             // Retired at the last generation, as a handler slot is.
             self.scopes[i].generation += 1;
             if self.scopes[i].generation != u32::MAX { self.free_scopes.push(index); }
@@ -359,10 +357,8 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.handlers.clear();
         for rec in self.scopes.iter_mut().rev() {
             rec.cleanups.clear();
-            while let Some(owned) = rec.owned.pop() {
-                // SAFETY: the root is ending; nothing runs any more.
-                unsafe { (owned.drop)(owned.ptr) };
-            }
+            // The root is ending; nothing runs any more.
+            rec.owned.clear();
         }
     }
 }
@@ -376,9 +372,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
     }
 
     fn keep<X: 'b>(&mut self, value: X) -> *mut X {
-        let ptr = Box::into_raw(Box::new(value));
-        self.rec().owned.push(Owned { ptr: ptr as *mut u8, drop: drop_box::<X> });
-        ptr
+        self.rec().owned.alloc(value)
     }
 
     /// A handler this scope owns: `f` runs, inside this scope, each time
@@ -438,14 +432,14 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         let id = self.cx.add_node(Kind::Input);
         self.rec().nodes.push(id);
         let value = self.cx.run_tracked(id, || f(&self.cx));
-        let cell = self.keep(Derived { id, value: UnsafeCell::new(value), _brand: PhantomData });
-        let compute: *const (dyn Recompute<'s, 'env> + 'b) = self.keep(Compute { cell, f });
+        let compute = self.keep(Compute { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, f });
+        let rule: *const (dyn Recompute<'s, 'env> + 'b) = compute;
         // SAFETY: the rule lives in the scope and its node is freed with it
         // (module docs).
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(compute) };
-        self.cx.graph.get_mut().nodes[id as usize].kind = Kind::Derived(compute);
-        // SAFETY: as in `input`.
-        unsafe { &*cell }
+        let rule: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(rule) };
+        self.cx.graph.get_mut().set_kind(id, Kind::Derived(rule));
+        // SAFETY: as in `input`; the cell lives inside its rule's allocation.
+        unsafe { &(*compute).cell }
     }
 
     /// A derived cell you may also write, owned by this scope
@@ -608,7 +602,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &mut *keyed.inner.get() }.folds.push(touch);
         self.rec().collections.push(owned);
         let graph = self.cx.graph.get_mut();
-        graph.nodes[id as usize].kind = Kind::Derived(compute);
+        graph.set_kind(id, Kind::Derived(compute));
         graph.nodes[id as usize].mark = crate::Mark::Dirty;
         self.cx.refresh(id);
         // SAFETY: as in `input`.

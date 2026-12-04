@@ -171,7 +171,11 @@
 
 extern crate alloc;
 
+mod arena;
+mod edges;
 mod scope;
+
+use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
 
 
@@ -286,8 +290,29 @@ enum Kind<'s, 'env> {
     Free,
 }
 
-struct Node<'s, 'env> {
+/// A node's kind, as [`Kind`] says it, in 16 bytes: its tag lives in
+/// the node beside the mark, the payload here (a derived cell's rule, an
+/// output's index).
+#[derive(Clone, Copy)]
+union KindPayload<'s, 'env> {
+    rule: *const (dyn Recompute<'s, 'env> + 's),
+    index: usize,
+    none: (),
+}
+
+const KIND_INPUT: u8 = 0;
+const KIND_DERIVED: u8 = 1;
+const KIND_OUTPUT: u8 = 2;
+const KIND_FREE: u8 = 3;
+
+struct Node {
     mark: Mark,
+    /// Which [`Kind`] (`KIND_*`): read and set through `Graph::kind` and
+    /// `Graph::set_kind`.
+    tag: u8,
+    /// Its [`Rule`] in `Graph::rules`, once it has run (a derived cell or
+    /// an output); `NO_RULE` for a plain cell, which never does.
+    rule: u32,
     /// For a [`Cx::filter_map`] entry, its projection's index in
     /// `Graph::maps`: marking the entry queues it there. Else `NO_OWNER`.
     owner: u32,
@@ -298,16 +323,30 @@ struct Node<'s, 'env> {
     /// overwrites it keeps a copy first (a cell loading since its creation
     /// has nothing to keep).
     has_final: bool,
-    kind: Kind<'s, 'env>,
     version: u64,
-    /// Readers.
-    subscribers: Vec<u32>,
-    /// What this cell read last run, in order, and the aspects of each.
-    sources: Vec<(u32, Aspects)>,
+    /// Readers (four in the node, more on the heap).
+    subscribers: edges::Edges<u32, 4>,
     /// The last run that tracked this node: its reader, epoch, and the
     /// index in the reader's sources. Makes repeated reads O(1).
     stamp: (u32, u64, u32),
 }
+
+impl Node {
+    /// Whether it is a derived cell (one that may need a refresh).
+    #[inline]
+    fn is_derived(&self) -> bool { self.tag == KIND_DERIVED }
+}
+
+/// What a node that runs (a derived cell, an output) has beyond a plain
+/// cell: what it read last run, in order, with the aspects of each (one
+/// in place), and its rule or output index. Kept apart so a plain cell,
+/// most of a graph's nodes, does not carry them.
+struct Rule<'s, 'env> {
+    sources: edges::Edges<(u32, Aspects), 1>,
+    payload: KindPayload<'s, 'env>,
+}
+
+const NO_RULE: u32 = u32::MAX;
 
 trait Recompute<'s, 'env> {
     /// Runs the derived cell's function and stores its result; the aspects
@@ -395,6 +434,8 @@ struct TaskSlot<'s, 'env> {
 /// unread rest moves to `tail`, and new reads are appended and checked
 /// against it.
 struct Run {
+    /// The running cell's rule part in `Graph::rules`, where its reads go.
+    rule: u32,
     cursor: u32,
     tail: Option<Vec<(u32, Aspects)>>,
     /// The transition state of what was read so far, and its hold group.
@@ -439,7 +480,7 @@ pub enum Diagnostic {
 }
 
 struct Graph<'s, 'env> {
-    nodes: Vec<Node<'s, 'env>>,
+    nodes: Vec<Node>,
     /// The running cell and its run's epoch.
     computing: Option<(u32, u64)>,
     epoch: u64,
@@ -452,6 +493,9 @@ struct Graph<'s, 'env> {
     work: Vec<u32>,
     /// Freed node ids, reused.
     free: Vec<u32>,
+    /// The rule parts of nodes that run ([`Rule`]), and freed ones to reuse.
+    rules: Vec<Rule<'s, 'env>>,
+    free_rules: Vec<u32>,
     /// Cells that may have lost their last reader: collected at the end of
     /// the outermost transaction if they are family members.
     orphans: Vec<u32>,
@@ -504,7 +548,7 @@ pub struct Cx<'s, 'env: 's> {
     /// A `RefCell` because a resource replaces its future while refreshing.
     tasks: RefCell<Vec<Option<TaskSlot<'s, 'env>>>>,
     outputs: Vec<OutputNode<'s, 'env>>,
-    owned: Vec<Owned>,
+    owned: Arena,
     /// The other half of `Graph::pending` during delivery.
     spare: Vec<usize>,
     depth: u32,
@@ -588,19 +632,20 @@ pub struct Derived<'s, T> {
 #[repr(transparent)]
 pub struct Writable<'s, T>(Derived<'s, T>);
 
+/// A derived cell and its rule, in one allocation: the handle points at
+/// `cell`, the graph's node at the whole.
 struct Compute<'s, T, F> {
-    cell: *const Derived<'s, T>,
+    cell: Derived<'s, T>,
     f: F,
 }
 
 impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for Compute<'s, T, F> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
         let new = (self.f)(cx);
-        // SAFETY: `cell` points into storage the context owns and frees only
-        // on drop. The derived cell is computing, so it is not clean, and by S4 no
-        // shared reference to its value is alive: a read of a computing cell
-        // (a cycle) panics instead of handing one out.
-        let value = unsafe { &mut *(*self.cell).value.get() };
+        // SAFETY: the derived cell is computing, so it is not clean, and by
+        // S4 no shared reference to its value is alive: a read of a computing
+        // cell (a cycle) panics instead of handing one out.
+        let value = unsafe { &mut *self.cell.value.get() };
         if *value == new { 0 } else { cx.store(value, new); ALL }
     }
 }
@@ -1037,16 +1082,15 @@ pub trait Model: Sized {
 /// or with a collection's place for the key ([`Cx::entry`]).
 #[doc(hidden)]
 pub struct Store<'a, 'h> {
-    owned: &'a mut Vec<Owned>,
+    owned: &'a mut Arena,
     _h: PhantomData<&'h ()>,
 }
 
 impl<'a, 'h> Store<'a, 'h> {
-    pub(crate) fn new(owned: &'a mut Vec<Owned>) -> Self { Store { owned, _h: PhantomData } }
+    pub(crate) fn new(owned: &'a mut Arena) -> Self { Store { owned, _h: PhantomData } }
     /// `value`, kept as long as `'h`.
     pub fn keep<X: 'h>(&mut self, value: X) -> &'h X {
-        let ptr = Box::into_raw(Box::new(value));
-        self.owned.push(owned_box(ptr));
+        let ptr = self.owned.alloc(value);
         // SAFETY: freed with the scope or place that owns `owned`, which
         // outlives `'h`.
         unsafe { &*ptr }
@@ -1218,8 +1262,11 @@ pub struct Keyed<'s, K, V> {
     /// ([`Cx::changed_since`]).
     log: RefCell<Option<ChangeLog>>,
     /// The places handed out for keys ([`Keyed::entry`]): one per key,
-    /// boxed so each stays where it is, freed with the collection.
-    places: RefCell<BTreeMap<K, Box<EntryPlace<K>>>>,
+    /// in `kept`, so each stays where it is until the collection drops.
+    places: RefCell<BTreeMap<K, *const EntryPlace<K>>>,
+    /// The places and their keys' model cells, freed with the collection
+    /// (a place is never removed before).
+    kept: RefCell<Arena>,
     _brand: Invariant<'s>,
 }
 
@@ -1280,7 +1327,7 @@ impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {
 impl<'s, K, V> Keyed<'s, K, V> {
     fn empty(structure: u32, changes: u32) -> Self {
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
-        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), _brand: PhantomData }
+        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), _brand: PhantomData }
     }
 }
 
@@ -1303,13 +1350,21 @@ impl<'s, K: Ord + Clone, V> Keyed<'s, K, V> {
     /// the collection (a key removed keeps its place, which then panics
     /// when read, as any entry of an absent key does).
     pub fn entry<'h>(&'h self, key: K) -> &'h Entry<'h, 's, K, V> {
-        let mut places = self.places.borrow_mut();
-        let place: *const EntryPlace<K> = &**places.entry(key.clone()).or_insert_with(|| Box::new(EntryPlace { keyed: self as *const Self as *const u8, key, cells: core::cell::Cell::new(core::ptr::null()), owned: RefCell::new(Vec::new()) }));
+        let place = self.place(key);
         // SAFETY: an `EntryPlace` has an `Entry`'s layout (both `repr(C)`,
         // a pointer where the reference is), and its pointer is this
-        // collection. It is boxed and never removed or moved until the
-        // collection drops, which `'h` ends before.
+        // collection. It is in the collection's arena and never removed or
+        // moved until the collection drops, which `'h` ends before.
         unsafe { &*(place as *const Entry<'h, 's, K, V>) }
+    }
+}
+
+impl<'s, K: Ord + Clone, V> Keyed<'s, K, V> {
+    /// Key `key`'s place, made the first time: a pointer to all of it
+    /// (an `&Entry` reaches only the entry's part).
+    fn place(&self, key: K) -> *const EntryPlace<K> {
+        let mut places = self.places.borrow_mut();
+        *places.entry(key.clone()).or_insert_with(|| self.kept.borrow_mut().alloc(EntryPlace { keyed: self as *const Self as *const u8, key, cells: core::cell::Cell::new(core::ptr::null()) }))
     }
 }
 
@@ -1317,12 +1372,13 @@ impl<'s, K: Ord + Clone, V: Model> Keyed<'s, K, V> {
     /// Entry `key`'s model cells, made the first time and kept with its
     /// place ([`Cx::entry`]).
     pub(crate) fn cells<'h>(&'h self, key: K) -> &'h V::Cells<'h, Entry<'h, 's, K, V>> where V: 'h {
-        let entry = self.entry(key);
-        // SAFETY: an `Entry` handed out by `entry` is its `EntryPlace`.
-        let place = unsafe { &*(entry as *const Entry<'h, 's, K, V> as *const EntryPlace<K>) };
+        let place = self.place(key);
+        // SAFETY: in the collection's arena until it drops, which `'h` ends
+        // before; it has an `Entry`'s layout at its start (`Keyed::entry`).
+        let (place, entry) = unsafe { (&*place, &*(place as *const Entry<'h, 's, K, V>)) };
         if place.cells.get().is_null() {
-            let mut owned = place.owned.borrow_mut();
-            let mut store = Store::new(&mut owned);
+            let mut kept = self.kept.borrow_mut();
+            let mut store = Store::new(&mut kept);
             let cells = V::cells(entry, &mut store);
             let kept: *const V::Cells<'h, Entry<'h, 's, K, V>> = store.keep(cells);
             place.cells.set(kept as *const u8);
@@ -1464,7 +1520,7 @@ impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
 fn flag_of<'s, 'env>(cx: &Cx<'s, 'env>, node: u32) -> &'s Flag {
     // SAFETY: callers pass one of a projection's flag nodes, whose `Flag`
     // the projection owns.
-    let Kind::Derived(f) = cx.graph.borrow().nodes[node as usize].kind else { unreachable!() };
+    let Kind::Derived(f) = cx.graph.borrow().kind(node) else { unreachable!() };
     unsafe { &*(f as *const Flag) }
 }
 
@@ -1900,10 +1956,10 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: RefCell::new(Graph { nodes: Vec::new(), computing: None, epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: RefCell::new(Graph { nodes: Vec::new(), computing: None, epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), rules: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
-            owned: Vec::new(),
+            owned: Arena::new(4096),
             spare: Vec::new(),
             depth: 0,
             flushing: false,
@@ -1951,9 +2007,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     fn alloc<X: 's>(&mut self, value: X) -> *mut X {
-        let ptr = Box::into_raw(Box::new(value));
-        self.owned.push(Owned { ptr: ptr as *mut u8, drop: drop_box::<X> });
-        ptr
+        self.owned.alloc(value)
     }
 
     fn add_node(&mut self, kind: Kind<'s, 'env>) -> u32 {
@@ -2002,11 +2056,11 @@ impl<'s, 'env> Cx<'s, 'env> {
     pub fn derive<T: PartialEq + 's>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Derived<'s, T> {
         let id = self.add_node(Kind::Input);
         let value = self.run_tracked(id, || f(self));
-        let cell = self.alloc(Derived { id, value: UnsafeCell::new(value), _brand: PhantomData });
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(Compute { cell, f });
-        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(compute);
-        // SAFETY: as in `state`.
-        unsafe { &*cell }
+        let compute = self.alloc(Compute { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, f });
+        let rule: *const (dyn Recompute<'s, 'env> + 's) = compute;
+        self.graph.get_mut().set_kind(id, Kind::Derived(rule));
+        // SAFETY: as in `state`; the cell lives inside its rule's allocation.
+        unsafe { &(*compute).cell }
     }
 
     /// A derived cell you may also write ([`Writable`]): a write holds
@@ -2292,7 +2346,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let first = self.run_tracked(id, || step(self));
         let cell = self.alloc(Derived { id, value: UnsafeCell::new(first), _brand: PhantomData });
         let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(Loading { cell, step });
-        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(compute);
+        self.graph.get_mut().set_kind(id, Kind::Derived(compute));
         // SAFETY: as in `input`.
         unsafe { &*cell }
     }
@@ -2329,7 +2383,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         while let Some(id) = stack.pop() {
             if !seen.insert(id) { continue; }
             if let Some(&(_, reloads)) = self.resources.iter().find(|r| r.0 == id) { found.push(reloads); }
-            stack.extend(graph.nodes[id as usize].sources.iter().map(|s| s.0));
+            stack.extend(graph.sources(id).iter().map(|s| s.0));
         }
         self.transaction(|cx| for reloads in found { cx[reloads] += 1; });
     }
@@ -2509,11 +2563,11 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// now.
     #[inline(never)]
     fn install_effect(&mut self, id: u32, index: usize, recompute: *const (dyn Recompute<'s, 'env> + 's), compute_owned: Owned, run: Sink<'s, 'env>, fetcher: bool) -> Effect<'s> {
-        self.graph.get_mut().nodes[id as usize].kind = Kind::Derived(recompute);
+        self.graph.get_mut().set_kind(id, Kind::Derived(recompute));
         let out = self.add_node(Kind::Output(index));
         let graph = self.graph.get_mut();
         graph.nodes[id as usize].subscribers.push(out);
-        graph.nodes[out as usize].sources.push((id, ALL));
+        graph.sources_mut(out).push((id, ALL));
         let seen = graph.nodes[id as usize].version;
         // A reused slot's next generation; slots whose generation would reach
         // `u32::MAX` are never freed for reuse (see `dispose`), so this
@@ -2593,7 +2647,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             let subs = &mut graph.nodes[source as usize].subscribers;
             subs.retain(|&s| s != node);
             // The effect's compute cell has no reader now: unlink it too.
-            for (upstream, _) in core::mem::take(&mut graph.nodes[source as usize].sources) {
+            for (upstream, _) in graph.take_sources(source).iter().copied() {
                 let subs = &mut graph.nodes[upstream as usize].subscribers;
                 subs.retain(|&s| s != source);
                 if subs.is_empty() { graph.orphans.push(upstream); }
@@ -2602,12 +2656,11 @@ impl<'s, 'env> Cx<'s, 'env> {
         // Free the effect's nodes and its compute: nothing reads them, and
         // their ids are reused.
         for &id in sources.iter().chain([node].iter()) {
+            graph.set_kind(id, Kind::Free);
             let n = &mut graph.nodes[id as usize];
-            n.kind = Kind::Free;
             n.mark = Mark::Clean;
             n.hold = 0;
             n.subscribers.clear();
-            n.sources.clear();
             graph.node_group.remove(&id);
             graph.free.push(id);
         }
@@ -2710,7 +2763,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let (changes, changes_flag) = self.new_flag(driver);
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
         let flags = UnsafeCell::new(alloc::vec![structure_flag, changes_flag]);
-        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), _brand: PhantomData });
+        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), _brand: PhantomData });
         // SAFETY: as in `input`.
         (driver, unsafe { &*ptr })
     }
@@ -2718,7 +2771,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Gives a projection's driver its rule and runs it.
     fn start(&mut self, driver: u32, compute: *const (dyn Recompute<'s, 'env> + 's)) {
         let graph = self.graph.get_mut();
-        graph.nodes[driver as usize].kind = Kind::Derived(compute);
+        graph.set_kind(driver, Kind::Derived(compute));
         graph.nodes[driver as usize].mark = Mark::Dirty;
         self.refresh(driver);
     }
@@ -2958,11 +3011,11 @@ impl<'s, 'env> Cx<'s, 'env> {
                 if let Ok(mut members) = self.family.members.try_borrow_mut() { members.remove(self.key); }
                 if let Ok(mut graph) = self.cx.graph.try_borrow_mut() {
                     let id = self.id;
-                    for (source, _) in core::mem::take(&mut graph.nodes[id as usize].sources) {
+                    for (source, _) in graph.take_sources(id).iter().copied() {
                         graph.nodes[source as usize].subscribers.retain(|&s| s != id);
                     }
                     graph.node_group.remove(&id);
-                    graph.nodes[id as usize].kind = Kind::Free;
+                    graph.set_kind(id, Kind::Free);
                     graph.nodes[id as usize].mark = Mark::Clean;
                     graph.free.push(id);
                 }
@@ -2981,7 +3034,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         ];
         let compute: *const (dyn Recompute<'s, 'env> + 's) = compute;
         let mut graph = self.graph.borrow_mut();
-        graph.nodes[id as usize].kind = Kind::Derived(compute);
+        graph.set_kind(id, Kind::Derived(compute));
         // Read untracked or by nobody, it is collected after the transaction.
         graph.orphans.push(id);
         family.members.borrow_mut().insert(key.clone(), Some(Member { cell, owned }));
@@ -3005,7 +3058,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         unsafe { &mut *keyed.inner.get() }.folds.push(touch);
         let compute: *const (dyn Recompute<'s, 'env> + 's) = state;
         let graph = self.graph.get_mut();
-        graph.nodes[id as usize].kind = Kind::Derived(compute);
+        graph.set_kind(id, Kind::Derived(compute));
         graph.nodes[id as usize].mark = Mark::Dirty;
         self.refresh(id);
         // SAFETY: as in `input`.
@@ -3019,8 +3072,8 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Makes `node` a cell computed by `flag`, reading `index`.
     fn wire_flag(&self, node: u32, index: u32, flag: *const (dyn Recompute<'s, 'env> + 's)) {
         let mut graph = self.graph.borrow_mut();
-        graph.nodes[node as usize].kind = Kind::Derived(flag);
-        graph.nodes[node as usize].sources.push((index, ALL));
+        graph.set_kind(node, Kind::Derived(flag));
+        graph.sources_mut(node).push((index, ALL));
         graph.nodes[index as usize].subscribers.push(node);
     }
 
@@ -3158,7 +3211,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Bytes per graph node and per edge (one subscriber entry plus one
     /// source entry), for benchmarks.
     pub fn __sizes() -> (usize, usize) {
-        (core::mem::size_of::<Node<'s, 'env>>(), core::mem::size_of::<(u32, Aspects)>() + core::mem::size_of::<u32>())
+        (core::mem::size_of::<Node>(), core::mem::size_of::<(u32, Aspects)>() + core::mem::size_of::<u32>())
     }
 
     #[inline]
@@ -3170,7 +3223,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         {
             let mut graph = self.graph.borrow_mut();
             let node = &graph.nodes[id as usize];
-            let current = !matches!(node.kind, Kind::Derived(_)) || node.mark == Mark::Clean;
+            let current = !node.is_derived() || node.mark == Mark::Clean;
             let plain = graph.computing.is_some() || (node.hold == 0 && graph.held.is_empty());
             if current && plain {
                 if track { graph.track(id, handle.aspects()); }
@@ -3223,7 +3276,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         {
             let mut graph = self.graph.borrow_mut();
             let node = &graph.nodes[id as usize];
-            let current = !matches!(node.kind, Kind::Derived(_)) || node.mark == Mark::Clean;
+            let current = !node.is_derived() || node.mark == Mark::Clean;
             let hold = node.hold;
             if current {
                 if track { graph.track(id, aspects); }
@@ -3246,7 +3299,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let (mark, kind, was) = {
             let graph = self.graph.borrow();
             let node = &graph.nodes[id as usize];
-            (node.mark, node.kind, node.hold)
+            (node.mark, graph.kind(id), node.hold)
         };
         let Kind::Derived(compute) = kind else { return };
         match mark {
@@ -3266,8 +3319,7 @@ impl<'s, 'env> Cx<'s, 'env> {
                     loop {
                         let source = {
                             let graph = self.graph.borrow();
-                            let node = &graph.nodes[id as usize];
-                            node.sources.get(i).map(|e| e.0)
+                            graph.sources(id).get(i).map(|e| e.0)
                         };
                         let Some(source) = source else { break };
                         self.refresh(source);
@@ -3317,7 +3369,8 @@ impl<'s, 'env> Cx<'s, 'env> {
     #[inline]
     fn begin_run(&self, id: u32) -> Option<(u32, u64)> {
         let mut graph = self.graph.borrow_mut();
-        graph.runs.push(Run { cursor: 0, tail: None, hold: 0, group: 0 });
+        let rule = graph.rule_of(id);
+        graph.runs.push(Run { rule, cursor: 0, tail: None, hold: 0, group: 0 });
         graph.nodes[id as usize].mark = Mark::Computing;
         graph.epoch += 1;
         let epoch = graph.epoch;
@@ -3430,20 +3483,20 @@ impl<'s, 'env> Cx<'s, 'env> {
     fn collect_garbage(&mut self) {
         while let Some(id) = self.graph.get_mut().orphans.pop() {
             let graph = self.graph.get_mut();
+            let Kind::Derived(compute) = graph.kind(id) else { continue };
             let node = &graph.nodes[id as usize];
-            let Kind::Derived(compute) = node.kind else { continue };
             if !node.subscribers.is_empty() || node.mark == Mark::Computing { continue; }
             // SAFETY: `&mut self`, and nothing reads this node.
             let Some(owned) = (unsafe { (*compute).dispose() }) else { continue };
             // SAFETY: unlinked from its family above; nothing points to it.
             for owned in owned { unsafe { (owned.drop)(owned.ptr) }; }
             let graph = self.graph.get_mut();
-            for (source, _) in core::mem::take(&mut graph.nodes[id as usize].sources) {
+            for (source, _) in graph.take_sources(id).iter().copied() {
                 let subs = &mut graph.nodes[source as usize].subscribers;
                 subs.retain(|&s| s != id);
                 if subs.is_empty() { graph.orphans.push(source); }
             }
-            graph.nodes[id as usize].kind = Kind::Free;
+            graph.set_kind(id, Kind::Free);
             graph.free.push(id);
             // A reused id must not find this node's held value.
             self.release(id);
@@ -3482,7 +3535,7 @@ impl<'s, 'env> Graph<'s, 'env> {
         let (r, e, index) = self.nodes[id as usize].stamp;
         if r == reader && e == epoch { return Some(index as usize); }
         // A nested run since this one started overwrote the stamp: look.
-        if e > epoch { return self.nodes[reader as usize].sources[..confirmed].iter().position(|s| s.0 == id); }
+        if e > epoch { return self.sources(reader)[..confirmed].iter().position(|s| s.0 == id); }
         None
     }
 
@@ -3499,44 +3552,51 @@ impl<'s, 'env> Graph<'s, 'env> {
     fn track_quiet(&mut self, id: u32, aspects: Aspects) {
         let Some((reader, epoch)) = self.computing else { return };
         if reader == id { return; }
-        let run = self.runs.last_mut().expect("a run is active");
-        let len = self.nodes[reader as usize].sources.len();
-        let confirmed = if run.tail.is_none() { run.cursor as usize } else { len };
-        if let Some(index) = self.tracked_now(id, reader, epoch, confirmed) {
-            self.nodes[reader as usize].sources[index].1 |= aspects;
-            self.nodes[id as usize].stamp = (reader, epoch, index as u32);
-            return;
+        // The fields apart, so the run, its sources and the read node are
+        // borrowed together.
+        let Graph { nodes, rules, runs, pool, .. } = self;
+        let run = runs.last_mut().expect("a run is active");
+        let sources = &mut rules[run.rule as usize].sources;
+        let (r, e, at) = nodes[id as usize].stamp;
+        // Read before in this run: its aspects join the earlier read's.
+        if r == reader && e == epoch { sources[at as usize].1 |= aspects; return; }
+        if e > epoch {
+            // A nested run since this one started overwrote the stamp: look.
+            let confirmed = if run.tail.is_none() { run.cursor as usize } else { sources.len() };
+            if let Some(index) = sources[..confirmed].iter().position(|s| s.0 == id) {
+                sources[index].1 |= aspects;
+                nodes[id as usize].stamp = (reader, epoch, index as u32);
+                return;
+            }
         }
-        let run = self.runs.last_mut().expect("a run is active");
         if run.tail.is_none() {
             let cursor = run.cursor as usize;
-            let sources = &mut self.nodes[reader as usize].sources;
             if cursor < sources.len() && sources[cursor].0 == id {
                 // The same read as last run, in the same place.
                 sources[cursor].1 = aspects;
                 run.cursor += 1;
-                self.nodes[id as usize].stamp = (reader, epoch, cursor as u32);
+                nodes[id as usize].stamp = (reader, epoch, cursor as u32);
                 return;
             }
             if cursor == sources.len() {
                 // Past the previous reads: a new source.
                 sources.push((id, aspects));
                 run.cursor += 1;
-                self.nodes[id as usize].stamp = (reader, epoch, cursor as u32);
-                self.nodes[id as usize].subscribers.push(reader);
+                nodes[id as usize].stamp = (reader, epoch, cursor as u32);
+                nodes[id as usize].subscribers.push(reader);
                 return;
             }
             // The reads diverge: set the unread rest aside.
-            let mut tail = self.pool.pop().unwrap_or_default();
-            tail.extend(sources.drain(cursor..));
+            let mut tail = pool.pop().unwrap_or_default();
+            sources.move_tail(cursor, &mut tail);
             run.tail = Some(tail);
         }
-        let index = self.nodes[reader as usize].sources.len();
-        self.nodes[reader as usize].sources.push((id, aspects));
-        self.nodes[id as usize].stamp = (reader, epoch, index as u32);
+        let index = sources.len();
+        sources.push((id, aspects));
+        nodes[id as usize].stamp = (reader, epoch, index as u32);
         // Already subscribed if the previous run read it.
-        let known = self.runs.last().and_then(|r| r.tail.as_ref()).is_some_and(|tail| tail.iter().any(|s| s.0 == id));
-        if !known { self.nodes[id as usize].subscribers.push(reader); }
+        let known = run.tail.as_ref().is_some_and(|tail| tail.iter().any(|s| s.0 == id));
+        if !known { nodes[id as usize].subscribers.push(reader); }
     }
 
     /// Ends a run: unsubscribes from the sources it no longer read.
@@ -3551,13 +3611,13 @@ impl<'s, 'env> Graph<'s, 'env> {
                 // Reads matched in order; any previous source past the
                 // cursor was not read.
                 let cursor = run.cursor as usize;
-                while self.nodes[id as usize].sources.len() > cursor {
-                    let (source, _) = self.nodes[id as usize].sources.pop().expect("longer than the cursor");
+                while self.sources(id).len() > cursor {
+                    let (source, _) = self.sources_mut(id).pop().expect("longer than the cursor");
                     self.unsubscribe(source, id);
                 }
             }
             Some(mut tail) => {
-                let confirmed = self.nodes[id as usize].sources.len();
+                let confirmed = self.sources(id).len();
                 for &(source, _) in &tail {
                     if self.tracked_now(source, id, epoch, confirmed).is_none() { self.unsubscribe(source, id); }
                 }
@@ -3630,7 +3690,7 @@ impl<'s, 'env> Graph<'s, 'env> {
         let mut stack = alloc::vec![node];
         while let Some(id) = stack.pop() {
             if !seen.insert(id) { continue; }
-            match self.nodes[id as usize].kind {
+            match self.kind(id) {
                 Kind::Input => if written.contains(&id) {
                     if self.nodes[id as usize].hold & Hold::PENDING != 0 {
                         let held = self.node_group.get(&id).copied().unwrap_or(0);
@@ -3643,7 +3703,7 @@ impl<'s, 'env> Graph<'s, 'env> {
                         self.write(id, ALL);
                     }
                 },
-                _ => stack.extend(self.nodes[id as usize].sources.iter().map(|s| s.0)),
+                _ => stack.extend(self.sources(id).iter().map(|s| s.0)),
             }
         }
         group
@@ -3663,22 +3723,119 @@ impl<'s, 'env> Graph<'s, 'env> {
     fn unsubscribe(&mut self, source: u32, reader: u32) {
         let node = &mut self.nodes[source as usize];
         node.subscribers.retain(|&s| s != reader);
-        if node.subscribers.is_empty() && matches!(node.kind, Kind::Derived(_)) { self.orphans.push(source); }
+        if node.subscribers.is_empty() && node.is_derived() { self.orphans.push(source); }
     }
 
     /// The aspects `reader` read of `id`; all if unknown (it is running).
     #[inline]
     fn read_by(&self, reader: u32, id: u32) -> Aspects {
-        self.nodes[reader as usize].sources.iter().find(|s| s.0 == id).map_or(ALL, |s| s.1)
+        self.sources(reader).iter().find(|s| s.0 == id).map_or(ALL, |s| s.1)
+    }
+
+    /// Whether `reader` read any of `aspects` of `id`. A whole change
+    /// (`ALL`) reaches every reader without looking: only a field write
+    /// asks which aspects each read, which scans the reader's sources (a
+    /// sink over 100 cells would otherwise scan 100 per change, 10,000 per
+    /// write).
+    #[inline]
+    fn reads(&self, reader: u32, id: u32, aspects: Aspects) -> bool {
+        aspects == ALL || self.read_by(reader, id) & aspects != 0
+    }
+
+    /// What `id` read last run (nothing, for a plain cell).
+    #[inline]
+    fn sources(&self, id: u32) -> &[(u32, Aspects)] {
+        match self.nodes[id as usize].rule { NO_RULE => &[], rule => &self.rules[rule as usize].sources }
+    }
+
+    /// `id`'s sources, to change: a node's first run gives it its rule part.
+    #[inline]
+    fn sources_mut(&mut self, id: u32) -> &mut edges::Edges<(u32, Aspects), 1> {
+        let rule = self.rule_of(id);
+        &mut self.rules[rule as usize].sources
+    }
+
+    /// Takes `id`'s sources, leaving none.
+    fn take_sources(&mut self, id: u32) -> edges::Edges<(u32, Aspects), 1> {
+        match self.nodes[id as usize].rule { NO_RULE => Default::default(), rule => core::mem::take(&mut self.rules[rule as usize].sources) }
+    }
+
+    /// `id`'s rule part, made the first time.
+    #[inline]
+    fn rule_of(&mut self, id: u32) -> u32 {
+        let rule = self.nodes[id as usize].rule;
+        if rule != NO_RULE { return rule; }
+        self.make_rule(id)
+    }
+
+    #[cold]
+    fn make_rule(&mut self, id: u32) -> u32 {
+        let part = Rule { sources: Default::default(), payload: KindPayload { none: () } };
+        let rule = match self.free_rules.pop() {
+            Some(rule) => { self.rules[rule as usize] = part; rule }
+            None => {
+                // As the node table: by a quarter, past a few thousand.
+                let len = self.rules.len();
+                if len == self.rules.capacity() && len >= 4096 { self.rules.reserve_exact(len / 4); }
+                self.rules.push(part);
+                len as u32
+            }
+        };
+        self.nodes[id as usize].rule = rule;
+        rule
+    }
+
+    #[inline]
+    fn kind(&self, id: u32) -> Kind<'s, 'env> {
+        let node = &self.nodes[id as usize];
+        // SAFETY: `tag` says which field of the payload `set_kind` wrote; a
+        // derived cell or an output has a rule part.
+        unsafe {
+            match node.tag {
+                KIND_INPUT => Kind::Input,
+                KIND_DERIVED => Kind::Derived(self.rules[node.rule as usize].payload.rule),
+                KIND_OUTPUT => Kind::Output(self.rules[node.rule as usize].payload.index),
+                _ => Kind::Free,
+            }
+        }
+    }
+
+    /// Sets `id`'s kind. Freeing it gives its rule part back (its sources
+    /// were taken first).
+    fn set_kind(&mut self, id: u32, kind: Kind<'s, 'env>) {
+        let payload = match kind {
+            Kind::Input => { self.nodes[id as usize].tag = KIND_INPUT; return; }
+            Kind::Free => {
+                self.nodes[id as usize].tag = KIND_FREE;
+                let rule = core::mem::replace(&mut self.nodes[id as usize].rule, NO_RULE);
+                if rule != NO_RULE { self.rules[rule as usize].sources.clear(); self.free_rules.push(rule); }
+                return;
+            }
+            Kind::Derived(rule) => { self.nodes[id as usize].tag = KIND_DERIVED; KindPayload { rule } }
+            Kind::Output(index) => { self.nodes[id as usize].tag = KIND_OUTPUT; KindPayload { index } }
+        };
+        let rule = self.rule_of(id);
+        self.rules[rule as usize].payload = payload;
     }
 
     /// A new node, reusing a freed id.
     fn add(&mut self, kind: Kind<'s, 'env>) -> u32 {
-        let node = Node { mark: Mark::Clean, owner: NO_OWNER, hold: 0, has_final: false, kind, version: 0, subscribers: Vec::new(), sources: Vec::new(), stamp: (u32::MAX, 0, 0) };
-        match self.free.pop() {
+        let node = Node { mark: Mark::Clean, tag: KIND_INPUT, rule: NO_RULE, owner: NO_OWNER, hold: 0, has_final: false, version: 0, subscribers: Default::default(), stamp: (u32::MAX, 0, 0) };
+        let id = match self.free.pop() {
             Some(id) => { self.nodes[id as usize] = node; id }
-            None => { self.nodes.push(node); self.nodes.len() as u32 - 1 }
-        }
+            None => {
+                // Past a few thousand nodes, grow by a quarter rather than
+                // double: a node is 96 bytes, and doubling leaves a quarter
+                // of a large graph's table unused on average. Still
+                // amortized constant time.
+                let len = self.nodes.len();
+                if len == self.nodes.capacity() && len >= 4096 { self.nodes.reserve_exact(len / 4); }
+                self.nodes.push(node);
+                len as u32
+            }
+        };
+        self.set_kind(id, kind);
+        id
     }
 
     /// A value changed: its direct subscribers become dirty and everything
@@ -3689,7 +3846,7 @@ impl<'s, 'env> Graph<'s, 'env> {
         if self.nodes[id as usize].subscribers.is_empty() { return; }
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
-            if self.read_by(sub, id) & aspects != 0 && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
+            if self.reads(sub, id, aspects) && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
         }
         self.propagate();
     }
@@ -3708,7 +3865,7 @@ impl<'s, 'env> Graph<'s, 'env> {
         self.nodes[id as usize].version += 1;
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
-            if self.read_by(sub, id) & aspects != 0 && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
+            if self.reads(sub, id, aspects) && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
         }
         // Normally empty: a subscriber of a cell that was not clean is not
         // clean either.
@@ -3730,8 +3887,8 @@ impl<'s, 'env> Graph<'s, 'env> {
             _ => {}
         }
         if was != Mark::Clean { return false; }
-        if let Kind::Output(w) = node.kind { self.pending.push(w); }
-        let owner = node.owner;
+        let (tag, owner) = (node.tag, node.owner);
+        if tag == KIND_OUTPUT { let Kind::Output(w) = self.kind(id) else { unreachable!() }; self.pending.push(w); }
         if owner != NO_OWNER {
             let (driver, queue) = &mut self.maps[owner as usize];
             queue.push(id);
@@ -3812,21 +3969,9 @@ pub struct Entry<'h, 's, K, V> {
 struct EntryPlace<K> {
     keyed: *const u8,
     key: K,
-    /// The key's model cells once asked for ([`Cx::entry`]), and what they
-    /// keep, freed with the place.
+    /// The key's model cells once asked for ([`Cx::entry`]), kept in the
+    /// collection's arena.
     cells: core::cell::Cell<*const u8>,
-    owned: RefCell<Vec<Owned>>,
-}
-
-impl<K> Drop for EntryPlace<K> {
-    fn drop(&mut self) {
-        // Newest first, as a scope frees what it kept.
-        for o in core::mem::take(self.owned.get_mut()).into_iter().rev() {
-            // SAFETY: each was boxed by `Store::keep` and is dropped once;
-            // the cells pointing into them go with the collection.
-            unsafe { (o.drop)(o.ptr) }
-        }
-    }
 }
 
 
@@ -3926,10 +4071,24 @@ impl<'s, 'env> Drop for Cx<'s, 'env> {
         self.tasks.get_mut().clear();
         self.drop_scopes();
         // Newest first: a derived cell's function is dropped before its cell.
-        while let Some(owned) = self.owned.pop() {
-            // SAFETY: each entry is dropped once, with the function made
-            // for its type in `alloc`.
-            unsafe { (owned.drop)(owned.ptr) };
+        self.owned.clear();
+    }
+}
+
+#[cfg(test)]
+mod layout {
+    use core::mem::size_of;
+
+    /// What a plain cell costs in the graph: its node is 64 bytes on a
+    /// 64-bit target (a rule's sources and pointer live apart, in
+    /// `Rule`, for the nodes that run), and its edge lists are the size of
+    /// a `Vec` while holding a few edges in place.
+    #[test]
+    fn a_node_is_64_bytes() {
+        if size_of::<usize>() == 8 {
+            assert_eq!(size_of::<super::Node>(), 64);
+            assert_eq!(size_of::<super::Rule<'static, 'static>>(), 40);
+            assert_eq!(size_of::<super::edges::Edges<u32, 4>>(), 24);
         }
     }
 }
