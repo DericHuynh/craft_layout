@@ -1,0 +1,427 @@
+//! A month to pick days from, after the kit's `Calendar`, and a field that
+//! opens one, after its `DatePicker`.
+//!
+//! The calendar shows a month's weeks from the region's first weekday. Its
+//! heading opens a view of the year's months, and from there of a page of
+//! years; picking a year shows its months, picking a month its days. The
+//! arrows beside the heading go back and on a month (a year, a page of
+//! years), within the calendar's years.
+//!
+//! The keys work as a date grid does: arrows move a day or a week, Page Up
+//! and Page Down a month (a year with Shift), Home and End to the week's
+//! ends, Enter or Space picks. Days the app rules out
+//! ([`Calendar::disabled_dates`]) show but cannot be picked.
+//!
+//! It picks into an `Option<Date>`, or a range into an `Option<DateRange>`:
+//! a first pick starts the range, a second ends it (before the start, it
+//! starts again there), and a pick after a whole range starts a new one.
+
+use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use crate::a11y::{Role, State};
+use crate::intl::{Date, DatePart};
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+/// The years a page of the year view shows: five across, four down.
+const YEARS: i32 = 20;
+
+/// A span of days, from `start` to `end` (until it is picked, none).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DateRange {
+    pub start: Date,
+    pub end: Option<Date>,
+}
+
+/// What a [`Calendar`] picks into: one day, or a range of them.
+pub trait DateValue: Clone + PartialEq + 'static {
+    /// `day` picked.
+    fn pick(&mut self, day: Date);
+    /// Whether `day` is picked (a range's ends).
+    fn picked(&self, day: Date) -> bool;
+    /// Whether `day` lies within a picked range, between its ends.
+    fn between(&self, day: Date) -> bool;
+    /// Whether it is whole: a day, or a range with its end.
+    fn complete(&self) -> bool;
+    /// The day it shows first.
+    fn anchor(&self) -> Option<Date>;
+    /// It written for the region here (a date picker's field), or `None`
+    /// while nothing is picked.
+    fn written(&self) -> Option<alloc::string::String>;
+}
+
+impl DateValue for Option<Date> {
+    fn pick(&mut self, day: Date) { *self = Some(day); }
+    fn picked(&self, day: Date) -> bool { *self == Some(day) }
+    fn between(&self, _: Date) -> bool { false }
+    fn complete(&self) -> bool { self.is_some() }
+    fn anchor(&self) -> Option<Date> { *self }
+    fn written(&self) -> Option<alloc::string::String> { self.map(|d| crate::intl::date(d, crate::intl::DateStyle::Medium)) }
+}
+
+impl DateValue for Option<DateRange> {
+    fn pick(&mut self, day: Date) {
+        *self = Some(match *self {
+            Some(DateRange { start, end: None }) if day >= start => DateRange { start, end: Some(day) },
+            _ => DateRange { start: day, end: None },
+        });
+    }
+    fn picked(&self, day: Date) -> bool { self.is_some_and(|r| r.start == day || r.end == Some(day)) }
+    fn between(&self, day: Date) -> bool { self.is_some_and(|r| r.end.is_some_and(|end| day > r.start && day < end)) }
+    fn complete(&self) -> bool { self.is_some_and(|r| r.end.is_some()) }
+    fn anchor(&self) -> Option<Date> { self.map(|r| r.start) }
+    fn written(&self) -> Option<alloc::string::String> {
+        let r = (*self)?;
+        let start = crate::intl::date(r.start, crate::intl::DateStyle::Medium);
+        Some(match r.end { Some(end) => alloc::format!("{start} – {}", crate::intl::date(end, crate::intl::DateStyle::Medium)), None => alloc::format!("{start} –") })
+    }
+}
+
+/// The weeks that show `month` (a first of a month), each from
+/// `first_weekday` (0 for Monday): five or six of them, with days of the
+/// months around it to fill the first and last.
+pub(crate) fn weeks(month: Date, first_weekday: u8) -> Vec<[Date; 7]> {
+    let lead = (month.weekday() + 7 - first_weekday) % 7;
+    let start = month.add_days(-(lead as i32));
+    let days = Date::days_in_month(month.year(), month.month()) as i32;
+    let rows = (lead as i32 + days + 6) / 7;
+    (0..rows).map(|w| core::array::from_fn(|d| start.add_days(w * 7 + d as i32))).collect()
+}
+
+/// The first year of the page of years that shows `year`, within `years`
+/// (pages start at the first year).
+pub(crate) fn year_page(year: i32, years: (i32, i32)) -> i32 {
+    years.0 + (year.clamp(years.0, years.1) - years.0) / YEARS * YEARS
+}
+
+/// Which grid the calendar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarView { Day, Month, Year }
+
+/// A month to pick days from ([module docs](self)).
+pub struct Calendar<'b, V: DateValue> {
+    value: Binding<'b, V>,
+    disabled: Option<Box<dyn Fn(Date) -> bool + 'b>>,
+    years: (i32, i32),
+    on_select: Option<Box<dyn Fn(&mut Ui<'b>, &V) + 'b>>,
+    view: Option<Binding<'b, CalendarView>>,
+    month: Option<Date>,
+    name: Option<crate::rx::Text>,
+    id: Option<crate::name::NameId>,
+}
+
+impl<'b, V: DateValue> Calendar<'b, V> {
+    /// A calendar over `value`: an `Option<Date>`, or an
+    /// `Option<DateRange>` to pick ranges.
+    pub fn new(value: impl IntoBinding<'b, V>) -> Self {
+        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, view: None, month: None, name: None, id: None }
+    }
+    /// Days `f` rules out: shown, but not picked.
+    pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    /// The years it reaches, both included.
+    pub fn years(mut self, first: i32, last: i32) -> Self { self.years = (first.min(last), first.max(last)); self }
+    /// Runs `f` when a pick makes the value whole: a day, or a range's end.
+    pub fn on_select(mut self, f: impl Fn(&mut Ui<'b>, &V) + 'b) -> Self { self.on_select = Some(Box::new(f)); self }
+    /// The month it opens on when nothing is picked (else today's).
+    pub fn month(mut self, any_day: Date) -> Self { self.month = Some(any_day); self }
+    /// Which grid it shows, kept where the app says.
+    pub fn view(mut self, view: impl IntoBinding<'b, CalendarView>) -> Self { self.view = Some(view.into_binding()); self }
+}
+
+impl<'b, V: DateValue> From<Calendar<'b, V>> for View<'b> {
+    fn from(calendar: Calendar<'b, V>) -> View<'b> {
+        crate::rx::view(move |cx| calendar_view(cx, calendar))
+    }
+}
+
+/// The day a calendar opens on with nothing picked: today, as the host
+/// says; else 2000-01-01.
+fn today() -> Date {
+    crate::platform::today().or_else(|| Date::new(2000, 1, 1)).unwrap_or_else(|| unreachable!("2000-01-01 is a date"))
+}
+
+fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -> View<'b> {
+    let Calendar { value, disabled, years, on_select, view, month: opens, name, id } = calendar;
+    let value: Bound<'b, V> = cx.place(value);
+    let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
+    let off: &'b dyn Fn(Date) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: Date| false };
+    let on_select: Option<&'b dyn Fn(&mut Ui<'b>, &V)> = match on_select { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let start = cx[value].anchor().or(opens).unwrap_or_else(today);
+    // The month shown (its first), the day keys move, the years' page.
+    let month = cx.input(start.first_of_month());
+    let cursor = cx.input(start);
+    let page = cx.input(year_page(start.year(), years));
+    let first_weekday = crate::intl::first_weekday();
+    let in_years = move |d: Date| d.year() >= years.0 && d.year() <= years.1;
+    let this = cx.this();
+    let pick = move |cx: &mut Ctx, day: Date| {
+        if off(day) || !in_years(day) { return; }
+        cx[cursor] = day;
+        if day.first_of_month() != cx[month] { cx[month] = day.first_of_month(); }
+        cx[value].pick(day);
+        if cx[value].complete() && let Some(f) = on_select {
+            let now = cx[value].clone();
+            crate::rx::enter(cx, this, move |cx| f(cx, &now));
+        }
+    };
+    let colors = crate::theme::colors();
+    let shown_weeks = cx.derive(move |cx| weeks(cx[month], first_weekday));
+    // Focus follows the cursor in the grid, once it has focus.
+    let grid_focused = cx.input(false);
+    // Back and on: a month, a year, a page of years, within the years.
+    let step = move |cx: &mut Ctx, forward: bool| {
+        let sign = if forward { 1 } else { -1 };
+        match cx[view] {
+            CalendarView::Day => { let to = cx[month].add_months(sign); if in_years(to) { cx[month] = to; } }
+            CalendarView::Month => { let to = cx[month].add_months(12 * sign); if in_years(to) { cx[month] = to; } }
+            CalendarView::Year => { let to = cx[page] + YEARS * sign; if to <= years.1 && to + YEARS - 1 >= years.0 { cx[page] = to; } }
+        }
+    };
+    let can_step = move |cx: &Ctx, forward: bool| match cx[view] {
+        CalendarView::Day => in_years(cx[month].add_months(if forward { 1 } else { -1 })),
+        CalendarView::Month => in_years(cx[month].add_months(if forward { 12 } else { -12 })),
+        CalendarView::Year => if forward { cx[page] + YEARS <= years.1 } else { cx[page] > years.0 },
+    };
+    let arrow = move |forward: bool| {
+        let (icon, label) = if forward { (crate::components::IconName::ChevronRight, crate::strings::KitMessage::Next) } else { (crate::components::IconName::ChevronLeft, crate::strings::KitMessage::Previous) };
+        div().size_8().rounded_md().flex_row().items_center().justify_center().role(Role::Button).aria_label(label).focusable().cursor_pointer()
+            .when(State::Hover, move |s| s.bg(colors.accent))
+            .state(State::Disabled, move |cx| !can_step(cx, forward))
+            .style_with(move |cx, s| if can_step(cx, forward) { s } else { s.opacity(0.4) })
+            .on(crate::rx::Click, move |cx, _| step(cx, forward))
+            .child(crate::rx::icon(icon))
+    };
+    let heading = div().px_2().h_8().rounded_md().flex_row().items_center().text_sm().font_medium().role(Role::Button).focusable().cursor_pointer()
+        .when(State::Hover, move |s| s.bg(colors.accent))
+        .on(crate::rx::Click, move |cx, _| {
+            let next = match cx[view] { CalendarView::Day => CalendarView::Month, CalendarView::Month | CalendarView::Year => CalendarView::Year };
+            if next == CalendarView::Year { cx[page] = year_page(cx[month].year(), years); }
+            cx[view] = next;
+        })
+        .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(match cx[view] {
+            CalendarView::Day => crate::intl::date_part(cx[month], DatePart::MonthYear),
+            CalendarView::Month => crate::intl::date_part(cx[month], DatePart::Year),
+            CalendarView::Year => alloc::format!("{} – {}", cx[page], (cx[page] + YEARS - 1).min(years.1)),
+        }))));
+    let header = crate::rx::row().items_center().justify_between().child(arrow(false)).child(heading).child(arrow(true));
+    // The day view: weekday names over the weeks.
+    let mut names = crate::rx::row();
+    for d in 0..7 {
+        let weekday = (first_weekday + d) % 7;
+        // A day of that weekday (2024-01-01 was a Monday).
+        let sample = Date::new(2024, 1, 1).map_or(start, |m| m.add_days(weekday as i32));
+        names = names.item(div().h_8().flex_row().items_center().justify_center().text_xs().text_color(colors.muted_foreground)
+            .child(crate::rx::label(crate::strings::KitMessage::Formatted(crate::intl::date_part(sample, DatePart::Weekday)))), |it| it.flex_1());
+    }
+    // A row per week by position: its cells stay as the month turns, each
+    // following the day it shows, so a focused cell keeps focus.
+    let days = crate::rx::for_each(move |cx| 0..cx[shown_weeks].len()).row(move |w| {
+        let week = w.cx[w.item];
+        let mut row = crate::rx::row().role(Role::Row);
+        for d in 0..7 {
+            let at = move |cx: &Ctx| cx[shown_weeks].get(week).map(|w| w[d]);
+            let outside = move |cx: &Ctx| at(cx).is_none_or(|x| x.first_of_month() != cx[month]);
+            let usable = move |cx: &Ctx| at(cx).is_some_and(|x| !off(x) && in_years(x));
+            let picked = move |cx: &Ctx| at(cx).is_some_and(|x| cx[value].picked(x));
+            let between = move |cx: &Ctx| at(cx).is_some_and(|x| cx[value].between(x));
+            let me = w.cx.node_ref();
+            // The cursor's cell takes focus while the grid has it.
+            w.cx.effect(move |cx| cx[grid_focused] && at(cx) == Some(cx[cursor]), move |cx, mine| if mine && let Some(el) = cx[me] { el.focus(); });
+            let cell = div().size_9().rounded_md().flex_row().items_center().justify_center().text_sm()
+                .role(Role::Button).node_ref(me).focusable()
+                .tab_stop(move |cx| at(cx) == Some(cx[cursor]))
+                .aria_label_with(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(at(cx).map(|x| crate::intl::date(x, crate::intl::DateStyle::Full)).unwrap_or_default())))
+                .state(State::Selected, picked)
+                .state(State::Disabled, move |cx| !usable(cx))
+                .style_with(move |cx, s| {
+                    let s = if usable(cx) { s.cursor_pointer() } else { s.opacity(0.4) };
+                    let s = if outside(cx) { s.text_color(colors.muted_foreground) } else { s };
+                    if picked(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) }
+                    else if between(cx) { s.bg(colors.accent) }
+                    else { s }
+                })
+                .when(State::Hover, move |s| s.bg(colors.accent))
+                .on(crate::rx::Click, move |cx, _| if let Some(x) = at(cx) { pick(cx, x) })
+                .child(crate::rx::text(move |cx| crate::rx::Text::data(at(cx).map(|x| alloc::format!("{}", x.day())).unwrap_or_default())));
+            row = row.item(div().flex_row().justify_center().child(cell), |it| it.flex_1());
+        }
+        row.into()
+    });
+    let day_grid = crate::rx::column().role(Role::Table)
+        .on(crate::rx::Focus, move |cx, &on| cx[grid_focused] = on)
+        .on(crate::rx::FocusWithin, move |cx, &on| cx[grid_focused] = on)
+        .on(crate::rx::KeyDown, move |cx, event| {
+            use crate::events::Key;
+            let at = cx[cursor];
+            let to = match event.key {
+                Key::Left => at.add_days(-1),
+                Key::Right => at.add_days(1),
+                Key::Up => at.add_days(-7),
+                Key::Down => at.add_days(7),
+                Key::PageUp => at.add_months(if event.modifiers.shift { -12 } else { -1 }),
+                Key::PageDown => at.add_months(if event.modifiers.shift { 12 } else { 1 }),
+                Key::Home => at.add_days(-(((at.weekday() + 7 - first_weekday) % 7) as i32)),
+                Key::End => at.add_days(6 - ((at.weekday() + 7 - first_weekday) % 7) as i32),
+                Key::Enter | Key::Space => { pick(cx, at); event.stop_propagation(); return; }
+                _ => return,
+            };
+            if !in_years(to) { return; }
+            cx[cursor] = to;
+            if to.first_of_month() != cx[month] { cx[month] = to.first_of_month(); }
+            event.stop_propagation();
+        })
+        .child(names).child(days);
+    // The month view: the year's months, three across.
+    let mut months = crate::rx::column().gap_1();
+    for r in 0..4u8 {
+        let mut row = crate::rx::row().gap_1();
+        for c in 0..3u8 {
+            let m = r * 3 + c + 1;
+            let date = move |cx: &Ctx| Date::new(cx[month].year(), m, 1);
+            row = row.item(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
+                .when(State::Hover, move |s| s.bg(colors.accent))
+                .state(State::Selected, move |cx| cx[month].month() == m)
+                .style_with(move |cx, s| if cx[month].month() == m { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s })
+                .on(crate::rx::Click, move |cx, _| if let Some(d) = date(cx) { cx[month] = d; cx[view] = CalendarView::Day; })
+                .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(date(cx).map(|d| crate::intl::date_part(d, DatePart::Month { short: true })).unwrap_or_default())))), |it| it.flex_1());
+        }
+        months = months.child(row);
+    }
+    // The year view: a page of years, five across.
+    let mut year_rows = crate::rx::column().gap_1();
+    for r in 0..4 {
+        let mut row = crate::rx::row().gap_1();
+        for c in 0..5 {
+            let year = move |cx: &Ctx| cx[page] + r * 5 + c;
+            let shown = move |cx: &Ctx| year(cx) >= years.0 && year(cx) <= years.1;
+            row = row.item(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
+                .when(State::Hover, move |s| s.bg(colors.accent))
+                .state(State::Selected, move |cx| cx[month].year() == year(cx))
+                .style_with(move |cx, s| {
+                    let s = if shown(cx) { s } else { s.invisible() };
+                    if cx[month].year() == year(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s }
+                })
+                .on(crate::rx::Click, move |cx, _| {
+                    if !shown(cx) { return; }
+                    if let Some(d) = Date::new(year(cx), cx[month].month(), 1) { cx[month] = d; }
+                    cx[view] = CalendarView::Month;
+                })
+                .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{}", year(cx))))), |it| it.flex_1());
+        }
+        year_rows = year_rows.child(row);
+    }
+    let shows = move |which: CalendarView| move |cx: &Ctx, s: crate::style::StyleRefinement| if cx[view] == which { s } else { s.hidden() };
+    let mut root = crate::rx::column().gap_2().p_3().w(crate::style::px(280.0))
+        .child(header)
+        .child(day_grid.style_with(shows(CalendarView::Day)))
+        .child(months.style_with(shows(CalendarView::Month)))
+        .child(year_rows.style_with(shows(CalendarView::Year)));
+    root = root.aria_label(name.unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::Calendar)));
+    root.id = id;
+    root.into()
+}
+
+impl<'b, V: DateValue> IntoView<'b> for Calendar<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
+
+/// A field that opens a [`Calendar`], after the kit's `DatePicker`: it
+/// shows the date picked (or a placeholder), and its calendar closes once
+/// the value is whole (a day, or a range's end).
+pub struct DatePicker<'b, V: DateValue> {
+    value: Binding<'b, V>,
+    placeholder: crate::rx::Text,
+    disabled_dates: Option<Box<dyn Fn(Date) -> bool + 'b>>,
+    years: (i32, i32),
+    month: Option<Date>,
+    open: Option<Binding<'b, bool>>,
+    id: Option<crate::name::NameId>,
+}
+
+impl<'b, V: DateValue> DatePicker<'b, V> {
+    /// A field over `value`: an `Option<Date>`, or an `Option<DateRange>`.
+    pub fn new(value: impl IntoBinding<'b, V>) -> Self {
+        DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, id: None }
+    }
+    pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
+    /// Days its calendar rules out ([`Calendar::disabled_dates`]).
+    pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled_dates = Some(Box::new(f)); self }
+    /// The years its calendar reaches.
+    pub fn years(mut self, first: i32, last: i32) -> Self { self.years = (first.min(last), first.max(last)); self }
+    /// The month its calendar opens on when nothing is picked.
+    pub fn month(mut self, any_day: Date) -> Self { self.month = Some(any_day); self }
+    /// Whether its calendar is open, kept where the app says.
+    pub fn open(mut self, open: impl IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+}
+
+impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
+    fn from(picker: DatePicker<'b, V>) -> View<'b> {
+        crate::rx::view(move |cx| {
+            let DatePicker { value, placeholder, disabled_dates, years, month, open, id } = picker;
+            let value: Bound<'b, V> = cx.place(value);
+            let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
+            let off: Option<&'b dyn Fn(Date) -> bool> = match disabled_dates { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let shown = placeholder.clone();
+            let mut trigger = super::Button::new(placeholder).outline().icon(crate::components::IconName::Calendar)
+                .label_with(move |cx| match cx[value].written() { Some(w) => crate::rx::Text::from(crate::strings::KitMessage::Formatted(w)), None => shown.clone() });
+            *super::Control::id_slot(&mut trigger) = id;
+            super::Popover::new().open(open).trigger(trigger).content(move |_| {
+                let mut calendar = Calendar::new(value).years(years.0, years.1).on_select(move |cx, _| cx[open] = false);
+                if let Some(m) = month { calendar = calendar.month(m); }
+                if let Some(f) = off { calendar = calendar.disabled_dates(f); }
+                calendar.into()
+            }).into()
+        })
+    }
+}
+
+impl<'b, V: DateValue> IntoView<'b> for DatePicker<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
+
+controls! {
+    { ['b, V: DateValue] Calendar<'b, V> => id: id; label: name }
+    { ['b, V: DateValue] DatePicker<'b, V> => id: id }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(y: i32, m: u8, d: u8) -> Date { Date::new(y, m, d).unwrap() }
+
+    /// GPUI's `test_days` and `six_week_month_is_not_truncated`: August
+    /// 2025 starts on a Friday and needs six Sunday-first weeks.
+    #[test]
+    fn a_month_shows_its_weeks_from_the_first_weekday() {
+        let rows = weeks(day(2025, 8, 1), 6);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0][0], day(2025, 7, 27), "the Sunday before");
+        assert_eq!(rows[5][0], day(2025, 8, 31));
+        let rows = weeks(day(2026, 2, 1), 6);
+        assert_eq!(rows.len(), 4, "February 2026 fills four weeks exactly");
+        let monday = weeks(day(2026, 12, 1), 0);
+        assert_eq!(monday[0][0], day(2026, 11, 30), "a Monday");
+    }
+
+    /// GPUI's `range_selection_restarts_and_completes`.
+    #[test]
+    fn a_range_starts_completes_and_starts_again() {
+        let (a, b) = (day(2025, 2, 10), day(2025, 2, 12));
+        let mut range: Option<DateRange> = None;
+        range.pick(a);
+        assert!(!range.complete());
+        range.pick(b);
+        assert_eq!(range, Some(DateRange { start: a, end: Some(b) }));
+        assert!(range.between(day(2025, 2, 11)) && !range.between(b));
+        range.pick(a);
+        assert_eq!(range, Some(DateRange { start: a, end: None }), "a pick after a whole range starts again");
+        range.pick(day(2025, 2, 1));
+        assert_eq!(range, Some(DateRange { start: day(2025, 2, 1), end: None }), "before the start: it starts there");
+    }
+
+    /// GPUI's `year_page_navigation_respects_both_bounds`.
+    #[test]
+    fn year_pages_stay_within_the_years() {
+        assert_eq!(year_page(2026, (2000, 2041)), 2020);
+        assert_eq!(year_page(1990, (2000, 2041)), 2000);
+        assert_eq!(year_page(2041, (2000, 2041)), 2040);
+    }
+}

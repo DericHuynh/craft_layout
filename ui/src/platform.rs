@@ -40,6 +40,11 @@ pub trait Platform: 'static {
     fn window(&self, op: WindowOp) {
         let _ = op;
     }
+    /// Today's date where the user is, if the host knows it (a calendar
+    /// opens on it).
+    fn today(&self) -> Option<crate::intl::Date> {
+        None
+    }
     /// Who draws the window's buttons. By default it follows the OS the
     /// app was built for: the system's on macOS (at the title bar's
     /// start), none on the web, the app's elsewhere.
@@ -97,6 +102,11 @@ impl Platform for Requests {
 /// Do `op` to the window, through the host.
 pub fn window(op: WindowOp) {
     platform().window(op);
+}
+
+/// Today's date, if the host says.
+pub fn today() -> Option<crate::intl::Date> {
+    platform().today()
 }
 
 /// Who draws the window's buttons here.

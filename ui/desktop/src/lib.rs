@@ -108,6 +108,11 @@ thread_local! {
 }
 
 impl craft_ui::platform::Platform for Desktop {
+    fn today(&self) -> Option<craft_ui::intl::Date> {
+        // The UTC date: the system clock's days since 1970.
+        let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() / 86_400;
+        Some(craft_ui::intl::Date::new(1970, 1, 1)?.add_days(days as i32))
+    }
     fn window(&self, op: craft_ui::platform::WindowOp) {
         WINDOW_OPS.with(|ops| ops.borrow_mut().push(op));
     }

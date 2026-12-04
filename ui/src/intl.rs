@@ -262,6 +262,115 @@ impl Date {
     pub fn month(self) -> u8 { self.month }
 
     pub fn day(self) -> u8 { self.day }
+
+    /// How many days `month` of `year` has.
+    pub fn days_in_month(year: i32, month: u8) -> u8 {
+        match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            _ if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+            _ => 28,
+        }
+    }
+
+    /// Days since 1970-01-01 (negative before), the civil-day count.
+    fn ordinal(self) -> i64 {
+        let y = self.year as i64 - if self.month <= 2 { 1 } else { 0 };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = self.month as i64;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + self.day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    fn from_ordinal(days: i64) -> Date {
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+        let year = (yoe + era * 400 + if month <= 2 { 1 } else { 0 }) as i32;
+        Date { year, month, day }
+    }
+
+    /// Its day of the week: 0 for Monday through 6 for Sunday.
+    pub fn weekday(self) -> u8 { (self.ordinal() + 3).rem_euclid(7) as u8 }
+
+    /// `days` later (earlier when negative).
+    pub fn add_days(self, days: i32) -> Date { Date::from_ordinal(self.ordinal() + days as i64) }
+
+    /// `months` later (earlier when negative), on the same day or the
+    /// month's last when it has fewer.
+    pub fn add_months(self, months: i32) -> Date {
+        let index = self.year as i64 * 12 + (self.month as i64 - 1) + months as i64;
+        let (year, month) = (index.div_euclid(12) as i32, (index.rem_euclid(12) + 1) as u8);
+        Date { year, month, day: self.day.min(Date::days_in_month(year, month)) }
+    }
+
+    /// The first of its month.
+    pub fn first_of_month(self) -> Date { Date { day: 1, ..self } }
+
+    /// How many days after `other` it is (negative when before).
+    pub fn days_since(self, other: Date) -> i64 { self.ordinal() - other.ordinal() }
+}
+
+/// The day weeks start on for the region here, as [`Date::weekday`]
+/// counts: Sunday (6) in the United States, Monday (0) in most of Europe.
+pub fn first_weekday() -> u8 {
+    first_weekday_in(&region())
+}
+
+/// [`first_weekday`], for `region`.
+pub fn first_weekday_in(region: &Language) -> u8 {
+    use icu_calendar::types::Weekday;
+    let Ok(info) = icu_calendar::week::WeekInformation::try_new((&region.0).into()) else { return 0 };
+    match info.first_weekday {
+        Weekday::Monday => 0,
+        Weekday::Tuesday => 1,
+        Weekday::Wednesday => 2,
+        Weekday::Thursday => 3,
+        Weekday::Friday => 4,
+        Weekday::Saturday => 5,
+        Weekday::Sunday => 6,
+    }
+}
+
+/// What of a date a heading or a picker names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DatePart {
+    /// The month and year: `December 2026`.
+    MonthYear,
+    /// The month alone: `December`, or abbreviated `Dec`.
+    Month { short: bool },
+    /// The year: `2026`.
+    Year,
+    /// The day of the week, abbreviated: `Tue`.
+    Weekday,
+}
+
+/// `part` of `date`, written for the region here.
+pub fn date_part(date: Date, part: DatePart) -> String {
+    date_part_in(&region(), date, part)
+}
+
+/// [`date_part`], for `region`.
+pub fn date_part_in(region: &Language, date: Date, part: DatePart) -> String {
+    use icu_datetime::DateTimeFormatter;
+    use icu_datetime::fieldsets::{E, M, Y, YM};
+    let Ok(day) = icu_datetime::input::Date::try_new_iso(date.year, date.month, date.day) else { return alloc::format!("{:04}-{:02}", date.year, date.month) };
+    let prefs = (&region.0).into();
+    let written = match part {
+        DatePart::MonthYear => DateTimeFormatter::try_new(prefs, YM::long()).map(|f| f.format(&day).to_string()),
+        DatePart::Month { short: false } => DateTimeFormatter::try_new(prefs, M::long()).map(|f| f.format(&day).to_string()),
+        DatePart::Month { short: true } => DateTimeFormatter::try_new(prefs, M::medium()).map(|f| f.format(&day).to_string()),
+        DatePart::Year => DateTimeFormatter::try_new(prefs, Y::long()).map(|f| f.format(&day).to_string()),
+        DatePart::Weekday => DateTimeFormatter::try_new(prefs, E::short()).map(|f| f.format(&day).to_string()),
+    };
+    written.unwrap_or_else(|_| alloc::format!("{:04}-{:02}", date.year, date.month))
 }
 
 /// How much of a date is written out (ECMA-402's `dateStyle`).
@@ -448,5 +557,40 @@ impl<M: Message> Strings<M> for Negotiated<M> {
             .filter(|(_, strings)| strings.has(message))
             .find_map(|(_, strings)| strings.part(message, part))
             .or_else(|| message.english_part(part))
+    }
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use super::*;
+
+    /// GPUI's `test_days_in_month`.
+    #[test]
+    fn months_have_their_days_and_february_leaps() {
+        assert_eq!(Date::days_in_month(2026, 1), 31);
+        assert_eq!(Date::days_in_month(2026, 4), 30);
+        assert_eq!(Date::days_in_month(2026, 2), 28);
+        assert_eq!(Date::days_in_month(2024, 2), 29);
+        assert_eq!(Date::days_in_month(1900, 2), 28);
+        assert_eq!(Date::days_in_month(2000, 2), 29);
+    }
+
+    #[test]
+    fn weekdays_and_arithmetic_cross_months_and_years() {
+        let d = Date::new(2026, 12, 4).unwrap();
+        assert_eq!(d.weekday(), 4, "a Friday");
+        assert_eq!(Date::new(1970, 1, 1).unwrap().weekday(), 3, "a Thursday");
+        assert_eq!(d.add_days(28), Date::new(2027, 1, 1).unwrap());
+        assert_eq!(d.add_days(-4), Date::new(2026, 11, 30).unwrap());
+        assert_eq!(Date::new(2026, 1, 31).unwrap().add_months(1), Date::new(2026, 2, 28).unwrap(), "the month's last day");
+        assert_eq!(d.add_months(-12), Date::new(2025, 12, 4).unwrap());
+        assert_eq!(Date::new(2027, 1, 1).unwrap().days_since(d), 28);
+    }
+
+    #[test]
+    fn weeks_start_where_the_region_says() {
+        assert_eq!(first_weekday_in(&Language::parse("en-US").unwrap()), 6, "Sunday");
+        assert_eq!(first_weekday_in(&Language::parse("de-DE").unwrap()), 0, "Monday");
+        assert_eq!(date_part_in(&Language::parse("en-US").unwrap(), Date::new(2026, 12, 4).unwrap(), DatePart::MonthYear), "December 2026");
     }
 }

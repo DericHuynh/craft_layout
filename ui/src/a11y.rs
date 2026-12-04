@@ -36,6 +36,8 @@ pub enum Role in role_views {
     Radio,
     RadioGroup,
     Slider,
+    /// A number stepped up and down or typed (a time field's hour).
+    SpinButton,
     ProgressBar,
     Tab,
     TabList,
@@ -80,9 +82,9 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 40] = [
+        const ROLES: [Role; 41] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
-            Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
+            Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar,
         ];
@@ -112,6 +114,7 @@ impl Role {
             Role::Radio => "radio",
             Role::RadioGroup => "radiogroup",
             Role::Slider => "slider",
+            Role::SpinButton => "spinbutton",
             Role::ProgressBar => "progressbar",
             Role::Tab => "tab",
             Role::TabList => "tablist",

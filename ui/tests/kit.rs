@@ -3073,3 +3073,212 @@ mod settings {
         assert_eq!(node(&app, Role::Navigation).name, "Preferences");
     }
 }
+
+mod calendar {
+    //! GPUI's `Calendar` (gpui-base calendar.rs): grids, ranges and year
+    //! pages are unit tests in `rx::components::calendar`; these click and
+    //! press through it, opened on September 2026.
+    use super::*;
+    use craft_ui::intl::Date;
+
+    fn day(y: i32, m: u8, d: u8) -> Date { Date::new(y, m, d).unwrap() }
+
+    fn single(picks: Rc<std::cell::RefCell<Vec<Date>>>, disabled: bool) -> Harness {
+        Harness::rx(400.0, 500.0, move |cx| {
+            let value = cx.input(None::<Date>);
+            let p = picks.clone();
+            let mut calendar = Calendar::new(value).month(day(2026, 9, 1)).years(2000, 2041).on_select(move |_, v: &Option<Date>| p.borrow_mut().extend(*v));
+            if disabled { calendar = calendar.disabled_dates(|d| d.day() == 15); }
+            column().child(calendar).child(text(move |cx| Text::data(format!("{:?}", cx[value].map(|d| (d.year(), d.month(), d.day()))))).id(Ids::Value)).into()
+        })
+    }
+
+    fn named(app: &Harness, name: &str) -> bool { app.exists(Role::Button.labeled(name)) }
+
+    /// `calendar_items_expose_names_in_every_view`: a day is named by its
+    /// whole date.
+    #[test]
+    fn days_are_named_by_their_date_and_a_click_picks_one() {
+        let picks: Rc<std::cell::RefCell<Vec<Date>>> = Default::default();
+        let mut app = single(picks.clone(), false);
+        assert!(app.exists("September 2026"));
+        assert!(named(&app, "Monday, September 7, 2026"));
+        app.click(Role::Button.labeled("Monday, September 7, 2026"));
+        assert_eq!(shown(&app), "Some((2026, 9, 7))");
+        assert_eq!(*picks.borrow(), [day(2026, 9, 7)]);
+        let picked = app.accessibility().into_iter().find(|n| n.name == "Monday, September 7, 2026").unwrap();
+        assert_eq!(picked.selected, Some(true));
+    }
+
+    /// `disabled_date_is_rejected`.
+    #[test]
+    fn a_ruled_out_day_is_not_picked() {
+        let picks: Rc<std::cell::RefCell<Vec<Date>>> = Default::default();
+        let mut app = single(picks.clone(), true);
+        app.click(Role::Button.labeled("Tuesday, September 15, 2026"));
+        assert_eq!(shown(&app), "None");
+        assert!(picks.borrow().is_empty());
+    }
+
+    /// `month_navigation_crosses_year` and `six_week_month_is_not_truncated`.
+    #[test]
+    fn the_arrows_cross_years_and_a_month_shows_all_its_weeks() {
+        let mut app = single(Default::default(), false);
+        for _ in 0..9 { app.click(Role::Button.named(craft_ui::strings::KitMessage::Previous)); }
+        assert!(app.exists("December 2025"));
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Next));
+        assert!(app.exists("January 2026"));
+        for _ in 0..7 { app.click(Role::Button.named(craft_ui::strings::KitMessage::Next)); }
+        assert!(app.exists("August 2026"));
+        assert!(named(&app, "Monday, August 31, 2026"), "its last week shows");
+    }
+
+    /// `day_month_and_year_views_have_complete_transitions` and
+    /// `year_page_navigation_respects_both_bounds`.
+    #[test]
+    fn the_heading_opens_months_then_years_and_picks_come_back() {
+        let mut app = single(Default::default(), false);
+        app.click("September 2026");
+        assert!(app.exists("Nov") && app.exists("2026"));
+        app.click("Nov");
+        assert!(app.exists("November 2026"));
+        app.click("November 2026");
+        app.click("2026");
+        assert!(app.exists("2020 – 2039"));
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Next));
+        assert!(app.exists("2040 – 2041"), "the last page holds the last years");
+        app.click(Role::Button.named(craft_ui::strings::KitMessage::Next));
+        assert!(app.exists("2040 – 2041"), "no page past the years");
+        app.click("2041");
+        app.click("Mar");
+        assert!(app.exists("March 2041"));
+    }
+
+    /// `range_selection_restarts_and_completes` and
+    /// `activation_emits_only_for_complete_enabled_values`.
+    #[test]
+    fn a_range_takes_two_picks_and_reports_when_whole() {
+        let wholes = Rc::new(Cell::new(0));
+        let w = wholes.clone();
+        let mut app = Harness::rx(400.0, 500.0, move |cx| {
+            let value = cx.input(None::<DateRange>);
+            let w = w.clone();
+            column().child(Calendar::new(value).month(day(2025, 4, 1)).on_select(move |_, _| w.set(w.get() + 1))).into()
+        });
+        app.click(Role::Button.labeled("Friday, April 4, 2025"));
+        assert_eq!(wholes.get(), 0, "a start alone is not whole");
+        app.click(Role::Button.labeled("Tuesday, April 8, 2025"));
+        assert_eq!(wholes.get(), 1);
+        let selected: Vec<_> = app.accessibility().into_iter().filter(|n| n.selected == Some(true)).map(|n| n.name).collect();
+        assert_eq!(selected, ["Friday, April 4, 2025", "Tuesday, April 8, 2025"]);
+    }
+
+    #[test]
+    fn keys_move_the_cursor_and_pick() {
+        let mut app = single(Default::default(), false);
+        app.click(Role::Button.labeled("Monday, September 7, 2026"));
+        app.press(Key::Right);
+        assert_eq!(focused(&app).as_deref(), Some("Tuesday, September 8, 2026"));
+        app.press(Key::Down);
+        assert_eq!(focused(&app).as_deref(), Some("Tuesday, September 15, 2026"));
+        app.press(Key::PageDown);
+        assert!(app.exists("October 2026"));
+        assert_eq!(focused(&app).as_deref(), Some("Thursday, October 15, 2026"));
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "Some((2026, 10, 15))");
+    }
+}
+
+mod time_field {
+    //! GPUI's `TimeField` (time/time_field.rs).
+    use super::*;
+
+    fn field(cycle: HourCycle, precision: TimePrecision) -> Harness {
+        Harness::rx(400.0, 200.0, move |cx| {
+            let value = cx.input(None::<Time>);
+            column().p_4()
+                .child(div().w(px(240.0)).child(TimeField::new(value).hour_cycle(cycle).precision(precision).label(Text::fixed("Start")).id(Ids::Field)))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[value].map(|t| (t.hour, t.minute, t.second))))).id(Ids::Value))
+                .into()
+        })
+    }
+
+    /// `pressing_outside_the_segments_focuses_the_first_segment`.
+    #[test]
+    fn a_press_outside_the_parts_focuses_the_first_and_on_a_part_that_part() {
+        let mut app = field(HourCycle::H24, TimePrecision::Minute);
+        let at = app.bounds(Ids::Field);
+        app.click(Target::Point(at.x + at.width - 10.0, at.y + at.height / 2.0));
+        assert_eq!(focused(&app).as_deref(), Some("Hour"));
+        app.click(Role::SpinButton.named(craft_ui::strings::KitMessage::Minute));
+        assert_eq!(focused(&app).as_deref(), Some("Minute"));
+    }
+
+    #[test]
+    fn digits_fill_a_part_and_move_on_arrows_step_around() {
+        let mut app = field(HourCycle::H24, TimePrecision::Second);
+        app.click(Role::SpinButton.named(craft_ui::strings::KitMessage::Hour));
+        app.type_text("1430");
+        assert_eq!(shown(&app), "Some((14, 30, 0))");
+        assert_eq!(focused(&app).as_deref(), Some("Second"), "a full minute moves on");
+        app.press(Key::Down);
+        assert_eq!(shown(&app), "Some((14, 30, 59))", "around the bottom");
+        app.press(Key::Left);
+        app.press(Key::Up);
+        assert_eq!(shown(&app), "Some((14, 31, 59))");
+        app.type_text("7");
+        assert_eq!(shown(&app), "Some((14, 7, 59))", "a fresh part replaces");
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), "None");
+    }
+
+    /// `test_time_field_builder`: twelve hours, seconds, AM and PM.
+    #[test]
+    fn a_twelve_hour_field_has_am_and_pm() {
+        let mut app = field(HourCycle::H12, TimePrecision::Minute);
+        app.click(Role::SpinButton.named(craft_ui::strings::KitMessage::Hour));
+        app.type_text("3");
+        app.type_text("15");
+        app.press(Key::Right);
+        app.type_text("p");
+        assert_eq!(shown(&app), "Some((15, 15, 0))");
+        assert!(app.exists("PM"));
+        let hour = app.accessibility().into_iter().find(|n| n.role == Role::SpinButton && n.name == "Hour").unwrap();
+        assert_eq!(hour.value, Some([3.0, 1.0, 12.0]));
+    }
+}
+
+mod date_picker {
+    //! GPUI's `DatePicker` (time/date_picker.rs).
+    use super::*;
+    use craft_ui::intl::Date;
+
+    /// `date_display_is_stable`: the field shows the date the region's way
+    /// and its calendar closes once a day is picked.
+    #[test]
+    fn its_calendar_opens_picks_and_closes() {
+        let mut app = Harness::rx(500.0, 500.0, |cx| {
+            let value = cx.input(None::<Date>);
+            column().p_4().child(DatePicker::new(value).month(Date::new(2026, 9, 1).unwrap()).id(Ids::Field)).into()
+        });
+        assert!(app.exists("Pick a date"));
+        app.click(Ids::Field);
+        app.click(Role::Button.labeled("Monday, September 7, 2026"));
+        assert!(app.exists("Sep 7, 2026"));
+        assert!(!app.exists("September 2026"), "closed");
+    }
+
+    #[test]
+    fn a_range_closes_once_whole() {
+        let mut app = Harness::rx(500.0, 500.0, |cx| {
+            let value = cx.input(None::<DateRange>);
+            column().p_4().child(DatePicker::new(value).month(Date::new(2026, 9, 1).unwrap()).id(Ids::Field)).into()
+        });
+        app.click(Ids::Field);
+        app.click(Role::Button.labeled("Monday, September 7, 2026"));
+        assert!(app.exists("September 2026"), "a start keeps it open");
+        app.click(Role::Button.labeled("Friday, September 11, 2026"));
+        assert!(app.exists("Sep 7, 2026 – Sep 11, 2026"));
+        assert!(!app.exists("September 2026"));
+    }
+}

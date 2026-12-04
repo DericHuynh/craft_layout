@@ -163,6 +163,12 @@ pub enum ControlsMsg in controls_msg_views {
     ResizableTitle => "Resizable panels",
     ScrollTitle => "Scroll area",
     PreferencesTitle => "Settings",
+    DatesTitle => "Dates & times",
+    DatesHint => "Arrows move by day, Page keys by month.",
+    Due => "Due",
+    Trip => "Trip",
+    StartsAt => "Starts at",
+    MeetingStart => "Meeting start",
     PreferencesHint => "Search finds a setting by its name or keywords.",
     Preferences => "Preferences",
     General => "General",
@@ -269,6 +275,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(panels(cx))
         .child(scrolled())
         .child(preferences(cx))
+        .child(dates(cx))
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -465,6 +472,26 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A calendar, date pickers for a day and a range, and a time field.
+fn dates<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use craft_ui::intl::Date;
+    use rx::components::{Calendar, DatePicker, DateRange, Label, Time, TimeField};
+    let opens = Date::new(2026, 12, 1).unwrap_or_else(|| unreachable!());
+    let day = cx.input(Date::new(2026, 12, 4));
+    let due = cx.input(None::<Date>);
+    let trip = cx.input(None::<DateRange>);
+    let at = cx.input(Time::new(9, 30));
+    card()
+        .child(card_title(M::DatesTitle, caption(rx::label(M::DatesHint))))
+        .child(rx::row().gap_6().flex_wrap().items_start()
+            .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).child(Calendar::new(day).month(opens)))
+            .child(rx::column().gap_3()
+                .child(rx::column().gap_1().child(Label::new(M::Due)).child(DatePicker::new(due).month(opens)))
+                .child(rx::column().gap_1().child(Label::new(M::Trip)).child(DatePicker::new(trip).month(opens)))
+                .child(rx::column().gap_1().child(Label::new(M::StartsAt)).child(TimeField::new(at).label(M::MeetingStart)))))
+}
+
 /// A settings screen with pages, groups and a search.
 fn preferences<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};

@@ -151,6 +151,8 @@ pub(crate) struct Semantics<'b> {
     pub(crate) value: Option<Box<dyn Fn(&Ctx) -> Option<[f32; 3]> + 'b>>,
     /// Its value as text, for assistive technology.
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx) -> super::Text + 'b>>,
+    /// Its name, following cells (`aria_label_with`).
+    pub(crate) label_rule: Option<Box<dyn Fn(&Ctx) -> super::Text + 'b>>,
 }
 
 /// Being an overlay or a focus scope: where it is placed, what dismisses it, when it is inert. An element has this part only when one of its builders set
@@ -505,6 +507,14 @@ impl<'b> Element<'b> {
         if let Some((key, _)) = label.message_parts() { self.semantics_part().label_message = Some(key); }
         self.semantics_part().label = Some(label.into_words());
         self
+    }
+    /// Its accessible name following cells: an element whose content
+    /// stands for something that changes (a calendar's day as the month
+    /// turns).
+    pub fn aria_label_with<T: Into<super::Text>>(self, f: impl Fn(&Ctx) -> T + 'b) -> Self {
+        let mut this = self;
+        this.semantics_part().label_rule = Some(Box::new(move |cx| f(cx).into()));
+        this
     }
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).

@@ -1248,6 +1248,21 @@ pub enum KitMessage in kit_message_views {
     CloseWindow => "Close window",
     /// A handle between resizable panels.
     ResizeHandle => "Resize",
+    /// A calendar's name.
+    Calendar => "Calendar",
+    /// A date picker's field while nothing is picked.
+    PickDate => "Pick a date",
+    /// A time field's parts.
+    Hour => "Hour",
+    Minute => "Minute",
+    Second => "Second",
+    Period => "AM or PM",
+    /// Before and after noon, in a twelve-hour time.
+    Am => "AM",
+    Pm => "PM",
+    /// Text written for the region (a date, a month's name): data,
+    /// through a message.
+    Formatted(String) => "{0}",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

@@ -1012,6 +1012,8 @@ pub(crate) enum Command {
     Value(El, Option<[f32; 3]>),
     /// The value as text, for assistive technology.
     ValueText(El, ElementText),
+    /// The accessible name, and the message it came from.
+    Label(El, ElementText, Option<crate::name::NameId>),
     /// Whether Tab stops at a focusable element.
     TabStop(El, bool),
     /// Whether an element is inert (leaving): see `Node::inert`.
@@ -1055,6 +1057,13 @@ impl Graph {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
                     self.focus.modals.push((el, self.focus.focused, visible, trap));
                     self.focus.modal_focus = Some((el, visible));
+                }
+                Command::Label(el, text, key) => {
+                    if let Some(data) = self.data_mut(el) {
+                        let semantics = data.extra_mut().semantics.get_or_insert_with(Default::default);
+                        semantics.label = Some(text);
+                        semantics.label_message = key;
+                    }
                 }
                 Command::ValueText(el, text) => {
                     if let Some(data) = self.data_mut(el) {

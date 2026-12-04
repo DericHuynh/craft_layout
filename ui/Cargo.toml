@@ -55,6 +55,7 @@ icu_plurals = "2.4"
 icu_decimal = "2.4"
 icu_datetime = "2.4"
 icu_list = "2.4"
+icu_calendar = "2.4"
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 
 [dev-dependencies]

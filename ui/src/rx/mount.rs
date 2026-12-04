@@ -90,7 +90,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             } else {
                 reactive
             };
-            let Semantics { role, label, label_message, description, live, href, value, value_text } = semantics.map(|p| *p).unwrap_or_default();
+            let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas } = drawing.map(|p| *p).unwrap_or_default();
@@ -333,6 +333,13 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // After the semantics above, which it fills in.
             if let Some(f) = value {
                 cx.rule_effect(move |cx| f(cx), move |_, v| graph::send(Command::Value(el, v)));
+            }
+            if let Some(f) = label_rule {
+                let f = super::context::rule(f);
+                cx.rule_effect(move |cx| f(cx), move |_, text| {
+                    let key = text.message_parts().map(|(key, _)| key);
+                    graph::send(Command::Label(el, crate::graph::ElementText::Owned(text.into_words()), key));
+                });
             }
             if let Some(f) = value_text {
                 let f = super::context::rule(f);

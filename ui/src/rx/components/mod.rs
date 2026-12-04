@@ -207,6 +207,7 @@ impl<'b> Ui<'b> {
 
 mod bars;
 mod button;
+mod calendar;
 mod command;
 mod display;
 mod entry;
@@ -219,10 +220,12 @@ mod resizable;
 mod scroll_area;
 mod settings;
 mod sidebar;
+mod time_field;
 mod title_bar;
 mod tree;
 pub use bars::*;
 pub use button::*;
+pub use calendar::{Calendar, CalendarView, DatePicker, DateRange, DateValue};
 pub use command::{Command, CommandPalette};
 pub use display::*;
 pub use entry::*;
@@ -236,6 +239,7 @@ pub use resizable::{Resizable, ResizablePanel};
 pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
 pub use sidebar::{Sidebar, SidebarGroup, SidebarItem};
+pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
 pub use tree::{Tree, TreeItem};
 
