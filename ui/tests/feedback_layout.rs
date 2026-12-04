@@ -185,7 +185,7 @@ fn row37_narrowing_to_one_pane_keeps_the_draft() {
     let mut app = Harness::rx(900.0, 500.0, |cx| {
         let draft = cx.input(String::new());
         craft_ui::rx::row().container(Pane::Window).size_full()
-            .child(column().id(Ids::Pane(0)).w(px(260.0)).child(Text::fixed("Rooms")).when_container(Pane::Window.width_below(700.0), |s| s.hidden()))
+            .child(column().id(Ids::Pane(0)).w(px(260.0)).child(Text::fixed("Rooms")).when(Pane::Window.width_below(700.0), |s| s.hidden()))
             .item(column().id(Ids::Pane(1)).child(Text::fixed("Conversation")).child(TextInput::new(draft).id(Ids::Draft)), |it| it.flex_1())
             .into()
     });

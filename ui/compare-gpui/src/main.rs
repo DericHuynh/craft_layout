@@ -84,7 +84,7 @@ mod craft {
                             .justify_center()
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
-                            .hover(|s| s.bg(rgb(0xe4e4e7)))
+                            .when(State::Hover, |s| s.bg(rgb(0xe4e4e7)))
                             .child(label(Text::fixed("-")))
                             .on(Click, move |_, _| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
                     )
@@ -98,7 +98,7 @@ mod craft {
                             .justify_center()
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
-                            .hover(|s| s.bg(rgb(0xe4e4e7)))
+                            .when(State::Hover, |s| s.bg(rgb(0xe4e4e7)))
                             .child(label(Text::fixed("+")))
                             .on(Click, move |_, _| bump()),
                     ),

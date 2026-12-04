@@ -18,7 +18,7 @@ pub fn sidebar<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> Element<'b> {
         let mut item = row()
             .id(Ids::Nav(screen))
             .refine_style(nav_style())
-            .hover(|s| s.bg(ColorToken::Accent))
+            .when(State::Hover, |s| s.bg(ColorToken::Accent))
             .style_with(move |cx, s| if Screen::of(cx[store.route]) == screen { s.bg(ColorToken::Secondary).font_semibold() } else { s })
             .on(Click, move |cx, _| go(cx, store, to))
             .item(label(Text::data(text)), |it| it.flex_1());

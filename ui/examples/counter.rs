@@ -31,8 +31,8 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
             .justify_center()
             .rounded_md()
             .bg(colors().secondary)
-            .hover(|s| s.bg(colors().secondary_hover))
-            .active(|s| s.bg(colors().secondary_active))
+            .when(State::Hover, |s| s.bg(colors().secondary_hover))
+            .when(State::Pressed, |s| s.bg(colors().secondary_active))
             .child(label(Text::data(name)))
             .on(Click, move |cx, _| cx[count] += delta)
     };

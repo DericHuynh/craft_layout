@@ -1751,7 +1751,7 @@ mod focus_within {
     fn a_hidden_row_action_shows_while_focus_is_inside() {
         let mut app = Harness::rx(400.0, 200.0, |_| {
             column()
-                .child(row().group(Row::Row).child(div().id(Within::Reveal).opacity(0.0).group_hover(Row::Row, |s| s.opacity(1.0)).group_focus_within(Row::Row, |s| s.opacity(1.0)).child(Button::new(Text::fixed("Delete")).id(Within::Action))))
+                .child(row().group(Row::Row).child(div().id(Within::Reveal).opacity(0.0).when(State::group(Row::Row, State::Hover), |s| s.opacity(1.0)).when(State::group(Row::Row, State::FocusWithin), |s| s.opacity(1.0)).child(Button::new(Text::fixed("Delete")).id(Within::Action))))
                 .child(Button::new(Text::fixed("Elsewhere")).id(Within::Other))
                 .into()
         });

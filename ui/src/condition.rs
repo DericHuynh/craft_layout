@@ -1,5 +1,7 @@
-//! Conditions a style can depend on (`STYLING.md` §4.2): one general
-//! method, `when_state(condition, f)`, over keys rather than strings.
+//! Conditions a style can depend on (`STYLING.md` §4.2): one method,
+//! `.when(condition, |s| ..)`, over keys rather than strings, and
+//! conditions combine with `&`, `|` and `!`
+//! (`.when(State::Hover & env::Pref(Pref::Dark), |s| ..)`).
 //!
 //! - the element's own state: `State::Hover`, `State::Checked`, an app's
 //!   own `Names<kind::State>`;
@@ -7,9 +9,17 @@
 //!   `State::peer(Field::Email, State::Invalid)`;
 //! - its subtree's: `State::has(State::Invalid)` (in that state, or any
 //!   descendant is), kept incrementally by the graph;
-//! - a preference: `when_pref(Pref::ReducedMotion, …)`, or an app's own
-//!   (`when_pref(Density::Compact, …)`);
-//! - a container's size: `when_container(Pane::Sidebar.width_below(240.0), …)`.
+//! - a preference: `env::Pref(Pref::ReducedMotion)`, or an app's own
+//!   (`env::Pref(Density::Compact)`);
+//! - a container's size: `Pane::Sidebar.width_below(240.0)`;
+//! - a value now: `true`/`false` (applied while it is built), or a rule
+//!   over cells (`rule(move |cx| cx[selected] == id)`), which runs as the
+//!   element's own rule.
+//!
+//! The element's own interaction states (hover, pressed, focus) stay the
+//! engine's: a hover costs no rule run. `State::Hover` and
+//! `State::Pressed` hold only while the element is enabled (a disabled
+//! control gives no pointer feedback).
 //!
 //! **Resolution order**, last wins:
 //! 1. the defaults;
@@ -23,9 +33,7 @@
 //! 5. conditions, in the order they were declared;
 //! 6. transitions, interpolating towards the result.
 //!
-//! The named builders (`hover`, `active`, `focus`, `focus_within`,
-//! `group_hover`, …) declare conditions. The inspector lists each layer
-//! and what it sets (`Harness::inspect`).
+//! The inspector lists each layer and what it sets (`Harness::inspect`).
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -34,9 +42,70 @@ use crate::a11y::State;
 use crate::name::{Names, kind, NameId};
 use core::cell::RefCell;
 
-/// When a style applies.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Condition(pub(crate) Kind);
+/// When a style applies: a state, a preference, a container's size, a
+/// layout fact, or these combined (`&`, `|`, `!`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Condition(pub(crate) Expr);
+
+/// A condition as the graph evaluates it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Expr {
+    Term(Kind),
+    And(Rc<(Expr, Expr)>),
+    Or(Rc<(Expr, Expr)>),
+    Not(Rc<Expr>),
+}
+
+impl Expr {
+    /// Its terms, each once.
+    pub(crate) fn terms(&self, out: &mut Vec<Kind>) {
+        match self {
+            Expr::Term(kind) => out.push(*kind),
+            Expr::And(pair) | Expr::Or(pair) => { pair.0.terms(out); pair.1.terms(out); }
+            Expr::Not(inner) => inner.terms(out),
+        }
+    }
+}
+
+impl Condition {
+    fn term(kind: Kind) -> Condition { Condition(Expr::Term(kind)) }
+
+    /// Its terms.
+    pub(crate) fn terms(&self) -> Vec<Kind> { let mut out = Vec::new(); self.0.terms(&mut out); out }
+}
+
+impl<R: Into<Condition>> core::ops::BitAnd<R> for Condition {
+    type Output = Condition;
+    /// Both hold.
+    fn bitand(self, other: R) -> Condition { Condition(Expr::And(Rc::new((self.0, other.into().0)))) }
+}
+
+impl<R: Into<Condition>> core::ops::BitOr<R> for Condition {
+    type Output = Condition;
+    /// Either holds.
+    fn bitor(self, other: R) -> Condition { Condition(Expr::Or(Rc::new((self.0, other.into().0)))) }
+}
+
+impl core::ops::Not for Condition {
+    type Output = Condition;
+    /// It does not hold.
+    fn not(self) -> Condition { Condition(Expr::Not(Rc::new(self.0))) }
+}
+
+impl<R: Into<Condition>> core::ops::BitAnd<R> for State {
+    type Output = Condition;
+    fn bitand(self, other: R) -> Condition { Condition::from(self) & other }
+}
+
+impl<R: Into<Condition>> core::ops::BitOr<R> for State {
+    type Output = Condition;
+    fn bitor(self, other: R) -> Condition { Condition::from(self) | other }
+}
+
+impl core::ops::Not for State {
+    type Output = Condition;
+    fn not(self) -> Condition { !Condition::from(self) }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
@@ -62,14 +131,21 @@ pub(crate) enum Kind {
 }
 
 impl<K: Names<kind::State>> From<K> for Condition {
+    /// The element in state `key`; hovered and pressed only while enabled.
     fn from(key: K) -> Self {
-        Condition(Kind::Own(state_bit(&key)))
+        let bit = state_bit(&key);
+        if bit == crate::graph::HOVER || bit == crate::graph::ACTIVE { Condition::term(Kind::OwnEnabled(bit)) } else { Condition::term(Kind::Own(bit)) }
     }
+}
+
+impl<K: Names<kind::Pref>> From<crate::env::Pref<K>> for Condition {
+    /// Preference `K` is on.
+    fn from(pref: crate::env::Pref<K>) -> Self { Condition::pref(pref.0) }
 }
 
 impl From<Fact> for Condition {
     fn from(fact: Fact) -> Self {
-        Condition(Kind::Fact(fact))
+        Condition::term(Kind::Fact(fact))
     }
 }
 
@@ -92,7 +168,7 @@ pub enum Fact in fact_views {
 
 impl From<ContainerQuery> for Condition {
     fn from(query: ContainerQuery) -> Self {
-        Condition(Kind::Container { name: query.name, horizontal: query.horizontal, below: query.below, px: query.px })
+        Condition::term(Kind::Container { name: query.name, horizontal: query.horizontal, below: query.below, px: query.px })
     }
 }
 
@@ -100,19 +176,21 @@ impl State {
     /// `state` on the nearest ancestor in group `group` (Tailwind's
     /// `group-hover:` and friends).
     pub fn group(group: impl Names<kind::Group>, state: impl Names<kind::State>) -> Condition {
-        Condition(Kind::Group(crate::name::intern(&group), state_bit(&state)))
+        let bit = state_bit(&state);
+        Condition::term(Kind::Group(crate::name::intern(&group), bit))
     }
 
     /// `state` on the nearest earlier sibling named as peer `peer`
     /// (`.peer(Field::Email)`), or an ancestor's earlier sibling.
     pub fn peer(peer: impl Names<kind::Peer>, state: impl Names<kind::State>) -> Condition {
-        Condition(Kind::Peer(crate::name::intern(&peer), state_bit(&state)))
+        let bit = state_bit(&state);
+        Condition::term(Kind::Peer(crate::name::intern(&peer), bit))
     }
 
     /// The element is in `state`, or any descendant is: `:has()`, for
     /// states. The graph keeps it as states change.
     pub fn has(state: impl Names<kind::State>) -> Condition {
-        Condition(Kind::Has(state_bit(&state)))
+        Condition::term(Kind::Has(state_bit(&state)))
     }
 }
 
@@ -120,22 +198,49 @@ impl Condition {
     /// Whether it reads only its own element's state: it can change only
     /// when that element's state does.
     pub(crate) fn own_only(&self) -> bool {
-        matches!(self.0, Kind::Own(_) | Kind::OwnEnabled(_))
+        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::OwnEnabled(_)))
     }
 
     /// A preference is on (`env::set(env::Pref(key), on)`).
     pub fn pref(key: impl Names<kind::Pref>) -> Condition {
-        Condition(Kind::Pref(pref_signal(&key).0))
+        Condition::term(Kind::Pref(pref_signal(&key).0))
     }
 
     /// Whether it holds for `el`, whose own state signal reads `own`.
     /// Tracked: the style follows what it read.
-    pub(crate) fn holds(&self, el: crate::graph::El, own: u64) -> bool {
+    pub(crate) fn holds(&self, el: crate::graph::El, own: u64) -> bool { self.0.holds(el, own) }
+
+    /// How the inspector names it.
+    pub(crate) fn describe(&self) -> String { self.0.describe() }
+}
+
+impl Expr {
+    fn holds(&self, el: crate::graph::El, own: u64) -> bool {
+        match self {
+            Expr::Term(kind) => kind.holds(el, own),
+            Expr::And(pair) => pair.0.holds(el, own) && pair.1.holds(el, own),
+            Expr::Or(pair) => pair.0.holds(el, own) || pair.1.holds(el, own),
+            Expr::Not(inner) => !inner.holds(el, own),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Expr::Term(kind) => kind.describe(),
+            Expr::And(pair) => alloc::format!("({} and {})", pair.0.describe(), pair.1.describe()),
+            Expr::Or(pair) => alloc::format!("({} or {})", pair.0.describe(), pair.1.describe()),
+            Expr::Not(inner) => alloc::format!("not {}", inner.describe()),
+        }
+    }
+}
+
+impl Kind {
+    fn holds(&self, el: crate::graph::El, own: u64) -> bool {
         use crate::graph;
         let state_of = |el: Option<crate::graph::El>| {
             el.and_then(|el| graph::with(|graph| graph.state_word(el))).unwrap_or(0)
         };
-        match self.0 {
+        match *self {
             Kind::Own(bit) => own as u32 & bit != 0,
             Kind::OwnEnabled(bit) => own as u32 & bit != 0 && own as u32 & crate::graph::DISABLED == 0,
             Kind::Has(bit) => (own >> 32) as u32 & bit != 0,
@@ -166,9 +271,8 @@ impl Condition {
     }
 
 
-    /// How the inspector names it.
-    pub(crate) fn describe(&self) -> String {
-        match self.0 {
+    fn describe(&self) -> String {
+        match *self {
             Kind::Own(bit) => state_name(bit),
             Kind::OwnEnabled(bit) => state_name(bit),
             Kind::Has(bit) => alloc::format!("has {}", state_name(bit)),
@@ -240,7 +344,7 @@ struct PrefSlot {
 
 crate::open_enum! {
 /// The kit's preferences, set by the host (on the web, from media
-/// queries): conditions for `when_pref`.
+/// queries): conditions for `.when(env::Pref(key), ..)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pref in pref_views {
     Dark,
@@ -348,4 +452,39 @@ pub(crate) fn recording_layers() -> bool {
 /// Bumped whenever a preference changes (`env::set(env::Pref(..), ..)`).
 pub(crate) fn pref_epoch() -> u64 {
     PREF_EPOCH.with(core::cell::Cell::get)
+}
+
+/// What `.when` takes: a [`Condition`] (states, preferences, containers,
+/// layout facts, combined), a `bool` (applied while the element is built),
+/// or a [`rule`] over cells (run as the element's own rule).
+pub trait When<'b> {
+    #[doc(hidden)]
+    fn apply(self, element: crate::rx::Element<'b>, style: crate::style::StyleRefinement) -> crate::rx::Element<'b>;
+}
+
+impl<'b, C: Into<Condition>> When<'b> for C {
+    fn apply(self, element: crate::rx::Element<'b>, style: crate::style::StyleRefinement) -> crate::rx::Element<'b> { element.add_condition(self.into(), style) }
+}
+
+impl<'b> When<'b> for bool {
+    /// Applied now when `true`, as part of the element's own style.
+    fn apply(self, mut element: crate::rx::Element<'b>, style: crate::style::StyleRefinement) -> crate::rx::Element<'b> {
+        if self { element.style.refine(&style); }
+        element
+    }
+}
+
+/// A condition over cells, for `.when`: `rule(move |cx| cx[selected] == id)`.
+/// It runs as the element's own rule; the graph's states are cheaper where
+/// one says it (`State::Selected`).
+pub struct Rule<F>(F);
+
+/// A condition over cells ([`Rule`]).
+pub fn rule<F: Fn(&crate::rx::Ctx) -> bool>(f: F) -> Rule<F> { Rule(f) }
+
+impl<'b, F: Fn(&crate::rx::Ctx) -> bool + 'b> When<'b> for Rule<F> {
+    fn apply(self, element: crate::rx::Element<'b>, style: crate::style::StyleRefinement) -> crate::rx::Element<'b> {
+        let holds = self.0;
+        element.style_with(move |cx, mut s| { if holds(cx) { s.refine(&style); } s })
+    }
 }

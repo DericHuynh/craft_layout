@@ -192,7 +192,7 @@ fn text_has_its_final_size_on_the_first_frame() {
 fn hover_restyles_only_the_hovered_element() {
     let mut app = Harness::rx(400.0, 300.0, |_| {
         column()
-            .child(column().id(Ids::A).w_16().h_8().bg(rgb(0x0000ff)).hover(|s| s.bg(rgb(0xff0000))))
+            .child(column().id(Ids::A).w_16().h_8().bg(rgb(0x0000ff)).when(State::Hover, |s| s.bg(rgb(0xff0000))))
             .child(column().id(Ids::B).w_16().h_8().bg(rgb(0x00ff00))).into()
     });
     app.frame();

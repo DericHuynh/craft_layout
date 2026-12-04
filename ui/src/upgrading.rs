@@ -72,6 +72,23 @@
 //! });
 //! ```
 //!
+//! ## Element styles under conditions are `.when(condition, ..)`
+//!
+//! | Before | After |
+//! |---|---|
+//! | `.hover(f)`, `.focus(f)`, `.active(f)` | `.when(State::Hover, f)`, `.when(State::Focus, f)`, `.when(State::Pressed, f)` |
+//! | `.when_state(c, f)`, `.when_container(q, f)` | `.when(c, f)`, `.when(q, f)` |
+//! | `.group_hover(g, f)` (`_focus_within`, `_active`) | `.when(State::group(g, State::Hover), f)` |
+//! | `.when_pref(key, f)` | `.when(env::Pref(key), f)` |
+//! | `.when(flag, \|e\| e.child(..))` on an element | an `if`: an element's `.when` takes a condition and a style |
+//!
+//! Conditions combine: `.when(State::Hover & env::Pref(Pref::Dark), f)`,
+//! `!State::Disabled`, `a | b`. `.when(rule(move |cx| cx[selected] == id), f)`
+//! is a condition over cells (it runs as the element's own rule), and
+//! `.when(true, f)` applies `f` while the element is built. `State::Hover`
+//! and `State::Pressed` hold only while the element is enabled, as
+//! `.hover` and `.active` did.
+//!
 //! ## Element events are `.on(event, ..)`
 //!
 //! An element hears every event through one method; the event says what

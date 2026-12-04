@@ -55,8 +55,8 @@ fn hover_wins_over_a_condition_written_after_it() {
         column()
             .child(column().id(Ids::Card).w(px(50.0)).h(px(50.0))
                 .bg(rgb(0x0000ff))
-                .hover(|s| s.bg(rgb(0xff0000)))
-                .when_pref(Density::Compact, |s| s.bg(rgb(0x00ff00))))
+                .when(State::Hover, |s| s.bg(rgb(0xff0000)))
+                .when(env::Pref(Density::Compact), |s| s.bg(rgb(0x00ff00))))
             .into()
     });
     let fill = |app: &Harness| {
@@ -85,7 +85,7 @@ fn focus_and_computed_style_are_answers() {
     let mut app = Harness::rx(300.0, 100.0, |_| {
         row()
             .child(Button::new(Text::fixed("A")).id(Field::A))
-            .child(column().id(Field::B).focusable().w(px(40.0)).h(px(20.0)).bg(rgb(0x0000ff)).focus(|s| s.bg(rgb(0xff0000))))
+            .child(column().id(Field::B).focusable().w(px(40.0)).h(px(20.0)).bg(rgb(0x0000ff)).when(State::Focus, |s| s.bg(rgb(0xff0000))))
             .into()
     });
     assert!(!app.is_focused(Field::A) && !app.is_focused(Field::B));

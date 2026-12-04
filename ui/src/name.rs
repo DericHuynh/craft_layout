@@ -62,9 +62,9 @@ pub mod kind {
     /// An element's id: the segments of its [`Id`](super::Id) path.
     pub enum Id {}
     /// A group: descendants style themselves by the group's hover and press
-    /// (`group_hover(Card::Row, …)`).
+    /// (`.when(State::group(Card::Row, State::Hover), …)`).
     pub enum Group {}
-    /// A state an element can be in, for styles to ask about (`when_state`):
+    /// A state an element can be in, for styles to ask about (`.when(state, ..)`):
     /// the kit's [`State`](crate::a11y::State), or an app's own
     /// (`enum Drop { Over }`, set with `.state(Drop::Over, hovering)`).
     pub enum State {}
@@ -74,7 +74,7 @@ pub mod kind {
     /// which is chosen at a time.
     pub enum Pref {}
     /// A container: elements inside style themselves by its size
-    /// (`when_container(Sidebar::Nav.width_below(240.0), …)`).
+    /// (`.when(Sidebar::Nav.width_below(240.0), …)`).
     pub enum Container {}
     /// A named grid area (`GridAreas`, `.area(key)`).
     pub enum Area {}

@@ -172,10 +172,10 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // Which conditions hold, a bit each: the frame writes it after
             // each layout, from the graph's state.
             let holding: Option<&'b Input<'static, u64>> = if conditions.is_empty() { None } else {
-                if conditions.iter().any(|(c, _)| matches!(c.0, crate::condition::Kind::Has(_))) { graph::with(|graph| graph.watch_has(el)); }
+                if conditions.iter().any(|(c, _)| c.terms().iter().any(|k| matches!(k, crate::condition::Kind::Has(_)))) { graph::with(|graph| graph.watch_has(el)); }
                 let cell = cx.input(0u64);
                 let id = cx.handler(move |cx, bits: &u64| if cx[cell] != *bits { cx[cell] = *bits });
-                let tests: Rc<[crate::condition::Condition]> = conditions.iter().map(|(c, _)| *c).collect();
+                let tests: Rc<[crate::condition::Condition]> = conditions.iter().map(|(c, _)| c.clone()).collect();
                 track(cx, el, Output::Conditions(id, tests, None));
                 Some(cell)
             };

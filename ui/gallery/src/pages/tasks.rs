@@ -199,7 +199,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
         .px_2()
         .py_2()
         .rounded_md()
-        .hover(|s| s.bg(colors().accent))
+        .when(State::Hover, |s| s.bg(colors().accent))
         .on(Hover, move |cx, &on| cx[hovered] = on)
         .child(
             rx::button()

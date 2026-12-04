@@ -103,8 +103,8 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
         .border_b_1()
         .border_color(Sides::ALL, colors().border)
         .py_3()
-        .when_pref(Density::Compact, |s| s.py_1())
-        .hover(|s| s.bg(colors().list_hover))
+        .when(env::Pref(Density::Compact), |s| s.py_1())
+        .when(State::Hover, |s| s.bg(colors().list_hover))
         .child(
             rx::row().items_center()
                 .gap_3()

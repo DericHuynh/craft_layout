@@ -556,7 +556,7 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
         .into());
     let line = rx::row().id(Ds::Layer(id as usize)).items_center().gap_2().pr_1().rounded_md().cursor_pointer().text_sm()
         .pl(px(8.0 + 14.0 * depth as f32))
-        .hover(|st| st.bg(colors().accent))
+        .when(State::Hover, |st| st.bg(colors().accent))
         .style_with(move |cx, st| { env.bump(1); if is_selected(cx, env, id) { st.bg(colors().accent).font_medium() } else { st } })
         .on(Click, move |cx, _| cx[env.doc.selected] = id)
         .on(Hover, move |cx, &on| {

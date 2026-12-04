@@ -78,7 +78,7 @@ const STATE_CHANGES_LISTED: usize = 32;
 pub type El = NodeId;
 
 /// State bits (`crate::a11y::State`): what an element is in, for styles
-/// (`when_state`) and, for the semantic ones, assistive technology.
+/// (`.when(state, ..)`) and, for the semantic ones, assistive technology.
 pub(crate) const HOVER: u32 = 1;
 pub(crate) const ACTIVE: u32 = 2;
 pub(crate) const FOCUS: u32 = 4;

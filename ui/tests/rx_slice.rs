@@ -162,7 +162,7 @@ fn hover_focus_and_active_styles_follow_the_pointer_and_focus() {
     let mut app = Harness::rx(400.0, 300.0, |_| craft_ui::rx::column().id(States::Root).child(craft_ui::rx::view(|_| {
         div()
             .child(div().id(States::Card).w(px(50.0)).h(px(20.0)).focusable()
-                .hover(|s| s.w(px(80.0))).focus(|s| s.h(px(30.0))))
+                .when(State::Hover, |s| s.w(px(80.0))).when(State::Focus, |s| s.h(px(30.0))))
             .child(div().id(States::Other).w(px(20.0)).h(px(20.0)).focusable())
             .into()
     })).into());
@@ -366,7 +366,7 @@ fn a_style_follows_a_preference() {
     let mut app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Prefs::Root).items_start().child(craft_ui::rx::view(|cx| {
         let compact = cx.input(false);
         div()
-            .child(div().id(Prefs::Row).h(px(40.0)).w(px(100.0)).when_pref(Density::Compact, |s| s.h(px(24.0))))
+            .child(div().id(Prefs::Row).h(px(40.0)).w(px(100.0)).when(env::Pref(Density::Compact), |s| s.h(px(24.0))))
             .child(rx::components::Button::new(Text::fixed("density")).id(Prefs::Toggle).on_click(move |cx| {
                 cx[compact] = !cx[compact];
                 env::set(env::Pref(Density::Compact), cx[compact]);
@@ -534,10 +534,10 @@ fn conditions_follow_a_groups_hover_and_a_containers_width() {
         let wide = cx.input(true);
         div()
             .child(rx::row().id(Cond::Row).group(G::Row).w(px(200.0)).h(px(30.0))
-                .child(div().id(Cond::Delete).w(px(20.0)).h(px(20.0)).bg(rgb(0xff0000)).opacity(0.0).group_hover(G::Row, |s| s.opacity(1.0))))
+                .child(div().id(Cond::Delete).w(px(20.0)).h(px(20.0)).bg(rgb(0xff0000)).opacity(0.0).when(State::group(G::Row, State::Hover), |s| s.opacity(1.0))))
             .child(div().id(Cond::Away).w(px(20.0)).h(px(20.0)))
             .child(div().container(Pane::Main).style_with(move |cx, s| s.w(px(if cx[wide] { 300.0 } else { 100.0 })))
-                .child(div().id(Cond::Box).h(px(10.0)).w(px(10.0)).when_container(AnyContainer.width_at_least(200.0), |s| s.w(px(50.0)))))
+                .child(div().id(Cond::Box).h(px(10.0)).w(px(10.0)).when(AnyContainer.width_at_least(200.0), |s| s.w(px(50.0)))))
             .child(rx::components::Button::new(Text::fixed("narrow")).id(Cond::Wide).on_click(move |cx| cx[wide] = false))
             .into()
     })).into());

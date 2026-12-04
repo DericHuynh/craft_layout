@@ -911,6 +911,16 @@ framework is never half-moved:
    events keep their layer path: a menu click bubbling to its trigger
    would toggle the menu). The 15 `on_*` element methods are gone, every
    caller migrated; components keep their own callbacks.
+   *9b done 2026-12-04:* `.when(condition, |s| ..)` over the `When` trait:
+   a `Condition` (now an expression the frame evaluates: terms combined
+   with `&`, `|`, `!`, including on `State` directly), a `bool` (applied
+   while built) or `rule(|cx| ..)` (run as the element's own reactive
+   style; it does not combine with graph conditions). `env::Pref(key)` is
+   a condition. `State::Hover`/`State::Pressed` hold only while enabled.
+   `hover`, `focus`, `active`, `when_state`, `when_container`,
+   `when_pref` and the three `group_*` methods are gone, callers
+   migrated. `style_with` keeps its name: `.style(..)` would shadow
+   `Styled::style`, the builder trait's own accessor.
 10. **Cells by value and one reactive surface** (3.9): engine work in
     craft_reactive with its fuzzers and Miri, keeping compile-time
     lifetimes with one `'ui` for a tree.

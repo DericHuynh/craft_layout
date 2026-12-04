@@ -176,7 +176,7 @@ fn row13_selected_text_stays_readable_across_mixed_themes() {
 fn row10_a_hover_rule_stays_with_its_component() {
     fn chip<'b>(i: u8, hover: bool) -> View<'b> {
         let c = column().id(Ids::Hover(i)).w(px(80.0)).h(px(30.0)).bg(rgb(0xe5e7eb));
-        if hover { c.hover(|s| s.bg(rgb(0x2563eb))).into() } else { c.into() }
+        if hover { c.when(State::Hover, |s| s.bg(rgb(0x2563eb))).into() } else { c.into() }
     }
     let mut app = Harness::rx(400.0, 200.0, |_| row().gap_4().child(chip(0, true)).child(chip(1, false)).into());
     app.hover(Ids::Hover(1));

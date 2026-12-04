@@ -165,7 +165,7 @@ fn list<'b>() -> View<'b> {
                     .gap_2()
                     .items_center()
                     .border_b_1()
-                    .hover(|s| s.bg(colors().muted))
+                    .when(State::Hover, |s| s.bg(colors().muted))
                     .item(column().text_sm().text_no_wrap().child(label(Text::data(&format!("Row {i}: content moves")))), |it| it.flex_1())
                     .child(Tag::new(Text::data(&format!("{}", i * 7 % 50))).info())
             })),

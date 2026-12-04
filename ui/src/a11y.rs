@@ -193,7 +193,7 @@ pub struct A11yNode {
 }
 
 crate::open_enum! {
-/// A state an element is in: what styles ask about (`when_state`), and,
+/// A state an element is in: what styles ask about (`.when(state, ..)`), and,
 /// for checked, selected, expanded and disabled, what assistive technology
 /// reads. The pointer and focus states are the graph's; the others are set
 /// on the element (`.checked(…)`, `.state(State::Invalid, …)`).

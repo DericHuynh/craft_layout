@@ -133,8 +133,8 @@ fn a_group_is_matched_by_its_key_and_type() {
     let shows_marker = |app: &Harness| app.paint().ops.iter().any(|op| format!("{op:?}").contains(&format!("{:?}", marker)));
     let mut app = Harness::rx(300.0, 200.0, move |_| {
         column()
-            .child(column().id(Issues::Row(1)).group(Card::Row).size_16().child(column().size_8().group_hover(Card::Row, move |s| s.bg(marker))))
-            .child(column().id(Issues::Row(2)).group(Card::Row).size_16().child(column().size_8().group_hover(Other::Row, move |s| s.bg(marker))))
+            .child(column().id(Issues::Row(1)).group(Card::Row).size_16().child(column().size_8().when(State::group(Card::Row, State::Hover), move |s| s.bg(marker))))
+            .child(column().id(Issues::Row(2)).group(Card::Row).size_16().child(column().size_8().when(State::group(Other::Row, State::Hover), move |s| s.bg(marker))))
             .into()
     });
     assert!(!shows_marker(&app));

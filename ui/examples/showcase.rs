@@ -136,8 +136,8 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         .rounded_md()
         // Precedence (see `Element`): own styles, then conditions in the
         // order written, then hover/focus/pressed over all of them.
-        .hover(|s| s.bg(ColorToken::Accent))
-        .when_pref(Density::Compact, |s| s.py_0p5())
+        .when(State::Hover, |s| s.bg(ColorToken::Accent))
+        .when(env::Pref(Density::Compact), |s| s.py_0p5())
         .child(
             Checkbox::new(Binding::split(move |cx| cx[item].done, move |cx, done| cx[item].done = done))
                 .accessibility_label(Text::fixed("Done"))
@@ -147,7 +147,7 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         .child(text(move |cx| Text::data(if cx[raised] > 0 { format!("↑{}", cx[raised]) } else { String::new() })).text_xs())
         .child(Button::new(Text::fixed("↑")).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
         // Hidden until the row is hovered: a group condition.
-        .child(label(Text::fixed("⋮")).id(Ids::Handle(id)).opacity(0.0).group_hover(Card::Row, |s| s.opacity(1.0)))
+        .child(label(Text::fixed("⋮")).id(Ids::Handle(id)).opacity(0.0).when(State::group(Card::Row, State::Hover), |s| s.opacity(1.0)))
         .into()
 }
 

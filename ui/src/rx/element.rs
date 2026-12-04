@@ -70,11 +70,12 @@ impl<'b> View<'b> {
 /// 1. its recipe's look (`.look(..)`), then its own builder calls
 ///    (`.bg(..)`, `.refine_style(..)`), in the order written;
 /// 2. its reactive styles (`.style_with(..)`), in the order written;
-/// 3. its conditions while they hold (`.when_state(..)`, `.when_pref(..)`,
-///    `.group_hover(..)`, container conditions), in the order written;
-/// 4. its hover, focus and pressed styles (`.hover(..)`, `.focus(..)`,
-///    `.active(..)`), in that order wherever they are written: pressed
-///    over focus over hover, all over the rest.
+/// 3. its conditions while they hold (`.when(condition, ..)`: a group's
+///    state, a preference, a container, combinations), in the order
+///    written;
+/// 4. its own hover, focus and pressed styles (`.when(State::Hover, ..)`,
+///    `State::Focus`, `State::Pressed`), in that order wherever they are
+///    written: pressed over focus over hover, all over the rest.
 ///
 /// A transition then eases the result. There is no specificity: the order
 /// above is the whole rule. The inspector (`Harness::inspect`) lists an
@@ -211,11 +212,12 @@ pub(super) const ACTIVE: usize = 2;
 
 /// The condition a hover, focus or pressed style is.
 fn state_condition(slot: usize) -> crate::condition::Condition {
-    use crate::condition::{Condition, Kind};
+    use crate::a11y::State;
+    use crate::condition::Condition;
     match slot {
-        HOVER => Condition(Kind::OwnEnabled(crate::graph::HOVER)),
-        FOCUS => Condition(Kind::Own(crate::graph::FOCUS)),
-        _ => Condition(Kind::OwnEnabled(crate::graph::ACTIVE)),
+        HOVER => Condition::from(State::Hover),
+        FOCUS => Condition::from(State::Focus),
+        _ => Condition::from(State::Pressed),
     }
 }
 
@@ -418,44 +420,34 @@ impl<'b> Element<'b> {
     /// Places this overlay element next to the element in `to` (a
     /// [`Ui::node_ref`]), on `placement`'s side, `gap` pixels away.
     pub fn anchored(mut self, to: &'b Input<'static, Option<crate::view::ElementRef>>, placement: crate::graph::Placement, gap: f32) -> Self { self.overlay_part().anchor = Some((Some(to), placement, gap)); self }
-    /// Centers this overlay element in the window, as a dialog.
     /// Paint this element with `paint`, given its size; it repaints when a
     /// cell it reads changes (read [`time`] to animate).
     pub fn paint(mut self, paint: impl Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self { self.drawing_part().canvas = Some(Box::new(paint)); self }
-    /// A style while `condition` holds on the graph's state: its own state
-    /// (`State::Checked`), a group's or a peer's (`Condition::group`),
-    /// a layout fact, a container's size. Conditions apply in the order
-    /// written, over the element's own and reactive styles and under its
-    /// hover, focus and pressed styles ([`Element`]'s precedence).
-    pub fn when_state(mut self, condition: impl Into<crate::condition::Condition>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        let condition = condition.into();
+    /// A style while `condition` holds: a state (`State::Hover`,
+    /// `State::group(Card, State::Hover)`), a preference
+    /// (`env::Pref(Density::Compact)`), a container's size
+    /// (`Pane::Sidebar.width_below(240.0)`), a layout fact, these combined
+    /// (`State::Hover & env::Pref(Pref::Dark)`), a `bool`, or
+    /// `rule(|cx| ..)` over cells. Its hover, focus and pressed styles come
+    /// after its other conditions, which they override.
+    pub fn when(self, condition: impl crate::condition::When<'b>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        condition.apply(self, f(StyleRefinement::default()))
+    }
+    /// Adds `style` under `condition`, refining the style it already has
+    /// under the same condition.
+    pub(crate) fn add_condition(mut self, condition: crate::condition::Condition, style: StyleRefinement) -> Self {
         match self.conditions.iter_mut().find(|(known, _)| *known == condition) {
-            Some((_, style)) => *style = f(core::mem::take(style)),
-            None => self.conditions.push((condition, f(StyleRefinement::default()))),
+            Some((_, known)) => known.refine(&style),
+            None => self.conditions.push((condition, style)),
         }
         self
     }
-    /// A style while the nearest container passes `query`.
-    pub fn when_container(self, query: crate::condition::ContainerQuery, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(query, f) }
     /// Names a group, whose states its descendants can style with.
     pub fn group(mut self, name: impl crate::name::Names<crate::name::kind::Group>) -> Self { self.names[0] = Some(crate::name::intern(&name)); self }
     /// Names a peer: later siblings style themselves by its states.
     pub fn peer(mut self, name: impl crate::name::Names<crate::name::kind::Peer>) -> Self { self.names[1] = Some(crate::name::intern(&name)); self }
     /// Names a container, for container conditions.
     pub fn container(mut self, name: impl crate::name::Names<crate::name::kind::Container>) -> Self { self.names[2] = Some(crate::name::intern(&name)); self }
-    /// A style while the pointer is over the nearest ancestor in group `name`.
-    pub fn group_hover(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Hover), f) }
-    /// A style while focus is in the nearest ancestor in group `name`.
-    pub fn group_focus_within(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::FocusWithin), f) }
-    /// A style while the nearest ancestor in group `name` is pressed.
-    pub fn group_active(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Pressed), f) }
-    /// A style while preference `key` is on (`env::Pref`):
-    /// `.when_pref(Density::Compact, |s| s.py_1())`.
-    pub fn when_pref<K: crate::name::Names<crate::name::kind::Pref> + Copy + 'b>(self, key: K, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
-        // A condition on the graph's state, as the old API's: the frame
-        // re-checks it after each settle.
-        self.when_state(crate::condition::Condition::pref(key), f)
-    }
     /// Its content scrolls vertically.
     pub fn scroll_y(mut self) -> Self { self.scrolling_part().scroll = Some((false, true)); self }
     /// [`scroll_y`](Self::scroll_y), by its CSS name.
@@ -555,7 +547,7 @@ impl<'b> Element<'b> {
     /// assistive technology reads, and state styles match.
     /// In state `key` while `f` holds: a kit state (`State::Checked`, which
     /// assistive technology also hears) or the app's own (`impl Names<kind::State>`),
-    /// for `when_state` conditions here and in groups and peers.
+    /// for `.when(state, ..)` conditions here and in groups and peers.
     pub fn state(mut self, key: impl crate::name::Names<crate::name::kind::State> + 'static, f: impl Fn(&Ctx) -> bool + 'b) -> Self {
         match (&key as &dyn core::any::Any).downcast_ref::<crate::a11y::State>() {
             Some(state) => self.flags.push((*state, Box::new(f))),
@@ -604,16 +596,6 @@ impl<'b> Element<'b> {
         self.children.push(child.into());
         self
     }
-    /// Style while the pointer is over it (not while disabled). It wins over
-    /// the element's other styles and conditions; focus and pressed win over
-    /// it ([`Element`]'s precedence).
-    pub fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.set_state_style(HOVER, Some(f(StyleRefinement::default()))); self }
-    /// Style while it has focus. It wins over hover and the element's other
-    /// styles; pressed wins over it ([`Element`]'s precedence).
-    pub fn focus(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.set_state_style(FOCUS, Some(f(StyleRefinement::default()))); self }
-    /// Style while it is pressed (not while disabled). It wins over every
-    /// other style of the element ([`Element`]'s precedence).
-    pub fn active(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.set_state_style(ACTIVE, Some(f(StyleRefinement::default()))); self }
 
     /// Set (or, with `None`, clear) the hover, focus or pressed style: a
     /// condition on the graph's state bit, one per slot (setting it again

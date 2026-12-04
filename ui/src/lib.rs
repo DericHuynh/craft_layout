@@ -195,7 +195,7 @@ pub mod rx;
 pub mod prelude {
     pub use crate::app::{Harness, Target, animation_time, settle};
     pub use crate::a11y::{Role, Semantic, State};
-    pub use crate::condition::{AnyContainer, ContainerQueries, Fact, Pref, pref};
+    pub use crate::condition::{AnyContainer, Condition, ContainerQueries, Fact, Pref, pref, rule};
     pub use crate::keymap::{Action, KitAction, Shortcut};
     pub use crate::name::{Names, kind, Id, Message, Part};
     pub use crate::strings::{KitMessage, Strings};

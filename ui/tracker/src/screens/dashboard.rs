@@ -76,7 +76,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 .child(for_each_in(mine).row(move |EntryRow { cx, item, .. }| {
                     let id = *item.key();
                     row().id(Ids::MyIssue(id)).gap_2().items_center().px_2().py_1().rounded_md()
-                        .hover(|s| s.bg(ColorToken::Accent))
+                        .when(State::Hover, |s| s.bg(ColorToken::Accent))
                         .on(Click, move |cx, _| go(cx, store, Route::Issue(id)))
                         .child({ let tag = Tag::new(Text::data(&cx[item].priority.to_string())); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
                         .item(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm(), |it| it.flex_1())

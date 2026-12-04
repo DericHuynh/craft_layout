@@ -304,8 +304,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let mut root = div()
         .focusable()
         .role(if read_only { Role::Text } else { Role::TextInput })
-        .overflow_hidden()
-        .when(!read_only, |root| root.look(&look(TextInputPart::Field)))
+        .overflow_hidden();
+    // A read-only field is text: no field look.
+    if !read_only { root = root.look(&look(TextInputPart::Field)); }
+    root = root
         .on(crate::rx::KeyDown, move |cx, event| {
             // As a native field: a key that reaches the field (the input
             // method has finished with it) first commits text still being

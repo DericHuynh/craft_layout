@@ -260,7 +260,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
         let id = row.cx.ctx()[row.item];
         let note = row.cx.entry(notes, id);
         rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
-            .hover(|s| s.bg(colors().accent))
+            .when(State::Hover, |s| s.bg(colors().accent))
             .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
             .on(Click, move |cx, _| cx[nb.selected] = id)
             .child(rx::text(move |cx| {
