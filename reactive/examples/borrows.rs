@@ -15,6 +15,8 @@
 //! the context (`*cx`), not the index: a library cannot reword them. The
 //! errors craft_reactive can word are its trait bounds': an index that is
 //! not a handle, and a write to one that is read-only.
+//! `cargo craft check` (`reactive/check/`) adds a note to each of the
+//! borrow errors below saying what to write instead.
 //!
 //! | Wanted | How |
 //! |---|---|

@@ -1,0 +1,14 @@
+[package]
+name = "cargo-craft"
+description = "cargo check (or build, test, clippy) with craft_reactive / craft_ui notes added to the borrow errors rustc words in its own terms"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Its own workspace, as reactive/compare: the engine's builds are unaffected.
+[workspace]
+exclude = ["fixture"]
+
+[dependencies]
+serde_json = "1"
