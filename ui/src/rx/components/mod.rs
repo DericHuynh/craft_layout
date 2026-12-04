@@ -208,6 +208,7 @@ impl<'b> Ui<'b> {
 mod bars;
 mod button;
 mod calendar;
+mod color_picker;
 mod command;
 mod display;
 mod entry;
@@ -226,6 +227,7 @@ mod tree;
 pub use bars::*;
 pub use button::*;
 pub use calendar::{Calendar, CalendarView, DatePicker, DateRange, DateValue};
+pub use color_picker::{ColorPicker, hex_code};
 pub use command::{Command, CommandPalette};
 pub use display::*;
 pub use entry::*;

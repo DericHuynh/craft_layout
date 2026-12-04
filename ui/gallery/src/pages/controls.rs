@@ -9,6 +9,7 @@ use alloc::string::String;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(dead_code)]
 enum Ids {
+    LabelColor,
     Mail,
     CollapseMail,
     Bold,
@@ -164,6 +165,11 @@ pub enum ControlsMsg in controls_msg_views {
     ScrollTitle => "Scroll area",
     PreferencesTitle => "Settings",
     DatesTitle => "Dates & times",
+    ColorTitle => "Color",
+    ColorHint => "Hover the palette to preview; Enter takes a hex code.",
+    LabelColor => "Label color",
+    /// A color's hex code.
+    Code(String) => "{0}",
     DatesHint => "Arrows move by day, Page keys by month.",
     Due => "Due",
     Trip => "Trip",
@@ -276,6 +282,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(scrolled())
         .child(preferences(cx))
         .child(dates(cx))
+        .child(color(cx))
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -472,6 +479,18 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A color picker beside the color it holds.
+fn color<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{ColorPicker, hex_code};
+    let picked = cx.input(Some(rgb(0x6366f1)));
+    card()
+        .child(card_title(M::ColorTitle, caption(rx::label(M::ColorHint))))
+        .child(rx::row().items_center().gap_3()
+            .child(ColorPicker::new(picked).label(M::LabelColor).id(Ids::LabelColor))
+            .child(rx::div().text_sm().font_mono().child(rx::text(move |cx| M::Code(cx[picked].map(hex_code).unwrap_or_default())))))
+}
+
 /// A calendar, date pickers for a day and a range, and a time field.
 fn dates<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};

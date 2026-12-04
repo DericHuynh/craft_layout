@@ -3282,3 +3282,93 @@ mod date_picker {
         assert!(!app.exists("September 2026"));
     }
 }
+
+mod color_picker {
+    //! GPUI's `ColorPicker` (gpui-base and gpui-component color_picker.rs):
+    //! hex parsing is unit tests in `rx::components::color_picker`.
+    use super::*;
+    use craft_ui::style::Rgba;
+
+    fn picker(start: Option<Rgba>, changes: Rc<std::cell::RefCell<Vec<String>>>) -> Harness {
+        Harness::rx(500.0, 600.0, move |cx| {
+            let value = cx.input(start);
+            let c = changes.clone();
+            column().p_4()
+                .child(ColorPicker::new(value).id(Ids::Field).on_change(move |_, color| c.borrow_mut().push(hex_code(color))))
+                .child(text(move |cx| Text::data(cx[value].map(hex_code).unwrap_or_else(|| "none".into()))).id(Ids::Value))
+                .into()
+        })
+    }
+
+    fn swatch() -> craft_ui::app::RoleTarget<'static> { Role::Button.named(craft_ui::strings::KitMessage::PickColor) }
+    fn open(app: &Harness) -> bool { app.exists(Role::Dialog.named(craft_ui::strings::KitMessage::PickColor)) }
+
+    /// `default_value_reaches_the_hex_field_and_sliders`.
+    #[test]
+    fn its_color_reaches_the_hex_field_and_the_sliders() {
+        let mut app = picker(Some(craft_ui::style::rgb(0xff0000)), Default::default());
+        app.click(swatch());
+        assert!(app.texts().iter().any(|t| t == "#FF0000"), "the hex field: {:?}", app.texts());
+        let lightness = app.accessibility().into_iter().find(|n| n.role == Role::Slider && n.name == "Lightness").unwrap();
+        assert_eq!(lightness.value.map(|v| v[0]), Some(50.0));
+    }
+
+    /// `preview_does_not_change_the_committed_value`.
+    #[test]
+    fn hovering_the_palette_previews_without_picking() {
+        let mut app = picker(Some(craft_ui::style::rgb(0xff0000)), Default::default());
+        app.click(swatch());
+        app.hover(Role::Button.labeled("#3B82F6"));
+        assert_eq!(shown(&app), "#FF0000", "the value stays");
+        assert_eq!(node(&app, Role::Button).value_text.as_deref(), Some("#FF0000"));
+        app.hover(Ids::Value);
+        assert_eq!(shown(&app), "#FF0000");
+    }
+
+    /// `palette_selection_closes_but_a_slider_update_stays_open`.
+    #[test]
+    fn a_palette_pick_closes_and_a_slider_change_stays_open() {
+        let changes: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let mut app = picker(Some(craft_ui::style::rgb(0xff0000)), changes.clone());
+        app.click(swatch());
+        app.click(Role::Slider.labeled("Lightness"));
+        app.press(Key::Home);
+        assert!(open(&app), "a slider leaves it open");
+        assert_eq!(shown(&app), "#000000");
+        app.click(Role::Button.labeled("#3B82F6"));
+        assert!(!open(&app), "a palette pick closes it");
+        assert_eq!(shown(&app), "#3B82F6");
+        assert_eq!(changes.borrow().last().map(String::as_str), Some("#3B82F6"));
+        assert!(changes.borrow().len() >= 2);
+    }
+
+    /// `committing_hex_updates_the_value_and_closes` and
+    /// `invalid_hex_leaves_preview_and_value_alone`.
+    #[test]
+    fn a_valid_hex_code_commits_and_closes_an_invalid_one_changes_nothing() {
+        let mut app = picker(None, Default::default());
+        app.click(swatch());
+        app.click(Role::TextInput.named(craft_ui::strings::KitMessage::HexCode));
+        app.type_text("#12");
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "none");
+        assert!(open(&app));
+        app.press_with(Key::Char('a'), Modifiers { control: true, ..Modifiers::default() });
+        app.type_text("#ff0000");
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "#FF0000");
+        assert!(!open(&app));
+    }
+
+    /// `open_and_active_panel_are_controlled` and `confirm_toggles_and_cancel_dismisses`.
+    #[test]
+    fn escape_closes_it_and_the_swatch_toggles() {
+        let mut app = picker(None, Default::default());
+        app.click(swatch());
+        assert!(open(&app));
+        app.press(Key::Escape);
+        assert!(!open(&app));
+        app.click(swatch());
+        assert!(open(&app));
+    }
+}

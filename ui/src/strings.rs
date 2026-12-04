@@ -1263,6 +1263,13 @@ pub enum KitMessage in kit_message_views {
     /// Text written for the region (a date, a month's name): data,
     /// through a message.
     Formatted(String) => "{0}",
+    /// A color picker's swatch, and its panel's parts.
+    PickColor => "Pick a color",
+    Hue => "Hue",
+    Saturation => "Saturation",
+    Lightness => "Lightness",
+    Opacity => "Opacity",
+    HexCode => "Hex code",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

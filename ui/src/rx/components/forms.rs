@@ -314,6 +314,8 @@ pub struct Slider<'b> {
     max: f32,
     step: f32,
     disabled: Option<super::Prop<'b, bool>>,
+    /// What assistive technology calls it.
+    name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -324,7 +326,7 @@ impl Styled for Slider<'_> {
 
 impl<'b> Slider<'b> {
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, disabled: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
     pub fn min(mut self, min: f32) -> Self { self.min = min; self }
@@ -334,7 +336,7 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, disabled, id, style } = s;
+        let Slider { value, min, max, step, disabled, name, id, style } = s;
         crate::rx::view(move |cx| {
             let value = cx.place(value);
             let get = move |cx: &Ctx| cx[value].clone();
@@ -375,6 +377,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_y())));
             root.style.refine(&style);
+            if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root.into()
         })
@@ -791,7 +794,7 @@ controls! {
     { ['b] Switch<'b> => id: inner.id; disabled: inner.disabled; label: inner.label }
     { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => id: id; disabled: disabled }
     { ['b] Radio<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Slider<'b> => id: id; disabled: disabled }
+    { ['b] Slider<'b> => id: id; disabled: disabled; label: name }
     { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => id: id; disabled: disabled }
     { ['b] NumberInput<'b> => id: id; label: label }
 }

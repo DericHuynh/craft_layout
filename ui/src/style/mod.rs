@@ -76,6 +76,58 @@ impl Rgba {
         let channel = |v: f32| crate::math::round(v.clamp(0.0, 1.0) * 255.0) as u8;
         format!("#{:02x}{:02x}{:02x}", channel(self.r), channel(self.g), channel(self.b))
     }
+
+    /// The color a hex code writes: `#rgb`, `#rgba`, `#rrggbb` or
+    /// `#rrggbbaa`, the `#` optional, either case. `None` for anything
+    /// else.
+    pub fn parse_hex(code: &str) -> Option<Rgba> {
+        let digits = code.strip_prefix('#').unwrap_or(code);
+        if !digits.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        let nibble = |i: usize| u8::from_str_radix(&digits[i..i + 1], 16).ok().map(|v| v * 17);
+        let byte = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).ok();
+        let [r, g, b, a] = match digits.len() {
+            3 => [nibble(0)?, nibble(1)?, nibble(2)?, 255],
+            4 => [nibble(0)?, nibble(1)?, nibble(2)?, nibble(3)?],
+            6 => [byte(0)?, byte(2)?, byte(4)?, 255],
+            8 => [byte(0)?, byte(2)?, byte(4)?, byte(6)?],
+            _ => return None,
+        };
+        let f = |v: u8| v as f32 / 255.0;
+        Some(Rgba { r: f(r), g: f(g), b: f(b), a: f(a) })
+    }
+}
+
+/// A color as hue (degrees, 0 to 360), saturation, lightness and alpha
+/// (each 0 to 1): how a color picker's sliders set it.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Hsla {
+    pub h: f32,
+    pub s: f32,
+    pub l: f32,
+    pub a: f32,
+}
+
+impl From<Hsla> for Rgba {
+    fn from(c: Hsla) -> Rgba {
+        let (h, s, l) = (c.h.rem_euclid(360.0) / 60.0, c.s.clamp(0.0, 1.0), c.l.clamp(0.0, 1.0));
+        let chroma = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let x = chroma * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+        let (r, g, b) = match h as u32 { 0 => (chroma, x, 0.0), 1 => (x, chroma, 0.0), 2 => (0.0, chroma, x), 3 => (0.0, x, chroma), 4 => (x, 0.0, chroma), _ => (chroma, 0.0, x) };
+        let m = l - chroma / 2.0;
+        Rgba { r: r + m, g: g + m, b: b + m, a: c.a.clamp(0.0, 1.0) }
+    }
+}
+
+impl From<Rgba> for Hsla {
+    fn from(c: Rgba) -> Hsla {
+        let (max, min) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+        let l = (max + min) / 2.0;
+        let d = max - min;
+        if d <= f32::EPSILON { return Hsla { h: 0.0, s: 0.0, l, a: c.a }; }
+        let s = d / (1.0 - (2.0 * l - 1.0).abs());
+        let h = if max == c.r { ((c.g - c.b) / d).rem_euclid(6.0) } else if max == c.g { (c.b - c.r) / d + 2.0 } else { (c.r - c.g) / d + 4.0 };
+        Hsla { h: h * 60.0, s, l, a: c.a }
+    }
 }
 
 crate::open_enum! {
