@@ -11,6 +11,11 @@
 //! write excludes everything else, and the borrow checker enforces it at
 //! compile time. Nothing is checked at run time.
 //!
+//! The borrow errors (E0499, E0502, E0596, E0521) are rustc's own and name
+//! the context (`*cx`), not the index: a library cannot reword them. The
+//! errors craft_reactive can word are its trait bounds': an index that is
+//! not a handle, and a write to one that is read-only.
+//!
 //! | Wanted | How |
 //! |---|---|
 //! | read several cells at once | `&cx[a]` and `&cx[b]` together |
@@ -172,6 +177,21 @@ fn main() {
         cx[x] = 5;
         cx.transaction(|_| {});
         assert_eq!(cx[y], 105);
+
+        // Rejected: writing a derived value through the index. Rustc's own
+        // message, which no library can change:
+        //     cx[doubled] = 3;
+        // error[E0594]: cannot assign to data in an index of `Cx<'_, '_>`
+        // The same through a method says why, in craft_reactive's words:
+        //     cx.set(doubled, 3);
+        // error[E0277]: `Derived<'_, u32>` is read-only, so it cannot be written
+        //   note: a derived value is computed by its rule: write the inputs it
+        //   reads, or make it with `cx.writable` to allow overrides
+
+        // Rejected: an index that is not a handle.
+        //     let n = 5u32;
+        //     let _ = cx[&n];
+        // error[E0277]: `u32` is not a reactive handle (as `cx[..]`'s index, it must be one)
 
         // Allowed: a read outside tracking, in a rule, with `untracked`.
         let peek = cx.derive(move |cx| *cx.untracked(y));

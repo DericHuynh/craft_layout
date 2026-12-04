@@ -743,6 +743,11 @@ impl<'s, 'env, T: PartialEq + Clone, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'e
 }
 
 /// A cell that can be read: [`Input`] or [`Derived`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a reactive handle (as `cx[..]`'s index, it must be one)",
+    label = "not a cell, a model field or an entry",
+    note = "an index is a handle made by `cx.input`, `cx.derive`, `cx.writable`, `cx.model` (or one of its fields) or `cx.entry`"
+)]
 pub trait Read<'s> {
     /// The value read.
     type Value: ?Sized;
@@ -1215,6 +1220,11 @@ impl<'a, 'h> Store<'a, 'h> {
 
 /// A handle that can be written: [`Input`], [`Writable`], and their
 /// fields. (A [`Resource`] is written only by its task.)
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is read-only, so it cannot be written",
+    label = "this handle cannot be written",
+    note = "a derived value is computed by its rule: write the inputs it reads, or make it with `cx.writable` to allow overrides"
+)]
 pub trait Write<'s>: Read<'s> {
     /// Whether the cell is derived, and so is brought up to date before a
     /// write.
