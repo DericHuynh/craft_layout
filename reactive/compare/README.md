@@ -100,8 +100,9 @@ VirtualDom's scheduler runs: after a write the diamond's sink still says
 4,950, not 5,050, and has not run (`counts`). Timing it would time less
 work and an old answer.
 
-Every library runs the diamond's sink once per write, with no glitch,
-and the nested model's sibling reader not at all (`counts`).
+craft_reactive and reactive_graph run the diamond's sink once per
+write, with no glitch; every library with field-level state leaves the
+nested model's sibling reader alone (`counts`).
 Random access (b) costs craft_reactive nine times its single-cell write
 (row 4 above): over 100,000 cells the graph no longer fits in cache.
 
