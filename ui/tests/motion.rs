@@ -7,7 +7,7 @@
 use craft_ui::components::DialogEntrance;
 use craft_ui::rx::components::{AlertDialog, Button, Dialog, DropdownMenu};
 use craft_ui::rx::components::TextInput;
-use craft_ui::motion::{self, Motion};
+use craft_ui::motion::Motion;
 use craft_ui::prelude::*;
 use std::rc::Rc;
 use craft_ui::theme::Theme;
@@ -452,7 +452,7 @@ fn toasts_fade_in_and_out() {
         let host = push.clone();
         let mut app = Harness::rx(600.0, 400.0, move |cx| {
             let list = Toasts::new(cx);
-            cx.effect(move |cx| host.get(cx), move |cx, n| if n > 0 { list.push(cx.ctx(), Notification::info(Text::fixed("Saved")).autohide(Some(1000.0))); });
+            cx.effect(move |cx| host.get(cx), move |cx, n| if n > 0 { list.push(cx, Notification::info(Text::fixed("Saved")).autohide(Some(1000.0))); });
             toaster(list)
         });
         push.set(1);

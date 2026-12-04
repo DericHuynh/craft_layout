@@ -617,8 +617,8 @@ fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
     let mut app = Harness::rx(800.0, 600.0, |_| craft_ui::rx::column().id(Toast::Root).child(craft_ui::rx::view(|cx| {
         let toasts = Toasts::new(cx);
         div()
-            .child(Button::new(Text::fixed("Save")).id(Toast::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::fixed("Saved")).title(Text::fixed("Draft"))); }))
-            .child(Button::new(Text::fixed("Fail")).id(Toast::Fail).on_click(move |cx| { toasts.push(cx.ctx(), Notification::error(Text::fixed("Upload failed")).autohide(None)); }))
+            .child(Button::new(Text::fixed("Save")).id(Toast::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::fixed("Saved")).title(Text::fixed("Draft"))); }))
+            .child(Button::new(Text::fixed("Fail")).id(Toast::Fail).on_click(move |cx| { toasts.push(cx, Notification::error(Text::fixed("Upload failed")).autohide(None)); }))
             .child(div().id(Toast::Count).child(text(move |cx| Text::data(format!("{}", toasts.len(cx))))))
             .child(toaster(toasts))
             .into()

@@ -257,7 +257,7 @@ fn starter(cx: &mut rx::Ctx, shapes: &Shapes) -> Doc {
 pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title, heading};
     let shapes: &'b Shapes = cx.keyed();
-    let doc = starter(cx.ctx(), shapes);
+    let doc = starter(cx, shapes);
     let env: &'b Env<'b> = {
         let doc = cx.model(doc);
         let whole = cx.input(false);
@@ -396,17 +396,17 @@ fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     let mut bar = Toolbar::new().label(M::AppTitle);
     for (i, kind) in Kind::ALL.into_iter().enumerate() {
-        bar = bar.child(Button::new(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx.ctx(), env, kind)));
+        bar = bar.child(Button::new(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx, env, kind)));
     }
     let selected = move |cx: &rx::Ctx| cx[env.doc.selected] == 0;
     bar.child(Separator::vertical())
-        .child(Button::icon_only(IconName::Undo, M::Undo).ghost().with_size(Size::Small).id(Ds::Undo).on_click(move |cx| undo(cx.ctx(), env)))
-        .child(Button::icon_only(IconName::Redo, M::Redo).ghost().with_size(Size::Small).id(Ds::Redo).on_click(move |cx| redo(cx.ctx(), env)))
+        .child(Button::icon_only(IconName::Undo, M::Undo).ghost().with_size(Size::Small).id(Ds::Undo).on_click(move |cx| undo(cx, env)))
+        .child(Button::icon_only(IconName::Redo, M::Redo).ghost().with_size(Size::Small).id(Ds::Redo).on_click(move |cx| redo(cx, env)))
         .child(Separator::vertical())
         .child(Button::new(M::Duplicate).icon(IconName::Copy).ghost().with_size(Size::Small).id(Ds::Duplicate).disabled(selected)
-            .on_click(move |cx| { let id = cx[env.doc.selected]; duplicate(cx.ctx(), env, id) }))
+            .on_click(move |cx| { let id = cx[env.doc.selected]; duplicate(cx, env, id) }))
         .child(Button::new(M::Delete).icon(IconName::Trash).ghost().with_size(Size::Small).id(Ds::Delete).disabled(selected)
-            .on_click(move |cx| { let id = cx[env.doc.selected]; delete(cx.ctx(), env, id) }))
+            .on_click(move |cx| { let id = cx[env.doc.selected]; delete(cx, env, id) }))
         .child(Separator::vertical())
         .child(Toggle::new(env.doc.prefs.snap).label(M::Snap).id(Ds::Snap))
         .child(Toggle::new(env.doc.prefs.outlines).label(M::Outlines).id(Ds::Outlines))
@@ -425,7 +425,7 @@ fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 /// The shapes `list` names, each in a scope of its own.
 fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c) -> rx::View<'c> {
     for_each(move |cx| list(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         shape_view(row.cx, env, id)
     })
 }
@@ -446,7 +446,7 @@ fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: &'c ShapeCells<
         DragPhase::End => env.drag.set(None),
         DragPhase::Move => {
             let Some(mut g) = env.drag.get() else { return };
-            if !g.moved { checkpoint(cx.cx(), env); g.moved = true; env.drag.set(Some(g)); }
+            if !g.moved { checkpoint(cx, env); g.moved = true; env.drag.set(Some(g)); }
             let snap = |v: f32| if cx[env.doc.prefs.snap] { (v / 8.0).round() * 8.0 } else { v.round() };
             let (dx, dy) = d.delta;
             if g.resize {
@@ -473,7 +473,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
     env.live[0].set(env.live[0].get() + 1);
     cx.on_cleanup(move |_| env.live[0].set(env.live[0].get() - 1));
     let mut el = rx::div().id(Ds::Shape(id as usize)).cursor_pointer().focusable()
-        .place(At::overlay_with(move |cx, at| { env.bump(0); use craft_ui::style::Insets; at.left(px(read!(cx, env, s.x))).top(px(read!(cx, env, s.y))) }))
+        .place(At::overlay_with(move |cx, at| { env.bump(0); at.left(px(read!(cx, env, s.x))).top(px(read!(cx, env, s.y))) }))
         .style_with(move |cx, st| { env.bump(0); st.w(px(read!(cx, env, s.w))).h(px(read!(cx, env, s.h))) })
         .style_with(move |cx, st| {
             env.bump(0);
@@ -502,11 +502,11 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
                 Key::Right => (by, 0.0),
                 Key::Up => (0.0, -by),
                 Key::Down => (0.0, by),
-                Key::Delete | Key::Backspace => { delete(cx.ctx(), env, id); e.stop_propagation(); return; }
+                Key::Delete | Key::Backspace => { delete(cx, env, id); e.stop_propagation(); return; }
                 Key::Escape => { cx[env.doc.selected] = 0; e.stop_propagation(); return; }
                 _ => return,
             };
-            checkpoint(cx.cx(), env);
+            checkpoint(cx, env);
             cx[s.x] += dx;
             cx[s.y] += dy;
             e.stop_propagation();
@@ -536,7 +536,7 @@ fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 /// each row a scope of its own.
 fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c) -> rx::View<'c> {
     for_each(move |cx| list(cx).into_iter().rev().map(|id| (id, id))).pairs().row(move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         layer_row(row.cx, env, depth, id)
     })
 }
@@ -550,9 +550,9 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
     let visible = cx.derive(move |cx| { env.bump(1); read!(cx, env, s.visible) });
     let eye = rx::view(move |_| rx::div()
         .child(rx::show(move |cx| cx[visible]).then(move |_| Button::icon_only(IconName::Eye, M::Hide).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
-            .on_click(move |cx| { checkpoint(cx.cx(), env); cx[s.visible] = false; }).into()))
+            .on_click(move |cx| { checkpoint(cx, env); cx[s.visible] = false; }).into()))
         .child(rx::show(move |cx| !cx[visible]).then(move |_| Button::icon_only(IconName::EyeOff, M::Show).ghost().with_size(Size::Small).id(Ds::Eye(id as usize))
-            .on_click(move |cx| { checkpoint(cx.cx(), env); cx[s.visible] = true; }).into()))
+            .on_click(move |cx| { checkpoint(cx, env); cx[s.visible] = true; }).into()))
         .into());
     let line = rx::row().id(Ds::Layer(id as usize)).items_center().gap_2().pr_1().rounded_md().cursor_pointer().text_sm()
         .pl(px(8.0 + 14.0 * depth as f32))
@@ -578,7 +578,7 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     // The selection's inspector, made again when the selection moves: a
     // scope that owns the selection's cells and its fields.
     let panel = for_each(move |cx| { let id = cx[env.doc.selected]; (id != 0).then_some((id, id)) }).pairs().row(move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         panel(row.cx, env, id)
     });
     rx::div().p_3().gap_3().border_l_1().border_color(Sides::ALL, colors().border).min_w_0()
@@ -603,7 +603,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     for (i, fill) in FILLS.into_iter().enumerate() {
         fills = fills.child(rx::div().id(Ds::Fill(i)).w(px(22.0)).h(px(22.0)).rounded_full().bg(rgb(fill)).cursor_pointer().border_1().border_color(Sides::ALL, colors().border)
             .style_with(move |cx, st| { env.bump(2); if read!(cx, env, s.fill) == i as u32 { st.outline(2.0, colors().foreground) } else { st } })
-            .on(Click, move |cx, _| if cx[s.fill] != i as u32 { checkpoint(cx.cx(), env); cx[s.fill] = i as u32 }));
+            .on(Click, move |cx, _| if cx[s.fill] != i as u32 { checkpoint(cx, env); cx[s.fill] = i as u32 }));
     }
     // What the inspector shows of the place and size, counted: the fields
     // read them through their own rules.

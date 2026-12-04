@@ -115,7 +115,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let list = rx::div().gap_1()
         // A refetch keeps the old page on screen, dimmed.
         .style_with(move |cx, s| s.opacity(if cx[pending] { 0.5 } else { 1.0 }))
-        .child(for_each(move |cx| cx[value].clone().unwrap_or_default()).key(|person: &Person| person.name.clone()).row(|row| person_row(row.cx.ctx()[row.item].clone(), row.item)));
+        .child(for_each(move |cx| cx[value].clone().unwrap_or_default()).key(|person: &Person| person.name.clone()).row(|row| person_row(row.cx[row.item].clone(), row.item)));
     card()
         .child(card_title(M::Contributors, rx::show(move |cx| cx[pending]).then(|_| spinner().size(Axes::BOTH, px(14.0)).into())))
         .child(fallback)
@@ -129,7 +129,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                         .gap_2()
                         .child(Button::icon_only(IconName::ChevronLeft, KitMessage::Previous).id(Ids::Prev).outline().with_size(Size::Small).disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
                         .child(Button::icon_only(IconName::ChevronRight, KitMessage::Next).id(Ids::Next).outline().with_size(Size::Small).on_click(move |cx| cx[page] += 1))
-                        .child(Button::new(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx.ctx()))),
+                        .child(Button::new(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx))),
                 ),
         )
 }
@@ -159,7 +159,7 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     // changes, its item following the value within a case.
     let case = |v: &Option<Result<Text, Text>>| match v { None => 0u8, Some(Ok(_)) => 1, Some(Err(_)) => 2 };
     let body = for_each(move |cx| { let v = cx[value].clone(); vec![(case(&v), v)] }).pairs().row(move |row| {
-        match row.cx.ctx()[row.item].clone() {
+        match row.cx[row.item].clone() {
             None => rx::row().items_center().gap_2().child(spinner().size(Axes::BOTH, px(14.0))).child(caption(rx::label(M::Requesting))).into(),
             Some(Ok(_)) => rx::row().items_center().gap_2()
                 .child(rx::icon(IconName::CircleCheck).size(Axes::BOTH, px(16.0)).text_color(rgb(0x16a34a)))

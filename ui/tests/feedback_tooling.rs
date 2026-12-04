@@ -6,7 +6,6 @@
 #![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
-use craft_ui::input::Input;
 use craft_ui::rx::components::{Button, Empty, Popover};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
@@ -115,10 +114,10 @@ fn picker<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let selected = cx.input(0usize);
     column()
         .child(column().on(KeyDown, move |cx, e| if e.key == Key::Delete {
-            let cx = cx.ctx();
+            let cx = cx;
             let at = cx[selected];
             if at < cx[rows].len() { cx[rows].remove(at); }
-        }).children((0..3u32).map(|i| Button::new(Text::data(&format!("Pick {i}"))).id(Ids::Row(i)).on_click(move |cx| cx.ctx()[selected] = i as usize))))
+        }).children((0..3u32).map(|i| Button::new(Text::data(&format!("Pick {i}"))).id(Ids::Row(i)).on_click(move |cx| cx[selected] = i as usize))))
         .child(text(move |cx| Text::data(cx[rows].get(cx[selected]).cloned().unwrap_or_else(|| String::from("(none)")))).id(Ids::Selected))
         .into()
 }
@@ -131,7 +130,7 @@ fn row90_replaying_the_input_history_finds_the_step_that_broke_the_selection() {
     let log = ["click:#Ids::Row(1)", "key:Delete", "click:#Ids::Row(2)", "key:Delete", "key:Delete"];
     let shown_after = |steps: usize| {
         let mut app = Harness::rx(400.0, 300.0, picker);
-        for step in &log[..steps] { app.apply(&Input::parse(step).unwrap()); }
+        craft_ui::input::replay(&mut app, &log[..steps]).expect("the log replays");
         app.text(Ids::Selected)
     };
     let history: Vec<String> = (0..=log.len()).map(shown_after).collect();
@@ -149,7 +148,7 @@ fn row91_the_documented_counter_runs() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let count = cx.input(0u32);
         row().gap_2()
-            .child(Button::new(Text::fixed("+")).id(Ids::Open).on_click(move |cx| cx.ctx()[count] += 1))
+            .child(Button::new(Text::fixed("+")).id(Ids::Open).on_click(move |cx| cx[count] += 1))
             .child(text(move |cx| Text::data(format!("{}", cx[count]))).id(Ids::Status))
             .into()
     });
@@ -203,7 +202,7 @@ fn row98_unrelated_children_compose_and_take_operations_by_handle() {
         let target = cx.node_ref();
         let name = cx.input(String::new());
         let parts: Vec<View<'_>> = vec![
-            Button::new(Text::fixed("Focus the field")).id(Ids::Open).on_click(move |cx| if let Some(el) = cx.ctx()[target] { el.focus_within() }).into(),
+            Button::new(Text::fixed("Focus the field")).id(Ids::Open).on_click(move |cx| if let Some(el) = cx[target] { el.focus_within() }).into(),
             label(Text::fixed("A label")).into(),
             column().node_ref(target).child(TextInput::new(name).label(Text::fixed("Name")).id(Ids::Name)).into(),
         ];

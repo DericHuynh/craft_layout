@@ -453,3 +453,67 @@ fn a_selector_runs_the_old_and_the_new_row_alone() {
         assert_eq!(runs.iter().map(Cell::get).collect::<Vec<_>>(), again, "an equal choice wakes nobody");
     });
 }
+
+/// A fold made in a scope, over a collection that outlives it: it counts
+/// while the scope lives, and once the scope is disposed the collection
+/// stops touching it (a write after does not reach freed memory; Miri
+/// checks).
+#[test]
+fn a_scoped_fold_leaves_its_source_when_the_scope_ends() {
+    root(|cx| {
+        let items = cx.keyed::<u32, i64>();
+        cx.transaction(|cx| { cx.insert(items, 1, 10); cx.insert(items, 2, 20); });
+        let seen = Rc::new(Cell::new(0i64));
+        let s = seen.clone();
+        let (child, ()) = cx.scope(|cx| {
+            let total = cx.fold(items, |_, &v| v);
+            cx.effect(move |cx| cx[total], move |_, t| s.set(t));
+        });
+        assert_eq!(seen.get(), 30);
+        cx.transaction(|cx| { cx.insert(items, 3, 5); });
+        assert_eq!(seen.get(), 35);
+        cx.dispose_scope(child);
+        cx.transaction(|cx| { cx.insert(items, 4, 1); cx.remove(items, &1); });
+        assert_eq!(seen.get(), 35, "the disposed fold no longer counts");
+        assert_eq!(cx.len(items), 3);
+    });
+}
+
+/// A projection and a recursive family made in a scope go with it.
+#[test]
+fn a_scoped_projection_and_recursive_family_go_with_their_scope() {
+    root(|cx| {
+        let n = cx.input(3u32);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let l = log.clone();
+        let (child, ()) = cx.scope(|cx| {
+            let squares = cx.project(move |cx, out| { let n = cx[n]; out.reconcile((0..n).map(|i| (i, i * i))); });
+            // Depth in a chain where each key's parent is key - 1.
+            let depth = cx.recursive_family(|cx, this, k: &u32| if *k == 0 { 0u32 } else { cx.at(this, &(k - 1)) + 1 });
+            cx.effect(move |cx| (cx.len(squares), *cx.at(depth, &4)), move |_, v| l.borrow_mut().push(v));
+        });
+        cx.transaction(|cx| cx[n] = 5);
+        assert_eq!(*log.borrow(), [(3, 4), (5, 4)]);
+        cx.dispose_scope(child);
+        cx.transaction(|cx| cx[n] = 1);
+        assert_eq!(log.borrow().len(), 2, "gone with the scope");
+    });
+}
+
+/// Writes reach the root through a scope (`DerefMut`), and a creator
+/// called on a scope is the scope's own.
+#[test]
+fn a_scope_writes_through_to_the_root() {
+    root(|cx| {
+        let items = cx.keyed::<u32, u32>();
+        let (child, ()) = cx.scope(|cx| {
+            cx.insert(items, 1, 1);
+            let mine = cx.keyed::<u32, u32>();
+            cx.insert(mine, 7, 7);
+            assert_eq!(cx.len(mine), 1);
+        });
+        assert_eq!(cx.len(items), 1);
+        cx.dispose_scope(child);
+        assert_eq!(cx.len(items), 1, "the root's collection stays");
+    });
+}

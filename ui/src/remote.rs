@@ -27,7 +27,7 @@ pub fn respond(harness: &mut Harness, line: &str) -> String {
         "ping" => "ok".into(),
         "semantics" => crate::a11y::to_json(&harness.accessibility()),
         "input" => match crate::input::Input::parse(rest) {
-            Ok(input) => match harness.try_apply(&input) {
+            Ok(input) => match crate::input::Host::send(harness, input) {
                 Ok(()) => "ok".into(),
                 Err(error) => alloc::format!("error: {error}"),
             },

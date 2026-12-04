@@ -178,7 +178,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
-                        .on(crate::rx::Click, move |cx, _| close(cx.ctx(), CloseReason::CloseButton));
+                        .on(crate::rx::Click, move |cx, _| close(cx, CloseReason::CloseButton));
                     panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)))));
                 }
                 panel.style.refine(style);
@@ -201,11 +201,11 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let s = if x != 0.0 { s.translate_x(x) } else { s };
                     if y != 0.0 { s.translate_y(y) } else { s }
                 });
-                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx.ctx(), CloseReason::Backdrop) });
+                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx, CloseReason::Backdrop) });
                 let layer = div().modal().size_full()
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
-                    .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.ctx(), CloseReason::Escape) })
+                    .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx, CloseReason::Escape) })
                     .child(backdrop.place(crate::rx::At::overlay(|at| at.inset_0())))
                     .child(panel.place(crate::rx::At::overlay(move |at| match sheet {
                         None => match top {
@@ -294,7 +294,7 @@ pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
 fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: &'c craft_reactive::Input<'static, (u64, crate::components::Notification)>) -> View<'c> {
     use crate::components::{AlertVariant, IconName};
     use crate::motion::Motion;
-    let (key, n) = cx.ctx()[item].clone();
+    let (key, n) = cx[item].clone();
     // Fades in, and out once dismissed; then it goes.
     let gone = cx.derive(move |cx| cx[toasts.leaving].contains(&key));
     let shown = cx.animated_from(Some(0.0), move |cx| if cx[gone] { 0.0 } else { 1.0 }, |to| if to > 0.0 { Motion::ToastEnter.ms() } else { Motion::ToastExit.ms() });
@@ -310,7 +310,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
     if let Some(ms) = n.autohide.map(|ms| ms + Motion::ToastEnter.ms()) {
         fn arm<'c, 'b: 'c>(cx: &mut Ui<'c>, toasts: &'b Toasts<'b>, key: u64, ms: f64) {
             cx.task(crate::tasks::sleep(ms), move |cx, ()| {
-                if cx[toasts.paused] { arm(cx, toasts, key, 500.0) } else { toasts.dismiss(cx.ctx(), key) }
+                if cx[toasts.paused] { arm(cx, toasts, key, 500.0) } else { toasts.dismiss(cx, key) }
             });
         }
         arm(cx, toasts, key, ms);
@@ -333,7 +333,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
         .child(div().pt_0p5().text_color(color).child(crate::rx::icon(icon)))
         .item(body, |it| it.flex_1())
-        .child(Button::new(crate::strings::KitMessage::Close).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx.ctx(), key)))
+        .child(Button::new(crate::strings::KitMessage::Close).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx, key)))
         .into()
 }
 
@@ -476,7 +476,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
                 Some(Some(text)) => Some(Button::new(text.clone())),
                 None => Some(Button::new(crate::strings::KitMessage::Cancel)),
             }.map(|b| b.outline().on_click(move |cx| {
-                if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx.ctx(), s, |cx| f(cx)); }
+                if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx, s, |cx| f(cx)); }
                 cx[open] = false;
             }));
             let mut confirm = match &ok { Some(text) => Button::new(text.clone()), None => Button::new(crate::strings::KitMessage::Ok) };
@@ -484,7 +484,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
             let scope = scope.clone();
             let confirm = confirm.on_click(move |cx| {
                 let close = match (&on_ok, scope.get()) {
-                    (Some(f), Some(s)) => crate::rx::enter(cx.ctx(), s, |cx| f(cx)).unwrap_or(true),
+                    (Some(f), Some(s)) => crate::rx::enter(cx, s, |cx| f(cx)).unwrap_or(true),
                     _ => true,
                 };
                 if close { cx[open] = false; }

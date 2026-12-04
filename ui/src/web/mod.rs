@@ -13,6 +13,7 @@
 use crate::alloc_prelude::*;
 use crate::app::Harness;
 use crate::events::{self, Key, Modifiers, MouseButton};
+use crate::input::{Input, TouchPhase};
 #[cfg(feature = "std")]
 use crate::graph::FullPaint;
 use crate::graph::{self, Frame};
@@ -461,57 +462,32 @@ impl WebApp {
 
     /// The window changed size. Resizing a canvas clears it, so the next
     /// frame always redraws.
-    pub fn resize(&mut self, width: f32, height: f32) {
-        self.harness.enter_window();
-        self.harness.resize(width, height);
-        graph::with(|graph| graph.paint_dirty = true);
-    }
+    // The browser's events, each as the one `Input` it is (`Host::send`).
 
-    pub fn pointer_move(&mut self, x: f32, y: f32, modifiers: Modifiers) {
-        self.harness.enter_window();
-        self.pointer = (x, y);
-        events::pointer_move(x, y, modifiers);
-    }
+    pub fn resize(&mut self, width: f32, height: f32) { self.device(Input::Resize(width, height)) }
 
-    pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
-        self.harness.enter_window();
-        events::pointer_down(x, y, button, modifiers);
-    }
+    pub fn pointer_move(&mut self, x: f32, y: f32, modifiers: Modifiers) { self.device(Input::PointerMove { x, y, modifiers }) }
 
-    pub fn pointer_up(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
-        self.harness.enter_window();
-        events::pointer_up(x, y, button, modifiers);
-    }
+    pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerDown { x, y, button, modifiers }) }
 
-    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) {
-        self.harness.enter_window();
-        events::wheel(x, y, (dx, dy), modifiers);
-    }
+    pub fn pointer_up(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerUp { x, y, button, modifiers }) }
+
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) { self.device(Input::Wheel { x, y, dx, dy, modifiers }) }
 
     /// A touch: `kind` 0 move, 1 down, 2 up, 3 cancel, at time `t`
     /// (milliseconds). A drag past the slop scrolls; a quick one flings.
     pub fn touch(&mut self, kind: u32, x: f32, y: f32, t: f64) {
-        self.harness.enter_window();
-        self.pointer = (x, y);
-        match kind {
-            0 => events::touch_move(x, y, t),
-            1 => events::touch_down(x, y, t),
-            2 => events::touch_up(x, y, t),
-            _ => events::touch_cancel(),
-        }
-        if events::flinging() {
-            graph::with(|graph| graph.paint_dirty = true);
-        }
+        let phase = match kind { 0 => TouchPhase::Move, 1 => TouchPhase::Start, 2 => TouchPhase::End, _ => TouchPhase::Cancel };
+        self.device(Input::Touch { phase, x, y, t })
     }
 
-    pub fn key_down(&mut self, key: Key, modifiers: Modifiers) {
-        self.harness.enter_window();
-        events::key_down(key, modifiers);
-    }
+    pub fn key_down(&mut self, key: Key, modifiers: Modifiers) { self.device(Input::Press(key, modifiers)) }
 
-    pub fn type_text(&mut self, text: &str) {
-        self.harness.enter_window();
-        events::type_text(text);
+    pub fn type_text(&mut self, text: &str) { self.device(Input::Type(text.into())) }
+
+    /// A device's input: it names no element, so it always lands.
+    fn device(&mut self, input: Input<'_>) {
+        let _ = crate::input::Host::send(self, input);
     }
 
     /// Advance to `now` (milliseconds on any monotonic clock) and return the
@@ -680,22 +656,13 @@ impl WebApp {
     }
 
     /// The platform pasted `text`.
-    pub fn paste(&mut self, text: &str) {
-        self.harness.enter_window();
-        crate::editing::paste(text);
-    }
+    pub fn paste(&mut self, text: &str) { self.device(Input::Paste(text.into())) }
 
     /// An input method is composing `text` (EditContext's text update).
-    pub fn compose(&mut self, text: &str) {
-        self.harness.enter_window();
-        crate::editing::compose(text);
-    }
+    pub fn compose(&mut self, text: &str) { self.device(Input::Compose(text.into())) }
 
     /// An input method committed `text`.
-    pub fn commit(&mut self, text: &str) {
-        self.harness.enter_window();
-        crate::editing::commit(text);
-    }
+    pub fn commit(&mut self, text: &str) { self.device(Input::Commit(text.into())) }
 
     /// Where the focused field's caret is, in logical pixels, for the input
     /// method's candidate window.
@@ -716,10 +683,7 @@ impl WebApp {
     /// Files dropped on this window at `(x, y)`, from the desktop: they go
     /// to the drop target under the point. Whether one took them.
     pub fn drop_files(&mut self, x: f32, y: f32, paths: Vec<String>) -> bool {
-        self.harness.enter_window();
-        let taken = crate::events::drop_data(x, y, crate::events::DragData::Files(paths));
-        crate::app::settle();
-        taken
+        crate::input::Host::send(self, Input::DropFiles { x, y, paths }).is_ok()
     }
 
     pub fn harness(&mut self) -> &mut Harness {
@@ -800,4 +764,22 @@ mod tests {
         assert_eq!(count, 2);
         assert!(!app.glyph_outline(font, glyph).is_empty());
     }
+}
+
+impl crate::input::Host for WebApp {
+    /// The harness's, and what the browser host keeps besides: where the
+    /// pointer is, and a repaint after a resize or while a fling runs.
+    fn send(&mut self, input: Input<'_>) -> Result<(), String> {
+        self.harness.enter_window();
+        match &input {
+            Input::PointerMove { x, y, .. } | Input::Touch { x, y, .. } => self.pointer = (*x, *y),
+            _ => {}
+        }
+        let resized = matches!(input, Input::Resize(..));
+        crate::input::Host::send(&mut self.harness, input)?;
+        if resized || events::flinging() { graph::with(|graph| graph.paint_dirty = true); }
+        Ok(())
+    }
+
+    fn semantics(&self) -> Vec<crate::a11y::A11yNode> { crate::input::Host::semantics(&self.harness) }
 }

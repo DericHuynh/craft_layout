@@ -31,8 +31,8 @@ fn app(note: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
             .child(Button::new(craft_ui::rx::Text::fixed("Open an inspector")).primary().on_click({
                 let note = note.clone();
                 move |cx| {
-                    cx.ctx()[opened] += 1;
-                    let n = cx.ctx()[opened];
+                    cx[opened] += 1;
+                    let n = cx[opened];
                     let note = note.clone();
                     open_window(&format!("Inspector {n}"), (320.0, 200.0), move |cx| {
                         // This window's own counter: other windows never see it.
@@ -43,7 +43,7 @@ fn app(note: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
                             .gap_2()
                             .child(text(move |cx| Text::data(format!("Inspector {n}: {} clicks", cx[clicks]))))
                             .child(text(move |cx| Text::data(format!("Shared note: {}", shown.get(cx)))))
-                            .child(Button::new(craft_ui::rx::Text::fixed("Click")).on_click(move |cx| cx.ctx()[clicks] += 1))
+                            .child(Button::new(craft_ui::rx::Text::fixed("Click")).on_click(move |cx| cx[clicks] += 1))
                             .child(Button::new(craft_ui::rx::Text::fixed("Set the shared note")).outline().on_click(move |_| note.set(format!("set by inspector {n}"))))
                             .into()
                     });

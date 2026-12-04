@@ -314,6 +314,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             // Its collections' nodes, read before their memory goes.
             for collection in core::mem::take(&mut self.scopes[i].collections) {
                 // SAFETY: the collection is in this scope's arena, freed below.
+                unsafe { (*collection).detach() };
                 nodes.extend(unsafe { (*collection).owned_nodes() });
                 if let Some(slot) = unsafe { (*collection).map_slot() } {
                     let graph = self.graph.get_mut();
@@ -551,6 +552,78 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &*ptr }
     }
 
+    /// A family whose rule reads its own members ([`Cx::recursive_family`]),
+    /// owned by this scope: the members and the rule go when the scope ends.
+    pub fn recursive_family<K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &'s crate::Family<'s, K, V>, &K) -> V + 'b>(&mut self, rule: F) -> &'b crate::Family<'s, K, V> {
+        let boxed = Box::into_raw(Box::new(crate::RuleFor::<'env, F>(rule, PhantomData)));
+        let rule_owned = crate::Owned { ptr: boxed as *mut u8, drop: crate::drop_box::<crate::RuleFor<'env, F>> };
+        let rule: *const (dyn crate::MemberRule<'s, K, V> + 'b) = boxed;
+        // SAFETY: as in `family`.
+        let rule: *const (dyn crate::MemberRule<'s, K, V> + 's) = unsafe { core::mem::transmute(rule) };
+        let ptr = self.keep(crate::Family { members: core::cell::RefCell::new(BTreeMap::new()), rule, rule_owned, _brand: PhantomData });
+        let erased: *const (dyn crate::OwnedNodes + 's) = ptr;
+        self.rec().collections.push(erased);
+        // SAFETY: as in `input`.
+        unsafe { &*ptr }
+    }
+
+    /// A collection a rule keeps by editing its previous output
+    /// ([`Cx::project`]), owned by this scope: its entries, flags and rule
+    /// go when the scope ends.
+    pub fn project<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &mut crate::Draft<'_, K, V>) + 'b) -> &'b crate::Projection<'s, K, V> {
+        let driver = self.cx.add_node(Kind::Input);
+        let (structure, structure_flag) = self.cx.new_flag(driver);
+        let (changes, changes_flag) = self.cx.new_flag(driver);
+        let mut out = crate::Keyed::<'s, K, V>::empty(structure, changes);
+        out.driver = Some(driver);
+        *out.flags.get_mut() = alloc::vec![structure_flag, changes_flag];
+        let out = self.keep(out);
+        let erased: *const (dyn crate::OwnedNodes + 's) = out;
+        self.rec().collections.push(erased);
+        // SAFETY: as in `input`.
+        let keyed: &'s crate::Keyed<'s, K, V> = unsafe { &*out };
+        let rule = self.keep(crate::ProjectRule { keyed, rule, held: UnsafeCell::new(Vec::new()) });
+        let compute: *const (dyn Recompute<'s, 'env> + 'b) = rule;
+        // SAFETY: the rule lives in the scope and its driver is freed with
+        // it (module docs).
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(compute) };
+        self.cx.start(driver, compute);
+        // SAFETY: `Projection` is `repr(transparent)`.
+        unsafe { &*(keyed as *const crate::Keyed<'s, K, V> as *const crate::Projection<'s, K, V>) }
+    }
+
+    /// An aggregate over a collection, kept incrementally ([`Cx::fold`]),
+    /// owned by this scope: its cell goes when the scope ends, and the
+    /// collection, which outlives it, stops touching it.
+    pub fn fold<K: 's, V: 's, A: crate::Group + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, collection: &'b C, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'s, A> {
+        // SAFETY: the source outlives this scope's `'b`; the fold leaves
+        // its list when the scope is freed (`OwnedNodes::detach`).
+        let keyed: &'s crate::Keyed<'s, K, V> = unsafe { &*(collection.keyed() as *const crate::Keyed<'s, K, V>) };
+        if let Some(driver) = keyed.driver { self.cx.refresh(driver); }
+        let id = self.cx.add_node(Kind::Input);
+        self.rec().nodes.push(id);
+        let cell = self.keep(Derived { id, value: UnsafeCell::new(A::zero()), _brand: PhantomData });
+        // SAFETY: `&mut self`: no shared reference into the collection is alive.
+        let inner = unsafe { &mut *keyed.inner.get() };
+        let live: Vec<u32> = (0..inner.slots.len() as u32).filter(|&s| inner.slots[s as usize].value.is_some()).collect();
+        let queued = (0..inner.slots.len()).map(|s| inner.slots[s].value.is_some()).collect();
+        let state = self.keep(crate::FoldState { cell, keyed, map, pending: UnsafeCell::new(live), queued: UnsafeCell::new(queued), contributions: UnsafeCell::new(Vec::new()) });
+        let touch: *const (dyn crate::Touch + 'b) = state;
+        let compute: *const (dyn Recompute<'s, 'env> + 'b) = state;
+        let owned: *const (dyn crate::OwnedNodes + 'b) = state;
+        // SAFETY: the state lives in the scope's arena; the collection
+        // forgets it and its node goes before the arena is freed.
+        let (touch, compute, owned): (*const (dyn crate::Touch + 's), *const (dyn Recompute<'s, 'env> + 's), *const (dyn crate::OwnedNodes + 's)) = unsafe { (core::mem::transmute(touch), core::mem::transmute(compute), core::mem::transmute(owned)) };
+        unsafe { &mut *keyed.inner.get() }.folds.push(touch);
+        self.rec().collections.push(owned);
+        let graph = self.cx.graph.get_mut();
+        graph.nodes[id as usize].kind = Kind::Derived(compute);
+        graph.nodes[id as usize].mark = crate::Mark::Dirty;
+        self.cx.refresh(id);
+        // SAFETY: as in `input`.
+        unsafe { &*cell }
+    }
+
     /// A projection of `source`, entry by entry ([`Cx::filter_map`]), owned
     /// by this scope: its entries, flags and output go when the scope ends.
     /// `source` lives at least as long (its handle outlives `'b`).
@@ -689,6 +762,15 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
 impl<'s, 'env> core::ops::Deref for Scoped<'_, '_, 's, 'env> {
     type Target = Cx<'s, 'env>;
     fn deref(&self) -> &Cx<'s, 'env> { &self.cx }
+}
+
+/// Writes and the root's operations (`insert`, `reload`, `transaction`)
+/// through the scope. Every creator of the root's (`input`, `derive`,
+/// `keyed`, `family`, `fold`, `project`, ...) has a scope-owned one of the
+/// same name here, which method calls find first, so nothing made through
+/// a scope outlives it by accident.
+impl<'s, 'env> core::ops::DerefMut for Scoped<'_, '_, 's, 'env> {
+    fn deref_mut(&mut self) -> &mut Cx<'s, 'env> { &mut self.cx }
 }
 
 impl<'a, 's, 'env, H: crate::Place<'s> + ?Sized> Index<&'a H> for Scoped<'_, '_, 's, 'env> {

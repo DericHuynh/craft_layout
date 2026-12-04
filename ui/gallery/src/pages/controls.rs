@@ -491,19 +491,19 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .child(DropdownMenu::new().id(Ids::MoreMenu).trigger(Button::new(M::More).id(Ids::MoreTrigger).dropdown_caret().outline()).menu(move |menu| {
                     menu.label(M::Project)
                         .action_item(M::Rename, EditAction::Rename)
-                        .item(M::Duplicate, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::Duplicated))); })
+                        .item(M::Duplicate, move |cx| { toasts.push(cx, Notification::info(Text::from(M::Duplicated))); })
                         .disabled_item(M::Archive)
                         .separator()
                         .check_item(M::Pinned, move |cx| cx[pinned], move |cx| cx[pinned] = !cx[pinned])
                 }))
                 .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0)))
-                .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); })),
+                .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); })),
         )
         .child(
             ContextMenu::new().id(Ids::CanvasMenu)
                 .menu(move |menu| menu
-                    .item(M::Paste, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::Pasted))); })
-                    .item(M::SelectAll, move |cx| { toasts.push(cx.ctx(), Notification::info(Text::from(M::SelectedAll))); }))
+                    .item(M::Paste, move |cx| { toasts.push(cx, Notification::info(Text::from(M::Pasted))); })
+                    .item(M::SelectAll, move |cx| { toasts.push(cx, Notification::info(Text::from(M::SelectedAll))); }))
                 .child(rx::row().h(px(72.0)).rounded_lg().border_1().border_dashed().border_color(Sides::ALL, colors().border).items_center().justify_center().child(caption(rx::label(M::RightClick)))),
         )
         .child(
@@ -518,7 +518,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                         .child(Button::new(M::Save).id(Ids::EditSave).primary().on_click(move |cx| {
                             cx[edit] = false;
                             let saved = Text::from(M::SavedName(cx[name].clone()));
-                            toasts.push(cx.ctx(), Notification::success(saved).title(Text::from(M::ProfileUpdated)));
+                            toasts.push(cx, Notification::success(saved).title(Text::from(M::ProfileUpdated)));
                         }))
                         .into()
                 }),
@@ -530,7 +530,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                 .ok_text(M::Delete)
                 .danger()
                 .on_ok(move |cx| {
-                    toasts.push(cx.ctx(), Notification::error(Text::from(M::ProjectDeleted)).title(Text::from(M::Deleted)));
+                    toasts.push(cx, Notification::error(Text::from(M::ProjectDeleted)).title(Text::from(M::Deleted)));
                     true
                 }),
         )

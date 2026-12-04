@@ -1,7 +1,6 @@
 //! Phase J's gate: every text on every page meets WCAG 2 AA contrast (4.5,
 //! or 3 for large text) in both the light and the dark theme.
 
-use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
 use craft_ui_gallery::app as gallery;
 

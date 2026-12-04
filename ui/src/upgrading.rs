@@ -89,6 +89,45 @@
 //! and `State::Pressed` hold only while the element is enabled, as
 //! `.hover` and `.active` did.
 //!
+//! ## Hosts take `Input` through `send`
+//!
+//! `Harness::apply(&input)` and `try_apply(&input)` are `Host::send(input)`,
+//! which returns an error naming a target that matches nothing (the
+//! friendly methods, `click` and the rest, still panic at the caller's line
+//! for a test). `Input` now also says what a device sends: `PointerMove`,
+//! `PointerDown`, `PointerUp`, `Wheel`, `Touch`, `Compose`, `Commit`,
+//! `Paste`, `DropFiles`, each with a text form (`down:12,30:left`). The web
+//! host is a `Host` too, so a session recorded with `Recorder` replays in
+//! either with `input::replay(&mut host, &lines)`.
+//!
+//! ```
+//! use craft_ui::input::{Host, Input, replay};
+//! use craft_ui::prelude::*;
+//! let mut app = Harness::rx(200.0, 100.0, |_| column().into());
+//! // Before: app.apply(&Input::parse("wait:16").unwrap());
+//! app.send(Input::parse("wait:16").unwrap()).unwrap();
+//! replay(&mut app, &["move:10,10", "wait:16"]).unwrap();
+//! ```
+//!
+//! ## One context: no `.ctx()` or `.cx()`
+//!
+//! `Ui` is its scope's context (it derefs to `Scoped`, which derefs to the
+//! root's `Ctx`), so reads, writes and the engine's operations go through
+//! it directly, and a `&mut Ui` is a `&Ctx` or a `&mut Ctx` where one is
+//! asked for:
+//!
+//! | Before | After |
+//! |---|---|
+//! | `row.cx.ctx()[row.item]` | `row.cx[row.item]` |
+//! | `cx.ctx().insert(notes, id, note)` | `cx.insert(notes, id, note)` |
+//! | `toasts.push(cx.ctx(), n)`, `list.reload(cx.ctx())` | `toasts.push(cx, n)`, `list.reload(cx)` |
+//! | `env::get(cx.ctx(), Key)`, `f(cx.cx())` | `env::get(cx, Key)`, `f(cx)` |
+//! | `cx.ctx().keyed()` (made at the root) | `cx.keyed()` is the scope's; `cx.root().keyed()` when it must outlive the scope |
+//!
+//! A creator called through a scope is the scope's own (`fold`, `project`
+//! and `recursive_family` joined the others), so nothing made in a
+//! component outlives it by accident.
+//!
 //! ## Placement is `.place(At)`
 //!
 //! An element says where it goes; the parent no longer places a child.
@@ -301,7 +340,7 @@
 //! use craft_ui::prelude::*;
 //! let _ = Harness::rx(200.0, 100.0, |cx| {
 //!     let dirty = cx.input(false);
-//!     cx.on_close_request(move |cx| !cx.ctx()[dirty]);
+//!     cx.on_close_request(move |cx| !cx[dirty]);
 //!     column().into()
 //! });
 //! assert!(craft_ui::window::request_close());

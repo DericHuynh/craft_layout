@@ -77,7 +77,7 @@ fn a_router_page_uses_app_state_and_follows_its_parameter() {
                 .content_match(|r: &Route| match r { Route::Item(id) => Some(*id), _ => None }, move |cx, id| {
                     // Page state, made per item.
                     let opened = cx.input(id * 100);
-                    cx.ctx()[visits] += 1;
+                    cx[visits] += 1;
                     text(move |cx| Text::data(format!("item {}", cx[opened]))).id(Ids::Page).into()
                 }))
             .into()
@@ -99,7 +99,7 @@ fn selections_follow_cells_and_inputs_bind_to_records() {
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let tasks = cx.keyed::<u32, Task>();
         for (id, title) in [(1, "write docs"), (2, "ship"), (3, "write tests")] {
-            cx.ctx().insert(tasks, id, Task { title: title.into(), status: 0, done: false });
+            cx.insert(tasks, id, Task { title: title.into(), status: 0, done: false });
         }
         let query = cx.input(String::new());
         let shown = cx.filter(tasks, move |cx, t| t.title.contains(cx[query].as_str()));
@@ -195,7 +195,7 @@ struct Person { name: &'static str }
 fn the_smaller_conveniences() {
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let people = cx.keyed::<u32, Person>();
-        for (id, name) in [(1, "Ada"), (2, "Grace"), (3, "Alan")] { cx.ctx().insert(people, id, Person { name }); }
+        for (id, name) in [(1, "Ada"), (2, "Grace"), (3, "Alan")] { cx.insert(people, id, Person { name }); }
         let chosen = cx.input(Some(2u32));
         let by_name = cx.sort_by(people, |_, p| p.name);
         let first_two = cx.first(by_name, 2);

@@ -47,7 +47,7 @@ fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static
 fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let todos = cx.input(vec![Todo { id: 1, title: "a".into(), done: false }]);
     let draft = cx.input(String::new());
-    let api = env::get(cx.ctx(), ApiKey).expect("an Api provided");
+    let api = env::get(cx, ApiKey).expect("an Api provided");
     let count = cx.resource(|_| (), move |()| {
         let api = api.clone();
         async move {
@@ -65,7 +65,7 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
             cx[todos].push(Todo { id, title, done: false });
         }).child(Text::fixed("Add")))
         .child(for_each(move |cx| cx[todos].clone()).key(|todo: &Todo| todo.id).row(move |row| {
-            let id = row.cx.ctx()[row.item].id;
+            let id = row.cx[row.item].id;
             todo_row(row.item, todos, id)
         }))
         .child(text(move |cx| Text::data(cx[value].map_or_else(|| String::from("..."), |n| format!("server {n}")))))

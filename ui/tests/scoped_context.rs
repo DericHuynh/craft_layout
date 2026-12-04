@@ -21,7 +21,7 @@ impl Names<kind::Id> for Ids {}
 /// Deep inside the tree, a button pushes a notification through the
 /// handle it was given.
 fn deep_button<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
-    Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::fixed("Saved")).autohide(None)); }).into()
+    Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::fixed("Saved")).autohide(None)); }).into()
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn the_nearest_provider_wins_and_outside_reads_the_default() {
     let (s0, s1, s2) = (seen.clone(), seen.clone(), seen.clone());
     let mut app = Harness::rx(300.0, 200.0, move |cx| {
         let rows = cx.input(0u32);
-        let read = move |cx: &mut Ui<'_>, into: &std::rc::Rc<core::cell::RefCell<Vec<&'static str>>>| into.borrow_mut().push(env::get(cx.ctx(), Section));
+        let read = move |cx: &mut Ui<'_>, into: &std::rc::Rc<core::cell::RefCell<Vec<&'static str>>>| into.borrow_mut().push(env::get(cx, Section));
         column()
             .child(view(move |cx| { read(cx, &s0); View::empty() }))
             .child(env::provide(Section, "outer", move |_| column()

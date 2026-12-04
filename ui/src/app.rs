@@ -315,34 +315,15 @@ impl Harness {
 
     /// Move the pointer over `target`.
     #[track_caller]
-    pub fn hover<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
-        self.window.enter();
-        let (x, y) = self.point(target);
-        events::pointer_move(x, y, Modifiers::default());
-        self
-    }
+    pub fn hover<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self { self.sent(crate::input::Input::Hover(target.into())) }
 
     /// Click `target`: move there, press and release.
     #[track_caller]
-    pub fn click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
-        self.window.enter();
-        let (x, y) = self.point(target);
-        events::pointer_move(x, y, Modifiers::default());
-        events::pointer_down(x, y, MouseButton::Left, Modifiers::default());
-        events::pointer_up(x, y, MouseButton::Left, Modifiers::default());
-        self
-    }
+    pub fn click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self { self.sent(crate::input::Input::Click(target.into())) }
 
     /// Right-click `target`.
     #[track_caller]
-    pub fn right_click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
-        self.window.enter();
-        let (x, y) = self.point(target);
-        events::pointer_move(x, y, Modifiers::default());
-        events::pointer_down(x, y, MouseButton::Right, Modifiers::default());
-        events::pointer_up(x, y, MouseButton::Right, Modifiers::default());
-        self
-    }
+    pub fn right_click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self { self.sent(crate::input::Input::RightClick(target.into())) }
 
     /// Press on `from` and drag to `to` (window coordinates) in a few
     /// steps. `from` is scrolled into view first, which may move it: to
@@ -363,64 +344,52 @@ impl Harness {
         self.drag_from((x, y), (x + by.0, y + by.1))
     }
 
+    #[track_caller]
     fn drag_from(&mut self, (x, y): (f32, f32), to: (f32, f32)) -> &mut Self {
-        events::pointer_move(x, y, Modifiers::default());
-        events::pointer_down(x, y, MouseButton::Left, Modifiers::default());
+        use crate::input::Input;
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        self.sent(Input::PointerMove { x, y, modifiers });
+        self.sent(Input::PointerDown { x, y, button, modifiers });
         for step in 1..=4 {
             let t = step as f32 / 4.0;
-            events::pointer_move(x + (to.0 - x) * t, y + (to.1 - y) * t, Modifiers::default());
+            self.sent(Input::PointerMove { x: x + (to.0 - x) * t, y: y + (to.1 - y) * t, modifiers });
         }
-        events::pointer_up(to.0, to.1, MouseButton::Left, Modifiers::default());
-        self
+        self.sent(Input::PointerUp { x: to.0, y: to.1, button, modifiers })
     }
 
     /// Scroll the wheel by `dy` over `target`.
     #[track_caller]
-    pub fn scroll<'t>(&mut self, target: impl Into<Target<'t>>, dy: f32) -> &mut Self {
-        self.window.enter();
-        let (x, y) = self.point(target);
-        events::wheel(x, y, (0.0, dy), Modifiers::default());
-        self
-    }
+    pub fn scroll<'t>(&mut self, target: impl Into<Target<'t>>, dy: f32) -> &mut Self { self.sent(crate::input::Input::Scroll(target.into(), dy)) }
 
     /// Type `text` into the focused element.
-    pub fn type_text(&mut self, text: &str) -> &mut Self {
-        self.window.enter();
-        events::type_text(text);
-        self
-    }
+    #[track_caller]
+    pub fn type_text(&mut self, text: &str) -> &mut Self { self.sent(crate::input::Input::Type(text.into())) }
 
     /// Press `shortcut`'s keys, with the primary modifier as this
     /// platform has it.
+    #[track_caller]
     pub fn press_shortcut(&mut self, shortcut: crate::keymap::Shortcut) -> &mut Self {
-        self.window.enter();
-        let primary_is_command = crate::platform::primary_is_command();
-        let modifiers = shortcut.modifiers(primary_is_command);
-        events::key_down(*shortcut.key(), modifiers);
-        self
+        let modifiers = shortcut.modifiers(crate::platform::primary_is_command());
+        self.sent(crate::input::Input::Press(*shortcut.key(), modifiers))
     }
 
-    pub fn press(&mut self, key: Key) -> &mut Self {
-        self.window.enter();
-        events::key_down(key, Modifiers::default());
-        self
-    }
+    #[track_caller]
+    pub fn press(&mut self, key: Key) -> &mut Self { self.sent(crate::input::Input::Press(key, Modifiers::default())) }
 
-    pub fn press_with(&mut self, key: Key, modifiers: Modifiers) -> &mut Self {
-        self.window.enter();
-        events::key_down(key, modifiers);
+    #[track_caller]
+    pub fn press_with(&mut self, key: Key, modifiers: Modifiers) -> &mut Self { self.sent(crate::input::Input::Press(key, modifiers)) }
+
+    /// `send`, failing at the caller's line when the input names no
+    /// element (a test's mistake).
+    #[track_caller]
+    fn sent(&mut self, input: crate::input::Input<'_>) -> &mut Self {
+        if let Err(error) = crate::input::Host::send(self, input) { panic!("{error}"); }
         self
     }
 
     /// Resize the window.
-    pub fn resize(&mut self, width: f32, height: f32) -> &mut Self {
-        self.window.enter();
-        self.width = width;
-        self.height = height;
-        graph::with(|graph| graph.resize(width, height));
-        settle();
-        self
-    }
+    #[track_caller]
+    pub fn resize(&mut self, width: f32, height: f32) -> &mut Self { self.sent(crate::input::Input::Resize(width, height)) }
 
     /// When the host should call the app next if no input comes: at the
     /// next frame while something animates or a frame is due, at a timer's
@@ -560,43 +529,6 @@ impl Harness {
         graph::with(|graph| graph.accessibility()).unwrap_or_default()
     }
 
-    /// Do `input` (see [`crate::input`]): the one entry point the desktop
-    /// runner, the differential harness and scripts share.
-    /// `apply`, unless the input names a target that matches no element:
-    /// then nothing happens and the error says which (scripts from outside
-    /// the program must not stop it).
-    pub fn try_apply(&mut self, input: &crate::input::Input<'_>) -> Result<(), alloc::string::String> {
-        self.window.enter();
-        use crate::input::Input;
-        let target = match input {
-            Input::Click(target) | Input::RightClick(target) | Input::Hover(target) | Input::Scroll(target, _) => Some(target),
-            _ => None,
-        };
-        if let Some(target) = target {
-            settle();
-            if self.locate(target).is_none() {
-                return Err(alloc::format!("no element matches {target:?}"));
-            }
-        }
-        self.apply(input);
-        Ok(())
-    }
-
-    pub fn apply(&mut self, input: &crate::input::Input<'_>) -> &mut Self {
-        self.window.enter();
-        use crate::input::Input;
-        match input {
-            Input::Click(target) => self.click(*target),
-            Input::RightClick(target) => self.right_click(*target),
-            Input::Hover(target) => self.hover(*target),
-            Input::Press(key, modifiers) => self.press_with(*key, *modifiers),
-            Input::Type(text) => self.type_text(text),
-            Input::Scroll(target, dy) => self.scroll(*target, *dy),
-            Input::Wait(ms) => self.advance(*ms),
-            Input::Resize(width, height) => self.resize(*width, *height),
-        }
-    }
-
     /// The window's headless identity: every exposed element's id, role,
     /// label and states, as a tree, with labels from `M`'s messages typed
     /// (`STYLING.md` §4.10).
@@ -683,3 +615,57 @@ pub enum Wakeup {
     Idle,
 }
 
+impl crate::input::Host for Harness {
+    /// Does `input`: what a user does at a target (it moves there, scrolled
+    /// into view, then acts), or what a device sends at a point.
+    fn send(&mut self, input: crate::input::Input<'_>) -> Result<(), String> {
+        use crate::input::{Input, TouchPhase};
+        self.window.enter();
+        let at = |this: &Self, target: &Target<'_>| -> Result<(f32, f32), String> {
+            settle();
+            if this.locate(target).is_none() { return Err(alloc::format!("no element matches {target:?}")); }
+            Ok(this.point(*target))
+        };
+        let none = Modifiers::default();
+        match input {
+            Input::Click(target) | Input::RightClick(target) => {
+                let button = if matches!(input, Input::RightClick(_)) { MouseButton::Right } else { MouseButton::Left };
+                let (x, y) = at(self, &target)?;
+                events::pointer_move(x, y, none);
+                events::pointer_down(x, y, button, none);
+                events::pointer_up(x, y, button, none);
+            }
+            Input::Hover(target) => { let (x, y) = at(self, &target)?; events::pointer_move(x, y, none); }
+            Input::Scroll(target, dy) => { let (x, y) = at(self, &target)?; events::wheel(x, y, (0.0, dy), none); }
+            Input::Press(key, modifiers) => events::key_down(key, modifiers),
+            Input::Type(text) => events::type_text(&text),
+            Input::Wait(ms) => { self.advance(ms); }
+            Input::Resize(width, height) => {
+                self.width = width;
+                self.height = height;
+                graph::with(|graph| graph.resize(width, height));
+                settle();
+            }
+            Input::PointerMove { x, y, modifiers } => events::pointer_move(x, y, modifiers),
+            Input::PointerDown { x, y, button, modifiers } => events::pointer_down(x, y, button, modifiers),
+            Input::PointerUp { x, y, button, modifiers } => events::pointer_up(x, y, button, modifiers),
+            Input::Wheel { x, y, dx, dy, modifiers } => events::wheel(x, y, (dx, dy), modifiers),
+            Input::Touch { phase, x, y, t } => match phase {
+                TouchPhase::Start => events::touch_down(x, y, t),
+                TouchPhase::Move => events::touch_move(x, y, t),
+                TouchPhase::End => events::touch_up(x, y, t),
+                TouchPhase::Cancel => events::touch_cancel(),
+            },
+            Input::Compose(text) => crate::editing::compose(&text),
+            Input::Commit(text) => crate::editing::commit(&text),
+            Input::Paste(text) => crate::editing::paste(&text),
+            Input::DropFiles { x, y, paths } => {
+                if !events::drop_data(x, y, events::DragData::Files(paths)) { return Err(alloc::format!("nothing at {x},{y} takes files")); }
+                settle();
+            }
+        }
+        Ok(())
+    }
+
+    fn semantics(&self) -> Vec<crate::a11y::A11yNode> { self.accessibility() }
+}

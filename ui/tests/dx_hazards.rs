@@ -80,7 +80,7 @@ fn a_key_nobody_provides_reads_its_default() {
     let seen = Rc::new(Cell::new(Some(0)));
     let s = seen.clone();
     let _h = Harness::rx(100.0, 100.0, move |cx| {
-        s.set(env::get(cx.ctx(), Missing));
+        s.set(env::get(cx, Missing));
         column().into()
     });
     assert_eq!(seen.get(), None, "nothing provided it");

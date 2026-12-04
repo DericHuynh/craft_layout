@@ -131,6 +131,20 @@ pub struct Ui<'b>(Scoped<'b, 'b, 'static, 'static>);
 #[repr(transparent)]
 pub struct Sub<'b, 'p>(Scoped<'b, 'p, 'static, 'static>);
 
+/// A component's context is its scope's ([`Scoped`]): its creators
+/// (`input`, `derive`, `keyed`, `family`, `fold`, ...), and through it the
+/// root's reads, writes and operations (`insert`, `reload`); `Ui`'s own
+/// methods are those that also carry the view's context (its strings,
+/// theme and id scope) into what they run later.
+impl<'b> core::ops::Deref for Ui<'b> {
+    type Target = Scoped<'b, 'b, 'static, 'static>;
+    fn deref(&self) -> &Scoped<'b, 'b, 'static, 'static> { &self.0 }
+}
+
+impl<'b> core::ops::DerefMut for Ui<'b> {
+    fn deref_mut(&mut self) -> &mut Scoped<'b, 'b, 'static, 'static> { &mut self.0 }
+}
+
 impl<'b, 'p> core::ops::Deref for Sub<'b, 'p> {
     type Target = Ui<'b>;
     fn deref(&self) -> &Ui<'b> {
@@ -153,17 +167,6 @@ fn ui<'a, 'b, 'p>(scoped: &'a mut Scoped<'b, 'p, 'static, 'static>) -> &'a mut U
 }
 
 impl<'b> Ui<'b> {
-    /// A cell this component owns.
-    pub fn input<T: 'b>(&mut self, value: T) -> &'b Input<'static, T> { self.0.input(value) }
-    /// A cell of a [`model!`] struct this component owns: each field a
-    /// handle of its own (`cx[app.title]` tracks the title alone; bind a
-    /// component to `app.title`), and `cx[app]` the whole value.
-    pub fn model<T: craft_reactive::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, Input<'static, T>> { self.0.model(value) }
-    /// Entry `key` of a collection of [`model!`] structs, as the model's
-    /// cells owned by this component: a list row's handles to its record's
-    /// fields (`cx[note.title]` tracks that note's title alone; bind a
-    /// field to `note.body`).
-    pub fn entry<K: Ord + Clone + 'static, V: craft_reactive::Model + 'static>(&mut self, keyed: &'b craft_reactive::Keyed<'static, K, V>, key: K) -> &'b V::Cells<'b, craft_reactive::Entry<'b, 'static, K, V>> { self.0.entry(keyed, key) }
     /// A value computed from cells.
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
     /// The key `source` chooses, read per key (Solid's `createSelector`):
@@ -186,10 +189,6 @@ impl<'b> Ui<'b> {
         let contexts = captured();
         self.0.effect(rule(compute), move |cx, value| with_contexts(contexts.clone(), || apply(cx, value)));
     }
-    /// A value its closures share (a ViewModel, a callback).
-    pub fn alloc<X: 'b>(&mut self, value: X) -> &'b X { self.0.alloc(value) }
-    /// Runs `f` when this component goes.
-    pub fn on_cleanup(&mut self, f: impl FnOnce(&mut Ctx) + 'b) { self.0.on_cleanup(f) }
     /// Sends app event `event` from the element whose handler is running
     /// to the nearest element listening for it (`.on(listen::<E>(), ..)`),
     /// up through its ancestors and, from a portal, through the element
@@ -231,7 +230,7 @@ impl<'b> Ui<'b> {
         let joined: &'b core::cell::Cell<Option<craft_reactive::Joined>> = self.alloc(core::cell::Cell::new(None));
         self.effect(move |cx| (key(cx), cx[reloads]), move |cx, (k, _)| {
             cx[pending] = true;
-            let ctx = cx.ctx();
+            let ctx = cx;
             if let Some(old) = running.take() { ctx.dispose_scope(old); }
             let future = fetch(k);
             let (child, ()) = ctx.scope_in(this, move |scoped| {
@@ -239,7 +238,7 @@ impl<'b> Ui<'b> {
                     cx[value] = Some(v);
                     cx[pending] = false;
                     // An action that reloaded it may end now.
-                    if let Some(j) = joined.take() { cx.ctx().leave_action(j); }
+                    if let Some(j) = joined.take() { cx.leave_action(j); }
                 });
             });
             running.set(Some(child));
@@ -262,9 +261,6 @@ impl<'b> Ui<'b> {
     /// the user just added before the server has it. Write it with
     /// [`set_optimistic`](Self::set_optimistic) inside [`action`](Self::action).
     pub fn optimistic<T: PartialEq + Clone + 'static>(&mut self, source: impl Fn(&Ctx) -> T + 'b) -> &'b craft_reactive::Optimistic<'static, T> { self.0.optimistic(rule(source)) }
-    /// Shows `value` in `cell` until the running action ends (outside
-    /// actions, until this transaction ends).
-    pub fn set_optimistic<T: PartialEq + 'static>(&mut self, cell: &craft_reactive::Optimistic<'static, T>, value: T) { self.0.set_optimistic(cell, value) }
     /// A mutation (Solid 2.0's `action`): `start` runs now and returns the
     /// future that does the work; `done` runs with its output. Optimistic
     /// writes made in either show until the action ends: its future has
@@ -280,7 +276,7 @@ impl<'b> Ui<'b> {
     ///     next.push(draft.clone());
     ///     cx.set_optimistic(shown, next);
     ///     api.add(draft)
-    /// }, move |cx, _| todos.reload(cx.ctx())))
+    /// }, move |cx, _| todos.reload(cx)))
     /// ```
     pub fn action<T: 'static, F: core::future::Future<Output = T> + 'b>(&mut self, start: impl FnOnce(&mut Ui<'b>) -> F, done: impl FnOnce(&mut Ui<'b>, T) + 'b) {
         let this = self.0.this();
@@ -313,13 +309,6 @@ impl<'b> Ui<'b> {
     /// the last layout gave, updated after each layout that moves it. Read
     /// it in a rule to follow layout (a container query, a caret).
     pub fn bounds_cell(&mut self) -> &'b Input<'static, crate::paint::Bounds> { self.input(crate::paint::Bounds::default()) }
-    /// This component's scope, to re-enter from its handlers ([`enter`]).
-    pub fn this(&self) -> Scope<'b> { self.0.this() }
-    /// Reads outside a rule.
-    pub fn cx(&self) -> &Ctx { &self.0 }
-    /// Reads and writes, for code written against [`Ctx`] (a ViewModel's
-    /// methods called from setup).
-    pub fn ctx(&mut self) -> &mut Ctx { self.0.root() }
 
     /// A value easing to `target` over `duration_ms` whenever it changes,
     /// as CSS transitions do. A rule like any other: it reads the root's

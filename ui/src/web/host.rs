@@ -339,10 +339,7 @@ pub fn locale(code: u32) {
 
 pub fn input(text: &str) -> bool {
     let Ok(input) = crate::input::Input::parse(text) else { return false };
-    with_app(|app| {
-        app.harness().apply(&input);
-    });
-    true
+    with_app(|app| crate::input::Host::send(app, input).is_ok())
 }
 
 /// Export an app to `web/craft-canvas.js` from a `cdylib` crate:

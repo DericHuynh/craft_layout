@@ -52,7 +52,7 @@ fn a_dropdown_menu_opens_from_outside_and_the_app_hears_it_open() {
         let model = cx.model(Chrome::default());
         // Observing: count every opening, however it opened.
         let opened = cx.input(0u32);
-        cx.effect(move |cx| cx[model.menu], move |cx, on| if on { cx.ctx()[opened] += 1 });
+        cx.effect(move |cx| cx[model.menu], move |cx, on| if on { cx[opened] += 1 });
         column()
             .child(column().id(Ids::Open).w(px(80.0)).h(px(30.0)).on(Click, move |cx, _| cx[model.menu] = true))
             .child(text(move |cx| Text::data(format!("opened {}", cx[opened]))).id(Ids::Shown))

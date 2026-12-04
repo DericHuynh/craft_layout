@@ -116,7 +116,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
         list.empty = empty;
         list.presence = presence;
         list.row(move |Row { cx, item, index, presence }| {
-            let key = cx.ctx().untracked(item).clone();
+            let key = cx.untracked(item).clone();
             let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
             row(EntryRow { cx, item: entry, index, presence })
         })

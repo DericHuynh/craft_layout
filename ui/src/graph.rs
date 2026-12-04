@@ -3022,7 +3022,7 @@ mod tests {
             .h_64()
             .overflow_y_scroll()
             .child(crate::rx::for_each(move |cx| (0..c.get(cx)).collect::<alloc::vec::Vec<_>>()).key(|i: &usize| *i).row(|row| {
-                let i = row.cx.ctx()[row.item];
+                let i = row.cx[row.item];
                 column().h_6().child(crate::rx::label(crate::rx::Text::data(alloc::format!("Row {i}")))).into()
             }))
             .into());

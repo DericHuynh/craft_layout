@@ -79,7 +79,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
     // App data: a collection, a cell per task.
     let tasks = cx.keyed::<u32, Task>();
     for (id, title, rank) in [(1, "Write the spec", 20), (2, "Review the API", 10), (3, "Ship it", 30)] {
-        cx.ctx().insert(tasks, id, Task { title: title.into(), rank, done: false });
+        cx.insert(tasks, id, Task { title: title.into(), rank, done: false });
     }
     // The open tasks, by rank: follows the collection per entry (an edit
     // that keeps a task open and its rank re-runs only that task's row).
@@ -108,7 +108,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
                             let id = cx[next];
                             cx[next] += 1;
                             let title = core::mem::take(&mut cx[draft]);
-                            cx.ctx().insert(tasks, id, Task { title, rank: id as i32 * 10, done: false });
+                            cx.insert(tasks, id, Task { title, rank: id as i32 * 10, done: false });
                         }),
                 ),
         )

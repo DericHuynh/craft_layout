@@ -24,7 +24,7 @@ fn the_offset_cell_follows_scrolling_and_writing_it_scrolls_clamped() {
         div()
             .child(div().id(Ids::List).h(px(VIEW)).w(px(200.0)).scroll_offset(offset)
                 .child(for_each(|_| 0..100u32).key(|i| *i).row(move |row| {
-                    let i = row.cx.ctx()[row.item];
+                    let i = row.cx[row.item];
                     let mut el = div().id(Ids::Row(i)).h(px(ROW)).child(rx::label(Text::data(&format!("row {i}"))));
                     if i == 60 { el = el.bounds_in_content(target); }
                     el.into()
@@ -74,7 +74,7 @@ fn prepending_keeps_the_anchored_row_in_place() {
         div()
             .child(div().id(Ids::List).h(px(VIEW)).w(px(200.0)).scroll_offset(offset)
                 .child(for_each(move |cx| cx[messages].clone()).key(|i| *i).row(move |row| {
-                    let i = row.cx.ctx()[row.item];
+                    let i = row.cx[row.item];
                     let mut el = div().id(Ids::Row(i)).h(px(ROW)).child(rx::label(Text::data(&format!("message {i}"))));
                     if i == 30 { el = el.bounds_in_content(anchor); }
                     el.into()

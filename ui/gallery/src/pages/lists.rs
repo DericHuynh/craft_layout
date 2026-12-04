@@ -70,7 +70,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // Keyed by ticket: a row is its ticket's, so narrowing the filter
     // moves rows with their tickets instead of leaving a stale one at its
     // old place.
-    let list = for_each(move |cx| cx[matches].clone()).key(|k| *k).virtualized(cx, 40.0, move |row| list_row(row.cx.ctx()[row.item]))
+    let list = for_each(move |cx| cx[matches].clone()).key(|k| *k).virtualized(cx, 40.0, move |row| list_row(row.cx[row.item]))
     .id(Ids::Tickets)
     .h(px(460.0))
     .rounded_md()

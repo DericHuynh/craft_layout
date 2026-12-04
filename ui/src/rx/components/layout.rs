@@ -383,22 +383,22 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                 .on_click(move |cx| if let Some(page) = target(cx[state]) { set(cx, page) })
         };
         let pages = crate::rx::for_each(move |cx| cx[state].items()).key(|item: &PaginationItem| match item { PaginationItem::Page(p) => (0u8, *p), PaginationItem::Ellipsis(r) => (1u8, r.start) }).row(move |row| {
-                let item = row.cx.ctx()[row.item].clone();
+                let item = row.cx[row.item].clone();
                 match item {
                     PaginationItem::Page(page) => {
                         let slot = row.cx.node_ref();
                         row.cx.effect(move |cx| cx[focus_to] == Some(page) && cx[slot].is_some(), move |cx, now| if now {
                             if let Some(el) = cx[slot] { el.focus(); }
-                            crate::rx::enter(cx.ctx(), this, move |cx| cx[focus_to] = None);
+                            crate::rx::enter(cx, this, move |cx| cx[focus_to] = None);
                         });
                         Button::new(crate::rx::Text::data(page.to_string())).compact().ghost().node_ref(slot)
                             .selected(move |cx| cx[state].current_page() == page)
-                            .on_click(move |cx| { crate::rx::enter(cx.ctx(), this, move |cx| set(cx, page)); }).into()
+                            .on_click(move |cx| { crate::rx::enter(cx, this, move |cx| set(cx, page)); }).into()
                     }
                     PaginationItem::Ellipsis(hidden) => {
                         let slot = row.cx.node_ref();
                         // Named by the page it jumps to.
-                        let to = { let current = row.cx.ctx()[state].current_page(); if hidden.start > current { hidden.start } else { hidden.end - 1 } };
+                        let to = { let current = row.cx[state].current_page(); if hidden.start > current { hidden.start } else { hidden.end - 1 } };
                         Button::blank().icon(crate::components::IconName::Ellipsis).part(crate::name::Part::Ellipsis(hidden.start as u32, hidden.end as u32))
                             .tooltip(crate::strings::KitMessage::Page(to))
                             .node_ref(slot)
@@ -406,7 +406,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
                             let current = cx[state].current_page();
                             let jump = if hidden.start > current { hidden.start } else { hidden.end - 1 };
                             let focused = cx[slot].is_some_and(|el| el.is_focused());
-                            crate::rx::enter(cx.ctx(), this, move |cx| { set(cx, jump); if focused { cx[focus_to] = Some(jump); } });
+                            crate::rx::enter(cx, this, move |cx| { set(cx, jump); if focused { cx[focus_to] = Some(jump); } });
                         }).into()
                     }
                 }

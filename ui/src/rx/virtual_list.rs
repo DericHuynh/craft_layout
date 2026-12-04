@@ -115,7 +115,7 @@ pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
         if let Some((k, _)) = &cx[pinned_place] { rows.push((k.clone(), k.clone())); }
         rows
     }, move |r| {
-        let key = r.cx.ctx()[r.item].clone();
+        let key = r.cx[r.item].clone();
         let size = r.cx.bounds_cell();
         let k1 = key.clone();
         r.cx.effect(move |cx| cx[size].height, move |cx, h| {
@@ -125,19 +125,19 @@ pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
         // (only the window's rows exist).
         let index = r.cx.input(0usize);
         let k0 = key.clone();
-        r.cx.effect(move |cx| cx[keys].iter().position(|k| *k == k0).unwrap_or(0), move |cx, at| cx.ctx().set(index, at));
+        r.cx.effect(move |cx| cx[keys].iter().position(|k| *k == k0).unwrap_or(0), move |cx, at| cx.set(index, at));
         let view = row(Row { cx: &mut *r.cx, item: r.item, index, presence: super::regions::Presence::IN });
         let (k2, k3, k4) = (key.clone(), key.clone(), key);
         let slot = r.cx.node_ref();
         r.cx.effect(move |cx| cx[want].as_ref() == Some(&k4) && cx[slot].is_some(), move |cx, go| {
             if !go { return; }
-            let cx = cx.ctx();
+            let cx = cx;
             cx[want] = None;
             if let Some(el) = cx[slot] { el.focus_within(); }
         });
         div().bounds(size).node_ref(slot)
             .on(crate::rx::FocusWithin, move |cx, &on| {
-                let cx = cx.ctx();
+                let cx = cx;
                 if on { if cx[pinned].as_ref() != Some(&k2) { cx[pinned] = Some(k2.clone()); } }
                 else if cx[pinned].as_ref() == Some(&k2) { cx[pinned] = None; }
             })

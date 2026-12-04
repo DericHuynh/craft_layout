@@ -179,7 +179,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
     // Opened from the keyboard, a submenu's first item takes focus.
     if let Some(Parent { by_key, .. }) = parent && let Some(first) = next(None, 1) {
         let r = refs[first];
-        cx.effect(move |cx| cx[by_key] && cx[r].is_some(), move |cx, go| if go { if let Some(el) = cx.ctx()[r] { el.focus(); } });
+        cx.effect(move |cx| cx[by_key] && cx[r].is_some(), move |cx, go| if go { if let Some(el) = cx[r] { el.focus(); } });
     }
     // The submenus open here: hovering another item closes them.
     let subs: &'c core::cell::RefCell<Vec<&'c craft_reactive::Input<'static, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
@@ -206,7 +206,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 Some(crate::keymap::KitAction::Right) if let Some(f) = sideways => { f(cx, 1); event.stop_propagation(); return; }
                 _ => return,
             };
-            if let Some(t) = target { focus(cx.cx(), t); }
+            if let Some(t) = target { focus(cx, t); }
             event.stop_propagation();
         });
     panel = match anchor {
@@ -242,7 +242,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                         })
                         .on(crate::rx::Click, move |cx, _| {
                             close(cx);
-                            if let Some(f) = on_click { crate::rx::enter(cx.ctx(), this, |cx| f(cx)); }
+                            if let Some(f) = on_click { crate::rx::enter(cx, this, |cx| f(cx)); }
                             if let Some((name, _)) = action { crate::rx::queue_action(*name); }
                         });
                 }
@@ -355,7 +355,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
             // menu key.
             let placed = cx.alloc(core::cell::Cell::new(false));
             cx.effect(move |cx| cx[open], move |cx, on| {
-                let cx = cx.ctx();
+                let cx = cx;
                 if on && !placed.get() {
                     let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
                     cx[point] = (b.x + 8.0, b.y + 8.0);
@@ -424,8 +424,8 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                 let shown = cx.input(false);
                 let dismissed_by = cx.input(None::<u64>);
                 // This menu's open cell follows the bar's, both ways.
-                cx.effect(move |cx| cx[open] == Some(i), move |cx, on| { let cx = cx.ctx(); if cx[shown] != on { cx[shown] = on; } });
-                cx.effect(move |cx| cx[shown], move |cx, on| { let cx = cx.ctx(); if !on && cx[open] == Some(i) { cx[open] = None; } });
+                cx.effect(move |cx| cx[open] == Some(i), move |cx, on| { let cx = cx; if cx[shown] != on { cx[shown] = on; } });
+                cx.effect(move |cx| cx[shown], move |cx, on| { let cx = cx; if !on && cx[open] == Some(i) { cx[open] = None; } });
                 let trigger = div().role(Role::MenuItem).focusable().node_ref(anchor).look(&look).expanded(move |cx| cx[open] == Some(i))
                     .on(crate::rx::Click, move |cx, _| {
                         let press = crate::events::current_press();

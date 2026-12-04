@@ -104,7 +104,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 // Under the layers until raised above them.
                 .child(column().w_24().h_8().bg(rgb(0x111827)).style_with(move |cx, s| if cx[raised] { s.z_order(5) } else { s }).place(At::overlay(|at| at.top(px(30.0)).left(px(40.0)))))
                 .child(for_each(move |cx| layers.get(cx)).key(|layer: &usize| *layer).row(|row| {
-                    let layer = row.cx.ctx()[row.item];
+                    let layer = row.cx[row.item];
                     column().size_16().rounded_md().border_1().bg(rgb(LAYER_COLORS[layer])).place(At::overlay(|at| at.top(px(10.0 * layer as f32)).left(px(24.0 * layer as f32)))).into()
                 })))
         .child(
@@ -147,7 +147,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .border_1()
                 .child(for_each(move |cx| rows.get(cx).into_iter().map(|row| (row.0, row))).pairs().row(|row| {
                     let item = row.item;
-                    let id = row.cx.ctx()[item].0;
+                    let id = row.cx[item].0;
                     rx::row().items_center()
                         .id(Ids::Row(id))
                         .h_8()
@@ -604,7 +604,7 @@ fn long_lists_repaint_exactly() {
             .p_2()
             .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(for_each(move |cx| r.get(cx).into_iter().map(|row| (row.0, row))).pairs().row(move |row| {
                 let item = row.item;
-                let id = row.cx.ctx()[item].0;
+                let id = row.cx[item].0;
                 rx::row().items_center()
                     .style_with(move |cx, s| if cx[tall] == id { s.h_12() } else { s.h_6() })
                     .px_2()

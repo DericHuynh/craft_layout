@@ -11,7 +11,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 use craft_ui::web::WebApp;
 use craft_ui::window::{self, OpenRequest};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -26,7 +26,7 @@ fn row60_a_document_and_a_deep_link_reach_the_running_app() {
     let mut app = Harness::rx(500.0, 300.0, |cx| {
         let docs = cx.input(vec![String::from("notes.md")]);
         cx.on_open(move |cx, request| {
-            let cx = cx.ctx();
+            let cx = cx;
             match request {
                 OpenRequest::File(path) => cx[docs].push(path.rsplit('/').next().unwrap_or(path).to_string()),
                 OpenRequest::Url(url) => if let Some(id) = url.strip_prefix("craft://doc/") { cx[docs].push(format!("doc {id}")) },
@@ -53,7 +53,7 @@ fn row61_closing_with_unsaved_changes_asks_and_cancel_keeps_the_document() {
         let asking = cx.input(false);
         let properties = cx.input(true);
         cx.on_close_request(move |cx| {
-            let cx = cx.ctx();
+            let cx = cx;
             if cx[dirty] { cx[asking] = true; false } else { true }
         });
         column()
@@ -61,8 +61,8 @@ fn row61_closing_with_unsaved_changes_asks_and_cancel_keeps_the_document() {
             .child(Dialog::new(properties).title(Text::fixed("Properties")).content(|_| column().child(Text::fixed("Size: 2 KB")).into()))
             .child(Dialog::new(asking).title(Text::fixed("Save changes to report.md?"))
                 .footer(move |_| row().gap_2()
-                    .child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[asking] = false))
-                    .child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| { let cx = cx.ctx(); cx[dirty] = false; cx[asking] = false; }))
+                    .child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[asking] = false))
+                    .child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| { let cx = cx; cx[dirty] = false; cx[asking] = false; }))
                     .into()))
             .into()
     });
@@ -133,8 +133,8 @@ fn row64_a_drag_keeps_capture_and_logical_coordinates_across_scales() {
         let rect = cx.input(None::<((f32, f32), (f32, f32))>);
         column().size_full()
             .child(column().id(Ids::Area).w(px(300.0)).h(px(200.0)).bg(rgb(0xf3f4f6))
-                .on(MouseDown(MouseButton::Left), move |cx, e| cx.ctx()[rect] = Some((e.position, e.position)))
-                .on(MouseMove, move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[rect] { cx[rect] = Some((a, e.position)); } }))
+                .on(MouseDown(MouseButton::Left), move |cx, e| cx[rect] = Some((e.position, e.position)))
+                .on(MouseMove, move |cx, e| if e.pressed { let cx = cx; if let Some((a, _)) = cx[rect] { cx[rect] = Some((a, e.position)); } }))
             .child(text(move |cx| Text::data(cx[rect].map_or(String::new(), |(a, b)| format!("{:.0},{:.0} {:.0},{:.0}", a.0, a.1, b.0, b.1)))).id(Ids::Status))
             .into()
     });

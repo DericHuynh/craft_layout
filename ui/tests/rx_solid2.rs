@@ -32,7 +32,7 @@ fn a_row_index_follows_its_place() {
     let mut app = Harness::rx(300.0, 300.0, move |_| {
         let (l, r) = (l.clone(), r.clone());
         column().child(for_each(move |cx| l.get(cx)).key(|n| *n).row(move |Row { cx, item, index, .. }| {
-            let id = *cx.ctx().untracked(item);
+            let id = *cx.untracked(item);
             let r = r.clone();
             text(move |cx| Text::data({ r.set(r.get() + 1); format!("{}. {}", cx[index] + 1, id) })).id(Ids::Row(id)).into()
         })).into()
@@ -61,7 +61,7 @@ fn repeat_makes_rows_by_position() {
     let (c, b) = (count.clone(), built.clone());
     let mut app = Harness::rx(300.0, 300.0, move |_| {
         let (c, b) = (c.clone(), b.clone());
-        row().child(for_each(move |cx| 0..c.get(cx)).row(move |r| { let i = *r.cx.ctx().untracked(r.item); b.set(b.get() + 1); label(Text::fixed("*")).id(Ids::Star(i)).into() })).into()
+        row().child(for_each(move |cx| 0..c.get(cx)).row(move |r| { let i = *r.cx.untracked(r.item); b.set(b.get() + 1); label(Text::fixed("*")).id(Ids::Star(i)).into() })).into()
     });
     assert!(app.exists(Ids::Star(2)) && !app.exists(Ids::Star(3)));
     assert_eq!(built.get(), 3);
@@ -107,7 +107,7 @@ fn on_settled_runs_once_after_layout() {
     let mut app = Harness::rx(300.0, 300.0, move |cx| {
         let s = s.clone();
         let bounds = cx.bounds_cell();
-        cx.on_settled(move |cx| s.borrow_mut().push(cx.ctx()[bounds].width));
+        cx.on_settled(move |cx| s.borrow_mut().push(cx[bounds].width));
         column().child(div().id(Ids::Panel).w(px(120.0)).h(px(40.0)).bounds(bounds)).into()
     });
     assert_eq!(*seen.borrow(), [120.0], "laid out before it ran");
@@ -134,11 +134,11 @@ fn an_action_shows_its_optimistic_value_until_the_reload_lands() {
             .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| {
                 let srv = srv.clone();
                 cx.action(move |cx| {
-                    let mut next = cx.ctx()[shown].clone();
+                    let mut next = cx[shown].clone();
                     next.push(String::from("eggs"));
                     cx.set_optimistic(shown, next);
                     async move { craft_ui::tasks::sleep(20.0).await; srv.borrow_mut().push(String::from("eggs")); }
-                }, move |cx, ()| todos.reload(cx.ctx()));
+                }, move |cx, ()| todos.reload(cx));
             }))
             .into()
     });

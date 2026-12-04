@@ -13,12 +13,12 @@ use craft_ui::rx::components::TextInput;
 use craft_ui::window::open_window;
 
 pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>, data: Data, id: u32) -> View<'b> {
-    if cx.ctx().get(store.issues, &id).is_none() { return label(Text::fixed("No such issue")).into() }
+    if cx.get(store.issues, &id).is_none() { return label(Text::fixed("No such issue")).into() }
     // The issue itself, and its title, as places the inputs bind to.
     let entry: &'b Entry<'b, u32, Issue> = cx.alloc(Entry::new(store.issues, id));
     let title = cx.alloc(lens(entry, |i: &Issue| &i.title, |i: &mut Issue| &mut i.title));
     let editing = cx.input(false);
-    let people: Vec<u32> = cx.ctx().keys(store.people).copied().collect();
+    let people: Vec<u32> = cx.keys(store.people).copied().collect();
     let draft = cx.input(String::new());
 
     column()
@@ -57,7 +57,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
             let comment = move |cx: &Ctx| cx[entry].comments.get(at).cloned();
             let author = move |cx: &Ctx| comment(cx).and_then(|c| cx.get(store.people, &c.author).map(|p| p.name.clone())).unwrap_or_default();
             row().id(Ids::Comment(at as u32)).gap_3()
-                .child(Avatar::new().name(Text::data(&author(cx.ctx()))))
+                .child(Avatar::new().name(Text::data(&author(cx))))
                 .child(column()
                     .child(text(move |cx| craft_ui::rx::Text::data(author(cx))).text_sm().font_semibold())
                     .child(text(move |cx| craft_ui::rx::Text::data(comment(cx).map(|c| c.text).unwrap_or_default()))))
@@ -77,7 +77,7 @@ fn field<'b>(name: &str, control: impl IntoView<'b>) -> Element<'b> {
 fn finish(cx: &mut Ui<'_>, entry: &Entry<'_, u32, Issue>, editing: &Input<'static, bool>, toasts: &Toasts<'_>) {
     let trimmed = cx[entry].title.trim().to_string();
     if trimmed.is_empty() {
-        toasts.push(cx.ctx(), Notification::new(Text::fixed("A title can't be empty")));
+        toasts.push(cx, Notification::new(Text::fixed("A title can't be empty")));
         return;
     }
     cx[entry].title = trimmed;
@@ -95,7 +95,7 @@ fn add_comment(cx: &mut Ui<'_>, store: &Store<'_>, entry: &Entry<'_, u32, Issue>
 /// edits made in the main window.
 fn window_view<'b>(cx: &mut Ui<'b>, data: Data, id: u32) -> View<'b> {
     let issues = cx.shared(&data.issues);
-    if cx.ctx().get(issues, &id).is_none() { return label(Text::fixed("No such issue")).into() }
+    if cx.get(issues, &id).is_none() { return label(Text::fixed("No such issue")).into() }
     let entry: &'b Entry<'b, u32, Issue> = cx.alloc(Entry::new(issues, id));
     column().p_6().gap_3()
         .child(text(move |cx| craft_ui::rx::Text::data(cx[entry].title.clone())).id(Ids::DetailTitle).text_xl().font_bold())

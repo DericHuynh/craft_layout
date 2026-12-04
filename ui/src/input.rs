@@ -1,15 +1,19 @@
-//! One input vocabulary for everything that drives a UI: the [`Harness`],
-//! the desktop runner's `--do` steps, the differential harness and scripts
-//! over the web host. An [`Input`] is a value, with a text form
-//! (`click:#Page::Tasks`, `key:shift-Tab`, `type:Hello`) that
-//! [`Input::parse`] reads and `Display` writes.
+//! One input vocabulary for everything that drives a UI (`REDESIGN.md`
+//! 3.8): what a user does at a target (`click:#Page::Tasks`), and what a
+//! device sends at a point (`down:12,30:left`, `wheel:12,30:0,40`,
+//! `compose:に`). Every host translates its events into it and every test
+//! driver produces it: a [`Host`] takes one [`Input`] at a time
+//! ([`Host::send`]). An `Input` has a text form that [`Input::parse`] reads
+//! and `Display` writes, so a session recorded in one host
+//! ([`Recorder`]) replays in another ([`replay`]): a bug met in the
+//! browser, replayed in a native test.
 //!
 //! [`Harness`]: crate::app::Harness
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::app::Target;
-use crate::events::{Key, Modifiers};
+use crate::events::{Key, Modifiers, MouseButton};
 use alloc::borrow::Cow;
 use core::fmt;
 
@@ -30,6 +34,80 @@ pub enum Input<'a> {
     Wait(f64),
     /// Resize the window.
     Resize(f32, f32),
+    /// The pointer moving to a window point.
+    PointerMove { x: f32, y: f32, modifiers: Modifiers },
+    /// A button going down at a point.
+    PointerDown { x: f32, y: f32, button: MouseButton, modifiers: Modifiers },
+    /// A button coming up at a point.
+    PointerUp { x: f32, y: f32, button: MouseButton, modifiers: Modifiers },
+    /// The wheel turning at a point, by pixels (down and right positive).
+    Wheel { x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers },
+    /// A finger on the screen at a point, at a time in milliseconds.
+    Touch { phase: TouchPhase, x: f32, y: f32, t: f64 },
+    /// Text an input method is composing (shown, not yet committed).
+    Compose(Cow<'a, str>),
+    /// Text an input method committed.
+    Commit(Cow<'a, str>),
+    /// Text pasted into the focused element.
+    Paste(Cow<'a, str>),
+    /// Files dropped at a point, by path.
+    DropFiles { x: f32, y: f32, paths: Vec<String> },
+}
+
+/// Where a touch is in its life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    Start,
+    Move,
+    End,
+    Cancel,
+}
+
+/// What takes [`Input`]: a test harness, the web host, the desktop
+/// runner. Each translates its own events into `Input` and nothing else,
+/// so anything one host can be driven by drives the others.
+pub trait Host {
+    /// Does `input`; an input naming a target that matches no element does
+    /// nothing, and says which.
+    fn send(&mut self, input: Input<'_>) -> Result<(), String>;
+    /// The window's accessible tree now.
+    fn semantics(&self) -> Vec<crate::a11y::A11yNode>;
+}
+
+/// A host that keeps the text form of everything sent through it: a
+/// session to [`replay`] elsewhere.
+pub struct Recorder<H> {
+    host: H,
+    lines: Vec<String>,
+}
+
+impl<H: Host> Recorder<H> {
+    /// Records what is sent to `host`.
+    pub fn new(host: H) -> Self { Recorder { host, lines: Vec::new() } }
+    /// The inputs sent so far, one text line each.
+    pub fn lines(&self) -> &[String] { &self.lines }
+    /// The host, and what was sent to it.
+    pub fn into_parts(self) -> (H, Vec<String>) { (self.host, self.lines) }
+    /// The host being recorded.
+    pub fn host(&mut self) -> &mut H { &mut self.host }
+}
+
+impl<H: Host> Host for Recorder<H> {
+    fn send(&mut self, input: Input<'_>) -> Result<(), String> {
+        self.lines.push(input.to_string());
+        self.host.send(input)
+    }
+    fn semantics(&self) -> Vec<crate::a11y::A11yNode> { self.host.semantics() }
+}
+
+/// Sends each recorded line to `host`, in order; the first that does not
+/// parse or names no element stops it, with its line number.
+pub fn replay(host: &mut impl Host, lines: &[impl AsRef<str>]) -> Result<(), String> {
+    for (n, line) in lines.iter().enumerate() {
+        let input = Input::parse(line.as_ref()).map_err(|e| alloc::format!("line {}: {e}", n + 1))?;
+        host.send(input).map_err(|e| alloc::format!("line {}: {e}", n + 1))?;
+    }
+    Ok(())
 }
 
 impl<'a> Input<'a> {
@@ -41,7 +119,12 @@ impl<'a> Input<'a> {
     /// - `key:NAME`, optionally with modifiers (`key:shift-Tab`,
     ///   `key:ctrl-s`, `key:F2`), names as `shortcut!` takes them;
     /// - `type:TEXT`, `scroll:TARGET:PIXELS`, `wait:MILLISECONDS`,
-    ///   `resize:WIDTHxHEIGHT`.
+    ///   `resize:WIDTHxHEIGHT`;
+    /// - a device's: `move:X,Y`, `down:X,Y:BUTTON`, `up:X,Y:BUTTON`,
+    ///   `wheel:X,Y:DX,DY`, each with modifiers after (`down:4,8:left:shift+cmd`),
+    ///   buttons `left`, `right`, `middle`; `touch:PHASE:X,Y:T` (`start`,
+    ///   `move`, `end`, `cancel`); `compose:TEXT`, `commit:TEXT`,
+    ///   `paste:TEXT`; `drop:X,Y:PATH|PATH`.
     pub fn parse(text: &'a str) -> Result<Self, String> {
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
         Ok(match verb {
@@ -62,9 +145,80 @@ impl<'a> Input<'a> {
                 let (w, h) = rest.split_once('x').ok_or("resize:WIDTHxHEIGHT")?;
                 Input::Resize(w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?)
             }
+            "move" => {
+                let mut parts = rest.split(':');
+                let (x, y) = point(parts.next().unwrap_or(""))?;
+                Input::PointerMove { x, y, modifiers: modifiers(parts.next())? }
+            }
+            "down" | "up" => {
+                let mut parts = rest.split(':');
+                let (x, y) = point(parts.next().unwrap_or(""))?;
+                let button = match parts.next() {
+                    Some("left") | None => MouseButton::Left,
+                    Some("right") => MouseButton::Right,
+                    Some("middle") => MouseButton::Middle,
+                    Some(other) => return Err(format!("unknown button {other:?}")),
+                };
+                let modifiers = modifiers(parts.next())?;
+                if verb == "down" { Input::PointerDown { x, y, button, modifiers } } else { Input::PointerUp { x, y, button, modifiers } }
+            }
+            "wheel" => {
+                let mut parts = rest.split(':');
+                let (x, y) = point(parts.next().unwrap_or(""))?;
+                let (dx, dy) = point(parts.next().ok_or("wheel:X,Y:DX,DY")?)?;
+                Input::Wheel { x, y, dx, dy, modifiers: modifiers(parts.next())? }
+            }
+            "touch" => {
+                let mut parts = rest.split(':');
+                let phase = match parts.next() {
+                    Some("start") => TouchPhase::Start,
+                    Some("move") => TouchPhase::Move,
+                    Some("end") => TouchPhase::End,
+                    Some("cancel") => TouchPhase::Cancel,
+                    _ => return Err(String::from("touch:start|move|end|cancel:X,Y:T")),
+                };
+                let (x, y) = point(parts.next().unwrap_or(""))?;
+                let t = parts.next().unwrap_or("0").parse().map_err(|_| "touch time must be a number")?;
+                Input::Touch { phase, x, y, t }
+            }
+            "compose" => Input::Compose(Cow::Borrowed(rest)),
+            "commit" => Input::Commit(Cow::Borrowed(rest)),
+            "paste" => Input::Paste(Cow::Borrowed(rest)),
+            "drop" => {
+                let (at, paths) = rest.split_once(':').ok_or("drop:X,Y:PATH|PATH")?;
+                let (x, y) = point(at)?;
+                Input::DropFiles { x, y, paths: paths.split('|').filter(|p| !p.is_empty()).map(String::from).collect() }
+            }
             _ => return Err(format!("unknown input {verb:?}")),
         })
     }
+}
+
+/// `X,Y` as two numbers.
+fn point(text: &str) -> Result<(f32, f32), String> {
+    let (x, y) = text.split_once(',').ok_or_else(|| format!("{text:?}: expected X,Y"))?;
+    Ok((x.trim().parse().map_err(|_| format!("bad number {x:?}"))?, y.trim().parse().map_err(|_| format!("bad number {y:?}"))?))
+}
+
+/// Modifiers as `shift+ctrl+alt+cmd`, or none.
+fn modifiers(text: Option<&str>) -> Result<Modifiers, String> {
+    let mut m = Modifiers::default();
+    for name in text.unwrap_or("").split('+').filter(|n| !n.is_empty()) {
+        match name {
+            "shift" => m.shift = true,
+            "ctrl" => m.control = true,
+            "alt" => m.alt = true,
+            "cmd" => m.platform = true,
+            other => return Err(format!("unknown modifier {other:?}")),
+        }
+    }
+    Ok(m)
+}
+
+/// Modifiers in the text form, after a `:`; nothing when none is held.
+fn write_modifiers(f: &mut fmt::Formatter<'_>, m: &Modifiers) -> fmt::Result {
+    let names: Vec<&str> = [(m.shift, "shift"), (m.control, "ctrl"), (m.alt, "alt"), (m.platform, "cmd")].into_iter().filter(|(held, _)| *held).map(|(_, n)| n).collect();
+    if names.is_empty() { Ok(()) } else { write!(f, ":{}", names.join("+")) }
 }
 
 /// `#id text`, `X,Y`, or text.
@@ -125,6 +279,22 @@ impl fmt::Display for Input<'_> {
             }
             Input::Wait(ms) => write!(f, "wait:{ms}"),
             Input::Resize(w, h) => write!(f, "resize:{w}x{h}"),
+            Input::PointerMove { x, y, modifiers } => { write!(f, "move:{x},{y}")?; write_modifiers(f, modifiers) }
+            Input::PointerDown { x, y, button, modifiers } | Input::PointerUp { x, y, button, modifiers } => {
+                let verb = if matches!(self, Input::PointerDown { .. }) { "down" } else { "up" };
+                let name = match button { MouseButton::Left => "left", MouseButton::Right => "right", _ => "middle" };
+                write!(f, "{verb}:{x},{y}:{name}")?;
+                write_modifiers(f, modifiers)
+            }
+            Input::Wheel { x, y, dx, dy, modifiers } => { write!(f, "wheel:{x},{y}:{dx},{dy}")?; write_modifiers(f, modifiers) }
+            Input::Touch { phase, x, y, t } => {
+                let phase = match phase { TouchPhase::Start => "start", TouchPhase::Move => "move", TouchPhase::End => "end", TouchPhase::Cancel => "cancel" };
+                write!(f, "touch:{phase}:{x},{y}:{t}")
+            }
+            Input::Compose(text) => write!(f, "compose:{text}"),
+            Input::Commit(text) => write!(f, "commit:{text}"),
+            Input::Paste(text) => write!(f, "paste:{text}"),
+            Input::DropFiles { x, y, paths } => write!(f, "drop:{x},{y}:{}", paths.join("|")),
         }
     }
 }

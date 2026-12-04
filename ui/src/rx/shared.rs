@@ -145,7 +145,7 @@ impl<'b> Ui<'b> {
             return view.downcast_ref::<View<K, V>>().expect("a store's view has its type").keyed;
         }
         // Made in the window's root: it lives as long as the window.
-        let root = self.ctx();
+        let root = self.root();
         let keyed: &'static Keyed<'static, K, V> = root.keyed();
         for (key, value) in store.0.data.borrow().iter() { root.insert(keyed, key.clone(), value.clone()); }
         let view = Rc::new(View { store: store.0.clone(), keyed, seen: Cell::new(store.0.seq.get()) });

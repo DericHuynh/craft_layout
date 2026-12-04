@@ -30,13 +30,13 @@ pub fn dialog<'b>(store: &'b Store<'b>, open: &'b Input<'static, bool>, toasts: 
                         .disabled(move |cx| cx[title].trim().is_empty() || cx[project].is_none())
                         .on_click(move |cx| {
                             let Some(project_id) = cx[project] else { return };
-                            let id = next_key(cx.ctx(), store.issues);
+                            let id = next_key(cx, store.issues);
                             let now = cx[store.clock];
                             let issue = Issue { project: project_id, title: cx[title].trim().into(), description: String::new(), status: Status::Todo, priority: Priority::Medium, assignee: None, comments: Vec::new(), updated: now };
-                            cx.ctx().insert(store.issues, id, issue);
+                            cx.insert(store.issues, id, issue);
                             cx[title].clear();
                             cx[open] = false;
-                            toasts.push(cx.ctx(), Notification::new(craft_ui::rx::Text::data(format!("Created issue #{id}"))));
+                            toasts.push(cx, Notification::new(craft_ui::rx::Text::data(format!("Created issue #{id}"))));
                             go(cx, store, Route::Issue(id));
                         }))
                     .into()

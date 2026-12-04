@@ -213,25 +213,25 @@ fn outline<'b>(cx: &mut Ui<'b>, rows: u32, cells: bool) -> View<'b> {
     let values = cx.input((0..rows).map(|i| format!("value {i}")).collect::<Vec<_>>());
     let current = cx.input(None::<u32>);
     let list = for_each(move |_| 0..rows).key(|k| *k).virtualized(cx, 30.0, move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         if cells {
-            let start = row.cx.ctx()[values][id as usize].clone();
+            let start = row.cx[values][id as usize].clone();
             let cell = row.cx.input(start);
-            row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx.ctx(); if cx[values][id as usize] != v { cx[values][id as usize] = v; } });
-            craft_ui::rx::row().h(px(30.0)).id(Ids::Row(id)).on(FocusWithin, move |cx, &on| if on { cx.ctx()[current] = Some(id) })
+            row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx; if cx[values][id as usize] != v { cx[values][id as usize] = v; } });
+            craft_ui::rx::row().h(px(30.0)).id(Ids::Row(id)).on(FocusWithin, move |cx, &on| if on { cx[current] = Some(id) })
                 .child(TextInput::new(cell).label(Text::data(&format!("Cell {id}"))).id(Ids::Cell(id))).into()
         } else {
             craft_ui::rx::button().h(px(30.0)).id(Ids::Row(id)).aria_label(Text::data(&format!("Item {id}"))).child(Text::data(format!("Item {id}")))
-                .on(Focus, move |cx, &on| if on { cx.ctx()[current] = Some(id) }).into()
+                .on(Focus, move |cx, &on| if on { cx[current] = Some(id) }).into()
         }
     }).id(Ids::List).h(px(300.0));
     let handle = list.handle();
     column()
         .child(column().on(KeyDown, move |cx, event| {
             let step: i64 = match event.key { Key::Down => 1, Key::Up => -1, _ => return };
-            let Some(at) = cx.ctx()[current] else { return };
+            let Some(at) = cx[current] else { return };
             let next = (at as i64 + step).clamp(0, rows as i64 - 1) as u32;
-            if handle.focus(cx.ctx(), &next) { event.stop_propagation(); }
+            if handle.focus(cx, &next) { event.stop_propagation(); }
         }).child(list))
         .child(text(move |cx| Text::data(cx[values][5].clone())).id(Ids::Value))
         .into()
@@ -333,11 +333,11 @@ fn row53_a_launcher_search_is_heard_without_looking() {
         let o = o.clone();
         column()
             .child(column().on(KeyDown, move |cx, event| {
-                let n = results(cx.cx()).len();
+                let n = results(cx).len();
                 match event.key {
-                    Key::Down if n > 0 => { let cx = cx.ctx(); cx[selected] = (cx[selected] + 1).min(n - 1); }
-                    Key::Up => { let cx = cx.ctx(); cx[selected] = cx[selected].saturating_sub(1); }
-                    Key::Enter => { if let Some(f) = results(cx.cx()).get(cx.ctx()[selected]) { *o.borrow_mut() = Some(f.clone()); } }
+                    Key::Down if n > 0 => { let cx = cx; cx[selected] = (cx[selected] + 1).min(n - 1); }
+                    Key::Up => { let cx = cx; cx[selected] = cx[selected].saturating_sub(1); }
+                    Key::Enter => { if let Some(f) = results(cx).get(cx[selected]) { *o.borrow_mut() = Some(f.clone()); } }
                     _ => return,
                 }
                 event.stop_propagation();
@@ -489,7 +489,7 @@ fn a_flick_coasts_like_a_browsers_in_lists_and_virtual_lists() {
         let mut web = WebApp::rx(400.0, 800.0, move |cx| {
             if virtual_list {
                 let list = for_each(|_| 0..2000).virtualized(cx, 40.0, |row| {
-                    let i = row.cx.ctx()[row.item];
+                    let i = row.cx[row.item];
                     column().h(px(40.0)).child(Text::data(format!("Row {i}"))).into()
                 });
                 column().child(list.id(Ids::List).h(px(800.0))).into()

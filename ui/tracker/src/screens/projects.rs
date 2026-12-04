@@ -49,14 +49,14 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
                 row().gap_2().justify_end()
                     .child(Button::new(Text::fixed("Cancel")).ghost().on_click(move |cx| cx[creating] = false))
                     .child(Button::new(Text::fixed("Create")).primary().id(Ids::CreateProject).disabled(move |cx| cx[problem].is_some()).on_click(move |cx| {
-                        let id = next_key(cx.ctx(), store.projects);
+                        let id = next_key(cx, store.projects);
                         let project = Project { name: cx[name].trim().into(), key: cx[key].trim().into(), description: String::new() };
                         let message = format!("Created {}", project.name);
-                        cx.ctx().insert(store.projects, id, project);
+                        cx.insert(store.projects, id, project);
                         cx[name].clear();
                         cx[key].clear();
                         cx[creating] = false;
-                        toasts.push(cx.ctx(), Notification::new(craft_ui::rx::Text::data(message)));
+                        toasts.push(cx, Notification::new(craft_ui::rx::Text::data(message)));
                     }))
                     .into()
             }))

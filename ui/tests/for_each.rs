@@ -18,7 +18,7 @@ fn list<'b>(cx: &mut Ui<'b>, presence: bool) -> View<'b> {
         .child(column().id(Ids::Add).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { let n = cx[items].len() as u32 + 1; cx[items].push(n) }))
         .child(column().id(Ids::Remove).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { cx[items].retain(|&n| n != 2) }))
         .child(list.row(|Row { cx, item, .. }| {
-            let n = *cx.ctx().untracked(item);
+            let n = *cx.untracked(item);
             text(move |cx| Text::data(format!("item {}", cx[item]))).id(Ids::Item(n)).into()
         }))
         .into()
@@ -31,7 +31,7 @@ fn an_empty_list_shows_its_empty_state() {
         column()
             .child(column().id(Ids::Add).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| cx[items].push(7)))
             .child(for_each(move |cx| cx[items].clone()).empty(|_| label(Text::fixed("Nothing here")).id(Ids::Empty).into()).row(|Row { cx, item, .. }| {
-                let n = *cx.ctx().untracked(item);
+                let n = *cx.untracked(item);
                 label(Text::fixed("row")).id(Ids::Item(n)).into()
             }))
             .into()
@@ -70,7 +70,7 @@ fn rows_read_their_presence() {
             .child(column().id(Ids::Remove).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { cx[items].retain(|&n| n != 2) }))
             .child(column().id(Ids::Add).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| cx[items].push(2)))
             .child(for_each(move |cx| cx[items].clone()).key(|n| *n).presence(Motion::Normal).row(|Row { cx, item, presence, .. }| {
-                let n = *cx.ctx().untracked(item);
+                let n = *cx.untracked(item);
                 text(move |cx| Text::data(format!("{} {}", n, if presence.leaving(cx) { "leaving" } else { "here" }))).id(Ids::Item(n)).into()
             }))
             .into()

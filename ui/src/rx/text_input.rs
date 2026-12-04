@@ -231,7 +231,7 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
 
 fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) -> View<'b> {
     let submit = options.submit.take();
-    let len = cx.cx()[value].len();
+    let len = cx[value].len();
     let (caret, anchor) = (cx.bound_or(options.caret.take(), len), cx.bound_or(options.anchor.take(), len));
     let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
@@ -241,7 +241,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let text_bounds = cx.bounds_cell();
     // The host's way in while this field has focus.
     let erased = cx.handler(move |cx, req: &HostReq| {
-        let cx = cx.ctx();
+        let cx = cx;
         let out = match &req.op {
             OwnedOp::Copy => HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())),
             OwnedOp::Cut => { let t = ed.selected(cx); if !t.is_empty() { ed.insert(cx, "") } HostOut::Text(Some(t).filter(|t| !t.is_empty())) }
@@ -283,7 +283,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let scroll = cx.input((0.0f32, 0.0f32));
     let field_bounds = cx.bounds_cell();
     let follow = cx.input(false);
-    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone()), move |cx, _| { let cx = cx.ctx(); if !cx[follow] { cx[follow] = true; } });
+    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone()), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
     cx.effect(move |cx| {
         if !cx[follow] { return None; }
         let (x, _, _) = caret_place(cx)?;
@@ -293,7 +293,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         let pad = (text_at.x - field.x + offset).max(0.0);
         Some((x, offset, (field.width - 2.0 * pad).max(1.0)))
     }, move |cx, at| {
-        let cx = cx.ctx();
+        let cx = cx;
         let Some((x, offset, visible)) = at else { return };
         let next = if x < offset { x } else if x > offset + visible - 1.0 { x - visible + 1.0 } else { offset };
         if next != offset { cx[scroll].0 = next.max(0.0); } else { cx[follow] = false; }
@@ -313,48 +313,48 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // method has finished with it) first commits text still being
             // composed, so Enter submits, Tab leaves and an arrow moves past
             // what the field shows.
-            ed.commit_preedit(cx.ctx());
+            ed.commit_preedit(cx);
             let m = event.modifiers;
             let command = m.control || m.platform;
             let word = m.control || m.alt;
-            let at = ed.latest(cx.cx()).1;
+            let at = ed.latest(cx).1;
             let handled = match &event.key {
                 Key::Char(c) if command => {
-                    if c.eq_ignore_ascii_case(&'a') { ed.select_all(cx.ctx()); true }
-                    else if c.eq_ignore_ascii_case(&'z') { ed.undo(cx.ctx(), m.shift); true }
-                    else if c.eq_ignore_ascii_case(&'y') && !m.platform { ed.undo(cx.ctx(), true); true }
+                    if c.eq_ignore_ascii_case(&'a') { ed.select_all(cx); true }
+                    else if c.eq_ignore_ascii_case(&'z') { ed.undo(cx, m.shift); true }
+                    else if c.eq_ignore_ascii_case(&'y') && !m.platform { ed.undo(cx, true); true }
                     else { false }
                 }
-                Key::Char(c) if !c.is_control() => { ed.insert(cx.ctx(), c.encode_utf8(&mut [0; 4])); true }
-                Key::Space => { ed.insert(cx.ctx(), " "); true }
-                Key::Backspace => { ed.delete(cx.ctx(), false); true }
-                Key::Delete => { ed.delete(cx.ctx(), true); true }
+                Key::Char(c) if !c.is_control() => { ed.insert(cx, c.encode_utf8(&mut [0; 4])); true }
+                Key::Space => { ed.insert(cx, " "); true }
+                Key::Backspace => { ed.delete(cx, false); true }
+                Key::Delete => { ed.delete(cx, true); true }
                 Key::Left => {
-                    let (start, end) = ed.range(cx.cx());
+                    let (start, end) = ed.range(cx);
                     let to = if start != end && !m.shift { start } else if word { word_before(&cx[value], at) } else { prev_boundary(&cx[value], at) };
-                    ed.set_caret(cx.ctx(), to, m.shift);
+                    ed.set_caret(cx, to, m.shift);
                     true
                 }
                 Key::Right => {
-                    let (start, end) = ed.range(cx.cx());
+                    let (start, end) = ed.range(cx);
                     let to = if start != end && !m.shift { end } else if word { word_after(&cx[value], at) } else { next_boundary(&cx[value], at) };
-                    ed.set_caret(cx.ctx(), to, m.shift);
+                    ed.set_caret(cx, to, m.shift);
                     true
                 }
                 Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
-                Key::Home => { ed.set_caret(cx.ctx(), 0, m.shift); true }
-                Key::End => { let len = cx[value].len(); ed.set_caret(cx.ctx(), len, m.shift); true }
+                Key::Home => { ed.set_caret(cx, 0, m.shift); true }
+                Key::End => { let len = cx[value].len(); ed.set_caret(cx, len, m.shift); true }
                 _ => false,
             };
             if handled { event.stop_propagation(); }
         })
-        .on(crate::rx::Typed, move |cx, typed| ed.insert(cx.ctx(), typed))
+        .on(crate::rx::Typed, move |cx, typed| ed.insert(cx, typed))
         .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
-            if let Some(byte) = byte_at(cx.cx(), text_ref, event.position) { ed.set_caret(cx.ctx(), byte, event.modifiers.shift); }
+            if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, event.modifiers.shift); }
         })
         .on(crate::rx::MouseMove, move |cx, event| {
             if !event.pressed { return; }
-            if let Some(byte) = byte_at(cx.cx(), text_ref, event.position) { ed.set_caret(cx.ctx(), byte, true); }
+            if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, true); }
         })
         .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
@@ -362,7 +362,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             else {
                 // Leaving the field keeps what was being composed, as a
                 // native field does (a number field reads its draft now).
-                ed.commit_preedit(cx.ctx());
+                ed.commit_preedit(cx);
                 ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) });
             }
         })

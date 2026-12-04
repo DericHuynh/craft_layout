@@ -395,7 +395,7 @@ impl<'b> Element<'b> {
     /// carrying `f`'s data (it is in `State::Dragging` meanwhile), dropped
     /// where the pointer is released (`.on(Dropped, ..)`).
     pub fn drag_data(self, f: impl Fn(&Ctx) -> crate::events::DragData + 'b) -> Self {
-        self.bind(move |h, cx| { let id = cx.handler(move |cx, slot: &crate::events::DragSlot| slot.set(f(cx.cx()))); h.drag.push(Box::new(move |slot| call(id, slot))) })
+        self.bind(move |h, cx| { let id = cx.handler(move |cx, slot: &crate::events::DragSlot| slot.set(f(cx))); h.drag.push(Box::new(move |slot| call(id, slot))) })
     }
     pub(super) fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
         self.handlers.push(Box::new(bind));

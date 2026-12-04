@@ -43,7 +43,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
         let q = cx[query].to_lowercase();
         cx.iter(store.issues).filter(|(_, i)| (q.is_empty() || i.title.to_lowercase().contains(&q)) && cx[status].is_none_or(|s| i.status == s) && cx[assignee].is_none_or(|a| i.assignee == Some(a))).count()
     });
-    let people: Vec<u32> = cx.ctx().keys(store.people).copied().collect();
+    let people: Vec<u32> = cx.keys(store.people).copied().collect();
 
     column()
         .gap_4()
@@ -58,13 +58,13 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
             .child(text(move |cx| craft_ui::rx::Text::data(if cx[picked].is_empty() { String::new() } else { format!("{} selected", cx[picked].len()) })).text_sm())
             .child(Button::new(Text::fixed("Mark done")).outline().id(Ids::BulkDone).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                 let ids = core::mem::take(&mut cx[picked]);
-                for id in &ids { if let Some(i) = cx.ctx().get_mut(store.issues, id) { i.status = Status::Done; } }
-                toasts.push(cx.ctx(), Notification::new(craft_ui::rx::Text::data(format!("{} issues marked done", ids.len()))));
+                for id in &ids { if let Some(i) = cx.get_mut(store.issues, id) { i.status = Status::Done; } }
+                toasts.push(cx, Notification::new(craft_ui::rx::Text::data(format!("{} issues marked done", ids.len()))));
             }))
             .child(Button::new(Text::fixed("Assign to me")).outline().id(Ids::BulkMine).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                 let ids = core::mem::take(&mut cx[picked]);
                 let me = store.me;
-                for id in &ids { if let Some(i) = cx.ctx().get_mut(store.issues, id) { i.assignee = Some(me); } }
+                for id in &ids { if let Some(i) = cx.get_mut(store.issues, id) { i.assignee = Some(me); } }
             })))
         .child(column().gap_1().child(for_each_in(shown).row(move |EntryRow { cx, item, .. }| issue_row(cx, store, item, picked))))
         .into()

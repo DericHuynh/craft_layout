@@ -121,7 +121,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         cx[rejected] = None;
         let failing = cx[fails];
         cx.action(move |cx| {
-            let mut next = cx.cx()[shown].clone();
+            let mut next = cx[shown].clone();
             next.push(text.clone());
             cx.set_optimistic(shown, next);
             cx.set_optimistic(saving, true);
@@ -134,7 +134,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         }, move |cx, saved: Result<(), String>| match saved {
             // The action waits for the reload: the list goes straight from
             // the optimistic one to the server's.
-            Ok(()) => list.reload(cx.ctx()),
+            Ok(()) => list.reload(cx),
             Err(why) => cx[rejected] = Some(why),
         });
     };
@@ -184,7 +184,7 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     };
     let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
     let rows = rx::div().gap_1().child(for_each(ranked).key(|p: &(String, u32)| p.0.clone()).row(move |rx::Row { cx, item, index, .. }| {
-        let name = cx.ctx().untracked(item).0.clone();
+        let name = cx.untracked(item).0.clone();
         rx::row().items_center().gap_3().py_1()
             .child(rx::div().w(px(28.0)).text_sm().font_bold()
                 .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
@@ -207,7 +207,7 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let rating = cx.input(3usize);
     let bars = cx.input(3usize);
     let stars = rx::row().items_center().gap_1().child(rx::for_each(|_| 0..5usize).row(move |rx::Row { cx, item, .. }| {
-        let i = *cx.ctx().untracked(item);
+        let i = *cx.untracked(item);
         rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
             .aria_label(M::Rating(i + 1))
             .on(Click, move |cx, _| cx[rating] = i + 1)
@@ -216,7 +216,7 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .into()
     }));
     let skeletons = rx::div().gap_2().child(rx::for_each(move |cx| 0..cx[bars]).row(|rx::Row { cx, item, .. }| {
-        let i = *cx.ctx().untracked(item);
+        let i = *cx.untracked(item);
         // Each a little shorter than the one above.
         skeleton().h_3().w(relative(1.0 - (i % 4) as f32 * 0.15)).into()
     }));
@@ -262,7 +262,7 @@ fn settled_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     let bounds = cx.bounds_cell();
     let measured = cx.input(None::<f32>);
-    cx.on_settled(move |cx| { let width = cx.cx()[bounds].width; cx[measured] = Some(width); });
+    cx.on_settled(move |cx| { let width = cx[bounds].width; cx[measured] = Some(width); });
     card()
         .child(card_title(M::SettledTitle, rx::div()))
         .child(rx::div().id(Rx::Measured).h(px(36.0)).rounded_md().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0xec4899))).bounds(bounds))

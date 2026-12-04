@@ -1501,9 +1501,9 @@ impl Driver {
         cx.effect(move |cx| due.get(cx), move |cx, _| {
             for op in ops.borrow_mut().drain(..) {
                 match op {
-                    Op::Push(n) => { toasts.push(cx.ctx(), n); }
-                    Op::DismissNamed(key) => toasts.dismiss_named(cx.ctx(), key),
-                    Op::Clear => toasts.clear(cx.ctx()),
+                    Op::Push(n) => { toasts.push(cx, n); }
+                    Op::DismissNamed(key) => toasts.dismiss_named(cx, key),
+                    Op::Clear => toasts.clear(cx),
                 }
             }
         });
@@ -1525,7 +1525,7 @@ mod notification {
             d.attach(cx, toasts);
             column()
                 .p_4()
-                .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success(Text::fixed("Your changes were saved.")).title(Text::fixed("Saved"))); }))
+                .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::fixed("Your changes were saved.")).title(Text::fixed("Saved"))); }))
                 .child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Value))
                 .child(toaster(toasts))
                 .into()

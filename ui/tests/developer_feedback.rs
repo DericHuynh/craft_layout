@@ -105,7 +105,7 @@ fn row39_editing_a_repeated_row_then_reordering_keeps_the_edit_with_its_record()
         let records: &[&Input<'static, String>] = cx.alloc(records);
         cx.effect(move |cx| records.iter().map(|r| cx[*r].clone()).collect::<Vec<_>>(), move |_, now| *mirror.borrow_mut() = now);
         column().id(Ids::List).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(move |row| {
-            let id = row.cx.ctx()[row.item];
+            let id = row.cx[row.item];
             rx::row().id(Ids::Row(id)).child(TextInput::new(records[id as usize]).id(Ids::Name(id))).into()
         })).into()
     });
@@ -130,7 +130,7 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
     let mut app = Harness::rx(400.0, 300.0, move |_| row().child(
         for_each(move |cx| t.get(cx).into_iter().map(|(id, title)| (id, (id, title)))).pairs().row(move |row| {
             let item = row.item;
-            let id = row.cx.ctx()[item].0;
+            let id = row.cx[item].0;
             let count = row.cx.input(0u32);
             column().id(Ids::Row(id)).w(px(150.0))
                 .child(text(move |cx| Text::data(cx[item].1.clone())))
@@ -286,7 +286,7 @@ fn row56_escape_closes_the_menu_and_the_draft_continues() {
 fn row77_a_hundred_thousand_rows_materialize_only_what_shows() {
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let list = for_each(|_| 0..100_000).virtualized(cx, 24.0, |row| {
-            let i = row.cx.ctx()[row.item];
+            let i = row.cx[row.item];
             rx::row().h(px(24.0))
                 .child(column().w(px(120.0)).child(label(Text::data(&format!("Row {i}")))))
                 .child(column().w(px(120.0)).child(label(Text::data(&format!("{:.2}", i as f64 * 1.5)))))

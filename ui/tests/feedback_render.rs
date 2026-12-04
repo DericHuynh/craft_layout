@@ -34,8 +34,8 @@ fn row71_a_custom_document_canvas_keeps_input_and_selection_in_a_new_shell() {
                     canvas.rect(0.0, line as f32 * 20.0 + 2.0, bounds.width * 0.8, 16.0).fill(if selected { rgb(0x2563eb).into() } else { rgb(0xd1d5db).into() });
                 }
             })
-            .on(MouseDown(MouseButton::Left), move |cx, e| { let line = (e.local.1 / 20.0) as u32; cx.ctx()[selection] = Some((line, line)); })
-            .on(MouseMove, move |cx, e| if e.pressed { let cx = cx.ctx(); if let Some((a, _)) = cx[selection] { cx[selection] = Some((a, (e.local.1 / 20.0).clamp(0.0, 9.0) as u32)); } });
+            .on(MouseDown(MouseButton::Left), move |cx, e| { let line = (e.local.1 / 20.0) as u32; cx[selection] = Some((line, line)); })
+            .on(MouseMove, move |cx, e| if e.pressed { let cx = cx; if let Some((a, _)) = cx[selection] { cx[selection] = Some((a, (e.local.1 / 20.0).clamp(0.0, 9.0) as u32)); } });
         // The new shell: a sidebar and padding that move the document.
         craft_ui::rx::row().id(Ids::Shell).size_full()
             .child(column().style_with(move |cx, s| s.w(px(i2.get(cx)))))
@@ -95,7 +95,7 @@ fn row73_74_a_still_window_sleeps_and_a_spinner_wakes_it_alone() {
     assert_eq!(web.next_wakeup(), Wakeup::Idle, "unmounted, the frames stop");
     let mut timed = WebApp::rx(400.0, 300.0, |cx| {
         let done = cx.input(false);
-        cx.task(async { craft_ui::tasks::sleep(500.0).await; }, move |cx, ()| cx.ctx()[done] = true);
+        cx.task(async { craft_ui::tasks::sleep(500.0).await; }, move |cx, ()| cx[done] = true);
         text(move |cx| Text::data(String::from(if cx[done] { "done" } else { "waiting" }))).into()
     });
     timed.frame(0.0);
@@ -157,7 +157,7 @@ fn row76_sparse_and_structural_changes_measured_apart_and_checked() {
     let mut web = WebApp::rx(400.0, 4000.0, move |_| {
         let (f, b) = (f.clone(), b.clone());
         column().child(for_each(move |cx| (0..200u32).filter(|i| f.get(cx).is_none_or(|m| i % m == 0)).collect::<Vec<_>>()).key(|i: &u32| *i).row(move |row| {
-            let i = row.cx.ctx()[row.item];
+            let i = row.cx[row.item];
             let b = b.clone();
             craft_ui::rx::row().id(Ids::Row(i)).h(px(18.0)).gap_2().child(label(Text::data(&format!("Row {i}"))))
                 .child(text(move |cx| Text::data(if i == 7 { format!("{}", b.get(cx)) } else { String::from("0") })).id(Ids::Badge(i))).into()

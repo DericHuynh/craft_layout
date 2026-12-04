@@ -1,7 +1,5 @@
 //! The gallery's own building blocks: cards, headings and stat tiles.
 
-use craft_ui::prelude::*;
-
 /// The blocks on the new API (`craft_ui::rx`).
 pub mod rx {
     use craft_ui::prelude::*;

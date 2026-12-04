@@ -1286,6 +1286,22 @@ pub(crate) trait OwnedNodes {
     fn owned_nodes(&self) -> Vec<u32>;
     /// Its slot in `Graph::maps` (a projection's rule), freed with it.
     fn map_slot(&self) -> Option<u32> { None }
+    /// Unhooks it from what outlives it (a fold from its source), when its
+    /// scope's memory is about to go.
+    fn detach(&self) {}
+}
+
+impl<'s, K, V, A, F> OwnedNodes for FoldState<'s, K, V, A, F> {
+    /// Its cell is the scope's own node.
+    fn owned_nodes(&self) -> Vec<u32> { Vec::new() }
+    /// The source collection stops touching it: it outlives the fold's
+    /// scope, so the fold must leave its list.
+    fn detach(&self) {
+        let me = self as *const Self as *const u8;
+        // SAFETY: the source collection outlives the fold's scope, and no
+        // reference into its inner state is alive while scopes are freed.
+        unsafe { &mut *self.keyed.inner.get() }.folds.retain(|&touch| touch as *const u8 != me);
+    }
 }
 
 impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {

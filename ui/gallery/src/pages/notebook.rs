@@ -170,7 +170,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title, heading};
     let nb: &'b Cells<'b> = cx.model(starter());
     let notes: &'b Notes = cx.keyed();
-    starter_notes(cx.ctx(), notes);
+    starter_notes(cx, notes);
     // Read whole values instead of fields: the inspector's switch.
     let whole = cx.input(false);
     let counts: &'b Counts = cx.alloc(Counts(Default::default()));
@@ -178,7 +178,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // Edits are unsaved until the next sync: any change to the notes counts
     // (this rule reads them all, as a sync does).
     let first = cx.alloc(Cell::new(true));
-    cx.effect(move |cx| cx.iter(notes).map(|(id, n)| (*id, n.clone())).collect::<Vec<_>>(), move |cx, _| if !first.replace(false) { cx.ctx()[nb.sync.pending] += 1 });
+    cx.effect(move |cx| cx.iter(notes).map(|(id, n)| (*id, n.clone())).collect::<Vec<_>>(), move |cx, _| if !first.replace(false) { cx[nb.sync.pending] += 1 });
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -257,7 +257,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
     // A row per note: its title through its own entry, so a note's row
     // runs again for its title alone.
     let list = for_each(move |cx| shown(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         let note = row.cx.entry(notes, id);
         rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
             .when(State::Hover, |s| s.bg(colors().accent))
@@ -281,7 +281,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
         .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
             let id = cx[nb.next];
             cx[nb.next] += 1;
-            cx.ctx().insert(notes, id, Note { title: String::new(), body: String::new() });
+            cx.insert(notes, id, Note { title: String::new(), body: String::new() });
             cx[nb.selected] = id;
             cx[nb.view.search].clear();
         })))
@@ -292,7 +292,7 @@ fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
     // The open note, remade when the selection moves: its fields are
     // handles of their own, bound straight to the fields and the preview.
     let open = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         let note = row.cx.entry(notes, id);
         let preview = rx::text(move |cx| {
             counts.bump(1);
@@ -322,7 +322,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
     };
     // The open note's words, through its entry.
     let words = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
-        let id = row.cx.ctx()[row.item];
+        let id = row.cx[row.item];
         let note = row.cx.entry(notes, id);
         rx::text(move |cx| {
             counts.bump(3);

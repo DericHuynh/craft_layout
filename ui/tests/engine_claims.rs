@@ -373,7 +373,7 @@ fn z_index_orders_siblings_and_never_escapes_the_parent() {
 #[test]
 fn a_virtual_list_mounts_only_what_shows() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
-        let list = for_each(|_| 0..10_000).virtualized(cx, 20.0, |row| { let i = row.cx.ctx()[row.item]; column().h(px(20.0)).child(Text::data(format!("item {i}"))).into() }).id(Ids::List).h(px(200.0));
+        let list = for_each(|_| 0..10_000).virtualized(cx, 20.0, |row| { let i = row.cx[row.item]; column().h(px(20.0)).child(Text::data(format!("item {i}"))).into() }).id(Ids::List).h(px(200.0));
         column().h(px(200.0)).child(list).into()
     });
     let mounted = app.element_count();
@@ -394,7 +394,7 @@ fn a_virtual_list_keeps_the_visible_row_in_place() {
         let tall_in = tall.clone();
         let mut app = Harness::rx(300.0, 200.0, move |cx| {
             let list = for_each(|_| 0..1000).virtualized(cx, 20.0, move |row| {
-                let i = row.cx.ctx()[row.item];
+                let i = row.cx[row.item];
                 let tall_in = tall_in.clone();
                 column().style_with(move |cx, s| if tall_in.get(cx) && i < 50 { s.h(px(40.0)) } else { s.h(px(20.0)) }).child(Text::data(format!("item {i}"))).into()
             }).id(Ids::List).h(px(200.0));
@@ -422,7 +422,7 @@ fn a_with_theme_applies_to_its_subtree_only() {
         .child(column().id(Ids::Outside).size_8().bg(colors().background))
         // A subtree whose theme follows a cell: a branch per theme.
         .child(for_each(move |cx| { let d = dark_in.get(cx); vec![(d, d)] }).pairs().row(|row| {
-            let dark = row.cx.ctx()[row.item];
+            let dark = row.cx[row.item];
             env::provide(env::Theme, (if dark { Theme::dark() } else { Theme::light() }).into(), |_| column().id(Ids::Inside).size_8().bg(colors().background).into())
         }))
         .into();

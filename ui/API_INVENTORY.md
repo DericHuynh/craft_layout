@@ -42,7 +42,7 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 - **struct** `Projection` — implements: Collection
 - **struct** `Resource` — implements: Read
 - **struct** `Scope`
-- **struct** `Scoped` — methods (28): handler, this, root, input, derive, writable, selector, effect, on_cleanup, model, entry, alloc, task, scope, keyed, family, filter_map, resource, optimistic, action, loading, catch, set_optimistic, reload, set, insert, remove, get_mut; implements: Deref, Index, IndexMut
+- **struct** `Scoped` — methods (31): handler, this, root, input, derive, writable, selector, effect, on_cleanup, model, entry, alloc, task, scope, keyed, family, recursive_family, project, fold, filter_map, resource, optimistic, action, loading, catch, set_optimistic, reload, set, insert, remove, get_mut; implements: Deref, DerefMut, Index, IndexMut
 - **struct** `Scratch` — methods (2): new, entry; implements: Drop
 - **struct** `Selector` — methods (2): is, get
 - **struct** `Task`
@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 234 struct, 226 function, 121 enum, 42 trait, 24 constant, 13 type_alias, 6 macro, 1 static.
+Items: 235 struct, 227 function, 122 enum, 43 trait, 24 constant, 13 type_alias, 6 macro, 1 static.
 
-667 items at 852 paths; 0 reachable at more than one path outside the prelude.
+671 items at 856 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -95,7 +95,7 @@ Items: 234 struct, 226 function, 121 enum, 42 trait, 24 constant, 13 type_alias,
 - **enum** `Wakeup` — variants: Frame, At, Idle
 - **function** `animation_time` — () *(also: `craft_ui::prelude::animation_time`)*
 - **function** `settle` — () *(also: `craft_ui::prelude::settle`)*
-- **struct** `Harness` — methods (41): rx, element, is_focused, computed_style, exists, bounds, fixed_texts, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, try_apply, apply, semantics, within, element_count; implements: Drop *(also: `craft_ui::prelude::Harness`)*
+- **struct** `Harness` — methods (39): rx, element, is_focused, computed_style, exists, bounds, fixed_texts, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, semantics, within, element_count; implements: Drop, Host *(also: `craft_ui::prelude::Harness`)*
 - **struct** `RoleTarget` — implements: From
 - **struct** `Within` — methods (4): exists, bounds, click, hover
 
@@ -234,7 +234,11 @@ Items: 234 struct, 226 function, 121 enum, 42 trait, 24 constant, 13 type_alias,
 
 ### `craft_ui::input`
 
-- **enum** `Input` — variants: Click, RightClick, Hover, Press, Type, Scroll, Wait, Resize; methods (1): parse; implements: Display
+- **enum** `Input` — variants: Click, RightClick, Hover, Press, Type, Scroll, Wait, Resize, PointerMove, PointerDown, PointerUp, Wheel, Touch, Compose, Commit, Paste, DropFiles; methods (1): parse; implements: Display
+- **enum** `TouchPhase` — variants: Start, Move, End, Cancel
+- **function** `replay` — (host, lines)
+- **struct** `Recorder` — methods (4): new, lines, into_parts, host; implements: Host
+- **trait** `Host` — items (2): send, semantics
 
 ### `craft_ui::intl`
 
@@ -533,7 +537,7 @@ Items: 234 struct, 226 function, 121 enum, 42 trait, 24 constant, 13 type_alias,
 - **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SwitchItem`, `craft_ui::prelude::switch::SwitchItem`)*
 - **struct** `Text` — methods (9): data, fixed, part, spans, style_arg, words, into_words, is_fixed, element; implements: Deref, From, IntoView *(also: `craft_ui::prelude::Text`)*
 - **struct** `Typed` — implements: On *(also: `craft_ui::prelude::Typed`)*
-- **struct** `Ui` — methods (34): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, emit, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
+- **struct** `Ui` — methods (25): keyed, filter, sort_by, first, select, shared, derive, selector, effect, emit, on_close_request, on_open, handler, resource, on_settled, optimistic, action, loading, catch, task, node_ref, bounds_cell, animated, animated_with, animated_from; implements: Deref, DerefMut, Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
 - **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::prelude::View`)*
 - **struct** `Wheel` — implements: On *(also: `craft_ui::prelude::Wheel`)*
 - **trait** `AppEvent` — items (1): BUBBLES *(also: `craft_ui::prelude::AppEvent`)*
@@ -786,7 +790,7 @@ Items: 234 struct, 226 function, 121 enum, 42 trait, 24 constant, 13 type_alias,
 - **function** `encode_frame` — (frame, background, out, icons)
 - **function** `encode_layers` — (frame, out, icons)
 - **function** `frame_valid` — (words)
-- **struct** `WebApp` — methods (30): rx, set_pixel_scale, resize, pointer_move, pointer_down, pointer_up, wheel, touch, key_down, type_text, frame, next_wakeup, layers, frame_passes, repaint_all, glyph_outline, icon, pointer_cursor, accessibility_json, a11y_action, inspect, copy_text, cut_text, paste, compose, commit, ime_rect, request_close, drop_files, harness
+- **struct** `WebApp` — methods (30): rx, set_pixel_scale, resize, pointer_move, pointer_down, pointer_up, wheel, touch, key_down, type_text, frame, next_wakeup, layers, frame_passes, repaint_all, glyph_outline, icon, pointer_cursor, accessibility_json, a11y_action, inspect, copy_text, cut_text, paste, compose, commit, ime_rect, request_close, drop_files, harness; implements: Host
 
 ### `craft_ui::web::host`
 

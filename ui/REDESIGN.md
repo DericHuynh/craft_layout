@@ -931,8 +931,46 @@ framework is never half-moved:
 10. **Cells by value and one reactive surface** (3.9): engine work in
     craft_reactive with its fuzzers and Miri, keeping compile-time
     lifetimes with one `'ui` for a tree.
+    *10a done 2026-12-04:* one reactive surface. `Ui` derefs to the
+    engine's `Scoped`, which derefs mutably to `Cx`; `Ui` keeps only the
+    methods that carry the view's context into what runs later (`derive`,
+    `effect`, `handler`, `resource`, `task`, ...), and the forwards
+    (`input`, `model`, `entry`, `alloc`, `on_cleanup`, `set_optimistic`,
+    `this`) and `.ctx()`/`.cx()` are gone, 278 calls migrated. The engine
+    made that safe by giving every root creator a scope-owned twin
+    (`fold`, `project`, `recursive_family` joined; DESIGN_LOG 44).
+    *Decided against, with reasons:* `Sub` and one lifetime stay. `Sub<'c,
+    'b>` exists for the implied bound `'b: 'c` a higher-ranked row closure
+    (`for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c>`) needs to use the parent's
+    handles in a row's view; with `&mut Ui<'c>` that bound is lost and
+    those uses do not compile. Child scopes allocating in the parent's
+    arena under one `'ui` would keep every disposed row's memory until its
+    list ends (a virtual list scrolled through 100,000 rows), or free it
+    while a parent cell may still hold a row's handle; the per-scope brand
+    is what makes disposal safe (section 6: compile-time lifetimes).
+    *Left: cells by value.* Model cells are `Copy` already; what holds
+    them to an arena is that a field handle is a reference into its place
+    (`&Part<Entry, F>`), and `cx[handle]` is `Index<&H>` for every handle.
+    By-value field handles need indexing over one `AsPlace` trait (a
+    reference to a cell, or a part by value) on `Cx`, `Scoped` and `Ui`,
+    and an entry by value needs `K: Copy` to stay `Copy` (it holds its
+    key; a slot index would go stale when a key is removed and its slot
+    reused). With that, `cx.entry` works in a rule or a handler and
+    `Scratch` and `Arena` go.
 11. **Hosts on `Input`** (3.8): `Harness` and `WebApp` over `send`, then
     record and replay.
+    *Done 2026-12-04:* `input::Input` gained a device's inputs
+    (`PointerMove`, `PointerDown`, `PointerUp`, `Wheel`, `Touch`,
+    `Compose`, `Commit`, `Paste`, `DropFiles`), each with a text form.
+    `input::Host` (`send`, `semantics`) is implemented by `Harness`
+    (`apply`/`try_apply` gone; its friendly methods are built on `send`)
+    and `WebApp` (its browser-facing methods are one `send` each; the
+    desktop runner calls them, and the remote socket and the script host
+    send parsed lines). `Recorder` keeps a session's lines and
+    `input::replay` sends them to any host (`tests/hosts.rs` records on a
+    `Harness` and replays on a `WebApp`). `frame` is not on the trait: a
+    harness paints a `Scene`, the web host frame commands for its own
+    renderer, so they share no output type yet.
 12. **Localization at scale** (3.10): struct-variant messages,
     table-driven `messages!`, staleness stamps and the schema lock files
     first (no file format change), then `translations!` files and the

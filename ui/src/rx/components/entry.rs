@@ -53,7 +53,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
             let disabled = cx.flag(disabled);
             // The star the pointer is over (1-based; 0: none): a preview.
             let hovered = cx.bound_or(hovered, 0);
-            let put: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(move |cx: &mut Ui<'b>, v: usize| if !disabled.holds(cx.cx()) { set(cx, v.min(max)) });
+            let put: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(move |cx: &mut Ui<'b>, v: usize| if !disabled.holds(cx) { set(cx, v.min(max)) });
             let look = |part| kit::<crate::looks::Rating>(&part);
             let lit = color.unwrap_or_else(|| crate::theme::colors().yellow.into());
             let root_look = look(RatingPart::Root);
@@ -87,7 +87,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
                     icon.style_with(move |cx, s| { let s = if on(cx) { s.text_color(lit) } else { s }; if chosen(cx) == filled { s } else { s.hidden() } })
                 };
                 root = root.child(div().look(&look(RatingPart::Cell))
-                    .on(crate::rx::MouseMove, move |cx, _| if !disabled.holds(cx.cx()) && cx[hovered] != star { cx[hovered] = star })
+                    .on(crate::rx::MouseMove, move |cx, _| if !disabled.holds(cx) && cx[hovered] != star { cx[hovered] = star })
                     .on(crate::rx::Click, move |cx, _| { let now = cx[value]; put(cx, if now == star { star - 1 } else { star }) })
                     .child(icon(true))
                     .child(icon(false)));
@@ -182,7 +182,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                     button = button.cursor_pointer()
                         .state(State::Disabled, move |cx| disabled.holds(cx))
                         .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
-                        .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx.cx()) { set(cx, at) });
+                        .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { set(cx, at) });
                 }
                 // A line to the next step, done once this one is: below the
                 // step when down; across, between the steps, the lines
@@ -252,7 +252,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             let value = cx.place(value);
             // What the field holds: cleaned into `value` as it changes, and
             // following `value` when the app sets it.
-            let start = cx.cx()[value].clone();
+            let start = cx[value].clone();
             let draft = cx.input(otp_digits(&start, length));
             let field = cx.input(None::<crate::view::ElementRef>);
             let focused = cx.input(false);

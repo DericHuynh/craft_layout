@@ -32,7 +32,7 @@ fn row100_a_settings_panel_in_familiar_utility_names() {
             .child(label(Text::fixed("Settings")).text_xl().font_semibold())
             .child(TextInput::new(name).label(Text::fixed("Display name")))
             .child(Switch::new(dark).label(Text::fixed("Dark mode")))
-            .child(Button::new(Text::fixed("Save")).primary().id(Ids::Save).on_click(move |cx| { let cx = cx.ctx(); cx[status] = save_settings(cx[dark], &cx[name]); }))
+            .child(Button::new(Text::fixed("Save")).primary().id(Ids::Save).on_click(move |cx| { let cx = cx; cx[status] = save_settings(cx[dark], &cx[name]); }))
             .child(text(move |cx| Text::data(cx[status].clone())).id(Ids::Status).text_sm())
             .into()
     });

@@ -368,7 +368,7 @@ impl State {
                             return Ok(false);
                         }
                         input => {
-                            harness.apply(&input);
+                            if let Err(error) = craft_ui::input::Host::send(harness, input) { eprintln!("--do: {error}"); }
                         }
                     }
                 }

@@ -166,7 +166,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             if let Some(slot) = node_ref { root = root.node_ref(slot); }
             if let Some(id) = id { root.id = Some(id); }
             if let Some(click) = on_click {
-                root = root.on(crate::rx::Click, move |cx, event| if !off(cx.cx()) { click(cx, event) });
+                root = root.on(crate::rx::Click, move |cx, event| if !off(cx) { click(cx, event) });
             }
             match tooltip {
                 Some(tip) => with_tooltip(root, tip.clone()),

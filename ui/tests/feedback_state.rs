@@ -55,18 +55,18 @@ fn row18_a_row_action_traced_end_to_end_and_the_row_reused() {
         cx.effect(move |cx| (cx[open].len(), cx[done].len()), move |_, n| l.borrow_mut().push(n));
         column()
             .child(for_each(move |cx| cx[open].clone()).key(|t: &(u32, String)| t.0).row(move |row| {
-                let (id, title) = row.cx.ctx()[row.item].clone();
+                let (id, title) = row.cx[row.item].clone();
                 task_row(id, &title, "Done", move |cx| {
-                    let cx = cx.ctx();
+                    let cx = cx;
                     let i = cx[open].iter().position(|t| t.0 == id).expect("the row's task");
                     let task = cx[open].remove(i);
                     cx[done].push(task);
                 }, Ids::Remove(id))
             }))
             .child(for_each(move |cx| cx[done].clone()).key(|t: &(u32, String)| t.0).row(move |row| {
-                let (id, title) = row.cx.ctx()[row.item].clone();
+                let (id, title) = row.cx[row.item].clone();
                 task_row(id, &title, "Reopen", move |cx| {
-                    let cx = cx.ctx();
+                    let cx = cx;
                     let i = cx[done].iter().position(|t| t.0 == id).expect("the row's task");
                     let task = cx[done].remove(i);
                     cx[open].push(task);
@@ -102,7 +102,7 @@ fn row19_closing_a_timeline_cancels_its_page_load() {
             let guard = DropCount(x);
             cx.task(async move { let _guard = guard; craft_ui::tasks::sleep(500.0).await; 2u32 }, move |cx, page| {
                 d.set(d.get() + 1);
-                cx.ctx()[pages] = page;
+                cx[pages] = page;
             });
             column().id(Ids::Panel).child(text(move |cx| Text::data(format!("{} pages", cx[pages])))).into()
         }))
@@ -129,11 +129,11 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
         // Sorted by name: the order follows the edits.
         let order = move |cx: &Ctx| { let mut ids: Vec<u32> = (0..3).collect(); ids.sort_by(|a, b| cx[records[*a as usize]].cmp(&cx[records[*b as usize]])); ids };
         column().child(for_each(order).key(|id: &u32| *id).row(move |row| {
-            let id = row.cx.ctx()[row.item];
+            let id = row.cx[row.item];
             let opened = row.cx.input(0u32);
             rx::row().id(Ids::Row(id))
                 .child(TextInput::new(records[id as usize]).id(Ids::Field(id)))
-                .child(Button::new(Text::fixed("+")).id(Ids::Count(id)).label_with(move |cx| Text::data(format!("{}", cx[opened]))).on_click(move |cx| cx.ctx()[opened] += 1))
+                .child(Button::new(Text::fixed("+")).id(Ids::Count(id)).label_with(move |cx| Text::data(format!("{}", cx[opened]))).on_click(move |cx| cx[opened] += 1))
                 .into()
         })).into()
     });
@@ -161,7 +161,7 @@ fn row21_one_badge_change_costs_one_row() {
         let cells: Vec<&Input<'static, u32>> = (0..100).map(|_| cx.input(0u32)).collect();
         let cells: &[&Input<'static, u32>] = cx.alloc(cells);
         let c = c.clone();
-        cx.effect(move |cx| c.get(cx), move |cx, now| for (i, n) in now.iter().enumerate() { if cx.ctx()[cells[i]] != *n { cx.ctx()[cells[i]] = *n; } });
+        cx.effect(move |cx| c.get(cx), move |cx, now| for (i, n) in now.iter().enumerate() { if cx[cells[i]] != *n { cx[cells[i]] = *n; } });
         column().children((0..100u32).map(|i| {
             let r = r.clone();
             rx::row().h(px(28.0)).gap_2().child(label(Text::data(&format!("Row {i}"))))
@@ -217,11 +217,11 @@ fn row23_editing_a_field_while_its_save_is_in_flight_is_safe() {
         column()
             .child(TextInput::new(value).id(Ids::Field0))
             .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| {
-                let snapshot = cx.ctx()[value].clone();
-                cx.ctx()[status] = format!("saving {snapshot}");
+                let snapshot = cx[value].clone();
+                cx[status] = format!("saving {snapshot}");
                 cx.task(async move { craft_ui::tasks::sleep(300.0).await; snapshot }, move |cx, saved| {
-                    let now = cx.ctx()[value].clone();
-                    cx.ctx()[status] = if saved == now { format!("saved {saved}") } else { format!("saved {saved}; {now} unsaved") };
+                    let now = cx[value].clone();
+                    cx[status] = if saved == now { format!("saved {saved}") } else { format!("saved {saved}; {now} unsaved") };
                 });
             }))
             .child(text(move |cx| Text::data(cx[status].clone())).id(Ids::Status))
@@ -253,7 +253,7 @@ fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
     fn keypad<'b>(depth: u32) -> View<'b> {
         if depth > 0 { return column().p(px(2.0)).child(keypad(depth - 1)).into(); }
         view(|cx| {
-            let out = env::get(cx.ctx(), Shared).expect("provided at the top").0;
+            let out = env::get(cx, Shared).expect("provided at the top").0;
             Button::new(Text::fixed("Compute")).id(Ids::Run).on_click(move |cx| {
                 let out = out.clone();
                 cx.task(async { craft_ui::tasks::sleep(50.0).await; (1..=20u64).product::<u64>() }, move |_, v| out.set(Some(v)));
@@ -262,7 +262,7 @@ fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
     }
     let mut app = Harness::rx(600.0, 400.0, |_| env::provide(Shared, Some(Answer(HostCell::new(None))), |_| row()
         .child(column().child(keypad(6)))
-        .child(view(|cx| { let out = env::get(cx.ctx(), Shared).expect("provided").0; text(move |cx| Text::data(out.get(cx).map_or(String::from("–"), |v| v.to_string()))).id(Ids::Result).into() }))
+        .child(view(|cx| { let out = env::get(cx, Shared).expect("provided").0; text(move |cx| Text::data(out.get(cx).map_or(String::from("–"), |v| v.to_string()))).id(Ids::Result).into() }))
         .into()));
     app.click(Ids::Run);
     app.advance(100.0);
@@ -282,7 +282,7 @@ fn row26_a_late_completion_after_the_panel_is_removed_is_dropped() {
     let mut app = Harness::rx(400.0, 300.0, move |_| column().child(show(move |cx| s.get(cx)).then(move |Row { cx, .. }| {
         let hits = cx.input(0u32);
         let (d, g) = (d.clone(), g.clone());
-        cx.task(on_worker(move || { while !*g.lock().unwrap() { std::thread::sleep(std::time::Duration::from_millis(2)); } 12u32 }), move |cx, n| { d.set(d.get() + 1); cx.ctx()[hits] = n; });
+        cx.task(on_worker(move || { while !*g.lock().unwrap() { std::thread::sleep(std::time::Duration::from_millis(2)); } 12u32 }), move |cx, n| { d.set(d.get() + 1); cx[hits] = n; });
         column().id(Ids::Panel).child(text(move |cx| Text::data(format!("{} hits", cx[hits])))).into()
     })).into());
     shown.set(false);
@@ -303,7 +303,7 @@ fn row27_a_blocking_service_on_a_worker_leaves_the_ui_responsive() {
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let result = cx.input(String::from("waiting"));
         let draft = cx.input(String::new());
-        cx.task(on_worker(|| { std::thread::sleep(std::time::Duration::from_secs(1)); String::from("service answered") }), move |cx, v| cx.ctx()[result] = v);
+        cx.task(on_worker(|| { std::thread::sleep(std::time::Duration::from_secs(1)); String::from("service answered") }), move |cx, v| cx[result] = v);
         column()
             .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Menu")).id(Ids::Menu)).menu(|m| m.item(Text::fixed("Open"), |_| {})).id(Ids::Item))
             .child(TextInput::new(draft).id(Ids::Field0))
@@ -384,7 +384,7 @@ fn row29_a_command_runs_without_a_window_and_from_the_toolbar() {
     let mut app = Harness::rx(400.0, 200.0, |cx| {
         let doc = cx.input(Doc { text: String::from("toolbar text"), words: 2 });
         column()
-            .child(Button::new(Text::fixed("Uppercase")).id(Ids::Run).on_click(move |cx| uppercase(&mut cx.ctx()[doc])))
+            .child(Button::new(Text::fixed("Uppercase")).id(Ids::Run).on_click(move |cx| uppercase(&mut cx[doc])))
             .child(text(move |cx| Text::data(cx[doc].text.clone())).id(Ids::Result))
             .into()
     });

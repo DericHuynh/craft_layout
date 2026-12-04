@@ -17,7 +17,7 @@ fn counter(start: u32) -> Harness {
         let draft = cx.input(String::new());
         column()
             .child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count))
-            .child(Button::new(Text::fixed("+")).id(Ids::Plus).on_click(move |cx| cx.ctx()[n] += 1))
+            .child(Button::new(Text::fixed("+")).id(Ids::Plus).on_click(move |cx| cx[n] += 1))
             .child(TextInput::new(draft).id(Ids::Field))
             .child(text(move |cx| Text::data(cx[draft].clone())).id(Ids::Value))
             .into()
@@ -55,10 +55,10 @@ fn an_app_opens_a_window_whose_close_hooks_are_its_own() {
     impl Names<kind::Id> for Win {}
     let mut main = WebApp::rx(300.0, 200.0, |cx| {
         let dirty = cx.input(false);
-        cx.on_close_request(move |cx| !cx.ctx()[dirty]);
+        cx.on_close_request(move |cx| !cx[dirty]);
         column()
             .child(Button::new(Text::fixed("Open")).id(Win::Open).on_click(|_| open_window("Inspector", (200.0, 150.0), |_| column().child(label(Text::fixed("inspector"))).into())))
-            .child(Button::new(Text::fixed("Edit")).id(Win::Dirty).on_click(move |cx| cx.ctx()[dirty] = true))
+            .child(Button::new(Text::fixed("Edit")).id(Win::Dirty).on_click(move |cx| cx[dirty] = true))
             .into()
     });
     assert!(take_window_requests().is_empty());

@@ -7,6 +7,7 @@
 //! Element ids are left out: they say how elements were made, not what
 //! the user sees.
 
+use craft_ui::input::Host;
 use craft_ui::a11y::A11yNode;
 use craft_ui::events::{Key, Modifiers};
 use craft_ui::input::Input;
@@ -111,50 +112,50 @@ fn act(app: &mut Harness, rng: &mut Rng) -> String {
     match rng.below(100) {
         0..=39 if !interactive.is_empty() => {
             let node = interactive[rng.below(interactive.len())];
-            app.apply(&Input::Click(Target::from(center(node))));
+            app.send(Input::Click(Target::from(center(node)))).expect("a point or a key always lands");
             format!("click {:?} {:?}", node.role, node.name)
         }
         40..=44 if !visible.is_empty() => {
             let node = visible[rng.below(visible.len())];
-            app.apply(&Input::Click(Target::from(center(node))));
+            app.send(Input::Click(Target::from(center(node)))).expect("a point or a key always lands");
             format!("click-any {:?} {:?}", node.role, node.name)
         }
         45..=69 => {
             let keys = [Key::Tab, Key::Tab, Key::Enter, Key::Space, Key::Escape, Key::Up, Key::Down, Key::Left, Key::Right, Key::Home, Key::End];
             let key = keys[rng.below(keys.len())].clone();
             if key == Key::Tab && rng.below(4) == 0 {
-                app.apply(&Input::Press(Key::Tab, shift));
+                app.send(Input::Press(Key::Tab, shift)).expect("a point or a key always lands");
                 "key shift-Tab".to_string()
             } else {
-                app.apply(&Input::Press(key, Modifiers::default()));
+                app.send(Input::Press(key, Modifiers::default())).expect("a point or a key always lands");
                 format!("key {key:?}")
             }
         }
         70..=74 => {
             let text = ["ab", "Hello", " ", "x1"][rng.below(4)];
-            app.apply(&Input::Type(text.into()));
-            app.apply(&Input::Press(Key::Backspace, Modifiers::default()));
+            app.send(Input::Type(text.into())).expect("a point or a key always lands");
+            app.send(Input::Press(Key::Backspace, Modifiers::default())).expect("a point or a key always lands");
             format!("type {text:?} + Backspace")
         }
         75..=79 => {
             let point = ((rng.below(WIDTH as usize)) as f32, (rng.below(HEIGHT as usize)) as f32);
-            app.apply(&Input::RightClick(Target::from(point)));
+            app.send(Input::RightClick(Target::from(point))).expect("a point or a key always lands");
             format!("right-click {point:?}")
         }
         80..=84 if !visible.is_empty() => {
             let node = visible[rng.below(visible.len())];
-            app.apply(&Input::Hover(Target::from(center(node))));
+            app.send(Input::Hover(Target::from(center(node)))).expect("a point or a key always lands");
             format!("hover {:?} {:?}", node.role, node.name)
         }
         85..=89 => {
             let point = ((rng.below(WIDTH as usize)) as f32, (rng.below(HEIGHT as usize)) as f32);
             let dy = [-300.0, 300.0, 900.0][rng.below(3)];
-            app.apply(&Input::Scroll(Target::from(point), dy));
+            app.send(Input::Scroll(Target::from(point), dy)).expect("a point or a key always lands");
             format!("scroll {point:?} {dy}")
         }
         90..=94 => {
             let point = ((rng.below(WIDTH as usize)) as f32, (rng.below(HEIGHT as usize)) as f32);
-            app.apply(&Input::Click(Target::from(point)));
+            app.send(Input::Click(Target::from(point))).expect("a point or a key always lands");
             format!("click-point {point:?}")
         }
         _ => {
@@ -162,7 +163,7 @@ fn act(app: &mut Harness, rng: &mut Rng) -> String {
             let pages = craft_ui_gallery::Page::ALL;
             let page = pages[rng.below(pages.len())];
             if app.exists(page) {
-                app.apply(&Input::Click(Target::from(page)));
+                app.send(Input::Click(Target::from(page))).expect("a point or a key always lands");
             }
             format!("page #nav-{}", format!("{page:?}").to_lowercase())
         }

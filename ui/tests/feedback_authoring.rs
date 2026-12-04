@@ -56,7 +56,7 @@ fn row05_reordering_parts_leaves_the_decoration_alone() {
             }
         }
         column().id(Ids::Card).w(px(320.0)).p(px(16.0)).gap_2().bg(rgb(0xffffff)).border_1().rounded(px(8.0))
-            .child(for_each(move |cx| o.get(cx)).key(|id: &Ids| *id).row(move |row| part(row.cx.ctx()[row.item])))
+            .child(for_each(move |cx| o.get(cx)).key(|id: &Ids| *id).row(move |row| part(row.cx[row.item])))
             .into()
     });
     let card = quad(&app, Ids::Card);
@@ -315,16 +315,16 @@ fn row16_a_complete_editable_dialog_from_the_kit() {
         let name = cx.input(String::from("Ada"));
         let public = cx.input(false);
         let s = s.clone();
-        let save = move |cx: &mut Ui<'_>| { *s.borrow_mut() = Some((cx.ctx()[name].clone(), cx.ctx()[public])); cx.ctx()[open] = false; };
+        let save = move |cx: &mut Ui<'_>| { *s.borrow_mut() = Some((cx[name].clone(), cx[public])); cx[open] = false; };
         let save: &dyn Fn(&mut Ui<'_>) = cx.alloc(save);
         column()
-            .child(Button::new(Text::fixed("Edit profile")).id(Ids::Open).on_click(move |cx| cx.ctx()[open] = true))
+            .child(Button::new(Text::fixed("Edit profile")).id(Ids::Open).on_click(move |cx| cx[open] = true))
             .child(Dialog::new(open).title(Text::fixed("Edit profile"))
                 .content(move |_| column().gap_3()
                     .child(Field::new(Text::fixed("Display name"), TextInput::new(name).on_submit(move |cx| save(cx))).id(Ids::Title))
                     .child(Checkbox::new(public).label(Text::fixed("Show on my public page")))
                     .into())
-                .footer(move |_| row().gap_2().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[open] = false)).child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| save(cx))).into()))
+                .footer(move |_| row().gap_2().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[open] = false)).child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| save(cx))).into()))
             .into()
     });
     app.click(Ids::Open);

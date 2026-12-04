@@ -61,11 +61,11 @@ fn each_with_a_closure() {
 fn each_of_a_filtered_collection() {
     check(Harness::rx(400.0, 400.0, |cx| {
         let tasks = cx.keyed::<u32, Task>();
-        for t in starting() { cx.ctx().insert(tasks, t.id, t); }
+        for t in starting() { cx.insert(tasks, t.id, t); }
         // The open tasks, following the collection per key.
         let open = cx.filter(tasks, |_, t| !t.done);
         column()
-            .child(Button::new(Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.ctx().len(tasks) as u32 + 1; cx.ctx().insert(tasks, id, task(id, "New")); }))
+            .child(Button::new(Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.len(tasks) as u32 + 1; cx.insert(tasks, id, task(id, "New")); }))
             .child(for_each_in(open).row(|EntryRow { cx, item, .. }| {
                 let id = *item.key();
                 // Through the filter, the row writes its task.
@@ -80,7 +80,7 @@ fn each_of_a_filtered_collection() {
 fn a_row_writes_its_entry() {
     let mut app = Harness::rx(400.0, 400.0, |cx| {
         let tasks = cx.keyed::<u32, Task>();
-        for t in starting() { cx.ctx().insert(tasks, t.id, t); }
+        for t in starting() { cx.insert(tasks, t.id, t); }
         column()
             .child(for_each_in(tasks).row(|EntryRow { cx, item, .. }| {
                 let id = *item.key();
@@ -126,7 +126,7 @@ fn select_filters_and_orders() {
     let r = runs.clone();
     let mut app = Harness::rx(400.0, 400.0, move |cx| {
         let tasks = cx.keyed::<u32, Ranked>();
-        for (id, title, rank) in [(1, "a", 30), (2, "b", 10), (3, "c", 20)] { cx.ctx().insert(tasks, id, Ranked { title: title.into(), rank, done: false }); }
+        for (id, title, rank) in [(1, "a", 30), (2, "b", 10), (3, "c", 20)] { cx.insert(tasks, id, Ranked { title: title.into(), rank, done: false }); }
         let open = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
         column()
             .child(for_each_in(open).row(move |EntryRow { cx: _, item, .. }| {
@@ -160,12 +160,12 @@ fn select_filters_and_orders() {
 fn removing_an_entry_drops_its_row() {
     let mut app = Harness::rx(400.0, 400.0, |cx| {
         let tasks = cx.keyed::<u32, Task>();
-        for t in starting() { cx.ctx().insert(tasks, t.id, t); }
+        for t in starting() { cx.insert(tasks, t.id, t); }
         let open = cx.filter(tasks, |_, t| !t.done);
         column()
             .child(for_each_in(open).row(move |EntryRow { cx, item, .. }| {
                 let id = *item.key();
-                task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| { cx.ctx().remove(tasks, &id); })
+                task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| { cx.remove(tasks, &id); })
             }))
             .into()
     });

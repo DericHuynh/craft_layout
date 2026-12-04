@@ -127,7 +127,7 @@ impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {
         self.entries.push(Entry::Matched(index, Box::new(move |key, active, me| {
             super::keyed(
                 move |cx| if cx[active] == Some(me) { select(&cx[key]).map(|p| (p.clone(), p)) } else { None },
-                move |super::Row { cx, item, .. }| { let p = cx.ctx().untracked(item).clone(); content(cx, p) },
+                move |super::Row { cx, item, .. }| { let p = cx.untracked(item).clone(); content(cx, p) },
             )
         })));
         self

@@ -21,7 +21,7 @@ fn focused(app: &Harness) -> Option<craft_ui::a11y::A11yNode> { app.accessibilit
 /// number, reformat it for a second locale and accept a remote update.
 #[test]
 fn an_editable_ledger() {
-    use craft_ui::intl::{self, Language};
+    use craft_ui::intl::Language;
     env::set(env::Region, Language::english());
     let descending = HostCell::new(false);
     let remote = HostCell::new(None::<(u32, f64)>);
@@ -32,12 +32,12 @@ fn an_editable_ledger() {
         let rows: Vec<&Input<'static, Option<f64>>> = (0..100_000u32).map(|i| cx.input(Some((i as f64) - 50_000.0))).collect();
         let rows: &[&Input<'static, Option<f64>>] = cx.alloc(rows);
         let r = r.clone();
-        cx.effect(move |cx| r.get(cx), move |cx, update| if let Some((i, v)) = update { cx.ctx()[rows[i as usize]] = Some(v); });
+        cx.effect(move |cx| r.get(cx), move |cx, update| if let Some((i, v)) = update { cx[rows[i as usize]] = Some(v); });
         let a = a.clone();
         cx.effect(move |cx| [3u32, 7].map(|i| cx[rows[i as usize]]), move |_, v| *a.borrow_mut() = v.to_vec());
         let d = d.clone();
         let list = for_each(move |cx| if d.get(cx) { (0..100_000u32).rev().collect::<Vec<_>>() } else { (0..100_000u32).collect::<Vec<_>>() }).key(|k| *k).virtualized(cx, 28.0, move |row| {
-            let i = row.cx.ctx()[row.item];
+            let i = row.cx[row.item];
             craft_ui::rx::row().id(Ids::Row(i)).h(px(28.0)).child(label(Text::data(&format!("Entry {i}"))))
                 .child(NumberInput::new(rows[i as usize]).label(Text::data(&format!("Amount {i}"))).id(Ids::Cell(i))).into()
         }).id(Ids::List).h(px(400.0));
@@ -72,14 +72,14 @@ fn a_reading_position_stable_timeline() {
         let draft = cx.input(String::new());
         let (f, l, t) = (f.clone(), l.clone(), t.clone());
         let list = for_each(move |cx| f.get(cx)..l.get(cx)).key(|k| *k).virtualized(cx, 40.0, move |row| {
-            let id = row.cx.ctx()[row.item];
+            let id = row.cx[row.item];
             let t = t.clone();
             column().id(Ids::Row(id)).style_with(move |cx, s| s.h(px(if t.get(cx) == Some(id) { 240.0 } else { 40.0 }))).child(Text::data(format!("Message {id}"))).into()
         }).anchor_end().id(Ids::List).h(px(400.0));
         let handle = list.handle();
         craft_ui::rx::row().size_full()
             .child(column().w(px(240.0)).child(Text::fixed("Rooms")).style_with(|cx, s| { let _ = cx; s }).id(Ids::Panel))
-            .item(column().child(list).child(TextInput::new(draft).label(Text::fixed("Reply")).id(Ids::Draft)).child(Button::new(Text::fixed("Latest")).id(Ids::Toggle).on_click(move |cx| handle.scroll_to_end(cx.ctx()))), |it| it.flex_1())
+            .item(column().child(list).child(TextInput::new(draft).label(Text::fixed("Reply")).id(Ids::Draft)).child(Button::new(Text::fixed("Latest")).id(Ids::Toggle).on_click(move |cx| handle.scroll_to_end(cx))), |it| it.flex_1())
             .into()
     });
     app.click(Ids::Toggle);
@@ -140,12 +140,12 @@ fn a_nested_input_surface() {
         let draft = cx.input(String::new());
         let mention = cx.input(false);
         let modal = cx.input(false);
-        cx.effect(move |cx| cx[draft].ends_with('@'), move |cx, at| if at { cx.ctx()[mention] = true });
+        cx.effect(move |cx| cx[draft].ends_with('@'), move |cx, at| if at { cx[mention] = true });
         column().id(Ids::List).h(px(400.0)).overflow_y_scroll()
             .children((0..5).map(|i| column().h(px(60.0)).child(Text::data(format!("Message {i}")))))
             .child(column().id(Ids::Code).h(px(60.0)).overflow_x_scroll().child(column().w(px(1500.0)).child(Text::fixed("let code = 1;"))))
             .child(Popover::new().open(mention).trigger(TextInput::new(draft).label(Text::fixed("Message")).id(Ids::Draft))
-                .content(move |_| column().id(Ids::Mention).child(Button::new(Text::fixed("Details…")).on_click(move |cx| cx.ctx()[modal] = true)).into()))
+                .content(move |_| column().id(Ids::Mention).child(Button::new(Text::fixed("Details…")).on_click(move |cx| cx[modal] = true)).into()))
             .child(Dialog::new(modal).title(Text::fixed("Details")).content(|_| column().id(Ids::Modal).child(Text::fixed("Who is mentioned")).into()))
             .children((5..15).map(|i| column().h(px(60.0)).child(Text::data(format!("Message {i}")))))
             .into()
@@ -179,19 +179,19 @@ fn a_virtualized_screen_reader_outline() {
         let current = cx.input(None::<u32>);
         let names = cx.input((0..60u32).map(|i| format!("Topic {i}")).collect::<Vec<_>>());
         let list = for_each(|_| 0..60u32).key(|k| *k).virtualized(cx, 30.0, move |row| {
-            let id = row.cx.ctx()[row.item];
-            let start = row.cx.ctx()[names][id as usize].clone();
+            let id = row.cx[row.item];
+            let start = row.cx[names][id as usize].clone();
             let cell = row.cx.input(start);
-            row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx.ctx(); if cx[names][id as usize] != v { cx[names][id as usize] = v; } });
-            craft_ui::rx::row().h(px(30.0)).on(FocusWithin, move |cx, &on| if on { cx.ctx()[current] = Some(id) })
+            row.cx.effect(move |cx| cx[cell].clone(), move |cx, v| { let cx = cx; if cx[names][id as usize] != v { cx[names][id as usize] = v; } });
+            craft_ui::rx::row().h(px(30.0)).on(FocusWithin, move |cx, &on| if on { cx[current] = Some(id) })
                 .child(TextInput::new(cell).label(Text::data(&format!("Row {id}")))).into()
         }).h(px(300.0));
         let handle = list.handle();
         column().on(KeyDown, move |cx, e| {
             let step: i64 = match e.key { Key::Down => 1, Key::Up => -1, _ => return };
-            let Some(at) = cx.ctx()[current] else { return };
+            let Some(at) = cx[current] else { return };
             let next = (at as i64 + step).clamp(0, 59) as u32;
-            if handle.focus(cx.ctx(), &next) { e.stop_propagation(); }
+            if handle.focus(cx, &next) { e.stop_propagation(); }
         }).child(list).child(text(move |cx| Text::data(cx[names][25].clone())).id(Ids::Value)).into()
     });
     web.frame(0.0);
@@ -313,13 +313,13 @@ fn a_desktop_document_lifecycle() {
         let docs = cx.input(vec![(String::from("notes.md"), false)]);
         let asking = cx.input(false);
         let about = cx.input(false);
-        cx.on_open(move |cx, r| if let OpenRequest::File(p) = r { cx.ctx()[docs].push((p.rsplit('/').next().unwrap_or(p).to_string(), true)); });
-        cx.on_close_request(move |cx| { let cx = cx.ctx(); if cx[docs].iter().any(|d| d.1) { cx[asking] = true; false } else { true } });
+        cx.on_open(move |cx, r| if let OpenRequest::File(p) = r { cx[docs].push((p.rsplit('/').next().unwrap_or(p).to_string(), true)); });
+        cx.on_close_request(move |cx| { let cx = cx; if cx[docs].iter().any(|d| d.1) { cx[asking] = true; false } else { true } });
         column()
             .child(text(move |cx| Text::data(cx[docs].iter().map(|d| if d.1 { format!("{} •", d.0) } else { d.0.clone() }).collect::<Vec<_>>().join(", "))).id(Ids::Docs))
-            .child(Button::new(Text::fixed("About")).on_click(move |cx| cx.ctx()[about] = true))
+            .child(Button::new(Text::fixed("About")).on_click(move |cx| cx[about] = true))
             .child(Dialog::new(about).title(Text::fixed("About")).content(|_| column().child(Text::fixed("craft")).into()))
-            .child(Dialog::new(asking).title(Text::fixed("Save changes?")).footer(move |_| row().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx.ctx()[asking] = false)).into()))
+            .child(Dialog::new(asking).title(Text::fixed("Save changes?")).footer(move |_| row().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[asking] = false)).into()))
             .into()
     });
     assert!(window::open(OpenRequest::File(String::from("/Users/ada/plan.md"))));

@@ -58,7 +58,7 @@ pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disab
     use crate::keymap::KitAction;
     let me = cx.input(None::<crate::view::ElementRef>);
     el.node_ref(me).on(crate::rx::KeyDown, move |cx, event| {
-        if disabled.holds(cx.cx()) { return; }
+        if disabled.holds(cx) { return; }
         let forward = match (event.kit_action(), vertical) {
             (Some(KitAction::Right), false) | (Some(KitAction::Down), true) => true,
             (Some(KitAction::Left), false) | (Some(KitAction::Up), true) => false,

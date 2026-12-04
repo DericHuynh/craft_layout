@@ -158,12 +158,13 @@ impl<'b> Ui<'b> {
             Binding::Split(get, set) => {
                 let get: &'b dyn Fn(&Ctx) -> T = self.alloc(get);
                 let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
-                let cell = self.input(get(self.cx()));
+                let now = get(self);
+                let cell = self.input(now);
                 self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
                 self.effect(move |cx| cx[cell].clone(), move |cx, v| {
-                    if get(cx.cx()) == v { return; }
+                    if get(cx) == v { return; }
                     set(cx, v);
-                    let now = get(cx.cx());
+                    let now = get(cx);
                     if cx[cell] != now { cx[cell] = now; }
                 });
                 cell

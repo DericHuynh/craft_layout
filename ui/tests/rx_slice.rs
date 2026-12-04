@@ -314,7 +314,7 @@ fn keyed_rows_follow_the_items_order() {
         let items = cx.input(vec![1u32, 2, 4]);
         div()
             .child(for_each(move |cx| cx[items].clone()).key(|i| *i).row(|row| {
-                let i = row.cx.ctx()[row.item];
+                let i = row.cx[row.item];
                 div().id(Order::Item(i)).h(px(20.0)).child(label(Text::data(&format!("{i}")))).into()
             }))
             .child(rx::components::Button::new(Text::fixed("insert")).id(Order::Insert).on_click(move |cx| cx[items].insert(2, 3)))
@@ -414,7 +414,7 @@ fn a_resource_follows_its_key_and_a_like_is_optimistic() {
         div()
             .child(div().id(Data::Shown).child(text(move |cx| Text::data(format!("{} {}", cx[people.value].clone().unwrap_or_else(|| "-".into()), if cx[people.pending] { "loading" } else { "ready" })))))
             .child(rx::components::Button::new(Text::fixed("next")).id(Data::Next).on_click(move |cx| cx[page] += 1))
-            .child(rx::components::Button::new(Text::fixed("reload")).id(Data::Reload).on_click(move |cx| people.reload(cx.ctx())))
+            .child(rx::components::Button::new(Text::fixed("reload")).id(Data::Reload).on_click(move |cx| people.reload(cx)))
             .child(rx::components::Button::new(Text::fixed("like")).id(Data::Like).on_click(move |cx| {
                 cx[shown] += 1;
                 cx.task(async { sleep(300.0).await }, move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; });
