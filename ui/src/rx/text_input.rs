@@ -47,7 +47,11 @@ struct Options<'b> {
 }
 
 impl<'b> TextInput<'b> {
-    pub fn new<H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(value: &'b H) -> Self {
+    /// A field over `value`: any writable place of `String` (an input, a
+    /// model's field, an entry's). Held erased, so one field's code serves
+    /// every kind of place.
+    pub fn new(value: &'b (impl crate::rx::components::Bind<'b, String> + ?Sized)) -> Self {
+        let value = value.bound();
         TextInput { build: Box::new(move |cx, options| field(cx, value, options)), options: Options::default() }
     }
     pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
@@ -94,8 +98,8 @@ struct History { undo: Vec<Snapshot>, redo: Vec<Snapshot>, run: Run }
 const HISTORY: usize = 200;
 
 /// The field's editing state and operations.
-struct Editor<'b, H: ?Sized> {
-    value: &'b H,
+struct Editor<'b> {
+    value: crate::rx::components::Bound<'b, String>,
     caret: crate::rx::components::Bound<'b, usize>,
     anchor: crate::rx::components::Bound<'b, usize>,
     preedit: &'b Input<'static, String>,
@@ -103,7 +107,7 @@ struct Editor<'b, H: ?Sized> {
     read_only: bool,
 }
 
-impl<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized> Editor<'b, H> {
+impl<'b> Editor<'b> {
     fn within(text: &str, at: usize) -> usize {
         let mut at = at.min(text.len());
         while !text.is_char_boundary(at) { at -= 1; }
@@ -229,14 +233,14 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
     req.out.into_inner()
 }
 
-fn field<'b, H: craft_reactive::PlaceMut<'static, Value = String> + ?Sized>(cx: &mut Ui<'b>, value: &'b H, mut options: Options<'b>) -> View<'b> {
+fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) -> View<'b> {
     let submit = options.submit.take();
     let len = cx.cx()[value].len();
     let (caret, anchor) = (cx.bound_or(options.caret.take(), len), cx.bound_or(options.anchor.take(), len));
     let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
     let read_only = options.read_only;
-    let ed: &'b Editor<'b, H> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
+    let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
     // The host's way in while this field has focus.

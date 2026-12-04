@@ -694,8 +694,8 @@ impl<'s, T, C: Read<'s, Value = T>, F: FieldOf<T>> Read<'s> for Field<C, F> {
         // SAFETY: a held copy of the cell's value is live while it is held.
         unsafe { F::project(self.cell.held_ptr(held) as *mut T) }
     }
-    fn aspects(&self) -> Aspects { __aspect_range(self.aspect_base(), F::WIDTH) }
-    fn aspect_base(&self) -> u32 { self.cell.aspect_base() + F::START }
+    fn aspects(&self) -> Aspects { __aspect_range(Read::aspect_base(self), F::WIDTH) }
+    fn aspect_base(&self) -> u32 { Read::aspect_base(&self.cell) + F::START }
 }
 
 impl<'s, T, C: Write<'s, Value = T>, F: FieldOf<T>> Write<'s> for Field<C, F> {
@@ -715,6 +715,71 @@ pub fn field_of<C, F>(cell: &C) -> &Field<C, F> {
 impl<'s, T> Input<'s, T> {
     /// A projection reading and writing one field.
     pub fn field<F: FieldOf<T>>(&self) -> &Field<Self, F> { field_of(self) }
+}
+
+/// A field of a place that is not a cell, as a place: a collection entry's
+/// field (`note.title` of `cx.entry(notes, id)`). Reads track, and writes
+/// mark, that field's aspects of the entry alone.
+#[repr(transparent)]
+pub struct Part<P, F> {
+    place: P,
+    _field: PhantomData<fn() -> F>,
+}
+
+impl<'s, T: 's, P: Place<'s, Value = T>, F: FieldOf<T>> Place<'s> for Part<P, F> {
+    type Value = F::Value;
+    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a F::Value { self.read_aspects(cx, __aspect_range(Place::aspect_base(self), F::WIDTH)) }
+    fn read_aspects<'a, 'env>(&self, cx: &'a Cx<'s, 'env>, aspects: Aspects) -> &'a F::Value {
+        let whole: *const T = self.place.read_aspects(cx, aspects);
+        // SAFETY: `whole` is a live `T` for `'a` (as the place's read).
+        unsafe { &*F::project(whole as *mut T) }
+    }
+    fn aspect_base(&self) -> u32 { Place::aspect_base(&self.place) + F::START }
+}
+
+impl<'s, T: 's, P: PlaceMut<'s, Value = T>, F: FieldOf<T>> PlaceMut<'s> for Part<P, F> {
+    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut F::Value { self.write_aspects(cx, __aspect_range(Place::aspect_base(self), F::WIDTH)) }
+    fn write_aspects<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>, aspects: Aspects) -> &'a mut F::Value {
+        let whole: *mut T = self.place.write_aspects(cx, aspects);
+        // SAFETY: as in `read_aspects`, borrowed exclusively.
+        unsafe { &mut *F::project(whole) }
+    }
+}
+
+/// A handle whose fields can be projected: a cell's into [`Field`]s, a
+/// place's (a collection entry) into [`Part`]s. [`model!`]'s cells are
+/// built over either.
+pub trait Project {
+    /// This handle's field `F`.
+    type Proj<F>: Project;
+    /// Its field `F`.
+    fn project<F>(&self) -> &Self::Proj<F>;
+}
+
+impl<'s, T> Project for Input<'s, T> {
+    type Proj<F> = Field<Self, F>;
+    fn project<F>(&self) -> &Field<Self, F> { field_of(self) }
+}
+
+impl<C, G> Project for Field<C, G> {
+    type Proj<F> = Field<Self, F>;
+    fn project<F>(&self) -> &Field<Self, F> { field_of(self) }
+}
+
+impl<'h, 's, K, V> Project for Entry<'h, 's, K, V> {
+    type Proj<F> = Part<Self, F>;
+    fn project<F>(&self) -> &Part<Self, F> {
+        // SAFETY: `Part` is `repr(transparent)` over the place.
+        unsafe { &*(self as *const Self as *const Part<Self, F>) }
+    }
+}
+
+impl<P, G> Project for Part<P, G> {
+    type Proj<F> = Part<Self, F>;
+    fn project<F>(&self) -> &Part<Self, F> {
+        // SAFETY: as above.
+        unsafe { &*(self as *const Self as *const Part<Self, F>) }
+    }
 }
 
 /// Marks a model's field: `FieldAt<App, OFFSET>`, the field at `OFFSET`.
@@ -820,7 +885,7 @@ macro_rules! model {
 
         /// A model's cell (`cx.model(value)`): each field a handle that reads
         /// and writes that field alone; the whole a handle of the value.
-        $vis struct $cells<'h, C: 'h> {
+        $vis struct $cells<'h, C: $crate::Project + 'h> {
             $(
                 /// This field's handle.
                 $fvis $field: $crate::__model_cell!([$($kind)?] 'h, C, $name, $ty, $field),
@@ -829,30 +894,28 @@ macro_rules! model {
             pub __whole: &'h C,
         }
 
-        impl<'h, C: 'h> ::core::clone::Clone for $cells<'h, C> { fn clone(&self) -> Self { *self } }
-        impl<'h, C: 'h> ::core::marker::Copy for $cells<'h, C> {}
+        impl<'h, C: $crate::Project + 'h> ::core::clone::Clone for $cells<'h, C> { fn clone(&self) -> Self { *self } }
+        impl<'h, C: $crate::Project + 'h> ::core::marker::Copy for $cells<'h, C> {}
 
         impl $crate::Model for $name {
             const LEAVES: u32 = $crate::__sum($name::__FIELD_WIDTHS);
-            type Cells<'h, C: 'h> = $cells<'h, C> where Self: 'h;
-            fn cells<'h, C: 'h>(whole: &'h C, arena: &mut $crate::Arena<'_, 'h>) -> $cells<'h, C> where Self: 'h {
+            type Cells<'h, C: $crate::Project + 'h> = $cells<'h, C> where Self: 'h;
+            fn cells<'h, C: $crate::Project + 'h>(whole: &'h C, arena: &mut $crate::Arena<'_, 'h>) -> $cells<'h, C> where Self: 'h {
                 let _ = &arena;
                 $cells { $($field: $crate::__model_make!([$($kind)?] whole, arena, $name, $ty, $field),)* __whole: whole }
             }
         }
 
-        impl<'h, 's, C: $crate::Read<'s, Value = $name>> $crate::Read<'s> for $cells<'h, C> {
+        impl<'h, 's, C: $crate::Project + $crate::Place<'s, Value = $name> + 'h> $crate::Place<'s> for $cells<'h, C> {
             type Value = $name;
-            fn node(&self) -> u32 { $crate::Read::node(self.__whole) }
-            fn value_ptr(&self) -> *const $name { $crate::Read::value_ptr(self.__whole) }
-            fn held_ptr(&self, held: *const u8) -> *const $name { $crate::Read::held_ptr(self.__whole, held) }
-            fn aspects(&self) -> $crate::Aspects { $crate::Read::aspects(self.__whole) }
-            fn aspect_base(&self) -> u32 { $crate::Read::aspect_base(self.__whole) }
+            fn read_in<'a, 'env>(&self, cx: &'a $crate::Cx<'s, 'env>) -> &'a $name { $crate::Place::read_in(self.__whole, cx) }
+            fn read_aspects<'a, 'env>(&self, cx: &'a $crate::Cx<'s, 'env>, aspects: $crate::Aspects) -> &'a $name { $crate::Place::read_aspects(self.__whole, cx, aspects) }
+            fn aspect_base(&self) -> u32 { $crate::Place::aspect_base(self.__whole) }
         }
 
-        impl<'h, 's, C: $crate::Write<'s, Value = $name>> $crate::Write<'s> for $cells<'h, C> {
-            const DERIVED: bool = C::DERIVED;
-            fn value_mut(&self) -> *mut $name { $crate::Write::value_mut(self.__whole) }
+        impl<'h, 's, C: $crate::Project + $crate::PlaceMut<'s, Value = $name> + 'h> $crate::PlaceMut<'s> for $cells<'h, C> {
+            fn write_in<'a, 'env>(&self, cx: &'a mut $crate::Cx<'s, 'env>) -> &'a mut $name { $crate::PlaceMut::write_in(self.__whole, cx) }
+            fn write_aspects<'a, 'env>(&self, cx: &'a mut $crate::Cx<'s, 'env>, aspects: $crate::Aspects) -> &'a mut $name { $crate::PlaceMut::write_aspects(self.__whole, cx, aspects) }
         }
     };
 }
@@ -868,10 +931,10 @@ macro_rules! __model_width {
 #[macro_export]
 macro_rules! __model_cell {
     ([] $h:lifetime, $c:ident, $name:ident, $ty:ty, $field:ident) => {
-        &$h $crate::Field<$c, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>
+        &$h <$c as $crate::Project>::Proj<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>
     };
     ([model] $h:lifetime, $c:ident, $name:ident, $ty:ty, $field:ident) => {
-        &$h <$ty as $crate::Model>::Cells<$h, $crate::Field<$c, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>>
+        &$h <$ty as $crate::Model>::Cells<$h, <$c as $crate::Project>::Proj<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>>
     };
 }
 
@@ -879,10 +942,10 @@ macro_rules! __model_cell {
 #[macro_export]
 macro_rules! __model_make {
     ([] $whole:ident, $arena:ident, $name:ident, $ty:ty, $field:ident) => {
-        $crate::field_of::<_, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole)
+        $crate::Project::project::<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole)
     };
     ([model] $whole:ident, $arena:ident, $name:ident, $ty:ty, $field:ident) => {{
-        let field = $crate::field_of::<_, $crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole);
+        let field = $crate::Project::project::<$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }>>($whole);
         let inner = <$ty as $crate::Model>::cells(field, $arena);
         $arena.keep(inner)
     }};
@@ -895,9 +958,9 @@ pub trait Model: Sized {
     const LEAVES: u32;
     /// The handles: one per field (a nested model's, its cells), and the
     /// whole, over a cell or field `C` of the model.
-    type Cells<'h, C: 'h>: Copy where Self: 'h;
+    type Cells<'h, C: Project + 'h>: Copy where Self: 'h;
     /// The handles of `whole`, nested cells kept in `arena`.
-    fn cells<'h, C: 'h>(whole: &'h C, arena: &mut Arena<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
+    fn cells<'h, C: Project + 'h>(whole: &'h C, arena: &mut Arena<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
 }
 
 /// A handle that can be written: [`Input`], [`Writable`], and their
@@ -1768,6 +1831,17 @@ impl<'s, 'env> Cx<'s, 'env> {
         arena.keep(cells)
     }
 
+    /// Entry `key` of `keyed`, whose values are a [`model!`] struct, as
+    /// that model's cells: `cx[note.title]` reads that note's title and
+    /// tracks it alone; `cx[note.title] = ..` marks it alone. Indexing it
+    /// with the key absent panics, as an [`Entry`].
+    pub fn entry<K: Ord + Clone + 's, V: Model + 's>(&mut self, keyed: &'s Keyed<'s, K, V>, key: K) -> &'s V::Cells<'s, Entry<'s, 's, K, V>> {
+        let mut arena = Arena::new(&mut self.owned);
+        let entry = arena.keep(Entry::new(keyed, key));
+        let cells = V::cells(entry, &mut arena);
+        arena.keep(cells)
+    }
+
     /// Creates a derived cell and computes it once.
     pub fn derive<T: PartialEq + 's>(&mut self, f: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Derived<'s, T> {
         let id = self.add_node(Kind::Input);
@@ -2507,12 +2581,19 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Mutable access to a collection's storage, with the changed slot
     /// marked: its entry, `changes`, and its folds.
     fn keyed_write<'a, K, V>(&'a mut self, keyed: &Keyed<'s, K, V>, slot: u32, structural: bool) -> &'a mut KeyedInner<'s, K, V> {
+        self.keyed_write_aspects(keyed, slot, structural, ALL)
+    }
+
+    /// [`keyed_write`](Self::keyed_write) of `aspects` of the entry (a
+    /// field of a model entry): its readers of other fields stay clean.
+    /// Readers of the whole collection (iteration, folds) count it whole.
+    fn keyed_write_aspects<'a, K, V>(&'a mut self, keyed: &Keyed<'s, K, V>, slot: u32, structural: bool, aspects: Aspects) -> &'a mut KeyedInner<'s, K, V> {
         self.collect_if_many();
         let graph = self.graph.get_mut();
         // SAFETY: `&mut self` means no shared reference into any value is
         // alive; the storage lives as long as the context.
         let inner = unsafe { &mut *keyed.inner.get() };
-        graph.write(inner.slots[slot as usize].node, ALL);
+        graph.write(inner.slots[slot as usize].node, aspects);
         graph.write(keyed.changes, ALL);
         if structural { graph.write(keyed.structure, ALL); }
         // SAFETY: folds are owned by the context and outlive the collection's use.
@@ -2552,11 +2633,17 @@ impl<'s, 'env> Cx<'s, 'env> {
 
     /// A key's value, to change in place. The entry counts as changed.
     pub fn get_mut<'a, K: Ord, V>(&'a mut self, keyed: &'a Keyed<'s, K, V>, key: &K) -> Option<&'a mut V> {
+        self.get_mut_aspects(keyed, key, ALL)
+    }
+
+    /// [`get_mut`](Self::get_mut), counting only `aspects` of the entry as
+    /// changed (a model entry's field).
+    fn get_mut_aspects<'a, K: Ord, V>(&'a mut self, keyed: &'a Keyed<'s, K, V>, key: &K, aspects: Aspects) -> Option<&'a mut V> {
         // SAFETY: `&mut self`: no shared reference into the collection is alive.
         let inner = unsafe { &*keyed.inner.get() };
         let &slot = inner.index.get(key)?;
         inner.slots[slot as usize].value.as_ref()?;
-        self.keyed_write(keyed, slot, false).slots[slot as usize].value.as_mut()
+        self.keyed_write_aspects(keyed, slot, false, aspects).slots[slot as usize].value.as_mut()
     }
 
     /// The collection's storage, for reading, with a projection brought up
@@ -2581,13 +2668,20 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// A key's value. Tracks that key only; for an absent key, insertions
     /// and removals.
     pub fn get<'a, K: Ord + Clone + 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&'a self, collection: &'a C, key: &K) -> Option<&'a V> {
+        self.get_aspects(collection, key, ALL)
+    }
+
+    /// [`get`](Self::get), tracking only `aspects` of the entry (a model
+    /// entry's field).
+    fn get_aspects<'a, K: Ord + Clone + 's, V: 's, C: Collection<'s, K, V> + ?Sized>(&'a self, collection: &'a C, key: &K, aspects: Aspects) -> Option<&'a V> {
         let keyed = collection.keyed();
         let inner = self.keyed_read(keyed);
         match inner.index.get(key) {
             Some(&slot) => {
                 let entry = &inner.slots[slot as usize];
                 // A removed key keeps its slot; reinserting writes its node.
-                self.read_node(entry.node);
+                self.refresh(entry.node);
+                self.track(entry.node, aspects);
                 self.slot_value(entry, self.holding())
             }
             None => {
@@ -3451,6 +3545,13 @@ pub trait Place<'s> {
     type Value: ?Sized;
     #[doc(hidden)]
     fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a Self::Value;
+    /// Reads it tracking only `aspects` (a part of it, [`Part`]); a place
+    /// that cannot narrow tracks it whole.
+    #[doc(hidden)]
+    fn read_aspects<'a, 'env>(&self, cx: &'a Cx<'s, 'env>, aspects: Aspects) -> &'a Self::Value { let _ = aspects; self.read_in(cx) }
+    /// Where its parts' aspect bits start ([`Read::aspect_base`]).
+    #[doc(hidden)]
+    fn aspect_base(&self) -> u32 { 0 }
 }
 
 /// What `cx[place] = ..` writes: a writable cell ([`Write`]) or a
@@ -3458,12 +3559,17 @@ pub trait Place<'s> {
 pub trait PlaceMut<'s>: Place<'s> {
     #[doc(hidden)]
     fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut Self::Value;
+    /// Writes it, counting only `aspects` as changed; a place that cannot
+    /// narrow counts it whole.
+    #[doc(hidden)]
+    fn write_aspects<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>, aspects: Aspects) -> &'a mut Self::Value { let _ = aspects; self.write_in(cx) }
 }
 
 impl<'s, H: Read<'s> + ?Sized> Place<'s> for H {
     type Value = H::Value;
     #[inline]
     fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a H::Value { cx.read(self, true) }
+    fn aspect_base(&self) -> u32 { Read::aspect_base(self) }
 }
 
 impl<'s, H: Write<'s> + ?Sized> PlaceMut<'s> for H {
@@ -3501,8 +3607,9 @@ impl<'h, 's, K, V> Entry<'h, 's, K, V> {
 
 impl<'h, 's, K: Ord + Clone + 's, V: 's> Place<'s> for Entry<'h, 's, K, V> {
     type Value = V;
-    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a V {
-        let value: *const V = cx.get(self.keyed, &self.key).expect("an entry's key is in its collection");
+    fn read_in<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> &'a V { self.read_aspects(cx, ALL) }
+    fn read_aspects<'a, 'env>(&self, cx: &'a Cx<'s, 'env>, aspects: Aspects) -> &'a V {
+        let value: *const V = cx.get_aspects(self.keyed, &self.key, aspects).expect("an entry's key is in its collection");
         // SAFETY: a collection's entries change, and the collection is
         // freed, only through `&mut Cx`; the shared borrow of `cx` for `'a`
         // keeps both from happening, as it does for a cell (`Cx::read`).
@@ -3511,8 +3618,9 @@ impl<'h, 's, K: Ord + Clone + 's, V: 's> Place<'s> for Entry<'h, 's, K, V> {
 }
 
 impl<'h, 's, K: Ord + Clone + 's, V: 's> PlaceMut<'s> for Entry<'h, 's, K, V> {
-    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut V {
-        let value: *mut V = cx.get_mut(self.keyed, &self.key).expect("an entry's key is in its collection");
+    fn write_in<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>) -> &'a mut V { self.write_aspects(cx, ALL) }
+    fn write_aspects<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>, aspects: Aspects) -> &'a mut V {
+        let value: *mut V = cx.get_mut_aspects(self.keyed, &self.key, aspects).expect("an entry's key is in its collection");
         // SAFETY: as in `read_in`, with `cx` borrowed exclusively for `'a`.
         unsafe { &mut *value }
     }

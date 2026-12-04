@@ -1,10 +1,12 @@
-//! A notes app on one nested model (`model!`): the notes, the editor's
-//! settings, the sync state and the view, each a field the app's
-//! components bind to directly (`Toggle::new(nb.editor.wrap)`,
-//! `Dialog::new(nb.view.settings)`). Beside it, an inspector counts how
-//! often each panel's rule runs, reading fields (`cx[nb.sync.pending]`) or,
-//! switched over, the whole model (`cx[nb].sync.pending`): the case for
-//! field tracking, measured.
+//! A notes app on nested models (`model!`): the editor's settings, the
+//! sync state and the view are fields of one model, and the notes a keyed
+//! collection of note models. The app's components bind to fields directly
+//! (`Toggle::new(nb.editor.wrap)`, `Dialog::new(nb.view.settings)`,
+//! `TextInput::new(note.body)` of `cx.entry(notes, id)`). Beside it, an
+//! inspector counts how often each panel's rules run, reading fields
+//! (`cx[note.title]`, `cx[nb.sync.pending]`) or, switched over, whole
+//! values (`cx[note].title`, `cx[nb].sync.pending`): the case for field
+//! tracking, measured.
 
 use crate::ui::t;
 use alloc::string::String;
@@ -109,28 +111,41 @@ model! {
 }
 
 model! {
-    /// The whole app's state.
+    /// The app's state beside its notes: which note is open, and the
+    /// editor, sync and view, each a model of its own.
     #[derive(Clone, PartialEq)]
     pub struct Notebook: NotebookCells {
-        pub notes: Vec<Note>,
-        pub selected: usize,
+        pub selected: u32,
+        pub next: u32,
         #[model] pub editor: Editor,
         #[model] pub sync: Sync,
         #[model] pub view: Window,
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
-pub struct Note { pub title: String, pub body: String }
+model! {
+    /// A note: an entry of the notes collection, its fields handles of
+    /// their own (`cx.entry(notes, id)`).
+    #[derive(Clone, PartialEq, Debug)]
+    pub struct Note: NoteCells { pub title: String, pub body: String }
+}
+
+/// The notes, by id.
+type Notes = rx::Keyed<'static, u32, Note>;
 
 fn starter() -> Notebook {
-    let note = |title, body| Note { title: t(title), body: t(body) };
     Notebook {
-        notes: alloc::vec![note(M::Ideas, M::IdeasBody), note(M::Groceries, M::GroceriesBody), note(M::Trip, M::TripBody)],
-        selected: 0,
+        selected: 1,
+        next: 4,
         editor: Editor { wrap: true, size: 15.0, spellcheck: false },
         sync: Sync { pending: 0, saved: 0, checked: 0, online: true },
         view: Window { search: String::new(), sidebar: true, settings: false },
+    }
+}
+
+fn starter_notes(cx: &mut rx::Ctx, notes: &Notes) {
+    for (id, title, body) in [(1, M::Ideas, M::IdeasBody), (2, M::Groceries, M::GroceriesBody), (3, M::Trip, M::TripBody)] {
+        cx.insert(notes, id, Note { title: t(title), body: t(body) });
     }
 }
 
@@ -154,13 +169,16 @@ impl Counts {
 pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title, heading};
     let nb: &'b Cells<'b> = cx.model(starter());
-    // Read the whole model instead of fields: the inspector's switch.
+    let notes: &'b Notes = cx.keyed();
+    starter_notes(cx.ctx(), notes);
+    // Read whole values instead of fields: the inspector's switch.
     let whole = cx.input(false);
     let counts: &'b Counts = cx.alloc(Counts(Default::default()));
     sync_loop(cx, nb);
-    // Edits are unsaved until the next sync: any change to the notes counts.
+    // Edits are unsaved until the next sync: any change to the notes counts
+    // (this rule reads them all, as a sync does).
     let first = cx.alloc(Cell::new(true));
-    cx.effect(move |cx| cx[nb.notes].clone(), move |cx, _| if !first.replace(false) { cx.ctx()[nb.sync.pending] += 1 });
+    cx.effect(move |cx| cx.iter(notes).map(|(id, n)| (*id, n.clone())).collect::<Vec<_>>(), move |cx, _| if !first.replace(false) { cx.ctx()[nb.sync.pending] += 1 });
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -169,9 +187,9 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             .child(rx::div().rounded_md().border_1().border_color(colors().border).overflow_hidden()
                 .child(rx::div().p_1().border_b_1().border_color(colors().border).child(toolbar(nb, whole, counts)))
                 .child(rx::row().flex_wrap().items_stretch()
-                    .item(sidebar(nb, whole, counts), |it| it.flex_basis(px(220.0)).grow(1.0))
-                    .item(editor(nb, whole, counts), |it| it.flex_basis(px(320.0)).grow(3.0)))
-                .child(status(nb, whole, counts)))
+                    .item(sidebar(nb, notes, whole, counts), |it| it.flex_basis(px(220.0)).grow(1.0))
+                    .item(editor(nb, notes, whole, counts), |it| it.flex_basis(px(320.0)).grow(3.0)))
+                .child(status(nb, notes, whole, counts)))
             .child(settings(nb)))
         .child(card()
             .child(card_title(M::Inspector, rx::components::Switch::new(whole).message(M::ReadWhole).id(Nb::Whole)))
@@ -222,94 +240,103 @@ fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &
         .into()
 }
 
-fn sidebar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
+fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::components::Button;
     use rx::text_input::TextInput;
-    // The notes the search keeps: their places in the list.
-    let shown = move |cx: &rx::Ctx| -> Vec<(usize, String)> {
+    // The ids the search keeps. With no search it reads the ids alone, so
+    // an edit to a note does not run it; a search reads what it matches.
+    let shown = move |cx: &rx::Ctx| -> Vec<u32> {
         counts.bump(0);
         let query = read!(cx, nb, whole, view.search).to_lowercase();
-        let notes = read!(cx, nb, whole, notes);
-        notes.iter().enumerate()
+        if query.is_empty() && !cx[whole] { return cx.keys(notes).copied().collect(); }
+        cx.iter(notes)
             .filter(|(_, n)| query.is_empty() || n.title.to_lowercase().contains(&query) || n.body.to_lowercase().contains(&query))
-            .map(|(i, n)| (i, if n.title.is_empty() { t(M::Untitled) } else { n.title.clone() }))
+            .map(|(id, _)| *id)
             .collect()
     };
-    let list = rx::keyed(move |cx| shown(cx).into_iter().map(|(i, title)| (i, (i, title))), move |row| {
-        let (i, title) = row.cx.ctx()[row.item].clone();
-        rx::div().id(Nb::Note(i)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
+    // A row per note: its title through its own entry, so a note's row
+    // runs again for its title alone.
+    let list = rx::keyed(move |cx| shown(cx).into_iter().map(|id| (id, id)), move |row| {
+        let id = row.cx.ctx()[row.item];
+        let note = row.cx.entry(notes, id);
+        rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
             .hover(|s| s.bg(colors().accent))
-            .style_with(move |cx, s| if cx[nb.selected] == i { s.bg(colors().accent).font_medium() } else { s })
-            .on_click(move |cx| cx[nb.selected] = i)
-            .child(rx::label(&title))
+            .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
+            .on_click(move |cx| cx[nb.selected] = id)
+            .child(rx::text(move |cx| {
+                counts.bump(0);
+                let title = if cx[whole] { cx[note].title.clone() } else { cx[note.title].clone() };
+                if title.is_empty() { t(M::Untitled) } else { title }
+            }))
             .into()
     });
     rx::div().p_3().gap_2().border_r_1().border_color(colors().border)
         .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
         .child(TextInput::new(nb.view.search).placeholder(&t(M::Search)).label(&t(M::Search)).id(Nb::Search))
         .child(rx::div().gap_1().child(list)
-            .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx[nb.notes].iter().any(|n| {
+            .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
                 let q = cx[nb.view.search].to_lowercase();
                 n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
             }), |_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::msg(M::NoMatches)).into())))
         .child(rx::row().child(Button::message(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
-            cx[nb.notes].push(Note { title: String::new(), body: String::new() });
-            let last = cx[nb.notes].len() - 1;
-            cx[nb.selected] = last;
+            let id = cx[nb.next];
+            cx[nb.next] += 1;
+            cx.ctx().insert(notes, id, Note { title: String::new(), body: String::new() });
+            cx[nb.selected] = id;
             cx[nb.view.search].clear();
         })))
 }
 
-fn editor<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
+fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::text_input::TextInput;
-    // The selected note's fields, remade when the selection moves: a lens
-    // into the notes field, so typing writes `notes` and nothing else.
-    let fields = rx::keyed(move |cx| { let i = cx[nb.selected]; [(i, i)] }, move |row| {
-        let i = row.cx.ctx()[row.item];
-        let title = row.cx.alloc(rx::lens(nb.notes, move |v: &Vec<Note>| &v[i].title, move |v: &mut Vec<Note>| &mut v[i].title));
-        let body = row.cx.alloc(rx::lens(nb.notes, move |v: &Vec<Note>| &v[i].body, move |v: &mut Vec<Note>| &mut v[i].body));
-        rx::div().gap_2()
-            .child(TextInput::new(title).placeholder(&t(M::Untitled)).label(&t(M::NoteTitle)).id(Nb::Title))
-            .child(TextInput::new(body).placeholder(&t(M::Empty)).label(&t(M::NoteBody)).id(Nb::Body))
+    // The open note, remade when the selection moves: its fields are
+    // handles of their own, bound straight to the fields and the preview.
+    let open = rx::keyed(move |cx| { let id = cx[nb.selected]; [(id, id)] }, move |row| {
+        let id = row.cx.ctx()[row.item];
+        let note = row.cx.entry(notes, id);
+        let preview = rx::text(move |cx| {
+            counts.bump(1);
+            let body = if cx[whole] { cx[note].body.clone() } else { cx[note.body].clone() };
+            if body.is_empty() { t(M::Empty) } else { body }
+        });
+        rx::div().gap_3()
+            .child(TextInput::new(note.title).placeholder(&t(M::Untitled)).label(&t(M::NoteTitle)).id(Nb::Title))
+            .child(TextInput::new(note.body).placeholder(&t(M::Empty)).label(&t(M::NoteBody)).id(Nb::Body))
+            // One line scrolls sideways; wrapped, it fits the width.
+            .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
+                .style_with(move |cx, s| {
+                    let s = s.text_size(px(cx[nb.editor.size]));
+                    if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
+                })
+                .child(preview))
             .into()
     });
-    // The preview, at the editor's size, wrapping or on one line.
-    let preview = rx::text(move |cx| {
-        counts.bump(1);
-        let notes = read!(cx, nb, whole, notes);
-        let at = read!(cx, nb, whole, selected);
-        notes.get(at).map(|n| n.body.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| t(M::Empty))
-    });
-    rx::div().p_4().gap_3().min_w_0()
-        .child(fields)
-        // One line scrolls sideways; wrapped, it fits the width.
-        .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
-            .style_with(move |cx, s| {
-                let s = s.text_size(px(cx[nb.editor.size]));
-                if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
-            })
-            .child(preview))
+    rx::div().p_4().gap_3().min_w_0().child(open)
 }
 
-fn status<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
+fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
     use rx::components::StatusBar;
-    let words = move |cx: &rx::Ctx| {
+    let sync = move |cx: &rx::Ctx| {
         counts.bump(3);
-        let notes = read!(cx, nb, whole, notes);
-        let at = read!(cx, nb, whole, selected);
-        let words = notes.get(at).map_or(0, |n| n.body.split_whitespace().count());
-        let (pending, saved, checked, online) = (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online));
-        let spell = read!(cx, nb, whole, editor.spellcheck);
-        (words, pending, saved, checked, online, spell)
+        (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online), read!(cx, nb, whole, editor.spellcheck))
     };
-    // One rule for the bar (counted once a run), its parts read from it.
+    // The open note's words, through its entry.
+    let words = rx::keyed(move |cx| { let id = cx[nb.selected]; [(id, id)] }, move |row| {
+        let id = row.cx.ctx()[row.item];
+        let note = row.cx.entry(notes, id);
+        rx::text(move |cx| {
+            counts.bump(3);
+            let body = if cx[whole] { &cx[note].body } else { &cx[note.body] };
+            t(M::Words(body.split_whitespace().count()))
+        }).into()
+    });
     let bar = rx::view(move |cx| {
-        let state = cx.derive(words);
+        let state = cx.derive(sync);
         StatusBar::new().id(Nb::Status)
-            .left(rx::text(move |cx| t(M::Words(cx[state].0))))
-            .child(rx::show(move |cx| cx[state].5, |_| rx::msg(M::SpellOn).into()))
-            .right(rx::text(move |cx| { let s = cx[state]; if !s.4 { t(M::Offline) } else if s.1 > 0 { t(M::Unsaved(s.1)) } else { t(M::Saved(s.2)) } }))
-            .right(rx::text(move |cx| t(M::Checked(cx[state].3))))
+            .left(words)
+            .child(rx::show(move |cx| cx[state].4, |_| rx::msg(M::SpellOn).into()))
+            .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { t(M::Offline) } else if s.0 > 0 { t(M::Unsaved(s.0)) } else { t(M::Saved(s.1)) } }))
+            .right(rx::text(move |cx| t(M::Checked(cx[state].2))))
             .into()
     });
     rx::div().border_t_1().border_color(colors().border).child(bar).into()

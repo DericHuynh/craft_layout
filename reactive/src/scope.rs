@@ -464,6 +464,15 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         arena.keep(cells)
     }
 
+    /// A collection entry as its model's cells, owned by this scope
+    /// ([`Cx::entry`]): a list row's handles to its own record's fields.
+    pub fn entry<K: Ord + Clone + 's, V: crate::Model + 's>(&mut self, keyed: &'b crate::Keyed<'s, K, V>, key: K) -> &'b V::Cells<'b, crate::Entry<'b, 's, K, V>> {
+        let mut arena = crate::Arena::new(&mut self.rec().owned);
+        let entry = arena.keep(crate::Entry::new(keyed, key));
+        let cells = V::cells(entry, &mut arena);
+        arena.keep(cells)
+    }
+
     /// A value owned by this scope, handed out as `&'b`: a closure or
     /// object its closures share.
     pub fn alloc<X: 'b>(&mut self, value: X) -> &'b X {

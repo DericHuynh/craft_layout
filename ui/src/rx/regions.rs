@@ -96,11 +96,22 @@ struct RowState<V> {
     seen: u64,
 }
 
-/// `keyed`'s region, over items already keyed by occurrence.
+/// A region's items rule, erased.
+type Items<'b, K, V> = Box<dyn Fn(&Ctx) -> Vec<((K, u32), V)> + 'b>;
+/// A region's row builder, erased.
+type RowFn<'b, V> = Box<dyn for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b>;
+
+/// `keyed`'s region, over items already keyed by occurrence. The closures
+/// are boxed here, so the region's code is one per key and item type, not
+/// one per call site.
 fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
     items: impl Fn(&Ctx) -> Vec<((K, u32), V)> + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
 ) -> View<'b> {
+    region_erased::<K, V>(Box::new(items), Box::new(row))
+}
+
+fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(items: Items<'b, K, V>, row: RowFn<'b, V>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
         // Rows mount later, from the effect: under the id scope and the

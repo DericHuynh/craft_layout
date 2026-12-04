@@ -308,45 +308,56 @@ fn the_status_bar_follows_the_fields_caret() {
     assert!(app.harness().exists("Ln 1, Col 19"));
 }
 
-/// The Notebook page's case for field tracking, measured: one session
-/// (a search, six sync checks, wrap, typing in the note), read by field and
-/// as a whole model. Reading by field, the sync runs the status bar alone
-/// and the search the list alone.
+/// The Notebook page's case for field tracking, measured in three parts
+/// of a session: typing a search, six sync checks, and (search cleared)
+/// typing in a note. Read by field, the sync runs the status bar alone, and
+/// typing in a note runs its preview and word count, not the list, the
+/// other notes or the toolbar. Read as whole values, every panel reading
+/// the model runs for every write to it.
 #[test]
 fn the_notebook_runs_fewer_rules_reading_fields() {
-    fn session(whole: bool) -> Vec<u32> {
+    fn session(whole: bool) -> [Vec<u32>; 3] {
         let mut app = WebApp::rx(1280.0, 820.0, gallery);
         app.frame(0.0);
         app.harness().click(craft_ui_gallery::Page::Notebook);
         app.harness().advance(100.0);
         if whole { app.harness().click("#Nb::Whole"); }
-        app.harness().click("Reset counts");
-        // As a person types: a key, then a frame.
         let typing = |app: &mut WebApp, text: &str| for ch in text.chars() {
             app.harness().type_text(&ch.to_string());
             app.harness().advance(16.0);
         };
+        let counts = |app: &mut WebApp| -> Vec<u32> {
+            app.harness().advance(600.0);
+            let out = (0..4).map(|i| app.harness().text(craft_ui_gallery::Nb::Runs(i)).parse().unwrap()).collect();
+            app.harness().click("Reset counts");
+            out
+        };
+        app.harness().click("Reset counts");
         app.harness().click("#Nb::Search");
         typing(&mut app, "lis");
-        app.harness().advance(6.0 * 1200.0 + 600.0);
-        app.harness().click("#Nb::Wrap");
-        app.harness().click("#Nb::Body");
-        typing(&mut app, " Bring a coat");
-        app.harness().advance(600.0);
         assert!(app.harness().exists("Trip to Lisbon"), "the search kept the trip");
-        (0..4).map(|i| {
-            let text = app.harness().text(craft_ui_gallery::Nb::Runs(i));
-            text.parse().unwrap()
-        }).collect()
+        let search = counts(&mut app);
+        // Clear the search, in the search field.
+        app.harness().click("#Nb::Search");
+        app.harness().press(craft_ui::events::Key::End);
+        for _ in 0..3 { app.harness().press(craft_ui::events::Key::Backspace); app.harness().advance(16.0); }
+        assert!(app.harness().exists("Groceries"), "the search is cleared");
+        app.harness().click("Reset counts");
+        app.harness().advance(6.0 * 1200.0 - 600.0);
+        let sync = counts(&mut app);
+        app.harness().click("#Nb::Body");
+        app.harness().press(craft_ui::events::Key::End);
+        typing(&mut app, " Bring a coat");
+        let note = counts(&mut app);
+        [search, sync, note]
     }
     let (fields, whole) = (session(false), session(true));
-    eprintln!("runs by panel [list, preview, toolbar, status]: fields {fields:?}, whole {whole:?}");
-    let (f, w): (u32, u32) = (fields.iter().sum(), whole.iter().sum());
-    // Measured 2026-12-03: fields [16, 13, 1, 20], whole [24, 24, 24, 24].
-    assert!(f * 10 < w * 6, "field reads run well under the whole model's: {f} vs {w}");
-    assert_eq!(fields[2], 1, "the toolbar's rule runs for wrap alone: {fields:?}");
-    assert!(whole.iter().all(|&n| n == whole[0]), "read whole, every panel runs for every write: {whole:?}");
-    // The list reads the notes field, a Vec: typing in a note's body runs
-    // it too. Field tracking stops at a model's fields.
-    assert!(fields[0] > 13, "{fields:?}");
+    eprintln!("runs [list, preview, toolbar, status] — search: fields {:?} whole {:?}; sync: fields {:?} whole {:?}; note: fields {:?} whole {:?}",
+        fields[0], whole[0], fields[1], whole[1], fields[2], whole[2]);
+    // Typing in a note: neither the list nor the toolbar runs.
+    assert_eq!((fields[2][0], fields[2][2]), (0, 0), "{:?}", fields[2]);
+    // Sync checks: the status bar alone.
+    assert_eq!((fields[1][0], fields[1][1], fields[1][2]), (0, 0, 0), "{:?}", fields[1]);
+    // Read whole, the toolbar runs for every write to the model.
+    assert!(whole[1][2] >= 6 && whole[2][2] >= 13, "{:?} {:?}", whole[1], whole[2]);
 }

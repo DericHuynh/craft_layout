@@ -102,3 +102,54 @@ fn a_nested_field_is_tracked_alone() {
         assert_eq!(runs(), (4, 6, 2), "the document as a whole: everything");
     });
 }
+
+model! {
+    #[derive(PartialEq, Clone, Debug)]
+    pub struct Note: NoteCells { pub title: String, pub body: String, #[model] pub style: Editor }
+}
+
+fn note(title: &str) -> Note { Note { title: title.into(), body: String::new(), style: Editor { wrap: true, size: 14, font: "Inter".into() } } }
+
+/// A collection's entries as model cells: a reader of one note's title
+/// runs again for that title alone, not its body, its style, or other
+/// notes; a reader of the whole note for any of its fields; iterating
+/// readers for anything.
+#[test]
+fn an_entrys_field_is_tracked_alone() {
+    let (title_runs, whole_runs, size_runs, iter_runs) = (Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0));
+    root(|cx| {
+        let notes = cx.keyed::<u32, Note>();
+        cx.insert(notes, 1, note("Groceries"));
+        cx.insert(notes, 2, note("Ideas"));
+        let one = cx.entry(notes, 1);
+        let two = cx.entry(notes, 2);
+        let title = cx.derive(|cx| { title_runs.set(title_runs.get() + 1); cx[one.title].clone() });
+        let whole = cx.derive(|cx| { whole_runs.set(whole_runs.get() + 1); cx[one].body.len() });
+        let size = cx.derive(|cx| { size_runs.set(size_runs.get() + 1); cx[one.style.size] });
+        let count = cx.derive(|cx| { iter_runs.set(iter_runs.get() + 1); cx.iter(notes).map(|(_, n)| n.body.len()).sum::<usize>() });
+        macro_rules! read { () => { (cx[title].clone(), cx[whole], cx[size], cx[count]) } }
+        let runs = || (title_runs.get(), whole_runs.get(), size_runs.get(), iter_runs.get());
+        let _ = read!();
+        assert_eq!(runs(), (1, 1, 1, 1));
+        cx[one.body].push_str("eggs");
+        assert_eq!(read!(), ("Groceries".into(), 4, 14, 4));
+        assert_eq!(runs(), (1, 2, 1, 2), "the body: the whole note's reader and the iteration, not the title's");
+        cx[two.title].push('!');
+        cx[two.body].push_str("x");
+        let _ = read!();
+        assert_eq!(runs(), (1, 2, 1, 3), "another note: only the iteration");
+        cx[one.style.size] = 16;
+        let _ = read!();
+        assert_eq!(runs(), (1, 3, 2, 4), "a nested field of the entry: its reader and the whole's");
+        cx[one.title] = "Shopping".into();
+        assert_eq!(read!().0, "Shopping");
+        assert_eq!(runs(), (2, 4, 2, 5));
+        cx[one] = note("Reset");
+        let _ = read!();
+        assert_eq!(runs(), (3, 5, 3, 6), "the entry whole: every reader of it");
+        // Removed and inserted again: the handles read the new value.
+        cx.remove(notes, &1);
+        cx.insert(notes, 1, note("Back"));
+        assert_eq!(cx[title], "Back");
+    });
+}

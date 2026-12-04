@@ -133,6 +133,11 @@ impl<'b> Ui<'b> {
     /// handle of its own (`cx[app.title]` tracks the title alone; bind a
     /// component to `app.title`), and `cx[app]` the whole value.
     pub fn model<T: craft_reactive::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, Input<'static, T>> { self.0.model(value) }
+    /// Entry `key` of a collection of [`model!`] structs, as the model's
+    /// cells owned by this component: a list row's handles to its record's
+    /// fields (`cx[note.title]` tracks that note's title alone; bind a
+    /// field to `note.body`).
+    pub fn entry<K: Ord + Clone + 'static, V: craft_reactive::Model + 'static>(&mut self, keyed: &'b craft_reactive::Keyed<'static, K, V>, key: K) -> &'b V::Cells<'b, craft_reactive::Entry<'b, 'static, K, V>> { self.0.entry(keyed, key) }
     /// A value computed from cells.
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
     /// Runs `apply` with each new value `compute` gives.
