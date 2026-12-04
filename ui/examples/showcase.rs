@@ -90,7 +90,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
     let finished = cx.derive(move |cx| cx.iter(tasks).filter(|(_, t)| t.done).count() as u32);
 
     column()
-        .refine_style(panel_style())
+        .style(panel_style())
         .w(px(360.0))
         .child(label(Text::data(title)).id(Ids::Title).text_lg().font_semibold())
         .child(text(move |cx| Text::data(status.get(cx))).id(Ids::Status).text_sm().text_color(ColorToken::MutedForeground))
@@ -178,7 +178,7 @@ fn main_window(status: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> 
 fn inspector<'b>(status: HostCell<String>) -> View<'b> {
     let shown = status.clone();
     column()
-        .refine_style(panel_style())
+        .style(panel_style())
         .child(text(move |cx| Text::data(format!("Status: {}", shown.get(cx)))).id(Inspector::Status))
         .child(Button::new(Text::fixed("Go online")).id(Inspector::Set).on_click(move |_| status.set(String::from("Online"))))
         .into()

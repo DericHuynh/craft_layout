@@ -13,7 +13,7 @@ use crate::rx::{IntoView, Sub};
 pub struct Header<'b> { start: Option<View<'b>>, title: Option<crate::rx::Text>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Header<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Header<'b> {
@@ -70,7 +70,7 @@ pub struct TabBar<'b, V: 'static> {
 }
 
 impl<V: 'static> Styled for TabBar<'_, V> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
@@ -171,7 +171,7 @@ pub struct Collapsible<'b> {
 }
 
 impl Styled for Collapsible<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Collapsible<'b> {
@@ -203,7 +203,7 @@ pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>)
 struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName> }
 
 impl Styled for Breadcrumb<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Breadcrumb<'b> {
@@ -267,7 +267,7 @@ pub struct Accordion<'b, V: 'static> {
 }
 
 impl<V: 'static> Styled for Accordion<'_, V> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
@@ -340,7 +340,7 @@ pub struct Pagination<'b> {
 }
 
 impl Styled for Pagination<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Pagination<'b> {

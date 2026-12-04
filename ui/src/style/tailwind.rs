@@ -18,19 +18,6 @@ use super::*;
 pub trait Tailwind: Styled {
 
 
-    /// Apply a reusable style: `refinement`'s fields over this one's
-    /// (later calls win). A design system's shared styles are plain
-    /// values:
-    ///
-    /// ```ignore
-    /// fn card() -> StyleRefinement { style().p_4().rounded_xl().border_1().bg(ColorToken::Background) }
-    /// column().refine_style(card()).gap_3()
-    /// ```
-    #[inline(always)]
-    fn refine_style(mut self, refinement: impl core::borrow::Borrow<StyleRefinement>) -> Self {
-        self.style().refine(refinement.borrow());
-        self
-    }
     #[inline(always)]
     fn hidden(self) -> Self { self.op(Op::Display(Display::Hidden)) }
     #[inline(always)]

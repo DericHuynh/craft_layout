@@ -88,7 +88,7 @@ pub struct Look {
 
 impl Styled for Look {
     #[inline(always)]
-    fn style(&mut self) -> &mut StyleRefinement {
+    fn style_mut(&mut self) -> &mut StyleRefinement {
         &mut self.base
     }
 }

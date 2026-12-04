@@ -64,7 +64,7 @@ pub struct Button<'b> {
 }
 
 impl Styled for Button<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Button<'b> {
@@ -227,7 +227,7 @@ pub struct ButtonGroup<'b, V: 'static> {
 }
 
 impl<V: 'static> Styled for ButtonGroup<'_, V> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {

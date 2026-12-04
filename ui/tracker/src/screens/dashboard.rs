@@ -24,7 +24,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
     let unassigned = count(cx, |i, _| i.assignee.is_none() && i.status != Status::Done);
     let stat = move |n: u8, title: &'static str, value: &'b Derived<'static, usize>| {
         column()
-            .refine_style(card())
+            .style(card())
             .id(Ids::Stat(n))
             .child(label(Text::data(title)).text_sm().text_color(ColorToken::MutedForeground))
             .child(text(move |cx| craft_ui::rx::Text::data(cx[value].to_string())).text_2xl().font_bold())
@@ -45,7 +45,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
     });
     column()
         .gap_6()
-        .child(column().refine_style(card()).gap_2().id(Ids::Activity)
+        .child(column().style(card()).gap_2().id(Ids::Activity)
             .child(row().child(label(Text::fixed("Activity")).font_semibold()).child(spacer())
                 .child(Button::new(Text::fixed("Retry")).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
             .child(show(move |cx| activity.loading(cx)).then(|_| label(Text::fixed("Loading…")).text_sm().text_color(ColorToken::MutedForeground).into()))
@@ -57,7 +57,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
             .child(stat(2, "Done", done))
             .child(stat(3, "Unassigned", unassigned)))
         .child(grid().grid_cols(2).gap_6()
-            .child(column().refine_style(card()).gap_3()
+            .child(column().style(card()).gap_3()
                 .child(label(Text::fixed("Projects")).font_semibold())
                 .child(for_each_in(store.projects).row(move |EntryRow { cx, item, .. }| {
                     let project = *item.key();
@@ -71,7 +71,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .child(Progress::fraction(move |cx| Some(cx[progress])))
                         .into()
                 })))
-            .child(column().refine_style(card()).gap_2()
+            .child(column().style(card()).gap_2()
                 .child(label(Text::fixed("My open issues")).font_semibold())
                 .child(for_each_in(mine).row(move |EntryRow { cx, item, .. }| {
                     let id = *item.key();
@@ -82,7 +82,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .item(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm(), |it| it.flex_1())
                         .into()
                 }))))
-        .child(column().refine_style(card()).gap_2()
+        .child(column().style(card()).gap_2()
             .child(label(Text::fixed("Recently updated")).font_semibold())
             .child(for_each_in(recent).row(move |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();

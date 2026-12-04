@@ -60,7 +60,7 @@ pub struct Checkbox<'b> {
 }
 
 impl Styled for Checkbox<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Checkbox<'b> {
@@ -121,7 +121,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
 pub struct Switch<'b> { inner: Checkbox<'b> }
 
 impl Styled for Switch<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.inner.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.inner.style }
 }
 
 impl<'b> Switch<'b> {
@@ -182,7 +182,7 @@ pub struct RadioGroup<'b, V: 'static> {
 }
 
 impl<V: 'static> Styled for RadioGroup<'_, V> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
@@ -271,7 +271,7 @@ pub struct Radio<'b> {
 }
 
 impl Styled for Radio<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Radio<'b> {
@@ -321,7 +321,7 @@ pub struct Slider<'b> {
 }
 
 impl Styled for Slider<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Slider<'b> {
@@ -453,7 +453,7 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
 }
 
 impl<T: 'static, V: Choice<Item = T>> Styled for Select<'_, T, V> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, T: Clone + PartialEq + crate::rx::ItemText + 'static, V: Choice<Item = T>> Select<'b, T, V> {

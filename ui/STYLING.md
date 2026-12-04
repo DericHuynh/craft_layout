@@ -134,7 +134,7 @@ This is already StyleX's merging model, with no cascade. That's good, and we kee
 | Area | Today | Gap |
 |---|---|---|
 | Merging | Last write wins per field; ordered state layers | None in the model; no way to see which call set a value |
-| Reuse | Rust functions returning builders; `refine_style` | No named variant recipes (no CVA-style variants) |
+| Reuse | Rust functions returning builders; `.style(recipe)` | No named variant recipes (no CVA-style variants) |
 | States | hover, active, focus, named group hover and active | No disabled, checked, selected, expanded, open, invalid, focus-visible, focus-within or placeholder styling; no "has" (parent by child state); no peer states |
 | Conditions | `container_query(bounds)` | No named containers, no preference queries (dark, reduced motion, contrast, coarse pointer), no overflow or wrap queries |
 | Units | px, fraction of parent, screen, auto, fit content | No rem or type scale, no min/max/clamp expressions, no ch or line units, no aspect-aware min sizes |

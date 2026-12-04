@@ -68,7 +68,7 @@ impl<'b> View<'b> {
 /// so a later layer wins where both set a field:
 ///
 /// 1. its recipe's look (`.look(..)`), then its own builder calls
-///    (`.bg(..)`, `.refine_style(..)`), in the order written;
+///    (`.bg(..)`, `.style(..)`), in the order written;
 /// 2. its reactive styles (`.style_with(..)`), in the order written;
 /// 3. its conditions while they hold (`.when(condition, ..)`: a group's
 ///    state, a preference, a container, combinations), in the order
@@ -284,7 +284,7 @@ pub(super) fn call<E: Clone + 'static>(id: craft_reactive::HandlerId<E>, event: 
 }
 
 impl Styled for Element<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 /// An element is a sequence (a column unless it says `flex_row`) and a
@@ -358,7 +358,7 @@ pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx) -> T + 'b) -> Element<'b>
 }
 
 /// A style to reuse (a design system's card, a team's toolbar), built with
-/// the same methods as an element and applied with `.refine_style(..)`.
+/// the same methods as an element and applied with `.style(..)`.
 pub fn style() -> StyleRefinement {
     StyleRefinement::default()
 }

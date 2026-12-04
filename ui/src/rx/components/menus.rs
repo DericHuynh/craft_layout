@@ -333,7 +333,7 @@ struct Parent<'b> {
 pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for ContextMenu<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ContextMenu<'b> {

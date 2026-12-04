@@ -78,7 +78,7 @@ pub fn switch<'b, K: PartialEq + Clone + 'static>(key: impl Fn(&Ctx) -> K + 'b) 
 }
 
 impl<K> Styled for Switch<'_, K> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {

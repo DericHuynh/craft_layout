@@ -201,7 +201,7 @@ impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
 }
 
 impl<K: 'static> Styled for KeyedVirtualList<'_, K> {
-    fn style(&mut self) -> &mut crate::style::StyleRefinement { self.container.style() }
+    fn style_mut(&mut self) -> &mut crate::style::StyleRefinement { self.container.style_mut() }
 }
 
 impl<'b, K: 'static> From<KeyedVirtualList<'b, K>> for View<'b> {

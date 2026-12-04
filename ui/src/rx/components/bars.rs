@@ -22,7 +22,7 @@ pub struct Toolbar<'b> {
 }
 
 impl Styled for Toolbar<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Toolbar<'b> {
@@ -74,7 +74,7 @@ pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disab
 pub struct ToolbarGroup<'b> { label: crate::rx::Text, children: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for ToolbarGroup<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ToolbarGroup<'b> {
@@ -99,7 +99,7 @@ impl<'b> From<ToolbarGroup<'b>> for View<'b> {
 pub struct StatusBar<'b> { left: Vec<View<'b>>, right: Vec<View<'b>>, children: Vec<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for StatusBar<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> StatusBar<'b> {

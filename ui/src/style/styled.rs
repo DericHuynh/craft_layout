@@ -17,12 +17,25 @@ use super::*;
 /// in the element's [`StyleRefinement`].
 pub trait Styled: Sized {
     /// The refinement the builder methods write to.
-    fn style(&mut self) -> &mut StyleRefinement;
+    fn style_mut(&mut self) -> &mut StyleRefinement;
+    /// Apply a reusable style: `refinement`'s fields over this one's
+    /// (later calls win). A design system's shared styles are plain
+    /// values:
+    ///
+    /// ```ignore
+    /// fn card() -> StyleRefinement { style().p_4().rounded_xl().border_1().bg(ColorToken::Background) }
+    /// column().style(card()).gap_3()
+    /// ```
+    #[inline(always)]
+    fn style(mut self, refinement: impl core::borrow::Borrow<StyleRefinement>) -> Self {
+        self.style_mut().refine(refinement.borrow());
+        self
+    }
 
     #[doc(hidden)]
     #[inline(always)]
     fn op(mut self, op: Op) -> Self {
-        self.style().push(op);
+        self.style_mut().push(op);
         self
     }
 
@@ -302,7 +315,7 @@ pub trait Styled: Sized {
 
 impl Styled for StyleRefinement {
     #[inline(always)]
-    fn style(&mut self) -> &mut StyleRefinement {
+    fn style_mut(&mut self) -> &mut StyleRefinement {
         self
     }
 }

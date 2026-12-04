@@ -22,7 +22,7 @@ pub struct Rating<'b> {
 }
 
 impl Styled for Rating<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Rating<'b> {
@@ -125,7 +125,7 @@ pub struct Stepper<'b> {
 }
 
 impl Styled for Stepper<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Stepper<'b> {
@@ -225,7 +225,7 @@ pub struct OtpInput<'b> {
 }
 
 impl Styled for OtpInput<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> OtpInput<'b> {

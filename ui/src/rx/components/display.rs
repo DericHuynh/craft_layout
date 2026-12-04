@@ -11,7 +11,7 @@ use crate::rx::{IntoView, Sub};
 pub struct Label { text: crate::rx::Text, secondary: Option<crate::rx::Text>, style: StyleRefinement }
 
 impl Styled for Label {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl Label {
@@ -35,7 +35,7 @@ impl<'b> From<Label> for View<'b> {
 pub struct Kbd { keys: crate::rx::Text, style: StyleRefinement }
 
 impl Styled for Kbd {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl Kbd {
@@ -55,7 +55,7 @@ impl<'b> From<Kbd> for View<'b> {
 pub struct Separator { label: Option<crate::rx::Text>, vertical: bool, dashed: bool, style: StyleRefinement }
 
 impl Styled for Separator {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl Separator {
@@ -93,7 +93,7 @@ impl<'b> From<Separator> for View<'b> {
 pub struct Tag { text: crate::rx::Text, variant: ButtonVariant, size: Size, outline: bool, rounded_full: bool, style: StyleRefinement }
 
 impl Styled for Tag {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl Tag {
@@ -132,7 +132,7 @@ pub struct Badge<'b> {
 }
 
 impl Styled for Badge<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Badge<'b> {
@@ -189,7 +189,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
 pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<crate::rx::Text>, style: StyleRefinement }
 
 impl Styled for Progress<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Progress<'b> {
@@ -224,7 +224,7 @@ impl<'b> From<Progress<'b>> for View<'b> {
 pub struct Alert { variant: crate::components::AlertVariant, title: Option<crate::rx::Text>, message: crate::rx::Text, style: StyleRefinement }
 
 impl Styled for Alert {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl Alert {
@@ -251,7 +251,7 @@ impl<'b> From<Alert> for View<'b> {
 pub struct Link<'b> { text: crate::rx::Text, href: Option<crate::url::Url<'b>>, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, style: StyleRefinement }
 
 impl Styled for Link<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Link<'b> {
@@ -279,7 +279,7 @@ impl<'b> From<Link<'b>> for View<'b> {
 pub struct Empty<'b> { media: Option<View<'b>>, title: Option<crate::rx::Text>, description: Option<crate::rx::Text>, actions: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for Empty<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Empty<'b> {
@@ -317,7 +317,7 @@ impl<'b> From<Empty<'b>> for View<'b> {
 pub struct GroupBox<'b> { variant: crate::components::GroupBoxVariant, title: Option<crate::rx::Text>, children: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for GroupBox<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> GroupBox<'b> {
@@ -350,7 +350,7 @@ impl<'b> From<GroupBox<'b>> for View<'b> {
 pub struct Avatar { name: Option<crate::rx::Text>, size: Size, style: StyleRefinement }
 
 impl Styled for Avatar {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl Avatar {
@@ -426,7 +426,7 @@ pub struct DescriptionList<'b> {
 }
 
 impl Styled for DescriptionList<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> DescriptionList<'b> {

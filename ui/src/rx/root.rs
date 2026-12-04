@@ -374,7 +374,7 @@ pub(crate) fn mount_window(app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) ->
 pub(crate) fn window_surface(cx: &mut Ui<'_>) {
     use crate::style::{StyleRefinement, Styled as _};
     let mut surface = column().bg(crate::theme::colors().background).text_color(crate::theme::colors().foreground).text_sm();
-    let refinement: StyleRefinement = surface.style().clone();
+    let refinement: StyleRefinement = surface.style_mut().clone();
     let Some(body) = graph::with(|graph| graph.body) else { return };
     cx.rule_effect(move |cx| super::env::track(cx, super::env::Env::Theme), move |_, _| {
         let theme = crate::theme::theme();

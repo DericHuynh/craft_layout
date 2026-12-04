@@ -21,7 +21,7 @@ pub struct Popover<'b> {
 }
 
 impl Styled for Popover<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Popover<'b> {
@@ -107,7 +107,7 @@ pub struct Dialog<'b> {
 }
 
 impl Styled for Dialog<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Dialog<'b> {
@@ -371,7 +371,7 @@ impl<'b> From<Sheet<'b>> for View<'b> {
 pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, open: Option<super::Binding<'b, bool>>, style: StyleRefinement }
 
 impl Styled for HoverCard<'_> {
-    fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> HoverCard<'b> {
