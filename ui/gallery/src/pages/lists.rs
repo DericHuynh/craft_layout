@@ -140,7 +140,7 @@ fn teams<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 /// A table of tickets: sortable columns, a selection, widths to drag.
 fn table<'b>() -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title};
-    use rx::components::{Column, Table, Tag};
+    use rx::components::{Table, Tag};
     let status = |n: u32| match n % 4 { 0 => M::Done, 1 => M::Open, 2 => M::Review, _ => M::Backlog };
     rx::view(move |cx| {
         // The tickets, a collection keyed by number.
@@ -150,9 +150,9 @@ fn table<'b>() -> rx::View<'b> {
             .child(card_title(M::TableTitle, caption(rx::label(M::TableHint))))
             .child(rx::div().h(px(320.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(Table::new(tickets).label(M::Tickets).id(Ids::TicketTable)
-                    .column(Column::new(M::TicketColumn, |_, n: &u32| M::Number(format!("{n:05}"))).sort_by_key(|n: &u32| *n).width(px(120.0)).width_range(px(80.0), px(240.0)))
-                    .column(Column::new(M::TeamColumn, |_, n: &u32| TEAMS[*n as usize % TEAMS.len()].clone()).sort_by_key(|n: &u32| *n as usize % TEAMS.len()).width(px(160.0)))
-                    .column(Column::view(M::StatusColumn, move |cx, n: &rx::Entry<'_, u32, u32>| {
+                    .column(|c| c.text(M::TicketColumn, |_, n: &u32| M::Number(format!("{n:05}"))).sort_by_key(|n: &u32| *n).width(px(120.0)).width_range(px(80.0), px(240.0)))
+                    .column(|c| c.text(M::TeamColumn, |_, n: &u32| TEAMS[*n as usize % TEAMS.len()].clone()).sort_by_key(|n: &u32| *n as usize % TEAMS.len()).width(px(160.0)))
+                    .column(|c| c.view(M::StatusColumn, move |_, n| {
                         let n = *n.key();
                         match n % 4 {
                             0 => Tag::new(status(n)).success().into(),

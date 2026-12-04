@@ -80,7 +80,7 @@ pub struct List<'b, T: 'static> {
     label: Box<dyn Fn(&Ctx, &T) -> Text + 'b>,
     query: Option<Binding<'b, String>>,
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &T) + 'b>>,
-    disabled: Option<Box<dyn Fn(&T) -> bool + 'b>>,
+    disabled: Option<Box<dyn Fn(&Ctx, &T) -> bool + 'b>>,
     keywords: Option<Box<dyn Fn(&Ctx, &T) -> Vec<Text> + 'b>>,
     hint: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     checked: Option<Box<dyn Fn(&Ctx, &T) -> bool + 'b>>,
@@ -118,9 +118,10 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     pub fn query(mut self, query: impl IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self }
     /// Runs `f` with the item chosen: Enter on the selection, or a click.
     pub fn on_confirm(mut self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self { self.confirm = Some(Box::new(f)); self }
-    /// Items `f` holds disabled: shown, but the arrows pass them and
-    /// neither a click nor Enter chooses them.
-    pub fn disabled_items(mut self, f: impl Fn(&T) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    /// Items `f` holds disabled (following cells: a command whose action
+    /// is unavailable): shown, but the arrows pass them and neither a
+    /// click nor Enter chooses them.
+    pub fn disabled_items(mut self, f: impl Fn(&Ctx, &T) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     /// More words a search matches an item by, besides its label.
     pub fn keywords(mut self, f: impl Fn(&Ctx, &T) -> Vec<Text> + 'b) -> Self { self.keywords = Some(Box::new(f)); self }
     /// Text shown at an item's end (a shortcut, a count).
@@ -139,7 +140,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
             let selected: Bound<'b, Option<T>> = cx.place(selected);
             let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
             let label: &'b dyn Fn(&Ctx, &T) -> Text = cx.alloc(label);
-            let disabled: &'b dyn Fn(&T) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &T| false };
+            let disabled: &'b dyn Fn(&Ctx, &T) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx, _: &T| false };
             let keywords: Option<&'b dyn Fn(&Ctx, &T) -> Vec<Text>> = match keywords { Some(f) => Some(&**cx.alloc(f)), None => None };
             let hint: Option<&'b dyn Fn(&T) -> Option<Text>> = match hint { Some(f) => Some(&**cx.alloc(f)), None => None };
             let checked: Option<&'b dyn Fn(&Ctx, &T) -> bool> = match checked { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -162,7 +163,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 };
                 match query { Some(q) => search(&all, &cx[q], words), None => all }
             });
-            let sizes = move |cx: &Ctx| cx[shown].iter().map(|s| s.items.iter().map(|(_, i)| !disabled(i)).collect()).collect::<Vec<Vec<bool>>>();
+            let sizes = move |cx: &Ctx| cx[shown].iter().map(|s| s.items.iter().map(|(_, i)| !disabled(cx, i)).collect()).collect::<Vec<Vec<bool>>>();
             // A highlight that follows the search: each query (and the first
             // showing) selects the first usable match.
             if follow_search {
@@ -185,7 +186,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                         Some(KitAction::First) if query.is_none() => step(&sizes(cx), None, true),
                         Some(KitAction::Last) if query.is_none() => step(&sizes(cx), None, false),
                         _ if event.key == crate::events::Key::Enter => {
-                            if let (Some(f), Some(chosen)) = (confirm, cx[selected].clone().filter(|c| !disabled(c))) { f(cx, &chosen); event.stop_propagation(); }
+                            if let (Some(f), Some(chosen)) = (confirm, cx[selected].clone().filter(|c| !disabled(cx, c))) { f(cx, &chosen); event.stop_propagation(); }
                             return;
                         }
                         _ => return,
@@ -208,14 +209,14 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 }));
                 let items = crate::rx::for_each(move |cx| cx[shown].get(index).map(|s| s.items.clone()).unwrap_or_default()).pairs().row(move |row| {
                     let item = row.item;
-                    let off = move |cx: &Ctx| disabled(&cx[item]);
+                    let off = move |cx: &Ctx| disabled(cx, &cx[item]);
                     let mut option = crate::rx::row().items_center().role(Role::Option)
                         .state(State::Selected, move |cx| cx[selected].as_ref() == Some(&cx[item]))
                         .state(State::Disabled, off)
                         .look(&option_look.interactions())
                         .on(crate::rx::Click, move |cx, _| {
                             let chosen = cx[item].clone();
-                            if disabled(&chosen) { return; }
+                            if disabled(cx, &chosen) { return; }
                             cx[selected] = Some(chosen.clone());
                             if let Some(f) = confirm { crate::rx::enter(cx, this, move |cx| f(cx, &chosen)); }
                         });

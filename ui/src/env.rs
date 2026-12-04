@@ -380,6 +380,16 @@ impl Refine<Design> for crate::design::Design {
     }
 }
 
+/// One language's translations of an app's message types, as one
+/// refinement (`env::refine(env::Translation, German, app)`, with a bundle
+/// [`language_pack!`](crate::language_pack) makes). It has no value of its own to
+/// read; each message type's strings are [`Messages`].
+pub struct Translation;
+impl EnvKey for Translation {
+    type Value = ();
+    fn default() {}
+}
+
 /// The host's platform (window operations, the clipboard, opening URLs,
 /// today's date): `env::set(env::Platform, Some(Rc::new(Desktop)))` at
 /// start. `None`, the default, queues requests for a test to read

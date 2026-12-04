@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortBy { Priority, Updated, Title }
 
+impl craft_ui::rx::ItemText for SortBy { fn item_text(&self) -> craft_ui::rx::Text { craft_ui::rx::Text::data(self.to_string()) } }
+
 impl core::fmt::Display for SortBy {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self { SortBy::Priority => "Priority", SortBy::Updated => "Recently updated", SortBy::Title => "Title" })

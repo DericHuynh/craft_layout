@@ -456,13 +456,14 @@ impl<T: 'static, V: Choice<Item = T>> Styled for Select<'_, T, V> {
     fn style(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static, V: Choice<Item = T>> Select<'b, T, V> {
+impl<'b, T: Clone + PartialEq + crate::rx::ItemText + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// A select over `value` (a place, or a [`Binding`](super::Binding):
     /// `Binding::split(get, set)` for a value that is not a cell, a field
-    /// of a record), its items shown by their `Display`: one item for an
+    /// of a record), its items shown as [`ItemText`](crate::rx::ItemText)
+    /// (a message enum in the window's language): one item for an
     /// `Option<T>`, several for a `Vec<T>`.
     pub fn new(value: impl super::IntoBinding<'b, V>) -> Self {
-        Select::labeled(value, |_, item: &T| crate::rx::Text::data(item.to_string()))
+        Select::labeled(value, |_, item: &T| item.item_text())
     }
 }
 
@@ -475,7 +476,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     }
     /// A button in the trigger, while something is chosen, that clears it.
     pub fn clearable(mut self) -> Self { self.clearable = true; self }
-    /// Names items with `label` instead of their `Display`.
+    /// Names items with `label` instead of their [`ItemText`](crate::rx::ItemText).
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Box::new(move |_: &Ctx| items.clone()); self }
     /// Items that follow cells; a chosen value no longer among them is

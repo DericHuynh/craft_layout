@@ -52,6 +52,8 @@ pub struct Button<'b> {
     disabled: Option<super::Prop<'b, bool>>,
     selected: Option<super::Prop<'b, bool>>,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b>>,
+    /// The action it runs, whose availability disables it.
+    action: Option<crate::name::NameId>,
     /// A part of its component (`<id> / Part::..`).
     part: Option<crate::name::Part>,
     node_ref: Option<&'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>>,
@@ -73,7 +75,7 @@ impl<'b> Button<'b> {
     pub fn new(label: impl Into<crate::rx::Text>) -> Self {
         let label = label.into();
         let tooltip = label.tooltip_part();
-        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
+        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, action: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
     }
     /// A button with no words yet: one whose label follows cells
     /// ([`label_with`](Self::label_with)), or an icon named by its
@@ -119,18 +121,24 @@ impl<'b> Button<'b> {
     /// the nearest handler for it from this button up (`.on(action, ..)`).
     /// One action, many ways in: a key, a menu item, a palette command,
     /// this button.
+    /// Disabled while the action is not available (`cx.enable`).
     pub fn action(mut self, action: impl crate::keymap::Action) -> Self {
         let name = crate::name::intern(&action);
         self.on_click = Some(Box::new(move |_, _| crate::rx::queue_action(name)));
+        self.action = Some(name);
         self
     }
+    /// A button named by its action's own words ([`NamedAction`](crate::rx::NamedAction))
+    /// that runs it ([`action`](Self::action)).
+    #[track_caller]
+    pub fn of(action: impl crate::rx::NamedAction) -> Self { Button::new(action.label()).action(action) }
     /// `on_click`, with the event: where, which modifiers, `stop_propagation`.
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
 impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
-        let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, part, node_ref, id, made_at, style } = button;
+        let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style } = button;
         crate::rx::view(move |cx| {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
@@ -139,7 +147,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             // The states, shared by the style, assistive technology and the
             // click. Loading counts as disabled.
             let (loading, disabled, selected) = (cx.flag(loading), cx.flag(disabled), cx.flag(selected));
-            let off = move |cx: &Ctx| disabled.holds(cx) || loading.holds(cx);
+            let off = move |cx: &Ctx| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
             let mut root: Element<'b> = div()
                 .made_at(made_at)
                 .role(Role::Button)

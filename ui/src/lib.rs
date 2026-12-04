@@ -182,6 +182,14 @@ pub mod __private {
     pub use alloc::string::String;
     pub use alloc::vec::Vec;
     pub use icu_locale_core;
+    /// Whether two strings are the same, at compile time (`language_pack!`).
+    pub const fn same_str(a: &str, b: &str) -> bool {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        if a.len() != b.len() { return false; }
+        let mut i = 0;
+        while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
+        true
+    }
 }
 
 /// The view API, on craft_reactive (`REACTIVE.md`). Its unsafe code is the
@@ -212,7 +220,7 @@ pub mod prelude {
     pub use crate::motion::{Motion, Props};
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
-    pub use crate::rx::{Children, Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, Query, InputRef, DerivedRef, KeyedRef, SelectionRef, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, view};
+    pub use crate::rx::{Children, Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, InputRef, DerivedRef, KeyedRef, SelectionRef, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, view};
     pub use crate::rx::components::{Binding, Control, Described, Disable, Labeled};
     pub use crate::rx::{At, Text};
     pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};

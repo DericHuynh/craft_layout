@@ -877,6 +877,7 @@ pub(crate) fn run_actions(bound: &[crate::name::NameId]) -> bool {
     for el in path {
         let Some((handlers, _)) = handlers(el) else { continue };
         for action in bound {
+            if !crate::rx::enabled_now(*action) { continue; }
             if let Some((_, handler)) = handlers.actions.iter().find(|(name, _)| name == action) {
                 handler();
                 return true;

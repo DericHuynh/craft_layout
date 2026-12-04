@@ -40,6 +40,9 @@ impl<'b> PopupMenu<'b> {
         self.entries.push(Entry::Item { label: label.into(), on_click: None, disabled: false, checked: None, action: Some((crate::name::intern(&action), shortcut)), extra: ItemExtra::default() });
         self
     }
+    /// An item named by its action's own words ([`NamedAction`](crate::rx::NamedAction)),
+    /// running it and showing its shortcut.
+    pub fn action_of(self, action: impl crate::rx::NamedAction) -> Self { let label = action.label(); self.action_item(label, action) }
     /// An item built with [`MenuItem`]: an icon, a shortcut hint, a name
     /// for assistive technology.
     pub fn entry(mut self, item: MenuItem<'b>) -> Self {
@@ -241,10 +244,16 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                             for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
                         })
                         .on(crate::rx::Click, move |cx, _| {
+                            if let Some((name, _)) = action && !crate::rx::enabled(cx, *name) { return; }
                             close(cx);
                             if let Some(f) = on_click { crate::rx::enter(cx, this, |cx| f(cx)); }
                             if let Some((name, _)) = action { crate::rx::queue_action(*name); }
                         });
+                    // An action's item is disabled while it is unavailable.
+                    if let Some((name, _)) = *action {
+                        let dim = row_look.disabled.clone();
+                        row = row.state(State::Disabled, move |cx| !crate::rx::enabled(cx, name)).when(State::Disabled, move |mut s| { s.refine(&dim); s });
+                    }
                 }
                 if let Some(icon) = extra.icon {
                     row = row.item(div().size_4().child(crate::rx::icon(icon)), |it| it.flex_shrink_0().mr_2());

@@ -674,14 +674,14 @@ enum Priority {
     Urgent,
 }
 
-impl core::fmt::Display for Priority {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&Text::from(match self {
+impl rx::ItemText for Priority {
+    fn item_text(&self) -> Text {
+        Text::from(match self {
             Priority::Low => M::Low,
             Priority::Normal => M::Normal,
             Priority::High => M::High,
             Priority::Urgent => M::Urgent,
-        }))
+        })
     }
 }
 

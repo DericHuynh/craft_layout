@@ -36,8 +36,12 @@ impl<'b> Command<'b> {
     pub fn new(label: impl Into<Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
         Command { label: label.into(), run: Run::Call(Box::new(f)), keywords: Vec::new(), disabled: false, checked: None, shortcut: None }
     }
+    /// A command named by its action's own words ([`NamedAction`](crate::rx::NamedAction)),
+    /// running it and showing its shortcut; disabled while it is not
+    /// available (`cx.enable`).
+    pub fn of(action: impl crate::rx::NamedAction) -> Self { Command::action(action.label(), action) }
     /// A command that runs `action` (`keymap::Action`), showing its
-    /// shortcut.
+    /// shortcut; disabled while it is not available (`cx.enable`).
     pub fn action(label: impl Into<Text>, action: impl crate::keymap::Action) -> Self {
         let shortcut = crate::keymap::shortcut_for(action.clone());
         Command { label: label.into(), run: Run::Action(crate::name::intern(&action)), keywords: Vec::new(), disabled: false, checked: None, shortcut }
@@ -101,7 +105,7 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
                         .searchable()
                         .placeholder(placeholder.clone())
                         .follow_search()
-                        .disabled_items(move |&i| commands[i].disabled)
+                        .disabled_items(move |cx, &i| commands[i].disabled || matches!(commands[i].run, Run::Action(name) if !crate::rx::enabled(cx, name)))
                         .keywords(move |_, &i| commands[i].keywords.clone())
                         .hint(move |&i| commands[i].shortcut.map(|keys| Text::data(keys.symbols())))
                         .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(cx)))

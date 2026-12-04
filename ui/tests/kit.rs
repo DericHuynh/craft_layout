@@ -3504,9 +3504,9 @@ mod table {
             let a = activated.clone();
             column().size_full()
                 .child(div().h(px(300.0)).child(Table::new(people).label(Text::fixed("People")).selected(selected)
-                    .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(px(40.0)).width_range(px(80.0), px(1200.0)))
-                    .column(Column::new(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(px(300.0)).width_range(px(20.0), px(120.0)))
-                    .column(Column::view(Text::fixed("Badge"), |_, p: &craft_ui::rx::Entry<'_, u32, Person>| text(move |cx| Text::data(if cx[p].age > 60 { "senior" } else { "" })).into()))
+                    .column(|c| c.text(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(px(40.0)).width_range(px(80.0), px(1200.0)))
+                    .column(|c| c.text(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(px(300.0)).width_range(px(20.0), px(120.0)))
+                    .column(|c| c.view(Text::fixed("Badge"), |_, p| text(move |cx| Text::data(if cx[p].age > 60 { "senior" } else { "" })).into()))
                     .on_activate(move |cx, id| a.borrow_mut().push(cx.get(people, id).map_or("", |p| p.name)))))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[selected]))).id(Ids::Value))
                 .into()
@@ -3531,8 +3531,8 @@ mod table {
                 .child(Button::new(Text::fixed("Older")).on_click(move |cx| { let mut p = cx.get(people, &2).unwrap().clone(); p.age += 1; cx.insert(people, 2, p); }))
                 .child(Button::new(Text::fixed("Retire")).on_click(move |cx| { let mut p = cx.get(people, &3).unwrap().clone(); p.age = 90; cx.insert(people, 3, p); }))
                 .child(div().h(px(300.0)).child(Table::new(young)
-                    .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)))
-                    .column(Column::new(Text::fixed("Age"), move |_, p: &Person| { counted.set(counted.get() + 1); Text::data(p.age.to_string()) }))))
+                    .column(|c| c.text(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)))
+                    .column(|c| c.text(Text::fixed("Age"), move |_, p: &Person| { counted.set(counted.get() + 1); Text::data(p.age.to_string()) }))))
                 .into()
         });
         assert_eq!(names(&app), ["Ada", "Linus"]);

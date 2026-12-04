@@ -90,8 +90,14 @@ pub(crate) fn provide_with<'b, T: 'static>(value: T, children: impl FnOnce(&mut 
 pub(crate) fn provide_strings<'b, M: crate::name::Message>(base: Option<crate::inherit::Inherit<crate::strings::SharedStrings<M>>>, strings: crate::strings::SharedStrings<M>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
     // A translation puts the subtree in its language, so a message type
     // with no strings in it is noticed (`strings::untranslated`).
+    // One written right to left lays its subtree out that way too.
     let language = strings.language();
     View(Inner::Component(Box::new(move |_| provide_with(crate::strings::rx_strings_node::<M>(base, strings, false), move |_| match language {
+        Some(language) if crate::strings::right_to_left(language) => {
+            let mut rules = crate::style::scoped_layout().map(|scoped| scoped.rules).unwrap_or_else(crate::style::layout_defaults);
+            rules.dir = crate::style::Dir::Rtl;
+            provide_with(crate::strings::Language(language), move |_| provide_with(crate::style::ScopedLayout(crate::style::new_scope(rules)), children))
+        }
         Some(language) => provide_with(crate::strings::Language(language), children),
         None => View(Inner::Component(Box::new(children))),
     }))))

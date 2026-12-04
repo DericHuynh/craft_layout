@@ -245,3 +245,33 @@ impl Span {
         (styled && end > start).then(|| SpanRange { start, end, weight: self.weight, italic: self.italic, color: self.color, decoration: self.decoration })
     }
 }
+
+/// How a value reads as an item (a select's option, a column's cell): a
+/// message in the window's language, or the user's data as it is
+/// (`&'static str`, `String`, numbers). An app's own type is one or the
+/// other: a message enum is already, and any other says which
+/// (`impl ItemText for Fruit { fn item_text(&self) -> Text { Msg::from(*self).into() } }`).
+pub trait ItemText {
+    fn item_text(&self) -> Text;
+}
+
+impl<M: crate::name::Message> ItemText for M {
+    fn item_text(&self) -> Text { Text::from(self.clone()) }
+}
+
+impl ItemText for &'static str {
+    fn item_text(&self) -> Text { Text::data(*self) }
+}
+
+impl ItemText for alloc::string::String {
+    fn item_text(&self) -> Text { Text::data(self.clone()) }
+}
+
+impl ItemText for char {
+    fn item_text(&self) -> Text { Text::data(alloc::string::ToString::to_string(self)) }
+}
+
+macro_rules! numbers_are_item_text {
+    ($($t:ty)*) => { $(impl ItemText for $t { fn item_text(&self) -> Text { Text::data(alloc::string::ToString::to_string(self)) } })* };
+}
+numbers_are_item_text!(u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64);

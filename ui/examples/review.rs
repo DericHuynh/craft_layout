@@ -20,7 +20,7 @@
 
 use craft_ui::keymap::{self, Action};
 use craft_ui::prelude::*;
-use craft_ui::rx::components::{Button, Chart, Column, Command, CommandPalette, Dialog, Select, Table, TextInput};
+use craft_ui::rx::components::{Button, Chart, Command, CommandPalette, Dialog, Select, Table, TextInput};
 
 // --- Words: every visible text is a message ----------------------------------
 
@@ -179,8 +179,8 @@ impl<'b> Tracker<'b> {
                 .label(Msg::Title).id(Ids::Table).selected(self.selected)
                 .on_activate(move |cx, id| self.close(cx, *id))
                 // User data is shown as data, not through a message.
-                .column(Column::new(Msg::IssueTitle, |_, i: &Issue| Text::data(i.title.clone())).sort_by_key(|i: &Issue| i.title.clone()).width(px(240.0)))
-                .column(Column::new(Msg::Priority, |_, i: &Issue| i.prio.clone()).sort_by_key(|i: &Issue| PRIOS.iter().position(|p| *p == i.prio)).width(px(140.0))))
+                .column(|c| c.text(Msg::IssueTitle, |_, i: &Issue| Text::data(i.title.clone())).sort_by_key(|i: &Issue| i.title.clone()).width(px(240.0)))
+                .column(|c| c.text(Msg::Priority, |_, i: &Issue| i.prio.clone()).sort_by_key(|i: &Issue| PRIOS.iter().position(|p| *p == i.prio)).width(px(140.0))))
             .into()
     }
 

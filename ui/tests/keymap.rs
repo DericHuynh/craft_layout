@@ -81,6 +81,50 @@ fn a_subtree_binds_its_own_keys() {
     keymap::reset();
 }
 
+/// An action declared once: its words name the button and the menu item
+/// made from it, and while it is unavailable they are disabled and its
+/// key does nothing.
+#[test]
+fn an_action_names_and_disables_every_way_in() {
+    use craft_ui::rx::NamedAction;
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Doc { Save }
+    impl Action for Doc {}
+    impl NamedAction for Doc {
+        fn label(&self) -> Text { Text::fixed("Save") }
+    }
+    keymap::reset();
+    keymap::bind(shortcut!("f9"), Doc::Save);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let l = log.clone();
+    let mut app = Harness::rx(400.0, 300.0, move |cx| {
+        let dirty = cx.input(false);
+        cx.enable(Doc::Save, move |cx| cx[dirty]);
+        let l = l.clone();
+        column()
+            .on(Doc::Save, move |_, _| l.borrow_mut().push("save"))
+            .children((
+                Button::of(Doc::Save).id(Ids::Field),
+                Button::new(Text::fixed("Edit")).on_click(move |cx| cx[dirty] = true),
+                DropdownMenu::new().trigger(Button::new(Text::fixed("File"))).menu(|menu| menu.action_of(Doc::Save)),
+            ))
+            .into()
+    });
+    let disabled = |app: &Harness| app.accessibility().into_iter().find(|n| n.role == Role::Button && n.name == "Save").map(|n| n.disabled);
+    assert_eq!(disabled(&app), Some(true), "named by the action, disabled while clean");
+    app.click(Ids::Field);
+    app.press(Key::F(9));
+    assert!(log.borrow().is_empty(), "neither the button nor the key runs it");
+    app.click("Edit");
+    assert_eq!(disabled(&app), Some(false));
+    app.click(Ids::Field);
+    app.press(Key::F(9));
+    app.click("File");
+    app.click(Role::MenuItem.labeled("Save"));
+    assert_eq!(*log.borrow(), ["save", "save", "save"], "button, key and menu item");
+    keymap::reset();
+}
+
 /// A button runs an action as its key does: the nearest handler from the
 /// button up, and an inner handler wins.
 #[test]

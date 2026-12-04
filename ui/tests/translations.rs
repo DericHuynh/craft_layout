@@ -107,3 +107,46 @@ fn a_message_type_left_untranslated_in_a_subtree_is_noticed() {
     let _whole = Harness::rx(300.0, 100.0, move |_| env::refine(env::Messages::<TaskMsg>::KEY, German, move |_| env::refine(env::Messages::<ShopMsg>::KEY, GermanShop, shown)));
     assert!(untranslated().is_empty(), "{:?}", untranslated());
 }
+
+craft_ui::language_pack! { pub GermanPack = German, GermanShop }
+
+/// A language pack refines every message type it has at once.
+#[test]
+fn a_language_pack_translates_each_of_its_types() {
+    use craft_ui::strings::{clear_untranslated, untranslated};
+    clear_untranslated();
+    let app = Harness::rx(300.0, 100.0, |_| env::refine(env::Translation, GermanPack, |_| column()
+        .child(label(TaskMsg::Title))
+        .child(label(ShopMsg::Welcome))
+        .into()));
+    assert_eq!(app.texts(), ["Aufgaben", "Willkommen bei Nimbus"]);
+    assert!(untranslated().iter().all(|u| !u.is::<TaskMsg>() && !u.is::<ShopMsg>()));
+}
+
+/// Another crate's enum (a backend's) shown through a message enum: the
+/// mapping is a match, so a new value there does not compile here.
+mod backend { #[derive(Clone, Copy, PartialEq, Debug)] pub enum Priority { Low, High } }
+craft_ui::messages! { pub enum PriorityMsg in priority_msg_views { Low => "Low", High => "High" } }
+craft_ui::messages_for! { backend::Priority => PriorityMsg { Low, High } }
+
+#[test]
+fn another_crates_enum_is_shown_through_a_message() {
+    let app = Harness::rx(300.0, 100.0, |_| label(PriorityMsg::from(backend::Priority::High)).into());
+    assert_eq!(app.texts(), ["High"]);
+}
+
+craft_ui::messages! { pub enum Side in side_views { Start => "start", End => "end" } }
+craft_ui::translations! { pub Arabic for Side as "ar" { Side::Start => "بداية", Side::End => "نهاية" } }
+
+/// A translation written right to left lays its subtree out that way.
+#[test]
+fn a_right_to_left_translation_lays_its_subtree_out_right_to_left() {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Ids { A, B }
+    impl Names<kind::Id> for Ids {}
+    fn page<'b>(_: &mut Ui<'b>) -> View<'b> { row().w(px(300.0)).child(label(Side::Start).id(Ids::A)).child(label(Side::End).id(Ids::B)).into() }
+    let ltr = Harness::rx(300.0, 100.0, page);
+    assert!(ltr.bounds(Ids::A).x < ltr.bounds(Ids::B).x);
+    let rtl = Harness::rx(300.0, 100.0, move |_| env::refine(env::Messages::<Side>::KEY, Arabic, page));
+    assert!(rtl.bounds(Ids::A).x > rtl.bounds(Ids::B).x, "the first child at the right: {:?} {:?}", rtl.bounds(Ids::A), rtl.bounds(Ids::B));
+}

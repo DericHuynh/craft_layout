@@ -456,8 +456,8 @@ impl Names<kind::Id> for Picks {}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Fruit { Apple, Banana, Cherry, Durian }
-impl core::fmt::Display for Fruit {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { core::fmt::Debug::fmt(self, f) }
+impl craft_ui::rx::ItemText for Fruit {
+    fn item_text(&self) -> Text { Text::data(format!("{self:?}")) }
 }
 
 #[test]

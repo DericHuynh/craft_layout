@@ -100,6 +100,79 @@ pub trait Strings<M>: 'static {
 /// The language a subtree's translations are in, where one is provided.
 pub(crate) struct Language(pub(crate) &'static str);
 
+/// A translation of one message type into one language: what
+/// `translations!` makes, and what [`language_pack!`](crate::language_pack) bundles.
+pub trait Translation: Strings<Self::Message> + Sized {
+    type Message: Message;
+    const LANGUAGE: &'static str;
+}
+
+/// Whether text in `language` (a BCP 47 tag) runs right to left: its
+/// primary subtag is one of the right-to-left languages in use.
+pub fn right_to_left(language: &str) -> bool {
+    let primary = language.split(['-', '_']).next().unwrap_or("");
+    matches!(primary, "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "sd" | "ug" | "yi" | "dv" | "ckb" | "syr")
+}
+
+/// One language's translations of an app's message types, provided
+/// together: `env::refine(env::Translation, German, app)`. Every
+/// translation in it must be in the same language (checked when it
+/// compiles).
+///
+/// ```ignore
+/// craft_ui::translations! { pub GermanMsg for Msg as "de" { .. } }
+/// craft_ui::translations! { pub GermanPrio for Prio as "de" { .. } }
+/// craft_ui::language_pack! { pub German = GermanMsg, GermanPrio }
+/// ```
+#[macro_export]
+macro_rules! language_pack {
+    ($(#[$meta:meta])* $vis:vis $name:ident = $first:ident $(, $rest:ident)* $(,)?) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Default)]
+        $vis struct $name;
+        $(const _: () = ::core::assert!(
+            $crate::__private::same_str(<$first as $crate::strings::Translation>::LANGUAGE, <$rest as $crate::strings::Translation>::LANGUAGE),
+            ::core::concat!("every translation in `", ::core::stringify!($name), "` must be in one language: `", ::core::stringify!($rest), "` is not in `", ::core::stringify!($first), "`'s")
+        );)*
+        impl $crate::env::Refine<$crate::env::Translation> for $name {
+            fn refine_in<'b>(self, _base: ::core::option::Option<$crate::inherit::Inherit<()>>, children: impl ::core::ops::FnOnce(&mut $crate::rx::Ui<'b>) -> $crate::rx::View<'b> + 'b) -> $crate::rx::View<'b> {
+                $crate::language_pack!(@nest children; $first $(, $rest)*)
+            }
+        }
+    };
+    (@nest $children:ident; $one:ident) => {
+        $crate::env::refine($crate::env::Messages::<<$one as $crate::strings::Translation>::Message>::KEY, $one, $children)
+    };
+    (@nest $children:ident; $one:ident, $($rest:ident),+) => {
+        $crate::env::refine($crate::env::Messages::<<$one as $crate::strings::Translation>::Message>::KEY, $one, move |_| $crate::language_pack!(@nest $children; $($rest),+))
+    };
+}
+
+/// A message enum for another crate's enum (a backend's `Priority`): each
+/// of its values to the message of the same name, as `From`, in a match
+/// that stops compiling when the other enum gains a value. The other
+/// enum stays free of the UI; the app shows `PrioMsg::from(&p)`.
+///
+/// ```ignore
+/// craft_ui::messages! { pub enum PrioMsg in prio_views { Low => "Low", High => "High" } }
+/// craft_ui::messages_for! { backend::Priority => PrioMsg { Low, High } }
+/// ```
+#[macro_export]
+macro_rules! messages_for {
+    ($other:path => $msg:ident { $($variant:ident),* $(,)? }) => {
+        impl ::core::convert::From<&$other> for $msg {
+            fn from(value: &$other) -> Self {
+                #[allow(unused_imports)]
+                use $other as __Other;
+                match value { $(__Other::$variant => $msg::$variant,)* }
+            }
+        }
+        impl ::core::convert::From<$other> for $msg {
+            fn from(value: $other) -> Self { <$msg as ::core::convert::From<&$other>>::from(&value) }
+        }
+    };
+}
+
 /// A message type shown, in a subtree of some language, with no strings
 /// in that language ([`untranslated`]): its English was shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1231,6 +1304,11 @@ macro_rules! translations {
             }
 
             fn language(&self) -> ::core::option::Option<&'static str> { ::core::option::Option::Some($lang) }
+        }
+
+        impl $crate::strings::Translation for $name {
+            type Message = $msg;
+            const LANGUAGE: &'static str = $lang;
         }
     };
 }
