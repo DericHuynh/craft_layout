@@ -161,6 +161,10 @@ pub enum ControlsMsg in controls_msg_views {
     SidebarTitle => "Sidebar",
     TitleBarTitle => "Title bar",
     ResizableTitle => "Resizable panels",
+    ScrollTitle => "Scroll area",
+    ScrollHint => "Its scrollbar shows while it scrolls.",
+    /// A row of the scrolled list.
+    LogLine(u32) => "Build step {0} finished",
     ResizableHint => "Drag a handle, or focus it and use the arrows.",
     Explorer => "Explorer",
     Editor => "Editor",
@@ -247,6 +251,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(mail_sidebar(cx))
         .child(title_bar())
         .child(panels(cx))
+        .child(scrolled())
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -443,6 +448,18 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A list taller than its box, with a scrollbar.
+fn scrolled<'b>() -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::ScrollArea;
+    let mut lines = rx::column().p_3().gap_1();
+    for n in 1..=40 { lines = lines.child(rx::div().text_sm().child(rx::label(M::LogLine(n)))); }
+    card()
+        .child(card_title(M::ScrollTitle, caption(rx::label(M::ScrollHint))))
+        .child(rx::div().h(px(180.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(ScrollArea::new(lines)))
+}
+
 /// Three panels with handles between them; the first keeps its width.
 fn panels<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};

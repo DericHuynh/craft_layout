@@ -92,7 +92,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             };
             let Semantics { role, label, label_message, description, live, href, value, value_text } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
-            let Scrolling { scroll, scroll_offset } = scrolling.map(|p| *p).unwrap_or_default();
+            let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
@@ -313,6 +313,10 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     let id = cx.handler(move |cx, at: &(f32, f32)| if cx[cell] != *at { cx[cell] = *at });
                     track(cx, el, Output::Scroll(id, None));
                     cx.rule_effect(move |cx| cx[cell], move |_, at| graph::send(Command::ScrollTo(el, at)));
+                }
+                if let Some(cell) = scroll_range {
+                    let id = cx.handler(move |cx, range: &(f32, f32)| if cx[cell] != *range { cx[cell] = *range });
+                    track(cx, el, Output::ScrollRange(id, None));
                 }
             }
             if let Some(slot) = node_ref {

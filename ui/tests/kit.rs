@@ -2906,3 +2906,66 @@ mod resizable {
         assert_eq!(resized.borrow().len(), 3);
     }
 }
+
+mod scrollbar {
+    //! GPUI's `Scrollbar` (gpui-base scrollbar.rs): the thumb's geometry is
+    //! unit tests in `rx::components::scroll_area`; these press the track
+    //! and drag the thumb of a 100 by 100 area.
+    use super::*;
+
+    fn area(tall: f32, show: ScrollbarShow) -> Harness {
+        Harness::rx(300.0, 300.0, move |cx| {
+            let offset = cx.input((0.0f32, 0.0f32));
+            column()
+                .child(div().w(px(100.0)).h(px(100.0)).child(ScrollArea::new(div().w(px(100.0)).h(px(tall))).show(show).offset(offset)))
+                .child(text(move |cx| Text::data(format!("{}", cx[offset].1))).id(Ids::Value))
+                .into()
+        })
+    }
+
+    fn offset(app: &Harness) -> f32 { shown(app).parse().unwrap() }
+
+    /// `vertical_track_click_updates_vertical_offset`.
+    #[test]
+    fn a_press_on_the_track_pages_toward_it() {
+        let mut app = area(500.0, ScrollbarShow::Always);
+        app.click(Target::Point(95.0, 80.0));
+        assert_eq!(offset(&app), 100.0, "a page down");
+        app.click(Target::Point(95.0, 5.0));
+        assert_eq!(offset(&app), 0.0, "and back up");
+    }
+
+    /// `thumb_drag_reaches_content_end_when_track_includes_padding`.
+    #[test]
+    fn dragging_the_thumb_scrolls_in_proportion_and_reaches_the_end() {
+        let mut app = area(500.0, ScrollbarShow::Always);
+        app.drag_by(Target::Point(95.0, 10.0), (0.0, 19.0));
+        assert_eq!(offset(&app), 100.0, "19 of 76 pixels of travel: a quarter of 400");
+        app.drag_by(Target::Point(95.0, 35.0), (0.0, 200.0));
+        assert_eq!(offset(&app), 400.0, "as far as the content goes");
+    }
+
+    /// `no_overflow_has_no_interactive_track`.
+    #[test]
+    fn content_that_fits_has_no_scrollbar() {
+        let mut app = area(80.0, ScrollbarShow::Always);
+        app.click(Target::Point(95.0, 80.0));
+        assert_eq!(offset(&app), 0.0);
+    }
+
+    /// `always_hover_drag_and_recent_scroll_request_visibility`: shown while
+    /// scrolling, then gone.
+    #[test]
+    fn by_default_it_shows_while_scrolling_and_a_moment_after() {
+        let mut app = area(500.0, ScrollbarShow::Scrolling);
+        let thumbs = |app: &Harness| app.paint().ops.iter().filter(|op| matches!(op, craft_ui::render::PaintOp::Quad { background: Some(_), bounds, .. } if bounds.width <= 8.5 && bounds.height >= 19.0)).count();
+        app.hover(Ids::Value);
+        assert_eq!(thumbs(&app), 0, "at rest");
+        app.scroll(Target::Point(50.0, 50.0), 40.0);
+        assert_eq!(offset(&app), 40.0);
+        assert_eq!(thumbs(&app), 1, "scrolling");
+        app.hover(Ids::Value);
+        app.advance(1500.0);
+        assert_eq!(thumbs(&app), 0, "a moment after");
+    }
+}

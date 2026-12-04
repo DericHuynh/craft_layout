@@ -178,6 +178,8 @@ pub(crate) struct Scrolling<'b> {
     /// Whether it scrolls, on each axis, and the cell holding its offset.
     pub(crate) scroll: Option<(bool, bool)>,
     pub(crate) scroll_offset: Option<&'b Input<'static, (f32, f32)>>,
+    /// The cell told how far it can scroll on each axis.
+    pub(crate) scroll_range: Option<&'b Input<'static, (f32, f32)>>,
 }
 
 /// What it draws besides its box: an icon, an image, a canvas painter, styled text runs. An element has this part only when one of its builders set
@@ -461,6 +463,9 @@ impl<'b> Element<'b> {
     /// scrolls, and writing it scrolls the content (clamped to what the
     /// content allows, the clamped offset written back). Scroll-to-item is
     /// a write of the item's offset.
+    /// Tells `cell` how far its content can scroll on each axis (its
+    /// content beyond its own size, as laid out): a scrollbar's extent.
+    pub fn scroll_range(mut self, cell: &'b Input<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell); self }
     pub fn scroll_offset(mut self, cell: &'b Input<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.

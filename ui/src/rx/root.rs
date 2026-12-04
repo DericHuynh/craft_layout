@@ -240,6 +240,8 @@ pub(super) enum Output {
     /// does not change.
     Bounds(craft_reactive::HandlerId<crate::paint::Bounds>, Option<crate::paint::Bounds>, bool),
     Scroll(craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>),
+    /// How far it can scroll on each axis.
+    ScrollRange(craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>),
     /// Which of its style conditions hold, a bit each.
     Conditions(craft_reactive::HandlerId<u64>, Rc<[crate::condition::Condition]>, Option<u64>),
 }
@@ -284,6 +286,7 @@ pub(crate) fn sync_bounds() -> bool {
                 let changed = match output {
                     Output::Bounds(_, last, _) => *last != graph::with(|g| g.bounds(*el)).flatten(),
                     Output::Scroll(_, last) => *last != graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten(),
+                    Output::ScrollRange(_, last) => *last != graph::with(|g| g.scroll_max(*el)),
                     Output::Conditions(..) => {
                         conditions_wait |= all_stale || state_stale;
                         false
@@ -325,6 +328,10 @@ pub(crate) fn sync_bounds() -> bool {
                     let now = graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten().unwrap_or_default();
                     if *last != Some(now) { *last = Some(now); calls.push(Output::Scroll(*id, Some(now))); }
                 }
+                Output::ScrollRange(id, last) => {
+                    let now = graph::with(|g| g.scroll_max(*el)).unwrap_or_default();
+                    if *last != Some(now) { *last = Some(now); calls.push(Output::ScrollRange(*id, Some(now))); }
+                }
             }
             if calls.len() > before { *written = frame; }
         }
@@ -340,6 +347,7 @@ pub(crate) fn sync_bounds() -> bool {
         match call {
             Output::Bounds(id, Some(v), _) => { cx.call(id, &v); }
             Output::Scroll(id, Some(v)) => { cx.call(id, &v); }
+            Output::ScrollRange(id, Some(v)) => { cx.call(id, &v); }
             Output::Conditions(id, _, Some(v)) => { cx.call(id, &v); }
             _ => {}
         }

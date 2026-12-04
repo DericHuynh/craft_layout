@@ -385,7 +385,7 @@ fn fingerprint(style: &Style) -> u64 {
     h.write_u16(style.col_span);
     h.write_u8(style.concentric);
     let flags = [style.reverse, style.wrap, style.lanes, style.subgrid_rows, style.dashed, style.contour_spacing, style.outline_dashed,
-        style.clip, style.cursor_pointer, style.pointer_events, style.visible, style.bg.is_some(), style.transform.is_some(),
+        style.clip, style.cursor_pointer, style.pointer_events, style.visible == Some(false), style.visible == Some(true), style.bg.is_some(), style.transform.is_some(),
         style.sticky.is_some(), style.layout.is_some(), style.grid_areas.is_some(), style.outline_color.is_some()];
     h.write_u32(flags.iter().fold(0u32, |acc, &f| (acc << 1) | f as u32));
     h.write_usize(style.shadows.len());
@@ -881,7 +881,7 @@ impl crate::hit::Hit for HitSearch<'_> {
     }
 
     fn takes_at(&self, el: El) -> bool {
-        self.graph.data(el).is_some_and(|data| data.style.pointer_events && data.style.visible && data.kind != NodeKind::Anchor)
+        self.graph.data(el).is_some_and(|data| data.style.pointer_events && data.kind != NodeKind::Anchor) && self.graph.shown(el)
     }
 
     fn enter(&mut self, el: El) -> Vec<El> {
@@ -2617,6 +2617,17 @@ impl Graph {
         }
     }
 
+
+    /// Whether `el` paints and takes the pointer: its own `visible`
+    /// setting, else its nearest ancestor's (`Style::visible`).
+    pub(crate) fn shown(&self, el: El) -> bool {
+        let mut at = Some(el);
+        while let Some(node) = at {
+            if let Some(visible) = self.data(node).and_then(|data| data.style.visible) { return visible; }
+            at = self.parent(node);
+        }
+        true
+    }
 
     pub(crate) fn visible(data: &Node) -> bool {
         data.style.display != Display::Hidden

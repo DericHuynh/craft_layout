@@ -1088,7 +1088,7 @@ impl StyleRefinement {
             s.pointer_events = events;
         }
         if let Some(visible) = self.visible {
-            s.visible = visible;
+            s.visible = Some(visible);
         }
     }
 }

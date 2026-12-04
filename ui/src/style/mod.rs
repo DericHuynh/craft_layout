@@ -632,8 +632,10 @@ pub struct Style {
     /// How far, in logical pixels, the area that takes pointer events
     /// reaches past the painted shape on every side (`hit_slop`).
     pub hit_slop: f32,
-    /// `invisible()`: laid out but not painted or hit.
-    pub visible: bool,
+    /// `invisible()` (`Some(false)`): laid out but not painted or hit, and
+    /// so are its descendants unless one says `visible()` (`Some(true)`),
+    /// as CSS's inherited `visibility` is. `None`: as its parent.
+    pub visible: Option<bool>,
 }
 
 crate::open_enum! {
@@ -719,7 +721,7 @@ impl Default for Style {
             cursor_pointer: false,
             pointer_events: true,
             hit_slop: 0.0,
-            visible: true,
+            visible: None,
         }
     }
 }

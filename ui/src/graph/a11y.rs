@@ -318,6 +318,18 @@ impl Graph {
                     }
                 });
             }
+            // Where it is drawn: within every ancestor that clips (a scroll
+            // container's rows scrolled out of it are not drawn).
+            let mut ink = ink;
+            let mut at = self.parent(el);
+            while let (Some(p), Some(b)) = (at, ink) {
+                if let (Some(pd), Some(clip)) = (self.data(p), self.bounds(p)) && frame::clips(pd) {
+                    let (x0, y0) = (b.x.max(clip.x), b.y.max(clip.y));
+                    let (x1, y1) = ((b.x + b.width).min(clip.x + clip.width), (b.y + b.height).min(clip.y + clip.height));
+                    ink = (x1 > x0 && y1 > y0).then(|| Bounds::new(x0, y0, x1 - x0, y1 - y0));
+                }
+                at = self.parent(p);
+            }
             if let Some(ink) = ink {
                 out.push((String::from(data.text()), ink));
             }

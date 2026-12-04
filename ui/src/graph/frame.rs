@@ -124,11 +124,14 @@ pub(crate) struct Inherited {
     pub text: ResolvedText,
     /// Every ancestor shows.
     pub visible: bool,
+    /// The `visible` setting it inherits: hidden by an ancestor's
+    /// `invisible()` (`Style::visible`).
+    pub hidden: bool,
 }
 
 impl Inherited {
     pub(crate) fn root() -> Self {
-        Self { opacity: 1.0, text: ResolvedText::default(), visible: true }
+        Self { opacity: 1.0, text: ResolvedText::default(), visible: true, hidden: false }
     }
 
     /// What `data`'s children inherit.
@@ -138,6 +141,7 @@ impl Inherited {
             opacity: if data.effect_root { self.opacity } else { self.opacity * data.style.opacity },
             text: if *data.sets_text { data.style.text.inherit(&self.text) } else { self.text },
             visible: self.visible && Graph::visible(data),
+            hidden: !data.style.visible.unwrap_or(!self.hidden),
         }
     }
 }
@@ -1081,7 +1085,7 @@ pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el
     let mut body = SegmentBody::default();
     let ops = &mut body.ops;
     let glyphs = &mut body.glyphs;
-    if style.visible {
+    if style.visible.unwrap_or(!inherited.hidden) {
         let has_border = style.border.iter().any(|&w| w > 0.0);
         if style.bg.is_some() || has_border || !style.shadows.is_empty() {
             let theme_border = || crate::theme::colors().border.resolve(&crate::theme::current_theme());
@@ -1674,7 +1678,7 @@ impl Graph {
         };
         debug_assert!({
             let (i, p, l) = self.context_at(el);
-            p == place && l == layer && i.opacity.to_bits() == inherited.opacity.to_bits() && i.visible == inherited.visible
+            p == place && l == layer && i.opacity.to_bits() == inherited.opacity.to_bits() && i.visible == inherited.visible && i.hidden == inherited.hidden
         }, "memoized paint context differs from context_at");
         (inherited, place, layer)
     }
