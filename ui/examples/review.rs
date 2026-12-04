@@ -171,16 +171,16 @@ impl<'b> Tracker<'b> {
             .into()
     }
 
-    /// The open issues: rows keyed by id, sortable columns, Enter closes.
+    /// The open issues, straight from the selection: rows keyed by id,
+    /// each cell following its own entry, sortable columns, Enter closes.
     fn table(self) -> View<'b> {
-        let rows = move |cx: &Ctx| cx.iter(self.issues).filter(|(_, i)| i.open).map(|(&id, i)| (id, i.clone())).collect::<Vec<_>>();
         div().h(px(220.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
-            .child(Table::new(rows, |(id, _): &(u32, Issue)| *id)
+            .child(Table::new(self.shown)
                 .label(Msg::Title).id(Ids::Table).selected(self.selected)
-                .on_activate(move |cx, (id, _)| self.close(cx, *id))
+                .on_activate(move |cx, id| self.close(cx, *id))
                 // User data is shown as data, not through a message.
-                .column(Column::new(Msg::IssueTitle, |_, (_, i): &(u32, Issue)| Text::data(i.title.clone())).sort_by_key(|(_, i): &(u32, Issue)| i.title.clone()).width(240.0))
-                .column(Column::new(Msg::Priority, |_, (_, i): &(u32, Issue)| i.prio.clone()).sort_by_key(|(_, i): &(u32, Issue)| PRIOS.iter().position(|p| *p == i.prio)).width(140.0)))
+                .column(Column::new(Msg::IssueTitle, |_, i: &Issue| Text::data(i.title.clone())).sort_by_key(|i: &Issue| i.title.clone()).width(240.0))
+                .column(Column::new(Msg::Priority, |_, i: &Issue| i.prio.clone()).sort_by_key(|i: &Issue| PRIOS.iter().position(|p| *p == i.prio)).width(140.0)))
             .into()
     }
 

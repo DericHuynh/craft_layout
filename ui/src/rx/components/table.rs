@@ -5,17 +5,21 @@
 //! selected row: a click selects one, Up and Down move the selection
 //! (Home and End to the ends), Enter runs the table's action on it.
 //!
-//! Rows are keyed (`Table::new(rows, key)`): a sort moves them, a cell is
-//! built once per row, and the selection is the row's key.
+//! Its rows are a collection's entries, all or a selection of them
+//! (`Table::new(issues)`, `Table::new(cx.filter(issues, ..))`), keyed as
+//! the collection is: a sort moves them, a cell is built once per row and
+//! follows its own entry alone (an edit redraws that row's cells, not the
+//! table), and the selection is the row's key.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, Ui, View, div};
+use crate::rx::{Entry, Shown};
+use craft_reactive::Keyed;
 use crate::a11y::{Role, State};
 use crate::rx::Text;
 use crate::style::Align;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 /// Which way a column sorts.
@@ -28,35 +32,37 @@ pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
 }
 
 
-type CellText<'b, T> = Box<dyn Fn(&Ctx, &T) -> Text + 'b>;
-type CellView<'b, T> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &T) -> View<'c> + 'b>;
+type CellText<'b, V> = Box<dyn Fn(&Ctx, &V) -> Text + 'b>;
+type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'b Entry<'b, K, V>) -> View<'c> + 'b>;
 
-/// A column of a [`Table`].
-pub struct Column<'b, T> {
+/// A column of a [`Table`] of `V`s keyed by `K`.
+pub struct Column<'b, K: 'static, V: 'static> {
     name: Text,
-    text: Option<CellText<'b, T>>,
-    view: Option<CellView<'b, T>>,
-    sort: Option<Box<dyn Fn(&T, &T) -> core::cmp::Ordering + 'b>>,
+    text: Option<CellText<'b, V>>,
+    view: Option<CellView<'b, K, V>>,
+    sort: Option<Box<dyn Fn(&V, &V) -> core::cmp::Ordering + 'b>>,
     width: f32,
     min: f32,
     max: f32,
     align: Align,
 }
 
-impl<'b, T: 'static> Column<'b, T> {
-    /// A column named `name` whose cells are `text` of each row.
-    pub fn new<L: Into<Text>>(name: impl Into<Text>, text: impl Fn(&Ctx, &T) -> L + 'b) -> Self {
+impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
+    /// A column named `name` whose cells are `text` of each row's value
+    /// (user data as `Text::data`), following that entry alone.
+    pub fn new<L: Into<Text>>(name: impl Into<Text>, text: impl Fn(&Ctx, &V) -> L + 'b) -> Self {
         Column { name: name.into(), text: Some(Box::new(move |cx, row| text(cx, row).into())), view: None, sort: None, width: 160.0, min: 40.0, max: f32::INFINITY, align: Align::Start }
     }
     /// A column named `name` whose cells are views of each row (a badge,
-    /// a button).
-    pub fn view(name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &T) -> View<'c> + 'b) -> Self {
+    /// a button), built once from its entry: `cx[entry]` reads the row's
+    /// value, following it.
+    pub fn view(name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'b Entry<'b, K, V>) -> View<'c> + 'b) -> Self {
         Column { name: name.into(), text: None, view: Some(Box::new(view)), sort: None, width: 160.0, min: 40.0, max: f32::INFINITY, align: Align::Start }
     }
     /// Sortable, rows ordered by `by`.
-    pub fn sort_by(mut self, by: impl Fn(&T, &T) -> core::cmp::Ordering + 'b) -> Self { self.sort = Some(Box::new(by)); self }
+    pub fn sort_by(mut self, by: impl Fn(&V, &V) -> core::cmp::Ordering + 'b) -> Self { self.sort = Some(Box::new(by)); self }
     /// Sortable by the key `by` gives a row.
-    pub fn sort_by_key<K: Ord>(self, by: impl Fn(&T) -> K + 'b) -> Self { self.sort_by(move |a, b| by(a).cmp(&by(b))) }
+    pub fn sort_by_key<S: Ord>(self, by: impl Fn(&V) -> S + 'b) -> Self { self.sort_by(move |a, b| by(a).cmp(&by(b))) }
     /// Its starting width.
     pub fn width(mut self, width: f32) -> Self { self.width = width; self }
     /// The widths a drag may give it (its starting width stays as given).
@@ -67,39 +73,41 @@ impl<'b, T: 'static> Column<'b, T> {
 }
 
 /// A table ([module docs](self)).
-pub struct Table<'b, T: 'static, K: 'static> {
-    rows: Box<dyn Fn(&Ctx) -> Vec<T> + 'b>,
-    key: Box<dyn Fn(&T) -> K + 'b>,
-    columns: Vec<Column<'b, T>>,
+pub struct Table<'b, K: 'static, V: 'static> {
+    collection: &'b Keyed<'static, K, V>,
+    /// The keys shown, in the source's order.
+    keys: Box<dyn Fn(&Ctx) -> Vec<K> + 'b>,
+    columns: Vec<Column<'b, K, V>>,
     selected: Option<Binding<'b, Option<K>>>,
     sort: Option<Binding<'b, Option<(usize, SortOrder)>>>,
-    on_activate: Option<Box<dyn Fn(&mut Ui<'b>, &T) + 'b>>,
+    on_activate: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
 }
 
-impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> Table<'b, T, K> {
-    /// A table of `rows` (following cells), each keyed by `key`.
-    pub fn new(rows: impl Fn(&Ctx) -> Vec<T> + 'b, key: impl Fn(&T) -> K + 'b) -> Self {
-        Table { rows: Box::new(rows), key: Box::new(key), columns: Vec::new(), selected: None, sort: None, on_activate: None, name: None, id: None }
+impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
+    /// A table of `rows`: a collection (`cx.keyed()`), or a selection of
+    /// one (`cx.filter`, `cx.sort_by`, `cx.first`), in its order until a
+    /// column sorts it.
+    pub fn new(rows: impl Shown<'b, K, V> + 'b) -> Self {
+        Table { collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), columns: Vec::new(), selected: None, sort: None, on_activate: None, name: None, id: None }
     }
-    pub fn column(mut self, column: Column<'b, T>) -> Self { self.columns.push(column); self }
+    pub fn column(mut self, column: Column<'b, K, V>) -> Self { self.columns.push(column); self }
     /// The selected row's key, kept where the app says.
     pub fn selected(mut self, key: impl IntoBinding<'b, Option<K>>) -> Self { self.selected = Some(key.into_binding()); self }
     /// The sort (a column's index and its order), kept where the app says.
     pub fn sort(mut self, sort: impl IntoBinding<'b, Option<(usize, SortOrder)>>) -> Self { self.sort = Some(sort.into_binding()); self }
-    /// Runs `f` with a row Enter or a double press activates.
-    pub fn on_activate(mut self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self { self.on_activate = Some(Box::new(f)); self }
+    /// Runs `f` with the key of the row Enter activates.
+    pub fn on_activate(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_activate = Some(Box::new(f)); self }
 }
 
-impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> From<Table<'b, T, K>> for View<'b> {
-    fn from(table: Table<'b, T, K>) -> View<'b> {
+impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b> {
+    fn from(table: Table<'b, K, V>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Table { rows, key, columns, selected, sort, on_activate, name, id } = table;
-            let key: &'b dyn Fn(&T) -> K = cx.alloc(key);
+            let Table { collection, keys, columns, selected, sort, on_activate, name, id } = table;
             let selected: Bound<'b, Option<K>> = cx.place(selected.unwrap_or_else(|| Binding::own(None)));
             let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
-            let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &T)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
             let this = cx.this();
             // The columns' widths: as given (even outside their bounds) until
             // a drag, which keeps each within them.
@@ -110,21 +118,23 @@ impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> From<Table<'b
                 for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); }
                 out
             };
-            let sorters: &'b [Option<Box<dyn Fn(&T, &T) -> core::cmp::Ordering + 'b>>] = cx.alloc(sorters);
-            let texts: &'b [Option<CellText<'b, T>>] = cx.alloc(texts);
-            let views: &'b [Option<CellView<'b, T>>] = cx.alloc(views);
+            let sorters: &'b [Option<Box<dyn Fn(&V, &V) -> core::cmp::Ordering + 'b>>] = cx.alloc(sorters);
+            let texts: &'b [Option<CellText<'b, V>>] = cx.alloc(texts);
+            let views: &'b [Option<CellView<'b, K, V>>] = cx.alloc(views);
             let aligns: &'b [Align] = cx.alloc(aligns);
-            // The rows in order, and by key.
-            let all = cx.derive(move |cx| rows(cx));
+            // The keys in order: the source's, or a column's sort of them
+            // (stable: equal rows keep the source's order). Unsorted, an
+            // entry's edit does not touch it.
             let order = cx.derive(move |cx| {
-                let mut list: Vec<T> = cx[all].clone();
+                let mut list = keys(cx);
                 if let Some((column, way)) = cx[sort] && let Some(Some(by)) = sorters.get(column) {
-                    // A stable sort: equal rows keep their order.
-                    list.sort_by(|a, b| { let o = by(a, b); if way == SortOrder::Descending { o.reverse() } else { o } });
+                    list.sort_by(|a, b| match (cx.get(collection, a), cx.get(collection, b)) {
+                        (Some(a), Some(b)) => { let o = by(a, b); if way == SortOrder::Descending { o.reverse() } else { o } }
+                        _ => core::cmp::Ordering::Equal,
+                    });
                 }
-                list.iter().map(|r| key(r)).collect::<Vec<K>>()
+                list
             });
-            let by_key = cx.derive(move |cx| cx[all].iter().map(|r| (key(r), r.clone())).collect::<BTreeMap<K, T>>());
             let colors = crate::theme::colors();
             // A cell of column `i`: its width and its alignment.
             fn cell_box<'c>(i: usize, widths: &'c crate::rx::Input<'static, Vec<f32>>, aligns: &'c [Align]) -> crate::rx::Element<'c> {
@@ -177,7 +187,7 @@ impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> From<Table<'b
             // The rows, keyed: each built once, moved by a sort.
             let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).row(move |row| {
                 let k = row.cx[row.item].clone();
-                let Some(item) = row.cx[by_key].get(&k).cloned() else { return View::empty() };
+                let entry: &'b Entry<'b, K, V> = collection.entry(k.clone());
                 let is_selected = { let k = k.clone(); move |cx: &Ctx| cx[selected].as_ref() == Some(&k) };
                 let mut line = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
                     .state(State::Selected, is_selected.clone())
@@ -187,10 +197,11 @@ impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> From<Table<'b
                 for i in 0..texts.len() {
                     let mut cell = cell_box(i, widths, aligns).role(Role::Cell).text_sm();
                     if let Some(f) = &texts[i] {
-                        let item = item.clone();
-                        cell = cell.child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(crate::rx::text(move |cx| f(cx, &item))));
+                        // Following this row's entry alone.
+                        let k = k.clone();
+                        cell = cell.child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(crate::rx::text(move |cx| match cx.get(collection, &k) { Some(v) => f(cx, v), None => Text::default() })));
                     } else if let Some(f) = &views[i] {
-                        cell = cell.child(f(row.cx, &item));
+                        cell = cell.child(f(row.cx, entry));
                     }
                     line = line.item(cell, |it| it.flex_shrink_0());
                 }
@@ -211,8 +222,8 @@ impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> From<Table<'b
                         Key::Home => Some(0),
                         Key::End => Some(keys.len() - 1),
                         Key::Enter => {
-                            if let (Some(f), Some(k)) = (on_activate, cx[selected].clone()) && let Some(item) = cx[by_key].get(&k).cloned() {
-                                crate::rx::enter(cx, this, move |cx| f(cx, &item));
+                            if let (Some(f), Some(k)) = (on_activate, cx[selected].clone()) {
+                                crate::rx::enter(cx, this, move |cx| f(cx, &k));
                             }
                             event.stop_propagation();
                             return;
@@ -231,10 +242,10 @@ impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> From<Table<'b
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static> IntoView<'b> for Table<'b, T, K> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b, K: Ord + Clone + 'static, V: 'static> IntoView<'b> for Table<'b, K, V> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b, T: Clone + PartialEq + 'static, K: Ord + Clone + 'static] Table<'b, T, K> => id: id; label: name }
+    { ['b, K: Ord + Clone + 'static, V: 'static] Table<'b, K, V> => id: id; label: name }
 }
 
 #[cfg(test)]

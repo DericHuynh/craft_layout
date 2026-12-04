@@ -3499,13 +3499,15 @@ mod table {
     fn people(activated: Rc<std::cell::RefCell<Vec<&'static str>>>) -> Harness {
         Harness::rx(600.0, 400.0, move |cx| {
             let selected = cx.input(None::<u32>);
+            let people = cx.keyed::<u32, Person>();
+            for p in PEOPLE { cx.insert(people, p.id, p); }
             let a = activated.clone();
             column().size_full()
-                .child(div().h(px(300.0)).child(Table::new(|_| PEOPLE.to_vec(), |p: &Person| p.id).label(Text::fixed("People")).selected(selected)
+                .child(div().h(px(300.0)).child(Table::new(people).label(Text::fixed("People")).selected(selected)
                     .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(40.0).width_range(80.0, 1200.0))
                     .column(Column::new(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(300.0).width_range(20.0, 120.0))
-                    .column(Column::view(Text::fixed("Badge"), |_, p: &Person| label(Text::data(if p.age > 60 { "senior" } else { "" })).into()))
-                    .on_activate(move |_, p| a.borrow_mut().push(p.name))))
+                    .column(Column::view(Text::fixed("Badge"), |_, p: &craft_ui::rx::Entry<'_, u32, Person>| text(move |cx| Text::data(if cx[p].age > 60 { "senior" } else { "" })).into()))
+                    .on_activate(move |cx, id| a.borrow_mut().push(cx.get(people, id).map_or("", |p| p.name)))))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[selected]))).id(Ids::Value))
                 .into()
         })
@@ -3513,6 +3515,33 @@ mod table {
 
     fn names(app: &Harness) -> Vec<String> {
         app.texts().into_iter().filter(|t| PEOPLE.iter().any(|p| p.name == t)).collect()
+    }
+
+    /// A table over a selection: an entry's edit re-runs that row's cells
+    /// alone, and an entry leaving the selection leaves the table.
+    #[test]
+    fn a_table_follows_its_selection_entry_by_entry() {
+        let runs = Rc::new(core::cell::Cell::new(0));
+        let counted = runs.clone();
+        let mut app = Harness::rx(600.0, 400.0, move |cx| {
+            let people = cx.keyed::<u32, Person>();
+            for p in PEOPLE { cx.insert(people, p.id, p); }
+            let young = cx.filter(people, |_, p| p.age < 80);
+            column().size_full()
+                .child(Button::new(Text::fixed("Older")).on_click(move |cx| { let mut p = cx.get(people, &2).unwrap().clone(); p.age += 1; cx.insert(people, 2, p); }))
+                .child(Button::new(Text::fixed("Retire")).on_click(move |cx| { let mut p = cx.get(people, &3).unwrap().clone(); p.age = 90; cx.insert(people, 3, p); }))
+                .child(div().h(px(300.0)).child(Table::new(young)
+                    .column(Column::new(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)))
+                    .column(Column::new(Text::fixed("Age"), move |_, p: &Person| { counted.set(counted.get() + 1); Text::data(p.age.to_string()) }))))
+                .into()
+        });
+        assert_eq!(names(&app), ["Ada", "Linus"]);
+        let before = runs.get();
+        app.click("Older");
+        assert!(app.exists("37"));
+        assert_eq!(runs.get() - before, 1, "one entry edited: its age cell alone ran");
+        app.click("Retire");
+        assert_eq!(names(&app), ["Ada"], "an entry the selection drops leaves the table");
     }
 
     /// `test_data_table_builder`, `stores_an_explicit_accessibility_label`
