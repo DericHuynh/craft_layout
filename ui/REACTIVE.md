@@ -693,7 +693,10 @@ each field is then a handle, written with field syntax.
 `Dialog::new(model.settings)`, `DropdownMenu::new().open(model.menu)`;
 `cx[model.menu]` reads `menu` and tracks it alone, `cx[model.theme] += 1`
 marks only `theme`, and `cx[model]` is the whole value (reading it tracks
-every field, writing it marks every field). An effect reading
+every field, writing it marks every field). The granularity is the
+app's to choose, at each read and write: a field handle for one field, the
+whole for a change every reader should hear (a reset, a load), so an app
+decides how fine its reactivity is without declaring anything more. An effect reading
 `cx[model].menu` computes again on every write to the model but applies
 only when its result changes (`reactive/DESIGN_LOG.md` entries 42 and 43).
 
