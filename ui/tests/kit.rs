@@ -2969,3 +2969,107 @@ mod scrollbar {
         assert_eq!(thumbs(&app), 0, "a moment after");
     }
 }
+
+mod settings {
+    //! GPUI's `Settings` (setting/tests.rs), with its pages: General
+    //! (language), Appearance (an untitled group, Colors, Fonts) and Editor.
+    use super::*;
+
+    fn item<'b>(label: &'static str, keyword: &'static str) -> SettingsItem<'b> {
+        SettingsItem::new(Text::fixed(label), div().w(px(40.0)).h(px(20.0))).keywords([Text::fixed(keyword)])
+    }
+
+    fn settings(dismissed: Rc<Cell<u32>>, tall: bool) -> Harness {
+        Harness::rx(1000.0, 700.0, move |cx| {
+            let page = cx.input(1usize);
+            let d = dismissed.clone();
+            let filler = |n: usize| (0..n).map(|k| item(["Spacing", "Ligatures", "Cursor", "Gutter", "Wrap", "Tabs"][k % 6], "unrelated"));
+            column().size_full()
+                .on(KeyDown, move |_, event| if event.key == Key::Escape { d.set(d.get() + 1) })
+                .child(Settings::new().selected(page).label(Text::fixed("Preferences"))
+                    .page(SettingsPage::new(Text::fixed("General")).group(SettingsGroup::new().item(item("Language", "language"))))
+                    .page(SettingsPage::new(Text::fixed("Appearance")).groups([
+                        SettingsGroup::new().item(item("Density", "unrelated")).items(filler(if tall { 6 } else { 0 })),
+                        SettingsGroup::new().title(Text::fixed("Colors")).item(item("Accent", "theme colors")).items(filler(if tall { 6 } else { 0 })),
+                        SettingsGroup::new().title(Text::fixed("Fonts")).items([item("Size", "unrelated"), item("Family", "theme font")]).items(filler(if tall { 6 } else { 0 })),
+                    ]))
+                    .page(SettingsPage::new(Text::fixed("Editor")).group(SettingsGroup::new().item(item("Indent", "theme editor")))))
+                .child(text(move |cx| Text::data(cx[page].to_string())).id(Ids::Value))
+                .into()
+        })
+    }
+
+    fn search(app: &mut Harness, query: &str) {
+        app.click(Role::TextInput.named(craft_ui::strings::KitMessage::Search));
+        app.press_with(Key::Char('a'), Modifiers { control: true, ..Modifiers::default() });
+        app.press(Key::Backspace);
+        if !query.is_empty() { app.type_text(query); }
+    }
+
+    /// `search_preserves_the_page_and_clicks_use_original_indices`.
+    #[test]
+    fn a_search_keeps_the_page_while_it_matches_and_moves_when_it_does_not() {
+        let mut app = settings(Default::default(), false);
+        search(&mut app, "theme");
+        assert_eq!(shown(&app), "1");
+        assert!(app.exists("Accent") && !app.exists("Indent"));
+        search(&mut app, "font");
+        assert_eq!(shown(&app), "1");
+        assert!(app.exists("Family") && !app.exists("Accent"));
+        search(&mut app, "theme");
+        app.click(Role::Button.labeled("Editor"));
+        assert_eq!(shown(&app), "2");
+        search(&mut app, "");
+        assert_eq!(shown(&app), "2", "clearing keeps the page");
+        assert!(app.exists("Indent"));
+        search(&mut app, "font");
+        assert_eq!(shown(&app), "1", "the page went: the first that matches");
+        search(&mut app, "no matching setting");
+        assert_eq!(shown(&app), "1");
+        assert!(app.exists("No matches") && !app.exists("Family"));
+        search(&mut app, "");
+        assert!(!app.exists("No matches"));
+        assert!(!app.exists(Role::Button.labeled("General")) == false, "every page is listed again");
+    }
+
+    /// `escape_clears_the_search_and_passes_through_when_empty`.
+    #[test]
+    fn escape_clears_the_search_then_passes_on() {
+        let dismissed = Rc::new(Cell::new(0));
+        let mut app = settings(dismissed.clone(), false);
+        search(&mut app, "font");
+        assert!(!app.exists("Accent"));
+        app.press(Key::Escape);
+        assert!(app.exists("Accent"), "cleared");
+        assert_eq!(dismissed.get(), 0, "the host does not see it");
+        app.press(Key::Escape);
+        assert_eq!(dismissed.get(), 1, "empty: it passes on");
+    }
+
+    /// `selecting_a_group_from_another_page_scrolls_to_it` and
+    /// `scrolling_marks_the_group_at_the_top`.
+    #[test]
+    fn a_group_in_the_list_scrolls_to_it_and_the_top_group_is_marked() {
+        let mut app = settings(Default::default(), true);
+        let marked = |app: &Harness, name: &str| app.accessibility().into_iter().find(|n| n.name == name).and_then(|n| n.selected);
+        assert_eq!(marked(&app, "Fonts"), Some(false));
+        let before = app.bounds("Family").y;
+        app.click(Role::Button.labeled("Fonts"));
+        // The last group: scrolled as far as the content goes toward it.
+        assert!(app.bounds("Family").y < before - 400.0, "scrolled to: {before} -> {:?}", app.bounds("Family"));
+        assert_eq!(marked(&app, "Fonts"), Some(true));
+        assert_eq!(marked(&app, "Colors"), Some(false));
+        app.scroll(Target::Text("Size"), -2000.0);
+        assert_eq!(marked(&app, "Fonts"), Some(false), "back at the top");
+        // A group of another page: the list shows only the chosen page's.
+        app.click(Role::Button.labeled("Editor"));
+        assert!(!app.exists(Role::Button.labeled("Fonts")));
+    }
+
+    #[test]
+    fn a_setting_shows_its_label_and_the_screen_is_named() {
+        let app = settings(Default::default(), false);
+        assert!(app.exists("Density"));
+        assert_eq!(node(&app, Role::Navigation).name, "Preferences");
+    }
+}

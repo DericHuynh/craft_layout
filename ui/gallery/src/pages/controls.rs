@@ -162,6 +162,22 @@ pub enum ControlsMsg in controls_msg_views {
     TitleBarTitle => "Title bar",
     ResizableTitle => "Resizable panels",
     ScrollTitle => "Scroll area",
+    PreferencesTitle => "Settings",
+    PreferencesHint => "Search finds a setting by its name or keywords.",
+    Preferences => "Preferences",
+    General => "General",
+    Appearance => "Appearance",
+    Notifications => "Notifications",
+    Startup => "On startup",
+    RestoreTabs => "Restore open tabs",
+    RestoreTabsHint => "Reopen what was open when you quit.",
+    CheckUpdates => "Check for updates",
+    Theme => "Theme",
+    DarkMode => "Dark mode",
+    Density => "Density",
+    CompactLists => "Compact lists",
+    CompactHint => "Less space between rows.",
+    Digest => "Weekly digest",
     ScrollHint => "Its scrollbar shows while it scrolls.",
     /// A row of the scrolled list.
     LogLine(u32) => "Build step {0} finished",
@@ -252,6 +268,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
         .child(title_bar())
         .child(panels(cx))
         .child(scrolled())
+        .child(preferences(cx))
         .child(editing(cx))
         .child(entry(cx))
         .child(display());
@@ -448,6 +465,33 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A breadcrumb over a paginated list.
+/// A settings screen with pages, groups and a search.
+fn preferences<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+    use crate::ui::rx::{caption, card, card_title};
+    use rx::components::{Settings, SettingsGroup, SettingsItem, SettingsPage, Switch};
+    let switch = |cx: &mut rx::Ui<'b>, on: bool| Switch::new(cx.input(on));
+    let restore = switch(cx, true);
+    let updates = switch(cx, true);
+    let dark = switch(cx, false);
+    let compact = switch(cx, false);
+    let digest = switch(cx, true);
+    let mentions = switch(cx, true);
+    card()
+        .child(card_title(M::PreferencesTitle, caption(rx::label(M::PreferencesHint))))
+        .child(rx::div().h(px(380.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(Settings::new().label(M::Preferences)
+                .page(SettingsPage::new(M::General).icon(IconName::Settings).group(SettingsGroup::new().title(M::Startup)
+                    .item(SettingsItem::new(M::RestoreTabs, restore).description(M::RestoreTabsHint))
+                    .item(SettingsItem::new(M::CheckUpdates, updates))))
+                .page(SettingsPage::new(M::Appearance).icon(IconName::Palette).groups([
+                    SettingsGroup::new().title(M::Theme).item(SettingsItem::new(M::DarkMode, dark)),
+                    SettingsGroup::new().title(M::Density).item(SettingsItem::new(M::CompactLists, compact).description(M::CompactHint)),
+                ]))
+                .page(SettingsPage::new(M::Notifications).icon(IconName::Bell).group(SettingsGroup::new().title(M::Email)
+                    .item(SettingsItem::new(M::Digest, digest))
+                    .item(SettingsItem::new(M::Mentions, mentions))))))
+}
+
 /// A list taller than its box, with a scrollbar.
 fn scrolled<'b>() -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
