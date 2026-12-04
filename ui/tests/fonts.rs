@@ -66,11 +66,10 @@ fn stacks_fall_through_to_platform_fonts() {
     assert!(app.bounds(Ids::B).width > app.bounds(Ids::A).width * 1.5, "Inter is proportional");
 }
 
-craft_ui::messages! {
-    /// A message with an inserted name.
-    pub enum NoteMsg in note_msg_views {
-        Replied(String) => "{0}: 5 new",
-    }
+/// A message with an inserted name.
+#[messages]
+pub enum NoteMsg {
+    #[text("{0}: 5 new")] Replied(String),
 }
 
 /// An RTL name inside an English message keeps the sentence's order (the

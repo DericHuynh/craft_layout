@@ -38,6 +38,7 @@ pub use color::{Derived, DerivedColor, Oklab, Oklch, contrast_color, oklch};
 
 
 use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Margin, Pos, Size, TextContent, Xy};
+use crate::open_enum;
 
 /// A color with straight alpha, channels in `0..=1`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -130,10 +131,10 @@ impl From<Rgba> for Hsla {
     }
 }
 
-crate::open_enum! {
 /// A length on one axis.
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Length in length_views {
+pub enum Length {
     /// Sized by the parent's layout: stretched or fitted to content.
     #[default]
     Auto,
@@ -153,7 +154,6 @@ pub enum Length in length_views {
     /// children at their own min-content. Mainly a minimum, so a shrinking
     /// item keeps its words whole (`min_w_content`).
     MinContent,
-}
 }
 
 /// Lines in the gaps between a container's columns or rows (CSS's proposed
@@ -231,9 +231,9 @@ impl WrapLines {
     pub const DEFAULT: WrapLines = WrapLines { balance: false, last_line: craft_layout::LastLine::Same };
 }
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Display in display_views {
+pub enum Display {
     /// A sequence (`row`, `column`): `Block` and `Flex` are the same, along
     /// `direction`.
     #[default]
@@ -244,21 +244,19 @@ pub enum Display in display_views {
     Overlay,
     Hidden,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Direction in direction_views {
+pub enum Direction {
     Row,
     /// The default: a plain element (`column`, `div`) stacks its children.
     #[default]
     Column,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Justify in justify_views {
+pub enum Justify {
     #[default]
     Start,
     End,
@@ -267,43 +265,38 @@ pub enum Justify in justify_views {
     Around,
     Evenly,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Align in align_views {
+pub enum Align {
     #[default]
     Stretch,
     Start,
     Center,
     End,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Position in position_views {
+pub enum Position {
     #[default]
     Static,
     Relative,
     Absolute,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Inset in inset_views {
+pub enum Inset {
     Px(f32),
     Frac(f32),
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum MarginValue in margin_value_views {
+pub enum MarginValue {
     Px(f32),
     Auto,
-}
 }
 
 impl Default for MarginValue {
@@ -312,58 +305,53 @@ impl Default for MarginValue {
     }
 }
 
-crate::open_enum! {
 /// Which way rows and text run (HTML's `dir`). Right to left mirrors the
 /// layout: rows, grids and wraps start at the right, alignment's start is
 /// the right, the two sides of padding, margins, borders, corners, insets
 /// and text alignment trade places, arrows and chevrons point the other
 /// way, and text runs right to left (its bidirectional base level). A
 /// layout rule (`LayoutDefaults::dir`), so it inherits as the others do.
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Dir in dir_views with cases {
+pub enum Dir {
     /// Left to right.
     #[default]
     Ltr,
     /// Right to left.
     Rtl,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum TextAlign in text_align_views {
+pub enum TextAlign {
     Left,
     Center,
     Right,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Decoration in decoration_views {
+pub enum Decoration {
     None,
     Underline,
     LineThrough,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Transform in transform_views {
+pub enum Transform {
     None,
     Upper,
     Lower,
     Capitalize,
 }
-}
 
-crate::open_enum! {
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum LineHeight in line_height_views {
+pub enum LineHeight {
     /// A multiple of the font size.
     Relative(f32),
     Px(f32),
-}
 }
 
 /// An axis-aligned transform: a translation in pixels and a scale, about
@@ -690,10 +678,10 @@ pub struct Style {
     pub visible: Option<bool>,
 }
 
-crate::open_enum! {
 /// A resolved fill.
+#[open_enum]
 #[derive(Clone, Debug, PartialEq)]
-pub enum Background in background_views {
+pub enum Background {
     Solid(Rgba),
     /// A CSS linear gradient: its angle in degrees and its color stops.
     Linear(f32, Vec<(f32, Rgba)>),
@@ -703,7 +691,6 @@ pub enum Background in background_views {
     /// A sweep around a center (fractions of the box), starting at an angle
     /// in degrees clockwise from the top, as `conic-gradient(from … at …)`.
     Conic(f32, [f32; 2], Vec<(f32, Rgba)>),
-}
 }
 
 impl Default for Style {

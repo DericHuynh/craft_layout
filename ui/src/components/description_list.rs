@@ -2,17 +2,17 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::open_enum;
 
 
 
 
 
-crate::open_enum! {
 /// How a description list places a label beside or above its value.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DescriptionLayout in description_layout_views {
+pub enum DescriptionLayout {
     #[default]
     Horizontal,
     Vertical,
-}
 }

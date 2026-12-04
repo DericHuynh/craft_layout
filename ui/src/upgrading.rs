@@ -12,7 +12,7 @@
 //!
 //! ```
 //! use craft_ui::prelude::*;
-//! craft_ui::messages! { enum Msg in msg_views { Save => "Save" } }
+//! #[messages] enum Msg { #[text("Save")] Save }
 //! let name = String::from("Ada");
 //! // Before: Button::new("Save"), label(&name)
 //! let _ = Harness::rx(200.0, 100.0, move |_| column()
@@ -62,7 +62,7 @@
 //!
 //! ```
 //! use craft_ui::prelude::*;
-//! craft_ui::messages! { enum Msg in msg_views { Count(u32) => "{0} items", Joined(String) => "{0} joined" } }
+//! #[messages] enum Msg { #[text("{0} items")] Count(u32), #[text("{0} joined")] Joined(String) }
 //! let _ = Harness::rx(300.0, 100.0, |cx| {
 //!     let n = cx.input(3u32);
 //!     column()

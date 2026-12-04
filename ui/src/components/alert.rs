@@ -8,18 +8,18 @@ use super::icon::{ IconName};
 
 use crate::style::{Color};
 use crate::theme::colors;
+use crate::open_enum;
 
 
-crate::open_enum! {
 /// What kind of message an alert is.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AlertVariant in alert_variant_views {
+pub enum AlertVariant {
     #[default]
     Info,
     Success,
     Warning,
     Error,
-}
 }
 
 impl AlertVariant {

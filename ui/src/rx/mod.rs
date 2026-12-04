@@ -6,7 +6,7 @@
 //!
 //! ```
 //! use craft_ui::prelude::*;
-//! craft_ui::messages! { enum Msg in msg_views { Add => "+" } }
+//! #[messages] enum Msg { #[text("+")] Add }
 //! fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
 //!     let count = cx.input(0);
 //!     div().child(text(move |cx| Text::data(cx[count].to_string())))
@@ -118,7 +118,8 @@ use alloc::rc::Rc;
 use core::ptr::NonNull;
 use craft_reactive::{Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
-pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens, model};
+/// `Model` is the trait and its derive: `#[derive(Model)]` on a struct.
+pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens};
 /// Which key is chosen, read per key ([`Ui::which`]).
 pub type Which<'b, K> = craft_reactive::Which<'b, 'static, K>;
 

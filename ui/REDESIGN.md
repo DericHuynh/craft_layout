@@ -21,7 +21,7 @@ reachable at more than one path), and `craft_reactive` 44 more. By layer:
 
 | Layer | What a developer reaches | Size |
 |---|---|---|
-| Reactive core (`craft_reactive`, re-exported in `rx`) | `Cx`, `Scoped`, `Input`, `Derived`, `Writable`, `Optimistic`, `Resource`, `Field`, `Part`, `Entry`, `Lens`, `Selector`, `Scratch`, `Keyed`, `Projection`, `Family`, `Draft`; traits `Read`, `Write`, `Place`, `PlaceMut`, `Project`, `FieldOf`, `Model`, `Collection`, `Group`; `model!` | `Cx` 57 methods, `Scoped` 28 |
+| Reactive core (`craft_reactive`, re-exported in `rx`) | `Cx`, `Scoped`, `Input`, `Derived`, `Writable`, `Optimistic`, `Resource`, `Field`, `Part`, `Entry`, `Lens`, `Which`, `Scratch`, `Keyed`, `Projection`, `Family`, `Draft`; traits `Read`, `Write`, `Place`, `PlaceMut`, `Project`, `FieldOf`, `Model`, `Collection`, `Group`; `#[derive(Model)]` | `Cx` 57 methods, `Scoped` 28 |
 | View layer (`rx`) | `Ui` (33 methods), `Sub`, `Ctx`, `View`, `Element` (75 methods), `Row`, `EntryRow`; 30 free functions (`div`, `row`, `column`, `grid`, `text`, `msg`, `label`, `show`, `when`, `each`, `keyed`, `each_of`, `repeat`, `presence`, `errored`, `switch`, `portal`, `view`, `id_scope`, `out_of_flow`, ...) | |
 | Contexts | `provide`, `provide_with`, `context`, `with_theme`, `with_theme_edits`, `with_design`, `with_strings`, `with_strings_as`, `with_region`, `with_icons`, `with_icons_as`, `with_layout`, `look` | 13 functions |
 | Process-wide settings | `set_theme`, `set_dark`, `toggle_dark`, `set_locale`, `set_region`, `set_pref`, `choose_pref`, `set_layout_defaults`, `set_reduced_motion`, `set_platform`, `set_primary_is_command`, `set_font_source`, `set_fallback_source`, `keymap::{bind, rebind, unbind, reset}`, `set_compositing`, `set_clips_cut`, `set_record_layers`, `record_sites`, `set_task_waker` | 22 functions |
@@ -30,7 +30,7 @@ reachable at more than one path), and `craft_reactive` 44 more. By layer:
 | Looks | `Recipe`, `Styleable`, `Kit`, `Headless`, `Look`; 30 look types in `looks` each with an options struct and a parts enum | 61 items |
 | Components (`rx::components`) | 48 builders: `Button`, `Toggle`, `Checkbox`, `Switch`, `Select`, `Dialog`, `DropdownMenu`, `TextInput`, `NumberInput`, `Slider`, `Stepper`, `Toasts`, ... | |
 | Events | 14 `on_*` builders, `drag_data`/`on_drop`, `on_action`; `PointerEvent`, `KeyEvent`, `WheelEvent`, `Drag`, `DropEvent`; `keymap::Shortcut`, `KitAction`; free functions that inject input | |
-| Names | `Id`, `Part`, and ten marker traits: `IdKey`, `GroupKey`, `StateKey`, `PrefKey`, `ContainerKey`, `AreaKey`, `TokenKey`, `NotificationKey`, `PeerKey`, `Message`; `open_enum!`, `messages!`, `message_root!`; `exhaustive::*` (45 view enums) | |
+| Names | `Id`, `Part`, and ten marker traits: `IdKey`, `GroupKey`, `StateKey`, `PrefKey`, `ContainerKey`, `AreaKey`, `TokenKey`, `NotificationKey`, `PeerKey`, `Message`; `#[open_enum]`, `#[messages]`, `message_root!`; `exhaustive::*` (45 view enums) | |
 | Text and locale | `strings`, `intl` (plural, date, list, number, `Catalog`), `text` (fonts, features), `Span` | |
 | Hosts and testing | `Harness` (40 methods), `Within`, `WebApp` (30), `web::host` (42 functions), `window::Window`, `mount`, `input::Input`, `remote::respond`, `export_app!` | |
 | Renderer internals | `damage`, `tiles`, `shape`, `soft`, `text::outline`, `text::sweep`, `web::op`, `paint::{Scene, PaintOp, Backend}`, `Frame`, `LayerFrame`, `Composite`, `LayerTransform`, `Work`, `TILE` | about 90 items |
@@ -117,7 +117,7 @@ the plumbing.
 **F9. Ten marker traits for one idea.** `IdKey`, `GroupKey`, `StateKey`,
 `PrefKey`, `ContainerKey`, `AreaKey`, `TokenKey`, `NotificationKey`,
 `PeerKey` are empty traits that say "this enum names a kind of thing";
-each needs its own `impl`. `open_enum!` generates an `exhaustive::*` view
+each needs its own `impl`. `#[open_enum]` generates an `exhaustive::*` view
 type for every enum (45), which is mostly noise in the docs.
 
 **F10. Component builders repeat their options.** `id`, `disabled`,
@@ -196,7 +196,7 @@ pub enum Binding<'b, T> {
 ```
 
 It is `Binding`, not `Model`, because `rx::Model` is the trait behind
-`model!`. When the component mounts, `cx.place(binding)` makes it a
+`#[derive(Model)]`. When the component mounts, `cx.place(binding)` makes it a
 `Bound` (the erased place components already used), so component bodies
 did not change: a split binding is a cell of the component's scope kept in
 step by two effects, and if the setter refuses a value (the getter does
@@ -445,8 +445,8 @@ save nothing.
 
 The `exhaustive` view types stay as they are: they are how an app, or a
 translator matching `KitMessageRef`, matches the kit's open enums
-exhaustively, which is their purpose. Views that `messages!` and
-`open_enum!` make for an app's own enums go unused and compile away.
+exhaustively, which is their purpose. Views that `#[messages]` and
+`#[open_enum]` make for an app's own enums go unused and compile away.
 
 ### 3.7 Kit: `Control`, `Disable` and looks (F10)
 
@@ -540,7 +540,7 @@ cx[note.title]                       // note.title: Part<Entry, FieldAt<Note, ..
 ```
 
 `Scratch`, the `Arena`, and the per-row allocation go; `cx.entry` works
-the same in a handler, a row or a rule. `model!` generates the cells
+the same in a handler, a row or a rule. `#[derive(Model)]` generates the cells
 struct with by-value fields, each a `Part` over a copy of the place (a
 reference plus a key; for nested models, the same with a longer path).
 
@@ -619,7 +619,7 @@ is optional and defaults to the path.
 **4. Generated code that stays small, and no closed root.** Each variant
 now gets its own English text, encoding, decoding, argument list, view
 type and part lookup, which grows compile time and binary size per
-message. `messages!` generates tables instead (one static table of
+message. `#[messages]` generates tables instead (one static table of
 templates per enum, and one generic function walking it), so a message
 costs a table row. `message_root!`, which must name every message enum in
 the app, is generated by a build script from the enums it finds (or
@@ -1004,7 +1004,7 @@ framework is never half-moved:
     harness paints a `Scene`, the web host frame commands for its own
     renderer, so they share no output type yet.
 12. **Localization at scale** (3.10): struct-variant messages,
-    table-driven `messages!`, staleness stamps and the schema lock files
+    table-driven `#[messages]`, staleness stamps and the schema lock files
     first (no file format change), then `translations!` files and the
     importer from today's resource files, then run-time catalogs with
     migrations recorded and applied when they load, the vendor exporter,
@@ -1028,7 +1028,7 @@ framework is never half-moved:
     other texts follow (`{ Tooltip: .. }`). Checked with rust-analyzer's
     rename on a probe crate: renaming the variant edits the language file's
     pattern, renaming the field edits `date:` there and leaves `d` and the
-    text alone. That took two fixes: `messages!` and `open_enum!` bound
+    text alone. That took two fixes: `#[messages]` and `#[open_enum]` bound
     struct fields in shorthand in their own expansions, which made the
     field's rename rewrite the declaration as `when: when`; they now bind
     `field: field`. `craft_ui_strings::to_translations(source, enum,
@@ -1036,7 +1036,7 @@ framework is never half-moved:
     shape (`Shape::{Unit, Tuple, Struct}`, from `__arity`/`__names`);
     `tests/translations.rs` compiles its output as written. `select!` and
     terms in the macro, and the runtime catalogs, are next.
-    *12c done 2026-12-04 (fix 5, layers 1 to 3):* `messages!` makes a const
+    *12c done 2026-12-04 (fix 5, layers 1 to 3):* `#[messages]` makes a const
     schema table (`Message::schema()`: each message's name, arity, field
     names, English and stamp, an FNV hash of the three). Layer 1: a
     `translations!` entry records the stamp it was made from
@@ -1064,7 +1064,7 @@ framework is never half-moved:
     target, the doc comment as a note; the schema now carries attributes
     and part templates) and read its work back as a catalog.
     `craft_ui_strings::message_root(src, name, with_kit)` writes the
-    root enum from the `messages!` enums it finds, for a build script to
+    root enum from the `#[messages]` enums it finds, for a build script to
     `include!`. Tests: `tests/catalogs.rs`, the strings crate's.
     *12e done 2026-12-04 (`select!` and terms):* a translation chooses by
     an argument's case with `select!(binding, She: "…", other: "…")`: a

@@ -24,6 +24,7 @@ use skrifa::MetadataProvider;
 use skrifa::raw::TableProvider;
 use skrifa::instance::{Location, Size as FontSize};
 use skrifa::outline::{DrawSettings, OutlinePen};
+use crate::open_enum;
 
 /// Inter (variable weight 100–900, Latin subset), the default UI font.
 /// SIL Open Font License 1.1; see `assets/fonts/Inter-LICENSE.txt`.
@@ -111,11 +112,11 @@ fn font_pieces(runs: &[(u32, u32, FontKey)], base: FontKey, start: usize, end: u
     pieces
 }
 
-crate::open_enum! {
 /// An OpenType feature a text turns on (CSS `font-variant-*`,
 /// `font-feature-settings`).
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FontFeature in font_feature_views {
+pub enum FontFeature {
     /// Figures of one width, for columns of numbers (`tnum`).
     TabularNums,
     /// Figures of their own widths (`pnum`).
@@ -143,7 +144,6 @@ pub enum FontFeature in font_feature_views {
     StylisticSet2,
     StylisticSet3,
     StylisticSet4,
-}
 }
 
 impl FontFeature {
@@ -1203,10 +1203,10 @@ pub(crate) struct TextBlock {
     shaped_wrap: RefCell<Option<(u32, TextWrap, f32)>>,
 }
 
-crate::open_enum! {
 /// How wrapping text chooses its lines (CSS `text-wrap`).
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TextWrap in text_wrap_views {
+pub enum TextWrap {
     /// As many words on each line as fit.
     Greedy,
     /// Lines of about equal width: the narrowest wrap that keeps the line
@@ -1215,7 +1215,6 @@ pub enum TextWrap in text_wrap_views {
     /// No short last line: words move down from the line before while the
     /// line count holds (`text-wrap: pretty`, for paragraphs).
     Pretty,
-}
 }
 
 /// A glyph placed by [`TextBlock::place`]: id and baseline position.

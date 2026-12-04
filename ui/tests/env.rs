@@ -62,7 +62,7 @@ fn the_kits_keys_follow_their_shorthands() {
     assert_eq!(app.text(Ids::Inner), "Translated");
 }
 
-craft_ui::messages! { enum Greeting in greeting_views { Hello => "Hello" } }
+#[messages] enum Greeting { #[text("Hello")] Hello }
 
 /// German words for [`Greeting`].
 struct German;

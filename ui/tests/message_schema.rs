@@ -5,12 +5,11 @@
 use craft_ui::name::Message;
 use craft_ui::strings::{Schema, lock, stale};
 
-craft_ui::messages! {
-    pub enum TaskMsg in task_msg_views {
-        Title => "Tasks",
-        DueOn { day: String } => "Due on {day}",
-        Open(u32) => "{0} open",
-    }
+#[craft_ui::messages]
+pub enum TaskMsg {
+    #[text("Tasks")] Title,
+    #[text("Due on {day}")] DueOn { day: String },
+    #[text("{0} open")] Open(u32),
 }
 
 const TITLE: u32 = craft_ui::strings::stamp("Tasks", 0, &[]);

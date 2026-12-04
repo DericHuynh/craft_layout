@@ -5,15 +5,14 @@ use craft_ui::language;
 use craft_ui::name::Message;
 use craft_ui::strings::{MessagePart, Strings, strip_isolates};
 
-craft_ui::messages! {
-    /// What a task list says.
-    pub enum TaskMsg in task_msg_views {
-        Title => "Tasks",
-        Due(String) => "Due {0}",
-        Open(u32) => "{0} open",
-        Assigned(String, u32) => "{0} has {1}",
-        Archive(u32) => "Archive {0}" { Tooltip: "Move {0} finished tasks to the archive", AccessKey: "A" },
-    }
+/// What a task list says.
+#[craft_ui::messages]
+pub enum TaskMsg {
+    #[text("Tasks")] Title,
+    #[text("Due {0}")] Due(String),
+    #[text("{0} open")] Open(u32),
+    #[text("{0} has {1}")] Assigned(String, u32),
+    #[text("Archive {0}", Tooltip = "Move {0} finished tasks to the archive", AccessKey = "A")] Archive(u32),
 }
 
 include!(concat!(env!("OUT_DIR"), "/strings.rs"));

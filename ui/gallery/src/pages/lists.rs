@@ -22,51 +22,49 @@ enum Ids {
 
 impl Names<kind::Id> for Ids {}
 
-craft_ui::messages! {
 /// What the Virtual list page says.
-pub enum ListsMsg in lists_msg_views {
-    Title => "Virtual list",
-    Subtitle => "Ten thousand rows; only those near the viewport exist. Rows measure themselves, and scrolling stays anchored.",
-    Ticket(String, Team) => "Ticket #{0} — {1}",
-    FilterHint => "Filter tickets, e.g. infra or 0042",
-    Filter => "Filter",
-    Matches(usize, u32) => "{0} of {1}",
-    Done => "Done",
-    Open => "Open",
-    Review => "Review",
-    Backlog => "Backlog",
-    Longer => "Has a longer description, so this row is taller than its neighbors and the list measures it.",
-    Teams => "Teams",
-    TeamsHint => "Sections, a search, arrows that move across sections and around the ends.",
-    Product => "Product",
-    Engineering => "Engineering",
-    Chosen => "Chosen",
-    NoneChosen => "No team chosen",
-    Files => "Files",
-    TableTitle => "Table",
-    TableHint => "Press a heading to sort; drag its edge to widen it; arrows move the selection.",
-    TicketColumn => "Ticket",
-    TeamColumn => "Team",
-    StatusColumn => "Status",
-    Tickets => "Tickets",
+#[messages]
+pub enum ListsMsg {
+    #[text("Virtual list")] Title,
+    #[text("Ten thousand rows; only those near the viewport exist. Rows measure themselves, and scrolling stays anchored.")] Subtitle,
+    #[text("Ticket #{0} — {1}")] Ticket(String, Team),
+    #[text("Filter tickets, e.g. infra or 0042")] FilterHint,
+    #[text("Filter")] Filter,
+    #[text("{0} of {1}")] Matches(usize, u32),
+    #[text("Done")] Done,
+    #[text("Open")] Open,
+    #[text("Review")] Review,
+    #[text("Backlog")] Backlog,
+    #[text("Has a longer description, so this row is taller than its neighbors and the list measures it.")] Longer,
+    #[text("Teams")] Teams,
+    #[text("Sections, a search, arrows that move across sections and around the ends.")] TeamsHint,
+    #[text("Product")] Product,
+    #[text("Engineering")] Engineering,
+    #[text("Chosen")] Chosen,
+    #[text("No team chosen")] NoneChosen,
+    #[text("Files")] Files,
+    #[text("Table")] TableTitle,
+    #[text("Press a heading to sort; drag its edge to widen it; arrows move the selection.")] TableHint,
+    #[text("Ticket")] TicketColumn,
+    #[text("Team")] TeamColumn,
+    #[text("Status")] StatusColumn,
+    #[text("Tickets")] Tickets,
     /// A ticket's number in the table.
-    Number(String) => "#{0}",
+    #[text("#{0}")] Number(String),
     /// A file's name, which is data.
-    File(String) => "{0}",
-    FilesHint => "Click or Enter opens a folder; Left and Right close and open it.",
-}
+    #[text("{0}")] File(String),
+    #[text("Click or Enter opens a folder; Left and Right close and open it.")] FilesHint,
 }
 
-craft_ui::messages! {
 /// The teams tickets belong to.
-pub enum Team in team_views {
-    Platform => "Platform",
-    Design => "Design",
-    Growth => "Growth",
-    Infra => "Infra",
-    Research => "Research",
-    Support => "Support",
-}
+#[messages]
+pub enum Team {
+    #[text("Platform")] Platform,
+    #[text("Design")] Design,
+    #[text("Growth")] Growth,
+    #[text("Infra")] Infra,
+    #[text("Research")] Research,
+    #[text("Support")] Support,
 }
 
 use ListsMsg as M;

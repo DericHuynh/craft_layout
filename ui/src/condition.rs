@@ -41,6 +41,7 @@ use alloc::rc::Rc;
 use crate::a11y::State;
 use crate::name::{Names, kind, NameId};
 use core::cell::RefCell;
+use crate::open_enum;
 
 /// When a style applies: a state, a preference, a container's size, a
 /// layout fact, or these combined (`&`, `|`, `!`).
@@ -149,12 +150,12 @@ impl From<Fact> for Condition {
     }
 }
 
-crate::open_enum! {
 /// What the solved layout says about an element (`craft_layout::LayoutFacts`),
 /// as conditions: kept after each layout with its bounds, under the same
 /// depth rule, so a style that changes them settles or is reported.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Fact in fact_views {
+pub enum Fact {
     /// Its content reaches outside its padded box across (`true`) or down.
     Overflowing(bool),
     /// In a wrap container, on a line after the first.
@@ -163,7 +164,6 @@ pub enum Fact in fact_views {
     LastInLine,
     /// On wrap line `n` (from 0).
     Line(u32),
-}
 }
 
 impl From<ContainerQuery> for Condition {
@@ -342,18 +342,17 @@ struct PrefSlot {
     on: Rc<core::cell::Cell<bool>>,
 }
 
-crate::open_enum! {
 /// The kit's preferences, set by the host (on the web, from media
 /// queries): conditions for `.when(env::Pref(key), ..)`.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Pref in pref_views {
+pub enum Pref {
     Dark,
     ReducedMotion,
     HighContrast,
     /// The pointer is a finger, not a mouse.
     CoarsePointer,
     Print,
-}
 }
 
 impl Names<kind::Pref> for Pref {}

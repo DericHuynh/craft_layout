@@ -1,12 +1,10 @@
 //! Models and aspects, and panics in rules.
 
-use craft_reactive::{model, root};
+use craft_reactive::{Model, root};
 use std::cell::Cell;
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct App: AppCells { pub title: String, pub count: u32, pub tags: Vec<String> }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct App { pub title: String, pub count: u32, pub tags: Vec<String> }
 
 fn app() -> App { App { title: "Tasks".into(), count: 0, tags: vec![] } }
 
@@ -60,15 +58,11 @@ fn a_rule_that_panics_keeps_its_value_and_runs_again() {
     });
 }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Editor: EditorCells { pub wrap: bool, pub size: u32, pub font: String }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Editor { pub wrap: bool, pub size: u32, pub font: String }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Doc: DocCells { pub title: String, #[model] pub editor: Editor, pub saved: u32 }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Doc { pub title: String, #[model] pub editor: Editor, pub saved: u32 }
 
 /// Nested models: a reader of `doc.editor.wrap` runs again for writes to
 /// that field and to the editor or document as a whole, and for nothing
@@ -103,10 +97,8 @@ fn a_nested_field_is_tracked_alone() {
     });
 }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Note: NoteCells { pub title: String, pub body: String, #[model] pub style: Editor }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Note { pub title: String, pub body: String, #[model] pub style: Editor }
 
 fn note(title: &str) -> Note { Note { title: title.into(), body: String::new(), style: Editor { wrap: true, size: 14, font: "Inter".into() } } }
 
@@ -194,10 +186,8 @@ fn an_entry_s_cells_are_made_once_and_asked_for_anywhere() {
     });
 }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Sound: SoundCells, SoundFields { pub enabled: bool, pub volume: f32, pub name: String, #[model] pub editor: Editor }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Sound { pub enabled: bool, pub volume: f32, pub name: String, #[model] pub editor: Editor }
 
 /// Several fields borrowed mutably at once, checked by the compiler as a
 /// struct's fields are: only the fields written through are marked, a

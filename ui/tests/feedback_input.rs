@@ -136,11 +136,10 @@ fn row47_names_in_any_script_find_a_font() {
     assert_eq!(missing, 0, "every character found a font: {} glyphs drawn", scene.glyphs.len());
 }
 
-craft_ui::messages! {
-    /// A game's messages.
-    enum Game in game_views {
-        Joined(String, u32) => "{0} joined the game ({1} players)",
-    }
+/// A game's messages.
+#[messages]
+enum Game {
+    #[text("{0} joined the game ({1} players)")] Joined(String, u32),
 }
 
 /// French: the player count comes first, the name after; plural by count.

@@ -11,14 +11,13 @@ use craft_ui::strings::{self, MessagePart, Strings};
 enum Ids { A, B, C }
 impl Names<kind::Id> for Ids {}
 
-craft_ui::messages! {
-    /// What a task list says.
-    pub enum TaskMsg in task_msg_views {
-        Title => "Tasks",
-        Due(Date) => "Due {0}",
-        Open(Quantity) => "{0} open",
-        Archive => "Archive",
-    }
+/// What a task list says.
+#[messages]
+pub enum TaskMsg {
+    #[text("Tasks")] Title,
+    #[text("Due {0}")] Due(Date),
+    #[text("{0} open")] Open(Quantity),
+    #[text("Archive")] Archive,
 }
 
 #[test]
@@ -159,12 +158,11 @@ fn a_negotiated_chain_falls_back_message_by_message() {
     assert_eq!(chain.text(&TaskMsg::Title), "Tasks");
 }
 
-craft_ui::messages! {
-    /// A toolbar's words: some with a tooltip and an access key beside the value.
-    pub enum ToolMsg in tool_msg_views {
-        Save(String) => "Save {0}" { Tooltip: "Save {0} to disk", AccessKey: "S" },
-        Close => "Close",
-    }
+/// A toolbar's words: some with a tooltip and an access key beside the value.
+#[messages]
+pub enum ToolMsg {
+    #[text("Save {0}", Tooltip = "Save {0} to disk", AccessKey = "S")] Save(String),
+    #[text("Close")] Close,
 }
 
 /// German for the toolbar: every text of each message it has.

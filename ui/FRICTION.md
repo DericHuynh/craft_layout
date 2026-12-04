@@ -75,7 +75,7 @@ resize, undo. About 620 lines.
     and the delta since the press; it keeps the press from starting a drag
     on the elements around.
 15. **Icon buttons:** `Button::icon_only(icon, message)`.
-16. **Messages passed on twice:** `#[derive(Copy)]` on a `messages!` enum
+16. **Messages passed on twice:** `#[derive(Copy)]` on a `#[messages]` enum
     whose arguments are `Copy` (documented on the macro).
 17. **A page is one line:** the gallery's `pages!` list in `app.rs` makes
     the `Page` enum, its titles (`PageTitle`), icons and views, and the

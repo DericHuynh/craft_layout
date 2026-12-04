@@ -8,12 +8,13 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::open_enum;
 
 
-crate::open_enum! {
 /// A duration token.
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Motion in motion_views {
+pub enum Motion {
     /// No motion.
     Instant,
     /// Small state changes: hover, press, a popover's fade.
@@ -29,7 +30,6 @@ pub enum Motion in motion_views {
     ToastExit,
     /// The wait before a tooltip shows (a delay, not motion).
     TooltipDelay,
-}
 }
 
 impl crate::name::Names<crate::name::kind::Token<f64>> for Motion {}

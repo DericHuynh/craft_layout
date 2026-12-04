@@ -45,7 +45,7 @@ copies the model is ceremony that goes stale. craft_ui's guidance is a
 ladder; each step only where the one below is not enough:
 
 1. **Local UI state** in the component's own scope (a draft, an open menu).
-2. **Feature stores**: a `model!` struct of cells with action methods and
+2. **Feature stores**: a `#[derive(Model)]` struct of cells with action methods and
    derives, at app or route scope, passed in the explicit `Deps`; the
    actions are its only writers. Most screens bind to these directly.
 3. **A query cache for server state**: keyed resources with staleness,
@@ -89,7 +89,7 @@ freeing their elements. Since then: every handler kind, reactive style
 (`style_with`) and focus; the simulation's redesigns adopted (handlers,
 effects and task completions run in their own scope's `Ui<'b>`; one
 `keyed` primitive whose rows get `Row { cx, item }`, with `when`, `show`
-and `each` on it; ViewModels can be one `model!` cell); the root's tasks
+and `each` on it; ViewModels can be one model cell); the root's tasks
 polled in `app::settle` (`Cx::poll_delivered`). The `Row` argument works
 around a rustc limitation that neither Polonius nor an explicit closure
 binder lifts (`ui/mvvm-sim/FINDINGS.md` (removed; in git at 87c30e7)). Then: hover, focus and
@@ -115,7 +115,7 @@ recipe, clicks, disabled blocks clicks and is announced). Recipes are the
 kit's until the new API has a way to install one for a subtree. Then
 `Label`, `Kbd`, `Tag`, `Separator` (each the same size and text as the old
 one, side by side). Then
-`Checkbox` bound to any writable cell (an input or a `model!` field; the
+`Checkbox` bound to any writable cell (an input or a model's field; the
 same size as the old one, toggles, announced checked, disabled blocks it),
 with an `icon` element (`IconKey` paths through `graph.set_icon`). Then
 `Switch` (same size as the old one) and `RadioGroup<V>` over a cell of
@@ -692,7 +692,7 @@ bound caret.
 number field's draft text, toasts (already a handle, `Toasts`), the
 context menu's point (opened from outside it sits at the area's corner).
 
-**Binding to a model's fields:** declare the app's state with `model!`
+**Binding to a model's fields:** declare the app's state with `#[derive(Model)]`
 (re-exported as `craft_ui::rx::model`) and make it with `cx.model(value)`:
 each field is then a handle, written with field syntax.
 `Dialog::new(model.settings)`, `DropdownMenu::new().open(model.menu)`;
@@ -730,7 +730,7 @@ The gallery's Design page (a canvas editor) logged what got in the way in
   not passed on, so a frame around a dragged shape does not drag too.
 - **Icon buttons:** `Button::icon_only(IconName::Undo, Msg::Undo)`, named
   by the message.
-- **Messages passed on twice:** a `messages!` enum whose arguments are all
+- **Messages passed on twice:** a `#[messages]` enum whose arguments are all
   `Copy` may say `#[derive(Copy)]`.
 - **Reading a field that never changes:** a row reads it at build
   (`let kind = cx[s.kind];`), outside any rule, so nothing tracks it.

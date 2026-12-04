@@ -11,7 +11,7 @@
 //! - effects: `apply` runs at most once per transaction, and after each
 //!   transaction holds the from-scratch value.
 
-use craft_reactive::{model, root, Cx, Derived, Input};
+use craft_reactive::{Model, root, Cx, Derived, Input};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -295,10 +295,8 @@ fn effects_apply_once_per_transaction_with_consistent_values() {
     }
 }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Rec: RecCells { pub a: i64, pub b: i64, pub c: i64 }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Rec { pub a: i64, pub b: i64, pub c: i64 }
 
 /// Aspects: rules read random fields of models; a field write re-runs only
 /// readers of that field; a whole-value write, readers of any field.
@@ -359,15 +357,11 @@ fn field_reads_are_consistent_and_minimal() {
     }
 }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Pair: PairCells { pub x: i64, pub y: i64 }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Pair { pub x: i64, pub y: i64 }
 
-model! {
-    #[derive(PartialEq, Clone, Debug)]
-    pub struct Nest: NestCells { pub a: i64, #[model] pub p: Pair, pub b: i64, #[model] pub q: Pair }
-}
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Nest { pub a: i64, #[model] pub p: Pair, pub b: i64, #[model] pub q: Pair }
 
 /// Nested models: leaves are a, p.x, p.y, b, q.x, q.y. Readers read leaves
 /// or a nested model whole; writes go to a leaf, a nested model whole, or

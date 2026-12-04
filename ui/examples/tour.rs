@@ -8,12 +8,12 @@
 //!
 //! | Area | Where |
 //! |---|---|
-//! | Words: messages, arguments, plurals, selects, terms, parts, `ALL` | `M`, `Prio`, `Duty` (`messages!`), `Prio::ALL` |
+//! | Words: messages, arguments, plurals, selects, terms, parts, `ALL` | `M`, `Prio`, `Duty` (`#[messages]`), `Prio::ALL` |
 //! | Translations, language packs, the kit's German, foreign enums | `GermanM`, `GermanPrio`, `German` (`language_pack!`), `messages_for!` |
-//! | Names: ids, groups, peers, containers, preferences, actions | `names!` (`Ids`, `Card`, `Hint`, `Pane`, `Density`, `Act`) |
+//! | Names: ids, groups, peers, containers, preferences, actions | `#[name(..)]` (`Ids`, `Card`, `Hint`, `Pane`, `Density`, `Act`) |
 //! | Actions and keys | `Act` (`Action`, `NamedAction`), `keymap::bind/rebind`, `Element::shortcut`, `cx.enable` |
 //! | State | `cx.input`, `cx.derive`, `cx.derive_in_place`, `cx.effect`, `cx.transaction`, `cx.set`, `cx.which`, `HostCell`, `Binding::split`, `lens` |
-//! | Models | `Task`, `Owner` (`model!`, nested `#[model]`), `cx.model`, `cx.entry`, field handles |
+//! | Models | `Task`, `Owner` (`#[derive(Model)]`, nested `#[model]`), `cx.model`, `cx.entry`, field handles |
 //! | Collections and queries | `cx.keyed`, `insert/remove/get/iter/len`, `filter`, `sort_by`, `select`, `partition`, `count`, `sum`, `distinct`, `group_by`, `window`, `first`, `map`, `join`, `rows` |
 //! | Views and regions | `column/row/div/grid`, tuple `children`, `spacer`, `label`, `text`, `text_of`, `show`, `switch`, `for_each`, `for_each_in`, `id_scope`, `portal`, `view` |
 //! | Styling | Tailwind names, `px`, `relative`, tokens, gradients, `.style(recipe)`, `.when(..)` with `State`, groups, peers, containers, preferences, `transition` |
@@ -29,87 +29,92 @@ use craft_ui::prelude::*;
 use craft_ui::rx::components::*;
 use craft_ui::rx::NamedAction;
 use craft_ui::a11y::Role;
+use craft_reactive::Model;
 
 // --- Words ------------------------------------------------------------------------
 
-craft_ui::messages! {
 /// Every word the app shows. English is here; other languages are
 /// `translations!`, checked against these when they compile.
-pub enum M in m_views {
-    Workspace => "Workspace",
+#[messages]
+pub enum M {
+    #[text("Workspace")] Workspace,
     /// How many tasks are open: translations choose a plural form.
-    Open { count: usize } => "{count} open",
+    #[text("{count} open")] Open { count: usize },
     /// Who did what: `role` chooses the wording (a select).
-    Assigned { who: String, role: Duty } => "{who} is the {role}",
-    NewTask => "New task",
+    #[text("{who} is the {role}")] Assigned { who: String, role: Duty },
+    #[text("New task")] NewTask,
     /// With a tooltip of its own: a message part.
-    Save => "Save" { Tooltip: "Save the workspace" },
-    Title => "Title",
-    Priority => "Priority",
-    Done => "Done",
-    Tasks => "Tasks",
-    Board => "Board",
-    Settings => "Settings",
-    Search => "Search",
-    Commands => "Commands",
-    CloseAll => "Close every task",
-    Volume => "Volume",
-    Theme => "Dark theme",
-    Compact => "Compact rows",
-    Pick => "Pick",
-    Picked => "Picked",
-    Note => "Note",
-    Saved => "Saved",
-    Empty => "Nothing here",
-    Profile => "Profile",
-    Points => "Points by priority",
-    Funnel => "Funnel",
-    Code => "Code",
-    Due => "Due",
-    Start => "Start",
-    Color => "Color",
-    Slides => "Slides",
-    Rate => "Rating",
-    Steps => "Steps",
-    One => "One",
-    Two => "Two",
-    Three => "Three",
-    More => "More",
-    Delete => "Delete?",
-    Filters => "Filters",
-    Panel => "Panel",
-    Files => "Files",
-    Tree => "Tree",
-    Pages => "Pages",
-    Status => "Status",
-    Ready => "Ready",
-    Details => "Details",
-    Home => "Home",
-    Edit => "Edit",
-    Copy => "Copy",
-    Paste => "Paste",
-    Hidden => "Hidden",
-    Drop => "Drop here",
-    Dropped(usize) => "{0} dropped",
-    Scrolled => "Scrolled",
-    Focused => "Focused",
-    Region => "Region",
-}
+    #[text("Save", Tooltip = "Save the workspace")] Save,
+    #[text("Title")] Title,
+    #[text("Priority")] Priority,
+    #[text("Done")] Done,
+    #[text("Tasks")] Tasks,
+    #[text("Board")] Board,
+    #[text("Settings")] Settings,
+    #[text("Search")] Search,
+    #[text("Commands")] Commands,
+    #[text("Close every task")] CloseAll,
+    #[text("Volume")] Volume,
+    #[text("Dark theme")] Theme,
+    #[text("Compact rows")] Compact,
+    #[text("Pick")] Pick,
+    #[text("Picked")] Picked,
+    #[text("Note")] Note,
+    #[text("Saved")] Saved,
+    #[text("Nothing here")] Empty,
+    #[text("Profile")] Profile,
+    #[text("Points by priority")] Points,
+    #[text("Funnel")] Funnel,
+    #[text("Code")] Code,
+    #[text("Due")] Due,
+    #[text("Start")] Start,
+    #[text("Color")] Color,
+    #[text("Slides")] Slides,
+    #[text("Rating")] Rate,
+    #[text("Steps")] Steps,
+    #[text("One")] One,
+    #[text("Two")] Two,
+    #[text("Three")] Three,
+    #[text("More")] More,
+    #[text("Delete?")] Delete,
+    #[text("Filters")] Filters,
+    #[text("Panel")] Panel,
+    #[text("Files")] Files,
+    #[text("Tree")] Tree,
+    #[text("Pages")] Pages,
+    #[text("Status")] Status,
+    #[text("Ready")] Ready,
+    #[text("Details")] Details,
+    #[text("Home")] Home,
+    #[text("Edit")] Edit,
+    #[text("Copy")] Copy,
+    #[text("Paste")] Paste,
+    #[text("Hidden")] Hidden,
+    #[text("Drop here")] Drop,
+    #[text("{0} dropped")] Dropped(usize),
+    #[text("Scrolled")] Scrolled,
+    #[text("Focused")] Focused,
+    #[text("Region")] Region,
 }
 
-craft_ui::messages! {
 /// A task's priority: a message enum is also a plain value.
-pub enum Prio in prio_views { Low => "Low", High => "High", Urgent => "Urgent" }
+#[messages]
+pub enum Prio {
+    #[text("Low")] Low,
+    #[text("High")] High,
+    #[text("Urgent")] Urgent,
 }
 
-craft_ui::messages! {
 /// A duty, chosen by `select!` in a translation.
-pub enum Duty in duty_views { Owner => "owner", Reviewer => "reviewer" }
+#[messages]
+pub enum Duty {
+    #[text("owner")] Owner,
+    #[text("reviewer")] Reviewer,
 }
 
 /// Another crate's enum (a backend's), shown through a message enum.
 mod backend { #[derive(Clone, Copy, PartialEq, Debug)] pub enum Health { Ok, Degraded } }
-craft_ui::messages! { pub enum HealthMsg in health_views { Ok => "Healthy", Degraded => "Degraded" } }
+#[messages] pub enum HealthMsg { #[text("Healthy")] Ok, #[text("Degraded")] Degraded }
 craft_ui::messages_for! { backend::Health => HealthMsg { Ok, Degraded } }
 
 craft_ui::translations! { pub GermanM for M as "de" {
@@ -181,22 +186,31 @@ craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanRole, GermanH
 
 // --- Names --------------------------------------------------------------------------
 
-// Every name is an enum value, never a string; `names!` gives each the
+// Every name is an enum value, never a string; `#[name(..)]` gives each the
 // derives and the impl its kind needs.
-craft_ui::names! {
-    /// Element ids, found by tests, scripts and assistive technology.
-    Id: enum Ids { Count, New, Draft, Table, Palette, Section(u8), Row(u32), Hover, Wheel, Dropzone, Probe, Scoped, Badge, Pinned, Toast, Echo, Value, Region }
-    /// A group: its children style themselves by its state.
-    Group: enum Card { Task }
-    /// A peer: a later sibling styles itself by its state.
-    Peer: enum Hint { Title }
-    /// A container: its children style themselves by its size.
-    Container: enum Pane { Main }
-    /// An app's own preference, per subtree.
-    Pref: enum Density { Compact }
-    /// What keys, buttons, menu items and commands do: one declaration.
-    Action: enum Act { NewTask, Commands, Save }
-}
+/// Element ids, found by tests, scripts and assistive technology.
+#[name(Id)]
+enum Ids { Count, New, Draft, Table, Palette, Section(u8), Row(u32), Hover, Wheel, Dropzone, Probe, Scoped, Badge, Pinned, Toast, Echo, Value, Region }
+
+/// A group: its children style themselves by its state.
+#[name(Group)]
+enum Card { Task }
+
+/// A peer: a later sibling styles itself by its state.
+#[name(Peer)]
+enum Hint { Title }
+
+/// A container: its children style themselves by its size.
+#[name(Container)]
+enum Pane { Main }
+
+/// An app's own preference, per subtree.
+#[name(Pref)]
+enum Density { Compact }
+
+/// What keys, buttons, menu items and commands do: one declaration.
+#[name(Action)]
+enum Act { NewTask, Commands, Save }
 
 /// Each action names itself, so what is made from it shows its words.
 impl NamedAction for Act {
@@ -214,18 +228,14 @@ impl env::EnvKey for Accent { type Value = &'static str; fn default() -> &'stati
 
 // --- Data ---------------------------------------------------------------------------
 
-craft_reactive::model! {
-    /// A task's owner: a model nested in another.
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Owner: OwnerCells { pub name: String, pub role: Duty }
-}
+/// A task's owner: a model nested in another.
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Owner { pub name: String, pub role: Duty }
 
-craft_reactive::model! {
-    /// A task: each field is a handle of its own, so a rule reading the
-    /// title does not run for a change of `done`.
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Task: TaskCells { pub title: String, pub prio: Prio, pub points: u32, pub done: bool, #[model] pub owner: Owner }
-}
+/// A task: each field is a handle of its own, so a rule reading the
+/// title does not run for a change of `done`.
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Task { pub title: String, pub prio: Prio, pub points: u32, pub done: bool, #[model] pub owner: Owner }
 
 /// A priority's place, for sorting and grouping (a message enum is not
 /// ordered; `Prio::ALL` lists a fieldless one's values in order).

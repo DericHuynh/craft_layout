@@ -2,18 +2,18 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::open_enum;
 
 
-crate::open_enum! {
 /// A component size.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Size in size_views {
+pub enum Size {
     XSmall,
     Small,
     #[default]
     Medium,
     Large,
-}
 }
 
 impl Size {

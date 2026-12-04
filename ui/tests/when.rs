@@ -8,10 +8,9 @@ use craft_ui::prelude::*;
 enum Ids { Box, Other }
 impl Names<kind::Id> for Ids {}
 
-craft_ui::open_enum! {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    enum Density in density_views { Compact }
-}
+#[craft_ui::open_enum]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Density { Compact }
 impl Names<kind::Pref> for Density {}
 
 fn height(app: &Harness) -> f32 { app.bounds(Ids::Box).height }

@@ -4,7 +4,7 @@
 //!
 //! | library          | a value          | a struct's fields             | a reader            | eager observer    | transaction        |
 //! |------------------|------------------|-------------------------------|---------------------|-------------------|--------------------|
-//! | craft_reactive   | `cx.input`       | `model!` cells (`cx[m.a]`)    | `cx.derive`         | `cx.effect`       | `cx.transaction`   |
+//! | craft_reactive   | `cx.input`       | `Model` cells (`cx[m.a]`)     | `cx.derive`         | `cx.effect`       | `cx.transaction`   |
 //! | reactive_graph   | `RwSignal`       | `RwSignal<Model>` (coarse)    | `Memo`              | `ImmediateEffect` | `effect::batch`    |
 //! | reactive_stores  | `RwSignal`       | `Store<Model>` (`store.a()`)  | `Memo`              | `ImmediateEffect` | `effect::batch`    |
 //! | dioxus-stores    | `Signal`         | `Store<Model>` (`store.a()`)  | `Memo`              | none synchronous  | none               |
@@ -14,11 +14,10 @@
 //! stores does, and shows what stores add.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use craft_reactive::Model;
 
-craft_reactive::model! {
-    #[derive(Clone, PartialEq, Debug, Default)]
-    pub struct CraftModel: CraftModelCells { pub a: u64, pub b: u64 }
-}
+#[derive(Clone, PartialEq, Debug, Default, Model)]
+pub struct CraftModel { pub a: u64, pub b: u64 }
 
 #[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)]
 pub struct LeptosModel { pub a: u64, pub b: u64 }
@@ -46,10 +45,10 @@ pub fn dioxus_dom() -> dioxus_core::VirtualDom {
 }
 
 // Four levels of nesting, each level with a sibling field beside the next.
-craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL4: CraftL4Cells { pub x: u64, pub y: u64 } }
-craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL3: CraftL3Cells { #[model] pub l4: CraftL4, pub z: u64 } }
-craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL2: CraftL2Cells { #[model] pub l3: CraftL3, pub w: u64 } }
-craft_reactive::model! { #[derive(Clone, PartialEq, Debug, Default)] pub struct CraftL1: CraftL1Cells { #[model] pub l2: CraftL2, pub v: u64 } }
+#[derive(Clone, PartialEq, Debug, Default, Model)] pub struct CraftL4 { pub x: u64, pub y: u64 }
+#[derive(Clone, PartialEq, Debug, Default, Model)] pub struct CraftL3 { #[model] pub l4: CraftL4, pub z: u64 }
+#[derive(Clone, PartialEq, Debug, Default, Model)] pub struct CraftL2 { #[model] pub l3: CraftL3, pub w: u64 }
+#[derive(Clone, PartialEq, Debug, Default, Model)] pub struct CraftL1 { #[model] pub l2: CraftL2, pub v: u64 }
 
 #[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)] pub struct LeptosL4 { pub x: u64, pub y: u64 }
 #[derive(Clone, PartialEq, Debug, Default, reactive_stores::Store)] pub struct LeptosL3 { pub l4: LeptosL4, pub z: u64 }

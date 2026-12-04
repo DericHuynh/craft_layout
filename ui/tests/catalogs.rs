@@ -4,14 +4,13 @@
 use craft_ui::prelude::*;
 use craft_ui::strings::{Catalog, MessagePart, Strings, strip_isolates};
 
-craft_ui::messages! {
-    pub enum TaskMsg in task_msg_views {
-        Title => "Tasks",
-        /// When a task is due: shown beside it.
-        DueOn { day: String } => "Due on {day}",
-        Open(u32) => "{0} tasks left",
-        Save => "Save" { Tooltip: "Save the document" },
-    }
+#[messages]
+pub enum TaskMsg {
+    #[text("Tasks")] Title,
+    /// When a task is due: shown beside it.
+    #[text("Due on {day}")] DueOn { day: String },
+    #[text("{0} tasks left")] Open(u32),
+    #[text("Save", Tooltip = "Save the document")] Save,
 }
 
 fn shown(catalog: &Catalog<TaskMsg>, message: &TaskMsg) -> String { strip_isolates(&catalog.text(message)).0 }
@@ -74,14 +73,18 @@ fn a_vendor_gets_xliff_and_its_work_comes_back_as_a_catalog() {
 }
 
 
-craft_ui::messages! {
 /// Who an invitation came from.
-pub enum Inviter in inviter_views { She => "she", He => "he", They => "they" }
+#[messages]
+pub enum Inviter {
+    #[text("she")] She,
+    #[text("he")] He,
+    #[text("they")] They,
 }
 
-craft_ui::messages! {
 /// A message choosing by a case in its catalogs.
-pub enum Invite in invite_views { Invited { pronoun: Inviter } => "You were invited" }
+#[messages]
+pub enum Invite {
+    #[text("You were invited")] Invited { pronoun: Inviter },
 }
 
 #[test]

@@ -5,6 +5,7 @@
 use crate::alloc_prelude::*;
 
 use super::alert::AlertVariant;
+use crate::open_enum;
 
 
 
@@ -16,17 +17,16 @@ use super::alert::AlertVariant;
 
 
 
-crate::open_enum! {
 /// Where a toast is in its life.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ToastTransitionStatus in toast_transition_status_views {
+pub enum ToastTransitionStatus {
     /// Just added: entering.
     #[default]
     Starting,
     Present,
     /// Closing, mounted until its exit has run.
     Ending,
-}
 }
 
 /// A message to show.

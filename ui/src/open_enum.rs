@@ -1,4 +1,4 @@
-//! `open_enum!`: a public enum that can grow, with views for matching it
+//! `#[open_enum]`: a public enum that can grow, with views for matching it
 //! exhaustively.
 //!
 //! The kit's public enums that apps match on and that will gain variants
@@ -28,26 +28,27 @@
 //! The declaration names a hidden module for the views:
 //!
 //! ```ignore
-//! open_enum! {
-//!     /// What an element is.
-//!     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-//!     pub enum Role in role_views { Button, Link, Heading(u8) }
-//! }
+//! /// What an element is.
+//! #[open_enum]
+//! #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+//! pub enum Role { Button, Link, Heading(u8) }
 //! ```
 //!
-//! emits `Role` (`#[non_exhaustive]`), `role_views::Owned` (the same enum,
+//! makes `Role` `#[non_exhaustive]` and adds `role_views::Owned` (the same enum,
 //! exhaustive), `role_views::Ref<'_>` (borrowing each field), and
 //! `Role::into_exhaustive`, `Role::as_exhaustive` and the `From` impls in
 //! both directions. Each conversion is a `match` written by the macro, so
 //! the views can't drift from the enum.
 
-/// Declare a public, growable enum with exhaustive views (see the module
-/// docs). Unit, tuple (up to eight fields) and struct variants are allowed.
+/// What `#[open_enum]` makes of an enum (see the module docs): an
+/// implementation detail of the attribute. Unit, tuple (up to eight fields)
+/// and struct variants are allowed.
+#[doc(hidden)]
 #[macro_export]
-macro_rules! open_enum {
+macro_rules! __open_enum {
     (
         $(#[$meta:meta])*
-        $vis:vis enum $name:ident in $views:ident $(with $cases:ident)? {
+        $vis:vis enum $name:ident in $views:ident {
             $(
                 $(#[$vmeta:meta])*
                 $variant:ident
@@ -65,7 +66,7 @@ macro_rules! open_enum {
             ),*
         }
 
-        /// Exhaustive views of the enum of the same name (see `open_enum!`):
+        /// Exhaustive views of the enum of the same name (see `#[open_enum]`):
         /// exempt from semver.
         #[doc(hidden)]
         $vis mod $views {
@@ -94,13 +95,12 @@ macro_rules! open_enum {
                 __Never(::core::marker::PhantomData<&'a ()>, ::core::convert::Infallible),
             }
 
-            $crate::__open_enum_cases!([$($cases)?] $name; $($variant),*);
         }
 
         $crate::__open_enum_all!(@go $name; []; $( [$variant $( ( $($tty),* ) )? $( { $($fname),* } )?] )*);
 
         impl $name {
-            /// This value as the exhaustive view (see `open_enum!`).
+            /// This value as the exhaustive view (see `#[open_enum]`).
             #[inline]
             pub fn into_exhaustive(self) -> $views::Owned {
                 $crate::__open_enum_match!(@go self; [$name] [$views::Owned]; []; $( [$variant $( ( $($tty),* ) )? $( { $($fname),* } )?] )*)
@@ -129,18 +129,7 @@ macro_rules! open_enum {
     };
 }
 
-/// What `with cases` adds to an `open_enum!`: nothing now (kept so the
-/// syntax still parses).
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __open_enum_cases {
-    ([] $($rest:tt)*) => {};
-    // `with cases` once made a struct of a case per variant for the old
-    // view's `switch`; the new one (`rx::switch`) takes cases by key.
-    ([cases] $name:ident; $($variant:ident),*) => {};
-}
-
-/// `ALL` for an `open_enum!` whose values have no fields: every value, in
+/// `ALL` for an `#[open_enum]` whose values have no fields: every value, in
 /// declaration order (`Select::new(prio).items(Prio::ALL)`). An enum with
 /// a field in any value gets none.
 #[doc(hidden)]
@@ -159,7 +148,7 @@ macro_rules! __open_enum_all {
     (@go $name:ident; [$($unit:ident)*]; [$v:ident $($fields:tt)+] $($rest:tt)*) => {};
 }
 
-/// The `match` behind `open_enum!`'s conversions: one arm per variant,
+/// The `match` behind `#[open_enum]`'s conversions: one arm per variant,
 /// mapping each to the same variant of the other type with its fields.
 #[doc(hidden)]
 #[macro_export]
@@ -192,16 +181,17 @@ macro_rules! __open_enum_match {
 
 #[cfg(test)]
 mod tests {
-    crate::open_enum! {
-        /// A test enum with every kind of variant.
-        #[derive(Clone, Debug, Default, PartialEq)]
-        pub enum Sample in sample_views with cases {
-            #[default]
-            Unit,
-            One(u8),
-            Two(char, f32),
-            Named { width: f32, label: &'static str },
-        }
+    use crate::open_enum;
+
+    /// A test enum with every kind of variant.
+    #[open_enum]
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub enum Sample {
+        #[default]
+        Unit,
+        One(u8),
+        Two(char, f32),
+        Named { width: f32, label: &'static str },
     }
 
     #[test]

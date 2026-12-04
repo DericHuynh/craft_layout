@@ -11,13 +11,14 @@ use crate::alloc_prelude::*;
 
 use crate::style::{Color};
 use crate::theme::colors;
+use crate::open_enum;
 
 
 
-crate::open_enum! {
 /// A button's color scheme.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ButtonVariant in button_variant_views {
+pub enum ButtonVariant {
     Primary,
     #[default]
     Secondary,
@@ -28,7 +29,6 @@ pub enum ButtonVariant in button_variant_views {
     Ghost,
     Link,
     Text,
-}
 }
 
 impl ButtonVariant {

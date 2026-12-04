@@ -1,0 +1,15 @@
+[package]
+name = "craft_macros"
+description = "Derives and attributes for craft_reactive and craft_ui: #[derive(Model)], #[open_enum], #[messages], #[name(..)]"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = "2"

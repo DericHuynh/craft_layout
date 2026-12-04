@@ -11,8 +11,8 @@
 //! | Part | What it is | Features |
 //! |---|---|---|
 //! | Words | `M`, `Prio`, `Stage`, `Duty`, `German` | messages, arguments, plurals, selects, terms, parts, `ALL`, translations, `language_pack!`, `messages_for!`, `Text::spans` |
-//! | Names | `names!` | ids, groups, peers, containers, preferences, actions (`NamedAction`, `keymap`, `cx.enable`, `shortcut`, `run_action`) |
-//! | Data | `Issue`, `Person`, `Tracker` | `model!` (nested, fields struct), `keyed`, entries, field handles, `lens`, `write_fields`, transactions, effects, `which` |
+//! | Names | `#[name(..)]` | ids, groups, peers, containers, preferences, actions (`NamedAction`, `keymap`, `cx.enable`, `shortcut`, `run_action`) |
+//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, `write_fields`, transactions, effects, `which` |
 //! | Queries | `Tracker::insights` | `filter`, `sort_by`, `select`, `partition`, `count`, `sum`, `distinct`, `group_by`, `window`, `first`, `map`, `join`, `rows`, `family`, `filter_map`, `project`, `derive_in_place`, `writable`, `untracked` |
 //! | Server | `Server`, `Tracker::detail` | `resource`, `optimistic`, `action`, `loading`, `catch`, `task`, `enter`, `HostCell`, `Shared` |
 //! | Shell | `shell` | title bar, menu bar, sidebar, resizable panes, status bar, palette, toasts, window open/close requests |
@@ -31,127 +31,136 @@ use craft_ui::prelude::*;
 use craft_ui::rx::components::*;
 use craft_ui::rx::{NamedAction, Shared};
 use craft_ui::tasks::sleep;
+use craft_ui::rx::Model;
 
 // --- Words -----------------------------------------------------------------------
 
-craft_ui::messages! {
 /// Everything Triage says, in English; `GermanM` is checked against it.
-pub enum M in m_views {
-    App => "Triage",
+#[messages]
+pub enum M {
+    #[text("Triage")] App,
     /// How many issues are open: a translation picks the plural form.
-    Open { count: usize } => "{count} open",
+    #[text("{count} open")] Open { count: usize },
     /// Who holds an issue, worded by their duty (a select).
-    Assigned { who: String, duty: Duty } => "{who} is the {duty}",
-    Comments { count: usize } => "{count} comments",
-    NewIssue => "New issue",
+    #[text("{who} is the {duty}")] Assigned { who: String, duty: Duty },
+    #[text("{count} comments")] Comments { count: usize },
+    #[text("New issue")] NewIssue,
     /// With a tooltip of its own: a message part.
-    Save => "Save" { Tooltip: "Save the issue" },
-    Sync => "Sync now",
-    Synced => "Synced",
-    Syncing => "Syncing",
-    Offline => "You are offline",
-    OfflineHint => "Changes are kept and sent when you reconnect",
-    Issues => "Issues",
-    Board => "Board",
-    Insights => "Insights",
-    Settings => "Settings",
-    Title => "Title",
-    TitleNeeded => "A title is needed",
-    Priority => "Priority",
-    Estimate => "Estimate",
-    Done => "Done",
-    Assignee => "Assignee",
-    Due => "Due",
-    Sprint => "Sprint",
-    Standup => "Standup",
-    LabelColor => "Label color",
-    Impact => "Impact",
-    Search => "Search",
-    Commands => "Commands",
-    CloseAll => "Close every issue",
-    OpenFirst => "Open the first issue",
-    Comment => "Comment",
-    Post => "Post",
-    Delete => "Delete",
-    DeleteIssue => "Delete this issue?",
-    Deleted => "Issue deleted",
-    Saved => "Saved",
-    Empty => "No issues match",
-    EmptyHint => "Try another search",
-    Filters => "Filters",
-    Advanced => "Advanced",
-    HighFirst => "Highest priority first",
-    LowFirst => "Lowest priority first",
-    Everyone => "Every priority",
-    List => "List",
-    Watch => "Watch",
-    MoveTo => "Move to",
-    CopyLink => "Copy link",
-    Edit => "Edit",
-    File => "File",
-    Project => "Craft",
-    Engine => "Engine",
-    Widgets => "Widgets",
-    PointsBy => "Points by priority",
-    Burndown => "Burndown",
-    Scope => "Scope",
-    OpenPerDay => "Open issues per day",
-    Load => "Team load",
-    Flow => "Status flow",
-    Theme => "Dark theme",
-    Compact => "Compact rows",
-    Notifications => "Notifications",
-    Volume => "Alert volume",
-    Verify => "Verification code",
-    Integrations => "Integrations",
-    Repository => "Repository",
-    Chat => "Chat",
-    Connected => "Connected",
-    Tips => "Tips",
-    TipCommands => "Open commands from anywhere",
-    TipDrag => "Drag a card to change its stage",
-    Describe => "Describe",
-    Assign => "Assign",
-    Confirm => "Confirm",
-    Details => "Details",
-    Activity => "Activity",
-    Profile => "Profile",
-    Docs => "Documentation",
-    Ready => "Ready",
-    Attach => "Drop files to attach",
-    Attached(usize) => "{0} attached",
-    Unsaved => "Unsaved issue",
-    Pages => "Pages",
-    Mine => "Only mine",
-    Reviewed => "Mark reviewed",
-    Health => "Service health",
-    Loading => "Loading",
-    Wide => "Wide",
-    Narrow => "Narrow",
-    Selected => "Selected",
-    Help => "Help",
-}
+    #[text("Save", Tooltip = "Save the issue")] Save,
+    #[text("Sync now")] Sync,
+    #[text("Synced")] Synced,
+    #[text("Syncing")] Syncing,
+    #[text("You are offline")] Offline,
+    #[text("Changes are kept and sent when you reconnect")] OfflineHint,
+    #[text("Issues")] Issues,
+    #[text("Board")] Board,
+    #[text("Insights")] Insights,
+    #[text("Settings")] Settings,
+    #[text("Title")] Title,
+    #[text("A title is needed")] TitleNeeded,
+    #[text("Priority")] Priority,
+    #[text("Estimate")] Estimate,
+    #[text("Done")] Done,
+    #[text("Assignee")] Assignee,
+    #[text("Due")] Due,
+    #[text("Sprint")] Sprint,
+    #[text("Standup")] Standup,
+    #[text("Label color")] LabelColor,
+    #[text("Impact")] Impact,
+    #[text("Search")] Search,
+    #[text("Commands")] Commands,
+    #[text("Close every issue")] CloseAll,
+    #[text("Open the first issue")] OpenFirst,
+    #[text("Comment")] Comment,
+    #[text("Post")] Post,
+    #[text("Delete")] Delete,
+    #[text("Delete this issue?")] DeleteIssue,
+    #[text("Issue deleted")] Deleted,
+    #[text("Saved")] Saved,
+    #[text("No issues match")] Empty,
+    #[text("Try another search")] EmptyHint,
+    #[text("Filters")] Filters,
+    #[text("Advanced")] Advanced,
+    #[text("Highest priority first")] HighFirst,
+    #[text("Lowest priority first")] LowFirst,
+    #[text("Every priority")] Everyone,
+    #[text("List")] List,
+    #[text("Watch")] Watch,
+    #[text("Move to")] MoveTo,
+    #[text("Copy link")] CopyLink,
+    #[text("Edit")] Edit,
+    #[text("File")] File,
+    #[text("Craft")] Project,
+    #[text("Engine")] Engine,
+    #[text("Widgets")] Widgets,
+    #[text("Points by priority")] PointsBy,
+    #[text("Burndown")] Burndown,
+    #[text("Scope")] Scope,
+    #[text("Open issues per day")] OpenPerDay,
+    #[text("Team load")] Load,
+    #[text("Status flow")] Flow,
+    #[text("Dark theme")] Theme,
+    #[text("Compact rows")] Compact,
+    #[text("Notifications")] Notifications,
+    #[text("Alert volume")] Volume,
+    #[text("Verification code")] Verify,
+    #[text("Integrations")] Integrations,
+    #[text("Repository")] Repository,
+    #[text("Chat")] Chat,
+    #[text("Connected")] Connected,
+    #[text("Tips")] Tips,
+    #[text("Open commands from anywhere")] TipCommands,
+    #[text("Drag a card to change its stage")] TipDrag,
+    #[text("Describe")] Describe,
+    #[text("Assign")] Assign,
+    #[text("Confirm")] Confirm,
+    #[text("Details")] Details,
+    #[text("Activity")] Activity,
+    #[text("Profile")] Profile,
+    #[text("Documentation")] Docs,
+    #[text("Ready")] Ready,
+    #[text("Drop files to attach")] Attach,
+    #[text("{0} attached")] Attached(usize),
+    #[text("Unsaved issue")] Unsaved,
+    #[text("Pages")] Pages,
+    #[text("Only mine")] Mine,
+    #[text("Mark reviewed")] Reviewed,
+    #[text("Service health")] Health,
+    #[text("Loading")] Loading,
+    #[text("Wide")] Wide,
+    #[text("Narrow")] Narrow,
+    #[text("Selected")] Selected,
+    #[text("Help")] Help,
 }
 
-craft_ui::messages! {
 /// An issue's priority: a message enum is also a plain value.
-pub enum Prio in prio_views { Low => "Low", High => "High", Urgent => "Urgent" }
+#[messages]
+pub enum Prio {
+    #[text("Low")] Low,
+    #[text("High")] High,
+    #[text("Urgent")] Urgent,
 }
 
-craft_ui::messages! {
 /// Where an issue is on the board; `Stage::ALL` lists the columns.
-pub enum Stage in stage_views { Todo => "To do", Doing => "Doing", Review => "Review", Shipped => "Shipped" }
+#[messages]
+pub enum Stage {
+    #[text("To do")] Todo,
+    #[text("Doing")] Doing,
+    #[text("Review")] Review,
+    #[text("Shipped")] Shipped,
 }
 
-craft_ui::messages! {
 /// What a person does on an issue, chosen by `select!` in a translation.
-pub enum Duty in duty_views { Owner => "owner", Reviewer => "reviewer" }
+#[messages]
+pub enum Duty {
+    #[text("owner")] Owner,
+    #[text("reviewer")] Reviewer,
 }
 
 /// The status service's own enum, from another crate, shown through a
 /// message enum.
 mod status_api { #[derive(Clone, Copy, PartialEq, Debug)] pub enum Health { Up, Degraded } }
-craft_ui::messages! { pub enum HealthMsg in health_views { Up => "Operational", Degraded => "Degraded" } }
+#[messages] pub enum HealthMsg { #[text("Operational")] Up, #[text("Degraded")] Degraded }
 craft_ui::messages_for! { status_api::Health => HealthMsg { Up, Degraded } }
 
 craft_ui::translations! { pub GermanM for M as "de" {
@@ -258,20 +267,29 @@ craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanStage, German
 
 // --- Names -----------------------------------------------------------------------
 
-craft_ui::names! {
-    /// Element ids: what tests, scripts and assistive technology find.
-    Id: pub enum Ids { NewIssue, Draft, Table, Palette, Search, Card(u32), Column(u8), Comments, CommentDraft, Status, Estimate, Detail, Dropzone, Probe, Badge, Width, Log, Scoped, Value, Accent, Reviewed }
-    /// A group: a card's parts style themselves by the card's hover.
-    Group: enum Lift { Card }
-    /// A peer: the hint after the title field follows the field's state.
-    Peer: enum Hint { Title }
-    /// A container: the main pane's children follow its width.
-    Container: enum Pane { Main }
-    /// The app's own preference, per subtree.
-    Pref: enum Density { Compact }
-    /// What keys, buttons, menu items and commands do: declared once.
-    Action: pub enum Act { NewIssue, Commands, Save, Sync, Search }
-}
+/// Element ids: what tests, scripts and assistive technology find.
+#[name(Id)]
+pub enum Ids { NewIssue, Draft, Table, Palette, Search, Card(u32), Column(u8), Comments, CommentDraft, Status, Estimate, Detail, Dropzone, Probe, Badge, Width, Log, Scoped, Value, Accent, Reviewed }
+
+/// A group: a card's parts style themselves by the card's hover.
+#[name(Group)]
+enum Lift { Card }
+
+/// A peer: the hint after the title field follows the field's state.
+#[name(Peer)]
+enum Hint { Title }
+
+/// A container: the main pane's children follow its width.
+#[name(Container)]
+enum Pane { Main }
+
+/// The app's own preference, per subtree.
+#[name(Pref)]
+enum Density { Compact }
+
+/// What keys, buttons, menu items and commands do: declared once.
+#[name(Action)]
+pub enum Act { NewIssue, Commands, Save, Sync, Search }
 
 impl NamedAction for Act {
     fn label(&self) -> Text {
@@ -294,19 +312,15 @@ enum Page { Issues, Board, Insights, Settings }
 
 // --- Data ------------------------------------------------------------------------
 
-craft_ui::rx::model! {
-    /// Who holds an issue: a model nested in another.
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Person: PersonCells { pub name: String, pub duty: Duty }
-}
+/// Who holds an issue: a model nested in another.
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Person { pub name: String, pub duty: Duty }
 
-craft_ui::rx::model! {
-    /// An issue: each field a handle of its own, so a rule reading the
-    /// title does not run for a change of stage. `IssueFields` lets a
-    /// handler hold several fields mutably at once (`write_fields`).
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Issue: IssueCells, IssueFields { pub title: String, pub prio: Prio, pub stage: Stage, pub points: u32, pub done: bool, pub due: Option<craft_ui::intl::Date>, pub impact: usize, #[model] pub assignee: Person }
-}
+/// An issue: each field a handle of its own, so a rule reading the
+/// title does not run for a change of stage. `IssueFields` lets a
+/// handler hold several fields mutably at once (`write_fields`).
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Issue { pub title: String, pub prio: Prio, pub stage: Stage, pub points: u32, pub done: bool, pub due: Option<craft_ui::intl::Date>, pub impact: usize, #[model] pub assignee: Person }
 
 fn issue(title: &str, prio: Prio, stage: Stage, points: u32, who: u32) -> Issue {
     let assignee = Person { name: PEOPLE[who as usize].into(), duty: if who == 0 { Duty::Owner } else { Duty::Reviewer } };

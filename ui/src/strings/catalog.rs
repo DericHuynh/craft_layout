@@ -266,7 +266,7 @@ pub(crate) fn part_name(part: MessagePart) -> &'static str {
     }
 }
 
-/// A part by its name in `messages!` (`Tooltip`).
+/// A part by its name in `#[messages]` (`Tooltip`).
 pub(crate) fn part_of_variant(name: &str) -> Option<MessagePart> {
     Some(match name { "Tooltip" => MessagePart::Tooltip, "Label" => MessagePart::Label, "Description" => MessagePart::Description, "Placeholder" => MessagePart::Placeholder, "AccessKey" => MessagePart::AccessKey, _ => return None })
 }

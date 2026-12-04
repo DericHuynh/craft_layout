@@ -1,4 +1,4 @@
-//! A notes app on nested models (`model!`): the editor's settings, the
+//! A notes app on nested models (`#[derive(Model)]`): the editor's settings, the
 //! sync state and the view are fields of one model, and the notes a keyed
 //! collection of note models. The app's components bind to fields directly
 //! (`Toggle::new(nb.editor.wrap)`, `Dialog::new(nb.view.settings)`,
@@ -14,7 +14,7 @@ use core::cell::Cell;
 use craft_ui::components::{IconName, Size};
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::rx::model;
+use craft_ui::rx::Model;
 use craft_ui::tasks::sleep;
 
 /// The ids this file names.
@@ -40,95 +40,84 @@ pub enum Nb {
 
 impl Names<kind::Id> for Nb {}
 
-craft_ui::messages! {
 /// What the Notebook page says.
-pub enum NotebookMsg in notebook_msg_views {
-    Title => "Notebook",
-    Subtitle => "A notes app on one nested model: every control binds to a field of it, and each panel reads only the fields it shows.",
-    AppTitle => "Notes",
-    Search => "Search notes",
-    NewNote => "New note",
-    Untitled => "Untitled",
-    NoteTitle => "Title",
-    NoteBody => "Note",
-    Empty => "Nothing written yet.",
-    NoMatches => "No notes match.",
-    Wrap => "Wrap",
-    Spellcheck => "Spellcheck",
-    Sidebar => "Sidebar",
-    Settings => "Settings",
-    SettingsNote => "Each setting below is a field of the notebook's model; the toolbar and the status bar follow it.",
-    Online => "Sync online",
-    TextSize => "Text size",
-    SizeOf(u32) => "{0} px",
-    Wrapping => "wrapping",
-    Separator => " · ",
-    OneLine => "one line",
-    Words(usize) => "{0} words",
-    Unsaved(u32) => "{0} unsaved",
-    Saved(u32) => "{0} saved",
-    Offline => "Offline",
-    Checked(u32) => "Checked {0}×",
-    SpellOn => "Spellcheck on",
-    Inspector => "Rule runs",
-    InspectorNote => "How often each panel's rule has run. Read by field, typing in the search runs the list alone, and the sync check every 1.2 s the status bar alone. Read as a whole model, every write to it runs every panel.",
-    ReadWhole => "Read the whole model",
-    ListPanel => "List",
-    EditorPanel => "Preview",
-    ToolbarPanel => "Toolbar",
-    StatusPanel => "Status bar",
-    Runs(u32) => "{0}",
-    Reset => "Reset counts",
+#[messages]
+pub enum NotebookMsg {
+    #[text("Notebook")] Title,
+    #[text("A notes app on one nested model: every control binds to a field of it, and each panel reads only the fields it shows.")] Subtitle,
+    #[text("Notes")] AppTitle,
+    #[text("Search notes")] Search,
+    #[text("New note")] NewNote,
+    #[text("Untitled")] Untitled,
+    #[text("Title")] NoteTitle,
+    #[text("Note")] NoteBody,
+    #[text("Nothing written yet.")] Empty,
+    #[text("No notes match.")] NoMatches,
+    #[text("Wrap")] Wrap,
+    #[text("Spellcheck")] Spellcheck,
+    #[text("Sidebar")] Sidebar,
+    #[text("Settings")] Settings,
+    #[text("Each setting below is a field of the notebook's model; the toolbar and the status bar follow it.")] SettingsNote,
+    #[text("Sync online")] Online,
+    #[text("Text size")] TextSize,
+    #[text("{0} px")] SizeOf(u32),
+    #[text("wrapping")] Wrapping,
+    #[text(" · ")] Separator,
+    #[text("one line")] OneLine,
+    #[text("{0} words")] Words(usize),
+    #[text("{0} unsaved")] Unsaved(u32),
+    #[text("{0} saved")] Saved(u32),
+    #[text("Offline")] Offline,
+    #[text("Checked {0}×")] Checked(u32),
+    #[text("Spellcheck on")] SpellOn,
+    #[text("Rule runs")] Inspector,
+    #[text("How often each panel's rule has run. Read by field, typing in the search runs the list alone, and the sync check every 1.2 s the status bar alone. Read as a whole model, every write to it runs every panel.")] InspectorNote,
+    #[text("Read the whole model")] ReadWhole,
+    #[text("List")] ListPanel,
+    #[text("Preview")] EditorPanel,
+    #[text("Toolbar")] ToolbarPanel,
+    #[text("Status bar")] StatusPanel,
+    #[text("{0}")] Runs(u32),
+    #[text("Reset counts")] Reset,
     // Starter notes.
-    Groceries => "Groceries",
-    GroceriesBody => "Eggs, flour, two lemons and something green for Sunday.",
-    Ideas => "Talk ideas",
-    IdeasBody => "Fine-grained reactivity without proxies: fields as handles, models nested inside models, and what it costs when you read the whole thing.",
-    Trip => "Trip to Lisbon",
-    TripBody => "Tram 28 early, before the crowds. Pastéis in Belém. Book the fado place on Thursday.",
-}
+    #[text("Groceries")] Groceries,
+    #[text("Eggs, flour, two lemons and something green for Sunday.")] GroceriesBody,
+    #[text("Talk ideas")] Ideas,
+    #[text("Fine-grained reactivity without proxies: fields as handles, models nested inside models, and what it costs when you read the whole thing.")] IdeasBody,
+    #[text("Trip to Lisbon")] Trip,
+    #[text("Tram 28 early, before the crowds. Pastéis in Belém. Book the fado place on Thursday.")] TripBody,
 }
 
 use NotebookMsg as M;
 
-model! {
-    /// How the editor shows a note.
-    #[derive(Clone, PartialEq)]
-    pub struct Editor: EditorCells { pub wrap: bool, pub size: f32, pub spellcheck: bool }
+/// How the editor shows a note.
+#[derive(Clone, PartialEq, Model)]
+pub struct Editor { pub wrap: bool, pub size: f32, pub spellcheck: bool }
+
+/// The notebook's sync with its server: edits not yet saved, saves, and
+/// how many times it has checked.
+#[derive(Clone, PartialEq, Model)]
+pub struct Sync { pub pending: u32, pub saved: u32, pub checked: u32, pub online: bool }
+
+/// What the window shows.
+#[derive(Clone, PartialEq, Model)]
+pub struct Window { pub search: String, pub sidebar: bool, pub settings: bool }
+
+/// The app's state beside its notes: which note is open, and the
+/// editor, sync and view, each a model of its own.
+#[derive(Clone, PartialEq, Model)]
+pub struct Notebook {
+    pub selected: u32,
+    pub next: u32,
+    #[model] pub editor: Editor,
+    #[model] pub sync: Sync,
+    #[model] pub view: Window,
 }
 
-model! {
-    /// The notebook's sync with its server: edits not yet saved, saves, and
-    /// how many times it has checked.
-    #[derive(Clone, PartialEq)]
-    pub struct Sync: SyncCells { pub pending: u32, pub saved: u32, pub checked: u32, pub online: bool }
-}
-
-model! {
-    /// What the window shows.
-    #[derive(Clone, PartialEq)]
-    pub struct Window: WindowCells { pub search: String, pub sidebar: bool, pub settings: bool }
-}
-
-model! {
-    /// The app's state beside its notes: which note is open, and the
-    /// editor, sync and view, each a model of its own.
-    #[derive(Clone, PartialEq)]
-    pub struct Notebook: NotebookCells {
-        pub selected: u32,
-        pub next: u32,
-        #[model] pub editor: Editor,
-        #[model] pub sync: Sync,
-        #[model] pub view: Window,
-    }
-}
-
-model! {
-    /// A note: an entry of the notes collection, its fields handles of
-    /// their own (`cx.entry(notes, id)`).
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Note: NoteCells { pub title: String, pub body: String }
-}
+/// A note: an entry of the notes collection, its fields handles of
+/// their own (`cx.entry(notes, id)`).
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Note { pub title: String, pub body: String }
 
 /// The notes, by id.
 type Notes = rx::Keyed<'static, u32, Note>;

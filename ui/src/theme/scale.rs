@@ -1,5 +1,5 @@
 //! Token families beyond color (`STYLING.md` §4.2): spacing, radii, the
-//! type scale and fonts, each an `open_enum!` naming a theme value
+//! type scale and fonts, each an `#[open_enum]` naming a theme value
 //! (`Names<kind::Token<V>>`), so a misspelled token is a compile error and a theme
 //! restyles them all at once. Motion's family is [`crate::motion::Motion`].
 //!
@@ -11,11 +11,12 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::open_enum;
 
-crate::open_enum! {
 /// A step of the spacing scale, in pixels.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SpaceToken in space_token_views {
+pub enum SpaceToken {
     /// 4px by default.
     Xs,
     /// 8px.
@@ -29,14 +30,13 @@ pub enum SpaceToken in space_token_views {
     /// 32px.
     Xxl,
 }
-}
 
 impl crate::name::Names<crate::name::kind::Token<f32>> for SpaceToken {}
 
-crate::open_enum! {
 /// A corner radius, in pixels.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RadiusToken in radius_token_views {
+pub enum RadiusToken {
     /// 4px by default.
     Sm,
     /// 6px: the theme's own radius (`rounded_md`).
@@ -48,7 +48,6 @@ pub enum RadiusToken in radius_token_views {
     /// Fully round.
     Full,
 }
-}
 
 impl crate::name::Names<crate::name::kind::Token<f32>> for RadiusToken {}
 
@@ -59,10 +58,10 @@ pub struct TypeStep {
     pub line_height: f32,
 }
 
-crate::open_enum! {
 /// A step of the type scale.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TextToken in text_token_views {
+pub enum TextToken {
     /// 12 / 16 by default.
     Xs,
     /// 14 / 20.
@@ -76,7 +75,6 @@ pub enum TextToken in text_token_views {
     /// 24 / 32.
     Xxl,
 }
-}
 
 impl crate::name::Names<crate::name::kind::Token<TypeStep>> for TextToken {}
 
@@ -85,15 +83,14 @@ impl crate::name::Names<crate::name::kind::Token<TypeStep>> for TextToken {}
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontStack(pub Vec<String>);
 
-crate::open_enum! {
 /// A font role.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FontToken in font_token_views {
+pub enum FontToken {
     /// Body and interface text.
     Sans,
     /// Code and tabular figures.
     Mono,
-}
 }
 
 impl crate::name::Names<crate::name::kind::Token<FontStack>> for FontToken {}

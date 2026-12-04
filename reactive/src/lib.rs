@@ -23,7 +23,7 @@
 //! [`Cx::action`] with [`Cx::optimistic`] (a mutation whose optimistic
 //! writes show until it and the reloads it asked for have landed).
 //!
-//! [`root`] runs a graph once; [`App`] keeps one across events. [`model!`]
+//! [`root`] runs a graph once; [`App`] keeps one across events. [`Model`](derive@Model)
 //! gives each field of a struct its own change tracking, so
 //! `cx[app.title()]` re-runs only when the title changes.
 //!
@@ -85,7 +85,7 @@
 //!   every transaction in which `compute` re-ran to a different result
 //!   (an equal one applies nothing). `apply` may write; its writes form the
 //!   next round.
-//! - A model's field (`model!`, `cx[app.title()]`) is tracked alone: a rule
+//! - A model's field (`#[derive(Model)]`, `cx[app.title]`) is tracked alone: a rule
 //!   reading it skips writes to the other fields made through theirs.
 //!
 //! # Soundness
@@ -169,6 +169,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]
 
+// `#[derive(Model)]` names this crate as `::craft_reactive`, here too.
+extern crate self as craft_reactive;
+
 extern crate alloc;
 
 mod arena;
@@ -178,6 +181,47 @@ mod scope;
 
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
+
+/// Declares a struct as a model: `cx.model(value)` makes a cell of it
+/// whose fields are handles of their own: `cx[app.title]` reads the title
+/// and tracks it alone, `cx[app.count] += 1` marks only `count`, and
+/// `cx[app]` is the whole value. A field marked `#[model]` is a model in
+/// turn, its fields handles too (`cx[app.editor.wrap]`): writing
+/// `app.editor` reaches the readers of each of its fields, writing
+/// `app.editor.wrap` only that field's. Its fields can also be borrowed
+/// mutably all at once ([`Cx::write_fields`]).
+///
+/// ```
+/// use craft_reactive::Model;
+///
+/// #[derive(PartialEq, Model)]
+/// pub struct Editor { pub wrap: bool, pub size: u32 }
+///
+/// #[derive(PartialEq, Model)]
+/// pub struct App { pub title: String, pub count: u32, #[model] pub editor: Editor }
+///
+/// craft_reactive::root(|cx| {
+///     let app = cx.model(App { title: "Tasks".into(), count: 0, editor: Editor { wrap: true, size: 14 } });
+///     let title_len = cx.derive(|cx| cx[app.title].len());
+///     cx[app.count] += 1;               // marks only `count`
+///     cx[app.editor.size] = 16;         // only `editor.size`
+///     assert_eq!(cx[title_len], 5);
+///     assert_eq!(cx[app].count, 1);     // the whole value
+///     assert!(cx[app.editor].wrap);     // a nested model's whole value
+/// });
+/// ```
+///
+/// It makes `AppCells` (the handles `cx.model` returns) and `AppFields`
+/// (every field borrowed mutably together). Fields must not be zero-sized
+/// (each is named by its offset). A model's fields, nested ones counted one
+/// each, share 64 aspect bits; past 64 they share the last. A model is a
+/// struct with named fields and no generics:
+///
+/// ```compile_fail
+/// #[derive(craft_reactive::Model)]
+/// pub struct Pair<T> { pub a: T, pub b: T }
+/// ```
+pub use craft_macros::Model;
 
 
 use alloc::boxed::Box;
@@ -774,7 +818,7 @@ pub trait Read<'s> {
 }
 
 /// One field of a model: which field, its type, and its aspect bits.
-/// Implemented by [`model!`].
+/// Implemented by `#[derive(Model)]`.
 pub trait FieldOf<M> {
     /// The field's type.
     type Value;
@@ -800,7 +844,7 @@ pub const fn __aspect_range(start: u32, width: u32) -> Aspects {
 }
 
 /// A field projection of a cell, `&'s Field<Input<App>, Title>`: reads and
-/// writes one field, and tracks only its aspects. Made by [`model!`]'s
+/// writes one field, and tracks only its aspects. Made by `#[derive(Model)]`'s
 /// cells (`cx.model(value)`) or [`field_of`].
 #[repr(transparent)]
 pub struct Field<C, F> {
@@ -875,7 +919,7 @@ impl<'s, T: 's, P: PlaceMut<'s, Value = T>, F: FieldOf<T>> PlaceMut<'s> for Part
 /// A handle whose fields can be projected: a cell's into [`Field`]s, a
 /// place's (a collection entry) into [`Part`]s. Each projection is the
 /// handle itself seen as its field (both are `repr(transparent)`), so it
-/// costs nothing and needs no storage. [`model!`]'s cells are built over
+/// costs nothing and needs no storage. `#[derive(Model)]`'s cells are built over
 /// either.
 pub trait Project {
     /// This handle's field `F`.
@@ -995,43 +1039,15 @@ fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Inp
     *PlaceMut::write_in(&Masked { handle: chosen, aspects: bits }, cx) = new;
 }
 
-/// Declares a struct as a model: `cx.model(value)` makes a cell of it
-/// whose fields are handles of their own: `cx[app.title]` reads the title
-/// and tracks it alone, `cx[app.count] += 1` marks only `count`, and
-/// `cx[app]` is the whole value. A field marked `#[model]` is a model in
-/// turn, its fields handles too (`cx[app.editor.wrap]`): writing
-/// `app.editor` reaches the readers of each of its fields, writing
-/// `app.editor.wrap` only that field's.
-///
-/// ```
-/// craft_reactive::model! {
-///     #[derive(PartialEq)]
-///     pub struct Editor: EditorCells { pub wrap: bool, pub size: u32 }
-/// }
-/// craft_reactive::model! {
-///     #[derive(PartialEq)]
-///     pub struct App: AppCells { pub title: String, pub count: u32, #[model] pub editor: Editor }
-/// }
-/// craft_reactive::root(|cx| {
-///     let app = cx.model(App { title: "Tasks".into(), count: 0, editor: Editor { wrap: true, size: 14 } });
-///     let title_len = cx.derive(|cx| cx[app.title].len());
-///     cx[app.count] += 1;               // marks only `count`
-///     cx[app.editor.size] = 16;         // only `editor.size`
-///     assert_eq!(cx[title_len], 5);
-///     assert_eq!(cx[app].count, 1);     // the whole value
-///     assert!(cx[app.editor].wrap);     // a nested model's whole value
-/// });
-/// ```
-///
-/// Fields must not be zero-sized (each is named by its offset). A model's
-/// fields, nested ones counted one each, share 64 aspect bits; past 64 they
-/// share the last.
+/// What `#[derive(Model)]` makes of a struct (the struct itself is the
+/// user's): its field table, its handles (`NameCells`), its fields
+/// borrowed together (`NameFields`), and the `Model` and `Place` impls.
+/// An implementation detail of the derive; see [`Model`](derive@Model).
+#[doc(hidden)]
 #[macro_export]
-macro_rules! model {
-    ($(#[$meta:meta])* $vis:vis struct $name:ident : $cells:ident $(, $fields:ident)? { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
-        $(#[$meta])* $vis struct $name { $($fvis $field: $ty),* }
-
-        $crate::__model_fields!([$($fields)?] $vis $name; $($fvis $field : $ty, [$($kind)?]),*);
+macro_rules! __model_impl {
+    ($vis:vis $name:ident : $cells:ident, $fields:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+        $crate::__model_fields!($vis $name, $fields; $($fvis $field : $ty, [$($kind)?]),*);
 
         impl $name {
             #[doc(hidden)]
@@ -1094,13 +1110,11 @@ macro_rules! model {
     };
 }
 
-/// A model's fields struct and its [`Fields`] impl, when `model!` names
-/// one.
+/// A model's fields struct and its [`Fields`] impl.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_fields {
-    ([] $($rest:tt)*) => {};
-    ([$fields:ident] $vis:vis $name:ident; $($fvis:vis $field:ident : $ty:ty, [$($kind:ident)?]),*) => {
+    ($vis:vis $name:ident, $fields:ident; $($fvis:vis $field:ident : $ty:ty, [$($kind:ident)?]),*) => {
         /// Every field of the model at once, each a [`FieldMut`]
         /// (`cx.write_fields(handle, |f| ..)`).
         $vis struct $fields<'a> { $($fvis $field: $crate::FieldMut<'a, $ty>,)* }
@@ -1146,7 +1160,7 @@ macro_rules! __model_make {
     }};
 }
 
-/// A struct declared with [`model!`]: its cell's handles, a field each.
+/// A struct with `#[derive(Model)]`: its cell's handles, a field each.
 pub trait Model: Sized {
     /// Its fields, nested models' counted one each: the aspect bits it
     /// spans.
@@ -1190,8 +1204,7 @@ impl<T> core::ops::DerefMut for FieldMut<'_, T> {
 }
 
 /// A model whose fields can be borrowed mutably together
-/// ([`Cx::write_fields`]): `model!` with a third name
-/// (`struct Settings: SettingsCells, SettingsFields { .. }`) implements it.
+/// ([`Cx::write_fields`]): every `#[derive(Model)]` struct is one.
 pub trait Fields: Model {
     /// One [`FieldMut`] per field.
     type Mut<'a> where Self: 'a;
@@ -2155,7 +2168,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         unsafe { &*ptr }
     }
 
-    /// Creates a cell of a [`model!`] struct, its fields handles of their
+    /// Creates a cell of a `#[derive(Model)]` struct, its fields handles of their
     /// own: `cx[app.title]` tracks the title alone; `cx[app]` is the whole.
     pub fn model<T: Model + 's>(&mut self, value: T) -> &'s T::Cells<'s, Input<'s, T>> {
         let whole = self.input(value);
@@ -2164,7 +2177,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         store.keep(cells)
     }
 
-    /// Entry `key` of `keyed`, whose values are a [`model!`] struct, as
+    /// Entry `key` of `keyed`, whose values are a `#[derive(Model)]` struct, as
     /// that model's cells: `cx[note.title]` reads that note's title and
     /// tracks it alone; `cx[note.title] = ..` marks it alone. Indexing it
     /// with the key absent panics, as an [`Entry`].
@@ -3353,10 +3366,9 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// handler's writes do.
     ///
     /// ```
-    /// craft_reactive::model! {
-    ///     #[derive(Clone, PartialEq)]
-    ///     pub struct Settings: SettingsCells, SettingsFields { pub enabled: bool, pub volume: f32 }
-    /// }
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct Settings { pub enabled: bool, pub volume: f32 }
+    ///
     /// craft_reactive::root(|cx| {
     ///     let settings = cx.model(Settings { enabled: false, volume: 0.5 });
     ///     cx.write_fields(settings, |mut s| {
@@ -3372,10 +3384,9 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// The same field twice does not compile:
     ///
     /// ```compile_fail,E0499
-    /// craft_reactive::model! {
-    ///     #[derive(Clone, PartialEq)]
-    ///     pub struct Settings: SettingsCells, SettingsFields { pub enabled: bool, pub volume: f32 }
-    /// }
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct Settings { pub enabled: bool, pub volume: f32 }
+    ///
     /// craft_reactive::root(|cx| {
     ///     let settings = cx.model(Settings { enabled: false, volume: 0.5 });
     ///     cx.write_fields(settings, |mut s| {

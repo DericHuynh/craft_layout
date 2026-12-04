@@ -25,30 +25,29 @@ enum Ids {
 impl Names<kind::Id> for Ids {}
 
 
-craft_ui::messages! {
 /// What the Tasks page says.
-pub enum TasksMsg in tasks_msg_views {
-    Title => "Tasks",
-    Subtitle => "A store edited in place. Rows are keyed: toggling, filtering and reordering keep each row's element and state.",
-    Low => "Low",
-    Normal => "Normal",
-    High => "High",
-    Sketch => "Sketch the onboarding flow",
-    Review => "Review the layout benchmarks",
-    ReleaseNotes => "Write release notes",
-    Plants => "Water the plants",
-    All => "All",
-    Open => "Open",
-    Done => "Done",
-    WhatNeedsDoing => "What needs doing?",
-    NewTask => "New task",
-    Add => "Add",
-    DoneOf(usize, usize) => "{0} of {1} done",
-    NothingHere => "Nothing here.",
-    ClearCompleted => "Clear completed",
-    ChangePriority => "Change priority",
-    Delete => "Delete",
-}
+#[messages]
+pub enum TasksMsg {
+    #[text("Tasks")] Title,
+    #[text("A store edited in place. Rows are keyed: toggling, filtering and reordering keep each row's element and state.")] Subtitle,
+    #[text("Low")] Low,
+    #[text("Normal")] Normal,
+    #[text("High")] High,
+    #[text("Sketch the onboarding flow")] Sketch,
+    #[text("Review the layout benchmarks")] Review,
+    #[text("Write release notes")] ReleaseNotes,
+    #[text("Water the plants")] Plants,
+    #[text("All")] All,
+    #[text("Open")] Open,
+    #[text("Done")] Done,
+    #[text("What needs doing?")] WhatNeedsDoing,
+    #[text("New task")] NewTask,
+    #[text("Add")] Add,
+    #[text("{0} of {1} done")] DoneOf(usize, usize),
+    #[text("Nothing here.")] NothingHere,
+    #[text("Clear completed")] ClearCompleted,
+    #[text("Change priority")] ChangePriority,
+    #[text("Delete")] Delete,
 }
 
 use TasksMsg as M;

@@ -19,46 +19,44 @@ enum Ids {
 
 impl Names<kind::Id> for Ids {}
 
-craft_ui::messages! {
 /// What the Overlays page says.
-pub enum OverlaysMsg in overlays_msg_views {
-    Title => "Overlays",
-    Subtitle => "Content in the overlay layer, anchored to what opened it, flipping to stay in the window.",
-    Rename => "Rename",
-    Duplicate => "Duplicate",
-    Share => "Share",
-    Delete => "Delete",
-    NothingYet => "nothing yet",
-    PopoverMenu => "Popover menu",
-    Actions => "Actions",
-    Chose(OverlaysChoice) => "Chose: {0}",
-    Tooltips => "Tooltips",
-    HoverThenWait => "hover, then wait",
-    Bold => "Bold",
-    Italic => "Italic",
-    Underline => "Underline",
-    InlineCode => "Inline code",
-    HoverCard => "Hover card",
-    HoverTheAvatar => "hover the avatar",
-    Grace => "Grace Hopper",
-    Handle => "@grace",
-    GraceTitle => "Rear admiral, compiler pioneer",
-    GraceBio => "Wrote the first compiler and popularized machine-independent languages.",
-    Cobol => "COBOL",
-    A0 => "A-0",
-}
+#[messages]
+pub enum OverlaysMsg {
+    #[text("Overlays")] Title,
+    #[text("Content in the overlay layer, anchored to what opened it, flipping to stay in the window.")] Subtitle,
+    #[text("Rename")] Rename,
+    #[text("Duplicate")] Duplicate,
+    #[text("Share")] Share,
+    #[text("Delete")] Delete,
+    #[text("nothing yet")] NothingYet,
+    #[text("Popover menu")] PopoverMenu,
+    #[text("Actions")] Actions,
+    #[text("Chose: {0}")] Chose(OverlaysChoice),
+    #[text("Tooltips")] Tooltips,
+    #[text("hover, then wait")] HoverThenWait,
+    #[text("Bold")] Bold,
+    #[text("Italic")] Italic,
+    #[text("Underline")] Underline,
+    #[text("Inline code")] InlineCode,
+    #[text("Hover card")] HoverCard,
+    #[text("hover the avatar")] HoverTheAvatar,
+    #[text("Grace Hopper")] Grace,
+    #[text("@grace")] Handle,
+    #[text("Rear admiral, compiler pioneer")] GraceTitle,
+    #[text("Wrote the first compiler and popularized machine-independent languages.")] GraceBio,
+    #[text("COBOL")] Cobol,
+    #[text("A-0")] A0,
 }
 
-craft_ui::messages! {
 /// What the popover menu chose.
+#[messages]
 #[derive(Copy)]
-pub enum OverlaysChoice in overlays_choice_views {
-    NothingYet => "nothing yet",
-    Rename => "Rename",
-    Duplicate => "Duplicate",
-    Share => "Share",
-    Delete => "Delete",
-}
+pub enum OverlaysChoice {
+    #[text("nothing yet")] NothingYet,
+    #[text("Rename")] Rename,
+    #[text("Duplicate")] Duplicate,
+    #[text("Share")] Share,
+    #[text("Delete")] Delete,
 }
 
 use OverlaysMsg as M;

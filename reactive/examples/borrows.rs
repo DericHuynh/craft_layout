@@ -28,14 +28,12 @@
 //! | write from a rule | not possible: a rule gets `&Cx`; use an effect or handler |
 //! | keep a handle past its root or scope | not possible: handles borrow their scope |
 
-use craft_reactive::{model, root};
+use craft_reactive::{Model, root};
 
-model! {
-    /// A model: each field is a handle of its own. The third name makes
-    /// `write_fields` available for it.
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Settings: SettingsCells, SettingsFields { pub enabled: bool, pub volume: f32, pub name: String }
-}
+/// A model: each field is a handle of its own. The third name makes
+/// `write_fields` available for it.
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Settings { pub enabled: bool, pub volume: f32, pub name: String }
 
 fn main() {
     root(|cx| {

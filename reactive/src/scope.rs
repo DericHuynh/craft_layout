@@ -496,7 +496,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         self.rec().cleanups.push(cleanup);
     }
 
-    /// A cell of a [`model!`](crate::model) struct owned by this scope
+    /// A cell of a `#[derive(Model)]` struct owned by this scope
     /// ([`Cx::model`]): its fields are handles of their own.
     pub fn model<T: crate::Model + 'b>(&mut self, value: T) -> &'b T::Cells<'b, crate::Input<'s, T>> {
         let whole = self.input(value);

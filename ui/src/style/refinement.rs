@@ -12,12 +12,13 @@ use super::*;
 use crate::theme::Theme;
 use alloc::vec;
 use alloc::vec::Vec;
+use crate::open_enum;
 
-crate::open_enum! {
 /// A color: a fixed value or a theme token resolved against the current
 /// theme, so a theme switch restyles every element that uses it.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Color in color_views {
+pub enum Color {
     Fixed(Rgba),
     Token(crate::theme::ColorToken, f32),
     /// A color computed from others when the theme resolves it: a mix
@@ -25,25 +26,22 @@ pub enum Color in color_views {
     /// Interned, so a `Color` stays small.
     Derived(super::color::DerivedColor),
 }
-}
 
-crate::open_enum! {
 /// A text's font families: a theme's role, or a stack of its own.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FontChoice in font_choice_views {
+pub enum FontChoice {
     Token(crate::theme::FontToken),
     /// A [`font_stack`](crate::text::font_stack) key.
     Stack(u16),
 }
-}
 
-crate::open_enum! {
 /// A color that mixes and contrasts are made of: fixed or a token.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BaseColor in base_color_views {
+pub enum BaseColor {
     Fixed(Rgba),
     Token(crate::theme::ColorToken, f32),
-}
 }
 
 impl BaseColor {
@@ -119,10 +117,10 @@ impl From<Rgba> for Color {
     }
 }
 
-crate::open_enum! {
 /// A fill: a color or a linear gradient.
+#[open_enum]
 #[derive(Clone, Debug, PartialEq)]
-pub enum Fill in fill_views {
+pub enum Fill {
     Color(Color),
     /// The angle in degrees (CSS convention: 90 is left to right) and the
     /// color stops.
@@ -133,7 +131,6 @@ pub enum Fill in fill_views {
     /// A sweep around a center, from an angle in degrees clockwise from the
     /// top.
     Conic(f32, [f32; 2], Box<[(f32, Color)]>),
-}
 }
 
 impl<C: Into<Color>> From<C> for Fill {

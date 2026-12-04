@@ -69,5 +69,10 @@ fn human_output_shows_notes_as_rustc_help() {
     let at = err.find("error[E0499]").expect("the error");
     let block = &err[at..];
     let block = &block[..block.find("\n\n").unwrap_or(block.len())];
-    assert!(block.contains("first borrow later used here\n  |\n  = help: craft: `cx[..]` borrows all of `cx`"), "{block}");
+    // An empty gutter line, then the note at the gutter's width, as rustc's own.
+    let lines: Vec<&str> = block.lines().collect();
+    let help = lines.iter().position(|l| l.trim_start().starts_with("= help: craft: `cx[..]` borrows all of `cx`")).expect(block);
+    let gutter = lines[help].len() - lines[help].trim_start().len();
+    assert_eq!(lines[help - 1], format!("{}|", " ".repeat(gutter)), "{block}");
+    assert!(lines[help - 2].ends_with("first borrow later used here"), "{block}");
 }

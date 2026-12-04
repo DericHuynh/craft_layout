@@ -2,16 +2,17 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::open_enum;
 
 
 
 
 
 
-crate::open_enum! {
 /// How a group box sets off its content.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GroupBoxVariant in group_box_variant_views {
+pub enum GroupBoxVariant {
     /// No frame.
     #[default]
     Normal,
@@ -19,7 +20,6 @@ pub enum GroupBoxVariant in group_box_variant_views {
     Fill,
     /// A bordered panel.
     Outline,
-}
 }
 
 impl GroupBoxVariant {

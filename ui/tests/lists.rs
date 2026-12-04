@@ -8,6 +8,7 @@
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
 use craft_ui::rx::{Row, View};
+use craft_reactive::Model;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Add, Row(u32), Done(u32), Bump(u32), Range(u32), More }
@@ -311,7 +312,8 @@ fn collection_operations_follow_their_entries() {
 /// to that field, with no copy at the call.
 #[test]
 fn text_of_shows_words_borrowed_from_a_cell() {
-    craft_reactive::model! { #[derive(Clone, PartialEq, Debug)] pub struct Note: NoteCells { pub title: String, pub done: bool } }
+    #[derive(Clone, PartialEq, Debug, Model)]
+    pub struct Note { pub title: String, pub done: bool }
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let note = cx.model(Note { title: "Draft".into(), done: false });
         column()

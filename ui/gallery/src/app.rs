@@ -18,15 +18,14 @@ enum Ids {
 
 impl Names<kind::Id> for Ids {}
 
-craft_ui::messages! {
 /// What the shell says beside the pages' titles: the product and settings.
-pub enum ShellMsg in shell_msg_views {
-    Product => "craft_ui",
-    PatternGallery => "Pattern gallery",
-    DarkTheme => "Dark theme",
-    CompactRows => "Compact rows",
-    Count(usize) => "{0}",
-}
+#[messages]
+pub enum ShellMsg {
+    #[text("craft_ui")] Product,
+    #[text("Pattern gallery")] PatternGallery,
+    #[text("Dark theme")] DarkTheme,
+    #[text("Compact rows")] CompactRows,
+    #[text("{0}")] Count(usize),
 }
 
 /// What every page's view may take from the shell.
@@ -47,10 +46,9 @@ macro_rules! pages {
 
         impl Names<kind::Id> for Page {}
 
-        craft_ui::messages! {
-            /// The pages' titles.
-            pub enum PageTitle in page_title_views { $($page => $title),* }
-        }
+        /// The pages' titles.
+        #[craft_ui::messages]
+        pub enum PageTitle { $(#[text($title)] $page),* }
 
         craft_ui::message_root! {
             /// Everything the gallery says: the kit's words and each page's.

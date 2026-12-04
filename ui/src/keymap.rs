@@ -31,15 +31,16 @@ use crate::alloc_prelude::*;
 use crate::events::{Key, KeyEvent, Modifiers};
 use crate::name::{Name, NameId, intern};
 use core::cell::RefCell;
+use crate::open_enum;
 
 /// A command an element can run, bound to keys in the keymap.
 pub trait Action: Name {}
 
-crate::open_enum! {
 /// The kit's own commands, bound to their usual keys by default. Rebind them
 /// with [`rebind`].
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum KitAction in kit_action_views {
+pub enum KitAction {
     /// Close the topmost overlay (Escape).
     Dismiss,
     /// Move focus to the next stop (Tab).
@@ -56,7 +57,6 @@ pub enum KitAction in kit_action_views {
     Last,
     /// Open the focused element's context menu (Menu, Shift-F10).
     ContextMenu,
-}
 }
 
 impl Action for KitAction {}

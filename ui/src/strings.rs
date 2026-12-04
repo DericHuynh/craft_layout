@@ -1,6 +1,6 @@
 //! Messages and their text (`STYLING.md` §4.10): every word the kit shows
 //! is a [`KitMessage`], and an app's own words are its own message enums,
-//! declared with [`messages!`](crate::messages). A message becomes text
+//! declared with [`#[messages]`](crate::messages). A message becomes text
 //! through the nearest [`Strings`] provided for its type, else its English.
 //!
 //! ```
@@ -40,6 +40,8 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
+use crate::open_enum;
+use crate::messages;
 
 /// A text a message has beside its value, translated with it (Fluent's
 /// attributes): what a control shows or says apart from its label.
@@ -154,7 +156,8 @@ macro_rules! language_pack {
 /// enum stays free of the UI; the app shows `PrioMsg::from(&p)`.
 ///
 /// ```ignore
-/// craft_ui::messages! { pub enum PrioMsg in prio_views { Low => "Low", High => "High" } }
+/// #[messages]
+/// pub enum PrioMsg { #[text("Low")] Low, #[text("High")] High }
 /// craft_ui::messages_for! { backend::Priority => PrioMsg { Low, High } }
 /// ```
 #[macro_export]
@@ -266,11 +269,11 @@ impl<M: Message> Strings<M> for English {
     }
 }
 
-crate::open_enum! {
 /// Which text messages show: their [`Strings`], or one of the two tool
 /// locales, for every message type at once.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Locale in locale_views {
+pub enum Locale {
     /// Each message through the nearest `Strings` for its type.
     #[default]
     Translated,
@@ -283,7 +286,6 @@ pub enum Locale in locale_views {
     /// Android's `ar-XB`): for mirrored layout, with the window's direction
     /// set from it (`Locale::dir`).
     PseudoRtl,
-}
 }
 
 impl Locale {
@@ -400,7 +402,7 @@ pub fn fill(template: &str, args: &[Arg]) -> String {
 /// removed before the text is shown; the range they cover is isolated by
 /// bidi, as U+2068 and U+2069 would, but the shown, read and copied text
 /// has no such characters (Fluent's isolation marks leak into all three).
-/// The English arms of [`messages!`](crate::messages) mark every argument;
+/// The English arms of [`#[messages]`](crate::messages) mark every argument;
 /// translations call this for theirs.
 pub fn isolate(value: impl AsRef<str>) -> String {
     alloc::format!("\u{2068}{}\u{2069}", value.as_ref())
@@ -550,7 +552,7 @@ pub fn arg<'a>(args: &'a [Arg], name: &str) -> Option<&'a Arg> {
 /// Whether `template` is well formed for a message's arguments: a tuple
 /// variant's (`names` empty) as `{N}` with `N < count`, a struct variant's
 /// as `{field}` naming one of `names`; every other brace doubled.
-/// `messages!` asserts it of each of a message's texts while the app is
+/// `#[messages]` asserts it of each of a message's texts while the app is
 /// built.
 #[doc(hidden)]
 pub const fn template_fits_args(template: &str, count: usize, names: &[&str]) -> bool {
@@ -903,62 +905,11 @@ pub use catalog::Catalog;
 /// Catalogs to and from XLIFF, for a translation vendor.
 pub mod xliff;
 
-/// Declare a message enum: each variant with its English, from which the
-/// enum, its exhaustive views (as `open_enum!`), its [`Message`] impl with
-/// a stable key (`KitMessage::Page(3)`, from variant names and arguments,
-/// not `Debug`) and its use as another message's argument are made. The
-/// key's namespace is the enum's name unless `as "…"` gives another.
-///
-/// A message can have other texts beside its value ([`MessagePart`]), in
-/// braces after it: `Save(String) => "Save {0}" { Tooltip: "Save {0} to disk", AccessKey: "S" }`.
-/// The value uses every argument (`format!` checks it); the other texts
-/// may use any of them, as `{0}`, `{1}`.
-///
-/// ```
-/// craft_ui::messages! {
-///     /// What the issue tracker says.
-///     pub enum IssueMsg in issue_msg_views {
-///         NewIssue => "New issue",
-///         Count(usize) => "{0} issues",
-///         Assigned(String, usize) => "{0} has {1}",
-///     }
-/// }
-/// use craft_ui::name::Message;
-/// assert_eq!(IssueMsg::Count(3).english(), "3 issues");
-/// assert_eq!(IssueMsg::Assigned("Ana".into(), 2).encode(), r#"IssueMsg::Assigned("Ana", 2)"#);
-/// assert_eq!(IssueMsg::decode(r#"IssueMsg::Assigned("Ana", 2)"#), Some(IssueMsg::Assigned("Ana".into(), 2)));
-/// ```
-///
-/// A struct variant names its arguments, and its templates name them too,
-/// so a translation can move them and its translators read what each is:
-///
-/// ```
-/// craft_ui::messages! {
-///     pub enum TaskMsg in task_msg_views {
-///         Due { date: String } => "Due on {date}",
-///     }
-/// }
-/// use craft_ui::name::Message;
-/// assert_eq!(TaskMsg::Due { date: "May 3".into() }.english(), "Due on May 3");
-/// assert_eq!(TaskMsg::Due { date: "May 3".into() }.encode(), r#"TaskMsg::Due { date: "May 3" }"#);
-/// ```
-///
-/// A template that names an argument its message does not have is a
-/// compile error:
-///
-/// ```compile_fail
-/// craft_ui::messages! {
-///     pub enum TaskMsg in task_msg_views {
-///         Due { date: String } => "Due on {day}",
-///     }
-/// }
-/// ```
-///
-/// Arguments are [`MessageArg`]s: numbers, `String`, `IconName`, and other
-/// messages' enums. The enum is `Clone`; one whose arguments are all `Copy`
-/// may say `#[derive(Copy)]` too, and pass a message on without cloning.
+/// What `#[messages]` makes of an enum: an implementation detail of the
+/// attribute (see [`messages`](macro@crate::messages)).
+#[doc(hidden)]
 #[macro_export]
-macro_rules! messages {
+macro_rules! __messages {
     (
         $(#[$meta:meta])*
         $vis:vis enum $name:ident in $views:ident $(as $ns:literal)? {
@@ -971,7 +922,7 @@ macro_rules! messages {
             ),* $(,)?
         }
     ) => {
-        $crate::open_enum! {
+        $crate::__open_enum! {
             $(#[$meta])*
             #[derive(Clone, Debug, PartialEq, Eq, Hash)]
             $vis enum $name in $views {
@@ -1160,7 +1111,7 @@ macro_rules! __messages_ns {
     };
 }
 
-/// The `match`es behind `messages!`: one arm per variant, a tuple
+/// The `match`es behind `#[messages]`: one arm per variant, a tuple
 /// variant's fields bound to names from a pool, a struct variant's by
 /// their own names, written `field: field` (a shorthand pattern would have
 /// an editor's rename of the field rewrite the declaration as
@@ -1215,12 +1166,11 @@ macro_rules! __messages_arms {
 /// each. It makes a unit struct implementing [`Strings`] for the enum.
 ///
 /// ```
-/// craft_ui::messages! {
-///     pub enum TaskMsg in task_msg_views {
-///         Title => "Tasks",
-///         Due { date: String } => "Due on {date}",
-///         Open { count: u32 } => "{count} open tasks" { Tooltip: "Tasks left: {count}" },
-///     }
+/// #[craft_ui::messages]
+/// pub enum TaskMsg {
+///     #[text("Tasks")] Title,
+///     #[text("Due on {date}")] Due { date: String },
+///     #[text("{count} open tasks", Tooltip = "Tasks left: {count}")] Open { count: u32 },
 /// }
 /// craft_ui::translations! { pub German for TaskMsg as "de" {
 ///     TaskMsg::Title => "Aufgaben",
@@ -1245,7 +1195,8 @@ macro_rules! __messages_arms {
 /// a thing), named in texts as `{-Brand}`:
 ///
 /// ```
-/// craft_ui::messages! { pub enum Shop in shop_views { Welcome => "Welcome to Nimbus" } }
+/// #[craft_ui::messages]
+/// pub enum Shop { #[text("Welcome to Nimbus")] Welcome }
 /// craft_ui::translations! { pub German for Shop as "de" {
 ///     terms { Brand: "Nimbus" }
 ///     Shop::Welcome => "Willkommen bei {-Brand}",
@@ -1259,7 +1210,8 @@ macro_rules! __messages_arms {
 /// field (`Due { date }`) are compile errors:
 ///
 /// ```compile_fail
-/// craft_ui::messages! { pub enum Shop in shop_views { Welcome => "Welcome to Nimbus" } }
+/// #[craft_ui::messages]
+/// pub enum Shop { #[text("Welcome to Nimbus")] Welcome }
 /// craft_ui::translations! { pub German for Shop as "de" {
 ///     Shop::Welcome => "Willkommen bei {-Brand}",
 /// }}
@@ -1267,7 +1219,8 @@ macro_rules! __messages_arms {
 ///
 ///
 /// ```compile_fail
-/// craft_ui::messages! { pub enum TaskMsg in task_msg_views { Due { date: String } => "Due on {date}" } }
+/// #[craft_ui::messages]
+/// pub enum TaskMsg { #[text("Due on {date}")] Due { date: String } }
 /// craft_ui::translations! { pub German for TaskMsg as "de" {
 ///     TaskMsg::Due { date } => "Fällig am {date}",
 /// }}
@@ -1443,7 +1396,8 @@ pub fn category_named(name: &str) -> Option<crate::intl::PluralCategory> {
 /// decodes a key by trying each child's namespace.
 ///
 /// ```
-/// craft_ui::messages! { pub enum IssueMsg in issue_msg_views { NewIssue => "New issue" } }
+/// #[craft_ui::messages]
+/// pub enum IssueMsg { #[text("New issue")] NewIssue }
 /// craft_ui::message_root! {
 ///     pub enum AppMessage { Kit(craft_ui::strings::KitMessage), Issues(IssueMsg) }
 /// }
@@ -1497,90 +1451,89 @@ macro_rules! message_root {
     };
 }
 
-crate::messages! {
 /// Every word the kit shows; in German, [`KitGerman`]. A translation matches
 /// [`KitMessage::as_exhaustive`] to be told when the kit adds one.
-pub enum KitMessage in kit_message_views {
-    Close => "Close",
+#[messages]
+pub enum KitMessage {
+    #[text("Close")] Close,
     /// Clears a choice (a select's clear button).
-    Clear => "Clear",
+    #[text("Clear")] Clear,
     /// A command palette's name.
-    Commands => "Commands",
+    #[text("Commands")] Commands,
     /// A command palette's search field, while empty.
-    CommandSearch => "Type a command or search…",
+    #[text("Type a command or search…")] CommandSearch,
     /// A window's buttons.
-    Minimize => "Minimize",
-    Maximize => "Maximize",
-    Restore => "Restore",
-    CloseWindow => "Close window",
+    #[text("Minimize")] Minimize,
+    #[text("Maximize")] Maximize,
+    #[text("Restore")] Restore,
+    #[text("Close window")] CloseWindow,
     /// A handle between resizable panels.
-    ResizeHandle => "Resize",
+    #[text("Resize")] ResizeHandle,
     /// A calendar's name.
-    Calendar => "Calendar",
+    #[text("Calendar")] Calendar,
     /// A date picker's field while nothing is picked.
-    PickDate => "Pick a date",
+    #[text("Pick a date")] PickDate,
     /// A time field's parts.
-    Hour => "Hour",
-    Minute => "Minute",
-    Second => "Second",
-    Period => "AM or PM",
+    #[text("Hour")] Hour,
+    #[text("Minute")] Minute,
+    #[text("Second")] Second,
+    #[text("AM or PM")] Period,
     /// Before and after noon, in a twelve-hour time.
-    Am => "AM",
-    Pm => "PM",
+    #[text("AM")] Am,
+    #[text("PM")] Pm,
     /// Text written for the region (a date, a month's name): data,
     /// through a message.
-    Formatted(String) => "{0}",
+    #[text("{0}")] Formatted(String),
     /// A color picker's swatch, and its panel's parts.
-    PickColor => "Pick a color",
-    Hue => "Hue",
-    Saturation => "Saturation",
-    Lightness => "Lightness",
-    Opacity => "Opacity",
-    HexCode => "Hex code",
+    #[text("Pick a color")] PickColor,
+    #[text("Hue")] Hue,
+    #[text("Saturation")] Saturation,
+    #[text("Lightness")] Lightness,
+    #[text("Opacity")] Opacity,
+    #[text("Hex code")] HexCode,
     /// A carousel's name, and a slide's.
-    Carousel => "Carousel",
-    SlideOf(usize, usize) => "Slide {0} of {1}",
+    #[text("Carousel")] Carousel,
+    #[text("Slide {0} of {1}")] SlideOf(usize, usize),
     /// How a table's column sorts, read with its heading.
-    SortedAscending => "sorted ascending",
-    SortedDescending => "sorted descending",
+    #[text("sorted ascending")] SortedAscending,
+    #[text("sorted descending")] SortedDescending,
     /// A chart's name unless the app gives one.
-    Chart => "Chart",
-    Ok => "OK",
-    Cancel => "Cancel",
-    Previous => "Previous",
-    Next => "Next",
+    #[text("Chart")] Chart,
+    #[text("OK")] Ok,
+    #[text("Cancel")] Cancel,
+    #[text("Previous")] Previous,
+    #[text("Next")] Next,
     /// A page's number, as a pagination control shows it.
-    Page(usize) => "Page {0}",
+    #[text("Page {0}")] Page(usize),
     /// A pagination control's landmark.
-    Pagination => "Pagination",
+    #[text("Pagination")] Pagination,
     /// A breadcrumb's landmark.
-    Breadcrumb => "Breadcrumb",
+    #[text("Breadcrumb")] Breadcrumb,
     /// A select's placeholder.
-    Select => "Select…",
+    #[text("Select…")] Select,
     /// A searchable list's search field.
-    Search => "Search…",
+    #[text("Search…")] Search,
     /// A filtered list with nothing in it.
-    NoMatches => "No matches",
+    #[text("No matches")] NoMatches,
     /// A toast's or a dialog's close button.
-    Dismiss => "Dismiss",
+    #[text("Dismiss")] Dismiss,
     /// An icon-only button with no other name, named by its icon.
-    Icon(IconName) => "{0}",
+    #[text("{0}")] Icon(IconName),
     /// An avatar's initials, made from a name.
-    Initials(String) => "{0}",
+    #[text("{0}")] Initials(String),
     /// Keys named by a word in a shortcut (`Kbd`); key caps (letters,
     /// digits, F-keys) and symbols (⌘ ↵ ←) show as printed.
-    EscapeKey => "Esc",
-    SpaceKey => "Space",
-    HomeKey => "Home",
-    EndKey => "End",
-    PageUpKey => "PgUp",
-    PageDownKey => "PgDn",
-    MenuKey => "Menu",
+    #[text("Esc")] EscapeKey,
+    #[text("Space")] SpaceKey,
+    #[text("Home")] HomeKey,
+    #[text("End")] EndKey,
+    #[text("PgUp")] PageUpKey,
+    #[text("PgDn")] PageDownKey,
+    #[text("Menu")] MenuKey,
     /// A rating's value as assistive technology reads it.
-    RatingOf(usize, usize) => "{0} of {1}",
+    #[text("{0} of {1}")] RatingOf(usize, usize),
     /// A one-time code field with no name of its own.
-    OneTimeCode => "One-time code",
-}
+    #[text("One-time code")] OneTimeCode,
 }
 
 pub use crate::kit_german::KitGerman;

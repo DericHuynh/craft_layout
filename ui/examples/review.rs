@@ -6,10 +6,10 @@
 //!
 //! | Area                          | Where                                              |
 //! |-------------------------------|----------------------------------------------------|
-//! | Text: typed messages, no strings | `Msg` (`messages!`), `German` (`translations!`) |
+//! | Text: typed messages, no strings | `Msg` (`#[messages]`), `German` (`translations!`) |
 //! | Names: enums, never strings   | `Ids`, `Act`                                       |
 //! | State: cells, rules, effects  | `Tracker::new`: `cx.input`, `cx.effect`, `cx[h]`   |
-//! | Models and collections        | `Issue` (`model!`), `cx.keyed`, `cx.entry`, `cx.filter`, `cx.count` |
+//! | Models and collections        | `Issue` (`#[derive(Model)]`), `cx.keyed`, `cx.entry`, `cx.filter`, `cx.count` |
 //! | Views and regions             | `for_each_in`, `show(..).then(..)`                 |
 //! | Styling and conditions        | Tailwind names, `.when(State::Hover, ..)`, tokens  |
 //! | Components                    | `TextInput`, `Select` (one and many), `Table` (field columns), `Chart`, `Dialog`, `CommandPalette` |
@@ -22,32 +22,35 @@ use craft_ui::keymap::{self, Action};
 use craft_ui::rx::NamedAction;
 use craft_ui::prelude::*;
 use craft_ui::rx::components::{Button, Chart, Command, CommandPalette, Dialog, Select, Table, TextInput};
+use craft_reactive::Model;
 
 // --- Words: every visible text is a message ----------------------------------
 
-craft_ui::messages! {
 /// What the tracker says. English is written here; other languages are
 /// `translations!` checked against these at compile time.
-pub enum Msg in msg_views {
-    Title => "Issues",
+#[messages]
+pub enum Msg {
+    #[text("Issues")] Title,
     /// How many are open; translations pick a plural form.
-    Open { count: usize } => "{count} open",
-    NewIssue => "New issue",
-    IssueTitle => "Title",
-    Create => "Create",
-    Cancel => "Cancel",
-    Priority => "Priority",
-    Labels => "Labels",
-    Status => "Status",
-    ByPriority => "Open issues by priority",
-    Commands => "Commands",
-    CloseAll => "Close every issue",
-}
+    #[text("{count} open")] Open { count: usize },
+    #[text("New issue")] NewIssue,
+    #[text("Title")] IssueTitle,
+    #[text("Create")] Create,
+    #[text("Cancel")] Cancel,
+    #[text("Priority")] Priority,
+    #[text("Labels")] Labels,
+    #[text("Status")] Status,
+    #[text("Open issues by priority")] ByPriority,
+    #[text("Commands")] Commands,
+    #[text("Close every issue")] CloseAll,
 }
 
-craft_ui::messages! {
 /// How urgent an issue is: a message enum doubles as a value.
-pub enum Prio in prio_views { Low => "Low", High => "High", Urgent => "Urgent" }
+#[messages]
+pub enum Prio {
+    #[text("Low")] Low,
+    #[text("High")] High,
+    #[text("Urgent")] Urgent,
 }
 
 craft_ui::translations! { pub GermanMsg for Msg as "de" {
@@ -93,12 +96,10 @@ impl NamedAction for Act {
 
 // --- App data -----------------------------------------------------------------
 
-craft_reactive::model! {
-    /// An issue. As a model, each field is a handle of its own: a rule that
-    /// reads `issue.title` does not run again when `issue.open` changes.
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Issue: IssueCells { pub title: String, pub prio: Prio, pub labels: Vec<Prio>, pub open: bool }
-}
+/// An issue. As a model, each field is a handle of its own: a rule that
+/// reads `issue.title` does not run again when `issue.open` changes.
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Issue { pub title: String, pub prio: Prio, pub labels: Vec<Prio>, pub open: bool }
 
 const PRIOS: [Prio; 3] = [Prio::Low, Prio::High, Prio::Urgent];
 

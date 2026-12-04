@@ -183,14 +183,13 @@ fn the_pseudo_locale_is_accented_and_longer() {
     env::set(env::Locale, Locale::Translated);
 }
 
-craft_ui::messages! {
-    /// A feature's messages.
-    pub enum IssueMsg in issue_msg_views {
-        NewIssue => "New issue",
-        Count(usize) => "{0} issues",
-        Assigned(String, usize) => "{0} has {1}",
-        Close(KitMessage) => "{0}",
-    }
+/// A feature's messages.
+#[messages]
+pub enum IssueMsg {
+    #[text("New issue")] NewIssue,
+    #[text("{0} issues")] Count(usize),
+    #[text("{0} has {1}")] Assigned(String, usize),
+    #[text("{0}")] Close(KitMessage),
 }
 
 craft_ui::message_root! {
@@ -266,11 +265,10 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     assert!(app.exists(Ids::Agree));
 }
 
-craft_ui::messages! {
-    /// The app's icon names.
-    pub enum AppIconMsg in app_icon_msg_views {
-        Logo => "Acme logo",
-    }
+/// The app's icon names.
+#[messages]
+pub enum AppIconMsg {
+    #[text("Acme logo")] Logo,
 }
 
 /// An app's own icon: its path and its name.
@@ -373,7 +371,7 @@ fn a_script_input_on_a_missing_target_is_an_error() {
 /// an app's identity check asserts is empty.
 #[test]
 fn fixed_text_is_reported_by_its_type() {
-    craft_ui::messages! { enum Shown in shown_views { Save => "Save" } }
+    #[messages] enum Shown { #[text("Save")] Save }
     let app = Harness::rx(400.0, 200.0, |_| column()
         .child(label(Shown::Save))
         .child(label(Text::data("Ada Lovelace")))

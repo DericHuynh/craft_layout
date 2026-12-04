@@ -11,6 +11,7 @@ use crate::recipe::{Kit, Look, Recipe, Styleable};
 use crate::style::{Styled, px};
 use crate::theme::colors;
 use crate::view::FluentBuilder;
+use crate::open_enum;
 
 /// A [`Button`](crate::rx::components::Button).
 pub struct Button;
@@ -69,10 +70,10 @@ impl Recipe<Button> for Kit {
     }
 }
 
-crate::open_enum! {
 /// Which panel a [`Surface`] is.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SurfaceKind in surface_kind_views {
+pub enum SurfaceKind {
     Popover,
     Menu,
     /// A select's list of options.
@@ -83,7 +84,6 @@ pub enum SurfaceKind in surface_kind_views {
     Sheet,
     /// A notification.
     Toast,
-}
 }
 
 /// The panel of an overlay: popovers, menus, a select's list, tooltips,
@@ -234,14 +234,13 @@ impl Recipe<Progress> for Kit {
     }
 }
 
-crate::open_enum! {
 /// Which mark a [`Badge`] shows.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BadgeMark in badge_mark_views {
+pub enum BadgeMark {
     Dot,
     Icon,
     Count,
-}
 }
 
 /// A [`Badge`](crate::rx::components::Badge)'s mark on its child.
@@ -270,10 +269,10 @@ impl Recipe<Badge> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a checkbox, switch or radio button.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ChoicePart in choice_part_views {
+pub enum ChoicePart {
     /// The row holding the control and its label (its `disabled` style
     /// applies while disabled).
     Row,
@@ -285,7 +284,6 @@ pub enum ChoicePart in choice_part_views {
     /// A radio button's circle and the dot inside it when chosen.
     Circle,
     Dot,
-}
 }
 
 /// Checkboxes, switches and radio buttons.
@@ -325,10 +323,10 @@ impl Recipe<Choice> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a tab bar.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TabPart in tab_part_views {
+pub enum TabPart {
     /// The whole bar (with prefix and suffix).
     Bar,
     /// The row of tabs.
@@ -336,7 +334,6 @@ pub enum TabPart in tab_part_views {
     /// One tab (its `selected` style while selected, `disabled` while
     /// disabled).
     Tab,
-}
 }
 
 /// A [`TabBar`](crate::rx::components::TabBar).
@@ -377,10 +374,10 @@ impl Recipe<Tabs> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of an accordion.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AccordionPart in accordion_part_views {
+pub enum AccordionPart {
     Root,
     /// Between a section and the next.
     Divider,
@@ -389,7 +386,6 @@ pub enum AccordionPart in accordion_part_views {
     Chevron,
     /// A section's open content.
     Body,
-}
 }
 
 /// An [`Accordion`](crate::rx::components::Accordion).
@@ -419,17 +415,16 @@ impl Recipe<Accordion> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a slider.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SliderPart in slider_part_views {
+pub enum SliderPart {
     /// The whole control (its `disabled` style while disabled).
     Root,
     Track,
     /// The part of the track up to the value.
     Fill,
     Thumb,
-}
 }
 
 /// A [`Slider`](crate::rx::components::Slider).
@@ -452,15 +447,14 @@ impl Recipe<Slider> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a group box.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GroupBoxPart in group_box_part_views {
+pub enum GroupBoxPart {
     Root,
     Title,
     /// What it groups.
     Body,
-}
 }
 
 /// A [`GroupBox`](crate::rx::components::GroupBox).
@@ -493,10 +487,10 @@ impl Recipe<GroupBox> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of an empty state.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum EmptyPart in empty_part_views {
+pub enum EmptyPart {
     Root,
     /// The title and description together.
     Header,
@@ -504,7 +498,6 @@ pub enum EmptyPart in empty_part_views {
     Description,
     /// The row of actions under them.
     Actions,
-}
 }
 
 /// An [`Empty`](crate::rx::components::Empty) state.
@@ -526,10 +519,10 @@ impl Recipe<Empty> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a menu's or a select's list.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ListPart in list_part_views {
+pub enum ListPart {
     /// A menu item (its `disabled` style while disabled).
     MenuItem,
     /// A select's option (its `disabled` style while disabled).
@@ -541,7 +534,6 @@ pub enum ListPart in list_part_views {
     Label,
     /// What a filtered list shows when nothing matches.
     Empty,
-}
 }
 
 /// The rows of a [`PopupMenu`](crate::rx::components::PopupMenu) and a
@@ -567,16 +559,15 @@ impl Recipe<List> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a select's trigger.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SelectPart in select_part_views {
+pub enum SelectPart {
     /// The button (its `disabled` style while disabled).
     Trigger,
     /// The placeholder shown while nothing is chosen.
     Placeholder,
     Chevron,
-}
 }
 
 /// A [`Select`](crate::rx::components::Select)'s trigger.
@@ -597,16 +588,15 @@ impl Recipe<Select> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a text field.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TextInputPart in text_input_part_views {
+pub enum TextInputPart {
     Field,
     /// Behind selected text.
     Selection,
     Placeholder,
     Caret,
-}
 }
 
 /// A [`TextInput`](crate::rx::components::TextInput) or text area.
@@ -628,17 +618,16 @@ impl Recipe<TextInput> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a breadcrumb.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BreadcrumbPart in breadcrumb_part_views {
+pub enum BreadcrumbPart {
     Root,
     /// A step before the current one (`hover` while it is a link).
     Step,
     /// The current, last step.
     Current,
     Separator,
-}
 }
 
 /// A [`Breadcrumb`](crate::rx::components::Breadcrumb).
@@ -661,15 +650,14 @@ impl Recipe<Breadcrumb> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a separator.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SeparatorPart in separator_part_views {
+pub enum SeparatorPart {
     /// The line itself.
     Line,
     /// The row of a labeled separator: line, label, line.
     Labeled,
-}
 }
 
 /// A [`Separator`](crate::rx::components::Separator).
@@ -689,17 +677,16 @@ impl Recipe<Separator> for Kit {
     }
 }
 
-crate::open_enum! {
 /// What an [`Avatar`](crate::rx::components::Avatar) shows.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AvatarKind in avatar_kind_views {
+pub enum AvatarKind {
     /// A name's initials, on one of eight colors picked by the name.
     Initials,
     /// No name: a person icon.
     Placeholder,
     /// An avatar group's `+n`.
     Count,
-}
 }
 
 /// What an avatar's look depends on.
@@ -746,10 +733,10 @@ impl Recipe<Avatar> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a [`DescriptionList`](crate::rx::components::DescriptionList).
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DescriptionListPart in description_list_part_views {
+pub enum DescriptionListPart {
     Root,
     /// A row of items (its bottom border when the list is bordered).
     Row,
@@ -759,7 +746,6 @@ pub enum DescriptionListPart in description_list_part_views {
     Value,
     /// A line across the list between items.
     Divider,
-}
 }
 
 /// What a description list's look depends on.
@@ -805,14 +791,13 @@ impl Recipe<Skeleton> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a [`Label`](crate::rx::components::Label).
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LabelPart in label_part_views {
+pub enum LabelPart {
     Root,
     /// The muted text after the label.
     Secondary,
-}
 }
 
 /// A [`Label`](crate::rx::components::Label).
@@ -861,17 +846,16 @@ impl Recipe<StatusBar> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a rating.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RatingPart in rating_part_views {
+pub enum RatingPart {
     /// The row of stars (its `disabled` style while disabled).
     Root,
     /// The box around a star, which takes the pointer.
     Cell,
     /// A star, before the rating's color lights it.
     Star,
-}
 }
 
 /// A [`Rating`](crate::rx::components::Rating).
@@ -892,22 +876,21 @@ impl Recipe<Rating> for Kit {
     }
 }
 
-crate::open_enum! {
 /// Where a step stands against the current one.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum StepPhase in step_phase_views {
+pub enum StepPhase {
     /// Before the current step.
     Done,
     Current,
     /// After it.
     Next,
 }
-}
 
-crate::open_enum! {
 /// The parts of a stepper.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum StepperPart in stepper_part_views {
+pub enum StepperPart {
     /// A step and the line after it.
     Item,
     /// The step's button: its marker and text.
@@ -919,7 +902,6 @@ pub enum StepperPart in stepper_part_views {
     Description,
     /// The line from a step to the next.
     Line,
-}
 }
 
 /// A [`Stepper`](crate::rx::components::Stepper)'s part, for a step in a
@@ -972,16 +954,15 @@ impl Recipe<Stepper> for Kit {
     }
 }
 
-crate::open_enum! {
 /// The parts of a one-time code field.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum OtpPart in otp_part_views {
+pub enum OtpPart {
     /// The row of boxes.
     Root,
     /// A digit's box (its `selected` style on the box the next digit
     /// goes in, while it has focus).
     Cell,
-}
 }
 
 /// An [`OtpInput`](crate::rx::components::OtpInput).

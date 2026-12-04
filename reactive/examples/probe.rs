@@ -2,13 +2,11 @@
 //! target/release/examples/probe`. N=0 runs the setup alone, so the
 //! difference over N is the cost per iteration.
 
-use craft_reactive::{model, root};
+use craft_reactive::{Model, root};
 use std::hint::black_box;
 
-model! {
-    #[derive(Clone, PartialEq, Debug, Default)]
-    pub struct M: MCells { pub a: u64, pub b: u64 }
-}
+#[derive(Clone, PartialEq, Debug, Default, Model)]
+pub struct M { pub a: u64, pub b: u64 }
 
 fn main() {
     let probe = std::env::var("PROBE").unwrap_or_default();

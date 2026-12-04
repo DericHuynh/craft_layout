@@ -61,11 +61,12 @@ impl Bounds {
 }
 
 use crate::style::Background;
+use crate::open_enum;
 
-crate::open_enum! {
 /// A path command in a canvas's own coordinates.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PathCommand in path_command_views {
+pub enum PathCommand {
     MoveTo(f32, f32),
     LineTo(f32, f32),
     QuadTo(f32, f32, f32, f32),
@@ -74,12 +75,11 @@ pub enum PathCommand in path_command_views {
     ArcTo(f32, f32, bool, bool, f32, f32),
     Close,
 }
-}
 
-crate::open_enum! {
 /// One paint operation.
+#[open_enum]
 #[derive(Clone, Debug, PartialEq)]
-pub enum PaintOp in paint_op_views {
+pub enum PaintOp {
     /// Draw what follows, up to the matching `PopClip`, through `matrix`
     /// (`[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`, in
     /// logical pixels), composed with any open transform: a rotated subtree.
@@ -164,7 +164,6 @@ pub enum PaintOp in paint_op_views {
         x: i32,
         y: i32,
     },
-}
 }
 
 /// `op` moved by `(dx, dy)` logical pixels.

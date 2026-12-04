@@ -20,7 +20,7 @@ use core::cell::{Cell, RefCell};
 use craft_ui::components::{IconName, Size};
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::rx::model;
+use craft_ui::rx::Model;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -54,72 +54,70 @@ pub enum Ds {
 
 impl Names<kind::Id> for Ds {}
 
-craft_ui::messages! {
 /// What the Design page says.
+#[messages]
 #[derive(Copy)]
-pub enum DesignMsg in design_msg_views {
-    Title => "Design",
-    Subtitle => "A canvas editor: shapes as entries with fields of their own, and every view of a shape a child scope that goes with it.",
-    AppTitle => "Untitled design",
-    Rectangle => "Rectangle",
-    Ellipse => "Ellipse",
-    TextShape => "Text",
-    Frame => "Frame",
-    Undo => "Undo",
-    Redo => "Redo",
-    Duplicate => "Duplicate",
-    Delete => "Delete",
-    Snap => "Snap to 8",
-    Outlines => "Outlines",
-    Layers => "Layers",
-    Inspector => "Inspector",
-    NothingSelected => "Select a shape on the canvas or in the layers.",
-    Name => "Name",
-    Content => "Text",
-    X => "X",
-    Y => "Y",
-    W => "W",
-    H => "H",
-    Radius => "Corner radius",
-    Opacity => "Opacity",
-    Fill => "Fill",
-    Visible => "Visible",
-    Hide => "Hide",
-    Show => "Show",
-    Named(DesignShape, u32) => "{0} {1}",
-    Hint => "Drag to move, the corner to resize. Arrows nudge (Shift ×10), Delete removes, Escape deselects.",
-    Runs => "Rule runs",
-    RunsNote => "How often each panel's rules have run. Read by field, a drag runs the dragged shape and the inspector's X and Y; the layers stay put. Read whole, every rule on a shape runs for every write to it.",
-    ReadWhole => "Read whole shapes",
-    CanvasPanel => "Canvas",
-    LayersPanel => "Layers",
-    InspectorPanel => "Inspector",
-    Scopes => "Scopes alive",
-    ScopesNote => "Each shape, layer row and inspector is a child scope: its cells, rules and cleanups go with it. Delete a frame and its children's scopes go too.",
-    ShapeScopes => "Shapes",
-    RowScopes => "Layer rows",
-    InspectorScopes => "Inspectors",
-    Count(u32) => "{0}",
-    Reset => "Reset counts",
+pub enum DesignMsg {
+    #[text("Design")] Title,
+    #[text("A canvas editor: shapes as entries with fields of their own, and every view of a shape a child scope that goes with it.")] Subtitle,
+    #[text("Untitled design")] AppTitle,
+    #[text("Rectangle")] Rectangle,
+    #[text("Ellipse")] Ellipse,
+    #[text("Text")] TextShape,
+    #[text("Frame")] Frame,
+    #[text("Undo")] Undo,
+    #[text("Redo")] Redo,
+    #[text("Duplicate")] Duplicate,
+    #[text("Delete")] Delete,
+    #[text("Snap to 8")] Snap,
+    #[text("Outlines")] Outlines,
+    #[text("Layers")] Layers,
+    #[text("Inspector")] Inspector,
+    #[text("Select a shape on the canvas or in the layers.")] NothingSelected,
+    #[text("Name")] Name,
+    #[text("Text")] Content,
+    #[text("X")] X,
+    #[text("Y")] Y,
+    #[text("W")] W,
+    #[text("H")] H,
+    #[text("Corner radius")] Radius,
+    #[text("Opacity")] Opacity,
+    #[text("Fill")] Fill,
+    #[text("Visible")] Visible,
+    #[text("Hide")] Hide,
+    #[text("Show")] Show,
+    #[text("{0} {1}")] Named(DesignShape, u32),
+    #[text("Drag to move, the corner to resize. Arrows nudge (Shift ×10), Delete removes, Escape deselects.")] Hint,
+    #[text("Rule runs")] Runs,
+    #[text("How often each panel's rules have run. Read by field, a drag runs the dragged shape and the inspector's X and Y; the layers stay put. Read whole, every rule on a shape runs for every write to it.")] RunsNote,
+    #[text("Read whole shapes")] ReadWhole,
+    #[text("Canvas")] CanvasPanel,
+    #[text("Layers")] LayersPanel,
+    #[text("Inspector")] InspectorPanel,
+    #[text("Scopes alive")] Scopes,
+    #[text("Each shape, layer row and inspector is a child scope: its cells, rules and cleanups go with it. Delete a frame and its children's scopes go too.")] ScopesNote,
+    #[text("Shapes")] ShapeScopes,
+    #[text("Layer rows")] RowScopes,
+    #[text("Inspectors")] InspectorScopes,
+    #[text("{0}")] Count(u32),
+    #[text("Reset counts")] Reset,
     // Starter content.
-    Hero => "Hero",
-    Headline => "Ship it on Friday",
-    Button => "Button",
-    Badge => "Badge",
-    Card => "Card",
-    Avatar => "Avatar",
-}
+    #[text("Hero")] Hero,
+    #[text("Ship it on Friday")] Headline,
+    #[text("Button")] Button,
+    #[text("Badge")] Badge,
+    #[text("Card")] Card,
+    #[text("Avatar")] Avatar,
 }
 
-craft_ui::messages! {
 /// A shape's kind, as its default name says it.
+#[messages]
 #[derive(Copy)]
-pub enum DesignShape in design_shape_views {
-    Rectangle => "Rectangle",
-    Ellipse => "Ellipse",
-    Text => "Text",
-    Frame => "Frame",
-}
+pub enum DesignShape {
+    #[text("Rectangle")] Rectangle,
+    #[text("Ellipse")] Ellipse,
+    #[text("Text")] Text,
+    #[text("Frame")] Frame,
 }
 
 use DesignMsg as M;
@@ -143,45 +141,39 @@ impl Kind {
     }
 }
 
-model! {
-    /// A shape: an entry of the shapes collection. Its place is relative to
-    /// its parent frame (0: the canvas); a frame lists its children.
-    #[derive(Clone, PartialEq, Debug)]
-    pub struct Shape: ShapeCells {
-        pub name: String,
-        pub kind: Kind,
-        pub text: String,
-        pub x: f32,
-        pub y: f32,
-        pub w: f32,
-        pub h: f32,
-        pub radius: f32,
-        pub fill: u32,
-        pub opacity: f32,
-        pub visible: bool,
-        pub parent: u32,
-        pub children: Vec<u32>,
-    }
+/// A shape: an entry of the shapes collection. Its place is relative to
+/// its parent frame (0: the canvas); a frame lists its children.
+#[derive(Clone, PartialEq, Debug, Model)]
+pub struct Shape {
+    pub name: String,
+    pub kind: Kind,
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub radius: f32,
+    pub fill: u32,
+    pub opacity: f32,
+    pub visible: bool,
+    pub parent: u32,
+    pub children: Vec<u32>,
 }
 
-model! {
-    /// How the canvas behaves and shows.
-    #[derive(Clone, PartialEq)]
-    pub struct Prefs: PrefsCells { pub snap: bool, pub outlines: bool }
-}
+/// How the canvas behaves and shows.
+#[derive(Clone, PartialEq, Model)]
+pub struct Prefs { pub snap: bool, pub outlines: bool }
 
-model! {
-    /// The document beside its shapes: the shapes on the canvas itself,
-    /// the selection, the shape the layers point at, and the canvas's
-    /// preferences.
-    #[derive(Clone, PartialEq)]
-    pub struct Doc: DocCells {
-        pub roots: Vec<u32>,
-        pub selected: u32,
-        pub hovered: u32,
-        pub next: u32,
-        #[model] pub prefs: Prefs,
-    }
+/// The document beside its shapes: the shapes on the canvas itself,
+/// the selection, the shape the layers point at, and the canvas's
+/// preferences.
+#[derive(Clone, PartialEq, Model)]
+pub struct Doc {
+    pub roots: Vec<u32>,
+    pub selected: u32,
+    pub hovered: u32,
+    pub next: u32,
+    #[model] pub prefs: Prefs,
 }
 
 /// The shapes, by id (ids from 1; 0 is "none" and "the canvas").

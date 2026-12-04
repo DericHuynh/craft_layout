@@ -5,14 +5,13 @@
 use craft_ui::prelude::*;
 use craft_ui::strings::{Strings, strip_isolates};
 
-craft_ui::messages! {
-    pub enum TaskMsg in task_msg_views {
-        Title => "Tasks",
-        Due(String) => "Due on {0}",
-        Assigned { who: String, count: u32, since: String } => "{who} has {count} tasks since {since}",
-        Open(u32) => "{0} tasks left",
-        Save => "Save" { Tooltip: "Save the document" },
-    }
+#[messages]
+pub enum TaskMsg {
+    #[text("Tasks")] Title,
+    #[text("Due on {0}")] Due(String),
+    #[text("{who} has {count} tasks since {since}")] Assigned { who: String, count: u32, since: String },
+    #[text("{0} tasks left")] Open(u32),
+    #[text("Save", Tooltip = "Save the document")] Save,
 }
 
 // Imported from a resource file by craft_ui_strings::to_translations.
@@ -46,22 +45,20 @@ fn an_app_shows_its_messages_in_the_translation() {
     assert_eq!(app.texts(), ["Noch 3 Aufgaben übrig", "Speichern"]);
 }
 
-craft_ui::messages! {
 /// Who a message is about.
-pub enum Pronoun in pronoun_views {
-    She => "she",
-    He => "he",
-    They => "they",
-}
+#[messages]
+pub enum Pronoun {
+    #[text("she")] She,
+    #[text("he")] He,
+    #[text("they")] They,
 }
 
-craft_ui::messages! {
 /// A product's messages, naming the product and a person.
-pub enum ShopMsg in shop_msg_views {
-    Welcome => "Welcome to Nimbus",
-    Invited { who: String, pronoun: Pronoun } => "{who} invited you to their team",
-    Plan { name: String } => "Your plan: {name}",
-}
+#[messages]
+pub enum ShopMsg {
+    #[text("Welcome to Nimbus")] Welcome,
+    #[text("{who} invited you to their team")] Invited { who: String, pronoun: Pronoun },
+    #[text("Your plan: {name}")] Plan { name: String },
 }
 
 craft_ui::translations! { pub GermanShop for ShopMsg as "de" {
@@ -126,7 +123,7 @@ fn a_language_pack_translates_each_of_its_types() {
 /// Another crate's enum (a backend's) shown through a message enum: the
 /// mapping is a match, so a new value there does not compile here.
 mod backend { #[derive(Clone, Copy, PartialEq, Debug)] pub enum Priority { Low, High } }
-craft_ui::messages! { pub enum PriorityMsg in priority_msg_views { Low => "Low", High => "High" } }
+#[messages] pub enum PriorityMsg { #[text("Low")] Low, #[text("High")] High }
 craft_ui::messages_for! { backend::Priority => PriorityMsg { Low, High } }
 
 #[test]
@@ -135,7 +132,7 @@ fn another_crates_enum_is_shown_through_a_message() {
     assert_eq!(app.texts(), ["High"]);
 }
 
-craft_ui::messages! { pub enum Side in side_views { Start => "start", End => "end" } }
+#[messages] pub enum Side { #[text("start")] Start, #[text("end")] End }
 craft_ui::translations! { pub Arabic for Side as "ar" { Side::Start => "بداية", Side::End => "نهاية" } }
 
 /// A translation written right to left lays its subtree out that way.

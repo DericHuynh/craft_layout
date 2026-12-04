@@ -5,14 +5,13 @@
 use craft_ui::name::Message;
 use craft_ui::prelude::*;
 
-craft_ui::messages! {
-    pub enum TaskMsg in task_msg_views {
-        Title => "Tasks",
-        /// When a task is due: shown beside it.
-        Due { date: String } => "Due on {date}",
-        Assigned { who: String, count: u32 } => "{who} has {count} tasks" { Tooltip: "Tasks for {who}" },
-        Open(u32) => "{0} open",
-    }
+#[messages]
+pub enum TaskMsg {
+    #[text("Tasks")] Title,
+    /// When a task is due: shown beside it.
+    #[text("Due on {date}")] Due { date: String },
+    #[text("{who} has {count} tasks", Tooltip = "Tasks for {who}")] Assigned { who: String, count: u32 },
+    #[text("{0} open")] Open(u32),
 }
 
 #[test]

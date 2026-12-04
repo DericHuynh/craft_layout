@@ -320,7 +320,7 @@ pub fn explain(diagnostic: &Value, load: &mut dyn FnMut(&str) -> Option<String>)
                 match (model(ia), model(ib)) {
                     (Some(ma), Some(mb)) if ma == mb => {
                         let (fa, fb) = (&ia[ma.len() + 1..], &ib[mb.len() + 1..]);
-                        notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two fields can't be held mutably at once this way; for fields of one model use `{cx}.write_fields({ma}, |mut f| {{ *f.{fa} = ..; *f.{fb} = ..; }})` (the model names its fields struct in `model!`: `struct M: MCells, MFields {{ .. }}`), which marks only the fields written"));
+                        notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two fields can't be held mutably at once this way; for fields of one model use `{cx}.write_fields({ma}, |mut f| {{ *f.{fa} = ..; *f.{fb} = ..; }})`, which marks only the fields written"));
                     }
                     _ => notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two handles can't be held mutably at once: write `{cx}[{ia}]`, then `{cx}[{ib}]` (copy a value out first if one needs the other: `let v = {cx}[{ib}];`), and wrap them in `{cx}.transaction(|{cx}| ..)` to have readers see both as one change")),
                 }

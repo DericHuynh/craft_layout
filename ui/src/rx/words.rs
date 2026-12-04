@@ -73,7 +73,7 @@ impl Text {
     /// prototypes. It warns wherever it is used, so it does not ship by
     /// accident; where English is meant, allow it on the item, module or
     /// test file (`#![allow(deprecated)]`).
-    #[deprecated(note = "fixed text is not translated: write a message (`messages!`), or `Text::data` for the user's words; where English is meant (tests, examples, prototypes), allow it with `#[allow(deprecated)]`")]
+    #[deprecated(note = "fixed text is not translated: write a message (`#[messages]`), or `Text::data` for the user's words; where English is meant (tests, examples, prototypes), allow it with `#[allow(deprecated)]`")]
     pub fn fixed(english: &'static str) -> Self { Text::new(english, Vec::new(), Source::Fixed) }
 
     /// One of a message's other texts ([`MessagePart`](crate::strings::MessagePart):

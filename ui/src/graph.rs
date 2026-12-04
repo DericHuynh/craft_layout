@@ -69,6 +69,7 @@ pub fn set_compositing(on: bool) {
 #[cfg(feature = "std")]
 pub(crate) use frame::{FullPaint, check_frame};
 use crate::damage::IRect;
+use crate::open_enum;
 
 /// How many elements' state changes are listed between condition checks
 /// before every element counts as changed (a hover moves a handful).
@@ -127,10 +128,10 @@ pub(crate) struct IconPaint {
     pub fill: bool,
 }
 
-crate::open_enum! {
 /// Where an anchored overlay sits relative to its trigger.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Placement in placement_views {
+pub enum Placement {
     Top,
     TopStart,
     TopEnd,
@@ -155,7 +156,6 @@ pub enum Placement in placement_views {
     OutlineBottomRight,
     /// `OutlineTopLeft` toward the bottom-left.
     OutlineBottomLeft,
-}
 }
 
 #[derive(Clone, Copy, Debug)]

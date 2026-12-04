@@ -34,10 +34,129 @@
 #![deny(unsafe_code)]
 
 #[macro_use]
-// Public for the macros (`cases!`, `open_enum!`), which run in other crates.
+// Public for the macros (`cases!`, `#[open_enum]`), which run in other crates.
 #[doc(hidden)]
 pub extern crate alloc as __alloc;
 extern crate alloc;
+// The attribute macros (`#[messages]`, `#[open_enum]`, `#[name(..)]`) name
+// this crate as `::craft_ui`, here too.
+extern crate self as craft_ui;
+
+/// craft_reactive, for `#[derive(Model)]` in an app that names only
+/// craft_ui.
+#[doc(hidden)]
+pub use craft_reactive as __reactive;
+
+/// A public enum that can grow: `#[non_exhaustive]`, with exhaustive
+/// views in a hidden module named after it (`Role` → `role_views`) and
+/// `into_exhaustive` to match one. A fieldless one gets `ALL`, its values
+/// in order.
+///
+/// ```
+/// #[craft_ui::open_enum]
+/// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// pub enum Size { Small, Large }
+///
+/// assert_eq!(Size::ALL, [Size::Small, Size::Large]);
+/// match Size::Large.into_exhaustive() {
+///     size_views::Owned::Small => {}
+///     size_views::Owned::Large => {} // no `_ =>`: a new size is a compile error here
+/// }
+/// ```
+pub use craft_macros::open_enum;
+
+/// A name enum: element ids, groups, peers, containers, preferences, areas
+/// or keymap actions. `#[name(Id)]` (or `Group`, `Peer`, `State`, `Pref`,
+/// `Container`, `Area`, `Action`) gives it `Clone, Copy, PartialEq, Eq,
+/// Hash, Debug` and the impl its kind needs. Its values' fields must be
+/// `Copy`; write the derives and impl by hand for one whose are not.
+///
+/// ```
+/// use craft_ui::prelude::*;
+///
+/// /// Element ids.
+/// #[name(Id)]
+/// enum Ids { Save, Row(u32) }
+///
+/// #[name(Group)]
+/// enum Card { Task }
+///
+/// #[name(Action)]
+/// pub enum Act { NewTask, Save }
+/// # let _ = (Ids::Save, Ids::Row(1), Card::Task, Act::NewTask, Act::Save);
+/// ```
+///
+/// A kind not on that list does not compile:
+///
+/// ```compile_fail
+/// #[craft_ui::name(Button)]
+/// enum Ids { Save }
+/// ```
+pub use craft_macros::name;
+
+/// A message enum: each variant is something the app says, its English in
+/// `#[text("..")]`. It gets its exhaustive views (as [`open_enum`]), its
+/// [`Message`](name::Message) impl with a stable key (`KitMessage::Page(3)`,
+/// from variant names and arguments, not `Debug`) and its use as another
+/// message's argument. The keys' namespace is the enum's name unless
+/// `#[messages(namespace = "..")]` gives another.
+///
+/// A message can have other texts beside its value
+/// ([`MessagePart`](strings::MessagePart)), after it:
+/// `#[text("Save {0}", Tooltip = "Save {0} to disk", AccessKey = "S")] Save(String)`.
+/// The value uses every argument (`format!` checks it); the other texts may
+/// use any of them, as `{0}`, `{1}`.
+///
+/// ```
+/// use craft_ui::prelude::*;
+///
+/// /// What the issue tracker says.
+/// #[messages]
+/// pub enum IssueMsg {
+///     #[text("New issue")] NewIssue,
+///     #[text("{0} issues")] Count(usize),
+///     #[text("{0} has {1}")] Assigned(String, usize),
+/// }
+///
+/// assert_eq!(IssueMsg::Count(3).english(), "3 issues");
+/// assert_eq!(IssueMsg::Assigned("Ana".into(), 2).encode(), r#"IssueMsg::Assigned("Ana", 2)"#);
+/// assert_eq!(IssueMsg::decode(r#"IssueMsg::Assigned("Ana", 2)"#), Some(IssueMsg::Assigned("Ana".into(), 2)));
+/// ```
+///
+/// A struct variant names its arguments, and its templates name them too,
+/// so a translation can move them and its translators read what each is:
+///
+/// ```
+/// use craft_ui::prelude::*;
+///
+/// #[messages]
+/// pub enum TaskMsg { #[text("Due on {date}")] Due { date: String } }
+///
+/// assert_eq!(TaskMsg::Due { date: "May 3".into() }.english(), "Due on May 3");
+/// assert_eq!(TaskMsg::Due { date: "May 3".into() }.encode(), r#"TaskMsg::Due { date: "May 3" }"#);
+/// ```
+///
+/// A template that names an argument its message does not have is a
+/// compile error:
+///
+/// ```compile_fail
+/// #[craft_ui::messages]
+/// pub enum TaskMsg { #[text("Due on {day}")] Due { date: String } }
+/// ```
+///
+/// Every message says its English; one without `#[text(..)]` does not
+/// compile:
+///
+/// ```compile_fail
+/// #[craft_ui::messages]
+/// pub enum TaskMsg { #[text("Tasks")] Title, Due }
+/// ```
+///
+/// Arguments are [`MessageArg`](strings::MessageArg)s: numbers, `String`,
+/// `IconName`, and other messages' enums. The enum is `Clone`; one whose
+/// arguments are all `Copy` may say `#[derive(Copy)]` too, and pass a
+/// message on without cloning.
+pub use craft_macros::messages;
 #[cfg(feature = "std")]
 extern crate std;
 
@@ -60,7 +179,7 @@ pub(crate) mod alloc_prelude {
 mod local;
 mod open_enum;
 
-/// Exhaustive views of the kit's growable enums (see [`open_enum!`]). Exempt
+/// Exhaustive views of the kit's growable enums (see [`open_enum`]). Exempt
 /// from semver: matching one opts in to breaking when the kit adds a
 /// variant.
 pub mod exhaustive {
@@ -208,6 +327,8 @@ pub mod prelude {
     pub use crate::keymap::{Action, KitAction, Shortcut};
     pub use crate::name::{Names, kind, Id, Message, Part};
     pub use crate::strings::{KitMessage, Strings};
+    // The attributes that declare an app's enums.
+    pub use crate::{messages, name, open_enum};
     pub use crate::graph::{Placement, viewport};
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};

@@ -11,6 +11,7 @@ use craft_ui::a11y::Role;
 use craft_ui::prelude::Key;
 use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::Button};
+use craft_reactive::Model;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, New, Count, Lock, Locked }
@@ -84,10 +85,8 @@ fn small_components_match_the_old_ones() {
     }
 }
 
-craft_reactive::model! {
-    #[derive(Clone, PartialEq, Debug, Default)]
-    pub struct Prefs: PrefsCells { pub email: bool, pub sms: bool }
-}
+#[derive(Clone, PartialEq, Debug, Default, Model)]
+pub struct Prefs { pub email: bool, pub sms: bool }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Boxes { Root, Email, Sms, Lock, State }

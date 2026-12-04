@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+use crate::open_enum;
 
 
 
@@ -15,10 +16,10 @@ use crate::alloc_prelude::*;
 
 
 
-crate::open_enum! {
 /// How a tab bar looks.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TabVariant in tab_variant_views {
+pub enum TabVariant {
     /// A line under the selected tab.
     #[default]
     Underline,
@@ -28,5 +29,4 @@ pub enum TabVariant in tab_variant_views {
     Segmented,
     /// Outlined tabs.
     Outline,
-}
 }

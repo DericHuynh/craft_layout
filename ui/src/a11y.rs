@@ -15,11 +15,12 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::paint::Bounds;
+use crate::open_enum;
 
-crate::open_enum! {
 /// What an element is, for assistive technology.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role in role_views {
+pub enum Role {
     Button,
     Link,
     Heading(u8),
@@ -68,7 +69,6 @@ pub enum Role in role_views {
     MenuBar,
     /// A row of controls the arrow keys move between (`Toolbar`).
     Toolbar,
-}
 }
 
 impl Role {
@@ -198,13 +198,13 @@ pub struct A11yNode {
     pub live: bool,
 }
 
-crate::open_enum! {
 /// A state an element is in: what styles ask about (`.when(state, ..)`), and,
 /// for checked, selected, expanded and disabled, what assistive technology
 /// reads. The pointer and focus states are the graph's; the others are set
 /// on the element (`.checked(…)`, `.state(State::Invalid, …)`).
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum State in state_views {
+pub enum State {
     Checked,
     Selected,
     Expanded,
@@ -228,7 +228,6 @@ pub enum State in state_views {
     Placeholder,
     /// Being dragged.
     Dragging,
-}
 }
 
 impl State {

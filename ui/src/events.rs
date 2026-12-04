@@ -9,6 +9,7 @@ use crate::graph::{self, ACTIVE, El, FOCUS, FOCUS_VISIBLE, HOVER};
 use crate::paint::Bounds;
 use core::cell::Cell;
 use alloc::boxed::Box;
+use crate::open_enum;
 
 /// Where a drag that started on an element is (`.on(Drag, ..)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,21 +49,20 @@ impl Modifiers {
     }
 }
 
-crate::open_enum! {
 /// A mouse button.
+#[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MouseButton in mouse_button_views {
+pub enum MouseButton {
     #[default]
     Left,
     Right,
     Middle,
 }
-}
 
-crate::open_enum! {
 /// A key.
+#[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Key in key_views {
+pub enum Key {
     Char(char),
     Enter,
     Escape,
@@ -82,7 +82,6 @@ pub enum Key in key_views {
     ContextMenu,
     /// A function key, F1 to F24.
     F(u8),
-}
 }
 
 impl Key {

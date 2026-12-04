@@ -90,14 +90,13 @@ Page::Settings / Settings::Theme / Part::Item(1)             ← second radio of
 
 ### The shared component crate names its own parts
 
-`acme_ui` is a library: it declares an `open_enum!`, because apps match on it and it
+`acme_ui` is a library: it declares an `#[open_enum]`, because apps match on it and it
 will grow. Its parts nest under whatever id the app gives the component.
 
 ```rust
 // acme_ui/src/toolbar.rs
-craft_ui::open_enum! {
-    pub enum ToolbarPart { Overflow, OverflowMenu, Item(u16) }
-}
+#[craft_ui::open_enum]
+pub enum ToolbarPart { Overflow, OverflowMenu, Item(u16) }
 impl Names<kind::Id> for ToolbarPart {}
 
 impl<'a> IntoView<'a> for Toolbar<'a> {

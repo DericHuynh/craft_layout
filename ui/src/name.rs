@@ -39,6 +39,7 @@ use core::fmt::{self, Debug};
 use core::hash::{BuildHasher, Hash};
 use core::num::NonZeroU32;
 use hashbrown::HashTable;
+use crate::open_enum;
 
 /// Anything that names something: every small `'static` type with equality,
 /// hashing and debug output.
@@ -98,43 +99,43 @@ pub trait Message: Name {
     fn english(&self) -> String;
 
     /// The English text with its inserted values marked for bidi isolation
-    /// ([`isolate`](crate::strings::isolate)); `messages!` makes it.
+    /// ([`isolate`](crate::strings::isolate)); `#[messages]` makes it.
     #[doc(hidden)]
     fn english_marked(&self) -> String {
         self.english()
     }
 
     /// One of the message's other texts, in English and marked like
-    /// `english_marked`: `None` when it has none. `messages!` makes it from
+    /// `english_marked`: `None` when it has none. `#[messages]` makes it from
     /// the texts declared beside the value.
     fn english_part(&self, part: crate::strings::MessagePart) -> Option<String> {
         let _ = part;
         None
     }
 
-    /// Its arguments' texts, in declaration order (`messages!` makes it):
+    /// Its arguments' texts, in declaration order (`#[messages]` makes it):
     /// how a styled argument is found in any translation (`Text::style_arg`).
     #[doc(hidden)]
     fn arg_texts(&self) -> Vec<String> {
         Vec::new()
     }
 
-    /// Its variant's name (`messages!` makes it).
+    /// Its variant's name (`#[messages]` makes it).
     #[doc(hidden)]
     fn variant_name(&self) -> &'static str { "" }
 
     /// Its arguments as a translation fills them, a struct variant's with
-    /// their names (`messages!` makes it).
+    /// their names (`#[messages]` makes it).
     #[doc(hidden)]
     fn args(&self) -> Vec<crate::strings::Arg> { Vec::new() }
 
     /// Every message of this type as a schema: its name, its arguments,
-    /// its English and their stamp (`messages!` makes it). Lock files and
+    /// its English and their stamp (`#[messages]` makes it). Lock files and
     /// staleness checks read it (`REDESIGN.md` 3.10, fix 5).
     fn schema() -> &'static [crate::strings::Schema] where Self: Sized { &[] }
 
     /// The message's key, `KitMessage::Page(3)`: what the identity locale
-    /// shows and scripts decode. `messages!` makes it from variant names
+    /// shows and scripts decode. `#[messages]` makes it from variant names
     /// and arguments; written by hand, it is the `Debug` form.
     fn encode(&self) -> String {
         alloc::format!("{self:?}")
@@ -191,11 +192,11 @@ pub(crate) fn name_text(name: NameId) -> String {
 
 
 
-crate::open_enum! {
 /// The kit's names for the parts of its components, nested under the
 /// component's id: a dialog's close button is `<dialog id> / Part::Close`.
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Part in part_views {
+pub enum Part {
     /// What opens a menu, popover or select.
     Trigger,
     /// The panel a trigger opens.
@@ -218,7 +219,6 @@ pub enum Part in part_views {
     Ellipsis(u32, u32),
     /// The region notifications show in.
     Toaster,
-}
 }
 
 impl Names<kind::Id> for Part {}
@@ -478,29 +478,17 @@ mod tests {
     }
 }
 
-/// Name enums without the boilerplate: each gets `Clone, Copy, PartialEq,
-/// Eq, Hash, Debug` and the impl its kind needs. A kind is one of
-/// [`kind`]'s (`Id`, `Group`, `Peer`, `State`, `Pref`, `Container`, `Area`), or
-/// `Action` for a keymap action. Its values' fields must be `Copy`; write
-/// the derives and impl by hand for one whose are not.
-///
-/// ```
-/// craft_ui::names! {
-///     /// Element ids.
-///     Id: enum Ids { Save, Row(u32) }
-///     Group: enum Card { Task }
-///     Action: pub enum Act { NewTask, Save }
-/// }
-/// ```
+/// What `#[name(Kind)]` makes of an enum: an implementation detail of the
+/// attribute (see [`name`](macro@crate::name)).
+#[doc(hidden)]
 #[macro_export]
-macro_rules! names {
-    ($( $(#[$doc:meta])* $kind:ident : $(#[$meta:meta])* $vis:vis enum $name:ident { $($body:tt)* } )*) => {$(
-        $(#[$doc])*
+macro_rules! __names {
+    ($kind:ident : $(#[$meta:meta])* $vis:vis enum $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         $vis enum $name { $($body)* }
-        $crate::names!(@kind $kind $name);
-    )*};
+        $crate::__names!(@kind $kind $name);
+    };
     (@kind Action $name:ident) => { impl $crate::keymap::Action for $name {} };
     (@kind $kind:ident $name:ident) => { impl $crate::name::Names<$crate::name::kind::$kind> for $name {} };
 }

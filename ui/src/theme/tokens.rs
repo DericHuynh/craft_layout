@@ -5,13 +5,14 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-crate::open_enum! {
+use crate::open_enum;
 /// A color token: a key into the theme's color table (`STYLING.md` §4.9),
 /// named after GPUI-Kit's theme colors (`PrimaryForeground` is
 /// `primary.foreground`). Resolved where it is used, so switching themes
 /// restyles it.
+#[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ColorToken in color_token_views {
+pub enum ColorToken {
     Accent,
     AccentForeground,
     Accordion,
@@ -112,7 +113,6 @@ pub enum ColorToken in color_token_views {
     Warning,
     WarningForeground,
     WindowBorder,
-}
 }
 
 impl crate::name::Names<crate::name::kind::Token<crate::style::Rgba>> for ColorToken {}

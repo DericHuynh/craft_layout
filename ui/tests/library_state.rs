@@ -11,20 +11,18 @@ use craft_ui::events::Key;
 use craft_ui::rx::components::{ContextMenu, Dialog, DropdownMenu, HoverCard, MenuBar, Rating, Select};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
-use craft_ui::rx::model;
+use craft_ui::rx::Model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ids { Open, Close, Shown, Field, Trigger, Area, Card }
 impl Names<kind::Id> for Ids {}
 
-model! {
-    /// The app's model: what its overlays show lives here, not in them.
-    /// Each field is a handle of its own (`model.settings`): a component
-    /// binds to it directly, and reading or writing it tracks that field
-    /// alone.
-    #[derive(Clone, Default, PartialEq)]
-    struct Chrome: ChromeCells { settings: bool, menu: bool, theme: u32 }
-}
+/// The app's model: what its overlays show lives here, not in them.
+/// Each field is a handle of its own (`model.settings`): a component
+/// binds to it directly, and reading or writing it tracks that field
+/// alone.
+#[derive(Clone, Default, PartialEq, Model)]
+struct Chrome { settings: bool, menu: bool, theme: u32 }
 
 #[test]
 fn a_dialog_bound_to_a_model_field_opens_from_the_app_and_closes_into_it() {
