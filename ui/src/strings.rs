@@ -214,8 +214,9 @@ pub(crate) fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<
     })
 }
 
-/// `template` with each `{0}`, `{1}`, … replaced by that argument's text
-/// (`{{` and `}}` are braces): how a message's other texts are filled.
+/// `template` with each `{0}`, `{1}`, … or `{date}` replaced by that
+/// argument's text (`{{` and `}}` are braces): how a message's texts are
+/// filled.
 #[doc(hidden)]
 pub fn fill(template: &str, args: &[Arg]) -> String {
     let mut out = String::with_capacity(template.len());
@@ -231,14 +232,12 @@ pub fn fill(template: &str, args: &[Arg]) -> String {
                 out.push('}');
             }
             '{' => {
-                let mut index = 0usize;
-                for digit in chars.by_ref() {
-                    match digit.to_digit(10) {
-                        Some(d) => index = index * 10 + d as usize,
-                        None => break,
-                    }
+                let mut name = String::new();
+                for c in chars.by_ref() {
+                    if c == '}' { break; }
+                    name.push(c);
                 }
-                if let Some(arg) = args.get(index) {
+                if let Some(arg) = arg(args, &name) {
                     out.push_str(&arg.text);
                 }
             }
@@ -360,17 +359,86 @@ pub trait MessageArg: Sized {
 pub struct Arg {
     pub text: String,
     pub quantity: Option<crate::intl::Quantity>,
+    /// Its field's name, in a struct variant (`Due { date }`).
+    pub name: Option<&'static str>,
 }
 
 impl Arg {
     pub fn of<A: MessageArg>(value: &A) -> Self {
-        Arg { text: isolate(value.english()), quantity: value.quantity() }
+        Arg { text: isolate(value.english()), quantity: value.quantity(), name: None }
+    }
+
+    /// A struct variant's field `name`.
+    pub fn named<A: MessageArg>(name: &'static str, value: &A) -> Self {
+        Arg { name: Some(name), ..Arg::of(value) }
     }
 }
 
+/// The argument a template names: `{0}` by position, `{date}` by field.
+#[doc(hidden)]
+pub fn arg<'a>(args: &'a [Arg], name: &str) -> Option<&'a Arg> {
+    match name.parse::<usize>() {
+        Ok(index) => args.get(index),
+        Err(_) => args.iter().find(|a| a.name == Some(name)),
+    }
+}
+
+/// Whether `template` is well formed for a message's arguments: a tuple
+/// variant's (`names` empty) as `{N}` with `N < count`, a struct variant's
+/// as `{field}` naming one of `names`; every other brace doubled.
+/// `messages!` asserts it of each of a message's texts while the app is
+/// built.
+#[doc(hidden)]
+pub const fn template_fits_args(template: &str, count: usize, names: &[&str]) -> bool {
+    if names.is_empty() { return template_fits(template, count); }
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                i += 2;
+                continue;
+            }
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] != b'}' { j += 1; }
+            if j >= bytes.len() || !name_in(bytes, i + 1, j, names) { return false; }
+            i = j + 1;
+        } else if bytes[i] == b'}' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+                i += 2;
+            } else {
+                return false;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+/// Whether `bytes[from..to]` is one of `names`.
+const fn name_in(bytes: &[u8], from: usize, to: usize, names: &[&str]) -> bool {
+    let mut n = 0;
+    while n < names.len() {
+        let name = names[n].as_bytes();
+        if name.len() == to - from {
+            let mut k = 0;
+            while k < name.len() && name[k] == bytes[from + k] { k += 1; }
+            if k == name.len() { return true; }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// Whether `name` is one of `names` (a struct variant's fields).
+#[doc(hidden)]
+pub const fn has_name(names: &[&str], name: &str) -> bool {
+    name_in(name.as_bytes(), 0, name.len(), names)
+}
+
 /// Whether `template` is well formed for `count` arguments: each `{N}` has
-/// `N < count`, and every other brace is doubled. `messages!` asserts it of
-/// a message's other texts while the app is built.
+/// `N < count`, and every other brace is doubled.
 #[doc(hidden)]
 pub const fn template_fits(template: &str, count: usize) -> bool {
     let bytes = template.as_bytes();
@@ -502,10 +570,14 @@ impl MessageArg for IconName {
 #[doc(hidden)]
 pub fn split_key<'k>(key: &'k str, namespace: &str) -> Option<(&'k str, Vec<&'k str>)> {
     let rest = key.trim().strip_prefix(namespace)?.strip_prefix("::")?;
-    let Some(open) = rest.find('(') else {
-        return Some((rest, Vec::new()));
+    // A struct variant's: `Variant { field: value, .. }`, its parts
+    // `field: value` (`named_part` takes them apart).
+    let (variant, args) = match (rest.find('('), rest.find('{')) {
+        (None, None) => return Some((rest, Vec::new())),
+        (Some(paren), brace) if brace.is_none_or(|b| paren < b) => (&rest[..paren], rest[paren + 1..].strip_suffix(')')?),
+        (_, Some(brace)) => (rest[..brace].trim_end(), rest[brace + 1..].trim_end().strip_suffix('}')?),
+        _ => return None,
     };
-    let (variant, args) = (&rest[..open], rest[open + 1..].strip_suffix(')')?);
     let mut parts = Vec::new();
     let (mut depth, mut quoted, mut escaped, mut start) = (0usize, false, false, 0usize);
     for (at, c) in args.char_indices() {
@@ -513,8 +585,8 @@ pub fn split_key<'k>(key: &'k str, namespace: &str) -> Option<(&'k str, Vec<&'k 
             _ if escaped => escaped = false,
             '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
-            '(' if !quoted => depth += 1,
-            ')' if !quoted => depth = depth.checked_sub(1)?,
+            '(' | '{' if !quoted => depth += 1,
+            ')' | '}' if !quoted => depth = depth.checked_sub(1)?,
             ',' if !quoted && depth == 0 => {
                 parts.push(args[start..at].trim());
                 start = at + 1;
@@ -526,6 +598,14 @@ pub fn split_key<'k>(key: &'k str, namespace: &str) -> Option<(&'k str, Vec<&'k 
         parts.push(args[start..].trim());
     }
     Some((variant, parts))
+}
+
+/// A struct variant's key part `field: value`, when its field is `name`:
+/// the value.
+#[doc(hidden)]
+pub fn named_part<'k>(part: &'k str, name: &str) -> Option<&'k str> {
+    let (field, value) = part.split_once(':')?;
+    (field.trim() == name).then(|| value.trim())
 }
 
 /// Declare a message enum: each variant with its English, from which the
@@ -554,6 +634,31 @@ pub fn split_key<'k>(key: &'k str, namespace: &str) -> Option<(&'k str, Vec<&'k 
 /// assert_eq!(IssueMsg::decode(r#"IssueMsg::Assigned("Ana", 2)"#), Some(IssueMsg::Assigned("Ana".into(), 2)));
 /// ```
 ///
+/// A struct variant names its arguments, and its templates name them too,
+/// so a translation can move them and its translators read what each is:
+///
+/// ```
+/// craft_ui::messages! {
+///     pub enum TaskMsg in task_msg_views {
+///         Due { date: String } => "Due on {date}",
+///     }
+/// }
+/// use craft_ui::name::Message;
+/// assert_eq!(TaskMsg::Due { date: "May 3".into() }.english(), "Due on May 3");
+/// assert_eq!(TaskMsg::Due { date: "May 3".into() }.encode(), r#"TaskMsg::Due { date: "May 3" }"#);
+/// ```
+///
+/// A template that names an argument its message does not have is a
+/// compile error:
+///
+/// ```compile_fail
+/// craft_ui::messages! {
+///     pub enum TaskMsg in task_msg_views {
+///         Due { date: String } => "Due on {day}",
+///     }
+/// }
+/// ```
+///
 /// Arguments are [`MessageArg`]s: numbers, `String`, `IconName`, and other
 /// messages' enums. The enum is `Clone`; one whose arguments are all `Copy`
 /// may say `#[derive(Copy)]` too, and pass a message on without cloning.
@@ -564,7 +669,10 @@ macro_rules! messages {
         $vis:vis enum $name:ident in $views:ident $(as $ns:literal)? {
             $(
                 $(#[$vmeta:meta])*
-                $variant:ident $( ( $($t:ty),* $(,)? ) )? => $fmt:literal $( { $( $part:ident : $pfmt:literal ),* $(,)? } )?
+                $variant:ident
+                $( ( $($t:ty),* $(,)? ) )?
+                $( { $($fname:ident : $fty:ty),* $(,)? } )?
+                => $fmt:literal $( { $( $part:ident : $pfmt:literal ),* $(,)? } )?
             ),* $(,)?
         }
     ) => {
@@ -572,7 +680,7 @@ macro_rules! messages {
             $(#[$meta])*
             #[derive(Clone, Debug, PartialEq, Eq, Hash)]
             $vis enum $name in $views {
-                $( $(#[$vmeta])* $variant $( ( $($t),* ) )? ),*
+                $( $(#[$vmeta])* $variant $( ( $($t),* ) )? $( { $($fname: $fty),* } )? ),*
             }
         }
 
@@ -580,10 +688,11 @@ macro_rules! messages {
             /// The namespace of this enum's keys.
             pub const NAMESPACE: &'static str = $crate::__messages_ns!($name $(, $ns)?);
 
-            /// This message's arguments, as a translation reads them.
+            /// This message's arguments, as a translation reads them: by
+            /// position, and a struct variant's by field name too.
             #[doc(hidden)]
             pub fn __args(&self) -> $crate::__private::Vec<$crate::strings::Arg> {
-                $crate::__messages_arms!(@args self; $name; []; $( [$variant $( ( $($t),* ) )?] )*)
+                $crate::__messages_arms!(@args self; $name; []; $( [$variant $( ( $($t),* ) )? $( { $($fname),* } )?] )*)
             }
 
             /// The name of this message's variant.
@@ -594,8 +703,18 @@ macro_rules! messages {
                 }
             }
 
-            /// The English of `part` of the message named `variant`, its
-            /// arguments as `{0}`, `{1}`: `None` when it has no such text.
+            /// The English of the message named `variant`, its arguments as
+            /// `{0}` or `{field}`: one row of the enum's table.
+            #[doc(hidden)]
+            pub const fn __template(variant: &str) -> &'static str {
+                $(
+                    if $crate::strings::str_eq(variant, ::core::stringify!($variant)) { return $fmt; }
+                )*
+                ""
+            }
+
+            /// The English of `part` of the message named `variant`: `None`
+            /// when it has no such text.
             #[doc(hidden)]
             pub const fn __part_template(variant: &str, part: $crate::strings::MessagePart) -> ::core::option::Option<&'static str> {
                 $(
@@ -619,24 +738,40 @@ macro_rules! messages {
             pub const fn __arity(variant: &str) -> ::core::option::Option<usize> {
                 $(
                     if $crate::strings::str_eq(variant, ::core::stringify!($variant)) {
-                        return ::core::option::Option::Some(0usize $( $( + $crate::__messages_one!($t) )* )?);
+                        return ::core::option::Option::Some(0usize $( $( + $crate::__messages_one!($t) )* )? $( $( + $crate::__messages_one!($fty) )* )?);
                     }
                 )*
                 ::core::option::Option::None
             }
+
+            /// A struct variant's field names, in order; empty for a tuple
+            /// or unit variant.
+            #[doc(hidden)]
+            pub const fn __names(variant: &str) -> &'static [&'static str] {
+                $(
+                    if $crate::strings::str_eq(variant, ::core::stringify!($variant)) {
+                        return &[$( $( ::core::stringify!($fname) ),* )?];
+                    }
+                )*
+                &[]
+            }
         }
 
-        // A message's other texts name only arguments it has.
+        // Each text names only arguments its message has, by position in
+        // a tuple variant and by field in a struct variant.
         const _: () = {
-            $( $( $(
+            $(
                 ::core::assert!(
-                    match $name::__arity(::core::stringify!($variant)) {
-                        ::core::option::Option::Some(count) => $crate::strings::template_fits($pfmt, count),
-                        ::core::option::Option::None => false,
-                    },
-                    ::core::concat!("the ", ::core::stringify!($part), " of ", ::core::stringify!($variant), " names an argument the message does not have, or has a brace that is not doubled")
+                    $crate::strings::template_fits_args($fmt, $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant))),
+                    ::core::concat!("the English of ", ::core::stringify!($variant), " names an argument the message does not have, or has a brace that is not doubled")
                 );
-            )* )? )*
+                $( $(
+                    ::core::assert!(
+                        $crate::strings::template_fits_args($pfmt, $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant))),
+                        ::core::concat!("the ", ::core::stringify!($part), " of ", ::core::stringify!($variant), " names an argument the message does not have, or has a brace that is not doubled")
+                    );
+                )* )?
+            )*
         };
 
         impl $crate::name::Message for $name {
@@ -645,7 +780,7 @@ macro_rules! messages {
             }
 
             fn english_marked(&self) -> $crate::__private::String {
-                $crate::__messages_arms!(@english self; $name; []; $( [$variant $( ( $($t),* ) )? => $fmt] )*)
+                $crate::strings::fill(Self::__template(self.__variant()), &self.__args())
             }
 
             fn arg_texts(&self) -> $crate::__private::Vec<$crate::__private::String> {
@@ -660,12 +795,12 @@ macro_rules! messages {
             }
 
             fn encode(&self) -> $crate::__private::String {
-                $crate::__messages_arms!(@encode self; $name; []; $( [$variant $( ( $($t),* ) )?] )*)
+                $crate::__messages_arms!(@encode self; $name; []; $( [$variant $( ( $($t),* ) )? $( { $($fname),* } )?] )*)
             }
 
             fn decode(key: &str) -> ::core::option::Option<Self> {
                 let (variant, args) = $crate::strings::split_key(key, Self::NAMESPACE)?;
-                $( $crate::__messages_arms!(@decode variant; args; $name; $variant $( ( $($t),* ) )?); )*
+                $( $crate::__messages_arms!(@decode variant; args; $name; $variant $( ( $($t),* ) )? $( { $($fname : $fty),* } )?); )*
                 ::core::option::Option::None
             }
         }
@@ -706,32 +841,23 @@ macro_rules! __messages_ns {
     };
 }
 
-/// The `match`es behind `messages!`: one arm per variant, its fields bound
-/// to names from a pool.
+/// The `match`es behind `messages!`: one arm per variant, a tuple
+/// variant's fields bound to names from a pool, a struct variant's by
+/// their own names.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __messages_arms {
-    (@english $e:expr; $name:ident; [$($arms:tt)*];) => {
-        match $e { $($arms)* }
-    };
-    (@english $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident => $fmt:literal] $($rest:tt)*) => {
-        $crate::__messages_arms!(@english $e; $name; [$($arms)* $name::$v => $crate::__private::format!($fmt),]; $($rest)*)
-    };
-    (@english $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* ) => $fmt:literal] $($rest:tt)*) => {
-        $crate::__messages_arms!(@english_tuple $e; $name; [$($arms)*]; $v; $fmt; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
-    };
-    (@english_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; $fmt:literal; []; [$($b:ident)*]; [$($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@english $e; $name; [$($arms)* $name::$v($($b),*) => $crate::__private::format!($fmt, $($crate::strings::isolate($crate::strings::MessageArg::english($b))),*),]; $($rest)*)
-    };
-    (@english_tuple $e:expr; $name:ident; [$($arms:tt)*]; $v:ident; $fmt:literal; [$t:ty $(, $tr:ty)*]; [$($b:ident)*]; [$p:ident $($pool:ident)*]; $($rest:tt)*) => {
-        $crate::__messages_arms!(@english_tuple $e; $name; [$($arms)*]; $v; $fmt; [$($tr),*]; [$($b)* $p]; [$($pool)*]; $($rest)*)
-    };
-
     (@encode $e:expr; $name:ident; [$($arms:tt)*];) => {
         match $e { $($arms)* }
     };
     (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
         $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v => $crate::__private::format!("{}::{}", $name::NAMESPACE, ::core::stringify!($v)),]; $($rest)*)
+    };
+    (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
+        $crate::__messages_arms!(@encode $e; $name; [$($arms)* $name::$v { $($f),* } => {
+            let fields: &[$crate::__private::String] = &[$($crate::__private::format!("{}: {}", ::core::stringify!($f), $crate::strings::MessageArg::encode($f))),*];
+            $crate::__private::format!("{}::{} {{ {} }}", $name::NAMESPACE, ::core::stringify!($v), fields.join(", "))
+        },]; $($rest)*)
     };
     (@encode $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
         $crate::__messages_arms!(@encode_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
@@ -752,6 +878,9 @@ macro_rules! __messages_arms {
     (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident] $($rest:tt)*) => {
         $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v => $crate::__private::Vec::new(),]; $($rest)*)
     };
+    (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident { $($f:ident),* }] $($rest:tt)*) => {
+        $crate::__messages_arms!(@args $e; $name; [$($arms)* $name::$v { $($f),* } => $crate::__private::Vec::from([$($crate::strings::Arg::named(::core::stringify!($f), $f)),*]),]; $($rest)*)
+    };
     (@args $e:expr; $name:ident; [$($arms:tt)*]; [$v:ident ( $($t:ty),* )] $($rest:tt)*) => {
         $crate::__messages_arms!(@args_tuple $e; $name; [$($arms)*]; $v; [$($t),*]; []; [f0 f1 f2 f3 f4 f5 f6 f7]; $($rest)*)
     };
@@ -765,6 +894,12 @@ macro_rules! __messages_arms {
     (@decode $variant:ident; $args:ident; $name:ident; $v:ident) => {
         if $variant == ::core::stringify!($v) && $args.is_empty() {
             return ::core::option::Option::Some($name::$v);
+        }
+    };
+    (@decode $variant:ident; $args:ident; $name:ident; $v:ident { $($f:ident : $fty:ty),* }) => {
+        if $variant == ::core::stringify!($v) && $args.len() == [$(::core::stringify!($f)),*].len() {
+            let mut parts = $args.iter();
+            return ::core::option::Option::Some($name::$v { $($f: <$fty as $crate::strings::MessageArg>::decode($crate::strings::named_part(parts.next()?, ::core::stringify!($f))?)?),* });
         }
     };
     (@decode $variant:ident; $args:ident; $name:ident; $v:ident ( $($t:ty),* )) => {

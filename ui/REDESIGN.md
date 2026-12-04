@@ -977,6 +977,16 @@ framework is never half-moved:
     importer from today's resource files, then run-time catalogs with
     migrations recorded and applied when they load, the vendor exporter,
     and the generated root.
+    *12a done 2026-12-04:* struct-variant messages
+    (`Due { date: String } => "Due on {date}"`): arguments named in code,
+    templates and keys (`TaskMsg::Due { date: "May 3" }`), tuple variants
+    unchanged. Every variant's English is a row of one const table
+    (`__template`) filled by one generic `fill`, instead of a `format!`
+    per variant (the first part of the table-driven macro), and every
+    text's placeholders are checked when the app is built
+    (`template_fits_args`, by position or by field). Resource files name
+    a struct variant's arguments (`{ $date }`, `{ $count -> … }`),
+    checked against the variant's fields (`__names`).
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075

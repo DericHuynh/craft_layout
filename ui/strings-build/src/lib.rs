@@ -114,11 +114,29 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+/// An argument as a pattern names it: `$0` by position, `$date` by a
+/// struct variant's field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Arg {
+    Index(usize),
+    Name(String),
+}
+
+impl Arg {
+    /// The Rust that reads it from `args` (a `&[craft_ui::strings::Arg]`).
+    fn read(&self) -> String {
+        match self {
+            Arg::Index(index) => format!("args.get({index})"),
+            Arg::Name(name) => format!("::craft_ui::strings::arg(&args, {name:?})"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Element {
     Text(String),
-    Arg(usize),
-    Select { arg: usize, variants: Vec<(String, Vec<Element>)>, default: usize },
+    Arg(Arg),
+    Select { arg: Arg, variants: Vec<(String, Vec<Element>)>, default: usize },
     /// `{ -name }` or `{ -name(form: "value") }`: gone once terms are resolved.
     Term { name: String, form: Option<(String, String)>, line: usize },
     /// `{ -name.fact -> … }`: gone once terms are resolved.
@@ -190,16 +208,22 @@ impl Parser {
         }
     }
 
-    fn number(&mut self) -> Result<usize, Diagnostic> {
-        let mut digits = String::new();
-        while let Some(c) = self.peek().filter(char::is_ascii_digit) {
-            digits.push(c);
-            self.bump();
+    /// `$0` (by position) or `$date` (a struct variant's field).
+    fn argument(&mut self) -> Result<Arg, Diagnostic> {
+        if self.peek().is_some_and(|c| c.is_ascii_digit()) {
+            let mut digits = String::new();
+            while let Some(c) = self.peek().filter(char::is_ascii_digit) {
+                digits.push(c);
+                self.bump();
+            }
+            return match digits.parse() {
+                Ok(index) => Ok(Arg::Index(index)),
+                Err(_) => self.fail("an argument is written `$0`, `$1`, … or `$name`"),
+            };
         }
-        match digits.parse() {
-            Ok(index) => Ok(index),
-            Err(_) => self.fail("an argument is written `$0`, `$1`, …"),
-        }
+        let name = self.word();
+        if name.is_empty() { return self.fail("an argument is written `$0`, `$1`, … or `$name`"); }
+        Ok(Arg::Name(name))
     }
 
     /// Text and placeables to the end of the input; in a variant, to the
@@ -338,7 +362,7 @@ impl Parser {
                 Ok(Element::Forms { form, variants, default })
             }
             Some('$') => {
-                let arg = self.number()?;
+                let arg = self.argument()?;
                 if self.arrow() {
                     let (variants, default) = self.variants(true)?;
                     return Ok(Element::Select { arg, variants, default });
@@ -434,7 +458,7 @@ fn resolve(pattern: &[Element], terms: &[Term], inside: &mut Vec<String>, form: 
                 for (key, pattern) in variants {
                     resolved.push((key.clone(), resolve(pattern, terms, inside, form, at)?));
                 }
-                out.push(Element::Select { arg: *arg, variants: resolved, default: *default });
+                out.push(Element::Select { arg: arg.clone(), variants: resolved, default: *default });
             }
             Element::Term { name, form: asked, line } => {
                 let Some(term) = terms.iter().find(|term| term.name == *name) else {
@@ -616,13 +640,13 @@ fn parse(source: &str) -> Result<Vec<Entry>, Vec<Diagnostic>> {
 }
 
 /// The arguments a pattern uses, with the line of its entry.
-fn arguments(pattern: &[Element], out: &mut Vec<usize>) {
+fn arguments(pattern: &[Element], out: &mut Vec<Arg>) {
     for element in pattern {
         match element {
             Element::Text(_) => {}
-            Element::Arg(index) => out.push(*index),
+            Element::Arg(arg) => out.push(arg.clone()),
             Element::Select { arg, variants, .. } => {
-                out.push(*arg);
+                out.push(arg.clone());
                 for (_, pattern) in variants {
                     arguments(pattern, out);
                 }
@@ -639,11 +663,11 @@ fn emit(pattern: &[Element], language: &str, indent: &str, code: &mut String) {
             Element::Text(text) => {
                 let _ = writeln!(code, "{indent}out.push_str({text:?});");
             }
-            Element::Arg(index) => {
-                let _ = writeln!(code, "{indent}out.push_str(&args[{index}].text);");
+            Element::Arg(arg) => {
+                let _ = writeln!(code, "{indent}if let ::core::option::Option::Some(arg) = {} {{ out.push_str(&arg.text); }}", arg.read());
             }
             Element::Select { arg, variants, default } => {
-                let _ = writeln!(code, "{indent}match args[{arg}].quantity.clone().map(|quantity| ::craft_ui::intl::plural(&::craft_ui::language!({language:?}), quantity)) {{");
+                let _ = writeln!(code, "{indent}match {}.and_then(|arg| arg.quantity.clone()).map(|quantity| ::craft_ui::intl::plural(&::craft_ui::language!({language:?}), quantity)) {{", arg.read());
                 for (index, (category, pattern)) in variants.iter().enumerate() {
                     if index == *default { continue; }
                     let _ = writeln!(code, "{indent}    ::core::option::Option::Some(::craft_ui::intl::PluralCategory::{category}) => {{");
@@ -700,15 +724,14 @@ pub fn generate(source: &str, resource: &Resource) -> Result<String, Vec<Diagnos
                 );
             }
         }
-        used.sort_unstable();
         used.dedup();
-        for index in used {
-            let _ = writeln!(
-                code,
-                "    ::core::assert!(match {message}::__arity({:?}) {{ ::core::option::Option::Some(count) => {index} < count, ::core::option::Option::None => true }}, {:?});",
-                entry.name,
-                format!("{file}:{}: `{}` has no argument ${index}", entry.line, entry.name)
-            );
+        for arg in used {
+            let check = match &arg {
+                Arg::Index(index) => format!("match {message}::__arity({:?}) {{ ::core::option::Option::Some(count) => {index} < count, ::core::option::Option::None => true }}", entry.name),
+                Arg::Name(name) => format!("::craft_ui::strings::has_name({message}::__names({:?}), {name:?})", entry.name),
+            };
+            let written = match &arg { Arg::Index(index) => index.to_string(), Arg::Name(name) => name.clone() };
+            let _ = writeln!(code, "    ::core::assert!({check}, {:?});", format!("{file}:{}: `{}` has no argument ${written}", entry.line, entry.name));
         }
     }
     let _ = writeln!(code, "}};");
@@ -825,8 +848,8 @@ mod tests {
         let entries = parse("# German.\nTitle = Aufgaben\n\nDue =   Fällig am { $0 }  \nSet = {{ { $1 }, { $0 } }}\n").unwrap();
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0], Entry { name: "Title".into(), line: 2, pattern: vec![Element::Text("Aufgaben".into())], parts: Vec::new() });
-        assert_eq!(entries[1].pattern, [Element::Text("Fällig am ".into()), Element::Arg(0)]);
-        assert_eq!(entries[2].pattern, [Element::Text("{ ".into()), Element::Arg(1), Element::Text(", ".into()), Element::Arg(0), Element::Text(" }".into())]);
+        assert_eq!(entries[1].pattern, [Element::Text("Fällig am ".into()), Element::Arg(Arg::Index(0))]);
+        assert_eq!(entries[2].pattern, [Element::Text("{ ".into()), Element::Arg(Arg::Index(1)), Element::Text(", ".into()), Element::Arg(Arg::Index(0)), Element::Text(" }".into())]);
     }
 
     #[test]
@@ -835,9 +858,9 @@ mod tests {
         let entries = parse(source).unwrap();
         assert_eq!(entries.len(), 2);
         let Element::Select { arg, variants, default } = &entries[0].pattern[0] else { panic!("{:?}", entries[0]) };
-        assert_eq!((*arg, *default), (0, 1));
-        assert_eq!(variants[0], ("One".to_string(), vec![Element::Arg(0), Element::Text(" offene Aufgabe".into())]));
-        assert_eq!(variants[1].1, [Element::Arg(0), Element::Text(" offene Aufgaben".into())]);
+        assert_eq!((arg.clone(), *default), (Arg::Index(0), 1));
+        assert_eq!(variants[0], ("One".to_string(), vec![Element::Arg(Arg::Index(0)), Element::Text(" offene Aufgabe".into())]));
+        assert_eq!(variants[1].1, [Element::Arg(Arg::Index(0)), Element::Text(" offene Aufgaben".into())]);
         // Text around a selection, and the selection closed on its last line.
         let entries = parse("Left = Noch { $0 ->\n    [one] eine\n   *[other] { $0 } }\n    übrig\n").unwrap();
         assert!(matches!(&entries[0].pattern[..], [Element::Text(before), Element::Select { .. }, Element::Text(after)] if before == "Noch " && after == " übrig"), "{:?}", entries[0].pattern);
@@ -857,7 +880,7 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].pattern, [Element::Text("Speichern".into())]);
         assert_eq!(entries[0].parts, [
-            ("Tooltip", 2, vec![Element::Arg(0), Element::Text(" speichern (alles)".into())]),
+            ("Tooltip", 2, vec![Element::Arg(Arg::Index(0)), Element::Text(" speichern (alles)".into())]),
             ("AccessKey", 4, vec![Element::Text("S".into())]),
         ]);
         let problems = parse("Save = Speichern\n    .hint = x\n    .tooltip = a\n    .tooltip = b\n").unwrap_err();
@@ -899,7 +922,7 @@ Count = { $0 ->
         assert_eq!(entries[1].pattern, [Element::Text("die Aufgabenliste ist bereit, sie wartet".into())]);
         let Element::Select { variants, .. } = &entries[2].pattern[0] else { panic!("{:?}", entries[2]) };
         assert_eq!(variants[0].1, [Element::Text("eine Aufgabe in der Aufgabenliste".into())]);
-        assert_eq!(variants[1].1, [Element::Arg(0), Element::Text(" Aufgaben in der Aufgabenliste".into())]);
+        assert_eq!(variants[1].1, [Element::Arg(Arg::Index(0)), Element::Text(" Aufgaben in der Aufgabenliste".into())]);
         // What can go wrong, each with its line.
         let wrong = |source: &str| parse(source).unwrap_err().into_iter().map(|problem| (problem.line, problem.message)).collect::<Vec<_>>();
         assert!(matches!(&wrong("A = { -nobody }\n")[..], [(1, message)] if message.contains("no term `-nobody`")));
@@ -912,7 +935,7 @@ Count = { $0 ->
 
     #[test]
     fn problems_come_with_their_lines() {
-        let problems = parse("  stray\nTitle = A\nTitle = B\nnot an entry\nOpen = { $0 ->\n    [one] eins\n}\nBad = { $x }\nMany = { $0 ->\n   *[lots] viel\n}\n").unwrap_err();
+        let problems = parse("  stray\nTitle = A\nTitle = B\nnot an entry\nOpen = { $0 ->\n    [one] eins\n}\nBad = { $ }\nMany = { $0 ->\n   *[lots] viel\n}\n").unwrap_err();
         let lines: Vec<usize> = problems.iter().map(|problem| problem.line).collect();
         assert_eq!(lines, [1, 3, 4, 7, 8, 10], "{problems:#?}");
         assert!(problems[0].message.contains("continues nothing"));
@@ -927,7 +950,7 @@ Count = { $0 ->
         assert!(code.contains("pub struct German;"));
         assert!(code.contains("impl ::craft_ui::strings::Strings<crate::TaskMsg> for German"));
         assert!(code.contains("crate::task_msg_views::Ref::Due { .. } => {"));
-        assert!(code.contains(r#"out.push_str("Fällig am ");"#) && code.contains("out.push_str(&args[0].text);"));
+        assert!(code.contains(r#"out.push_str("Fällig am ");"#) && code.contains("if let ::core::option::Option::Some(arg) = args.get(0) { out.push_str(&arg.text); }"));
         assert!(code.contains(r#"::craft_ui::language!("de")"#) && code.contains("PluralCategory::One"));
         // Names and arguments are asserted against the enum, with the file and the line.
         assert!(code.contains(r#"crate::TaskMsg::__arity("Due").is_some(), "locales/de/tasks.ftl:2: there is no message `Due`""#), "{code}");
