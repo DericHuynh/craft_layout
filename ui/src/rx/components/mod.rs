@@ -207,6 +207,7 @@ impl<'b> Ui<'b> {
 
 mod bars;
 mod button;
+mod command;
 mod display;
 mod entry;
 mod forms;
@@ -217,6 +218,7 @@ mod overlays;
 mod tree;
 pub use bars::*;
 pub use button::*;
+pub use command::{Command, CommandPalette};
 pub use display::*;
 pub use entry::*;
 pub use forms::*;

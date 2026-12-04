@@ -67,6 +67,7 @@ enum Ids {
     Languages,
     Files,
     Reveal,
+    Palette,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -2544,5 +2545,146 @@ mod combobox {
         app.press(Key::Escape);
         assert!(!open(&app));
         assert_eq!(focused(&app).as_deref(), Some("Select frameworks"));
+    }
+}
+
+mod command {
+    //! GPUI's `Command` (command/state.rs): a palette over groups of
+    //! commands, searched by label and keywords.
+    use super::*;
+    use craft_ui::keymap::{self, Action};
+    use std::cell::RefCell;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Go { Calendar }
+    impl Action for Go {}
+
+    /// The palette of GPUI's `suggestion_entries`, opened by a button; the
+    /// commands run log their names.
+    fn palette(log: Rc<RefCell<Vec<&'static str>>>, all_disabled: bool) -> Harness {
+        keymap::bind(craft_ui::shortcut!("ctrl-shift-c"), Go::Calendar);
+        Harness::rx(700.0, 600.0, move |cx| {
+            let open = cx.input(false);
+            let dark = cx.input(true);
+            let (l, l2, l3, l4) = (log.clone(), log.clone(), log.clone(), log.clone());
+            let palette = if all_disabled {
+                CommandPalette::new(open).commands([
+                    Command::new(Text::fixed("Calendar"), |_| {}).disabled(),
+                    Command::new(Text::fixed("Calculator"), |_| {}).disabled(),
+                ])
+            } else {
+                CommandPalette::new(open)
+                    .group(Text::fixed("Suggestions"), [
+                        Command::action(Text::fixed("Calendar"), Go::Calendar),
+                        Command::new(Text::fixed("Search Emoji"), move |_| l.borrow_mut().push("emoji")).keywords([Text::fixed("smiley")]),
+                        Command::new(Text::fixed("Calculator"), move |_| l2.borrow_mut().push("calculator")).disabled(),
+                    ])
+                    .group(Text::fixed("Settings"), [
+                        Command::new(Text::fixed("Profile"), move |_| l3.borrow_mut().push("profile")),
+                        Command::new(Text::fixed("Billing"), move |_| l4.borrow_mut().push("billing")),
+                        Command::new(Text::fixed("Dark theme"), move |cx| cx[dark] = !cx[dark]).checked(move |cx| cx[dark]),
+                    ])
+            };
+            let calendar = log.clone();
+            column()
+                .on(Go::Calendar, move |_, _| calendar.borrow_mut().push("calendar"))
+                .child(Button::new(Text::fixed("Commands")).id(Ids::Palette).on_click(move |cx| cx[open] = true))
+                .child(palette)
+                .into()
+        })
+    }
+
+    fn options(app: &Harness) -> Vec<String> {
+        app.accessibility().into_iter().filter(|n| n.role == Role::Option).map(|n| n.name).collect()
+    }
+
+    fn highlighted(app: &Harness) -> Option<String> {
+        app.accessibility().into_iter().find(|n| n.role == Role::Option && n.selected == Some(true)).map(|n| n.name)
+    }
+
+    /// `query_hides_the_groups_that_have_no_match` and
+    /// `a_query_that_matches_nothing_leaves_no_rows`.
+    #[test]
+    fn a_query_hides_groups_with_no_match() {
+        let mut app = palette(Default::default(), false);
+        app.click(Ids::Palette);
+        assert_eq!(options(&app).len(), 6);
+        assert!(app.exists("Suggestions") && app.exists("Settings"));
+        app.type_text("Bil");
+        assert_eq!(options(&app), ["Billing"]);
+        assert_eq!(highlighted(&app).as_deref(), Some("Billing"), "the first match is highlighted");
+        assert!(!app.exists("Suggestions"), "a group with no match goes, heading and all");
+        app.type_text("xyz");
+        assert!(options(&app).is_empty());
+        assert!(app.exists("No matches"));
+    }
+
+    /// `keywords_match_when_the_label_does_not`.
+    #[test]
+    fn keywords_match_when_the_label_does_not() {
+        let log: Rc<RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = palette(log.clone(), false);
+        app.click(Ids::Palette);
+        app.type_text("smiley");
+        assert_eq!(options(&app), ["Search Emoji"]);
+        app.press(Key::Enter);
+        assert_eq!(*log.borrow(), ["emoji"]);
+        assert!(!app.exists("Search Emoji"), "running a command closes the palette");
+    }
+
+    /// `moving_the_highlight_skips_disabled_items_and_wraps` and
+    /// `confirming_a_disabled_item_does_nothing`.
+    #[test]
+    fn the_highlight_skips_disabled_commands_and_wraps() {
+        let log: Rc<RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = palette(log.clone(), false);
+        app.click(Ids::Palette);
+        assert_eq!(highlighted(&app).as_deref(), Some("Calendar"));
+        app.press(Key::Down);
+        app.press(Key::Down);
+        assert_eq!(highlighted(&app).as_deref(), Some("Profile"), "past the disabled Calculator");
+        app.press(Key::Up);
+        app.press(Key::Up);
+        app.press(Key::Up);
+        assert_eq!(highlighted(&app).as_deref(), Some("Dark theme"), "around the start");
+        app.click(Role::Option.labeled("Calculator"));
+        assert!(log.borrow().is_empty(), "a disabled command does not run");
+        assert!(app.exists("Calculator"), "and the palette stays");
+    }
+
+    /// `initially_rendered_all_disabled_items_have_no_selected_index_and_ignore_enter`.
+    #[test]
+    fn with_every_command_disabled_nothing_is_highlighted() {
+        let mut app = palette(Default::default(), true);
+        app.click(Ids::Palette);
+        assert_eq!(highlighted(&app), None);
+        app.press(Key::Enter);
+        assert!(app.exists("Calendar"), "Enter does nothing");
+    }
+
+    /// `a_checked_item_uses_an_xsmall_trailing_check_icon`: a checked
+    /// command is checked for assistive technology; an action command
+    /// runs its action and shows its shortcut.
+    #[test]
+    fn actions_run_from_where_the_palette_opened_and_show_their_shortcut() {
+        let log: Rc<RefCell<Vec<&'static str>>> = Default::default();
+        let mut app = palette(log.clone(), false);
+        app.click(Ids::Palette);
+        let dark = app.accessibility().into_iter().find(|n| n.name == "Dark theme").unwrap();
+        assert_eq!(dark.checked, Some(true));
+        assert!(app.texts().iter().any(|t| t.contains('⇧') || t.to_lowercase().contains("shift")), "the action's shortcut shows: {:?}", app.texts());
+        app.press(Key::Enter);
+        assert_eq!(*log.borrow(), ["calendar"]);
+        assert_eq!(focused(&app).as_deref(), Some("Commands"), "focus is back on the opener");
+    }
+
+    #[test]
+    fn escape_closes_and_the_palette_is_a_named_dialog() {
+        let mut app = palette(Default::default(), false);
+        app.click(Ids::Palette);
+        assert_eq!(node(&app, Role::Dialog).name, "Commands");
+        assert_eq!(focused(&app).as_deref(), Some("Type a command or search…"), "the search field has focus");
+        app.press(Key::Escape);
+        assert!(!app.exists("Calendar"));
     }
 }

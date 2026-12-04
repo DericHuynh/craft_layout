@@ -1,0 +1,127 @@
+//! A command palette, after the kit's `Command`: a dialog with a search
+//! field over commands in groups. Typing narrows the commands (by label
+//! or keywords) and highlights the first usable match; Up and Down move
+//! the highlight past disabled commands, around the ends; Enter or a click
+//! runs a command and closes the palette; Escape closes it.
+//!
+//! A command runs a closure, or a keymap action (and shows its shortcut).
+//! The app opens the palette by setting its `open` cell, from a button or
+//! from a keymap action of its own.
+
+use super::{Binding, Ctx, IntoBinding, IntoView, Labeled, List, ListSection, Ui, View};
+use crate::rx::Text;
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+/// What a command does.
+enum Run<'b> {
+    Call(Box<dyn Fn(&mut Ui<'b>) + 'b>),
+    Action(crate::name::NameId),
+}
+
+/// A command in a [`CommandPalette`].
+pub struct Command<'b> {
+    label: Text,
+    run: Run<'b>,
+    keywords: Vec<Text>,
+    disabled: bool,
+    checked: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    shortcut: Option<crate::keymap::Shortcut>,
+}
+
+impl<'b> Command<'b> {
+    /// A command that runs `f`.
+    pub fn new(label: impl Into<Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        Command { label: label.into(), run: Run::Call(Box::new(f)), keywords: Vec::new(), disabled: false, checked: None, shortcut: None }
+    }
+    /// A command that runs `action` (`keymap::Action`), showing its
+    /// shortcut.
+    pub fn action(label: impl Into<Text>, action: impl crate::keymap::Action) -> Self {
+        let shortcut = crate::keymap::shortcut_for(action.clone());
+        Command { label: label.into(), run: Run::Action(crate::name::intern(&action)), keywords: Vec::new(), disabled: false, checked: None, shortcut }
+    }
+    /// More words a search finds it by.
+    pub fn keywords(mut self, words: impl IntoIterator<Item = impl Into<Text>>) -> Self { self.keywords.extend(words.into_iter().map(Into::into)); self }
+    /// Shown, but not run.
+    pub fn disabled(mut self) -> Self { self.disabled = true; self }
+    /// A check before it while `f` holds (a setting the command toggles).
+    pub fn checked(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
+    /// A shortcut shown at its end (an action's own is shown already).
+    pub fn shortcut(mut self, shortcut: crate::keymap::Shortcut) -> Self { self.shortcut = Some(shortcut); self }
+}
+
+/// A command palette ([module docs](self)).
+pub struct CommandPalette<'b> {
+    open: Binding<'b, bool>,
+    groups: Vec<(Option<Text>, Vec<Command<'b>>)>,
+    placeholder: Text,
+    name: Option<Text>,
+    id: Option<crate::name::NameId>,
+}
+
+impl<'b> CommandPalette<'b> {
+    /// A palette shown while `open` holds.
+    pub fn new(open: impl IntoBinding<'b, bool>) -> Self {
+        CommandPalette { open: open.into_binding(), groups: Vec::new(), placeholder: Text::from(crate::strings::KitMessage::CommandSearch), name: None, id: None }
+    }
+    /// Commands under no heading.
+    pub fn commands(mut self, commands: impl IntoIterator<Item = Command<'b>>) -> Self { self.groups.push((None, commands.into_iter().collect())); self }
+    /// Commands under `title`.
+    pub fn group(mut self, title: impl Into<Text>, commands: impl IntoIterator<Item = Command<'b>>) -> Self { self.groups.push((Some(title.into()), commands.into_iter().collect())); self }
+    /// What the search field shows while empty.
+    pub fn placeholder(mut self, text: impl Into<Text>) -> Self { self.placeholder = text.into(); self }
+}
+
+impl<'b> From<CommandPalette<'b>> for View<'b> {
+    fn from(palette: CommandPalette<'b>) -> View<'b> {
+        crate::rx::view(move |cx| {
+            let CommandPalette { open, groups, placeholder, name, id } = palette;
+            let open = cx.place(open);
+            // Every command, by its index; the groups as sections of indices.
+            let mut commands: Vec<Command<'b>> = Vec::new();
+            let mut sections: Vec<ListSection<usize>> = Vec::new();
+            for (title, group) in groups {
+                let at = commands.len();
+                sections.push(ListSection { title, items: (at..at + group.len()).collect() });
+                commands.extend(group);
+            }
+            let commands: &'b [Command<'b>] = cx.alloc(commands);
+            let sections: &'b [ListSection<usize>] = cx.alloc(sections);
+            let this = cx.this();
+            let mut dialog = super::Dialog::new(open).width(520.0).not_closable().keyboard(true)
+                .label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Commands)))
+                .content(move |cx| {
+                    // Each opening starts with an empty search and the first
+                    // command highlighted.
+                    let highlight = cx.input(None::<usize>);
+                    List::labeled(highlight, move |_, &i| commands[i].label.clone())
+                        .sections(move |_| sections.to_vec())
+                        .searchable()
+                        .placeholder(placeholder.clone())
+                        .follow_search()
+                        .disabled_items(move |&i| commands[i].disabled)
+                        .keywords(move |_, &i| commands[i].keywords.clone())
+                        .hint(move |&i| commands[i].shortcut.map(|keys| Text::data(keys.symbols())))
+                        .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(cx)))
+                        .on_confirm(move |cx, &i| {
+                            cx[open] = false;
+                            match &commands[i].run {
+                                Run::Call(f) => { crate::rx::enter(cx, this, |cx| f(cx)); }
+                                Run::Action(name) => crate::rx::queue_action(*name),
+                            }
+                        })
+                        .into()
+                });
+            dialog.id = id;
+            dialog.into()
+        })
+    }
+}
+
+impl<'b> IntoView<'b> for CommandPalette<'b> { fn into_view(self) -> View<'b> { self.into() } }
+
+controls! {
+    { ['b] CommandPalette<'b> => id: id; label: name }
+}

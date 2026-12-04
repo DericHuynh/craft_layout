@@ -81,6 +81,8 @@ pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Vi
 pub struct Dialog<'b> {
     open: super::Binding<'b, bool>,
     title: Option<crate::rx::Text>,
+    /// The name assistive technology reads; else the title.
+    name: Option<crate::rx::Text>,
     description: Option<crate::rx::Text>,
     content: Option<Part<'b>>,
     footer: Option<Part<'b>>,
@@ -100,7 +102,7 @@ pub struct Dialog<'b> {
     backdrop_closes: bool,
     /// Asked before any close, with why; `false` keeps it open.
     on_close_request: Option<Rc<dyn Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b>>,
-    id: Option<crate::name::NameId>,
+    pub(super) id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
@@ -110,7 +112,7 @@ impl Styled for Dialog<'_> {
 
 impl<'b> Dialog<'b> {
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
+        Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
     }
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
@@ -138,7 +140,7 @@ impl<'b> Dialog<'b> {
 impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Dialog { open, title, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, id, style } = d;
+            let Dialog { open, title, name, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, id, style } = d;
             let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
@@ -165,8 +167,9 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     Some((Edge::Left | Edge::Right, size)) => panel.w(crate::style::px(size)),
                     Some((_, size)) => panel.h(crate::style::px(size)),
                 };
-                panel = panel.child(header);
-                if let Some(t) = title { panel = panel.aria_label(t.clone()); }
+                // No title and no description: no header taking space.
+                if title.is_some() || description.is_some() { panel = panel.child(header); }
+                if let Some(t) = name.as_ref().or(title.as_ref()) { panel = panel.aria_label(t.clone()); }
                 if let Some(content) = content {
                     // A sheet's body takes the height between header and
                     // footer; a dialog's is its content's.
@@ -499,7 +502,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
 
 controls! {
     { ['b] Popover<'b> => id: id }
-    { ['b] Dialog<'b> => id: id; description: description }
+    { ['b] Dialog<'b> => id: id; label: name; description: description }
     { ['b] Sheet<'b> => id: 0.id; description: 0.description }
     { ['b] AlertDialog<'b> => id: dialog.id; description: dialog.description }
 }

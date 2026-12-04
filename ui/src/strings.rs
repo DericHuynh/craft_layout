@@ -1237,6 +1237,10 @@ pub enum KitMessage in kit_message_views {
     Close => "Close",
     /// Clears a choice (a select's clear button).
     Clear => "Clear",
+    /// A command palette's name.
+    Commands => "Commands",
+    /// A command palette's search field, while empty.
+    CommandSearch => "Type a command or search…",
     Ok => "OK",
     Cancel => "Cancel",
     Previous => "Previous",

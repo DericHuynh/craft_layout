@@ -41,6 +41,7 @@ enum Ids {
     MoreTrigger,
     Priority,
     NotifyOn,
+    OpenCommands,
     Notify,
     CanvasMenu,
     EditDialog,
@@ -176,6 +177,8 @@ pub enum ControlsMsg in controls_msg_views {
     Pinned => "Pinned",
     Priority => "Priority",
     NotifyOn => "Notify on",
+    CommandsButton => "Commands",
+    Settings => "Settings",
     Notify => "Notify",
     ChangesSaved => "Your changes were saved.",
     Paste => "Paste",
@@ -470,7 +473,7 @@ const PRIORITIES: [Priority; 4] = [Priority::Low, Priority::Normal, Priority::Hi
 /// Modal dialogs, a sheet, menus, a select and notifications.
 fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
-    use rx::components::{AlertDialog, Button, Checkbox, ContextMenu, Dialog, DropdownMenu, Label, Select, Sheet};
+    use rx::components::{AlertDialog, Button, Checkbox, Command, CommandPalette, ContextMenu, Dialog, DropdownMenu, Label, Select, Sheet};
     let edit = cx.input(false);
     let confirm = cx.input(false);
     let filters = cx.input(false);
@@ -479,6 +482,7 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
     let notify_on = cx.input(alloc::vec![Priority::High, Priority::Urgent]);
     let name = cx.input(craft_ui::strings::text(&M::SampleName));
     let pinned = cx.input(true);
+    let commands = cx.input(false);
     let only_open = cx.input(true);
     let mine = cx.input(false);
     // F2 renames: bound in the keymap, shown by the menu item.
@@ -502,6 +506,19 @@ fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> 
                         .check_item(M::Pinned, move |cx| cx[pinned], move |cx| cx[pinned] = !cx[pinned])
                 }))
                 .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0)))
+                .child(Button::new(M::CommandsButton).id(Ids::OpenCommands).outline().on_click(move |cx| cx[commands] = true))
+                .child(CommandPalette::new(commands)
+                    .group(M::Project, [
+                        Command::action(M::Rename, EditAction::Rename),
+                        Command::new(M::Duplicate, move |cx| { toasts.push(cx, Notification::info(Text::from(M::Duplicated))); }),
+                        Command::new(M::Archive, |_| {}).disabled(),
+                        Command::new(M::Pinned, move |cx| cx[pinned] = !cx[pinned]).checked(move |cx| cx[pinned]),
+                    ])
+                    .group(M::Settings, [
+                        Command::new(M::EditProfile, move |cx| cx[edit] = true),
+                        Command::new(M::Filters, move |cx| cx[filters] = true),
+                        Command::new(M::Notify, move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); }),
+                    ]))
                 .child(Select::new(notify_on).id(Ids::NotifyOn).items(PRIORITIES).searchable(true).cleanable().placeholder(M::NotifyOn).w(px(260.0)))
                 .child(Button::new(M::Notify).id(Ids::Notify).ghost().on_click(move |cx| { toasts.push(cx, Notification::success(Text::from(M::ChangesSaved)).title(Text::from(M::Saved))); })),
         )
