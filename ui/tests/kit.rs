@@ -1670,7 +1670,7 @@ mod overlay_layout {
 
 mod link {
     use super::*;
-    use craft_ui::platform::{Platform, reset_platform, set_platform, take_open_requests};
+    use craft_ui::platform::{Platform, take_open_requests};
     use std::cell::RefCell;
 
     struct Spy(Rc<RefCell<Vec<String>>>);
@@ -1685,17 +1685,17 @@ mod link {
     #[test]
     fn pointer_runs_injected_open_strategy_and_activation_once() {
         let log = Rc::new(RefCell::new(Vec::new()));
-        set_platform(Spy(log.clone()));
+        craft_ui::env::set(craft_ui::env::Platform, Some(std::rc::Rc::new(Spy(log.clone()))));
         let clicks = log.clone();
         let mut app = Harness::rx(300.0, 100.0, move |_| Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com/docs")).on_click(move |_| clicks.borrow_mut().push(String::from("click"))).into());
         app.click("Docs");
         assert_eq!(*log.borrow(), ["open https://example.com/docs", "click"], "opened once, before the activation callback");
-        reset_platform();
+        craft_ui::env::set(craft_ui::env::Platform, None);
     }
 
     #[test]
     fn enter_and_space_each_activate_once() {
-        reset_platform();
+        craft_ui::env::set(craft_ui::env::Platform, None);
         let mut app = Harness::rx(300.0, 100.0, |_| Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com")).into());
         app.press(Key::Tab);
         app.press(Key::Enter);
@@ -1709,7 +1709,7 @@ mod link {
     #[test]
     fn script_href_from_user_text_never_reaches_the_platform() {
         let log = Rc::new(RefCell::new(Vec::new()));
-        set_platform(Spy(log.clone()));
+        craft_ui::env::set(craft_ui::env::Platform, Some(std::rc::Rc::new(Spy(log.clone()))));
         let comment = ["https://example.com/ok", "javascript:alert(1)", "java\tscript:alert(1)", "file:///etc/passwd"];
         let mut app = Harness::rx(300.0, 200.0, move |_| {
             column()
@@ -1724,12 +1724,12 @@ mod link {
             app.click(text);
         }
         assert_eq!(*log.borrow(), ["open https://example.com/ok"], "only the allowed URL opened");
-        reset_platform();
+        craft_ui::env::set(craft_ui::env::Platform, None);
     }
 
     #[test]
     fn href_without_strategy_never_opens_externally() {
-        reset_platform();
+        craft_ui::env::set(craft_ui::env::Platform, None);
         let mut app = Harness::rx(300.0, 100.0, |_| Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com")).into());
         app.click("Docs");
         assert_eq!(take_open_requests(), ["https://example.com"], "without a host platform the request waits in the queue");
@@ -2791,7 +2791,7 @@ mod title_bar {
     use craft_ui::platform::{self, WindowControls, WindowOp};
 
     fn bar() -> Harness {
-        platform::reset_platform();
+        craft_ui::env::set(craft_ui::env::Platform, None);
         Harness::rx(600.0, 200.0, |_| {
             column().child(TitleBar::new().id(Ids::Bar)
                 .child(text(|_| Text::fixed("Untitled")))
@@ -2839,9 +2839,9 @@ mod title_bar {
             fn open_url(&self, _: &craft_ui::url::Url<'_>) {}
             fn window_controls(&self) -> WindowControls { WindowControls::System { inset: 80.0 } }
         }
-        platform::set_platform(Mac);
+        craft_ui::env::set(craft_ui::env::Platform, Some(std::rc::Rc::new(Mac)));
         let app = Harness::rx(600.0, 200.0, |_| column().child(TitleBar::new().child(text(|_| Text::fixed("Untitled")))).into());
-        platform::reset_platform();
+        craft_ui::env::set(craft_ui::env::Platform, None);
         assert!(!app.exists(Role::Button.named(craft_ui::strings::KitMessage::CloseWindow)), "no buttons of its own");
         assert!(app.bounds("Untitled").x >= 80.0, "its content starts after the system's buttons");
     }

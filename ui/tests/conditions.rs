@@ -133,6 +133,39 @@ fn an_apps_preference_switches_a_style() {
     assert_eq!(height(&app, Ids::A), 40.0);
 }
 
+/// A subtree's own preference (a preview pane in compact density): its
+/// conditions and readers follow it, given as a value or a rule; the rest
+/// of the window keeps the window's.
+#[test]
+fn a_subtree_has_its_own_preference() {
+    use craft_ui::rx::components::Button;
+    env::set(env::Pref(Density::Compact), false);
+    fn row<'b>(id: Ids) -> Element<'b> { column().id(id).h(px(40.0)).when(env::Pref(Density::Compact), |s| s.h(px(28.0))) }
+    let mut app = Harness::rx(200.0, 300.0, |cx| {
+        let compact = cx.input(true);
+        column()
+            .child(row(Ids::A))
+            .child(env::provide(env::Pref(Density::Compact), true, |_| row(Ids::B).into()))
+            .child(env::provide_rule(env::Pref(Density::Compact), move |cx| cx[compact], |_| column()
+                .child(text(|cx| Text::data(if env::get(cx, env::Pref(Density::Compact)) { "compact" } else { "roomy" })))
+                .child(row(Ids::Parent))
+                .into()))
+            .child(Button::new(Text::data("Toggle")).on_click(move |cx| cx[compact] = !cx[compact]))
+            .into()
+    });
+    assert_eq!(height(&app, Ids::A), 40.0, "outside: the window's");
+    assert_eq!(height(&app, Ids::B), 28.0, "inside: the subtree's");
+    assert_eq!(height(&app, Ids::Parent), 28.0);
+    assert!(app.exists("compact"));
+    app.click("Toggle");
+    assert!(app.exists("roomy"), "a rule's value follows it");
+    assert_eq!(height(&app, Ids::Parent), 40.0, "and so do its conditions");
+    env::set(env::Pref(Density::Compact), true);
+    assert_eq!(height(&app, Ids::A), 28.0);
+    assert_eq!(height(&app, Ids::Parent), 40.0, "the subtree's own value wins over the window's");
+    env::set(env::Pref(Density::Compact), false);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Pane {
     Sidebar,

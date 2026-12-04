@@ -383,7 +383,7 @@ their style through `recipe::ambient_look`, so recipes layer. A subtree
 theme is a maker of its inheritance node built from the window's theme
 now, so `Inherit::From`, `Nearest` (Parent, Offering, Scope) and offering
 work, and an edit over the window's theme follows a switch (the elements
-under it track the theme). `rx::with_design` provides a design's parts as
+under it track the theme). `env::refine(env::Design, ..)` provides a design's parts as
 a scope `Lookup::Scope` finds. `rx::msg_part` (a message's tooltip or
 access key) and `Button::message` taking the message's tooltip. The
 `with_*` functions take a children closure, built inside. Limit found:

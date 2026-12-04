@@ -843,10 +843,17 @@ framework is never half-moved:
    taking an `Inherit` base in place of `ThemeEdit::inherit`,
    `with_icons_as` and `with_strings_as`. `choose_pref` went with them (a
    choice is a set per value); app `provide`/`context` are app keys.
-   Left: the locale and preferences per subtree (what reads them today
-   reads the window's), the platform and font sources as keys, the look
-   recipe as a key (with 3.7's looks), and `with_design` as a bundle of
-   refinements. Done 2026-12-04: keys per subtree
+   Done 2026-12-04, closing the step: preferences per subtree
+   (`env::provide` and `provide_rule` of `env::Pref(k)`: a subtree's own
+   slot, which `.when` conditions mounted there and `env::get` read); the
+   platform, the primary modifier and the font and fallback sources as
+   window-wide keys (`env::{Platform, PrimaryIsCommand, FontSource,
+   FallbackSource}`, their `set_*`/`reset_platform` functions gone); a
+   design as a bundle of refinements (`env::refine(env::Design, brand,
+   ..)`, `rx::with_design` gone); the look recipe is `env::Looks` (3.7).
+   The locale stays window-wide: it picks a tool locale (keys,
+   pseudo-text) for every message at once, and a subtree's language
+   comes from its translations (below). Keys per subtree
    (`Element::shortcut(shortcut, action)`, nearest binding first, then
    the app's keymap), and a subtree's language: a translation provided
    there puts it in its language (`Strings::language`, `as "de"`), and a

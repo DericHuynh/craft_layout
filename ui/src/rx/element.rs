@@ -39,7 +39,7 @@ pub(crate) enum Inner<'b> {
     Portal(Box<View<'b>>),
     /// A view whose ids are under `Id`.
     IdScope(crate::name::NameId, Box<View<'b>>),
-    /// A view with these contexts ([`with_design`]).
+    /// A view with these contexts (`env::refine(env::Design, ..)`).
     Contexts(Contexts, Box<View<'b>>),
     /// A view with a value provided ([`provide`]).
     Provided(core::any::TypeId, Rc<dyn core::any::Any>, Box<View<'b>>),

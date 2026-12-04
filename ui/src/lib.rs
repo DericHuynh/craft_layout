@@ -217,5 +217,5 @@ pub mod prelude {
     pub use crate::rx::{At, Text};
     pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
-    pub use crate::rx::{look, with_design};
+    pub use crate::rx::look;
 }

@@ -80,7 +80,7 @@ fn theme_terminals_and_lookups() {
     assert!(dark && radius != 3.0, "Offering skips the private edit and finds the dark theme");
     // `Scope`: the nearest design, past finer edits.
     let radius = probe(|_, seen| {
-        with_design(Design::new().theme(Theme::wireframe), move |_| {
+        env::refine(env::Design, Design::new().theme(Theme::wireframe), move |_| {
             env::refine(env::Theme, ThemeEdit::new().radius(9.0), move |_| {
                 env::refine_from(env::Theme, Inherit::Nearest(Lookup::Scope, Terminal::Root), ThemeEdit::new(), move |_| { *seen.borrow_mut() = Some(theme().radius); column().into() })
             })

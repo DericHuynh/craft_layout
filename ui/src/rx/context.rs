@@ -110,9 +110,10 @@ pub(crate) fn provide_icons<'b>(base: Option<crate::inherit::Inherit<crate::comp
     View(Inner::Component(Box::new(move |_| provide_with(crate::components::icon::rx_icons_node(base, icons, false), children))))
 }
 
-/// `children` under `design` (as the old `with_design`): its theme, layout
-/// rules, recipes, strings and icons, as a scope `Lookup::Scope` finds.
-pub fn with_design<'b>(design: crate::design::Design, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+/// `children` under `design` (`env::refine(env::Design, ..)`): its theme,
+/// layout rules, recipes, strings and icons, as a scope `Lookup::Scope`
+/// finds.
+pub(crate) fn design_view<'b>(design: crate::design::Design, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
     View(Inner::Component(Box::new(move |_| {
         let mut list: Vec<_> = CONTEXTS.with(|c| c.borrow().as_ref().clone());
         // Each part over what is above, in order.

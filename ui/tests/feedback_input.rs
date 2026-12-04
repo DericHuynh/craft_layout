@@ -107,8 +107,8 @@ fn row43_restyling_does_not_scroll_the_field_back_to_its_caret() {
 /// logical selection, and the caret moves by characters in logical order.
 #[test]
 fn row45_selection_across_arabic_english_and_digits() {
-    craft_ui::text::set_font_source(craft_ui::text::system_font_source);
-    craft_ui::text::set_fallback_source(craft_ui::text::system_fallback_source);
+    craft_ui::env::set(craft_ui::env::FontSource, Some(craft_ui::text::system_font_source));
+    craft_ui::env::set(craft_ui::env::FallbackSource, Some(craft_ui::text::system_fallback_source));
     let mut web = field("abc مرحبا 123", 400.0);
     web.key_down(Key::Home, Modifiers::default());
     for _ in 0..6 { web.key_down(Key::Right, Modifiers { shift: true, ..Modifiers::default() }); }
@@ -124,8 +124,8 @@ fn row45_selection_across_arabic_english_and_digits() {
 /// them, all draw (no missing glyphs) when the platform has fonts for them.
 #[test]
 fn row47_names_in_any_script_find_a_font() {
-    craft_ui::text::set_font_source(craft_ui::text::system_font_source);
-    craft_ui::text::set_fallback_source(craft_ui::text::system_fallback_source);
+    craft_ui::env::set(craft_ui::env::FontSource, Some(craft_ui::text::system_font_source));
+    craft_ui::env::set(craft_ui::env::FallbackSource, Some(craft_ui::text::system_fallback_source));
     let app = Harness::rx(600.0, 200.0, |_| column()
         .child(label(Text::fixed("李小龍")).id(Ids::Row(0)))
         .child(label(Text::fixed("محمد علي")).id(Ids::Row(1)))

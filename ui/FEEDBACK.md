@@ -52,7 +52,7 @@ Of the 104 rows: 92 tested (one, the rebuild-time budget, opt-in with `--ignored
 | 44 | Input, text and access | Preserve expected native selection and clipboard behavior | tested: developer_feedback row44 |
 | 45 | Input, text and access | Support bidirectional editing as well as display | tested: feedback_input row45 |
 | 46 | Input, text and access | Make grapheme deletion well defined | tested: developer_feedback row46 |
-| 47 | Input, text and access | Discover fonts for user-supplied scripts and symbols | tested: feedback_input row47 (new: `text::set_fallback_source`, `system_fallback_source`: platform fonts found per character, collections included) |
+| 47 | Input, text and access | Discover fonts for user-supplied scripts and symbols | tested: feedback_input row47 (new: `env::FallbackSource`, `text::system_fallback_source`: platform fonts found per character, collections included) |
 | 48 | Input, text and access | Support translation reordering, plurals and diagnostics | tested: feedback_input row48 (new: `rx::msg_styled` styles arguments wherever a translation moves them) |
 | 49 | Input, text and access | Expose the right semantic name on the right control | tested: feedback_input row49 (new: `aria_description`; a field's hint is on the control) |
 | 50 | Input, text and access | Allow screen readers to read ordinary static content | tested: developer_feedback row50 |

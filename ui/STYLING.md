@@ -910,7 +910,7 @@ not hundreds of interacting options. Where it had drifted:
    scope's rules (text runs take their element's), the nearest scope wins, and
    `layout_defaults()` reads it. A `Design` (`craft_ui::design`) bundles a
    theme, layout rules, recipes, messages and icons, applied with
-   `with_design(design, children)`; each part stays its own concept (a theme is
+   `env::refine(env::Design, design, children)`; each part stays its own concept (a theme is
    values, a recipe a rule per component) and deeper `with_*` scopes override
    any one part.
 6. **CSS block flow is for conformance.** `ChildrenLayout::Block` (margin

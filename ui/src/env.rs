@@ -77,6 +77,18 @@ pub trait EnvKey: Sized + 'static {
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_with(Provided::<Self>::Value(value), children)
     }
+    /// `children`, built with the value following `rule` ([`provide_rule`]).
+    #[doc(hidden)]
+    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx) -> Self::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
+    where Self::Value: PartialEq {
+        crate::rx::view(move |cx| {
+            let cell = cx.derive(rule);
+            // SAFETY: the cell is this scope's; everything that reads it below
+            // is built in this scope's children, which go before it.
+            let cell: NonNull<craft_reactive::Derived<'static, Self::Value>> = NonNull::from(cell);
+            crate::rx::provide_with(Provided::<Self>::Cell(cell), children).into()
+        })
+    }
 }
 
 
@@ -100,16 +112,10 @@ pub fn provide<'b, K: EnvKey>(key: K, value: K::Value, children: impl FnOnce(&mu
 
 /// `children`, built with `key`'s value following `rule`: readers below run
 /// again when it changes (a preview pane's density from a slider).
-pub fn provide_rule<'b, K: EnvKey>(_key: K, rule: impl Fn(&Ctx) -> K::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
+pub fn provide_rule<'b, K: EnvKey>(key: K, rule: impl Fn(&Ctx) -> K::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
 where K::Value: PartialEq {
     const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
-    crate::rx::view(move |cx| {
-        let cell = cx.derive(rule);
-        // SAFETY: the cell is this scope's; everything that reads it below
-        // is built in this scope's children, which go before it.
-        let cell: NonNull<craft_reactive::Derived<'static, K::Value>> = NonNull::from(cell);
-        crate::rx::provide_with(Provided::<K>::Cell(cell), children).into()
-    })
+    key.provide_rule_in(rule, children)
 }
 
 /// How an edit refines `K`'s value (`REDESIGN.md` 3.5, a key's merge):
@@ -355,17 +361,126 @@ impl EnvKey for Maximized {
     fn subtree(&self, _: &Ctx) -> Option<bool> { None }
 }
 
+/// A design system over a subtree, as one bundle of refinements
+/// (`env::refine(env::Design, brand, ..)` with a
+/// [`design::Design`](crate::design::Design)): its theme, layout rules,
+/// looks, messages and icons, each over the value above; deeper scopes
+/// still refine any one part. It has no value of its own to read.
+pub struct Design;
+impl EnvKey for Design {
+    type Value = ();
+    fn default() {}
+}
+
+impl Refine<Design> for crate::design::Design {
+    /// A design's parts are over the values above: a base other than those
+    /// is given per part (`env::refine_from(env::Theme, ..)`).
+    fn refine_in<'b>(self, _base: Option<Inherit<()>>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::design_view(self, children)
+    }
+}
+
+/// The host's platform (window operations, the clipboard, opening URLs,
+/// today's date): `env::set(env::Platform, Some(Rc::new(Desktop)))` at
+/// start. `None`, the default, queues requests for a test to read
+/// (`platform::opened_urls`). Window-wide.
+pub struct Platform;
+impl EnvKey for Platform {
+    const SUBTREE: bool = false;
+    type Value = Option<Rc<dyn crate::platform::Platform>>;
+    fn default() -> Self::Value { None }
+    fn window(&self) -> Self::Value { crate::platform::host() }
+    fn set_window(&self, value: Self::Value) { crate::platform::set_host(value) }
+    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+}
+
+/// Whether the primary shortcut modifier (`mod-`) is Command rather than
+/// Control, for a host that knows better than the build target (a web
+/// page from the browser's OS); `None`, the default, leaves it to the
+/// platform ([`Platform::primary_is_command`](crate::platform::Platform::primary_is_command)).
+/// Window-wide.
+pub struct PrimaryIsCommand;
+impl EnvKey for PrimaryIsCommand {
+    const SUBTREE: bool = false;
+    type Value = Option<bool>;
+    fn default() -> Option<bool> { None }
+    fn window(&self) -> Option<bool> { crate::platform::primary_override() }
+    fn set_window(&self, value: Option<bool>) { crate::platform::set_primary_override(value) }
+    fn subtree(&self, _: &Ctx) -> Option<Option<bool>> { None }
+}
+
+/// Where fonts a stack names come from when none is loaded: the host's
+/// platform fonts (`Some(text::system_font_source)` on desktops). When a
+/// stack names a family no font has, the text system asks it once.
+/// Window-wide.
+pub struct FontSource;
+impl EnvKey for FontSource {
+    const SUBTREE: bool = false;
+    type Value = Option<crate::text::FontSource>;
+    fn default() -> Self::Value { None }
+    fn window(&self) -> Self::Value { crate::text::font_source() }
+    fn set_window(&self, value: Self::Value) { crate::text::set_font_source(value) }
+    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+}
+
+/// Where a font comes from for a character no loaded font has
+/// (`Some(text::system_fallback_source)` on desktops): asked once per
+/// character, its face shapes the character. Window-wide.
+pub struct FallbackSource;
+impl EnvKey for FallbackSource {
+    const SUBTREE: bool = false;
+    type Value = Option<crate::text::FallbackSource>;
+    fn default() -> Self::Value { None }
+    fn window(&self) -> Self::Value { crate::text::fallback_source() }
+    fn set_window(&self, value: Self::Value) { crate::text::set_fallback_source(value) }
+    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+}
+
 /// Whether preference `K` is on (`Pref(Density::Compact)`): the kit's
-/// (`condition::Pref`) or an app's own. Window-wide. Each value of an
-/// enum is its own preference: choosing one sets it on and the others off
+/// (`condition::Pref`) or an app's own. Each value of an enum is its own
+/// preference: choosing one sets it on and the others off
 /// (`env::set(Pref(Density::Compact), true)`, `env::set(Pref(Density::Comfortable), false)`).
+/// A subtree may have its own ([`provide`], [`provide_rule`]: a preview
+/// pane in compact density): what is built there reads it, `.when`
+/// conditions included.
 pub struct Pref<K>(pub K);
 impl<K: crate::name::Names<crate::name::kind::Pref>> EnvKey for Pref<K> {
-    const SUBTREE: bool = false;
     type Value = bool;
     fn default() -> bool { false }
     fn window(&self) -> bool { crate::condition::pref(self.0.clone()) }
     fn set_window(&self, value: bool) { crate::condition::set_pref(self.0.clone(), value) }
     fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
-    fn subtree(&self, _: &Ctx) -> Option<bool> { None }
+    fn subtree(&self, cx: &Ctx) -> Option<bool> {
+        let on = crate::condition::subtree_pref(&self.0)?;
+        self.track(cx);
+        Some(on)
+    }
+    fn provide_in<'b>(&self, value: bool, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        let key = self.0.clone();
+        crate::rx::view(move |cx| {
+            let slot = pref_slot(cx, &key);
+            crate::condition::set_slot(&slot.1, value);
+            crate::rx::provide_with(slot.0, children)
+        })
+    }
+    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx) -> bool + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        let key = self.0.clone();
+        crate::rx::view(move |cx| {
+            let (overrides, on) = pref_slot(cx, &key);
+            let value = cx.derive(rule);
+            crate::condition::set_slot(&on, cx.untracked(value).clone());
+            cx.effect(move |cx| cx[value], move |_, now| crate::condition::set_slot(&on, now));
+            crate::rx::provide_with(overrides, children)
+        })
+    }
+}
+
+/// A slot of `key`'s for this scope's subtree, dropped with the scope: the
+/// overrides to provide (those above and this one), and the slot.
+fn pref_slot<K: crate::name::Names<crate::name::kind::Pref>>(cx: &mut Ui<'_>, key: &K) -> (crate::condition::PrefOverrides, Rc<core::cell::Cell<bool>>) {
+    let (name, slot, on) = crate::condition::subtree_slot(key);
+    cx.on_cleanup(move |_| crate::condition::drop_slot(slot));
+    let mut overrides = crate::rx::context::<crate::condition::PrefOverrides>().map(|o| (*o).clone()).unwrap_or_default();
+    overrides.0.push((name, slot));
+    (overrides, on)
 }

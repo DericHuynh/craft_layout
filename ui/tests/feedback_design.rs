@@ -106,8 +106,8 @@ fn a_reading_position_stable_timeline() {
 /// emoji deleted whole, and undo.
 #[test]
 fn an_international_text_field() {
-    craft_ui::text::set_font_source(craft_ui::text::system_font_source);
-    craft_ui::text::set_fallback_source(craft_ui::text::system_fallback_source);
+    craft_ui::env::set(craft_ui::env::FontSource, Some(craft_ui::text::system_font_source));
+    craft_ui::env::set(craft_ui::env::FallbackSource, Some(craft_ui::text::system_fallback_source));
     let mut web = WebApp::rx(500.0, 200.0, |cx| {
         let v = cx.input(String::from("hello مرحبا 👨‍👩‍👧‍👦"));
         column().child(TextInput::new(v).id(Ids::Field)).child(text(move |cx| Text::data(cx[v].clone())).id(Ids::Value)).into()

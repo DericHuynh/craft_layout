@@ -372,6 +372,78 @@ fn pref_signal<K: Names<kind::Pref>>(key: &K) -> (NameId, Rc<core::cell::Cell<bo
     })
 }
 
+/// A subtree's own slot for a preference (`env::provide(env::Pref(key), ..)`),
+/// under a name of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SubtreePref(u64);
+
+crate::local::ui_local! {
+    static NEXT_SUBTREE_PREF: core::cell::Cell<u64> = core::cell::Cell::new(0);
+}
+
+/// The preferences a subtree being built has values of its own for: each
+/// preference's name and its subtree slot's.
+#[derive(Clone, Default)]
+pub(crate) struct PrefOverrides(pub(crate) Vec<(NameId, NameId)>);
+
+/// A new slot for `key` in a subtree: the key's name, the slot's name,
+/// and the slot.
+pub(crate) fn subtree_slot<K: Names<kind::Pref>>(key: &K) -> (NameId, NameId, Rc<core::cell::Cell<bool>>) {
+    let n = NEXT_SUBTREE_PREF.with(|c| { let n = c.get(); c.set(n + 1); n });
+    let (name, on) = pref_signal(&SubtreePref(n));
+    (crate::name::intern(key), name, on)
+}
+
+impl Names<kind::Pref> for SubtreePref {}
+
+/// Drops a subtree's slot (its scope ended).
+pub(crate) fn drop_slot(name: NameId) {
+    PREFS.with(|prefs| prefs.borrow_mut().retain(|slot| slot.name != name));
+}
+
+/// Sets a subtree's slot, as `set_pref` a window's.
+pub(crate) fn set_slot(slot: &core::cell::Cell<bool>, on: bool) {
+    if slot.get() != on {
+        slot.set(on);
+        PREF_EPOCH.with(|e| e.set(e.get() + 1));
+        crate::rx::env::changed(crate::rx::env::Env::Prefs);
+    }
+}
+
+/// The slot preference `name` reads in the subtree being built: its
+/// nearest subtree's, else the window's own (`name`).
+fn resolve(name: NameId) -> NameId {
+    crate::rx::with_context::<PrefOverrides, _>(|o| o.0.iter().rev().find(|(n, _)| *n == name).map(|(_, slot)| *slot)).flatten().unwrap_or(name)
+}
+
+/// The value of a preference in the subtree being built, when a subtree
+/// above has one of its own.
+pub(crate) fn subtree_pref<K: Names<kind::Pref>>(key: &K) -> Option<bool> {
+    let name = crate::name::intern(key);
+    let slot = resolve(name);
+    (slot != name).then(|| PREFS.with(|prefs| prefs.borrow().iter().find(|p| p.name == slot).is_some_and(|p| p.on.get())))
+}
+
+impl Expr {
+    /// With each preference read where it is being built: a subtree's own
+    /// slot, when one above has one.
+    fn in_subtree(&self) -> Expr {
+        match self {
+            Expr::Term(Kind::Pref(name)) => Expr::Term(Kind::Pref(resolve(*name))),
+            Expr::Term(kind) => Expr::Term(*kind),
+            Expr::And(pair) => Expr::And(Rc::new((pair.0.in_subtree(), pair.1.in_subtree()))),
+            Expr::Or(pair) => Expr::Or(Rc::new((pair.0.in_subtree(), pair.1.in_subtree()))),
+            Expr::Not(inner) => Expr::Not(Rc::new(inner.in_subtree())),
+        }
+    }
+}
+
+impl Condition {
+    /// As it holds where it is being mounted: its preferences read from
+    /// the nearest subtree that has its own ([`env::Pref`](crate::env::Pref)).
+    pub(crate) fn in_subtree(&self) -> Condition { Condition(self.0.in_subtree()) }
+}
+
 /// Turn preference `key` on or off.
 pub(crate) fn set_pref(key: impl Names<kind::Pref>, on: bool) {
     let (_, slot) = pref_signal(&key);

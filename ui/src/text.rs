@@ -225,13 +225,12 @@ crate::local::ui_local! {
 /// of that family.
 pub type FontSource = fn(&str) -> Vec<&'static [u8]>;
 
-/// Install the host's font source ([`system_font_source`] on desktops).
-/// When a stack names a family no font has, the text system asks it once.
-pub fn set_font_source(source: FontSource) {
-    FONT_SOURCE.with(|cell| cell.set(Some(source)));
+/// Installs the host's font source, or none ([`env::FontSource`](crate::env::FontSource)).
+pub(crate) fn set_font_source(source: Option<FontSource>) {
+    FONT_SOURCE.with(|cell| cell.set(source));
 }
 
-fn font_source() -> Option<FontSource> {
+pub(crate) fn font_source() -> Option<FontSource> {
     FONT_SOURCE.with(|cell| cell.get())
 }
 
@@ -244,14 +243,12 @@ crate::local::ui_local! {
     static FALLBACK_SOURCE: core::cell::Cell<Option<FallbackSource>> = core::cell::Cell::new(None);
 }
 
-/// Install the host's fallback source ([`system_fallback_source`] on
-/// desktops): text with characters no font has asks it, once per
-/// character, and shapes them with what it finds.
-pub fn set_fallback_source(source: FallbackSource) {
-    FALLBACK_SOURCE.with(|cell| cell.set(Some(source)));
+/// Installs the host's fallback source, or none ([`env::FallbackSource`](crate::env::FallbackSource)).
+pub(crate) fn set_fallback_source(source: Option<FallbackSource>) {
+    FALLBACK_SOURCE.with(|cell| cell.set(source));
 }
 
-fn fallback_source() -> Option<FallbackSource> {
+pub(crate) fn fallback_source() -> Option<FallbackSource> {
     FALLBACK_SOURCE.with(|cell| cell.get())
 }
 

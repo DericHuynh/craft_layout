@@ -49,7 +49,7 @@ fn features_inherit_and_turn_off_below() {
 /// through to it.
 #[test]
 fn stacks_fall_through_to_platform_fonts() {
-    craft_ui::text::set_font_source(craft_ui::text::system_font_source);
+    craft_ui::env::set(craft_ui::env::FontSource, Some(craft_ui::text::system_font_source));
     let mono = ["liberation mono", "dejavu sans mono", "noto sans mono", "menlo", "consolas"].into_iter().find(|f| !craft_ui::text::system_font_source(f).is_empty());
     let Some(mono) = mono else {
         eprintln!("no platform monospace font found; skipping");

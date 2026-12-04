@@ -1,7 +1,8 @@
 //! What craft_ui asks of the host it runs on, inverted: components depend
 //! on [`Platform`], and the host supplies it.
 //!
-//! A host installs its implementation with [`set_platform`]. Without one,
+//! A host installs its implementation with `env::set(env::Platform, Some(..))`
+//! ([`env::Platform`](crate::env::Platform)). Without one,
 //! requests queue in [`Requests`], the default, which a host that cannot
 //! be called into reads instead: the web host has no imports, so its
 //! JavaScript drains [`take_open_requests`] right after it hands the app an
@@ -26,7 +27,7 @@ pub trait Platform: 'static {
     /// macOS, rather than Control. Key caps show it as ⌘ or ⌃. By default
     /// it follows the OS the app was built for; on the web, where only the
     /// page knows the browser's OS, it is Command unless the host says
-    /// otherwise ([`set_primary_is_command`]).
+    /// otherwise (`env::set(env::PrimaryIsCommand, Some(..))`).
     fn primary_is_command(&self) -> bool {
         PRIMARY_IS_COMMAND.with(|p| p.get()).unwrap_or(cfg!(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))
     }
@@ -153,21 +154,20 @@ pub fn primary_is_command() -> bool {
     platform().primary_is_command()
 }
 
-/// Say which modifier is primary, for a host that knows better than the
-/// build target (a web page from the browser's OS). Platforms that keep the
-/// default ([`Platform::primary_is_command`]) follow it.
-pub fn set_primary_is_command(command: bool) {
-    PRIMARY_IS_COMMAND.with(|p| p.set(Some(command)));
+/// Which modifier a host says is primary ([`env::PrimaryIsCommand`](crate::env::PrimaryIsCommand)).
+pub(crate) fn primary_override() -> Option<bool> { PRIMARY_IS_COMMAND.with(|p| p.get()) }
+
+/// Says which modifier is primary, or (`None`) leaves it to the platform.
+pub(crate) fn set_primary_override(command: Option<bool>) { PRIMARY_IS_COMMAND.with(|p| p.set(command)) }
+
+/// The host's platform, when one is installed ([`env::Platform`](crate::env::Platform)).
+pub(crate) fn host() -> Option<Rc<dyn Platform>> {
+    PLATFORM.with(|slot| match &*slot.borrow() { Some(Installed::Host(host)) => Some(host.clone()), _ => None })
 }
 
-/// Use `platform` from now on, in place of the request queue.
-pub fn set_platform(platform: impl Platform) {
-    PLATFORM.with(|slot| *slot.borrow_mut() = Some(Installed::Host(Rc::new(platform))));
-}
-
-/// Go back to queueing requests.
-pub fn reset_platform() {
-    PLATFORM.with(|slot| *slot.borrow_mut() = None);
+/// Installs `host`, or (`None`) goes back to queueing requests.
+pub(crate) fn set_host(host: Option<Rc<dyn Platform>>) {
+    PLATFORM.with(|slot| *slot.borrow_mut() = host.map(Installed::Host));
 }
 
 /// The installed platform.

@@ -1,4 +1,4 @@
-//! Scoped layout rules (`with_layout`) and design bundles (`with_design`):
+//! Scoped layout rules (`with_layout`) and design bundles (`env::refine(env::Design, ..)`):
 //! a subtree's rules and tokens, the nearest scope winning per part.
 
 use craft_ui::design::Design;
@@ -63,7 +63,7 @@ fn a_design_bundles_tokens_and_rules_and_parts_can_be_overridden() {
         let probe = dark.clone();
         let brand = Design::new().theme(Theme::dark).layout(EQUAL);
         let app = Harness::rx(1000.0, 200.0, move |cx| {
-                let view: View<'_> = with_design(brand, move |_| {
+                let view: View<'_> = env::refine(env::Design, brand, move |_| {
             probe.set(craft_ui::theme::theme().dark);
             column()
                 .child(narrow_row(0))

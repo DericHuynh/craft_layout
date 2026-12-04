@@ -1,6 +1,7 @@
 //! A design system as one value (`STYLING.md` §5b): the tokens (`Theme`),
 //! the layout rules (`LayoutDefaults`), and the component looks, messages
-//! and icons, applied to a subtree with [`with_design`](crate::rx::with_design). Each part stays its
+//! and icons, applied to a subtree with `env::refine(env::Design, design, ..)`, a
+//! bundle of refinements ([`env::Design`](crate::env::Design)). Each part stays its
 //! own concept: a theme is values, a recipe is a rule per component. Deeper
 //! scopes still override any one part (`env::provide(env::Theme, ..)`, `env::provide(env::Layout, ..)`,
 //! `env::Looks`, `env::Messages`, `env::refine(env::Icons, ..)`), the nearest scope winning
@@ -15,7 +16,7 @@
 //! let brand = Design::new()
 //!     .theme(Theme::dark)
 //!     .layout(LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
-//! let _app = Harness::rx(200.0, 100.0, move |_| with_design(brand, |_| column().into()));
+//! let _app = Harness::rx(200.0, 100.0, move |_| env::refine(env::Design, brand, |_| column().into()));
 //! ```
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -28,7 +29,7 @@ use crate::theme::Theme;
 use alloc::rc::Rc;
 
 /// A part as the new API provides it: its type and value, made over the
-/// context above (`rx::with_design`).
+/// context above (`env::refine(env::Design, ..)`).
 type RxPart = Rc<dyn Fn() -> (core::any::TypeId, Rc<dyn core::any::Any>)>;
 
 fn part(value: impl core::any::Any) -> (core::any::TypeId, Rc<dyn core::any::Any>) {

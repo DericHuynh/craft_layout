@@ -139,9 +139,9 @@ impl craft_ui::platform::Platform for Desktop {
 /// Run `app` in a window until it is closed (or the script ends, with
 /// `quit`).
 pub fn run(options: Options, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> + 'static) -> Result<(), String> {
-    craft_ui::platform::set_platform(Desktop { scripted: options.quit });
+    craft_ui::env::set(craft_ui::env::Platform, Some(std::rc::Rc::new(Desktop { scripted: options.quit })));
     // Stacks that name fonts the app did not bundle find them installed.
-    craft_ui::text::set_font_source(craft_ui::text::system_font_source);
+    craft_ui::env::set(craft_ui::env::FontSource, Some(craft_ui::text::system_font_source));
     // winit does not report the system's reduced-motion setting: take it from
     // the environment (`CRAFT_REDUCED_MOTION=1`).
     craft_ui::env::set(craft_ui::env::ReducedMotion, std::env::var("CRAFT_REDUCED_MOTION").is_ok_and(|value| value == "1"));

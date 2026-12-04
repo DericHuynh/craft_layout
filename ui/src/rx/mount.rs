@@ -160,7 +160,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             // Keyboard focus shows the focus indicator's ring on a
             // focusable element with no outline of its own (as the old API).
-            let mut conditions = conditions;
+            // Preferences as this subtree has them (`env::provide(env::Pref(..), ..)`).
+            let mut conditions: Vec<_> = conditions.into_iter().map(|(c, s)| (c.in_subtree(), s)).collect();
             if focusable && !base.set_fields().iter().any(|f| f.starts_with("outline")) {
                 let ring = crate::recipe::ambient_look::<crate::looks::FocusIndicator>(&()).base;
                 conditions.insert(0, (crate::condition::Condition::from(crate::a11y::State::FocusVisible), ring));
