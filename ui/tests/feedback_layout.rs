@@ -2,6 +2,7 @@
 //! (sheet rows 30 to 40), each its row's "Suggested test" run headlessly;
 //! rows 30, 31, 32, 39 and 40 are in `developer_feedback.rs`.
 //! `FEEDBACK.md` lists every row.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::{Button, DropdownMenu};
@@ -24,9 +25,9 @@ fn row36_a_long_submenu_at_the_bottom_right_corner_stays_usable() {
     let mut app = Harness::rx(600.0, 400.0, move |_| {
         let c = c.clone();
         column().size_full().justify_end().items_end()
-            .child(DropdownMenu::new().id(Ids::Menu).trigger(Button::new("File"))
-                .menu(move |m| m.item("New", |_| {}).item("Open", |_| {}).submenu("Recent", move |sub| {
-                    (0..40u32).fold(sub, |sub, i| { let c = c.clone(); sub.item(&format!("Document {i}"), move |_| c.set(Some(i))) })
+            .child(DropdownMenu::new().id(Ids::Menu).trigger(Button::new(craft_ui::rx::Text::fixed("File")))
+                .menu(move |m| m.item(craft_ui::rx::Text::fixed("New"), |_| {}).item(craft_ui::rx::Text::fixed("Open"), |_| {}).submenu(craft_ui::rx::Text::fixed("Recent"), move |sub| {
+                    (0..40u32).fold(sub, |sub, i| { let c = c.clone(); sub.item(craft_ui::rx::Text::data(&format!("Document {i}")), move |_| c.set(Some(i))) })
                 })))
             .into()
     });
@@ -83,9 +84,9 @@ fn row33_sorting_a_large_table_while_a_cell_is_edited_keeps_the_row() {
             row.cx.effect(move |cx| cx[draft].clone(), move |cx, v| { let cx = cx.ctx(); if cx[table][id as usize].1 != v { cx[table][id as usize].1 = v; } });
             let touched = row.cx.input(0u32);
             craft_ui::rx::row().id(Ids::Row(id)).h(px(28.0)).gap_2()
-                .child(label(&format!("Item {id}")))
+                .child(label(craft_ui::rx::Text::data(&format!("Item {id}"))))
                 .child(TextInput::new(draft).id(Ids::Cell(id)))
-                .child(Button::new("·").id(Ids::Sort).label_with(move |cx| format!("{}", cx[touched])).on_click(move |cx| cx.ctx()[touched] += 1))
+                .child(Button::new(craft_ui::rx::Text::fixed("·")).id(Ids::Sort).label_with(move |cx| format!("{}", cx[touched])).on_click(move |cx| cx.ctx()[touched] += 1))
                 .into()
         }).id(Ids::List).h(px(400.0));
         column().child(list).into()
@@ -121,10 +122,10 @@ fn row34_the_reading_position_holds_through_prepends_and_images_above() {
             let id = row.cx.ctx()[row.item];
             let t = t.clone();
             column().id(Ids::Row(id)).style_with(move |cx, s| s.h(px(if t.get(cx) == Some(id) { 300.0 } else { 40.0 })))
-                .child(label(&format!("Message {id}"))).into()
+                .child(label(craft_ui::rx::Text::data(&format!("Message {id}")))).into()
         }).anchor_end().id(Ids::List).h(px(400.0));
         let handle = list.handle();
-        column().child(list).child(Button::new("Bottom").id(Ids::Status).on_click(move |cx| handle.scroll_to_end(cx.ctx()))).into()
+        column().child(list).child(Button::new(craft_ui::rx::Text::fixed("Bottom")).id(Ids::Status).on_click(move |cx| handle.scroll_to_end(cx.ctx()))).into()
     });
     app.click(Ids::Status);
     let anchor = Ids::Row(1_095);
@@ -148,13 +149,13 @@ fn row35_jump_to_a_result_then_back_to_the_newest() {
     let mut app = Harness::rx(400.0, 400.0, |cx| {
         let list = craft_ui::rx::virtual_list_by(cx, |_| (0..10_000u32).collect(), 32.0, |row| {
             let id = row.cx.ctx()[row.item];
-            column().id(Ids::Row(id)).h(px(32.0)).child(label(&format!("Message {id}"))).into()
+            column().id(Ids::Row(id)).h(px(32.0)).child(label(craft_ui::rx::Text::data(&format!("Message {id}")))).into()
         }).id(Ids::List).h(px(320.0));
         let handle = list.handle();
         column()
             .child(list)
-            .child(Button::new("Find").id(Ids::Target).on_click(move |cx| { handle.scroll_to(cx.ctx(), &4_321, craft_ui::rx::Align::Start); }))
-            .child(Button::new("Newest").id(Ids::Label).on_click(move |cx| handle.scroll_to_end(cx.ctx())))
+            .child(Button::new(craft_ui::rx::Text::fixed("Find")).id(Ids::Target).on_click(move |cx| { handle.scroll_to(cx.ctx(), &4_321, craft_ui::rx::Align::Start); }))
+            .child(Button::new(craft_ui::rx::Text::fixed("Newest")).id(Ids::Label).on_click(move |cx| handle.scroll_to_end(cx.ctx())))
             .child(text(move |cx| { let v = handle.visible(cx); format!("{}..{} end {}", v.start, v.end, handle.at_end(cx)) }).id(Ids::Status))
             .into()
     });
@@ -184,8 +185,8 @@ fn row37_narrowing_to_one_pane_keeps_the_draft() {
     let mut app = Harness::rx(900.0, 500.0, |cx| {
         let draft = cx.input(String::new());
         craft_ui::rx::row().container(Pane::Window).size_full()
-            .child(column().id(Ids::Pane(0)).w(px(260.0)).child("Rooms").when_container(Pane::Window.width_below(700.0), |s| s.hidden()))
-            .item(column().id(Ids::Pane(1)).child("Conversation").child(TextInput::new(draft).id(Ids::Draft)), |it| it.flex_1())
+            .child(column().id(Ids::Pane(0)).w(px(260.0)).child(craft_ui::rx::Text::fixed("Rooms")).when_container(Pane::Window.width_below(700.0), |s| s.hidden()))
+            .item(column().id(Ids::Pane(1)).child(craft_ui::rx::Text::fixed("Conversation")).child(TextInput::new(draft).id(Ids::Draft)), |it| it.flex_1())
             .into()
     });
     app.click(Ids::Draft);
@@ -226,8 +227,8 @@ fn row38_a_world_anchored_label_under_a_screen_space_menu() {
         cx.effect(move |cx| a.get(cx), move |cx, angle| cx.ctx()[point] = project(angle));
         let (c1, c2) = (c1.clone(), c2.clone());
         column().size_full().items_end()
-            .child(DropdownMenu::new().trigger(Button::new("View").id(Ids::Popup)).menu(move |m| (0..12).fold(m, |m, i| m.item(&format!("Layer {i}"), move |_| {})).item("Reset camera", move |_| c1.set(Some("menu")))))
-            .child(craft_ui::rx::portal(craft_ui::rx::button().id(Ids::Label).px(px(8.0)).py(px(4.0)).bg(rgb(0x111827)).text_color(rgb(0xffffff)).child("Tower")
+            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("View")).id(Ids::Popup)).menu(move |m| (0..12).fold(m, |m, i| m.item(craft_ui::rx::Text::data(&format!("Layer {i}")), move |_| {})).item(craft_ui::rx::Text::fixed("Reset camera"), move |_| c1.set(Some("menu")))))
+            .child(craft_ui::rx::portal(craft_ui::rx::button().id(Ids::Label).px(px(8.0)).py(px(4.0)).bg(rgb(0x111827)).text_color(rgb(0xffffff)).child(craft_ui::rx::Text::fixed("Tower"))
                 .on_click(move |_| c2.set(Some("label")))
                 .anchored_at(point, craft_ui::Placement::Top)))
             .into()

@@ -19,6 +19,7 @@
 //! | Windows and shared values    | `inspector`, `open_window`, `HostCell`       |
 //! | Testing                      | `main`: the `Harness` calls                  |
 //! | Renderers                    | `Census` (a `Backend`), `soft`, SVG          |
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::render::{Backend, Open, PaintOp};
 use craft_ui::rx::components::{Button, Checkbox};
@@ -91,15 +92,15 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
     column()
         .refine_style(panel_style())
         .w(px(360.0))
-        .child(label(title).id(Ids::Title).text_lg().font_semibold())
+        .child(label(craft_ui::rx::Text::data(title)).id(Ids::Title).text_lg().font_semibold())
         .child(text(move |cx| status.get(cx)).id(Ids::Status).text_sm().text_color(ColorToken::MutedForeground))
         .child(
             row()
                 .gap_2()
                 // Item properties belong to the parent's arrangement.
-                .item(column().child(TextInput::new(draft).placeholder("New task").id(Ids::Draft)), |it| it.flex_1())
+                .item(column().child(TextInput::new(draft).placeholder(craft_ui::rx::Text::fixed("New task")).id(Ids::Draft)), |it| it.flex_1())
                 .child(
-                    Button::new("Add")
+                    Button::new(craft_ui::rx::Text::fixed("Add"))
                         .primary()
                         .id(Ids::Add)
                         .disabled(move |cx| cx[draft].trim().is_empty())
@@ -115,7 +116,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
         // A row per open task; the row's item is the task itself.
         .each_of(open, |EntryRow { cx, item, .. }| task_row(cx, item))
         // A computed list: a tick per finished task.
-        .child(row().gap_1().each(move |cx| 0..cx[finished], |i| *i, |Row { cx, item, .. }| label("✓").id(Ids::Tick(cx[item])).text_color(ColorToken::Primary).into()))
+        .child(row().gap_1().each(move |cx| 0..cx[finished], |i| *i, |Row { cx, item, .. }| label(craft_ui::rx::Text::fixed("✓")).id(Ids::Tick(cx[item])).text_color(ColorToken::Primary).into()))
         .into()
 }
 
@@ -139,14 +140,14 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         .when_pref(Density::Compact, |s| s.py_0p5())
         .child(
             Checkbox::new(Binding::split(move |cx| cx[item].done, move |cx, done| cx[item].done = done))
-                .accessibility_label("Done")
+                .accessibility_label(craft_ui::rx::Text::fixed("Done"))
                 .id(Ids::Done(id)),
         )
         .item(text(move |cx| cx[item].title.clone()).id(Ids::Name(id)), |it| it.flex_1())
         .child(text(move |cx| if cx[raised] > 0 { format!("↑{}", cx[raised]) } else { String::new() }).text_xs())
-        .child(Button::new("↑").ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
+        .child(Button::new(craft_ui::rx::Text::fixed("↑")).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
         // Hidden until the row is hovered: a group condition.
-        .child(label("⋮").id(Ids::Handle(id)).opacity(0.0).group_hover(Card::Row, |s| s.opacity(1.0)))
+        .child(label(craft_ui::rx::Text::fixed("⋮")).id(Ids::Handle(id)).opacity(0.0).group_hover(Card::Row, |s| s.opacity(1.0)))
         .into()
 }
 
@@ -158,7 +159,7 @@ fn main_window(status: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> 
         column()
             .p_4()
             .gap_3()
-            .child(Button::new("Open inspector").outline().id(Ids::Inspect).on_click(move |_| {
+            .child(Button::new(craft_ui::rx::Text::fixed("Open inspector")).outline().id(Ids::Inspect).on_click(move |_| {
                 let status = shared.clone();
                 open_window("Inspector", (320.0, 160.0), move |_| inspector(status));
             }))
@@ -179,7 +180,7 @@ fn inspector<'b>(status: HostCell<String>) -> View<'b> {
     column()
         .refine_style(panel_style())
         .child(text(move |cx| format!("Status: {}", shown.get(cx))).id(Inspector::Status))
-        .child(Button::new("Go online").id(Inspector::Set).on_click(move |_| status.set(String::from("Online"))))
+        .child(Button::new(craft_ui::rx::Text::fixed("Go online")).id(Inspector::Set).on_click(move |_| status.set(String::from("Online"))))
         .into()
 }
 

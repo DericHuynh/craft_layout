@@ -166,7 +166,7 @@ fn dark_card<'b>() -> rx::View<'b> {
             .gap_2()
             .child(rx::div().size_2().rounded_full().bg(rgb(0x22c55e)))
             .item(rx::div().text_sm().child(rx::msg(service)), |it| it.flex_1())
-            .child(Kbd::new(&craft_ui::shortcut!("cmd-enter").symbols())));
+            .child(Kbd::new(craft_ui::rx::Text::data(&craft_ui::shortcut!("cmd-enter").symbols()))));
     }
     rx::with_theme(Theme::dark, move |_| c.into())
 }

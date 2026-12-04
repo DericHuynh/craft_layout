@@ -155,7 +155,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
                     rx::row().items_center()
                         .gap_2()
                         .on_key_down(move |cx, event| if event.is(Key::Enter) { add(cx.ctx()) })
-                        .item(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(&t(M::WhatNeedsDoing)).label(&t(M::NewTask))), |it| it.flex_1())
+                        .item(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(M::WhatNeedsDoing).label(M::NewTask)), |it| it.flex_1())
                         .child(Button::message(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx.ctx()))),
                 )
                 .child(
@@ -220,16 +220,16 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, 
         )
         .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| cx[task].title.clone())), |it| it.flex_1())
         .child(rx::components::with_tooltip(
-            rx::button().aria_label(&t(M::ChangePriority))
+            rx::button().aria_label(M::ChangePriority)
                 .on_click(move |cx| edit(cx.ctx(), |task| task.priority = task.priority.next()))
                 .child(rx::keyed(move |cx| vec![(cx[task].priority as u8, ())], move |row| { let p = row.cx.ctx()[task].priority; p.tag().into() })),
-            &t(M::ChangePriority),
+            M::ChangePriority,
         ))
         .child(
             rx::div()
                 .style_with(move |cx, s| s.opacity(if cx[hovered] || cx[focused] { 1.0 } else { 0.0 }))
                 .on_focus(move |cx, on| cx[focused] = on)
-                .child(Button::new("").id(Ids::Delete(id)).icon(IconName::Trash).ghost().with_size(Size::XSmall).tooltip(&t(M::Delete)).on_click(move |cx| cx[tasks].retain(|task| task.id != id))),
+                .child(Button::icon_only(IconName::Trash, M::Delete).id(Ids::Delete(id)).ghost().with_size(Size::XSmall).on_click(move |cx| cx[tasks].retain(|task| task.id != id))),
         )
         .into()
 }

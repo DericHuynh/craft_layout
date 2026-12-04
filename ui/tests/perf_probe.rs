@@ -7,6 +7,7 @@
 //! CG_SCEN=hover CG_N=40 valgrind --tool=callgrind --callgrind-out-file=/dev/null \
 //!     target/release/deps/perf_probe-* --ignored --exact cg
 //! ```
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 use craft_ui::events::{Modifiers, MouseButton};
 use craft_ui::prelude::Key;
 use craft_ui::rx::button;
@@ -19,14 +20,14 @@ use craft_ui::web::WebApp;
 fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
     column()
         .child(row().h_10().px_2().items_center().child(
-            button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label("Bump")).on_click(move |_| {}),
+            button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(craft_ui::rx::Text::fixed("Bump"))).on_click(move |_| {}),
         ))
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
             row().items_center().gap_2().px_3().py_1().border_b_1().border_color(rgb(0xe5e5e5))
-                .item(column().child(label(&format!("Item {i}"))), |it| it.flex_1())
+                .item(column().child(label(craft_ui::rx::Text::data(&format!("Item {i}")))), |it| it.flex_1())
                 .child(text(move |cx| format!("{}", cx[own])))
-                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label("tag")))
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(craft_ui::rx::Text::fixed("tag"))))
                 .h_8()
         }).collect::<Vec<_>>()))
         .into()
@@ -36,7 +37,7 @@ fn buttons<'b>(rows: usize) -> View<'b> {
     let mut col = column();
     for r in 0..rows {
         let mut line = row();
-        for c in 0..10 { line = line.child(Button::new(&format!("b{r}-{c}"))); }
+        for c in 0..10 { line = line.child(Button::new(craft_ui::rx::Text::data(&format!("b{r}-{c}")))); }
         col = col.child(line);
     }
     col.into()
@@ -74,7 +75,7 @@ fn list_scenario(scen: &str, n: usize, rows: u32) {
             .child(button().id(Go::Write).w_8().h_8().on_click(move |cx| { let k = cx[next]; cx[next] += 1; if let Some(t) = cx.ctx().get_mut(tasks, &(rows - 1 - k)) { t.rank = 0; } }))
             .child(button().id(Go::Add).w_8().h_8().on_click(move |cx| { cx[count] += 1; let id = cx[count]; cx.ctx().insert(tasks, id, Task { title: format!("Task {id}"), rank: id, done: false }); }));
         let list = if kind.starts_with("rows_each") {
-            column().each(move |cx| 0..cx[count], |i| *i, |Row { cx, item, .. }| label(format!("Row {}", cx[item])).into())
+            column().each(move |cx| 0..cx[count], |i| *i, |Row { cx, item, .. }| label(craft_ui::rx::Text::data(format!("Row {}", cx[item]))).into())
         } else {
             column().each_of(sorted, |EntryRow { cx: _, item, .. }| text(move |cx| cx[item].title.clone()).into())
         };

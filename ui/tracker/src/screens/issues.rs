@@ -1,4 +1,5 @@
 //! The issue list: search, filters, sorting, selection and bulk actions.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Issue, Priority, Route, Status, Store, go};
 use crate::Ids;
@@ -47,20 +48,20 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
     column()
         .gap_4()
         .child(row().gap_2().items_center()
-            .item(column().child(TextInput::new(query).placeholder("Search issues").id(Ids::Query)), |it| it.flex_1())
-            .child(Select::new(status).items(Status::ALL).placeholder("Any status").id(Ids::StatusFilter))
-            .child(Select::labeled(assignee, move |cx, id| person_name(cx, store, id)).items(people).placeholder("Anyone").id(Ids::AssigneeFilter))
+            .item(column().child(TextInput::new(query).placeholder(craft_ui::rx::Text::fixed("Search issues")).id(Ids::Query)), |it| it.flex_1())
+            .child(Select::new(status).items(Status::ALL).placeholder(craft_ui::rx::Text::fixed("Any status")).id(Ids::StatusFilter))
+            .child(Select::labeled(assignee, move |cx, id| person_name(cx, store, id)).items(people).placeholder(craft_ui::rx::Text::fixed("Anyone")).id(Ids::AssigneeFilter))
             .child(Select::new(sort).items([SortBy::Priority, SortBy::Updated, SortBy::Title]).id(Ids::SortBy)))
         .child(row().gap_2().items_center()
             .child(text(move |cx| format!("{} issues", cx[count])).id(Ids::Shown).text_sm().text_color(ColorToken::MutedForeground))
             .item(div(), |it| it.flex_1())
             .child(text(move |cx| if cx[picked].is_empty() { String::new() } else { format!("{} selected", cx[picked].len()) }).text_sm())
-            .child(Button::new("Mark done").outline().id(Ids::BulkDone).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
+            .child(Button::new(craft_ui::rx::Text::fixed("Mark done")).outline().id(Ids::BulkDone).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                 let ids = core::mem::take(&mut cx[picked]);
                 for id in &ids { if let Some(i) = cx.ctx().get_mut(store.issues, id) { i.status = Status::Done; } }
                 toasts.push(cx.ctx(), Notification::new(format!("{} issues marked done", ids.len())));
             }))
-            .child(Button::new("Assign to me").outline().id(Ids::BulkMine).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
+            .child(Button::new(craft_ui::rx::Text::fixed("Assign to me")).outline().id(Ids::BulkMine).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                 let ids = core::mem::take(&mut cx[picked]);
                 let me = store.me;
                 for id in &ids { if let Some(i) = cx.ctx().get_mut(store.issues, id) { i.assignee = Some(me); } }
@@ -83,7 +84,7 @@ fn issue_row<'c>(cx: &mut Ui<'c>, store: &'c Store<'c>, item: &'c craft_ui::rx::
         .rounded_md()
         .hover(|s| s.bg(ColorToken::Accent))
         .when_pref(crate::Density::Compact, |s| s.py_1())
-        .child(Checkbox::new(Binding::split(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } })).accessibility_label("Select").id(Ids::Pick(id)))
+        .child(Checkbox::new(Binding::split(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } })).accessibility_label(craft_ui::rx::Text::fixed("Select")).id(Ids::Pick(id)))
         .child(text(move |cx| issue(cx).map(|_| format!("#{id}")).unwrap_or_default()).text_sm().text_color(ColorToken::MutedForeground).w(px(48.0)))
         .item(text(move |cx| issue(cx).map(|i| i.title).unwrap_or_default()).on_click(move |cx| go(cx, store, Route::Issue(id))), |it| it.flex_1())
         .child(text(move |cx| issue(cx).map(|i| i.status.to_string()).unwrap_or_default()).text_sm().w(px(96.0)))

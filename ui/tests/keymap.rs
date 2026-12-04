@@ -1,5 +1,6 @@
 //! Actions and the keymap (`STYLING.md` §4.8): shortcuts run actions, menus
 //! show what the keymap binds, and the kit's own keys can be rebound.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Button, Dialog, DropdownMenu};
 use craft_ui::keymap::{self, KitAction};
@@ -25,8 +26,8 @@ fn page(log: Rc<RefCell<Vec<&'static str>>>) -> impl for<'b> FnOnce(&mut Ui<'b>)
     move |_| {
         column()
             .on_action(Edit::Rename, move |_| log.borrow_mut().push("rename"))
-            .child(Button::new("Field").id(Ids::Field))
-            .child(DropdownMenu::new().trigger(Button::new("Actions")).menu(|menu| menu.action_item("Rename", Edit::Rename)))
+            .child(Button::new(craft_ui::rx::Text::fixed("Field")).id(Ids::Field))
+            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("Actions"))).menu(|menu| menu.action_item(craft_ui::rx::Text::fixed("Rename"), Edit::Rename)))
             .into()
     }
 }
@@ -82,7 +83,7 @@ fn rebinding_dismiss_changes_what_closes_a_dialog() {
     keymap::reset();
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let open = cx.input(true);
-        Dialog::new(open).title("Edit").content(|_| column().child("Body").into()).into()
+        Dialog::new(open).title(craft_ui::rx::Text::fixed("Edit")).content(|_| column().child(craft_ui::rx::Text::fixed("Body")).into()).into()
     });
     keymap::rebind(KitAction::Dismiss, [shortcut!("q")]);
     app.press(Key::Escape);
@@ -99,8 +100,8 @@ fn rebinding_the_arrows_moves_through_a_menu() {
     keymap::rebind(KitAction::Down, [shortcut!("j")]);
     let mut app = Harness::rx(400.0, 300.0, |_| {
         DropdownMenu::new()
-            .trigger(Button::new("Open"))
-            .menu(|menu| menu.item("One", |_| {}).item("Two", |_| {}))
+            .trigger(Button::new(craft_ui::rx::Text::fixed("Open")))
+            .menu(|menu| menu.item(craft_ui::rx::Text::fixed("One"), |_| {}).item(craft_ui::rx::Text::fixed("Two"), |_| {}))
             .into()
     });
     app.click("Open");

@@ -2,6 +2,31 @@
 //! before and after. The examples compile (they are doc tests), so these
 //! instructions cannot drift from the API (sheet row 92).
 //!
+//! ## Words are `Text`, not `&str`
+//!
+//! Every builder that shows words (`Button::new`, `.label`, `.title`,
+//! `.description`, `.placeholder`, `.tooltip`, `label(..)`; a `.child` is
+//! `label(M::Save)` or `Text::data(..)`)
+//! takes `impl Into<Text>`. A message converts by itself; the user's words
+//! say so; English written in place says so and warns:
+//!
+//! ```
+//! use craft_ui::prelude::*;
+//! craft_ui::messages! { enum Msg in msg_views { Save => "Save" } }
+//! let name = String::from("Ada");
+//! // Before: Button::new("Save"), label(&name)
+//! let _ = Harness::rx(200.0, 100.0, move |_| column()
+//!     .child(craft_ui::rx::components::Button::new(Msg::Save))
+//!     .child(label(Text::data(name.clone())))
+//!     .into());
+//! ```
+//!
+//! `Text::fixed("..")` is for tests, examples and prototypes: it is
+//! deprecated, so each use warns until allowed (`#![allow(deprecated)]` in
+//! a test file). `Caption::message(m)` is `m`; `Checkbox::label` and the
+//! breadcrumb's steps take `Text` too. A button with no words yet is
+//! `Button::blank()`, an icon button `Button::icon_only(icon, message)`.
+//!
 //! ## A helper that takes a child takes `impl IntoView`
 //!
 //! `Element::child` and the components' slots take `impl IntoView<'b>`
@@ -14,7 +39,8 @@
 //! fn card<'b>(body: impl IntoView<'b>) -> Element<'b> {
 //!     column().p_4().rounded_lg().child(body)
 //! }
-//! let _ = Harness::rx(200.0, 100.0, |_| card(label("Hello")).into());
+//! # #[allow(deprecated)]
+//! let _ = Harness::rx(200.0, 100.0, |_| card(label(Text::fixed("Hello"))).into());
 //! ```
 //!
 //! An app's own type that was a child through `From<T> for View` also
@@ -24,7 +50,7 @@
 //! use craft_ui::prelude::*;
 //! struct Badge(u32);
 //! impl<'b> IntoView<'b> for Badge {
-//!     fn into_view(self) -> View<'b> { label(&self.0.to_string()).into() }
+//!     fn into_view(self) -> View<'b> { label(Text::data(self.0.to_string())).into() }
 //! }
 //! let _ = Harness::rx(200.0, 100.0, |_| column().child(Badge(3)).into());
 //! ```

@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
+Items: 252 function, 204 struct, 114 enum, 36 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-650 items at 807 paths; 0 reachable at more than one path outside the prelude.
+651 items at 809 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -465,7 +465,7 @@ Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **function** `icon` — (key)
 - **function** `id_scope` — (key, view) *(also: `craft_ui::prelude::id_scope`)*
 - **function** `keyed` — (items, row) *(also: `craft_ui::prelude::keyed`)*
-- **function** `label` — (s) *(also: `craft_ui::prelude::label`)*
+- **function** `label` — (words) *(also: `craft_ui::prelude::label`)*
 - **function** `look` — (options) *(also: `craft_ui::prelude::look`)*
 - **function** `mount` — (at, app)
 - **function** `msg` — (message) *(also: `craft_ui::prelude::msg`)*
@@ -515,6 +515,7 @@ Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **struct** `Sub` — implements: Deref, DerefMut *(also: `craft_ui::prelude::Sub`)*
 - **struct** `Switch` — methods (9): case, case_or_default, content_case, content_or_default, content_match, child, item, unmount_hidden, id; implements: From, IntoView, Styled *(also: `craft_ui::prelude::switch::Switch`)*
 - **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SwitchItem`, `craft_ui::prelude::switch::SwitchItem`)*
+- **struct** `Text` — methods (6): data, fixed, words, into_words, is_fixed, element; implements: From, IntoView *(also: `craft_ui::prelude::Text`)*
 - **struct** `Ui` — methods (33): keyed, filter, sort_by, first, select, shared, input, model, entry, derive, selector, effect, alloc, on_cleanup, on_close_request, on_open, handler, resource, on_settled, optimistic, set_optimistic, action, loading, catch, task, node_ref, bounds_cell, this, cx, ctx, animated, animated_with, animated_from; implements: Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
 - **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::prelude::View`)*
 - **struct** `VirtualList` — fields: offset; methods (3): top_of, tops, id; implements: From, IntoView, Styled
@@ -542,7 +543,7 @@ Items: 252 function, 203 struct, 114 enum, 36 trait, 24 constant, 14 type_alias,
 - **struct** `Avatar` — methods (3): new, name, with_size; implements: From, IntoView, Styled
 - **struct** `Badge` — methods (7): new, count, max, dot, icon, color, child; implements: From, IntoView, Styled
 - **struct** `Breadcrumb` — methods (6): new, step, icon_step, current, current_with, label; implements: From, IntoView, Styled
-- **struct** `Button` — methods (20): new, message, icon_only, with_variant, primary, icon, loading, label_with, dropdown_caret, tooltip, part, node_ref, danger, ghost, outline, compact, with_size, selected, on_click, on_click_event; implements: Control, Disable, From, IntoView, Styled
+- **struct** `Button` — methods (21): new, blank, message, icon_only, with_variant, primary, icon, loading, label_with, dropdown_caret, tooltip, part, node_ref, danger, ghost, outline, compact, with_size, selected, on_click, on_click_event; implements: Control, Disable, From, IntoView, Styled
 - **struct** `ButtonGroup` — methods (8): new, child, option, selected, primary, ghost, outline, compact; implements: Control, From, IntoView, Styled
 - **struct** `Caption` — methods (1): message; implements: From
 - **struct** `Checkbox` — methods (5): new, indeterminate, label, message, accessibility_label; implements: Control, Disable, From, IntoView, Styled

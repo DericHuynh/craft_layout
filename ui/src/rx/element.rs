@@ -19,7 +19,7 @@ pub struct View<'b>(pub(crate) Inner<'b>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a view, so it cannot be a child",
     label = "this child's type is `{Self}`",
-    note = "a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text (`&str`, `String`)",
+    note = "a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::fixed(\"..\")` for English not yet a message",
     note = "to show your own type, write `impl IntoView<'_> for {Self}`, or build it into an element where it is used"
 )]
 pub trait IntoView<'b> {
@@ -30,7 +30,6 @@ pub trait IntoView<'b> {
 
 pub(crate) enum Inner<'b> {
     Empty,
-    Text(TextFn<'b>),
     Element(Box<Element<'b>>),
     /// A keyed region: mounts itself under its anchor.
     Keyed(Box<dyn FnOnce(&mut Ui<'b>, El, El) + 'b>),
@@ -382,7 +381,7 @@ pub(crate) fn message_view<'b>((key, text): (crate::name::NameId, String)) -> Vi
 pub fn msg_part<'b>(message: impl crate::name::Message, part: crate::strings::MessagePart) -> Option<Element<'b>> {
     let (text, isolates) = crate::strings::strip_isolates(&crate::strings::marked_part(&message, part)?);
     let shown = if isolates.is_empty() { text } else { crate::strings::mark_isolates(&text, &isolates) };
-    let mut element = label(&shown);
+    let mut element = plain(&shown);
     element.message = Some(crate::name::intern(&message));
     Some(element)
 }
@@ -408,7 +407,7 @@ pub fn msg_styled<'b, 'a>(message: impl crate::name::Message, styles: impl IntoI
     }
     ranges.sort_by_key(|r| r.start);
     let shown = if isolates.is_empty() { text } else { crate::strings::mark_isolates(&text, &isolates) };
-    let mut element = label(&shown);
+    let mut element = plain(&shown);
     element.message = Some(crate::name::intern(&message));
     if !ranges.is_empty() { element.drawing_part().spans = Some(ranges); }
     element
@@ -421,7 +420,7 @@ pub fn msg_text(message: impl crate::name::Message) -> String { crate::strings::
 /// `text_spans([span("Build "), span("failed").font_bold()])`.
 pub fn text_spans<'b, 'a>(spans: impl IntoIterator<Item = crate::view::Span<'a>>) -> Element<'b> {
     let (joined, ranges) = crate::view::join_spans(spans);
-    let mut element = label(&joined);
+    let mut element = plain(&joined);
     element.drawing_part().spans = Some(ranges);
     element
 }
@@ -434,7 +433,11 @@ pub fn style() -> StyleRefinement {
 
 /// Fixed text.
 #[track_caller]
-pub fn label<'b>(s: impl AsRef<str>) -> Element<'b> {
+pub fn label<'b>(words: impl Into<super::Text>) -> Element<'b> { words.into().element() }
+
+/// Words a component already holds, shown as they are.
+#[track_caller]
+pub(crate) fn plain<'b>(s: impl AsRef<str>) -> Element<'b> {
     let s = String::from(s.as_ref());
     text(move |_| s.clone())
 }
@@ -664,10 +667,10 @@ impl<'b> Element<'b> {
         this
     }
     /// Its accessible name, when its text does not say it.
-    pub fn aria_label(mut self, label: &str) -> Self { self.semantics_part().label = Some(String::from(label)); self }
+    pub fn aria_label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.semantics_part().label = Some(label.into().into_words()); self }
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).
-    pub fn aria_description(mut self, text: &str) -> Self { self.semantics_part().description = Some(String::from(text)); self }
+    pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into().into_words()); self }
     /// A live region (`aria-live="polite"`, role `status` unless it has
     /// one): when text in it changes, assistive technology reads it out, so
     /// a result count or the selected result is heard without looking.
@@ -812,13 +815,9 @@ impl<'b> From<Element<'b>> for View<'b> {
     fn from(element: Element<'b>) -> Self { View(Inner::Element(Box::new(element))) }
 }
 
-/// Fixed text as a child: `.child("Save")`.
-impl<'b> From<&str> for View<'b> {
-    fn from(text: &str) -> Self { label(text).into() }
-}
-
-impl<'b> From<String> for View<'b> {
-    fn from(text: String) -> Self { View(Inner::Text(Box::new(move |_| text.clone()))) }
+/// Words as a child: `.child(Text::data(name))`; a message is `label(M::Save)` (or `msg`).
+impl<'b> From<super::Text> for View<'b> {
+    fn from(text: super::Text) -> Self { text.element().into() }
 }
 
 /// `element` taken out of its parent's flow and placed by `at`'s insets
@@ -834,6 +833,5 @@ pub fn out_of_flow<'b>(element: Element<'b>, at: impl FnOnce(crate::view::arrang
 // Each view type is a child (`IntoView`), named one by one so that a
 // type that is not gets the trait's own message.
 impl<'b> IntoView<'b> for Element<'b> { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b> IntoView<'b> for &str { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b> IntoView<'b> for String { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for super::Text { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for View<'b> { fn into_view(self) -> View<'b> { self } }

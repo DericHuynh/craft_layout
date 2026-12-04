@@ -1,4 +1,5 @@
 //! The accessibility tree assistive technology sees through the web host.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::components::IconName;
@@ -30,11 +31,11 @@ fn the_tree_names_roles_and_follows_focus() {
     let mut web = WebApp::rx(400.0, 300.0, |cx| {
         let count = cx.input(0);
         column()
-            .child(column().role(Role::Heading(1)).child("Settings"))
-            .child(column().child("Plain words"))
-            .child(rx::button().id(Ids::Save).w_16().h_8().on_click(move |cx| cx[count] += 1).child("Save"))
-            .child(rx::button().id(Ids::Close).size_8().aria_label("Close").child("×"))
-            .child(column().id(Ids::Docs).child(Link::new("Docs").href(craft_ui::url::Url::from_static("https://example.com"))))
+            .child(column().role(Role::Heading(1)).child(craft_ui::rx::Text::fixed("Settings")))
+            .child(column().child(craft_ui::rx::Text::fixed("Plain words")))
+            .child(rx::button().id(Ids::Save).w_16().h_8().on_click(move |cx| cx[count] += 1).child(craft_ui::rx::Text::fixed("Save")))
+            .child(rx::button().id(Ids::Close).size_8().aria_label(craft_ui::rx::Text::fixed("Close")).child(craft_ui::rx::Text::fixed("×")))
+            .child(column().id(Ids::Docs).child(Link::new(craft_ui::rx::Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| format!("saved {}", cx[count])))
             .into()
     });
@@ -71,7 +72,7 @@ fn the_tree_names_roles_and_follows_focus() {
 fn hidden_elements_are_not_exposed() {
     let shown = HostCell::new(true);
     let s = shown.clone();
-    let app = Harness::rx(200.0, 100.0, move |_| column().child(show(move |cx| s.get(cx), |_| column().child("Secret").into())).into());
+    let app = Harness::rx(200.0, 100.0, move |_| column().child(show(move |cx| s.get(cx), |_| column().child(craft_ui::rx::Text::fixed("Secret")).into())).into());
     assert!(app.accessibility().iter().any(|n| n.name == "Secret"));
     shown.set(false);
     settle();
@@ -82,8 +83,8 @@ fn hidden_elements_are_not_exposed() {
 fn icon_only_buttons_have_names() {
     let mut web = WebApp::rx(300.0, 200.0, |_| {
         column()
-            .child(Button::new("").id(Ids::Prev).icon(IconName::ChevronLeft))
-            .child(Button::new("").id(Ids::Del).icon(IconName::Close).tooltip("Remove item"))
+            .child(Button::new(craft_ui::rx::Text::fixed("")).id(Ids::Prev).icon(IconName::ChevronLeft))
+            .child(Button::new(craft_ui::rx::Text::fixed("")).id(Ids::Del).icon(IconName::Close).tooltip(craft_ui::rx::Text::fixed("Remove item")))
             .into()
     });
     web.frame(0.0);
@@ -103,10 +104,10 @@ fn a_popover_menu_works_from_the_keyboard() {
         let open = cx.input(false);
         row().items_center()
             .child(
-                Popover::new().id(Ids::Menu).open(open).trigger(Button::new("Actions").id(Ids::Open)).content(move |_| {
+                Popover::new().id(Ids::Menu).open(open).trigger(Button::new(craft_ui::rx::Text::fixed("Actions")).id(Ids::Open)).content(move |_| {
                     column()
                         .children(["Rename", "Delete"].into_iter().map(move |label| {
-                            rx::button().child(label).on_click(move |cx| {
+                            rx::button().child(craft_ui::rx::Text::data(label)).on_click(move |cx| {
                                 cx[chosen] = label;
                                 cx[open] = false;
                             })
@@ -114,7 +115,7 @@ fn a_popover_menu_works_from_the_keyboard() {
                         .into()
                 }),
             )
-            .child(Button::new("After").id(Ids::After))
+            .child(Button::new(craft_ui::rx::Text::fixed("After")).id(Ids::After))
             .child(text(move |cx| String::from(cx[chosen])).id(Ids::Docs))
             .into()
     });
@@ -154,7 +155,7 @@ fn a_popover_menu_closes_on_outside_and_trigger_presses() {
         // The menu opens below its trigger; the other box is clear of it.
         row().items_center()
             .justify_between()
-            .child(Popover::new().id(Ids::Menu).trigger(Button::new("Actions").id(Ids::Open)).content(|_| column().child("Rename").into()))
+            .child(Popover::new().id(Ids::Menu).trigger(Button::new(craft_ui::rx::Text::fixed("Actions")).id(Ids::Open)).content(|_| column().child(craft_ui::rx::Text::fixed("Rename")).into()))
             .child(column().id(Ids::Elsewhere).size_16())
             .into()
     });

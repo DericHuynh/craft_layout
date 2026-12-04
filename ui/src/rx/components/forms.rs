@@ -18,9 +18,9 @@ use crate::rx::{IntoView, Sub};
 pub struct Field<'b> { label: String, input: crate::rx::text_input::TextInput<'b>, description: Option<String>, id: Option<crate::name::NameId> }
 
 impl<'b> Field<'b> {
-    pub fn new(label: &str, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: String::from(label), input, description: None, id: None } }
+    pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: label.into().into_words(), input, description: None, id: None } }
     /// Help under the control, muted.
-    pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into().into_words()); self }
 }
 
 impl<'b> From<Field<'b>> for View<'b> {
@@ -28,18 +28,18 @@ impl<'b> From<Field<'b>> for View<'b> {
         let Field { label: text, input, description, id } = f;
         crate::rx::view(move |cx| {
             let slot = cx.node_ref();
-            let input = if input.has_label() { input } else { input.label(&text) };
+            let input = if input.has_label() { input } else { input.label(crate::rx::Text::resolved(&text)) };
             let input = input.node_ref(slot);
             // The description is read on the control, after its name.
-            let input = match &description { Some(d) => input.description(d), None => input };
+            let input = match &description { Some(d) => input.description(crate::rx::Text::resolved(d)), None => input };
             use crate::looks::LabelPart;
             // The label is the control's name: read once, through it.
             let caption = div().look(&kit::<crate::looks::Label>(&LabelPart::Root)).role(Role::Presentation)
                 .on_click(move |cx| if let Some(el) = cx.ctx()[slot] { el.focus() })
-                .child(label(&text));
+                .child(plain(&text));
             let mut col = crate::rx::column().gap_1p5().child(caption).child(input);
             if let Some(d) = description {
-                col = col.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(label(&d)));
+                col = col.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(plain(&d)));
             }
             col.id = id;
             col.into()
@@ -78,11 +78,11 @@ impl<'b> Checkbox<'b> {
     /// Neither on nor off while `mixed` holds (some of its group): a dash,
     /// and announced as mixed.
     pub fn indeterminate(mut self, mixed: impl Fn(&Ctx) -> bool + 'b) -> Self { self.indeterminate = Some(super::Prop::Rule(Box::new(mixed))); self }
-    pub fn label(mut self, text: impl Into<Caption>) -> Self { self.label = Some(text.into()); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(Caption::from(text.into())); self }
     /// Labelled by a message (found by its key).
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.label = Some(Caption::message(message)); self }
     /// What assistive technology reads, instead of the visible label.
-    pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into().into_words()); self }
 }
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
@@ -113,7 +113,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx), |_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(12.0)).into()))
                     .child(crate::rx::show(move |cx| mixed.holds(cx), |_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::px(12.0)).into())));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.view())); }
-            if let Some(name) = &accessibility_label { root = root.aria_label(name); }
+            if let Some(name) = &accessibility_label { root = root.aria_label(crate::rx::Text::resolved(name)); }
             root.style.refine(&style);
             root.id = id;
             root.into()
@@ -133,11 +133,11 @@ impl<'b> Switch<'b> {
     /// A switch over `on`: a place, or a [`Binding`](super::Binding) (a setting
     /// kept outside cells: `Switch::new(Binding::split(|cx| dark(cx), |_, on| set_dark(on)))`).
     pub fn new(on: impl super::IntoBinding<'b, bool>) -> Self { Switch { inner: Checkbox::new(on) } }
-    pub fn label(mut self, text: impl Into<Caption>) -> Self { self.inner = self.inner.label(text); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.label(text); self }
     /// Labelled by a message (found by its key).
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.inner = self.inner.message(message); self }
     /// What assistive technology reads, instead of the visible label.
-    pub fn accessibility_label(mut self, text: &str) -> Self { self.inner = self.inner.accessibility_label(text); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.accessibility_label(text); self }
 }
 
 impl<'b> From<Switch<'b>> for View<'b> {
@@ -167,7 +167,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
                     .child(div().look(&thumb).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.view())); }
-            if let Some(name) = &accessibility_label { root = root.aria_label(name); }
+            if let Some(name) = &accessibility_label { root = root.aria_label(crate::rx::Text::resolved(name)); }
             root.style.refine(&style);
             root.id = id;
             root.into()
@@ -201,7 +201,7 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
             vertical: true, disabled: None, id: None, style: StyleRefinement::default(),
         }
     }
-    pub fn option(mut self, value: V, label: &str) -> Self { self.options.push((value, String::from(label))); self }
+    pub fn option(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.options.push((value, label.into().into_words())); self }
     pub fn horizontal(mut self) -> Self { self.vertical = false; self }
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
@@ -258,7 +258,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             .child(div().look(&circle)
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen] == Some(index) { s.refine(&circle_on) } s })
                 .child(crate::rx::show(move |cx| cx[chosen] == Some(index), move |_| div().look(&dot).into())))
-            .child(div().text_sm().child(label(&text)));
+            .child(div().text_sm().child(plain(&text)));
         group = group.child(radio);
     }
     group.style.refine(&style);
@@ -285,9 +285,9 @@ impl Styled for Radio<'_> {
 
 impl<'b> Radio<'b> {
     pub fn new(checked: impl Fn(&Ctx) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
-    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
     /// What assistive technology reads, instead of the visible label.
-    pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into().into_words()); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
@@ -307,8 +307,8 @@ impl<'b> From<Radio<'b>> for View<'b> {
                     .child(crate::rx::show(move |cx| cx[on], move |_| div().look(&dot).into())));
             // Choosing the chosen one, or a disabled one, does nothing.
             if let Some(f) = on_click { root = root.on_click(move |cx| if !disabled.holds(cx.cx()) && !cx[on] { f(cx) }); }
-            if let Some(text) = &text { root = root.child(div().text_sm().child(label(text))); }
-            if let Some(name) = &accessibility_label { root = root.aria_label(name); }
+            if let Some(text) = &text { root = root.child(div().text_sm().child(plain(text))); }
+            if let Some(name) = &accessibility_label { root = root.aria_label(crate::rx::Text::resolved(name)); }
             root.style.refine(&style);
             root.id = id;
             root.into()
@@ -444,7 +444,7 @@ impl<'b, T: Clone + PartialEq + 'static> Select<'b, T> {
     pub fn disabled_items(mut self, f: impl Fn(&T) -> bool + 'b) -> Self { self.disabled_items = Some(Box::new(f)); self }
     /// What assistive technology reads instead of the placeholder (which
     /// still shows).
-    pub fn accessibility_label(mut self, text: &str) -> Self { self.accessibility_label = Some(String::from(text)); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into().into_words()); self }
     /// A field above the options filters them as you type; Enter in it
     /// takes the first match.
     pub fn searchable(mut self, on: bool) -> Self { self.searchable = on; self }
@@ -455,7 +455,7 @@ impl<'b, T: Clone + PartialEq + 'static> Select<'b, T> {
     /// where the app says (else it starts empty each time the list opens):
     /// the app reads what is typed, or fills it in.
     pub fn query(mut self, query: impl super::IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self }
-    pub fn placeholder(mut self, text: &str) -> Self { self.placeholder = String::from(text); self }
+    pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into().into_words(); self }
 }
 
 impl<'b, T: Clone + PartialEq + 'static> From<Select<'b, T>> for View<'b> {
@@ -493,7 +493,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
         cx[open] = now;
     };
     let shown_placeholder = placeholder.clone();
-    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(accessibility_label.as_deref().unwrap_or(&placeholder))
+    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(crate::rx::Text::resolved(accessibility_label.as_deref().unwrap_or(&placeholder)))
         .aria_value_text(move |cx| cx[chosen].as_ref().map_or_else(String::new, |v| name(cx, v)))
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
@@ -563,7 +563,7 @@ fn select<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, s: Select<'b, T>)
                 event.stop_propagation();
             });
         if searchable {
-            list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(&crate::strings::text(&crate::strings::KitMessage::Search)));
+            list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(crate::rx::Text::resolved(&crate::strings::text(&crate::strings::KitMessage::Search))));
         }
         let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx.ctx()[row.item];
@@ -645,7 +645,7 @@ impl<'b> NumberInput<'b> {
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
     /// Its accessible name.
-    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
 }
 
 /// The region's decimal mark and grouping mark, read from how it writes a
@@ -715,7 +715,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 if cx[editing] { cx[draft] = get(cx).map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
             });
             let mut input = crate::rx::text_input::TextInput::new(draft);
-            if let Some(l) = &label { input = input.label(l); }
+            if let Some(l) = &label { input = input.label(crate::rx::Text::resolved(l)); }
             let mut root = div().on_focus_within(move |cx, on| {
                 let cx = cx.ctx();
                 cx[editing] = on;

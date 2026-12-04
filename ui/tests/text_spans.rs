@@ -3,6 +3,7 @@
 //!
 //! Harnesses share the thread's runtime, so each is read right after it is
 //! mounted.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::render::PaintOp;
 use craft_ui::style::Background;
@@ -41,7 +42,7 @@ const RED: Rgba = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
 fn a_bold_run_takes_its_own_font_and_widens_the_text() {
     let app = Harness::rx(800.0, 200.0, |_| column().items_start()
         .child(text_spans([span("Deploy "), span("failed").font_bold(), span(" today")]).id(Ids::T))
-        .child(label("Deploy failed today").id(Ids::Plain))
+        .child(label(craft_ui::rx::Text::fixed("Deploy failed today")).id(Ids::Plain))
         .into());
     let (runs, _) = painted(&app);
     // Three runs for the rich text (regular, bold, regular), one for the plain.
@@ -70,7 +71,7 @@ fn a_colored_run_paints_its_glyphs_in_its_color() {
     assert_eq!(runs[0].font, runs[1].font, "a color changes no glyph");
     // Color alone leaves the text exactly as wide as the plain one.
     let rich = app.bounds(Ids::T).width;
-    let plain = Harness::rx(800.0, 200.0, |_| column().items_start().child(label("3 of 5 checks failed").id(Ids::Plain)).into());
+    let plain = Harness::rx(800.0, 200.0, |_| column().items_start().child(label(craft_ui::rx::Text::fixed("3 of 5 checks failed")).id(Ids::Plain)).into());
     assert_eq!(rich, plain.bounds(Ids::Plain).width);
 }
 

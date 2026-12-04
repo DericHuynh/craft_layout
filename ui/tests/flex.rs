@@ -1,6 +1,7 @@
 //! Phase G (`STYLING.md` §4.4): items shrink in proportion to their size,
 //! `flex_shrink`/`flex_shrink_0` opt in and out, `flex_basis` sets where an
 //! item starts, and `min_w_content` keeps words whole.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 
@@ -112,12 +113,12 @@ fn min_w_content_keeps_the_longest_word_whole() {
     {
         let app = Harness::rx(1000.0, 400.0, |cx| {
                 let view: View<'_> = column()
-            .child(row().items_center().child(column().id(Ids::Word).child("Supercalifragilistic")))
+            .child(row().items_center().child(column().id(Ids::Word).child(craft_ui::rx::Text::fixed("Supercalifragilistic"))))
             .child(
                 row().items_center()
                     .w(px(30.0))
-                    .child(column().id(Ids::A).child(column().id(Ids::Label).child("ab Supercalifragilistic cd")).min_w_content())
-                    .child(column().id(Ids::B).child("ab Supercalifragilistic cd")),
+                    .child(column().id(Ids::A).child(column().id(Ids::Label).child(craft_ui::rx::Text::fixed("ab Supercalifragilistic cd"))).min_w_content())
+                    .child(column().id(Ids::B).child(craft_ui::rx::Text::fixed("ab Supercalifragilistic cd"))),
             )
             .into();
                 view
@@ -145,8 +146,8 @@ fn min_w_content_keeps_stretched_children_stretched() {
                 column()
                     .id(Ids::A)
                     .min_w_content()
-                    .child(column().id(Ids::Label).child("ab"))
-                    .child(column().id(Ids::B).child("ab Supercalifragilistic cd")),
+                    .child(column().id(Ids::Label).child(craft_ui::rx::Text::fixed("ab")))
+                    .child(column().id(Ids::B).child(craft_ui::rx::Text::fixed("ab Supercalifragilistic cd"))),
             )
             .into();
                 view
@@ -200,7 +201,7 @@ fn order_moves_the_layout_and_keeps_reading_in_source_order() {
             .id(Items::Row)
             .style_with(move |cx, s| if visual_in.get(cx) { s.reading_order(ReadingOrder::Visual) } else { s })
             .map(|row| (0..3u8).fold(row, |row, n| {
-                let item = column().id(Items::Item(n)).w(px(10.0)).h(px(10.0)).focusable().aria_label(&format!("item {n}"));
+                let item = column().id(Items::Item(n)).w(px(10.0)).h(px(10.0)).focusable().aria_label(craft_ui::rx::Text::data(&format!("item {n}")));
                 // The first item goes last.
                 row.item(item, |it| it.when(n == 0, |it| it.order(1)))
             }))
@@ -260,14 +261,14 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
     {
         let app = Harness::rx(1000.0, 400.0, |cx| {
                 let view: View<'_> = column()
-            .child(row().items_center().child(column().id(Ids::Word).child("Previous")))
-            .child(row().items_center().child(column().id(Ids::Long).child("Supercalifragilistic")))
+            .child(row().items_center().child(column().id(Ids::Word).child(craft_ui::rx::Text::fixed("Previous"))))
+            .child(row().items_center().child(column().id(Ids::Long).child(craft_ui::rx::Text::fixed("Supercalifragilistic"))))
             .child(
                 row().items_center()
                     .w(px(40.0))
                     .child(column().id(Ids::A).h(px(10.0)).item(column().w(px(30.0)).h(px(10.0)), |it| it.flex_shrink_0()))
-                    .child(column().id(Ids::B).text_no_wrap().child("Previous"))
-                    .child(column().id(Ids::Label).child("ab Supercalifragilistic cd")),
+                    .child(column().id(Ids::B).text_no_wrap().child(craft_ui::rx::Text::fixed("Previous")))
+                    .child(column().id(Ids::Label).child(craft_ui::rx::Text::fixed("ab Supercalifragilistic cd"))),
             )
             .into();
                 view
@@ -288,7 +289,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
             .w(px(40.0))
             .with_layout_edits(LayoutEdit::new().row_items_keep_content(false))
             .child(column().id(Ids::A).h(px(10.0)).item(column().w(px(30.0)).h(px(10.0)), |it| it.flex_shrink_0()))
-            .child(column().id(Ids::B).text_no_wrap().child("Previous"))
+            .child(column().id(Ids::B).text_no_wrap().child(craft_ui::rx::Text::fixed("Previous")))
             .into();
                 view
         });
@@ -311,8 +312,8 @@ fn a_growing_item_with_its_own_minimum_still_grows() {
     }
     let app = Harness::rx(300.0, 300.0, |_| {
         row().w(px(300.0)).flex_wrap()
-            .item(div().id(Ids::A).min_w_content().child(label("Supercalifragilisticexpialidocious and more")), |it| it.grow(1.0).flex_basis(relative(0.5)))
-            .item(div().id(Ids::B).min_w_content().child(label("Unbelievably-long-hyphenless-word")), |it| it.grow(1.0).flex_basis(relative(0.5)))
+            .item(div().id(Ids::A).min_w_content().child(label(craft_ui::rx::Text::fixed("Supercalifragilisticexpialidocious and more"))), |it| it.grow(1.0).flex_basis(relative(0.5)))
+            .item(div().id(Ids::B).min_w_content().child(label(craft_ui::rx::Text::fixed("Unbelievably-long-hyphenless-word"))), |it| it.grow(1.0).flex_basis(relative(0.5)))
             .into()
     });
     let (a, b) = (app.bounds(Ids::A), app.bounds(Ids::B));

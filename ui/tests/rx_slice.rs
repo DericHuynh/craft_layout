@@ -1,6 +1,7 @@
 //! The new component API (`craft_ui::rx`, `REACTIVE.md` R2–R3) mounted in
 //! the real element graph: a counter, a branch with its own state, and a
 //! keyed list whose rows delete themselves.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::a11y::Role;
@@ -14,7 +15,7 @@ fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     div()
         .child(div().id(Ids::Count).child(text(|cx| format!("{}", cx[count]))))
-        .child(rx::button().child("+").id(Ids::Plus).on_click(|cx| cx[count] += 1))
+        .child(rx::button().child(craft_ui::rx::Text::fixed("+")).id(Ids::Plus).on_click(|cx| cx[count] += 1))
         .into()
 }
 
@@ -29,13 +30,13 @@ fn a_counter_counts() {
 fn branchy<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let open = cx.input(true);
     div()
-        .child(rx::button().child("toggle").id(Ids::Toggle).on_click(|cx| cx[open] = !cx[open]))
+        .child(rx::button().child(craft_ui::rx::Text::fixed("toggle")).id(Ids::Toggle).on_click(|cx| cx[open] = !cx[open]))
         .child(show(|cx| cx[open], |cx| {
             // The branch's own state: fresh each time it shows.
             let n = cx.input(0);
             div().id(Ids::Branch)
                 .child(div().id(Ids::BranchCount).child(text(move |cx| format!("{}", cx[n]))))
-                .child(rx::button().child("+").id(Ids::BranchPlus).on_click(move |cx| cx[n] += 1))
+                .child(rx::button().child(craft_ui::rx::Text::fixed("+")).id(Ids::BranchPlus).on_click(move |cx| cx[n] += 1))
                 .into()
         }))
         .into()
@@ -58,9 +59,9 @@ fn list<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(each(|cx| cx[items].clone(), |id| *id, move |Row { cx, item, .. }| {
             let id = cx[item];
             div().id(Ids::Row(id))
-                .child(label(&format!("item {id}")))
+                .child(label(craft_ui::rx::Text::data(&format!("item {id}"))))
                 // A row's own handler removes the row (and frees it).
-                .child(rx::button().child("x").id(Ids::Delete(id)).on_click(move |cx| { let id = cx[item]; cx[items].retain(|&i| i != id) }))
+                .child(rx::button().child(craft_ui::rx::Text::fixed("x")).id(Ids::Delete(id)).on_click(move |cx| { let id = cx[item]; cx[items].retain(|&i| i != id) }))
                 .into()
         }))
         .into()
@@ -87,7 +88,7 @@ fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let hovered = cx.input(false);
     div()
         .child(div().id(More::Bar).h(px(10.0)).style_with(|cx, s| s.w(px(if cx[wide] { 200.0 } else { 50.0 }))))
-        .child(rx::button().child("grow").id(More::Grow).on_click(|cx| cx[wide] = true))
+        .child(rx::button().child(craft_ui::rx::Text::fixed("grow")).id(More::Grow).on_click(|cx| cx[wide] = true))
         .child(div().id(More::Keys).w(px(100.0)).h(px(20.0)).focusable()
             .on_key_down(|cx, e| if let Key::Char(c) = e.key { cx[keys].push(c) })
             .on_text(|cx, t| cx[keys].push_str(t))
@@ -125,12 +126,12 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let screen = cx.input(Screen::List);
     let loaded = cx.input(String::new());
     div()
-        .child(rx::button().child("open 7").id(Route::Open(7)).on_click(|cx| cx[screen] = Screen::Item(7)))
+        .child(rx::button().child(craft_ui::rx::Text::fixed("open 7")).id(Route::Open(7)).on_click(|cx| cx[screen] = Screen::Item(7)))
         .child(when(|cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }, move |Row { cx: _, item: id, .. }| {
             div().id(Route::Detail)
                 .child(text(move |cx| format!("item {}", cx[id])))
-                .child(rx::button().child("back").id(Route::Back).on_click(move |cx| cx[screen] = Screen::List))
-                .child(rx::button().child("load").id(Route::Load).on_click(move |cx| {
+                .child(rx::button().child(craft_ui::rx::Text::fixed("back")).id(Route::Back).on_click(move |cx| cx[screen] = Screen::List))
+                .child(rx::button().child(craft_ui::rx::Text::fixed("load")).id(Route::Load).on_click(move |cx| {
                     let id = cx[id];
                     cx.task(async move { format!("details of {id}") }, move |cx, text| cx[loaded] = text);
                 }))
@@ -187,7 +188,7 @@ fn a_transition_eases_and_lands_exactly() {
         let width = cx.animated(|cx| if cx[open] { 200.0 } else { 0.0 }, 300.0);
         div()
             .child(div().id(Anim::Bar).h(px(16.0)).style_with(|cx, s| s.w(px(cx[width]))))
-            .child(rx::button().child("open").id(Anim::Open).on_click(|cx| cx[open] = true))
+            .child(rx::button().child(craft_ui::rx::Text::fixed("open")).id(Anim::Open).on_click(|cx| cx[open] = true))
             .into()
     })).into());
     assert_eq!(app.bounds(Anim::Bar).width, 0.0);
@@ -237,9 +238,9 @@ impl Names<kind::Id> for Calc {}
 #[test]
 fn a_growing_item_takes_what_is_left() {
     let mut app = Harness::rx(300.0, 400.0, |_| craft_ui::rx::column().id(Calc::Root).size_full().child(craft_ui::rx::view(|_| {
-        let key = |k: &str| rx::button().child(k).w(px(60.0)).h(px(40.0));
+        let key = |k: &str| rx::button().child(craft_ui::rx::Text::data(k)).w(px(60.0)).h(px(40.0));
         div().flex_col().size_full()
-            .child(div().id(Calc::Header).h(px(40.0)).child(label("Calculator")))
+            .child(div().id(Calc::Header).h(px(40.0)).child(label(craft_ui::rx::Text::fixed("Calculator"))))
             .item(div().id(Calc::Plot), |it| it.flex_1())
             .child(div().id(Calc::Keypad).child(div().flex_row().child(key("7")).child(key("8"))).child(div().flex_row().child(key("4")).child(key("5"))))
             .into()
@@ -314,10 +315,10 @@ fn keyed_rows_follow_the_items_order() {
         div()
             .child(each(move |cx| cx[items].clone(), |i| *i, |row| {
                 let i = row.cx.ctx()[row.item];
-                div().id(Order::Item(i)).h(px(20.0)).child(label(&format!("{i}"))).into()
+                div().id(Order::Item(i)).h(px(20.0)).child(label(craft_ui::rx::Text::data(&format!("{i}")))).into()
             }))
-            .child(rx::components::Button::new("insert").id(Order::Insert).on_click(move |cx| cx[items].insert(2, 3)))
-            .child(rx::components::Button::new("reverse").id(Order::Reverse).on_click(move |cx| cx[items].reverse()))
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("insert")).id(Order::Insert).on_click(move |cx| cx[items].insert(2, 3)))
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("reverse")).id(Order::Reverse).on_click(move |cx| cx[items].reverse()))
             .into()
     })).into());
     let ys = |app: &Harness, keys: &[u32]| keys.iter().map(|&k| app.bounds(Order::Item(k)).y).collect::<Vec<_>>();
@@ -366,7 +367,7 @@ fn a_style_follows_a_preference() {
         let compact = cx.input(false);
         div()
             .child(div().id(Prefs::Row).h(px(40.0)).w(px(100.0)).when_pref(Density::Compact, |s| s.h(px(24.0))))
-            .child(rx::components::Button::new("density").id(Prefs::Toggle).on_click(move |cx| {
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("density")).id(Prefs::Toggle).on_click(move |cx| {
                 cx[compact] = !cx[compact];
                 choose_pref(if cx[compact] { Density::Compact } else { Density::Comfortable });
             }))
@@ -409,9 +410,9 @@ fn a_resource_follows_its_key_and_a_like_is_optimistic() {
         let shown = cx.input(41u32);
         div()
             .child(div().id(Data::Shown).child(text(move |cx| format!("{} {}", cx[people.value].clone().unwrap_or_else(|| "-".into()), if cx[people.pending] { "loading" } else { "ready" }))))
-            .child(rx::components::Button::new("next").id(Data::Next).on_click(move |cx| cx[page] += 1))
-            .child(rx::components::Button::new("reload").id(Data::Reload).on_click(move |cx| people.reload(cx.ctx())))
-            .child(rx::components::Button::new("like").id(Data::Like).on_click(move |cx| {
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("next")).id(Data::Next).on_click(move |cx| cx[page] += 1))
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("reload")).id(Data::Reload).on_click(move |cx| people.reload(cx.ctx())))
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("like")).id(Data::Like).on_click(move |cx| {
                 cx[shown] += 1;
                 cx.task(async { sleep(300.0).await }, move |cx, ()| { cx[server] += 1; cx[shown] = cx[server]; });
             }))
@@ -460,7 +461,7 @@ fn styles_follow_the_theme_and_a_subtree_keeps_its_own() {
             .child(div().id(Themes::Fixed).w(px(50.0)).h(px(20.0)).bg(rgb(0x123456)))
             .child(rx::with_theme(Theme::dark, move |_| div().id(Themes::Dark).w(px(50.0)).h(px(20.0)).bg(colors().background)
                 .child(each(move |cx| cx[rows].clone(), |i| *i, |_| div().id(Themes::Row).w(px(20.0)).h(px(10.0)).bg(colors().background).into())).into()))
-            .child(rx::components::Button::new("add").id(Themes::Add).on_click(move |cx| cx[rows].push(1)))
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("add")).id(Themes::Add).on_click(move |cx| cx[rows].push(1)))
             .into()
     })).into());
     let fill = |app: &Harness, id: Themes| {
@@ -534,7 +535,7 @@ fn conditions_follow_a_groups_hover_and_a_containers_width() {
             .child(div().id(Cond::Away).w(px(20.0)).h(px(20.0)))
             .child(div().container(Pane::Main).style_with(move |cx, s| s.w(px(if cx[wide] { 300.0 } else { 100.0 })))
                 .child(div().id(Cond::Box).h(px(10.0)).w(px(10.0)).when_container(AnyContainer.width_at_least(200.0), |s| s.w(px(50.0)))))
-            .child(rx::components::Button::new("narrow").id(Cond::Wide).on_click(move |cx| cx[wide] = false))
+            .child(rx::components::Button::new(craft_ui::rx::Text::fixed("narrow")).id(Cond::Wide).on_click(move |cx| cx[wide] = false))
             .into()
     })).into());
     let opacity = |app: &Harness| {
@@ -567,7 +568,7 @@ fn a_rule_that_runs_later_reads_its_subtrees_context() {
             .child(rx::with_theme(craft_ui::theme::Theme::dark, move |_| {
                 div().id(Later::Dark).child(text(move |cx| format!("{} {}", cx[n], craft_ui::theme::theme().dark))).into()
             }))
-            .child(rx::button().id(Later::Bump).on_click(move |cx| cx[n] += 1).child("bump"))
+            .child(rx::button().id(Later::Bump).on_click(move |cx| cx[n] += 1).child(craft_ui::rx::Text::fixed("bump")))
             .into()
     });
     assert_eq!(app.text(Later::Dark), "0 true");

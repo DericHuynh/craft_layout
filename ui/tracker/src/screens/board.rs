@@ -1,4 +1,5 @@
 //! The board: a column per status, cards moved left and right.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Route, Status, Store, go};
 use crate::Ids;
@@ -18,7 +19,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                 .p_3()
                 .rounded_lg()
                 .bg(ColorToken::Muted)
-                .child(row().child(label(status.to_string()).font_semibold()).item(div(), |it| it.flex_1()).child(text(move |cx| cx[count].to_string()).text_sm()))
+                .child(row().child(label(craft_ui::rx::Text::data(status.to_string())).font_semibold()).item(div(), |it| it.flex_1()).child(text(move |cx| cx[count].to_string()).text_sm()))
                 .each_of(cards, move |EntryRow { cx: _, item, .. }| {
                     let id = *item.key();
                     column()
@@ -34,8 +35,8 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .child(row().gap_1()
                             .child(text(move |cx| format!("#{id} · {}", cx[item].priority)).text_xs().text_color(ColorToken::MutedForeground))
                             .item(div(), |it| it.flex_1())
-                            .child(Button::new("←").ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
-                            .child(Button::new("→").ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))
+                            .child(Button::new(craft_ui::rx::Text::fixed("←")).ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
+                            .child(Button::new(craft_ui::rx::Text::fixed("→")).ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))
                         .into()
                 }),
             |it| it.flex_1(),

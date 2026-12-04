@@ -2,6 +2,7 @@
 //! (sheet rows 17 to 29), each its row's "Suggested test" run headlessly;
 //! rows 22 and 24 are in `developer_feedback.rs`. `FEEDBACK.md` lists
 //! every row.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Button, DropdownMenu};
 use craft_ui::prelude::*;
@@ -23,7 +24,7 @@ fn row17_mute_and_its_indicator_without_an_event_type() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let muted = cx.input(false);
         row().gap_2()
-            .child(Button::new("Mute").id(Ids::Mute).selected(move |cx| cx[muted]).on_click(move |cx| cx[muted] = !cx[muted]))
+            .child(Button::new(craft_ui::rx::Text::fixed("Mute")).id(Ids::Mute).selected(move |cx| cx[muted]).on_click(move |cx| cx[muted] = !cx[muted]))
             .child(text(move |cx| String::from(if cx[muted] { "Muted" } else { "Sound on" })).id(Ids::Indicator))
             .into()
     });
@@ -36,7 +37,7 @@ fn row17_mute_and_its_indicator_without_an_event_type() {
 
 /// A row component: what it shows, and what its button does, both given.
 fn task_row<'b>(id: u32, title: &str, action: &'static str, act: impl Fn(&mut Ui<'b>) + 'b, key: Ids) -> View<'b> {
-    rx::row().id(Ids::Row(id)).gap_2().child(label(title)).child(Button::new(action).id(key).on_click(act)).into()
+    rx::row().id(Ids::Row(id)).gap_2().child(label(craft_ui::rx::Text::data(title))).child(Button::new(craft_ui::rx::Text::data(action)).id(key).on_click(act)).into()
 }
 
 /// Sheet row 18, "Scale explicit messages across components": a row's
@@ -132,7 +133,7 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
             let opened = row.cx.input(0u32);
             rx::row().id(Ids::Row(id))
                 .child(TextInput::new(records[id as usize]).id(Ids::Field(id)))
-                .child(Button::new("+").id(Ids::Count(id)).label_with(move |cx| format!("{}", cx[opened])).on_click(move |cx| cx.ctx()[opened] += 1))
+                .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Ids::Count(id)).label_with(move |cx| format!("{}", cx[opened])).on_click(move |cx| cx.ctx()[opened] += 1))
                 .into()
         })).into()
     });
@@ -163,7 +164,7 @@ fn row21_one_badge_change_costs_one_row() {
         cx.effect(move |cx| c.get(cx), move |cx, now| for (i, n) in now.iter().enumerate() { if cx.ctx()[cells[i]] != *n { cx.ctx()[cells[i]] = *n; } });
         column().children((0..100u32).map(|i| {
             let r = r.clone();
-            rx::row().h(px(28.0)).gap_2().child(label(&format!("Row {i}")))
+            rx::row().h(px(28.0)).gap_2().child(label(craft_ui::rx::Text::data(&format!("Row {i}"))))
                 .child(text(move |cx| { r.set(r.get() + 1); format!("{}", cx[cells[i as usize]]) }).id(Ids::Badge(i)))
         })).into()
     });
@@ -215,7 +216,7 @@ fn row23_editing_a_field_while_its_save_is_in_flight_is_safe() {
         let status = cx.input(String::from("idle"));
         column()
             .child(TextInput::new(value).id(Ids::Field0))
-            .child(Button::new("Save").id(Ids::Save).on_click(move |cx| {
+            .child(Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Save).on_click(move |cx| {
                 let snapshot = cx.ctx()[value].clone();
                 cx.ctx()[status] = format!("saving {snapshot}");
                 cx.task(async move { craft_ui::tasks::sleep(300.0).await; snapshot }, move |cx, saved| {
@@ -249,7 +250,7 @@ fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
         if depth > 0 { return column().p(px(2.0)).child(keypad(depth - 1)).into(); }
         view(|_| {
             let out = context::<Answer>().expect("provided at the top").0.clone();
-            Button::new("Compute").id(Ids::Run).on_click(move |cx| {
+            Button::new(craft_ui::rx::Text::fixed("Compute")).id(Ids::Run).on_click(move |cx| {
                 let out = out.clone();
                 cx.task(async { craft_ui::tasks::sleep(50.0).await; (1..=20u64).product::<u64>() }, move |_, v| out.set(Some(v)));
             }).into()
@@ -299,7 +300,7 @@ fn row27_a_blocking_service_on_a_worker_leaves_the_ui_responsive() {
         let draft = cx.input(String::new());
         cx.task(on_worker(|| { std::thread::sleep(std::time::Duration::from_secs(1)); String::from("service answered") }), move |cx, v| cx.ctx()[result] = v);
         column()
-            .child(DropdownMenu::new().trigger(Button::new("Menu").id(Ids::Menu)).menu(|m| m.item("Open", |_| {})).id(Ids::Item))
+            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("Menu")).id(Ids::Menu)).menu(|m| m.item(craft_ui::rx::Text::fixed("Open"), |_| {})).id(Ids::Item))
             .child(TextInput::new(draft).id(Ids::Field0))
             .child(text(move |cx| format!("{}|{}", cx[result], cx[draft])).id(Ids::Status))
             .into()
@@ -342,7 +343,7 @@ fn row28_ui_availability_and_export_validation_agree() {
     let container = "mp4";
     let app = Harness::rx(500.0, 300.0, move |_| column().children(ALL.iter().enumerate().map(move |(i, c)| {
         let c = *c;
-        Button::new(c.name()).id(Ids::Row(i as u32)).disabled(move |_| !c.supports(container))
+        Button::new(craft_ui::rx::Text::data(c.name())).id(Ids::Row(i as u32)).disabled(move |_| !c.supports(container))
     })).into());
     let shown: Vec<(Codec, bool)> = ALL.iter().map(|c| {
         let node = app.accessibility().into_iter().find(|n| n.name == c.name()).expect("a codec button");
@@ -378,7 +379,7 @@ fn row29_a_command_runs_without_a_window_and_from_the_toolbar() {
     let mut app = Harness::rx(400.0, 200.0, |cx| {
         let doc = cx.input(Doc { text: String::from("toolbar text"), words: 2 });
         column()
-            .child(Button::new("Uppercase").id(Ids::Run).on_click(move |cx| uppercase(&mut cx.ctx()[doc])))
+            .child(Button::new(craft_ui::rx::Text::fixed("Uppercase")).id(Ids::Run).on_click(move |cx| uppercase(&mut cx.ctx()[doc])))
             .child(text(move |cx| cx[doc].text.clone()).id(Ids::Result))
             .into()
     });

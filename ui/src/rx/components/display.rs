@@ -15,16 +15,16 @@ impl Styled for Label {
 }
 
 impl Label {
-    pub fn new(text: &str) -> Self { Label { text: String::from(text), secondary: None, style: StyleRefinement::default() } }
-    pub fn secondary(mut self, text: &str) -> Self { self.secondary = Some(String::from(text)); self }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Label { text: text.into().into_words(), secondary: None, style: StyleRefinement::default() } }
+    pub fn secondary(mut self, text: impl Into<crate::rx::Text>) -> Self { self.secondary = Some(text.into().into_words()); self }
 }
 
 impl<'b> From<Label> for View<'b> {
     fn from(l: Label) -> View<'b> {
         use crate::looks::LabelPart;
-        let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(label(&l.text));
+        let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(plain(&l.text));
         if let Some(secondary) = l.secondary {
-            row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(label(&secondary)));
+            row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(plain(&secondary)));
         }
         row.style.refine(&l.style);
         row.into()
@@ -39,12 +39,12 @@ impl Styled for Kbd {
 }
 
 impl Kbd {
-    pub fn new(keys: &str) -> Self { Kbd { keys: String::from(keys), style: StyleRefinement::default() } }
+    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: keys.into().into_words(), style: StyleRefinement::default() } }
 }
 
 impl<'b> From<Kbd> for View<'b> {
     fn from(k: Kbd) -> View<'b> {
-        let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap().child(label(&k.keys));
+        let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap().child(plain(&k.keys));
         row.style.refine(&k.style);
         row.into()
     }
@@ -61,7 +61,7 @@ impl Styled for Separator {
 impl Separator {
     pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, style: StyleRefinement::default() } }
     pub fn vertical() -> Self { Separator { vertical: true, ..Self::horizontal() } }
-    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
     pub fn dashed(mut self) -> Self { self.dashed = true; self }
 }
 
@@ -77,7 +77,7 @@ impl<'b> From<Separator> for View<'b> {
             Some(text) if !s.vertical => crate::rx::row().items_center()
                 .look(&kit::<crate::looks::Separator>(&SeparatorPart::Labeled))
                 .item(line(false, s.dashed), |it| it.flex_1())
-                .child(div().text_no_wrap().child(label(&text)))
+                .child(div().text_no_wrap().child(plain(&text)))
                 .item(line(false, s.dashed), |it| it.flex_1()),
             _ => {
                 let line = line(s.vertical, s.dashed);
@@ -101,18 +101,16 @@ impl Caption {
     pub fn message(message: impl crate::name::Message) -> Self { let (k, t) = crate::rx::message_parts(&message); Caption(CaptionText::Message(k, t)) }
     pub(super) fn view<'b>(&self) -> View<'b> {
         match &self.0 {
-            CaptionText::Plain(t) => label(t).into(),
+            CaptionText::Plain(t) => plain(t).into(),
             CaptionText::Message(k, t) => crate::rx::message_view((*k, t.clone())),
         }
     }
 }
 
-impl From<&str> for Caption {
-    fn from(t: &str) -> Self { Caption(CaptionText::Plain(String::from(t))) }
-}
-
-impl From<String> for Caption {
-    fn from(t: String) -> Self { Caption(CaptionText::Plain(t)) }
+impl From<crate::rx::Text> for Caption {
+    fn from(t: crate::rx::Text) -> Self {
+        match t.message_parts() { Some((key, shown)) => Caption(CaptionText::Message(key, shown)), None => Caption(CaptionText::Plain(t.into_words())) }
+    }
 }
 
 /// A short label in a colored pill, after the kit's `Tag`.
@@ -123,11 +121,11 @@ impl Styled for Tag {
 }
 
 impl Tag {
-    pub fn new(text: &str) -> Self { Tag { text: String::from(text), message: None, variant: ButtonVariant::Secondary, size: Size::Medium, outline: false, rounded_full: false, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Tag { text: text.into().into_words(), message: None, variant: ButtonVariant::Secondary, size: Size::Medium, outline: false, rounded_full: false, style: StyleRefinement::default() } }
     pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
     pub fn primary(self) -> Self { self.with_variant(ButtonVariant::Primary) }
     /// A tag labelled by a message (found by its key).
-    pub fn message(message: impl crate::name::Message) -> Self { let mut t = Tag::new(""); t.message = Some(crate::rx::message_parts(&message)); t }
+    pub fn message(message: impl crate::name::Message) -> Self { let mut t = Tag::new(crate::rx::Text::resolved("")); t.message = Some(crate::rx::message_parts(&message)); t }
     pub fn success(self) -> Self { self.with_variant(ButtonVariant::Success) }
     pub fn info(self) -> Self { self.with_variant(ButtonVariant::Info) }
     pub fn warning(self) -> Self { self.with_variant(ButtonVariant::Warning) }
@@ -140,7 +138,7 @@ impl Tag {
 impl<'b> From<Tag> for View<'b> {
     fn from(t: Tag) -> View<'b> {
         let options = crate::looks::TagOptions { variant: t.variant, size: t.size, outline: t.outline, rounded_full: t.rounded_full };
-        let content = match t.message { Some(parts) => crate::rx::message_view(parts), None => label(&t.text).into() };
+        let content = match t.message { Some(parts) => crate::rx::message_view(parts), None => plain(&t.text).into() };
         let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Tag>(&options)).child(content);
         row.style.refine(&t.style);
         row.into()
@@ -226,7 +224,7 @@ impl<'b> Progress<'b> {
     pub fn new(value: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress { value: Box::new(value), label: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
-    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
 }
 
 fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 100.0) / 100.0 } }
@@ -242,7 +240,7 @@ impl<'b> From<Progress<'b>> for View<'b> {
                     Some(v) => s.w(crate::style::relative(share(v))),
                     None => s.w(crate::style::relative(1.0 / 3.0)),
                 }));
-            if let Some(label) = label { bar = bar.aria_label(&label); }
+            if let Some(label) = label { bar = bar.aria_label(crate::rx::Text::resolved(&label)); }
             bar.style.refine(&style);
             bar.into()
         })
@@ -257,16 +255,16 @@ impl Styled for Alert {
 }
 
 impl Alert {
-    pub fn new(variant: crate::components::AlertVariant, message: &str) -> Self { Alert { variant, title: None, message: String::from(message), style: StyleRefinement::default() } }
-    pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
+    pub fn new(variant: crate::components::AlertVariant, message: impl Into<crate::rx::Text>) -> Self { Alert { variant, title: None, message: message.into().into_words(), style: StyleRefinement::default() } }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().into_words()); self }
 }
 
 impl<'b> From<Alert> for View<'b> {
     fn from(a: Alert) -> View<'b> {
         let look = |icon| kit::<crate::looks::Alert>(&crate::looks::AlertOptions { variant: a.variant, icon });
         let mut text_column = div().gap_1();
-        if let Some(title) = &a.title { text_column = text_column.child(div().text_sm().font_semibold().child(label(title))); }
-        text_column = text_column.child(div().text_sm().child(label(&a.message)));
+        if let Some(title) = &a.title { text_column = text_column.child(div().text_sm().font_semibold().child(plain(title))); }
+        text_column = text_column.child(div().text_sm().child(plain(&a.message)));
         let mut root = crate::rx::row().items_center().role(Role::Alert).look(&look(false))
             .child(div().look(&look(true)).child(crate::rx::icon(a.variant.icon())))
             .item(text_column, |it| it.flex_1());
@@ -284,7 +282,7 @@ impl Styled for Link<'_> {
 }
 
 impl<'b> Link<'b> {
-    pub fn new(text: &str) -> Self { Link { text: String::from(text), href: None, on_click: None, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Link { text: text.into().into_words(), href: None, on_click: None, style: StyleRefinement::default() } }
     pub fn href(mut self, href: crate::url::Url<'b>) -> Self { self.href = Some(href); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
@@ -292,7 +290,7 @@ impl<'b> Link<'b> {
 impl<'b> From<Link<'b>> for View<'b> {
     fn from(l: Link<'b>) -> View<'b> {
         let Link { text, href, on_click, style } = l;
-        let mut root = div().role(Role::Link).focusable().w_fit().h_fit().look(&kit::<crate::looks::Link>(&())).child(label(&text));
+        let mut root = div().role(Role::Link).focusable().w_fit().h_fit().look(&kit::<crate::looks::Link>(&())).child(plain(&text));
         if let Some(href) = &href { root = root.href(&href.text()); }
         root = root.on_click(move |cx| {
             if let Some(href) = &href { crate::platform::platform().open_url(href); }
@@ -314,8 +312,8 @@ impl Styled for Empty<'_> {
 impl<'b> Empty<'b> {
     pub fn new() -> Self { Empty { media: None, title: None, description: None, actions: Vec::new(), style: StyleRefinement::default() } }
     pub fn media(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.media = Some(view.into_view()); self }
-    pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
-    pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().into_words()); self }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into().into_words()); self }
     pub fn action(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.actions.push(view.into_view()); self }
 }
 
@@ -330,8 +328,8 @@ impl<'b> From<Empty<'b>> for View<'b> {
         let mut root = div().look(&look(EmptyPart::Root));
         if let Some(media) = e.media { root = root.child(media); }
         let mut header = div().look(&look(EmptyPart::Header));
-        if let Some(t) = &e.title { header = header.child(div().look(&look(EmptyPart::Title)).child(label(t))); }
-        if let Some(d) = &e.description { header = header.child(div().look(&look(EmptyPart::Description)).child(label(d))); }
+        if let Some(t) = &e.title { header = header.child(div().look(&look(EmptyPart::Title)).child(plain(t))); }
+        if let Some(d) = &e.description { header = header.child(div().look(&look(EmptyPart::Description)).child(plain(d))); }
         root = root.child(header);
         if !e.actions.is_empty() {
             let mut actions = crate::rx::row().items_center().look(&look(EmptyPart::Actions));
@@ -353,7 +351,7 @@ impl Styled for GroupBox<'_> {
 impl<'b> GroupBox<'b> {
     pub fn new() -> Self { GroupBox { variant: crate::components::GroupBoxVariant::Normal, title: None, children: Vec::new(), style: StyleRefinement::default() } }
     pub fn with_variant(mut self, variant: crate::components::GroupBoxVariant) -> Self { self.variant = variant; self }
-    pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().into_words()); self }
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
 }
 
@@ -366,7 +364,7 @@ impl<'b> From<GroupBox<'b>> for View<'b> {
         use crate::looks::GroupBoxPart;
         let look = |part| kit::<crate::looks::GroupBox>(&crate::looks::GroupBoxOptions { variant: g.variant, part });
         let mut root = div().role(Role::Group).look(&look(GroupBoxPart::Root));
-        if let Some(t) = &g.title { root = root.child(div().look(&look(GroupBoxPart::Title)).child(label(t))); }
+        if let Some(t) = &g.title { root = root.child(div().look(&look(GroupBoxPart::Title)).child(plain(t))); }
         let mut body = div().look(&look(GroupBoxPart::Body));
         for c in g.children { body = body.child(c); }
         root = root.child(body);
@@ -385,7 +383,7 @@ impl Styled for Avatar {
 
 impl Avatar {
     pub fn new() -> Self { Avatar { name: None, size: Size::Medium, style: StyleRefinement::default() } }
-    pub fn name(mut self, name: &str) -> Self { self.name = Some(String::from(name)); self }
+    pub fn name(mut self, name: impl Into<crate::rx::Text>) -> Self { self.name = Some(name.into().into_words()); self }
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
 }
 
@@ -414,8 +412,8 @@ impl<'b> From<Avatar> for View<'b> {
 /// `element` with a tooltip: `tip` in a bubble above it, shown a moment
 /// after the pointer enters it and hidden when it leaves, after the kit's
 /// `.tooltip(..)`.
-pub fn with_tooltip<'b>(element: Element<'b>, tip: &str) -> View<'b> {
-    let tip = String::from(tip);
+pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -> View<'b> {
+    let tip = tip.into().into_words();
     crate::rx::view(move |cx| {
         let hovered = cx.input(false);
         let open = cx.input(false);
@@ -432,7 +430,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: &str) -> View<'b> {
         let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
         div().child(element).child(crate::rx::show(move |cx| cx[open], move |_| {
             crate::rx::portal(div().pointer_events_none().anchored(anchor, crate::graph::Placement::Top, 6.0)
-                .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(label(tip))))
+                .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(plain(tip))))
         })).into()
     })
 }
@@ -455,7 +453,7 @@ impl Styled for DescriptionList<'_> {
 impl<'b> DescriptionList<'b> {
     pub fn new() -> Self { DescriptionList { items: Vec::new(), columns: 3, vertical: false, bordered: true, label_width: 96.0, style: StyleRefinement::default() } }
     /// A label and its value taking `span` columns.
-    pub fn item(mut self, label: &str, value: impl crate::rx::IntoView<'b>, span: usize) -> Self { self.items.push((Some(String::from(label)), Some(value.into_view()), Some(span))); self }
+    pub fn item(mut self, label: impl Into<crate::rx::Text>, value: impl crate::rx::IntoView<'b>, span: usize) -> Self { self.items.push((Some(label.into().into_words()), Some(value.into_view()), Some(span))); self }
     pub fn separator(mut self) -> Self { self.items.push((None, None, None)); self }
     pub fn columns(mut self, columns: usize) -> Self { self.columns = columns.max(1); self }
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
@@ -495,7 +493,7 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
                     continue;
                 };
                 let span = span.unwrap_or(columns).min(columns);
-                let name = div().look(&look(DescriptionListPart::Label)).child(label(&text));
+                let name = div().look(&look(DescriptionListPart::Label)).child(plain(&text));
                 // A value wraps between words, never inside one.
                 let mut shown = div().min_w_content().look(&look(DescriptionListPart::Value));
                 if let Some(v) = value { shown = shown.child(v); }

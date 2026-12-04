@@ -3,6 +3,7 @@
 //! run headlessly; row 81 is `tests/errors.rs`, rows 83 and 88 are in
 //! `developer_feedback.rs`. `FEEDBACK.md` lists every row, with the ones
 //! that are measured rather than tested and the ones out of scope.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::input::Input;
@@ -26,8 +27,8 @@ fn row82_design_edits_while_running_keep_the_interaction() {
         let draft = cx.input(String::new());
         let open = cx.input(false);
         column()
-            .child(TextInput::new(draft).label("Name").id(Ids::Field))
-            .child(Popover::new().open(open).trigger(Button::new("Details").id(Ids::Open)).content(|_| column().id(Ids::Panel).child("Details panel").into()))
+            .child(TextInput::new(draft).label(craft_ui::rx::Text::fixed("Name")).id(Ids::Field))
+            .child(Popover::new().open(open).trigger(Button::new(craft_ui::rx::Text::fixed("Details")).id(Ids::Open)).content(|_| column().id(Ids::Panel).child(craft_ui::rx::Text::fixed("Details panel")).into()))
             .child(text(move |cx| cx[draft].clone()).id(Ids::Status))
             .into()
     });
@@ -50,9 +51,9 @@ fn row82_design_edits_while_running_keep_the_interaction() {
 /// populated, each in isolation with no backend.
 fn contacts<'b>(state: Option<Vec<&'static str>>) -> View<'b> {
     match state {
-        None => column().id(Ids::List).child(label("Loading contacts…").id(Ids::Status)).into(),
-        Some(rows) if rows.is_empty() => column().id(Ids::List).child(Empty::new().title("No contacts yet")).into(),
-        Some(rows) => column().id(Ids::List).children(rows.into_iter().enumerate().map(|(i, name)| label(name).id(Ids::Row(i as u32)))).into(),
+        None => column().id(Ids::List).child(label(craft_ui::rx::Text::fixed("Loading contacts…")).id(Ids::Status)).into(),
+        Some(rows) if rows.is_empty() => column().id(Ids::List).child(Empty::new().title(craft_ui::rx::Text::fixed("No contacts yet"))).into(),
+        Some(rows) => column().id(Ids::List).children(rows.into_iter().enumerate().map(|(i, name)| label(craft_ui::rx::Text::data(name)).id(Ids::Row(i as u32)))).into(),
     }
 }
 
@@ -80,7 +81,7 @@ fn row85_ids_and_handlers_are_rust_items() {
     fn save(count: &std::cell::Cell<u32>) { count.set(count.get() + 1); }
     let count = std::rc::Rc::new(std::cell::Cell::new(0));
     let c = count.clone();
-    let mut app = Harness::rx(300.0, 200.0, move |_| Button::new("Save").id(Ids::Saved).on_click(move |_| save(&c)).into());
+    let mut app = Harness::rx(300.0, 200.0, move |_| Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Saved).on_click(move |_| save(&c)).into());
     app.click(Ids::Saved);
     assert_eq!(count.get(), 1);
 }
@@ -93,7 +94,7 @@ fn row89_a_two_size_fixture_renders_the_same_every_time() {
     let fixture = |w: f32| {
         let app = Harness::rx(w, 300.0, |cx| {
             let selected = cx.input(2u32);
-            column().children((0..5u32).map(|i| Button::new(&format!("Item {i}")).id(Ids::Row(i)).selected(move |cx| cx[selected] == i)))
+            column().children((0..5u32).map(|i| Button::new(craft_ui::rx::Text::data(&format!("Item {i}"))).id(Ids::Row(i)).selected(move |cx| cx[selected] == i)))
                 .child(text(move |cx| format!("selected {}", cx[selected])).id(Ids::Selected)).into()
         });
         let selected = app.accessibility().into_iter().filter(|n| n.selected == Some(true)).map(|n| n.name).collect::<Vec<_>>();
@@ -117,7 +118,7 @@ fn picker<'b>(cx: &mut Ui<'b>) -> View<'b> {
             let cx = cx.ctx();
             let at = cx[selected];
             if at < cx[rows].len() { cx[rows].remove(at); }
-        }).children((0..3u32).map(|i| Button::new(&format!("Pick {i}")).id(Ids::Row(i)).on_click(move |cx| cx.ctx()[selected] = i as usize))))
+        }).children((0..3u32).map(|i| Button::new(craft_ui::rx::Text::data(&format!("Pick {i}"))).id(Ids::Row(i)).on_click(move |cx| cx.ctx()[selected] = i as usize))))
         .child(text(move |cx| cx[rows].get(cx[selected]).cloned().unwrap_or_else(|| String::from("(none)"))).id(Ids::Selected))
         .into()
 }
@@ -148,7 +149,7 @@ fn row91_the_documented_counter_runs() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let count = cx.input(0u32);
         row().gap_2()
-            .child(Button::new("+").id(Ids::Open).on_click(move |cx| cx.ctx()[count] += 1))
+            .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Ids::Open).on_click(move |cx| cx.ctx()[count] += 1))
             .child(text(move |cx| format!("{}", cx[count])).id(Ids::Status))
             .into()
     });
@@ -176,7 +177,7 @@ fn row94_the_license_is_declared_where_tools_find_it() {
 /// for a screen reader bridge has it.
 #[test]
 fn row96_a_minimal_app_is_accessible_without_configuration() {
-    let mut web = craft_ui::web::WebApp::rx(300.0, 200.0, |cx| { let v = cx.input(String::from("hello")); TextInput::new(v).label("Greeting").into() });
+    let mut web = craft_ui::web::WebApp::rx(300.0, 200.0, |cx| { let v = cx.input(String::from("hello")); TextInput::new(v).label(craft_ui::rx::Text::fixed("Greeting")).into() });
     web.frame(0.0);
     let node = web.harness().accessibility().into_iter().find(|n| n.role == Role::TextInput).expect("the field is exposed");
     assert_eq!(node.name, "Greeting");
@@ -189,7 +190,7 @@ fn row96_a_minimal_app_is_accessible_without_configuration() {
 /// SDK, system library or code generator.
 #[test]
 fn row97_the_first_example_needs_only_cargo() {
-    let app = Harness::rx(200.0, 100.0, |_| label("It runs").into());
+    let app = Harness::rx(200.0, 100.0, |_| label(craft_ui::rx::Text::fixed("It runs")).into());
     assert!(app.exists("It runs"));
 }
 
@@ -202,9 +203,9 @@ fn row98_unrelated_children_compose_and_take_operations_by_handle() {
         let target = cx.node_ref();
         let name = cx.input(String::new());
         let parts: Vec<View<'_>> = vec![
-            Button::new("Focus the field").id(Ids::Open).on_click(move |cx| if let Some(el) = cx.ctx()[target] { el.focus_within() }).into(),
-            label("A label").into(),
-            column().node_ref(target).child(TextInput::new(name).label("Name").id(Ids::Name)).into(),
+            Button::new(craft_ui::rx::Text::fixed("Focus the field")).id(Ids::Open).on_click(move |cx| if let Some(el) = cx.ctx()[target] { el.focus_within() }).into(),
+            label(craft_ui::rx::Text::fixed("A label")).into(),
+            column().node_ref(target).child(TextInput::new(name).label(craft_ui::rx::Text::fixed("Name")).id(Ids::Name)).into(),
         ];
         column().children(parts).into()
     });
@@ -217,7 +218,7 @@ fn row98_unrelated_children_compose_and_take_operations_by_handle() {
 /// the line that asked, instead of returning nothing.
 #[test]
 fn row99_a_wrong_reference_names_itself_and_where_it_was_made() {
-    let app = Harness::rx(300.0, 200.0, |_| label("Here").id(Ids::Status).into());
+    let app = Harness::rx(300.0, 200.0, |_| label(craft_ui::rx::Text::fixed("Here")).id(Ids::Status).into());
     assert_eq!(app.try_text(Ids::Missing), None);
     let line = line!() + 1;
     let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.text(Ids::Missing)));

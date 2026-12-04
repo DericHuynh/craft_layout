@@ -1,6 +1,7 @@
 //! Several windows on one thread (`craft_ui::window::Window`): each keeps
 //! its own tree, reactive state, focus and clock; using one does not
 //! disturb another, and closing one leaves the others working.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
@@ -16,7 +17,7 @@ fn counter(start: u32) -> Harness {
         let draft = cx.input(String::new());
         column()
             .child(text(move |cx| cx[n].to_string()).id(Ids::Count))
-            .child(Button::new("+").id(Ids::Plus).on_click(move |cx| cx.ctx()[n] += 1))
+            .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Ids::Plus).on_click(move |cx| cx.ctx()[n] += 1))
             .child(TextInput::new(draft).id(Ids::Field))
             .child(text(move |cx| cx[draft].clone()).id(Ids::Value))
             .into()
@@ -56,8 +57,8 @@ fn an_app_opens_a_window_whose_close_hooks_are_its_own() {
         let dirty = cx.input(false);
         cx.on_close_request(move |cx| !cx.ctx()[dirty]);
         column()
-            .child(Button::new("Open").id(Win::Open).on_click(|_| open_window("Inspector", (200.0, 150.0), |_| column().child(label("inspector")).into())))
-            .child(Button::new("Edit").id(Win::Dirty).on_click(move |cx| cx.ctx()[dirty] = true))
+            .child(Button::new(craft_ui::rx::Text::fixed("Open")).id(Win::Open).on_click(|_| open_window("Inspector", (200.0, 150.0), |_| column().child(label(craft_ui::rx::Text::fixed("inspector"))).into())))
+            .child(Button::new(craft_ui::rx::Text::fixed("Edit")).id(Win::Dirty).on_click(move |cx| cx.ctx()[dirty] = true))
             .into()
     });
     assert!(take_window_requests().is_empty());

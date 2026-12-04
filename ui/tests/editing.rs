@@ -1,5 +1,6 @@
 //! Text input, selection, clipboard and input-method composition, through
 //! the host API a browser drives.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::prelude::*;
@@ -25,7 +26,7 @@ fn field(initial: &str, outside: HostCell<Option<String>>) -> WebApp {
         let value = cx.input(initial);
         cx.effect(move |cx| outside.get(cx), move |cx, set| if let Some(text) = set { cx[value] = text; });
         column().p_4()
-            .child(TextInput::new(value).id(Ids::Name).placeholder("Your name"))
+            .child(TextInput::new(value).id(Ids::Name).placeholder(craft_ui::rx::Text::fixed("Your name")))
             .child(text(move |cx| format!("[{}]", cx[value])).id(Ids::Value))
             .into()
     })
@@ -148,7 +149,7 @@ fn the_field_is_a_named_textbox() {
 
 #[test]
 fn static_text_selects_and_copies() {
-    let mut web = WebApp::rx(400.0, 200.0, |_| column().p_4().child(selectable_text("Read me, then copy me.")).into());
+    let mut web = WebApp::rx(400.0, 200.0, |_| column().p_4().child(selectable_text(craft_ui::rx::Text::fixed("Read me, then copy me."))).into());
     web.frame(0.0);
     let text = web.harness().bounds("Read me, then copy me.");
     let y = text.y + text.height / 2.0;

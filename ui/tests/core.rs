@@ -1,3 +1,4 @@
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::Button;
@@ -45,7 +46,7 @@ fn keyed_lists_keep_rows_and_follow_order() {
                 let todo = row.item;
                 text(move |cx| format!("{}{}", cx[todo].title, if cx[todo].done { "!" } else { "" })).into()
             }))
-            .child(Button::new("edit").id(Ids::Retry).on_click(move |cx| {
+            .child(Button::new(craft_ui::rx::Text::fixed("edit")).id(Ids::Retry).on_click(move |cx| {
                 let todos = &mut cx[state];
                 todos.reverse();
                 todos[0].done = true;
@@ -74,9 +75,9 @@ fn loading_holds_until_async_values_land() {
         let (value, pending) = (user.value, user.pending);
         column()
             .child(show(move |cx| cx[value].is_some(), move |_| text(move |cx| cx[value].clone().unwrap_or_default()).id(Ids::Name).into()))
-            .child(show(move |cx| cx[value].is_none(), |_| label("loading...").id(Ids::Spinner).into()))
+            .child(show(move |cx| cx[value].is_none(), |_| label(craft_ui::rx::Text::fixed("loading...")).id(Ids::Spinner).into()))
             .child(text(move |cx| String::from(if cx[pending] { "refreshing" } else { "idle" })).id(Ids::Pending))
-            .child(Button::new("next").id(Ids::Box).on_click(move |cx| cx[id] = 2))
+            .child(Button::new(craft_ui::rx::Text::fixed("next")).id(Ids::Box).on_click(move |cx| cx[id] = 2))
             .into()
     });
     assert!(harness.exists("loading..."));
@@ -104,7 +105,7 @@ fn errors_show_and_retry() {
             .child(show(move |cx| cx[result].is_err(), move |_| {
                 row().items_center()
                     .child(text(move |cx| format!("error: {}", cx[result].clone().err().unwrap_or_default())))
-                    .child(Button::new("retry").id(Ids::Retry).on_click(move |cx| cx[fail] = false))
+                    .child(Button::new(craft_ui::rx::Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[fail] = false))
                     .into()
             }))
             .child(show(move |cx| cx[result].is_ok(), move |_| text(move |cx| cx[result].clone().unwrap_or_default()).into()))
@@ -121,7 +122,7 @@ fn portals_anchor_to_their_trigger() {
         let anchor = cx.node_ref();
         column()
             .p_8()
-            .child(rx::button().id(Ids::Trigger).w(px(80.)).h(px(30.)).node_ref(anchor).child("open"))
+            .child(rx::button().id(Ids::Trigger).w(px(80.)).h(px(30.)).node_ref(anchor).child(craft_ui::rx::Text::fixed("open")))
             .child(portal(column().id(Ids::Menu).w(px(120.)).h(px(60.)).bg(colors().popover).anchored(anchor, Placement::BottomStart, 4.0)))
             .into()
     });
@@ -132,7 +133,7 @@ fn portals_anchor_to_their_trigger() {
 
 #[test]
 fn scroll_containers_scroll() {
-    let mut app = Harness::rx(300.0, 300.0, |_| column().id(Ids::Viewport).h(px(100.)).overflow_y_scroll().children((0..20).map(|i| label(&format!("row {i}")).h(px(20.)))).into());
+    let mut app = Harness::rx(300.0, 300.0, |_| column().id(Ids::Viewport).h(px(100.)).overflow_y_scroll().children((0..20).map(|i| label(craft_ui::rx::Text::data(&format!("row {i}"))).h(px(20.)))).into());
     let before = app.bounds("row 0");
     app.scroll(Ids::Viewport, 50.0);
     let after = app.bounds("row 0");

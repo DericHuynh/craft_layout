@@ -153,7 +153,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(caption(rx::text(move |cx| t(if cx[saving] { M::Saving } else { M::Synced }))))))
         .child(rows)
         .child(rx::row().items_end().gap_2()
-            .item(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(&t(M::WhatToAdd)).label(&t(M::NewItem)).on_submit(move |cx| add(cx))), |it| it.flex_1())
+            .item(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(M::WhatToAdd).label(M::NewItem).on_submit(move |cx| add(cx))), |it| it.flex_1())
             .child(Button::message(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
         .child(Switch::new(fails).id(Rx::Fails).message(M::ServerFails))
         .child(rx::show(move |cx| cx[rejected].is_some(), move |_| rx::row().items_center().gap_2()
@@ -189,8 +189,8 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(rx::div().w(px(28.0)).text_sm().font_bold()
                 .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
                 .child(rx::text(move |cx| alloc::format!("#{}", cx[index] + 1))))
-            .child(Avatar::new().name(&name).with_size(Size::Small))
-            .item(rx::div().text_sm().font_medium().child(rx::label(&name)), |it| it.flex_1())
+            .child(Avatar::new().name(craft_ui::rx::Text::data(&name)).with_size(Size::Small))
+            .item(rx::div().text_sm().font_medium().child(rx::label(craft_ui::rx::Text::data(&name))), |it| it.flex_1())
             .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| t(M::Points(cx[item].1)))))
             .into()
     }));
@@ -208,7 +208,7 @@ fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let bars = cx.input(3usize);
     let stars = rx::row().items_center().gap_1().child(rx::repeat(|_| 5, move |_, i| {
         rx::div().id(Rx::Star(i)).cursor_pointer().role(craft_ui::a11y::Role::Button).focusable()
-            .aria_label(&t(M::Rating(i + 1)))
+            .aria_label(M::Rating(i + 1))
             .on_click(move |cx| cx[rating] = i + 1)
             .child(rx::icon(IconName::Star).size(px(22.0))
                 .style_with(move |cx, s| if i < cx[rating] { s.text_color(rgb(0xf59e0b)) } else { s.text_color(colors().border) }))

@@ -128,8 +128,8 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .child(
                     rx::row().items_center()
                         .gap_2()
-                        .child(Button::new("").id(Ids::Prev).icon(IconName::ChevronLeft).outline().with_size(Size::Small).disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
-                        .child(Button::new("").id(Ids::Next).icon(IconName::ChevronRight).outline().with_size(Size::Small).on_click(move |cx| cx[page] += 1))
+                        .child(Button::icon_only(IconName::ChevronLeft, KitMessage::Previous).id(Ids::Prev).outline().with_size(Size::Small).disabled(move |cx| cx[page] == 0).on_click(move |cx| cx[page] = cx[page].saturating_sub(1)))
+                        .child(Button::icon_only(IconName::ChevronRight, KitMessage::Next).id(Ids::Next).outline().with_size(Size::Small).on_click(move |cx| cx[page] += 1))
                         .child(Button::message(M::Refresh).id(Ids::Reload).icon(IconName::Refresh).ghost().with_size(Size::Small).on_click(move |cx| people.reload(cx.ctx()))),
                 ),
         )
@@ -141,8 +141,8 @@ fn person_row<'c>(person: Person, cell: &'c rx::Input<'static, Person>) -> rx::V
     rx::row().items_center()
         .gap_3()
         .py_1()
-        .child(Avatar::new().name(&person.name).with_size(Size::Small))
-        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(&person.name))).child(caption(rx::text(move |cx| t(M::Commits(cx[cell].commits))))), |it| it.flex_1())
+        .child(Avatar::new().name(craft_ui::rx::Text::data(&person.name)).with_size(Size::Small))
+        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(craft_ui::rx::Text::data(&person.name)))).child(caption(rx::text(move |cx| t(M::Commits(cx[cell].commits))))), |it| it.flex_1())
         .into()
 }
 
@@ -167,7 +167,7 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => String::new() })))
                 .into(),
             Some(Err(error)) => rx::div().gap_2()
-                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(&error))))
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::label(craft_ui::rx::Text::data(&error)))))
                 .child(rx::row().child(Button::message(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1)))
                 .into(),
         }

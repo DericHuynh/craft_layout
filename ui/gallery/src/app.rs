@@ -150,7 +150,7 @@ fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, V
             .role(craft_ui::a11y::Role::Button)
             .focusable()
             // Named by its page; the count beside the title is not part of it.
-            .aria_label(&t(this.title()))
+            .aria_label(this.title())
             .flex_row().items_center()
             .gap_3()
             .px_3()

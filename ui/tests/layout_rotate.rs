@@ -3,6 +3,7 @@
 //! its footprint in its parent, so its neighbours make room for it, and it
 //! is drawn, hit and found transformed. A quarter turn is exact. Every
 //! frame is checked against a full repaint.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
@@ -146,7 +147,7 @@ fn a_scale_fit_rotates_fixed_aspect_content_into_its_parent() {
 fn reflowed_text_wraps_to_fit_its_parent_when_rotated() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
         column().w(px(300.0)).h(px(240.0))
-            .child(label("A rotated label reflows to fit the space its parent gives.")
+            .child(label(craft_ui::rx::Text::fixed("A rotated label reflows to fit the space its parent gives."))
                 .id(Ids::Turned).w_full().layout_rotate(30.0).layout_fit(craft_layout::Fit::Reflow))
             .into()
     });

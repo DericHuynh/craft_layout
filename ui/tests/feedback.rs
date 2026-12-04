@@ -24,7 +24,7 @@ fn a_container_query_settles_on_the_next_frame() {
             .gap_4()
             .bounds(size)
             .style_with(move |cx, s| s.grid_cols(if cx[size].width > 860.0 { 4 } else { 1 }))
-            .children((0..8).map(|i| column().h(px(40.0)).child(format!("tile {i}"))))
+            .children((0..8).map(|i| column().h(px(40.0)).child(craft_ui::rx::Text::data(format!("tile {i}")))))
             .into()
     });
     app.advance(16.0);

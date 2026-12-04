@@ -3,6 +3,7 @@
 //! feature store, the toasts) are passed as arguments instead: the
 //! architecture's explicit dependencies (`ui/REACTIVE.md`, "a ladder"),
 //! so a missing one is a compile error, not a lookup that fails at run time.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::components::Notification;
 use craft_ui::rx::components::{Button, Toasts, toaster};
@@ -20,7 +21,7 @@ impl Names<kind::Id> for Ids {}
 /// Deep inside the tree, a button pushes a notification through the
 /// handle it was given.
 fn deep_button<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
-    Button::new("Save").id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").autohide(None)); }).into()
+    Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").autohide(None)); }).into()
 }
 
 #[test]
@@ -55,7 +56,7 @@ fn the_nearest_provider_wins_and_absence_is_none() {
             .child(provide(Section("inner"), column()
                 // Rows mounted later see what their region was built under.
                 .child(each(move |cx| 0..cx[rows], |i: &u32| *i, move |_| { read(&s2); View::empty() }))
-                .child(Button::new("add").id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
+                .child(Button::new(craft_ui::rx::Text::fixed("add")).id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
     });
     app.click(Ids::Add);
     assert_eq!(*seen.borrow(), ["outer", "inner"]);

@@ -11,17 +11,17 @@ help: the trait `IntoView<'_>` is not implemented for `Invoice`
   |
 4 | struct Invoice { total: u32 }
   | ^^^^^^^^^^^^^^
-  = note: a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text (`&str`, `String`)
+  = note: a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::fixed("..")` for English not yet a message
   = note: to show your own type, write `impl IntoView<'_> for Invoice`, or build it into an element where it is used
   = help: the following other types implement trait `IntoView<'b>`:
-            &str
             ButtonGroup<'b, V>
             Collapsible<'b>
             DropdownMenu<'b>
             KeyedVirtualList<'b, K>
             NumberInput<'b>
             OtpInput<'b>
-            String
+            Toggle<'b>
+            ToolbarGroup<'b>
           and $N others
 note: required by a bound in `craft_ui::rx::Element::<'b>::child`
  --> src/rx/element.rs

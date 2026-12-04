@@ -2,6 +2,7 @@
 //! with its own state; a value set in one (`HostCell`) shows in all.
 //!
 //! cargo run --release --example windows
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
 use craft_ui::window::open_window;
@@ -27,7 +28,7 @@ fn app(note: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
             .gap_3()
             .items_start()
             .child(text(move |cx| format!("Shared note: {}", note_main.get(cx))))
-            .child(Button::new("Open an inspector").primary().on_click({
+            .child(Button::new(craft_ui::rx::Text::fixed("Open an inspector")).primary().on_click({
                 let note = note.clone();
                 move |cx| {
                     cx.ctx()[opened] += 1;
@@ -42,8 +43,8 @@ fn app(note: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
                             .gap_2()
                             .child(text(move |cx| format!("Inspector {n}: {} clicks", cx[clicks])))
                             .child(text(move |cx| format!("Shared note: {}", shown.get(cx))))
-                            .child(Button::new("Click").on_click(move |cx| cx.ctx()[clicks] += 1))
-                            .child(Button::new("Set the shared note").outline().on_click(move |_| note.set(format!("set by inspector {n}"))))
+                            .child(Button::new(craft_ui::rx::Text::fixed("Click")).on_click(move |cx| cx.ctx()[clicks] += 1))
+                            .child(Button::new(craft_ui::rx::Text::fixed("Set the shared note")).outline().on_click(move |_| note.set(format!("set by inspector {n}"))))
                             .into()
                     });
                 }

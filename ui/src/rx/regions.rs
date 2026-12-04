@@ -27,7 +27,7 @@ pub fn id_scope<'b>(key: impl crate::name::Names<crate::name::kind::Id>, view: i
 /// change to the list puts the list's value back): to edit an item, write
 /// the list it came from (`cx[tasks][i].done = true`).
 /// Destructure it to read the item as any cell:
-/// `keyed(items, |Row { cx, item, .. }| label(&cx[item].name).into())`; a rule
+/// `keyed(items, |Row { cx, item, .. }| plain(&cx[item].name).into())`; a rule
 /// that should follow the item's changes reads it the same way
 /// (`text(move |cx| cx[item].name.clone())`).
 /// (One argument, not two: a closure taking the context and the item

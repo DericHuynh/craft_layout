@@ -5,6 +5,7 @@
 //! Eight sizes were re-frozen on 2026-12-02 when stacks began summing their
 //! children in exact layout units (`FRAMEWORK.md` §7): each moved by less than
 //! 1/64 px (the largest by 0.0117).
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::prelude::Key;
@@ -37,9 +38,9 @@ fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     let locked = cx.input(false);
     div()
-        .child(Button::new("Save").primary().id(Ids::New).disabled(|cx| cx[locked]).on_click(|cx| cx[count] += 1))
+        .child(Button::new(craft_ui::rx::Text::fixed("Save")).primary().id(Ids::New).disabled(|cx| cx[locked]).on_click(|cx| cx[count] += 1))
         .child(div().id(Ids::Count).child(text(|cx| format!("{}", cx[count]))))
-        .child(Button::new("Lock").id(Ids::Lock).on_click(|cx| cx[locked] = true))
+        .child(Button::new(craft_ui::rx::Text::fixed("Lock")).id(Ids::Lock).on_click(|cx| cx[locked] = true))
         .child(div().id(Ids::Locked).child(text(|cx| format!("{}", cx[locked]))))
         .into()
 }
@@ -70,10 +71,10 @@ fn small_components_match_the_old_ones() {
     use craft_ui::rx::components::{Kbd, Label, Separator, Tag};
     let app = Harness::rx(500.0, 400.0, |_| column().w(px(300.0)).items_start().child(column().id(Small::New).w_full().items_start().child(rx::view(|_| {
         div().w_full().items_start()
-            .child(div().id(Small::NewLabel).child(Label::new("Name").secondary("(optional)")))
-            .child(div().id(Small::NewKbd).child(Kbd::new("Ctrl K")))
-            .child(div().id(Small::NewTag).child(Tag::new("New").primary()))
-            .child(div().id(Small::NewSep).w_full().child(Separator::horizontal().label("or")))
+            .child(div().id(Small::NewLabel).child(Label::new(craft_ui::rx::Text::fixed("Name")).secondary(craft_ui::rx::Text::fixed("(optional)"))))
+            .child(div().id(Small::NewKbd).child(Kbd::new(craft_ui::rx::Text::fixed("Ctrl K"))))
+            .child(div().id(Small::NewTag).child(Tag::new(craft_ui::rx::Text::fixed("New")).primary()))
+            .child(div().id(Small::NewSep).w_full().child(Separator::horizontal().label(craft_ui::rx::Text::fixed("or"))))
             .into()
     }))).into());
     for new in [Small::NewLabel, Small::NewKbd, Small::NewTag, Small::NewSep] {
@@ -99,9 +100,9 @@ fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
         let prefs = cx.model(Prefs::default());
         let locked = cx.input(false);
         div().items_start()
-            .child(Checkbox::new(prefs.email).label("Email me").id(Boxes::Email))
-            .child(Checkbox::new(prefs.sms).label("Text me").id(Boxes::Sms).disabled(|cx| cx[locked]))
-            .child(Button::new("Lock").id(Boxes::Lock).on_click(|cx| cx[locked] = true))
+            .child(Checkbox::new(prefs.email).label(craft_ui::rx::Text::fixed("Email me")).id(Boxes::Email))
+            .child(Checkbox::new(prefs.sms).label(craft_ui::rx::Text::fixed("Text me")).id(Boxes::Sms).disabled(|cx| cx[locked]))
+            .child(Button::new(craft_ui::rx::Text::fixed("Lock")).id(Boxes::Lock).on_click(|cx| cx[locked] = true))
             .child(div().id(Boxes::State).child(text(|cx| format!("{:?}", cx[prefs]))))
             .into()
     })).into());
@@ -131,8 +132,8 @@ fn a_switch_and_a_radio_group_choose_and_are_announced() {
         let wifi = cx.input(false);
         let plan = cx.input(None::<Plan>);
         div().items_start()
-            .child(Switch::new(wifi).label("Wi-Fi").id(Choice::NewSwitch))
-            .child(RadioGroup::new(plan).id(Choice::Group).option(Plan::Free, "Free").option(Plan::Pro, "Pro").option(Plan::Team, "Team"))
+            .child(Switch::new(wifi).label(craft_ui::rx::Text::fixed("Wi-Fi")).id(Choice::NewSwitch))
+            .child(RadioGroup::new(plan).id(Choice::Group).option(Plan::Free, craft_ui::rx::Text::fixed("Free")).option(Plan::Pro, craft_ui::rx::Text::fixed("Pro")).option(Plan::Team, craft_ui::rx::Text::fixed("Team")))
             .child(div().id(Choice::State).child(text(move |cx| format!("{} {:?}", cx[wifi], cx[plan]))))
             .into()
     })).into());
@@ -163,9 +164,9 @@ fn a_badge_follows_its_count_and_matches_the_old_one() {
         let n = cx.input(3usize);
         div().items_start()
             .child(div().id(Badges::New).child(Badge::new().count(|cx| cx[n]).child(div().w(px(32.0)).h(px(32.0)))))
-            .child(Button::new("+").id(Badges::Add).on_click(|cx| cx[n] += 1))
-            .child(Button::new("many").id(Badges::Many).on_click(|cx| cx[n] = 500))
-            .child(Button::new("clear").id(Badges::Clear).on_click(|cx| cx[n] = 0))
+            .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Badges::Add).on_click(|cx| cx[n] += 1))
+            .child(Button::new(craft_ui::rx::Text::fixed("many")).id(Badges::Many).on_click(|cx| cx[n] = 500))
+            .child(Button::new(craft_ui::rx::Text::fixed("clear")).id(Badges::Clear).on_click(|cx| cx[n] = 0))
             .into()
     })).into());
     let n = app.bounds(Badges::New);
@@ -189,13 +190,13 @@ fn a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger() {
     let mut app = Harness::rx(500.0, 400.0, |_| craft_ui::rx::column().id(Pop::Root).size_full().p(px(20.0)).child(craft_ui::rx::view(|_| {
         div().items_start()
             .child(Popover::new()
-                .trigger(Button::new("Open").id(Pop::Trigger))
+                .trigger(Button::new(craft_ui::rx::Text::fixed("Open")).id(Pop::Trigger))
                 .content(|cx| {
                     // Built in the panel's scope while it is open.
                     let n = cx.input(0);
                     div().id(Pop::Panel)
                         .child(div().id(Pop::Count).child(text(move |cx| format!("{}", cx[n]))))
-                        .child(Button::new("+").id(Pop::Bump).on_click(move |cx| cx[n] += 1))
+                        .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Pop::Bump).on_click(move |cx| cx[n] += 1))
                         .into()
                 }))
             .child(div().h(px(200.0)))
@@ -230,12 +231,12 @@ fn a_dialog_opens_centered_traps_focus_and_closes_three_ways() {
     let mut app = Harness::rx(800.0, 600.0, |_| craft_ui::rx::column().id(Dlg::Root).size_full().child(craft_ui::rx::view(|cx| {
         let open = cx.input(false);
         div()
-            .child(Button::new("Edit").id(Dlg::Open).on_click(move |cx| cx[open] = true))
-            .child(Dialog::new(open).id(Dlg::Panel).title("Edit profile").description("Change your name.")
+            .child(Button::new(craft_ui::rx::Text::fixed("Edit")).id(Dlg::Open).on_click(move |cx| cx[open] = true))
+            .child(Dialog::new(open).id(Dlg::Panel).title(craft_ui::rx::Text::fixed("Edit profile")).description(craft_ui::rx::Text::fixed("Change your name."))
                 .content(|cx| {
                     let n = cx.input(0);
                     div().child(div().id(Dlg::Count).child(text(move |cx| format!("{}", cx[n]))))
-                        .child(Button::new("+").id(Dlg::Bump).on_click(move |cx| cx[n] += 1)).into()
+                        .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Dlg::Bump).on_click(move |cx| cx[n] += 1)).into()
                 }))
             .into()
     })).into());
@@ -278,13 +279,13 @@ fn display_components_match_the_old_ones() {
     let mut app = Harness::rx(600.0, 800.0, |_| column().w(px(400.0)).child(column().id(More::New).w_full().child(rx::view(|cx| {
         let pct = cx.input(25.0f32);
         div().w_full()
-            .child(div().id(More::NewAlert).w_full().child(Alert::new(craft_ui::components::AlertVariant::Warning, "Disk almost full").title("Storage")))
-            .child(div().id(More::NewEmpty).w_full().child(Empty::new().title("No messages").description("You are all caught up.")))
-            .child(div().id(More::NewGroup).w_full().child(GroupBox::new().title("Account").child(rx::label("Signed in"))))
-            .child(rx::row().child(div().id(More::NewAvatar).child(Avatar::new().name("Ada Lovelace"))))
-            .child(div().id(More::NewBar).w_full().child(Progress::new(move |cx| Some(cx[pct])).label("Upload")))
-            .child(Button::new("half").id(More::Half).on_click(move |cx| cx[pct] = 50.0))
-            .child(Link::new("Docs").href(craft_ui::url::Url::from_static("https://example.com/docs")))
+            .child(div().id(More::NewAlert).w_full().child(Alert::new(craft_ui::components::AlertVariant::Warning, craft_ui::rx::Text::fixed("Disk almost full")).title(craft_ui::rx::Text::fixed("Storage"))))
+            .child(div().id(More::NewEmpty).w_full().child(Empty::new().title(craft_ui::rx::Text::fixed("No messages")).description(craft_ui::rx::Text::fixed("You are all caught up."))))
+            .child(div().id(More::NewGroup).w_full().child(GroupBox::new().title(craft_ui::rx::Text::fixed("Account")).child(rx::label(craft_ui::rx::Text::fixed("Signed in")))))
+            .child(rx::row().child(div().id(More::NewAvatar).child(Avatar::new().name(craft_ui::rx::Text::fixed("Ada Lovelace")))))
+            .child(div().id(More::NewBar).w_full().child(Progress::new(move |cx| Some(cx[pct])).label(craft_ui::rx::Text::fixed("Upload"))))
+            .child(Button::new(craft_ui::rx::Text::fixed("half")).id(More::Half).on_click(move |cx| cx[pct] = 50.0))
+            .child(Link::new(craft_ui::rx::Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com/docs")))
             .into()
     }))).into());
     for new in [More::NewAlert, More::NewEmpty, More::NewGroup, More::NewAvatar, More::NewBar] {
@@ -312,7 +313,7 @@ fn a_tab_bar_chooses_by_click_and_arrows_skipping_disabled_tabs() {
     let mut app = Harness::rx(600.0, 200.0, |_| craft_ui::rx::column().id(TabIds::Root).child(craft_ui::rx::view(|cx| {
         let section = cx.input(Section::General);
         div()
-            .child(TabBar::new(section).tab(Section::General, "General").tab(Section::Billing, "Billing").disabled_tab(Section::Team, "Team").tab(Section::Danger, "Danger"))
+            .child(TabBar::new(section).tab(Section::General, craft_ui::rx::Text::fixed("General")).tab(Section::Billing, craft_ui::rx::Text::fixed("Billing")).disabled_tab(Section::Team, craft_ui::rx::Text::fixed("Team")).tab(Section::Danger, craft_ui::rx::Text::fixed("Danger")))
             .child(div().id(TabIds::State).child(text(move |cx| format!("{:?}", cx[section]))))
             .into()
     })).into());
@@ -343,13 +344,13 @@ fn a_breadcrumb_matches_the_old_one_and_a_collapsible_toggles() {
         let open = cx.input(false);
         div().items_start()
             .child(div().id(Nav::NewCrumbs).child(Breadcrumb::new()
-                .step("Home", move |cx| cx[page] = "Home")
-                .step("Settings", move |cx| cx[page] = "Settings")
-                .current("Profile")))
+                .step(craft_ui::rx::Text::fixed("Home"), move |cx| cx[page] = "Home")
+                .step(craft_ui::rx::Text::fixed("Settings"), move |cx| cx[page] = "Settings")
+                .current(craft_ui::rx::Text::fixed("Profile"))))
             .child(div().id(Nav::Page).child(text(move |cx| String::from(cx[page]))))
             .child(Collapsible::new(open)
-                .trigger(Button::new("More").id(Nav::Toggle).on_click(move |cx| cx[open] = !cx[open]))
-                .content(|_| div().id(Nav::Details).child(rx::label("Advanced settings")).into()))
+                .trigger(Button::new(craft_ui::rx::Text::fixed("More")).id(Nav::Toggle).on_click(move |cx| cx[open] = !cx[open]))
+                .content(|_| div().id(Nav::Details).child(rx::label(craft_ui::rx::Text::fixed("Advanced settings"))).into()))
             .into()
     })).into());
     let n = app.bounds(Nav::NewCrumbs);
@@ -377,7 +378,7 @@ fn a_tooltip_waits_then_shows_above_and_a_slider_moves() {
     let mut app = Harness::rx(500.0, 300.0, |_| craft_ui::rx::column().id(Tips::Root).p(px(60.0)).items_start().child(craft_ui::rx::view(|cx| {
         let volume = cx.input(50.0f32);
         div().items_start().gap_4()
-            .child(with_tooltip(div().id(Tips::Target).w(px(80.0)).h(px(24.0)), "Save changes"))
+            .child(with_tooltip(div().id(Tips::Target).w(px(80.0)).h(px(24.0)), craft_ui::rx::Text::fixed("Save changes")))
             .child(div().id(Tips::Away).w(px(80.0)).h(px(24.0)))
             .child(div().id(Tips::Volume).w(px(200.0)).child(Slider::new(volume).range(0.0, 100.0).step(10.0)))
             .child(div().id(Tips::State).child(text(move |cx| format!("{}", cx[volume]))))
@@ -418,13 +419,13 @@ fn a_dropdown_menu_moves_focus_skips_disabled_items_runs_and_closes() {
         let log = cx.input(String::new());
         let wrap = cx.input(true);
         div().items_start()
-            .child(DropdownMenu::new().trigger(Button::new("Edit").id(Menus::Trigger)).menu(|m| m
-                .label("Clipboard")
-                .item("Cut", move |cx| cx[log].push_str("cut "))
-                .disabled_item("Copy")
-                .item("Paste", move |cx| cx[log].push_str("paste "))
+            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("Edit")).id(Menus::Trigger)).menu(|m| m
+                .label(craft_ui::rx::Text::fixed("Clipboard"))
+                .item(craft_ui::rx::Text::fixed("Cut"), move |cx| cx[log].push_str("cut "))
+                .disabled_item(craft_ui::rx::Text::fixed("Copy"))
+                .item(craft_ui::rx::Text::fixed("Paste"), move |cx| cx[log].push_str("paste "))
                 .separator()
-                .check_item("Word wrap", move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])))
+                .check_item(craft_ui::rx::Text::fixed("Word wrap"), move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])))
             .child(div().id(Menus::Log).child(text(move |cx| format!("{}| wrap {}", cx[log], cx[wrap]))))
             .into()
     })).into());
@@ -465,7 +466,7 @@ fn a_select_opens_moves_over_enabled_options_and_chooses() {
     let mut app = Harness::rx(500.0, 400.0, |_| craft_ui::rx::column().id(Picks::Root).p(px(20.0)).items_start().child(craft_ui::rx::view(|cx| {
         let fruit = cx.input(None::<Fruit>);
         div().items_start()
-            .child(Select::new(fruit).id(Picks::Trigger).placeholder("Fruit").items([Fruit::Apple, Fruit::Banana, Fruit::Cherry, Fruit::Durian]).disabled_items(|f| *f == Fruit::Banana))
+            .child(Select::new(fruit).id(Picks::Trigger).placeholder(craft_ui::rx::Text::fixed("Fruit")).items([Fruit::Apple, Fruit::Banana, Fruit::Cherry, Fruit::Durian]).disabled_items(|f| *f == Fruit::Banana))
             .child(div().id(Picks::State).child(text(move |cx| format!("{:?}", cx[fruit]))))
             .into()
     })).into());
@@ -502,8 +503,8 @@ fn a_context_menu_opens_at_the_pointer_and_runs_its_item() {
         let log = cx.input(String::new());
         div()
             .child(ContextMenu::new().id(Ctx2::Area).w(px(300.0)).h(px(200.0))
-                .child(rx::label("Canvas"))
-                .menu(|m| m.item("Duplicate", move |cx| cx[log].push_str("dup")).item("Delete", move |cx| cx[log].push_str("del"))))
+                .child(rx::label(craft_ui::rx::Text::fixed("Canvas")))
+                .menu(|m| m.item(craft_ui::rx::Text::fixed("Duplicate"), move |cx| cx[log].push_str("dup")).item(craft_ui::rx::Text::fixed("Delete"), move |cx| cx[log].push_str("del"))))
             .child(div().id(Ctx2::Log).child(text(move |cx| cx[log].clone())))
             .into()
     })).into());
@@ -531,9 +532,9 @@ fn an_accordion_opens_one_section_at_a_time_and_matches_the_old_one() {
     let mut app = Harness::rx(500.0, 600.0, |_| column().id(Acc::Root).w(px(400.0)).child(rx::view(|cx| {
         let open = cx.input(Vec::<Faq>::new());
         div().id(Acc::New).w_full().child(Accordion::new(open)
-            .section(Faq::Shipping, "Shipping", |_| rx::label("Ships in two days").into())
-            .section(Faq::Returns, "Returns", |_| rx::label("Thirty days").into())
-            .disabled_section(Faq::Warranty, "Warranty")).into()
+            .section(Faq::Shipping, craft_ui::rx::Text::fixed("Shipping"), |_| rx::label(craft_ui::rx::Text::fixed("Ships in two days")).into())
+            .section(Faq::Returns, craft_ui::rx::Text::fixed("Returns"), |_| rx::label(craft_ui::rx::Text::fixed("Thirty days")).into())
+            .disabled_section(Faq::Warranty, craft_ui::rx::Text::fixed("Warranty"))).into()
     })).into());
     let same = |app: &Harness, why: &str| {
         let n = app.bounds(Acc::New);
@@ -593,9 +594,9 @@ fn a_description_list_matches_the_old_one() {
     use craft_ui::rx::components::DescriptionList;
     let app = Harness::rx(700.0, 600.0, |_| column().id(Desc::Root).w(px(600.0)).child(rx::view(|_| {
         div().id(Desc::New).w_full().child(DescriptionList::new().columns(2)
-            .item("Name", rx::label("Ada Lovelace"), 1).item("Role", rx::label("Analyst"), 1)
+            .item(craft_ui::rx::Text::fixed("Name"), rx::label(craft_ui::rx::Text::fixed("Ada Lovelace")), 1).item(craft_ui::rx::Text::fixed("Role"), rx::label(craft_ui::rx::Text::fixed("Analyst")), 1)
             .separator()
-            .item("Notes", rx::label("Wrote the first program"), 2)).into()
+            .item(craft_ui::rx::Text::fixed("Notes"), rx::label(craft_ui::rx::Text::fixed("Wrote the first program")), 2)).into()
     })).into());
     let n = app.bounds(Desc::New);
     frozen("description list size", (n.width, n.height));
@@ -616,8 +617,8 @@ fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
     let mut app = Harness::rx(800.0, 600.0, |_| craft_ui::rx::column().id(Toast::Root).child(craft_ui::rx::view(|cx| {
         let toasts = Toasts::new(cx);
         div()
-            .child(Button::new("Save").id(Toast::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").title("Draft")); }))
-            .child(Button::new("Fail").id(Toast::Fail).on_click(move |cx| { toasts.push(cx.ctx(), Notification::error("Upload failed").autohide(None)); }))
+            .child(Button::new(craft_ui::rx::Text::fixed("Save")).id(Toast::Save).on_click(move |cx| { toasts.push(cx.ctx(), Notification::success("Saved").title("Draft")); }))
+            .child(Button::new(craft_ui::rx::Text::fixed("Fail")).id(Toast::Fail).on_click(move |cx| { toasts.push(cx.ctx(), Notification::error("Upload failed").autohide(None)); }))
             .child(div().id(Toast::Count).child(text(move |cx| format!("{}", toasts.len(cx)))))
             .child(toaster(toasts))
             .into()
@@ -685,9 +686,9 @@ fn a_button_group_chooses_a_toggle_toggles_and_both_match_the_old_ones() {
         let dark = cx.input(false);
         div().items_start()
             .child(rx::row().id(Grp::NewGroup).child(ButtonGroup::new().outline().selected(filter)
-                .option(Filter::All, Button::new("All")).option(Filter::Open, Button::new("Open")).option(Filter::Done, Button::new("Done"))))
+                .option(Filter::All, Button::new(craft_ui::rx::Text::fixed("All"))).option(Filter::Open, Button::new(craft_ui::rx::Text::fixed("Open"))).option(Filter::Done, Button::new(craft_ui::rx::Text::fixed("Done")))))
             .child(rx::row().id(Grp::NewToggle).child(Toggle::new(dark).icon(IconName::Moon)))
-            .child(rx::row().id(Grp::NewIcon).child(Button::new("Add").icon(IconName::Plus)))
+            .child(rx::row().id(Grp::NewIcon).child(Button::new(craft_ui::rx::Text::fixed("Add")).icon(IconName::Plus)))
             .child(div().id(Grp::State).child(text(move |cx| format!("{:?} {}", cx[filter], cx[dark]))))
             .into()
     })).into());
@@ -717,10 +718,10 @@ fn a_sheet_slides_from_its_edge_and_a_hover_card_waits() {
     let mut app = Harness::rx(800.0, 600.0, |_| craft_ui::rx::column().id(Over::Root).p(px(40.0)).items_start().child(craft_ui::rx::view(|cx| {
         let open = cx.input(false);
         div().items_start().gap_4()
-            .child(Button::new("Filters").id(Over::Open).on_click(move |cx| cx[open] = true))
-            .child(HoverCard::new(div().id(Over::Person).child(rx::label("Grace")), |_| rx::label("Compiler pioneer").into()))
+            .child(Button::new(craft_ui::rx::Text::fixed("Filters")).id(Over::Open).on_click(move |cx| cx[open] = true))
+            .child(HoverCard::new(div().id(Over::Person).child(rx::label(craft_ui::rx::Text::fixed("Grace"))), |_| rx::label(craft_ui::rx::Text::fixed("Compiler pioneer")).into()))
             .child(div().id(Over::Away).w(px(40.0)).h(px(20.0)))
-            .child(Sheet::new(open).edge(Edge::Right).size(300.0).title("Filters").content(|_| div().id(Over::Body).child(rx::label("Status")).into()))
+            .child(Sheet::new(open).edge(Edge::Right).size(300.0).title(craft_ui::rx::Text::fixed("Filters")).content(|_| div().id(Over::Body).child(rx::label(craft_ui::rx::Text::fixed("Status"))).into()))
             .into()
     })).into());
     app.click(Over::Open);
@@ -754,7 +755,7 @@ fn message_and_icon_tabs_match_the_old_ones() {
     use craft_ui::strings::KitMessage;
     let app = Harness::rx(600.0, 300.0, |_| column().id(TabIds2::Root).items_start().child(rx::view(|cx| {
         let tab = cx.input(0u32);
-        rx::row().id(TabIds2::NewBar).child(TabBar::new(tab).segmented().message_tab(0, KitMessage::Previous).icon_tab(1, IconName::Menu, "List")).into()
+        rx::row().id(TabIds2::NewBar).child(TabBar::new(tab).segmented().message_tab(0, KitMessage::Previous).icon_tab(1, IconName::Menu, craft_ui::rx::Text::fixed("List"))).into()
     })).into());
     let n = app.bounds(TabIds2::NewBar);
     frozen("message and icon tabs size", (n.width, n.height));
@@ -781,7 +782,7 @@ fn an_action_runs_from_its_menu_item_and_its_shortcut() {
         let renames = cx.input(0u32);
         div().id(Act::Page).items_start()
             .on_action(EditAction::Rename, move |cx| cx[renames] += 1)
-            .child(DropdownMenu::new().trigger(Button::new("More").id(Act::Trigger)).menu(|m| m.action_item("Rename", EditAction::Rename)))
+            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("More")).id(Act::Trigger)).menu(|m| m.action_item(craft_ui::rx::Text::fixed("Rename"), EditAction::Rename)))
             .child(div().id(Act::Field).focusable().w(px(40.0)).h(px(20.0)))
             .child(div().id(Act::Log).child(text(move |cx| format!("{}", cx[renames]))))
             .into()

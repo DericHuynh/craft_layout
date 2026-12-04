@@ -81,7 +81,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 list = list.child(
                     rx::button()
                         // Read as its action; the shortcut is shown, not spoken.
-                        .aria_label(&t(label))
+                        .aria_label(label)
                         .role(craft_ui::a11y::Role::Button)
                         .focusable()
                         .flex_row().items_center()
@@ -94,12 +94,12 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         .on_click(move |cx| { cx[chosen] = label; cx[open] = false; })
                         .child(rx::icon(icon).size(px(14.0)))
                         .item(rx::div().child(rx::msg(label)), |it| it.flex_1())
-                        .child(Kbd::new(&keys.symbols())),
+                        .child(Kbd::new(craft_ui::rx::Text::data(&keys.symbols()))),
                 );
             }
             list.into()
         });
-    let tip = |id: Ids, icon: IconName, name: M| Button::new("").id(id).icon(icon).ghost().tooltip(&t(name));
+    let tip = |id: Ids, icon: IconName, name: M| Button::icon_only(icon, name).id(id).ghost();
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -111,7 +111,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .flex_wrap()
                 .item(
                     card().min_w(px(220.0))
-                        .child(card_title(M::PopoverMenu, Kbd::new(&craft_ui::shortcut!("esc").symbols())))
+                        .child(card_title(M::PopoverMenu, Kbd::new(craft_ui::rx::Text::data(&craft_ui::shortcut!("esc").symbols()))))
                         .child(rx::row().items_center().child(menu))
                         .child(caption(rx::text(move |cx| t(M::Chose(cx[chosen]))))), |it| it.flex_1())
                 .item(
@@ -128,7 +128,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .item(
                     card().min_w(px(220.0))
                         .child(card_title(M::HoverCard, caption(rx::msg(M::HoverTheAvatar))))
-                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(&t(M::Grace))).child(rx::div().text_sm().font_medium().child(rx::msg(M::Handle))), |_| profile())), |it| it.flex_1()),
+                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::msg(M::Handle))), |_| profile())), |it| it.flex_1()),
         )
         .into()
 }
@@ -138,7 +138,7 @@ fn profile<'c>() -> rx::View<'c> {
     use rx::components::{Avatar, Tag};
     rx::div()
         .gap_2()
-        .child(rx::row().items_center().gap_3().child(Avatar::new().name(&t(M::Grace)).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::msg(M::Grace))).child(caption(rx::msg(M::GraceTitle)))))
+        .child(rx::row().items_center().gap_3().child(Avatar::new().name(M::Grace).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::msg(M::Grace))).child(caption(rx::msg(M::GraceTitle)))))
         .child(rx::div().text_sm().child(rx::msg(M::GraceBio)))
         .child(rx::row().items_center().gap_2().child(Tag::message(M::Cobol).primary()).child(Tag::message(M::A0).info()))
         .into()

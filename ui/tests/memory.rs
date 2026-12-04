@@ -234,6 +234,6 @@ fn element_costs() {
     per_layout_node();
     per_element("empty div", |_, _| column().into());
     per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into());
-    per_element("text", |_, i| label(&format!("row {i}")).into());
+    per_element("text", |_, i| label(craft_ui::rx::Text::data(&format!("row {i}"))).into());
     per_element("div with id", |_, i| column().id(Row(i as u32)).into());
 }

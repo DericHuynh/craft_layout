@@ -3,6 +3,7 @@
 //! place). The same app (open tasks as rows, each with its own click
 //! count, a "Done" that edits the task where it is kept, and an "Add")
 //! passes the same checks (`check`) both ways.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
@@ -24,8 +25,8 @@ fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx) -> String + 'c, d
     row()
         .id(Ids::Row(id))
         .child(text(move |cx| format!("{} {}", title(cx), cx[clicks])))
-        .child(Button::new("+").id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
-        .child(Button::new("Done").id(Ids::Done(id)).on_click(move |cx| done(cx)))
+        .child(Button::new(craft_ui::rx::Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
+        .child(Button::new(craft_ui::rx::Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| done(cx)))
         .into()
 }
 
@@ -46,7 +47,7 @@ fn each_with_a_closure() {
     check(Harness::rx(400.0, 400.0, |cx| {
         let tasks = cx.input(starting());
         column()
-            .child(Button::new("Add").id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
+            .child(Button::new(craft_ui::rx::Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
             .each(
                 move |cx| cx[tasks].iter().filter(|t| !t.done).cloned().collect::<Vec<_>>(),
                 |t| t.id,
@@ -68,7 +69,7 @@ fn each_of_a_filtered_collection() {
         // The open tasks, following the collection per key.
         let open = cx.filter(tasks, |_, t| !t.done);
         column()
-            .child(Button::new("Add").id(Ids::Add).on_click(move |cx| { let id = cx.ctx().len(tasks) as u32 + 1; cx.ctx().insert(tasks, id, task(id, "New")); }))
+            .child(Button::new(craft_ui::rx::Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.ctx().len(tasks) as u32 + 1; cx.ctx().insert(tasks, id, task(id, "New")); }))
             .each_of(open, |EntryRow { cx, item, .. }| {
                 let id = *item.key();
                 // Through the filter, the row writes its task.
@@ -101,8 +102,8 @@ fn each_takes_a_range() {
     let mut app = Harness::rx(300.0, 300.0, move |cx| {
         let n = cx.input(2u32);
         column()
-            .child(Button::new("More").id(Ids::More).on_click(move |cx| cx[n] += 1))
-            .each(move |cx| 0..cx[n], |i| *i, |Row { cx, item, .. }| label(format!("row {}", cx[item])).id(Ids::Range(cx[item])).into())
+            .child(Button::new(craft_ui::rx::Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+            .each(move |cx| 0..cx[n], |i| *i, |Row { cx, item, .. }| label(craft_ui::rx::Text::data(format!("row {}", cx[item]))).id(Ids::Range(cx[item])).into())
             .into()
     });
     app.click(Ids::More);
@@ -138,9 +139,9 @@ fn select_filters_and_orders() {
                 row()
                     .id(Ids::Row(id))
                     .child(text(move |cx| { r.set(r.get() + 1); cx[item].title.clone() }))
-                    .child(Button::new("up").id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
-                    .child(Button::new("edit").id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
-                    .child(Button::new("x").id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
+                    .child(Button::new(craft_ui::rx::Text::fixed("up")).id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
+                    .child(Button::new(craft_ui::rx::Text::fixed("edit")).id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
+                    .child(Button::new(craft_ui::rx::Text::fixed("x")).id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
                     .into()
             })
             .into()

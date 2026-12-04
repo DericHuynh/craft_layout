@@ -2,6 +2,7 @@
 //! container, as a paint-time offset: drawing, hit testing and the
 //! accessibility bounds follow it, layout does not, and every frame equals
 //! a full repaint.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
@@ -40,7 +41,7 @@ fn a_sticky_header_holds_at_the_top_while_its_list_scrolls() {
             .w(px(200.0))
             .h(px(100.0))
             .overflow_y_scroll()
-            .item(column().id(Ids::Header).role(Role::Button).aria_label("Header").h(px(20.0)).bg(rgb(0x1e293b)).sticky_top(0.0).on_click(move |_| seen.set(seen.get() + 1)), |it| it.flex_shrink_0())
+            .item(column().id(Ids::Header).role(Role::Button).aria_label(craft_ui::rx::Text::fixed("Header")).h(px(20.0)).bg(rgb(0x1e293b)).sticky_top(0.0).on_click(move |_| seen.set(seen.get() + 1)), |it| it.flex_shrink_0())
             .children((0..10).map(|i| column().id(Ids::Row(i)).h(px(30.0)).bg(rgb(0xe2e8f0))))
             .into()
     });

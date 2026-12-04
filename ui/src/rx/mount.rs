@@ -72,11 +72,6 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             });
             cx.on_cleanup(move |_| graph::send(Command::Remove(el)));
         }
-        Inner::Text(f) => {
-            let Some(el) = create(NodeKind::Text, parent) else { return };
-            cx.effect(move |cx| f(cx), move |_, s| graph::send(Command::Text(el, ElementText::Owned(s))));
-            cx.on_cleanup(move |_| graph::send(Command::Remove(el)));
-        }
         Inner::Element(element) => {
             let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
             use super::element::{Drawing, Overlay, Scrolling, Semantics};

@@ -395,7 +395,7 @@ fn duplicate(cx: &mut rx::Ctx, env: &Env, id: u32) {
 
 fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
     use rx::components::{Button, Separator, Toggle, Toolbar};
-    let mut bar = Toolbar::new().label(&t(M::AppTitle));
+    let mut bar = Toolbar::new().label(M::AppTitle);
     for (i, kind) in Kind::ALL.into_iter().enumerate() {
         bar = bar.child(Button::message(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx.ctx(), env, kind)));
     }
@@ -598,7 +598,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     // A number field bound straight to an `f32` field of the shape.
     let number = |field: &'c dyn rx::PlaceMut<'static, Value = f32>, name: M, id: Ds| rx::row().items_center().gap_2()
         .child(rx::div().w(px(14.0)).text_xs().text_color(colors().muted_foreground).child(rx::msg(name)))
-        .item(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(&t(name)).id(id)), |it| it.flex_1());
+        .item(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)), |it| it.flex_1());
     let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::msg(m));
     let mut fills = rx::row().gap_2().flex_wrap();
     for (i, fill) in FILLS.into_iter().enumerate() {
@@ -610,9 +610,9 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     // read them through their own rules.
     cx.effect(move |cx| { env.bump(2); (read!(cx, env, s.x), read!(cx, env, s.y), read!(cx, env, s.w), read!(cx, env, s.h)) }, |_, _| {});
     let mut out = rx::div().gap_3()
-        .child(rx::div().gap_1().child(label(M::Name)).child(TextInput::new(s.name).label(&t(M::Name)).id(Ds::Name)));
+        .child(rx::div().gap_1().child(label(M::Name)).child(TextInput::new(s.name).label(M::Name).id(Ds::Name)));
     if kind == Kind::Text {
-        out = out.child(rx::div().gap_1().child(label(M::Content)).child(TextInput::new(s.text).label(&t(M::Content)).id(Ds::Text)));
+        out = out.child(rx::div().gap_1().child(label(M::Content)).child(TextInput::new(s.text).label(M::Content).id(Ds::Text)));
     }
     out.child(rx::row().gap_2().item(number(s.x, M::X, Ds::X).min_w_0(), |it| it.flex_1()).item(number(s.y, M::Y, Ds::Y).min_w_0(), |it| it.flex_1()))
         .child(rx::row().gap_2().item(number(s.w, M::W, Ds::W).min_w_0(), |it| it.flex_1()).item(number(s.h, M::H, Ds::H).min_w_0(), |it| it.flex_1()))

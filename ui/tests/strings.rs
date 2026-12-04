@@ -2,6 +2,7 @@
 //! subtree, a complete French translation, the identity and pseudo
 //! locales, messages' keys, and one component driven by a signal, a store
 //! field and `controlled(…)`.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::components::ButtonVariant;
 use craft_ui::rx::components::{AlertDialog, Button, Checkbox, with_recipe};
@@ -96,9 +97,9 @@ fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>)
     let open = cx.input(true);
     column()
         .child(with_recipe::<looks::Button>(recipe, move |_| {
-            with_strings::<KitMessage>(French, move |_| column().child(Button::new("Save").id(Ids::Branded).primary()).child(AlertDialog::new(open).title("Supprimer ?")).into())
+            with_strings::<KitMessage>(French, move |_| column().child(Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(craft_ui::rx::Text::fixed("Supprimer ?"))).into())
         }))
-        .child(Button::new("Save").id(Ids::Plain).primary())
+        .child(Button::new(craft_ui::rx::Text::fixed("Save")).id(Ids::Plain).primary())
         .into()
 }
 
@@ -118,7 +119,7 @@ fn a_subtree_overrides_button_and_strings() {
 #[test]
 fn outside_a_provided_scope_the_kit_speaks_english() {
     craft_ui::motion::set_reduced_motion(true);
-    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title("Delete?").into() });
+    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(craft_ui::rx::Text::fixed("Delete?")).into() });
     assert!(app.exists("OK") && app.exists("Cancel"));
 }
 
@@ -127,7 +128,7 @@ fn the_identity_locale_shows_keys_scripts_decode() {
     craft_ui::motion::set_reduced_motion(true);
     strings::set_locale(Locale::Identity);
     let _ = craft_ui::debug::take_warnings();
-    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(&strings::text(&KitMessage::Pagination)).into() });
+    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(craft_ui::rx::Text::data(&strings::text(&KitMessage::Pagination))).into() });
     assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
     let tree = app.semantics::<KitMessage>();
     let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
@@ -201,7 +202,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     // A cell: the checkbox writes it.
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let agreed = cx.input(false);
-        column().child(Checkbox::new(agreed).id(Ids::Agree).label("Agree")).child(text(move |cx| format!("{}", cx[agreed])).id(Shown::Value)).into()
+        column().child(Checkbox::new(agreed).id(Ids::Agree).label(craft_ui::rx::Text::fixed("Agree"))).child(text(move |cx| format!("{}", cx[agreed])).id(Shown::Value)).into()
     });
     app.click(Ids::Agree);
     assert_eq!(app.text(Shown::Value), "true");
@@ -211,7 +212,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let settings = cx.input(Settings::default());
         column()
-            .child(Checkbox::new(Binding::split(move |cx| cx[settings].agreed, move |cx, v| cx[settings].agreed = v)).id(Ids::Agree).label("Agree"))
+            .child(Checkbox::new(Binding::split(move |cx| cx[settings].agreed, move |cx, v| cx[settings].agreed = v)).id(Ids::Agree).label(craft_ui::rx::Text::fixed("Agree")))
             .child(text(move |cx| format!("{}", cx[settings].agreed)).id(Shown::Value))
             .into()
     });
@@ -223,7 +224,7 @@ fn one_component_with_a_cell_a_field_and_controlled() {
     let mut app = Harness::rx(300.0, 100.0, |cx| {
         let asked = cx.input(None::<bool>);
         column()
-            .child(Checkbox::new(Binding::split(|_| false, move |cx, v| cx[asked] = Some(v))).id(Ids::Agree).label("Agree"))
+            .child(Checkbox::new(Binding::split(|_| false, move |cx, v| cx[asked] = Some(v))).id(Ids::Agree).label(craft_ui::rx::Text::fixed("Agree")))
             .child(text(move |cx| format!("{:?}", cx[asked])).id(Shown::Value))
             .into()
     });
@@ -284,9 +285,9 @@ fn icons_are_the_apps_or_a_set_and_always_named() {
     use craft_ui::rx::with_icons;
     let app = Harness::rx(400.0, 200.0, |_| {
         column()
-            .child(Button::new("").id(IconIds::Logo).icon(AppIcon::Logo))
-            .child(with_icons(Squares, |_| Button::new("").id(IconIds::Home).icon(IconName::House).into()))
-            .child(Button::new("").id(IconIds::Plain).icon(IconName::House))
+            .child(Button::new(craft_ui::rx::Text::fixed("")).id(IconIds::Logo).icon(AppIcon::Logo))
+            .child(with_icons(Squares, |_| Button::new(craft_ui::rx::Text::fixed("")).id(IconIds::Home).icon(IconName::House).into()))
+            .child(Button::new(craft_ui::rx::Text::fixed("")).id(IconIds::Plain).icon(IconName::House))
             .into()
     });
     assert!(app.exists(Role::Button.named(AppIconMsg::Logo)), "an icon-only button is named by its icon's message");
@@ -320,8 +321,8 @@ fn token_families_come_from_the_theme() {
     let app = Harness::rx(400.0, 200.0, |_| {
         with_recipe::<looks::Button>(Spaced, |_| {
             column()
-                .child(with_theme(|| Theme::light().with_space(SpaceToken::Xl, 40.0), |_| Button::new("Roomy").id(TokenIds::Roomy).into()))
-                .child(Button::new("Plain").id(TokenIds::Plain))
+                .child(with_theme(|| Theme::light().with_space(SpaceToken::Xl, 40.0), |_| Button::new(craft_ui::rx::Text::fixed("Roomy")).id(TokenIds::Roomy).into()))
+                .child(Button::new(craft_ui::rx::Text::fixed("Plain")).id(TokenIds::Plain))
                 .into()
         })
     });
@@ -333,7 +334,7 @@ fn token_families_come_from_the_theme() {
 /// script, not a stop for the program.
 #[test]
 fn a_script_input_on_a_missing_target_is_an_error() {
-    let mut app = Harness::rx(200.0, 100.0, |_| column().child("Here").into());
+    let mut app = Harness::rx(200.0, 100.0, |_| column().child(craft_ui::rx::Text::fixed("Here")).into());
     let reply = craft_ui::remote::respond(&mut app, "input scroll:#Nothing::There:24");
     assert!(reply.starts_with("error:"), "{reply}");
     assert!(craft_ui::remote::respond(&mut app, "input click:Not here").starts_with("error:"));

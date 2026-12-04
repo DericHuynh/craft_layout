@@ -1,6 +1,7 @@
 //! The developer-feedback workbook's "Rendering and resources" rows
 //! (sheet rows 71 to 80), each its row's "Suggested test" run headlessly;
 //! row 77 is in `developer_feedback.rs`. `FEEDBACK.md` lists every row.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::app::Wakeup;
 use craft_ui::events::MouseButton;
@@ -74,7 +75,7 @@ fn row73_74_a_still_window_sleeps_and_a_spinner_wakes_it_alone() {
     let spinning = HostCell::new(false);
     let s = spinning.clone();
     let mut web = WebApp::rx(400.0, 300.0, move |_| column()
-        .child("A still window")
+        .child(craft_ui::rx::Text::fixed("A still window"))
         .child(show(move |cx| s.get(cx), |_| div().id(Ids::Spinner).size_4().bg(rgb(0x2563eb))
             .style_with(|cx, st| st.visual_rotate(((craft_ui::rx::time(cx) / 1000.0) * 360.0) as f32 % 360.0)).into()))
         .into());
@@ -116,7 +117,7 @@ fn row75_wrapping_and_caret_follow_font_and_scale_changes() {
     let mut warm = WebApp::rx(400.0, 400.0, move |cx| {
         let v = cx.input(String::from(text_body));
         let s = s.clone();
-        column().w(px(180.0)).child(label(text_body).id(Ids::Text).style_with(move |cx, st| st.text_size(px(s.get(cx)))))
+        column().w(px(180.0)).child(label(craft_ui::rx::Text::data(text_body)).id(Ids::Text).style_with(move |cx, st| st.text_size(px(s.get(cx)))))
             .child(TextInput::new(v).id(Ids::Field)).into()
     });
     warm.frame(0.0);
@@ -130,7 +131,7 @@ fn row75_wrapping_and_caret_follow_font_and_scale_changes() {
     drop(warm);
     let mut fresh = WebApp::rx(400.0, 400.0, move |cx| {
         let v = cx.input(String::from(text_body));
-        column().w(px(180.0)).child(label(text_body).id(Ids::Text).text_size(px(20.0)))
+        column().w(px(180.0)).child(label(craft_ui::rx::Text::data(text_body)).id(Ids::Text).text_size(px(20.0)))
             .child(TextInput::new(v).id(Ids::Field)).into()
     });
     fresh.set_pixel_scale(2.0);
@@ -158,7 +159,7 @@ fn row76_sparse_and_structural_changes_measured_apart_and_checked() {
         column().child(each(move |cx| (0..200u32).filter(|i| f.get(cx).is_none_or(|m| i % m == 0)).collect::<Vec<_>>(), |i: &u32| *i, move |row| {
             let i = row.cx.ctx()[row.item];
             let b = b.clone();
-            craft_ui::rx::row().id(Ids::Row(i)).h(px(18.0)).gap_2().child(label(&format!("Row {i}")))
+            craft_ui::rx::row().id(Ids::Row(i)).h(px(18.0)).gap_2().child(label(craft_ui::rx::Text::data(&format!("Row {i}"))))
                 .child(text(move |cx| if i == 7 { format!("{}", b.get(cx)) } else { String::from("0") }).id(Ids::Badge(i))).into()
         })).into()
     });
@@ -188,10 +189,10 @@ fn row79_reduced_motion_reaches_menus_scrolling_and_transitions() {
         let wide = HostCell::new(false);
         let w = wide.clone();
         let mut web = WebApp::rx(400.0, 400.0, move |_| column()
-            .child(DropdownMenu::new().trigger(Button::new("Menu").id(Ids::Menu)).menu(|m| m.item("One", |_| {})))
+            .child(DropdownMenu::new().trigger(Button::new(craft_ui::rx::Text::fixed("Menu")).id(Ids::Menu)).menu(|m| m.item(craft_ui::rx::Text::fixed("One"), |_| {})))
             .child(div().id(Ids::Toggle).h(px(20.0)).bg(rgb(0x2563eb)).transition(craft_ui::motion::Props::TRANSFORM, craft_ui::motion::Motion::Slow)
                 .w(px(50.0)).style_with({ let w = w.clone(); move |cx, s| s.translate_x(if w.get(cx) { 250.0 } else { 0.0 }) }))
-            .child(column().id(Ids::Popup).h(px(200.0)).overflow_y_scroll().children((0..60).map(|i| column().h(px(30.0)).child(format!("Item {i}")))))
+            .child(column().id(Ids::Popup).h(px(200.0)).overflow_y_scroll().children((0..60).map(|i| column().h(px(30.0)).child(craft_ui::rx::Text::data(format!("Item {i}"))))))
             .into());
         web.frame(0.0);
         web.harness().click(Ids::Menu);
@@ -225,8 +226,8 @@ fn row80_a_translucent_popover_over_moving_content_stays_readable_and_cheap() {
         let open = cx.input(true);
         column().size_full()
             .child(div().id(Ids::Moving).h(px(120.0)).w(px(40.0)).bg(rgb(0x111827)).style_with(|cx, s| s.translate_x(((craft_ui::rx::time(cx) / 10.0) % 400.0) as f32)))
-            .child(Popover::new().open(open).trigger(Button::new("Info").id(Ids::Popup))
-                .content(|_| column().p(px(12.0)).bg(rgb(0xffffff).with_alpha(230.0 / 255.0)).shadow_lg().rounded(px(8.0)).child("Translucent, still readable").into()))
+            .child(Popover::new().open(open).trigger(Button::new(craft_ui::rx::Text::fixed("Info")).id(Ids::Popup))
+                .content(|_| column().p(px(12.0)).bg(rgb(0xffffff).with_alpha(230.0 / 255.0)).shadow_lg().rounded(px(8.0)).child(craft_ui::rx::Text::fixed("Translucent, still readable")).into()))
             .into()
     });
     web.frame(0.0);

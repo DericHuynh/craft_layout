@@ -1,6 +1,7 @@
 //! Claims about how craft_ui avoids the layout, styling and binding
 //! problems web engines are known for, each checked against the framework
 //! rather than taken on faith.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
@@ -179,7 +180,7 @@ fn edges_snap_to_device_pixels_at_fractional_scales() {
 /// re-laid out when a web font "arrives" (no font-swap layout shift).
 #[test]
 fn text_has_its_final_size_on_the_first_frame() {
-    let mut app = Harness::rx(400.0, 300.0, |_| column().child(column().id(Ids::T).child("Hello, world")).into());
+    let mut app = Harness::rx(400.0, 300.0, |_| column().child(column().id(Ids::T).child(craft_ui::rx::Text::fixed("Hello, world"))).into());
     let first = app.bounds(Ids::T);
     assert!(first.width > 0.0 && first.height > 0.0);
     app.advance(5000.0);
@@ -206,7 +207,7 @@ fn hover_restyles_only_the_hovered_element() {
 /// Switching the theme repaints everything once.
 #[test]
 fn a_theme_switch_repaints_the_whole_canvas() {
-    let mut app = Harness::rx(200.0, 100.0, |_| column().id(Ids::A).child("text").into());
+    let mut app = Harness::rx(200.0, 100.0, |_| column().id(Ids::A).child(craft_ui::rx::Text::fixed("text")).into());
     app.frame();
     craft_ui::theme::toggle_dark();
     assert!(app.frame().full);
@@ -231,7 +232,7 @@ fn sizes_include_padding_and_border() {
 fn a_long_word_stays_whole_unless_its_item_says_min_w_0() {
     for squeeze in [false, true] {
         let app = Harness::rx(400.0, 300.0, move |_| {
-            let t = column().id(Ids::T).child("Supercalifragilisticexpialidocious");
+            let t = column().id(Ids::T).child(craft_ui::rx::Text::fixed("Supercalifragilisticexpialidocious"));
             let t = if squeeze { t.min_w_0().overflow_hidden() } else { t };
             row().items_center().id(Ids::Row).w(px(100.0)).child(t).child(column().id(Ids::B).w_4().h_4()).into()
         });
@@ -249,8 +250,8 @@ fn a_long_word_stays_whole_unless_its_item_says_min_w_0() {
 fn text_in_a_row_wraps_to_fit() {
     let app = Harness::rx(400.0, 300.0, |_| {
         row().items_center().id(Ids::Row).w(px(100.0))
-            .child(column().id(Ids::A).child("alpha beta gamma"))
-            .child(column().id(Ids::B).child("delta epsilon zeta")).into()
+            .child(column().id(Ids::A).child(craft_ui::rx::Text::fixed("alpha beta gamma")))
+            .child(column().id(Ids::B).child(craft_ui::rx::Text::fixed("delta epsilon zeta"))).into()
     });
     let (a, b, row) = (app.bounds(Ids::A), app.bounds(Ids::B), app.bounds(Ids::Row));
     assert!(a.x + a.width <= b.x + 0.01 && b.x + b.width <= row.x + row.width + 0.01, "{a:?} {b:?} in {row:?}");
@@ -262,7 +263,7 @@ fn text_in_a_row_wraps_to_fit() {
 #[test]
 fn items_that_fit_keep_their_widths() {
     let app = Harness::rx(400.0, 300.0, |_| {
-        row().items_center().w(px(300.0)).child(column().id(Ids::A).w_8().h_4()).child(column().id(Ids::T).child("short")).child(column().id(Ids::C).w_16().h_4()).into()
+        row().items_center().w(px(300.0)).child(column().id(Ids::A).w_8().h_4()).child(column().id(Ids::T).child(craft_ui::rx::Text::fixed("short"))).child(column().id(Ids::C).w_16().h_4()).into()
     });
     assert_eq!(app.bounds(Ids::A).width, 32.0);
     assert_eq!(app.bounds(Ids::C).width, 64.0);
@@ -277,8 +278,8 @@ fn stretch_still_equalizes_widths_in_a_content_sized_column() {
     let app = Harness::rx(400.0, 300.0, |_| {
         row().items_center().child(
             column().id(Ids::Menu).items_stretch()
-                .child(column().id(Ids::One).bg(rgb(0xff0000)).child("A"))
-                .child(column().id(Ids::Two).bg(rgb(0x00ff00)).child("Much longer item")),
+                .child(column().id(Ids::One).bg(rgb(0xff0000)).child(craft_ui::rx::Text::fixed("A")))
+                .child(column().id(Ids::Two).bg(rgb(0x00ff00)).child(craft_ui::rx::Text::fixed("Much longer item"))),
         ).into()
     });
     let (one, two, menu) = (app.bounds(Ids::One), app.bounds(Ids::Two), app.bounds(Ids::Menu));
@@ -294,7 +295,7 @@ fn a_scrolling_list_takes_the_remaining_space_and_scrolls() {
     let mut app = Harness::rx(400.0, 300.0, |_| {
         column().h(px(200.0))
             .child(column().id(Ids::Header).h(px(40.0)))
-            .child(column().id(Ids::List).overflow_y_scroll().children((0..30).map(|i| column().h(px(20.0)).child(format!("row {i}"))))).into()
+            .child(column().id(Ids::List).overflow_y_scroll().children((0..30).map(|i| column().h(px(20.0)).child(craft_ui::rx::Text::data(format!("row {i}")))))).into()
     });
     assert_eq!(app.bounds(Ids::List).height, 160.0);
     let before = app.bounds("row 5").y;
@@ -312,7 +313,7 @@ fn rings(app: &Harness) -> usize {
 /// (focus-visible).
 #[test]
 fn keyboard_focus_shows_a_ring_and_pointer_focus_does_not() {
-    let mut app = Harness::rx(400.0, 300.0, |_| column().child(craft_ui::rx::button().id(Ids::B).w_16().h_8().child("Go")).into());
+    let mut app = Harness::rx(400.0, 300.0, |_| column().child(craft_ui::rx::button().id(Ids::B).w_16().h_8().child(craft_ui::rx::Text::fixed("Go"))).into());
     assert_eq!(rings(&app), 0);
     app.press(Key::Tab);
     assert_eq!(rings(&app), 1, "keyboard focus shows a ring");
@@ -372,7 +373,7 @@ fn z_index_orders_siblings_and_never_escapes_the_parent() {
 #[test]
 fn a_virtual_list_mounts_only_what_shows() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
-        let list = craft_ui::rx::virtual_list(cx, |_| 10_000, 20.0, |row| { let i = row.cx.ctx()[row.item]; column().h(px(20.0)).child(format!("item {i}")).into() }).id(Ids::List).h(px(200.0));
+        let list = craft_ui::rx::virtual_list(cx, |_| 10_000, 20.0, |row| { let i = row.cx.ctx()[row.item]; column().h(px(20.0)).child(craft_ui::rx::Text::data(format!("item {i}"))).into() }).id(Ids::List).h(px(200.0));
         column().h(px(200.0)).child(list).into()
     });
     let mounted = app.element_count();
@@ -395,7 +396,7 @@ fn a_virtual_list_keeps_the_visible_row_in_place() {
             let list = craft_ui::rx::virtual_list(cx, |_| 1000, 20.0, move |row| {
                 let i = row.cx.ctx()[row.item];
                 let tall_in = tall_in.clone();
-                column().style_with(move |cx, s| if tall_in.get(cx) && i < 50 { s.h(px(40.0)) } else { s.h(px(20.0)) }).child(format!("item {i}")).into()
+                column().style_with(move |cx, s| if tall_in.get(cx) && i < 50 { s.h(px(40.0)) } else { s.h(px(20.0)) }).child(craft_ui::rx::Text::data(format!("item {i}"))).into()
             }).id(Ids::List).h(px(200.0));
             column().h(px(200.0)).child(list).into()
         });
@@ -497,7 +498,7 @@ fn a_container_query_follows_the_element_s_width() {
 /// The inspector describes the element under a point and its ancestors.
 #[test]
 fn the_inspector_describes_an_element() {
-    let mut app = Harness::rx(300.0, 200.0, |_| column().id(Ids::Page).p_4().child(craft_ui::rx::button().id(Ids::Go).w_16().h_8().bg(rgb(0x2563eb)).child("Go")).into());
+    let mut app = Harness::rx(300.0, 200.0, |_| column().id(Ids::Page).p_4().child(craft_ui::rx::button().id(Ids::Go).w_16().h_8().bg(rgb(0x2563eb)).child(craft_ui::rx::Text::fixed("Go"))).into());
     app.hover(Ids::Go);
     let report = app.inspect(Ids::Go);
     for needle in ["Ids::Go", "Ids::Page", "bounds", "layout size", "style display", "hover true", "role button"] {

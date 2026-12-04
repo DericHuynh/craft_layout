@@ -112,8 +112,8 @@ impl<'b> Dialog<'b> {
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         Dialog { open: open.into_binding(), title: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, id: None, style: StyleRefinement::default() }
     }
-    pub fn title(mut self, text: &str) -> Self { self.title = Some(String::from(text)); self }
-    pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into().into_words()); self }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into().into_words()); self }
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
     pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
     pub fn width(mut self, width: f32) -> Self { self.width = width; self }
@@ -157,8 +157,8 @@ impl<'b> From<Dialog<'b>> for View<'b> {
             crate::rx::presence(move |cx| cx[open], motion, move |cx, shown| {
                 let mut header = div().gap_1p5();
                 if close_button { header = header.pr_6(); }
-                if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(label(t))); }
-                if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(label(d))); }
+                if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(plain(t))); }
+                if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(plain(d))); }
                 use crate::components::Edge;
                 let mut panel = div().role(role).gap_4().p_6().look(surface);
                 panel = match sheet {
@@ -167,7 +167,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     Some((_, size)) => panel.h(crate::style::px(size)),
                 };
                 panel = panel.child(header);
-                if let Some(t) = title { panel = panel.aria_label(t); }
+                if let Some(t) = title { panel = panel.aria_label(crate::rx::Text::resolved(t)); }
                 if let Some(content) = content {
                     // A sheet's body takes the height between header and
                     // footer; a dialog's is its content's.
@@ -176,7 +176,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 }
                 if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
                 if close_button {
-                    let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label("Close").focusable().cursor_pointer()
+                    let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::rx::Text::resolved("Close")).focusable().cursor_pointer()
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
                         .on_click(move |cx| close(cx.ctx(), CloseReason::CloseButton));
@@ -329,8 +329,8 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         AlertVariant::Error => (colors.danger, IconName::CircleX),
     };
     let mut body = div().gap_1().text_sm();
-    if let Some(title) = &n.title { body = body.child(div().font_semibold().child(label(title))); }
-    body = body.child(div().text_color(colors.muted_foreground).child(label(&n.message)));
+    if let Some(title) = &n.title { body = body.child(div().font_semibold().child(plain(title))); }
+    body = body.child(div().text_color(colors.muted_foreground).child(plain(&n.message)));
     // Named by its id if it has one, else by its key.
     let part = match n.id { Some(id) => crate::components::ToastId::Named(id), None => crate::components::ToastId::Auto(key) };
     crate::rx::row().part(part).items_start().gap_3().p_4().role(Role::Alert)
@@ -339,7 +339,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
         .child(div().pt_0p5().text_color(color).child(crate::rx::icon(icon)))
         .item(body, |it| it.flex_1())
-        .child(Button::new(&crate::strings::text(&crate::strings::KitMessage::Close)).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx.ctx(), key)))
+        .child(Button::new(crate::rx::Text::resolved(&crate::strings::text(&crate::strings::KitMessage::Close))).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx.ctx(), key)))
         .into()
 }
 
@@ -355,8 +355,8 @@ impl<'b> Sheet<'b> {
     }
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
     pub fn size(mut self, size: f32) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size } self }
-    pub fn title(self, text: &str) -> Self { Sheet(self.0.title(text)) }
-    pub fn description(self, text: &str) -> Self { Sheet(self.0.description(text)) }
+    pub fn title(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.title(text)) }
+    pub fn description(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.description(text)) }
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
     /// See [`Dialog::on_close_request`].
@@ -438,9 +438,9 @@ impl<'b> AlertDialog<'b> {
         dialog.role = Role::AlertDialog;
         AlertDialog { dialog, open, ok: None, cancel: None, danger: false, on_ok: None, on_cancel: None }
     }
-    pub fn title(mut self, text: &str) -> Self { self.dialog = self.dialog.title(text); self }
-    pub fn description(mut self, text: &str) -> Self { self.dialog = self.dialog.description(text); self }
-    pub fn ok_text(mut self, text: &str) -> Self { self.ok = Some(String::from(text)); self }
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.title(text); self }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.description(text); self }
+    pub fn ok_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.ok = Some(text.into().into_words()); self }
     pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.dialog = self.dialog.entrance(entrance); self }
     /// The OK button in the danger color (a deletion).
     pub fn danger(mut self) -> Self { self.danger = true; self }
@@ -479,13 +479,13 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
             let (on_cancel, cancel_scope) = (on_cancel.clone(), scope.clone());
             let cancel_button = match &cancel {
                 Some(None) => None,
-                Some(Some(text)) => Some(Button::new(text)),
+                Some(Some(text)) => Some(Button::new(crate::rx::Text::resolved(text))),
                 None => Some(Button::message(crate::strings::KitMessage::Cancel)),
             }.map(|b| b.outline().on_click(move |cx| {
                 if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx.ctx(), s, |cx| f(cx)); }
                 cx[open] = false;
             }));
-            let mut confirm = match &ok { Some(text) => Button::new(text), None => Button::message(crate::strings::KitMessage::Ok) };
+            let mut confirm = match &ok { Some(text) => Button::new(crate::rx::Text::resolved(text)), None => Button::message(crate::strings::KitMessage::Ok) };
             confirm = if danger { confirm.danger() } else { confirm.primary() };
             let scope = scope.clone();
             let confirm = confirm.on_click(move |cx| {

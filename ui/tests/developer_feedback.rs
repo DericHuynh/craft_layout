@@ -8,6 +8,7 @@
 //! A value the test changes from outside the app is a [`HostCell`]; a value
 //! it reads back is shown under an id (`Value`) or mirrored into a shared
 //! cell by an effect.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::Popover;
@@ -53,9 +54,9 @@ fn row30_an_anchored_button_stays_anchored_through_resize_and_relabel() {
 #[test]
 fn row31_a_flexible_child_between_fixed_and_content_sized_siblings() {
     let mut app = Harness::rx(300.0, 400.0, |_| {
-        let key = |k: &'static str| button().w(px(60.0)).h(px(40.0)).child(k);
+        let key = |k: &'static str| button().w(px(60.0)).h(px(40.0)).child(craft_ui::rx::Text::data(k));
         column().size_full()
-            .child(row().id(Ids::Header).h(px(40.0)).child("Calculator"))
+            .child(row().id(Ids::Header).h(px(40.0)).child(craft_ui::rx::Text::fixed("Calculator")))
             .item(column().id(Ids::Plot).bg(rgb(0xdbeafe)), |it| it.flex_1())
             .child(column().id(Ids::Keypad).child(row().child(key("7")).child(key("8")).child(key("9"))).child(row().child(key("4")).child(key("5")).child(key("6"))))
             .into()
@@ -77,10 +78,10 @@ fn row32_a_content_sized_popup_does_not_jump_after_it_opens() {
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let open = cx.input(false);
         column().p(px(20.0))
-            .child(button().id(Ids::Open).child("Options").on_click(move |cx| cx[open] = true))
+            .child(button().id(Ids::Open).child(craft_ui::rx::Text::fixed("Options")).on_click(move |cx| cx[open] = true))
             .child(show(move |cx| cx[open], |_| portal(column().id(Ids::Menu).p(px(8.0)).bg(rgb(0xffffff))
-                .child("An unusually long first option label that sets the width")
-                .child("Short"))))
+                .child(craft_ui::rx::Text::fixed("An unusually long first option label that sets the width"))
+                .child(craft_ui::rx::Text::fixed("Short")))))
             .into()
     });
     app.click(Ids::Open);
@@ -158,7 +159,7 @@ fn row24_a_conditional_panel_does_not_shift_its_siblings_state() {
     let shown = HostCell::new(false);
     let s = shown.clone();
     let mut app = Harness::rx(400.0, 300.0, move |_| column()
-        .child(show(move |cx| s.get(cx), |_| column().child("Panel").into()))
+        .child(show(move |cx| s.get(cx), |_| column().child(craft_ui::rx::Text::fixed("Panel")).into()))
         .child(view(|cx| counter(cx, 0)))
         .child(view(|cx| counter(cx, 1)))
         .into());
@@ -203,7 +204,7 @@ fn field(initial: &str, beside: bool) -> WebApp {
     let mut web = WebApp::rx(400.0, 200.0, move |cx| {
         let value = cx.input(initial);
         let mut r = row().child(TextInput::new(value).id(Ids::Field));
-        if beside { r = r.child(button().id(Ids::Other).child("Next")); }
+        if beside { r = r.child(button().id(Ids::Other).child(craft_ui::rx::Text::fixed("Next"))); }
         column().child(r).child(text(move |cx| cx[value].clone()).id(Ids::Value)).into()
     });
     web.frame(0.0);
@@ -263,7 +264,7 @@ fn row56_escape_closes_the_menu_and_the_draft_continues() {
         cx.effect(move |cx| cx[value].ends_with('@'), move |cx, at| if at { cx[open] = true });
         column()
             .child(Popover::new().open(open).trigger(TextInput::new(value).id(Ids::Field))
-                .content(|_| column().id(Ids::Menu).child("@ada").child("@grace").into()))
+                .content(|_| column().id(Ids::Menu).child(craft_ui::rx::Text::fixed("@ada")).child(craft_ui::rx::Text::fixed("@grace")).into()))
             .child(text(move |cx| format!("{}|{}", cx[value], cx[open])).id(Ids::Value))
             .into()
     });
@@ -287,8 +288,8 @@ fn row77_a_hundred_thousand_rows_materialize_only_what_shows() {
         let list = rx::virtual_list(cx, |_| 100_000, 24.0, |row| {
             let i = row.cx.ctx()[row.item];
             rx::row().h(px(24.0))
-                .child(column().w(px(120.0)).child(label(&format!("Row {i}"))))
-                .child(column().w(px(120.0)).child(label(&format!("{:.2}", i as f64 * 1.5))))
+                .child(column().w(px(120.0)).child(label(craft_ui::rx::Text::data(&format!("Row {i}")))))
+                .child(column().w(px(120.0)).child(label(craft_ui::rx::Text::data(&format!("{:.2}", i as f64 * 1.5)))))
                 .into()
         }).id(Ids::List).h(px(400.0));
         column().h(px(400.0)).child(list).into()
@@ -307,7 +308,7 @@ fn row88_controls_are_found_by_role_and_name() {
     let saved = Rc::new(Cell::new(false));
     let s = saved.clone();
     let mut app = Harness::rx(400.0, 200.0, move |_| row()
-        .child(button().id(Ids::Save).child("Save").on_click(move |_| s.set(true)))
+        .child(button().id(Ids::Save).child(craft_ui::rx::Text::fixed("Save")).on_click(move |_| s.set(true)))
         .child(button().id(Ids::Other).w(px(24.0)).h(px(24.0)))
         .into());
     app.click(Role::Button.labeled("Save"));
@@ -321,10 +322,10 @@ fn row88_controls_are_found_by_role_and_name() {
 #[test]
 fn row50_static_content_is_exposed_in_reading_order() {
     let app = Harness::rx(400.0, 300.0, |_| column()
-        .child(label("Welcome").text_xl())
-        .child("Your trial ends in three days.")
-        .child(button().child("Upgrade"))
-        .child("Questions? Write to support.")
+        .child(label(craft_ui::rx::Text::fixed("Welcome")).text_xl())
+        .child(craft_ui::rx::Text::fixed("Your trial ends in three days."))
+        .child(button().child(craft_ui::rx::Text::fixed("Upgrade")))
+        .child(craft_ui::rx::Text::fixed("Questions? Write to support."))
         .into());
     let names: Vec<String> = app.accessibility().into_iter().map(|n| n.name).filter(|n| !n.is_empty()).collect();
     let order = ["Welcome", "Your trial ends in three days.", "Upgrade", "Questions? Write to support."];
@@ -338,7 +339,7 @@ fn row50_static_content_is_exposed_in_reading_order() {
 #[test]
 fn row83_the_inspector_names_the_clipping_ancestor() {
     let app = Harness::rx(400.0, 300.0, |_| column().id(Ids::Panel).w(px(100.0)).h(px(40.0)).overflow_hidden()
-        .child(column().id(Ids::Anchored).w(px(300.0)).h(px(20.0)).child("Clipped content that runs past its panel")).into());
+        .child(column().id(Ids::Anchored).w(px(300.0)).h(px(20.0)).child(craft_ui::rx::Text::fixed("Clipped content that runs past its panel"))).into());
     let report = app.inspect(Ids::Anchored);
     assert!(report.contains("Panel") && report.contains("clip true"), "the report shows the clipping ancestor: {report}");
 }

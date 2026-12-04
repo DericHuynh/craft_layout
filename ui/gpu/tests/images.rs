@@ -3,6 +3,7 @@
 //! as it is) and row 72 ("Let controls coexist with GPU or media surfaces":
 //! a video under a menu, as frames the app uploads and as a texture another
 //! renderer fills, which is drawn with no copy).
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::image;
 use craft_ui::rx::components::{Button, DropdownMenu};
@@ -75,7 +76,7 @@ fn row72_a_video_under_a_menu_updates_alone_and_stays_under_it() {
     let (vw, vh) = (64u32, 36u32);
     let video = image::add(vw, vh, frame(vw, vh, [200, 0, 0]));
     let mut app = WebApp::rx(400.0, 300.0, move |_| column().size_full()
-        .child(DropdownMenu::new().id(Ids::Menu).trigger(Button::new("Playback")).menu(|m| m.item("Speed", |_| {}).item("Quality", |_| {}).item("Subtitles", |_| {})))
+        .child(DropdownMenu::new().id(Ids::Menu).trigger(Button::new(craft_ui::rx::Text::fixed("Playback"))).menu(|m| m.item(craft_ui::rx::Text::fixed("Speed"), |_| {}).item(craft_ui::rx::Text::fixed("Quality"), |_| {}).item(craft_ui::rx::Text::fixed("Subtitles"), |_| {})))
         .child(div().id(Ids::Video).image(video).w(px(400.0)).h(px(225.0)))
         .into());
     app.frame(0.0);

@@ -2787,6 +2787,7 @@ impl Graph {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // English written in place (`Text::fixed`) in tests.
 mod tests {
 
     /// The ids this file names.
@@ -2813,13 +2814,13 @@ mod tests {
         column()
             .p_2()
             .gap_2()
-            .child(column().id(Ids::Title).h_8().child("Rows"))
+            .child(column().id(Ids::Title).h_8().child(crate::rx::Text::fixed("Rows")))
             .child(
                 column()
                     .id(Ids::List)
                     .h_64()
                     .overflow_y_scroll()
-                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(label(&alloc::format!("Row {i}"))).on_click(|_| {}))),
+                    .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(crate::rx::plain(&alloc::format!("Row {i}"))).on_click(|_| {}))),
             )
             .into()
     }
@@ -2857,7 +2858,7 @@ mod tests {
             let inner = cx.derive(move |cx| i.get(cx));
             column().text_color(rgb(0x112233)).child(show(move |cx| sh.get(cx), move |_| {
                 column().id(Ids::D(0)).style_with(move |cx, s| match cx[inner] { Some(c) => s.text_color(rgb(c)), None => s })
-                    .child(column().child(label("deep").id(Ids::D(1))))
+                    .child(column().child(crate::rx::plain("deep").id(Ids::D(1))))
                     .into()
             })).into()
         });
@@ -2956,7 +2957,7 @@ mod tests {
             m.update(|c| *c += 1);
             column()
                 .children((0..50).map(|i| column().id(Ids::D(i as u32)).on_click(move |cx| cx[n] = i).child(text(move |cx| alloc::format!("{}", cx[n])))))
-                .child(show(move |cx| cx[n] > 1, |_| column().child("shown").into()))
+                .child(show(move |cx| cx[n] > 1, |_| column().child(crate::rx::Text::fixed("shown")).into()))
                 .into()
         });
         assert!(h.element_count() > 100);
@@ -3002,7 +3003,7 @@ mod tests {
             .overflow_y_scroll()
             .child(each(move |cx| (0..c.get(cx)).collect::<alloc::vec::Vec<_>>(), |i: &usize| *i, |row| {
                 let i = row.cx.ctx()[row.item];
-                column().h_6().child(label(&alloc::format!("Row {i}"))).into()
+                column().h_6().child(crate::rx::plain(&alloc::format!("Row {i}"))).into()
             }))
             .into());
         let state = |h: &mut Harness| {

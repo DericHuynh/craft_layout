@@ -1,6 +1,7 @@
 //! Phase I, fonts: families and stacks (`font_family`, `font`,
 //! `font_mono`), platform fonts through a font source, and OpenType
 //! features (`tabular_nums`, `slashed_zero`).
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::text::FontFeature;
@@ -12,8 +13,8 @@ impl Names<kind::Id> for Ids {}
 /// The widths of two texts set alike, and their first glyph ids.
 fn pair(a: &'static str, b: &'static str, style: for<'b> fn(Element<'b>) -> Element<'b>) -> ((f32, u32), (f32, u32)) {
     let app = Harness::rx(800.0, 200.0, move |_| column().items_start()
-        .child(style(column().id(Ids::A)).child(a))
-        .child(style(column().id(Ids::B)).child(b))
+        .child(style(column().id(Ids::A)).child(craft_ui::rx::Text::data(a)))
+        .child(style(column().id(Ids::B)).child(craft_ui::rx::Text::data(b)))
         .into());
     let scene = app.paint();
     let first = |i: usize| scene.glyphs.get(i).id;
@@ -33,8 +34,8 @@ fn tabular_figures_are_one_width() {
 fn features_inherit_and_turn_off_below() {
     // Set on a parent, read by the text two levels down.
     let app = Harness::rx(400.0, 100.0, |_| column().items_start().font_feature(FontFeature::TabularNums)
-        .child(column().child(column().id(Ids::A).child("1111")))
-        .child(column().child(column().id(Ids::B).child("0000")))
+        .child(column().child(column().id(Ids::A).child(craft_ui::rx::Text::fixed("1111"))))
+        .child(column().child(column().id(Ids::B).child(craft_ui::rx::Text::fixed("0000"))))
         .into());
     let (ones, zeros) = (app.bounds(Ids::A).width, app.bounds(Ids::B).width);
     assert!((ones - zeros).abs() < 0.01, "inherited tabular figures: {ones} vs {zeros}");
@@ -56,12 +57,12 @@ fn stacks_fall_through_to_platform_fonts() {
     };
     let mono: &'static str = Box::leak(format!("No Such Font, {mono}").into_boxed_str());
     let app = Harness::rx(800.0, 200.0, move |_| column().items_start()
-        .child(column().id(Ids::A).font_family(mono).child("iiii"))
-        .child(column().id(Ids::B).font_family(mono).child("WWWW"))
+        .child(column().id(Ids::A).font_family(mono).child(craft_ui::rx::Text::fixed("iiii")))
+        .child(column().id(Ids::B).font_family(mono).child(craft_ui::rx::Text::fixed("WWWW")))
         .into());
     let (i, w) = (app.bounds(Ids::A).width, app.bounds(Ids::B).width);
     assert!((i - w).abs() < 0.01, "monospaced: {i} vs {w}");
-    let app = Harness::rx(800.0, 200.0, |_| column().items_start().child(column().id(Ids::A).child("iiii")).child(column().id(Ids::B).child("WWWW")).into());
+    let app = Harness::rx(800.0, 200.0, |_| column().items_start().child(column().id(Ids::A).child(craft_ui::rx::Text::fixed("iiii"))).child(column().id(Ids::B).child(craft_ui::rx::Text::fixed("WWWW"))).into());
     assert!(app.bounds(Ids::B).width > app.bounds(Ids::A).width * 1.5, "Inter is proportional");
 }
 
@@ -77,7 +78,7 @@ craft_ui::messages! {
 /// characters (U+2068, U+2069) to show, read aloud or copy.
 #[test]
 fn inserted_values_are_isolated_without_isolation_characters() {
-    let colon = Harness::rx(200.0, 100.0, |_| column().child(":").into()).paint().glyphs.get(0).id;
+    let colon = Harness::rx(200.0, 100.0, |_| column().child(craft_ui::rx::Text::fixed(":")).into()).paint().glyphs.get(0).id;
     let app = Harness::rx(600.0, 100.0, |_| column().items_start().child(msg(NoteMsg::Replied("שלום".into())).id(Ids::A)).into());
     let text = app.text(Ids::A);
     assert_eq!(text, "שלום: 5 new");

@@ -1,5 +1,6 @@
 //! Solid 2.0's newer primitives on `craft_ui::rx`: a row's index, `repeat`,
 //! the `errored` boundary, `on_settled`, and actions with optimistic values.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
@@ -60,7 +61,7 @@ fn repeat_makes_rows_by_position() {
     let (c, b) = (count.clone(), built.clone());
     let mut app = Harness::rx(300.0, 300.0, move |_| {
         let (c, b) = (c.clone(), b.clone());
-        row().child(repeat(move |cx| c.get(cx), move |_, i| { b.set(b.get() + 1); label("*").id(Ids::Star(i)).into() })).into()
+        row().child(repeat(move |cx| c.get(cx), move |_, i| { b.set(b.get() + 1); label(craft_ui::rx::Text::fixed("*")).id(Ids::Star(i)).into() })).into()
     });
     assert!(app.exists(Ids::Star(2)) && !app.exists(Ids::Star(3)));
     assert_eq!(built.get(), 3);
@@ -88,7 +89,7 @@ fn errored_shows_a_failure_and_recovers() {
             |Row { item, .. }| text(move |cx| cx[item].clone()).id(Ids::Shown).into(),
             move |Row { item, .. }| column()
                 .child(text(move |cx| format!("failed: {}", cx[item])).id(Ids::Fail))
-                .child(Button::new("retry").id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
+                .child(Button::new(craft_ui::rx::Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
                 .into(),
         )).into()
     });
@@ -134,7 +135,7 @@ fn an_action_shows_its_optimistic_value_until_the_reload_lands() {
         cx.effect(move |cx| cx[shown].len(), move |_, n| log.borrow_mut().push(n));
         column()
             .child(text(move |cx| cx[shown].len().to_string()).id(Ids::Count))
-            .child(Button::new("add").id(Ids::Add).on_click(move |cx| {
+            .child(Button::new(craft_ui::rx::Text::fixed("add")).id(Ids::Add).on_click(move |cx| {
                 let srv = srv.clone();
                 cx.action(move |cx| {
                     let mut next = cx.ctx()[shown].clone();

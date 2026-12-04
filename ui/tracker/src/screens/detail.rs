@@ -1,5 +1,6 @@
 //! One issue: its title, fields, description and comments, all editable,
 //! and a button that opens it in a window of its own.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Comment, Data, Issue, Priority, Status, Store, back};
 use crate::screens::issues::person_name;
@@ -12,7 +13,7 @@ use craft_ui::rx::components::TextInput;
 use craft_ui::window::open_window;
 
 pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>, data: Data, id: u32) -> View<'b> {
-    if cx.ctx().get(store.issues, &id).is_none() { return label("No such issue").into() }
+    if cx.ctx().get(store.issues, &id).is_none() { return label(craft_ui::rx::Text::fixed("No such issue")).into() }
     // The issue itself, and its title, as places the inputs bind to.
     let entry: &'b Entry<'b, u32, Issue> = cx.alloc(Entry::new(store.issues, id));
     let title = cx.alloc(lens(entry, |i: &Issue| &i.title, |i: &mut Issue| &mut i.title));
@@ -24,10 +25,10 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
         .gap_4()
         .max_w(px(760.0))
         .child(row().gap_2().items_center()
-            .child(Button::new("Back").ghost().compact().on_click(move |cx| back(cx, store)))
+            .child(Button::new(craft_ui::rx::Text::fixed("Back")).ghost().compact().on_click(move |cx| back(cx, store)))
             .child(text(move |cx| cx.get(store.projects, &cx[entry].project).map(|p| format!("{}-{id}", p.key)).unwrap_or_default()).text_sm().text_color(ColorToken::MutedForeground))
             .item(div(), |it| it.flex_1())
-            .child(Button::new("Open in window").outline().id(Ids::OpenWindow).on_click(move |_| {
+            .child(Button::new(craft_ui::rx::Text::fixed("Open in window")).outline().id(Ids::OpenWindow).on_click(move |_| {
                 // The window reads the same shared records: live.
                 let data = data.clone();
                 open_window(&format!("Issue #{id}"), (480.0, 360.0), move |cx| window_view(cx, data, id));
@@ -35,41 +36,41 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
         .child(show(move |cx| !cx[editing], move |_| {
             row().gap_2().items_center()
                 .item(text(move |cx| cx[entry].title.clone()).id(Ids::DetailTitle).text_2xl().font_bold(), |it| it.flex_1())
-                .child(Button::new("Edit").ghost().id(Ids::EditTitle).on_click(move |cx| cx[editing] = true))
+                .child(Button::new(craft_ui::rx::Text::fixed("Edit")).ghost().id(Ids::EditTitle).on_click(move |cx| cx[editing] = true))
                 .into()
         }))
         .child(show(move |cx| cx[editing], move |_| {
             // Bound to the issue's title: every keystroke edits it.
             row().gap_2()
                 .item(column().child(TextInput::new(title).id(Ids::EditTitle).on_submit(move |cx| finish(cx, entry, editing, toasts))), |it| it.flex_1())
-                .child(Button::new("Done").primary().id(Ids::SaveTitle).on_click(move |cx| finish(cx, entry, editing, toasts)))
+                .child(Button::new(craft_ui::rx::Text::fixed("Done")).primary().id(Ids::SaveTitle).on_click(move |cx| finish(cx, entry, editing, toasts)))
                 .into()
         }))
         .child(grid().grid_cols(3).gap_4()
             .child(field("Status", Select::new(Binding::split(move |cx| Some(cx[entry].status), move |cx, s| if let Some(s) = s { cx[entry].status = s })).items(Status::ALL).id(Ids::DetailStatus)))
             .child(field("Priority", Select::new(Binding::split(move |cx| Some(cx[entry].priority), move |cx, p| if let Some(p) = p { cx[entry].priority = p })).items(Priority::ALL).id(Ids::DetailPriority)))
-            .child(field("Assignee", Select::labeled(Binding::split(move |cx| cx[entry].assignee, move |cx, a| cx[entry].assignee = a), move |cx, id| person_name(cx, store, id)).items(people).placeholder("Unassigned").id(Ids::DetailAssignee))))
+            .child(field("Assignee", Select::labeled(Binding::split(move |cx| cx[entry].assignee, move |cx, a| cx[entry].assignee = a), move |cx, id| person_name(cx, store, id)).items(people).placeholder(craft_ui::rx::Text::fixed("Unassigned")).id(Ids::DetailAssignee))))
         .child(text(move |cx| cx[entry].description.clone()).text_color(ColorToken::MutedForeground))
-        .child(label("Comments").font_semibold())
+        .child(label(craft_ui::rx::Text::fixed("Comments")).font_semibold())
         .each(move |cx| 0..cx[entry].comments.len(), |i| *i, move |Row { cx, item, .. }| {
             let at = cx[item];
             let comment = move |cx: &Ctx| cx[entry].comments.get(at).cloned();
             let author = move |cx: &Ctx| comment(cx).and_then(|c| cx.get(store.people, &c.author).map(|p| p.name.clone())).unwrap_or_default();
             row().id(Ids::Comment(at as u32)).gap_3()
-                .child(Avatar::new().name(&author(cx.ctx())))
+                .child(Avatar::new().name(craft_ui::rx::Text::data(&author(cx.ctx()))))
                 .child(column()
                     .child(text(move |cx| author(cx)).text_sm().font_semibold())
                     .child(text(move |cx| comment(cx).map(|c| c.text).unwrap_or_default())))
                 .into()
         })
         .child(row().gap_2()
-            .item(column().child(TextInput::new(draft).placeholder("Add a comment").id(Ids::CommentDraft).on_submit(move |cx| add_comment(cx, store, entry, draft))), |it| it.flex_1())
-            .child(Button::new("Comment").id(Ids::AddComment).disabled(move |cx| cx[draft].trim().is_empty()).on_click(move |cx| add_comment(cx, store, entry, draft))))
+            .item(column().child(TextInput::new(draft).placeholder(craft_ui::rx::Text::fixed("Add a comment")).id(Ids::CommentDraft).on_submit(move |cx| add_comment(cx, store, entry, draft))), |it| it.flex_1())
+            .child(Button::new(craft_ui::rx::Text::fixed("Comment")).id(Ids::AddComment).disabled(move |cx| cx[draft].trim().is_empty()).on_click(move |cx| add_comment(cx, store, entry, draft))))
         .into()
 }
 
 fn field<'b>(name: &str, control: impl IntoView<'b>) -> Element<'b> {
-    column().gap_1().child(label(name).text_sm().text_color(ColorToken::MutedForeground)).child(control)
+    column().gap_1().child(label(craft_ui::rx::Text::data(name)).text_sm().text_color(ColorToken::MutedForeground)).child(control)
 }
 
 /// Leave editing; an emptied title gets its old one back.
@@ -94,7 +95,7 @@ fn add_comment(cx: &mut Ui<'_>, store: &Store<'_>, entry: &Entry<'_, u32, Issue>
 /// edits made in the main window.
 fn window_view<'b>(cx: &mut Ui<'b>, data: Data, id: u32) -> View<'b> {
     let issues = cx.shared(&data.issues);
-    if cx.ctx().get(issues, &id).is_none() { return label("No such issue").into() }
+    if cx.ctx().get(issues, &id).is_none() { return label(craft_ui::rx::Text::fixed("No such issue")).into() }
     let entry: &'b Entry<'b, u32, Issue> = cx.alloc(Entry::new(issues, id));
     column().p_6().gap_3()
         .child(text(move |cx| cx[entry].title.clone()).id(Ids::DetailTitle).text_xl().font_bold())

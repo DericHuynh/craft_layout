@@ -22,14 +22,16 @@ use crate::rx::{IntoView, Sub};
 /// ```
 ///
 /// ```compile_fail
-/// use craft_ui::rx::components::Button;
-/// let _ = Button::new("Save").with_size("large");
+/// use craft_ui::rx::{Text, components::Button};
+/// # #[allow(deprecated)]
+/// let _ = Button::new(Text::fixed("Save")).with_size("large");
 /// ```
 ///
 /// ```
-/// use craft_ui::rx::components::Button;
+/// use craft_ui::rx::{Text, components::Button};
 /// use craft_ui::components::Size;
-/// let _ = Button::new("Save").with_size(Size::Large);
+/// # #[allow(deprecated)]
+/// let _ = Button::new(Text::fixed("Save")).with_size(Size::Large);
 /// ```
 pub struct Button<'b> {
     label: String,
@@ -67,15 +69,21 @@ impl Styled for Button<'_> {
 
 impl<'b> Button<'b> {
     #[track_caller]
-    pub fn new(label: &str) -> Self {
-        Button { made_at: core::panic::Location::caller(), label: String::from(label), message: None, icon: None, caret: false, tooltip: None, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self {
+        Button { made_at: core::panic::Location::caller(), label: label.into().into_words(), message: None, icon: None, caret: false, tooltip: None, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
     }
+    /// A button with no words yet: one whose label follows cells
+    /// ([`label_with`](Self::label_with)), or an icon named by its
+    /// tooltip. An icon button with a fixed name is
+    /// [`icon_only`](Self::icon_only).
+    #[track_caller]
+    pub fn blank() -> Self { Button::new(crate::rx::Text::resolved("")) }
     /// A button labelled by a message: `Button::message(TasksMsg::Add)`;
     /// found by the message's key in any locale.
     /// Its tooltip is the message's, when it has one.
     #[track_caller]
     pub fn message(message: impl crate::name::Message) -> Self {
-        let mut b = Button::new("");
+        let mut b = Button::blank();
         b.tooltip = crate::strings::part(&message, crate::strings::MessagePart::Tooltip);
         b.message = Some(crate::rx::msg(message).into());
         b
@@ -84,7 +92,7 @@ impl<'b> Button<'b> {
     /// tooltip (`Button::icon_only(IconName::Undo, EditMsg::Undo)`).
     #[track_caller]
     pub fn icon_only(icon: impl crate::components::IconKey, message: impl crate::name::Message) -> Self {
-        let mut b = Button::new("").icon(icon);
+        let mut b = Button::blank().icon(icon);
         b.tooltip = Some(crate::strings::text(&message));
         b
     }
@@ -101,7 +109,7 @@ impl<'b> Button<'b> {
     /// A chevron after the label: the button opens a menu.
     pub fn dropdown_caret(mut self) -> Self { self.caret = true; self }
     /// A tooltip, shown after the hover delay; an icon button's name.
-    pub fn tooltip(mut self, text: &str) -> Self { self.tooltip = Some(String::from(text)); self }
+    pub fn tooltip(mut self, text: impl Into<crate::rx::Text>) -> Self { self.tooltip = Some(text.into().into_words()); self }
     /// Named as a part of the component around it (`<id> / part`).
     pub fn part(mut self, part: crate::name::Part) -> Self { self.part = Some(part); self }
     /// Fills `slot` with a handle to the mounted button (to focus it).
@@ -153,12 +161,12 @@ impl<'b> From<Button<'b>> for View<'b> {
             // The label keeps to one line, as the old button's.
             if let Some(message) = message { root = root.child(div().text_no_wrap().child(message)); }
             else if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
-            else if !text.is_empty() { root = root.child(div().text_no_wrap().child(label(&text))); }
+            else if !text.is_empty() { root = root.child(div().text_no_wrap().child(plain(&text))); }
             if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
             // An icon button always has a name: its tooltip's, else its icon's.
             match (icon_only, &tooltip, icon_name) {
-                (true, Some(tip), _) => root = root.aria_label(tip),
-                (true, None, Some((name, key))) => { root = root.aria_label(&crate::strings::strip_isolates(&name).0); root.semantics_part().label_message = key; }
+                (true, Some(tip), _) => root = root.aria_label(crate::rx::Text::resolved(tip)),
+                (true, None, Some((name, key))) => { root = root.aria_label(crate::rx::Text::resolved(&crate::strings::strip_isolates(&name).0)); root.semantics_part().label_message = key; }
                 _ => {}
             }
             root.style.refine(&style);
@@ -169,7 +177,7 @@ impl<'b> From<Button<'b>> for View<'b> {
                 root = root.on_click_event(move |cx, event| if !off(cx.cx()) { click(cx, event) });
             }
             match tooltip {
-                Some(tip) => with_tooltip(root, &tip),
+                Some(tip) => with_tooltip(root, crate::rx::Text::resolved(&tip)),
                 None => root.into(),
             }
         })
@@ -182,8 +190,8 @@ impl<'b> From<Button<'b>> for View<'b> {
 pub struct Toggle<'b> { button: Button<'b>, checked: super::Binding<'b, bool> }
 
 impl<'b> Toggle<'b> {
-    pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self { Toggle { button: Button::new("").ghost(), checked: checked.into_binding() } }
-    pub fn label(mut self, text: &str) -> Self { self.button.label = String::from(text); self }
+    pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self { Toggle { button: Button::blank().ghost(), checked: checked.into_binding() } }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.button.label = text.into().into_words(); self }
     pub fn message(mut self, message: impl crate::name::Message) -> Self { self.button.message = Some(crate::rx::msg(message).into()); self }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
     pub fn outline(mut self) -> Self { self.button.outline = true; self }

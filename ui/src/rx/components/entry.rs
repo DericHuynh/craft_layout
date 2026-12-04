@@ -38,7 +38,7 @@ impl<'b> Rating<'b> {
     /// The color of chosen stars (the theme's yellow unless set).
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
     /// Its accessible name ("Your rating").
-    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
 }
 
 impl<'b> From<Rating<'b>> for View<'b> {
@@ -79,7 +79,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
                     put(cx, next);
                     event.stop_propagation();
                 });
-            if let Some(label) = label { root = root.aria_label(&label); }
+            if let Some(label) = label { root = root.aria_label(crate::rx::Text::resolved(&label)); }
             for star in 1..=max {
                 let on = move |cx: &Ctx| cx[value] >= star || cx[hovered] >= star;
                 let chosen = move |cx: &Ctx| cx[value] >= star;
@@ -105,8 +105,8 @@ impl<'b> From<Rating<'b>> for View<'b> {
 pub struct Step { title: String, description: Option<String>, icon: Option<crate::components::IconName>, disabled: bool }
 
 impl Step {
-    pub fn new(title: &str) -> Self { Step { title: String::from(title), description: None, icon: None, disabled: false } }
-    pub fn description(mut self, text: &str) -> Self { self.description = Some(String::from(text)); self }
+    pub fn new(title: impl Into<crate::rx::Text>) -> Self { Step { title: title.into().into_words(), description: None, icon: None, disabled: false } }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into().into_words()); self }
     /// Shown in its marker instead of its number.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
     /// It cannot be chosen.
@@ -171,12 +171,12 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                             |_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::px(14.0)).into()).into_view(),
                     })
                     .child(if step.icon.is_none() {
-                        crate::rx::show(move |cx| phase(cx) != StepPhase::Done, move |_| crate::rx::label(&alloc::format!("{}", at + 1)).into()).into_view()
+                        crate::rx::show(move |cx| phase(cx) != StepPhase::Done, move |_| crate::rx::plain(&alloc::format!("{}", at + 1)).into()).into_view()
                     } else { View::empty() });
-                let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(label(&step.title)));
-                if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(label(d))); }
+                let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(plain(&step.title)));
+                if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(plain(d))); }
                 let mut button = crate::rx::row().role(Role::Button).focusable().look(&look(StepperPart::Step, StepPhase::Next))
-                    .aria_label(&step.title)
+                    .aria_label(crate::rx::Text::resolved(&step.title))
                     .state(State::Selected, move |cx| phase(cx) == StepPhase::Current)
                     .child(marker).child(text);
                 let when_disabled: &'b StyleRefinement = cx.alloc(look(StepperPart::Step, StepPhase::Next).disabled);
@@ -241,7 +241,7 @@ impl<'b> OtpInput<'b> {
     /// Runs with the code when its last digit is typed or pasted.
     pub fn on_complete(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.complete = Some(Box::new(f)); self }
     /// Its accessible name ("Verification code").
-    pub fn label(mut self, text: &str) -> Self { self.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into().into_words()); self }
 }
 
 /// The digits of `text`, at most `length`: ASCII and full-width digits.
@@ -276,7 +276,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
                 if cx[draft] != clean { cx[draft] = clean; }
             });
             let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field);
-            input = input.label(&name.clone().unwrap_or_else(|| crate::strings::text(&crate::strings::KitMessage::OneTimeCode)));
+            input = input.label(crate::rx::Text::resolved(&name.clone().unwrap_or_else(|| crate::strings::text(&crate::strings::KitMessage::OneTimeCode))));
             let mut cells = crate::rx::row().look(&look(OtpPart::Root))
                 .on_focus_within(move |cx, on| cx[focused] = on)
                 .on_mouse_down(crate::events::MouseButton::Left, move |cx, _| if let Some(el) = cx[field] { el.focus() });

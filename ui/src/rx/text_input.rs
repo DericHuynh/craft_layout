@@ -56,14 +56,14 @@ impl<'b> TextInput<'b> {
         let value = value.into_binding();
         TextInput { build: Box::new(move |cx, options| { let value = cx.place(value); field(cx, value, options) }), options: Options::default() }
     }
-    pub fn placeholder(mut self, text: &str) -> Self { self.options.placeholder = String::from(text); self }
+    pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into().into_words(); self }
     /// Its accessible name (else the placeholder's).
-    pub fn label(mut self, text: &str) -> Self { self.options.label = Some(String::from(text)); self }
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.label = Some(text.into().into_words()); self }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
     /// A hint assistive technology reads after the field's name, on the
     /// field itself (its format, what it is for).
-    pub fn description(mut self, text: &str) -> Self { self.options.description = Some(String::from(text)); self }
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.description = Some(text.into().into_words()); self }
     /// Where the caret is (a byte offset into the text), kept where the app
     /// says: the app reads it (a status bar's "Col 12"), or writes it to
     /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
@@ -377,16 +377,16 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .child(div().text_no_wrap().min_h(px(20.0)).node_ref(text_ref).bounds(text_bounds).child(text(shown)))
         .overlay(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
-            .child(super::label(&options.placeholder)), |at| at.left(px(0.0)).top(px(0.0)))
+            .child(super::plain(&options.placeholder)), |at| at.left(px(0.0)).top(px(0.0)))
         .overlay(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && !read_only, caret_place(cx)) {
             (true, Some((x, y, h))) => at(s.h(px(h)), x, y),
             _ => s.invisible().h(px(0.0)),
         }), |at| at);
-    if let Some(name) = name { root = root.aria_label(&name); }
+    if let Some(name) = name { root = root.aria_label(crate::rx::Text::resolved(&name)); }
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.
     let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));
-    if let Some(hint) = hint { root = root.aria_description(&hint); }
+    if let Some(hint) = hint { root = root.aria_description(crate::rx::Text::resolved(&hint)); }
     if let Some(slot) = options.node_ref { root = root.node_ref(slot); }
     root = root.scroll_offset(scroll).bounds(field_bounds);
     root.scrolling_part().scroll = Some((true, false));
@@ -424,8 +424,8 @@ fn caret_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>
 
 /// Text to select with the pointer and copy, not to edit, after the kit's
 /// `selectable_text`.
-pub fn selectable_text<'b>(content: &str) -> View<'b> {
-    let content = String::from(content);
+pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) -> View<'b> {
+    let content = content.into().into_words();
     super::view(move |cx| {
         let value = cx.input(content);
         field(cx, value, Options { read_only: true, ..Options::default() })

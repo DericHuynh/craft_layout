@@ -222,7 +222,7 @@ fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: &'b Cells<'b>) {
 
 fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
     use rx::components::{Button, Separator, Toggle, Toolbar};
-    Toolbar::new().label(&t(M::Settings))
+    Toolbar::new().label(M::Settings)
         .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).message(M::Sidebar).id(Nb::Sidebar))
         .child(Separator::vertical())
         .child(Toggle::new(nb.editor.wrap).message(M::Wrap).id(Nb::Wrap))
@@ -272,7 +272,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
     });
     rx::div().p_3().gap_2().border_r_1().border_color(colors().border)
         .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
-        .child(TextInput::new(nb.view.search).placeholder(&t(M::Search)).label(&t(M::Search)).id(Nb::Search))
+        .child(TextInput::new(nb.view.search).placeholder(M::Search).label(M::Search).id(Nb::Search))
         .child(rx::div().gap_1().child(list)
             .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
                 let q = cx[nb.view.search].to_lowercase();
@@ -300,8 +300,8 @@ fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
             if body.is_empty() { t(M::Empty) } else { body }
         });
         rx::div().gap_3()
-            .child(TextInput::new(note.title).placeholder(&t(M::Untitled)).label(&t(M::NoteTitle)).id(Nb::Title))
-            .child(TextInput::new(note.body).placeholder(&t(M::Empty)).label(&t(M::NoteBody)).id(Nb::Body))
+            .child(TextInput::new(note.title).placeholder(M::Untitled).label(M::NoteTitle).id(Nb::Title))
+            .child(TextInput::new(note.body).placeholder(M::Empty).label(M::NoteBody).id(Nb::Body))
             // One line scrolls sideways; wrapped, it fits the width.
             .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
                 .style_with(move |cx, s| {
@@ -344,7 +344,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
 
 fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
     use rx::components::{Dialog, Slider, Switch};
-    Dialog::new(nb.view.settings).title(&t(M::Settings)).description(&t(M::SettingsNote))
+    Dialog::new(nb.view.settings).title(M::Settings).description(M::SettingsNote)
         .content(move |_| rx::div().gap_4()
             .child(Switch::new(nb.editor.spellcheck).message(M::Spellcheck))
             .child(Switch::new(nb.sync.online).message(M::Online).id(Nb::Online))

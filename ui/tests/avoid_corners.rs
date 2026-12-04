@@ -2,6 +2,7 @@
 //! element keeps its children off its corners, and a content-sized one
 //! grows just enough to hold them. Every frame is checked against a full
 //! repaint.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
@@ -15,7 +16,7 @@ fn a_rounded_card_keeps_its_content_off_its_corners() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
         column().gap(px(10.0))
             .child(column().id(Ids::Card).w(px(200.0)).h(px(100.0)).rounded(px(24.0)).p(px(2.0)).bg(rgb(0x1e293b)).avoid_corners()
-                .child(column().id(Ids::Content).size_full().bg(rgb(0x38bdf8)).child("Content")))
+                .child(column().id(Ids::Content).size_full().bg(rgb(0x38bdf8)).child(craft_ui::rx::Text::fixed("Content"))))
             .child(row().child(row().id(Ids::Hug).rounded(px(24.0)).p(px(2.0)).bg(rgb(0x1e293b)).avoid_corners()
                 .child(column().id(Ids::Inner).w(px(100.0)).h(px(40.0)).bg(rgb(0xf472b6)))))
             .into()
@@ -47,9 +48,9 @@ impl Names<kind::Id> for Rows {}
 fn only_the_end_rows_of_a_rounded_list_clear_its_corners() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
         column().w(px(220.0)).h(px(140.0)).rounded(px(28.0)).p(px(2.0)).gap(px(6.0)).bg(rgb(0x1e293b)).avoid_corners_by_item()
-            .child(column().id(Rows::First).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child("First"))
-            .child(column().id(Rows::Middle).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child("Middle"))
-            .child(column().id(Rows::Last).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child("Last"))
+            .child(column().id(Rows::First).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child(craft_ui::rx::Text::fixed("First")))
+            .child(column().id(Rows::Middle).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child(craft_ui::rx::Text::fixed("Middle")))
+            .child(column().id(Rows::Last).w_full().h(px(24.0)).bg(rgb(0x38bdf8)).child(craft_ui::rx::Text::fixed("Last")))
             .into()
     });
     app.check_frames();

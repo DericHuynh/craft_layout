@@ -1,5 +1,6 @@
 //! The gallery drawn on the GPU, against the same frames drawn by the 2D
 //! canvas renderer's model: pixels that must match do.
+#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::web::WebApp;
 use craft_ui_gpu::{Gpu, save_png};
@@ -112,7 +113,7 @@ fn a_layer_matches_its_members_drawn_translucent() {
         let (box_bg, ink) = if layered { (rgb(0x0ea5e9), rgb(0x111827)) } else { (rgb(0x0ea5e9).with_alpha(128.0 / 255.0), rgb(0x111827).with_alpha(128.0 / 255.0)) };
         let row = row().items_center().gap(px(9.0)).items_center()
             .child(column().w(px(37.0)).h(px(21.0)).rounded_full().bg(box_bg))
-            .child(column().text_color(ink).child(label("Managed by your organization")));
+            .child(column().text_color(ink).child(label(craft_ui::rx::Text::fixed("Managed by your organization"))));
         let row = if layered { row.opacity(128.0 / 255.0) } else { row };
         column().size_full().bg(rgb(0xffffff)).pt(px(13.0)).pl(px(17.0)).child(row).into()
     }

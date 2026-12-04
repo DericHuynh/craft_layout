@@ -8,7 +8,7 @@ const WORDS: &str = "Text that follows a shape takes each line's width from the 
 
 fn ink(shaped: bool) -> (Bounds, Bounds) {
     let mut app = WebApp::rx(400.0, 400.0, move |_| {
-        let el = label(WORDS).w(px(240.0)).h(px(240.0)).p(px(8.0)).rounded_full().bg(rgb(0xfde68a));
+        let el = label(craft_ui::rx::Text::data(WORDS)).w(px(240.0)).h(px(240.0)).p(px(8.0)).rounded_full().bg(rgb(0xfde68a));
         column().child(if shaped { el.follow_shape() } else { el }).into()
     });
     app.check_frames();
@@ -37,7 +37,7 @@ const SALE: &str = "Summer sale: half price";
 fn a_round_stickers_words_are_centred_inside_it() {
     let sticker = |centred: bool| {
         let mut app = WebApp::rx(300.0, 300.0, move |_| {
-            let el = label(SALE).w(px(140.0)).h(px(140.0)).p(px(4.0)).rounded_full().text_center().bg(rgb(0xdc2626)).text_color(rgb(0xffffff));
+            let el = label(craft_ui::rx::Text::data(SALE)).w(px(140.0)).h(px(140.0)).p(px(4.0)).rounded_full().text_center().bg(rgb(0xdc2626)).text_color(rgb(0xffffff));
             column().p(px(16.0)).child(if centred { el.follow_shape_center() } else { el.follow_shape() }).into()
         });
         app.check_frames();
@@ -61,7 +61,7 @@ const LONG: &str = "Summer sale: everything half price this weekend only, in eve
 fn text_too_long_for_its_shape_ends_inside_it_with_an_ellipsis() {
     let ink = |cut: bool| {
         let mut app = WebApp::rx(300.0, 300.0, move |_| {
-            let el = label(LONG).w(px(120.0)).h(px(120.0)).p(px(4.0)).rounded_full().text_center().follow_shape_center().bg(rgb(0xdc2626)).text_color(rgb(0xffffff));
+            let el = label(craft_ui::rx::Text::data(LONG)).w(px(120.0)).h(px(120.0)).p(px(4.0)).rounded_full().text_center().follow_shape_center().bg(rgb(0xdc2626)).text_color(rgb(0xffffff));
             column().p(px(16.0)).child(if cut { el.text_ellipsis() } else { el }).into()
         });
         app.check_frames();
