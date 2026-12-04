@@ -306,3 +306,23 @@ fn collection_operations_follow_their_entries() {
     assert_eq!(app.text(Ids::Range(5)), "Ada,Ada,Linus");
     assert_eq!(app.text(Ids::Range(6)), "a b c");
 }
+
+/// Words read from a cell by reference: shown as data, following writes
+/// to that field, with no copy at the call.
+#[test]
+fn text_of_shows_words_borrowed_from_a_cell() {
+    craft_reactive::model! { #[derive(Clone, PartialEq, Debug)] pub struct Note: NoteCells { pub title: String, pub done: bool } }
+    let mut app = Harness::rx(300.0, 100.0, |cx| {
+        let note = cx.model(Note { title: "Draft".into(), done: false });
+        column()
+            .child(text_of(move |cx| &cx[note.title]).id(Ids::Range(1)))
+            .child(Button::new(Text::fixed("Rename")).id(Ids::More).on_click(move |cx| cx[note.title].push_str(" 2")))
+            .child(Button::new(Text::fixed("Finish")).id(Ids::Add).on_click(move |cx| cx[note.done] = true))
+            .into()
+    });
+    assert_eq!(app.text(Ids::Range(1)), "Draft");
+    app.click(Ids::More);
+    assert_eq!(app.text(Ids::Range(1)), "Draft 2");
+    app.click(Ids::Add);
+    assert_eq!(app.text(Ids::Range(1)), "Draft 2");
+}

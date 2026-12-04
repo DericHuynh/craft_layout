@@ -9,6 +9,13 @@ use super::*;
 
 pub type TextFn<'b> = Box<dyn Fn(&Ctx) -> super::Text + 'b>;
 
+/// A text element's words: a rule that builds them ([`text`]), or one
+/// that reads the user's words by reference ([`text_of`]).
+pub(crate) enum TextRule<'b> {
+    Built(TextFn<'b>),
+    Borrowed(Box<dyn for<'a> Fn(&'a Ctx) -> &'a str + 'b>),
+}
+
 /// What a component returns.
 pub struct View<'b>(pub(crate) Inner<'b>);
 
@@ -86,7 +93,7 @@ pub struct Element<'b> {
     /// by the graph only while the inspector records sites.
     pub(crate) made_at: &'static core::panic::Location<'static>,
     /// A text element's text ([`text`]).
-    pub(crate) text: Option<TextFn<'b>>,
+    pub(crate) text: Option<TextRule<'b>>,
     /// Properties eased when they change, and over what.
     pub(crate) transition: Option<(crate::motion::Props, crate::motion::Motion)>,
     /// The app's own states (`Names<kind::State>`) by bit, and when each is on.
@@ -353,7 +360,18 @@ pub fn icon<'b>(key: impl crate::components::IconKey) -> Element<'b> {
 pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx) -> T + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;
-    element.text = Some(Box::new(move |cx| f(cx).into()));
+    element.text = Some(TextRule::Built(Box::new(move |cx| f(cx).into())));
+    element
+}
+
+/// The user's words, read from cells by reference (`text_of(move |cx|
+/// &cx[issue.title])`): data, as `Text::data`, with no copy written at
+/// the call. The element keeps one buffer it rewrites when the words
+/// change, and copies it into the drawn text only then.
+pub fn text_of<'b>(f: impl for<'a> Fn(&'a Ctx) -> &'a str + 'b) -> Element<'b> {
+    let mut element = div();
+    element.kind = NodeKind::Text;
+    element.text = Some(TextRule::Borrowed(Box::new(f)));
     element
 }
 

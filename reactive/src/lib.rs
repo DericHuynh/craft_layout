@@ -670,6 +670,27 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
     }
 }
 
+/// A derived cell whose rule edits its value in place and says whether it
+/// changed ([`Cx::derive_in_place`]).
+struct ComputeInPlace<'s, T, F> {
+    cell: Derived<'s, T>,
+    f: F,
+}
+
+impl<'s, 'env, T: Clone, F: Fn(&Cx<'s, 'env>, &mut T) -> bool> Recompute<'s, 'env> for ComputeInPlace<'s, T, F> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // SAFETY: as in `Compute::recompute`: the cell is computing, so no
+        // shared reference to its value is alive (S4).
+        let value = unsafe { &mut *self.cell.value.get() };
+        let pending = cx.graph.borrow().runs.last().is_some_and(|run| run.hold & Hold::PENDING != 0);
+        if !pending { return if (self.f)(cx, value) { ALL } else { 0 }; }
+        // A pending run edits a copy, which `store` swaps in, keeping the
+        // final value for reads outside rules.
+        let mut next = value.clone();
+        if (self.f)(cx, &mut next) { cx.store(value, next); ALL } else { 0 }
+    }
+}
+
 /// An effect's compute: always counts as changed, and leaves its result
 /// for the effect's `apply`.
 /// Pops a cell off the debug path (`Graph::path`) as its refresh ends,
@@ -2100,6 +2121,24 @@ impl<'s, 'env> Cx<'s, 'env> {
         let rule: *const (dyn Recompute<'s, 'env> + 's) = compute;
         self.graph.get_mut().set_kind(id, Kind::Derived(rule));
         // SAFETY: as in `state`; the cell lives inside its rule's allocation.
+        unsafe { &(*compute).cell }
+    }
+
+    /// A derived cell whose rule edits its value in place, starting from
+    /// `init`, and returns whether it changed: a reader re-runs only then.
+    /// For a value worth keeping between runs (a string rewritten into its
+    /// own buffer, a list updated where it differs) instead of built anew
+    /// and compared.
+    #[track_caller]
+    pub fn derive_in_place<T: Clone + 's>(&mut self, init: T, f: impl Fn(&Cx<'s, 'env>, &mut T) -> bool + 's) -> &'s Derived<'s, T> {
+        let id = self.add_node(Kind::Input);
+        self.graph.get_mut().note_made(id, core::panic::Location::caller());
+        let mut value = init;
+        self.run_tracked(id, || f(self, &mut value));
+        let compute = self.alloc(ComputeInPlace { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, f });
+        let rule: *const (dyn Recompute<'s, 'env> + 's) = compute;
+        self.graph.get_mut().set_kind(id, Kind::Derived(rule));
+        // SAFETY: as in `derive`.
         unsafe { &(*compute).cell }
     }
 

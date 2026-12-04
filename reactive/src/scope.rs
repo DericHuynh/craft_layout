@@ -444,6 +444,24 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &(*compute).cell }
     }
 
+    /// A derived cell edited in place, owned by this scope
+    /// ([`Cx::derive_in_place`]).
+    #[track_caller]
+    pub fn derive_in_place<T: Clone + 'b>(&mut self, init: T, f: impl Fn(&Cx<'s, 'env>, &mut T) -> bool + 'b) -> &'b Derived<'s, T> {
+        let id = self.cx.add_node(Kind::Input);
+        self.cx.graph.get_mut().note_made(id, core::panic::Location::caller());
+        self.rec().nodes.push(id);
+        let mut value = init;
+        self.cx.run_tracked(id, || f(&self.cx, &mut value));
+        let compute = self.keep(crate::ComputeInPlace { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, f });
+        let rule: *const (dyn Recompute<'s, 'env> + 'b) = compute;
+        // SAFETY: as in `derive`.
+        let rule: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(rule) };
+        self.cx.graph.get_mut().set_kind(id, Kind::Derived(rule));
+        // SAFETY: as in `input`.
+        unsafe { &(*compute).cell }
+    }
+
     /// A derived cell you may also write, owned by this scope
     /// ([`Cx::writable`]).
     #[track_caller]

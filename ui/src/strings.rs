@@ -126,7 +126,7 @@ pub fn right_to_left(language: &str) -> bool {
 /// ```
 #[macro_export]
 macro_rules! language_pack {
-    ($(#[$meta:meta])* $vis:vis $name:ident = $first:ident $(, $rest:ident)* $(,)?) => {
+    ($(#[$meta:meta])* $vis:vis $name:ident = $first:path $(, $rest:path)* $(,)?) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, Default)]
         $vis struct $name;
@@ -140,10 +140,10 @@ macro_rules! language_pack {
             }
         }
     };
-    (@nest $children:ident; $one:ident) => {
+    (@nest $children:ident; $one:path) => {
         $crate::env::refine($crate::env::Messages::<<$one as $crate::strings::Translation>::Message>::KEY, $one, $children)
     };
-    (@nest $children:ident; $one:ident, $($rest:ident),+) => {
+    (@nest $children:ident; $one:path, $($rest:path),+) => {
         $crate::env::refine($crate::env::Messages::<<$one as $crate::strings::Translation>::Message>::KEY, $one, move |_| $crate::language_pack!(@nest $children; $($rest),+))
     };
 }
@@ -1296,6 +1296,8 @@ macro_rules! translations {
             }
 
             fn part(&self, message: &$msg, part: $crate::strings::MessagePart) -> ::core::option::Option<$crate::__private::String> {
+                // Unused when no entry has a part of its own.
+                let _ = &part;
                 $crate::__translations!(@part message; part; $lang, $name; []; $($entries)*)
             }
 
@@ -1496,7 +1498,7 @@ macro_rules! message_root {
 }
 
 crate::messages! {
-/// Every word the kit shows. A translation matches
+/// Every word the kit shows; in German, [`KitGerman`]. A translation matches
 /// [`KitMessage::as_exhaustive`] to be told when the kit adds one.
 pub enum KitMessage in kit_message_views {
     Close => "Close",
@@ -1580,3 +1582,5 @@ pub enum KitMessage in kit_message_views {
     OneTimeCode => "One-time code",
 }
 }
+
+pub use crate::kit_german::KitGerman;

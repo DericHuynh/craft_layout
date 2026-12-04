@@ -3652,6 +3652,34 @@ mod chart {
 
     fn bars() -> Chart<'static, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
 
+    /// A chart over a selection of a collection: its bars are the entries
+    /// the selection keeps, following writes.
+    #[test]
+    fn a_chart_follows_a_selection_of_a_collection() {
+        let mut app = Harness::rx(500.0, 400.0, |cx| {
+            let months = cx.keyed::<u32, (&'static str, f32)>();
+            for (i, m) in MONTHS.into_iter().enumerate() { cx.insert(months, i as u32, m); }
+            let big = cx.filter(months, |_, m| m.1 > 20.0);
+            column()
+                .child(Button::new(Text::fixed("Grow")).on_click(move |cx| { cx.insert(months, 0, ("Jan", 50.0)); }))
+                .child(div().w(px(400.0)).h(px(240.0)).child(Chart::bar(rows(big), |_, r| Text::data(r.0), |r| r.1).label(Text::fixed("Sales")).id(Ids::Area)))
+                .into()
+        });
+        // The first band's row, as its tooltip reads it.
+        let first = |app: &mut Harness, bands: f32| {
+            let b = app.bounds(Ids::Area);
+            app.hover(Target::Point(b.x + 44.0 + (400.0 - 44.0 - 8.0) / bands * 0.5, b.y + 100.0));
+            let texts = app.texts();
+            app.hover(Target::Point(b.x + 2.0, b.y + 300.0));
+            texts
+        };
+        let shown = first(&mut app, 3.0);
+        assert!(shown.iter().any(|t| t == "Feb"), "Jan is left out: {shown:?}");
+        app.click("Grow");
+        let shown = first(&mut app, 4.0);
+        assert!(shown.iter().any(|t| t == "Jan"), "an entry the selection now keeps: {shown:?}");
+    }
+
     /// `test_plot_hover_readers` and `the_tooltip_reads_the_painted_bar_frame`:
     /// the row under the pointer shows in a tooltip, and leaving hides it.
     #[test]

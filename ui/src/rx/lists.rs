@@ -248,6 +248,16 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
     fn keys(&self, cx: &Ctx) -> Vec<K> { self.groups.keys_in(cx, &self.group) }
 }
 
+/// A collection or a selection's values, in its order, as a rule a chart
+/// (or anything taking rows) reads: `Chart::bar(rows(open), ..)`. It
+/// reads each shown key, so the chart follows the entries shown.
+pub fn rows<'b, K: Ord + Clone + 'static, V: Clone + 'static>(shown: impl Shown<'b, K, V> + 'b) -> impl Fn(&Ctx) -> Vec<V> + 'b {
+    move |cx| {
+        let source = shown.source();
+        shown.keys(cx).iter().filter_map(|key| cx.get(source, key).cloned()).collect()
+    }
+}
+
 impl<'b> Ui<'b> {
     /// A collection this scope owns: a cell per key ([`for_each_in`](super::for_each_in)).
     pub fn keyed<K: Ord + Clone + 'static, V: 'static>(&mut self) -> &'b Keyed<'static, K, V> { self.0.keyed() }

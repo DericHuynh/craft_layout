@@ -119,7 +119,12 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if graph::recording_sites() {
                 graph::with(|graph| graph.tools.made_at.insert(el, made_at));
             }
-            if let Some(f) = text {
+            let (built, borrowed) = match text {
+                Some(super::element::TextRule::Built(f)) => (Some(f), None),
+                Some(super::element::TextRule::Borrowed(f)) => (None, Some(f)),
+                None => (None, None),
+            };
+            if let Some(f) = built {
                 // Run where it was built: a message is in the subtree's
                 // strings, a run's color in its theme, each time it runs.
                 let f = super::context::rule(f);
@@ -149,6 +154,23 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                         }
                         extra.text_origin = Some(origin);
                     });
+                });
+            }
+            if let Some(f) = borrowed {
+                // The words in one buffer, rewritten where they changed, and
+                // a count of changes: the effect compares the count, so the
+                // words are copied once a change, into the drawn text.
+                let words = cx.derive_in_place((0u64, String::new()), move |cx, (changes, buffer): &mut (u64, String)| {
+                    let now = f(cx);
+                    if buffer == now { return false; }
+                    buffer.clear();
+                    buffer.push_str(now);
+                    *changes += 1;
+                    true
+                });
+                cx.effect(move |cx| cx[words].0, move |cx, _| {
+                    graph::send(Command::Text(el, ElementText::Owned(cx[words].1.clone())));
+                    graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().text_origin = Some(super::words::TextOrigin::Data); });
                 });
             }
             if names.iter().any(Option::is_some) {

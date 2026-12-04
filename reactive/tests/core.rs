@@ -278,3 +278,29 @@ fn matches_a_from_scratch_reference() {
         });
     }
 }
+
+/// A cell edited in place: its readers re-run only when the rule says it
+/// changed, and its value keeps its buffer between runs.
+#[test]
+fn a_cell_edited_in_place_keeps_its_buffer() {
+    use std::cell::Cell;
+    let runs = Cell::new(0);
+    craft_reactive::root(|cx| {
+        let name = cx.input(String::from("Ada"));
+        let shown = cx.derive_in_place(String::with_capacity(64), move |cx, out: &mut String| {
+            let now = cx[name].as_str();
+            if out == now { return false; }
+            out.clear();
+            out.push_str(now);
+            true
+        });
+        let reader = cx.derive(|cx| { runs.set(runs.get() + 1); cx[shown].len() });
+        assert_eq!((cx[reader], runs.get()), (3, 1));
+        let buffer = cx[shown].as_ptr();
+        cx[name] = String::from("Grace");
+        assert_eq!((cx[reader], runs.get()), (5, 2));
+        assert_eq!(cx[shown].as_ptr(), buffer, "the same buffer, rewritten");
+        cx[name] = String::from("Grace");
+        assert_eq!((cx[reader], runs.get()), (5, 2), "unchanged: the reader stays");
+    });
+}

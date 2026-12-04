@@ -74,7 +74,7 @@ craft_ui::translations! { pub GermanPrio for Prio as "de" {
 
 // One language's translations, provided together (and checked at compile
 // time to be one language).
-craft_ui::language_pack! { pub German = GermanMsg, GermanPrio }
+craft_ui::language_pack! { pub German = GermanMsg, GermanPrio, craft_ui::strings::KitGerman }
 
 // --- Names and actions --------------------------------------------------------
 
@@ -208,7 +208,8 @@ impl<'b> Tracker<'b> {
     fn list(self) -> impl IntoView<'b> {
         column().gap_1().child(for_each_in(self.shown).row(move |row| {
             let issue = row.cx.entry(self.issues, *row.item.key());
-            text(move |cx| Text::data(cx[issue.title].clone()))
+            // The user's words, read by reference: no copy at the call.
+            text_of(move |cx| &cx[issue.title])
                 .px_2().rounded_md().when(State::Hover, |s| s.bg(ColorToken::Accent)).into()
         }))
     }
@@ -285,8 +286,8 @@ fn main() {
     assert_eq!(german.text(Ids::Count), "3 offen");
     assert!(german.exists("Tracker"));
     assert!(german.exists("Dringend"));
-    // None of the app's message types was shown in English there (leave
-    // out GermanPrio and Prio is reported, with a warning).
-    assert!(craft_ui::strings::untranslated().iter().all(|u| !u.is::<Msg>() && !u.is::<Prio>()), "{:?}", craft_ui::strings::untranslated());
+    // Nothing was shown in English there, the kit's own words included
+    // (leave out GermanPrio and Prio is reported, with a warning).
+    assert!(craft_ui::strings::untranslated().is_empty(), "{:?}", craft_ui::strings::untranslated());
     println!("review: every check passed");
 }
