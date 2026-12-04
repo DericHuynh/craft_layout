@@ -10,7 +10,7 @@
 //!   the languages a user asks for: `de-CH`, then `de`, then English, each
 //!   answering the messages it has.
 //! - **The formatting region** is a part of its own, inherited like the
-//!   others ([`with_region`], [`Scope::provide_region`], [`set_region`] for
+//!   others ([`env::provide`](crate::env::provide), [`env::set`](crate::env::set) for
 //!   the host's): the numbers, dates and lists inside a message are written
 //!   its way. An English interface used in Germany shows English words and
 //!   German dates.
@@ -200,7 +200,7 @@ pub fn ordinal(language: &Language, quantity: impl Into<Quantity>) -> PluralCate
 /// The region a scope provides for what is under it.
 struct RegionPart(Language);
 
-/// The value `rx::with_region` provides.
+/// The value `env::provide(env::Region, ..)` provides.
 pub(crate) fn rx_region(region: Language) -> impl core::any::Any { RegionPart(region) }
 
 crate::local::ui_local! {
@@ -210,14 +210,14 @@ crate::local::ui_local! {
 /// The region numbers, dates and lists are written for where no scope
 /// provides one: a host sets it from the platform (the browser's language,
 /// the system's formats).
-pub fn set_region(region: Language) {
+pub(crate) fn set_region(region: Language) {
     HOST_REGION.with(|cell| *cell.borrow_mut() = Some(region));
     // What formats numbers, dates and lists runs again.
     crate::rx::env::changed(crate::rx::env::Env::Region);
 }
 
 /// The formatting region where this runs: the nearest one a scope provides
-/// ([`with_region`]), else the host's ([`set_region`]), else English.
+/// ([`env::provide`](crate::env::provide)), else the host's ([`env::set`](crate::env::set)), else English.
 pub fn region() -> Language {
     crate::rx::with_context::<RegionPart, _>(|part| part.0.clone())
         .or_else(|| HOST_REGION.with(|cell| cell.borrow().clone()))

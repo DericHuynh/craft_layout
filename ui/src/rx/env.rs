@@ -12,13 +12,13 @@ use super::*;
 /// A value the host changes under the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Env {
-    /// A preference was chosen (`condition::choose_pref`).
+    /// A preference was chosen (`env::Pref`).
     Prefs,
     /// A `HostCell` was set.
     Host,
-    /// The window's theme (`theme::set_theme`).
+    /// The window's theme (`env::set(env::Theme, ..)`).
     Theme,
-    /// The formatting region (`intl::set_region`).
+    /// The formatting region (`env::set(env::Region, ..)`).
     Region,
     /// The locale, the layout defaults or reduced motion.
     Settings,

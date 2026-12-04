@@ -5,7 +5,7 @@
 //! falls back to a terminal, so resolving always ends.
 //!
 //! Layout rules resolve over the element tree (`Graph::layout_rules`); the
-//! design parts resolve over the view's scopes: each provider is a [`Node`]
+//! design parts resolve over the view's scopes: each provider is a `Node`
 //! that knows, when it is installed, its resolved value and the nearest
 //! offering node and design scope above it, so a read takes the nearest
 //! provider and nothing walks.
@@ -18,14 +18,14 @@ use crate::alloc_prelude::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Terminal<R> {
     /// What the root holds: for layout, craft's built-in rules unless the app
-    /// injects others (`set_layout_defaults`).
+    /// injects others (`env::set(env::Layout, ..)`).
     Root,
     /// These rules.
     Value(R),
 }
 
 /// Which node up the tree an element inherits its rules from. Lookups match
-/// elements and `with_layout` scopes, never the window: reaching the top,
+/// elements and layout scopes (`env::provide(env::Layout, ..)`), never the window: reaching the top,
 /// the `Inherit` fallback applies.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lookup {
@@ -33,10 +33,10 @@ pub enum Lookup {
     /// parents).
     Parent,
     /// The nearest node that offers its rules: an element that offers them,
-    /// or a `with_layout` scope (scopes always do). At a scope's edge the
+    /// or a layout scope (`env::provide(env::Layout, ..)`) (scopes always do). At a scope's edge the
     /// scope is nearest, so entering a scope replaces what was passed down.
     Offering,
-    /// The nearest enclosing `with_layout` scope, past every element edit.
+    /// The nearest enclosing layout scope (`env::provide(env::Layout, ..)`), past every element edit.
     Scope,
 }
 

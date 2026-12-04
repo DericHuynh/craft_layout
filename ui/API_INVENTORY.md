@@ -60,9 +60,9 @@ Items: 27 struct, 9 trait, 3 function, 2 constant, 1 type_alias, 1 enum, 1 macro
 
 ## `craft_ui`
 
-Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
+Items: 232 function, 213 struct, 114 enum, 39 trait, 24 constant, 14 type_alias, 6 macro, 1 static.
 
-657 items at 822 paths; 0 reachable at more than one path outside the prelude.
+643 items at 798 paths; 0 reachable at more than one path outside the prelude.
 
 ### `craft_ui`
 
@@ -130,9 +130,7 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 
 - **enum** `Fact` — variants: Overflowing, Wrapped, FirstInLine, LastInLine, Line; methods (2): into_exhaustive, as_exhaustive; implements: From *(also: `craft_ui::prelude::Fact`)*
 - **enum** `Pref` — variants: Dark, ReducedMotion, HighContrast, CoarsePointer, Print; methods (2): into_exhaustive, as_exhaustive; implements: Names *(also: `craft_ui::prelude::Pref`)*
-- **function** `choose_pref` — (key) *(also: `craft_ui::prelude::choose_pref`)*
 - **function** `pref` — (key) *(also: `craft_ui::prelude::pref`)*
-- **function** `set_pref` — (key, on) *(also: `craft_ui::prelude::set_pref`)*
 - **struct** `AnyContainer` — methods (4): width_below, width_at_least, height_below, height_at_least *(also: `craft_ui::prelude::AnyContainer`)*
 - **struct** `Condition` — methods (1): pref; implements: From
 - **struct** `ContainerQuery` — implements: From
@@ -163,16 +161,22 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 ### `craft_ui::env`
 
 - **function** `get` — (cx, key) *(also: `craft_ui::prelude::env::get`)*
+- **function** `messages` — () *(also: `craft_ui::prelude::env::messages`)*
 - **function** `provide` — (key, value, children) *(also: `craft_ui::prelude::env::provide`)*
 - **function** `provide_rule` — (_key, rule, children) *(also: `craft_ui::prelude::env::provide_rule`)*
+- **function** `refine` — (_key, edit, children) *(also: `craft_ui::prelude::env::refine`)*
+- **function** `refine_from` — (_key, base, edit, children) *(also: `craft_ui::prelude::env::refine_from`)*
 - **function** `set` — (key, value) *(also: `craft_ui::prelude::env::set`)*
+- **struct** `Icons` — implements: EnvKey *(also: `craft_ui::prelude::env::Icons`)*
 - **struct** `Layout` — implements: EnvKey *(also: `craft_ui::prelude::env::Layout`)*
 - **struct** `Locale` — implements: EnvKey *(also: `craft_ui::prelude::env::Locale`)*
+- **struct** `Messages` — methods (1): KEY; implements: EnvKey *(also: `craft_ui::prelude::env::Messages`)*
 - **struct** `Pref` — implements: EnvKey *(also: `craft_ui::prelude::env::Pref`)*
 - **struct** `ReducedMotion` — implements: EnvKey *(also: `craft_ui::prelude::env::ReducedMotion`)*
 - **struct** `Region` — implements: EnvKey *(also: `craft_ui::prelude::env::Region`)*
-- **struct** `Theme` — implements: EnvKey *(also: `craft_ui::prelude::env::Theme`)*
+- **struct** `Theme` — implements: EnvKey, Refine *(also: `craft_ui::prelude::env::Theme`)*
 - **trait** `EnvKey` — items (3): Value, default, SUBTREE *(also: `craft_ui::prelude::env::EnvKey`)*
+- **trait** `Refine` — items (0):  *(also: `craft_ui::prelude::env::Refine`)*
 
 ### `craft_ui::events`
 
@@ -241,7 +245,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **function** `ordinal` — (language, quantity)
 - **function** `plural` — (language, quantity)
 - **function** `region` — ()
-- **function** `set_region` — (region)
 - **struct** `Catalog` — methods (4): new, with, languages, negotiate
 - **struct** `Date` — methods (4): new, year, month, day; implements: MessageArg
 - **struct** `Language` — methods (4): parse, english, tag, chain
@@ -329,7 +332,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 
 - **enum** `Motion` — variants: Instant, Fast, Normal, Slow, Dialog, ToastEnter, ToastExit, TooltipDelay; methods (4): into_exhaustive, as_exhaustive, ms, is_delay; implements: Names *(also: `craft_ui::prelude::Motion`)*
 - **function** `reduced_motion` — ()
-- **function** `set_reduced_motion` — (reduced)
 - **struct** `MotionTokens` — fields: fast, normal, slow, dialog, toast_enter, toast_exit, tooltip_delay, distance_short; methods (1): duration
 - **struct** `Props` — methods (4): OPACITY, COLORS, TRANSFORM, contains; implements: BitOr *(also: `craft_ui::prelude::Props`)*
 
@@ -468,7 +470,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **enum** `Align` — variants: Start, End, Nearest
 - **function** `button` — ()
 - **function** `column` — () *(also: `craft_ui::prelude::column`)*
-- **function** `context` — () *(also: `craft_ui::prelude::context`)*
 - **function** `dark` — (cx)
 - **function** `div` — () *(also: `craft_ui::prelude::div`)*
 - **function** `enter` — (cx, scope, f)
@@ -487,8 +488,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **function** `out_of_flow` — (element, at) *(also: `craft_ui::prelude::out_of_flow`)*
 - **function** `portal` — (view) *(also: `craft_ui::prelude::portal`)*
 - **function** `pref` — (cx, key)
-- **function** `provide` — (value, view) *(also: `craft_ui::prelude::provide`)*
-- **function** `provide_with` — (value, children) *(also: `craft_ui::prelude::provide_with`)*
 - **function** `row` — () *(also: `craft_ui::prelude::row`)*
 - **function** `run_action` — (action)
 - **function** `set_task_waker` — (wake)
@@ -501,14 +500,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **function** `top` — (cx, tops, index)
 - **function** `view` — (component) *(also: `craft_ui::prelude::view`)*
 - **function** `with_design` — (design, children) *(also: `craft_ui::prelude::with_design`)*
-- **function** `with_icons` — (icons, children) *(also: `craft_ui::prelude::with_icons`)*
-- **function** `with_icons_as` — (inherit, icons, children) *(also: `craft_ui::prelude::with_icons_as`)*
-- **function** `with_layout` — (defaults, children) *(also: `craft_ui::prelude::with_layout`)*
-- **function** `with_region` — (region, children) *(also: `craft_ui::prelude::with_region`)*
-- **function** `with_strings` — (strings, children) *(also: `craft_ui::prelude::with_strings`)*
-- **function** `with_strings_as` — (inherit, strings, children) *(also: `craft_ui::prelude::with_strings_as`)*
-- **function** `with_theme` — (make, children) *(also: `craft_ui::prelude::with_theme`)*
-- **function** `with_theme_edits` — (edit, children) *(also: `craft_ui::prelude::with_theme_edits`)*
 - **struct** `Element` — methods (74): child, children, id, named, part, on_click, on_click_event, on_mouse_down, on_mouse_up, on_mouse_move, on_drag, on_hover, on_scroll_wheel, on_key_down, on_action, on_text, on_focus, drag_data, on_drop, on_focus_within, item, anchored, paint, when_state, when_container, group, peer, container, group_hover, group_focus_within, group_active, when_pref, scroll_y, overflow_y_scroll, overflow_x_scroll, overflow_scroll, scroll_x, scroll_both, scroll_offset, anchored_at, centered, modal, focus_scope, on_dismiss, bounds, bounds_in_content, node_ref, tab_stop, role, href, aria_value, aria_value_text, aria_label, aria_description, arrow_navigation, filled, image, live, aria_label_message, state, transition, inert, checked, selected, expanded, disabled, look, overlay, hover, focus, active, focusable, style_with, placed_with; implements: ContainerStyle, From, GridStyle, IntoView, SequenceStyle, Styled *(also: `craft_ui::prelude::Element`)*
 - **struct** `EntryRow` — fields: cx, item, index, presence *(also: `craft_ui::prelude::EntryRow`)*
 - **struct** `ForEach` — methods (6): key, pairs, empty, presence, row, virtualized
@@ -612,7 +603,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **function** `locale` — ()
 - **function** `part` — (message, part)
 - **function** `pseudo` — (english)
-- **function** `set_locale` — (locale)
 - **function** `text` — (message)
 - **struct** `Arg` — fields: text, quantity; methods (1): of
 - **struct** `English` — implements: Strings
@@ -656,7 +646,6 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **function** `radial_gradient` — (from, to) *(also: `craft_ui::prelude::radial_gradient`)*
 - **function** `relative` — (fraction) *(also: `craft_ui::prelude::relative`)*
 - **function** `rgb` — (hex) *(also: `craft_ui::prelude::rgb`)*
-- **function** `set_layout_defaults` — (defaults) *(also: `craft_ui::prelude::set_layout_defaults`)*
 - **function** `try_tw` — (family, shade)
 - **function** `tw` — (family, shade) *(also: `craft_ui::prelude::tw`)*
 - **struct** `AreaRect` — fields: col, row, cols, rows *(also: `craft_ui::prelude::AreaRect`)*
@@ -725,17 +714,14 @@ Items: 249 function, 211 struct, 114 enum, 38 trait, 24 constant, 14 type_alias,
 - **enum** `TextToken` — variants: Xs, Sm, Base, Lg, Xl, Xxl; methods (2): into_exhaustive, as_exhaustive; implements: Names
 - **function** `colors` — () *(also: `craft_ui::prelude::colors`)*
 - **function** `radius` — (token)
-- **function** `set_dark` — (on)
-- **function** `set_theme` — (theme) *(also: `craft_ui::prelude::set_theme`)*
 - **function** `space` — (token)
 - **function** `text_step` — (token)
 - **function** `theme` — () *(also: `craft_ui::prelude::theme`)*
-- **function** `toggle_dark` — () *(also: `craft_ui::prelude::toggle_dark`)*
 - **struct** `FontStack`
 - **struct** `Scales`
 - **struct** `Theme` — fields: name, dark, radius, motion; methods (14): space, radius_of, text_step, font, with_space, with_radius, with_text, with_font, light, wireframe, dark, color, with, with_accent *(also: `craft_ui::prelude::Theme`)*
 - **struct** `ThemeColors` — fields: accent, accent_foreground, accordion, background, blue, blue_light, cyan, cyan_light, green, green_light, magenta, magenta_light, red, red_light, yellow, yellow_light, border, caret, chart_1, chart_2, chart_3, chart_4, chart_5, chart_bearish, chart_bullish, chart_grid, danger, danger_foreground, description_list_label_foreground, drag_border, drop_target, foreground, group_box, group_box_foreground, info, info_foreground, input, link_active, link, link_hover, list_active, list_active_border, list, list_even, list_head, list_highlight_foreground, list_hover, muted, muted_foreground, overlay, popover, popover_foreground, primary_active, primary, primary_foreground, primary_hover, progress_bar, ring, scrollbar, scrollbar_thumb, scrollbar_thumb_hover, secondary_active, secondary, secondary_foreground, secondary_hover, selection, sidebar_accent, sidebar_accent_foreground, sidebar, sidebar_border, sidebar_foreground, sidebar_primary, sidebar_primary_foreground, skeleton, slider_bar, slider_thumb, status_bar, status_bar_border, success, success_foreground, switch, tab_active, tab_active_foreground, tab, tab_foreground, tab_bar, tab_bar_segmented, table_active, table_active_border, table, table_even, table_head, table_head_foreground, table_hover, table_row_border, title_bar, title_bar_border, warning, warning_foreground, window_border
-- **struct** `ThemeEdit` — fields: colors, radius, dark, motion, inherit, offers; methods (8): new, color, radius, dark, motion, inherit, offers, apply; implements: From *(also: `craft_ui::prelude::ThemeEdit`)*
+- **struct** `ThemeEdit` — fields: colors, radius, dark, motion, offers; methods (7): new, color, radius, dark, motion, offers, apply; implements: Refine *(also: `craft_ui::prelude::ThemeEdit`)*
 - **struct** `ThemeRef`
 - **struct** `TypeStep` — fields: size, line_height
 

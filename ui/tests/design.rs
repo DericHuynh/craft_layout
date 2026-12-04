@@ -36,10 +36,10 @@ fn with_layout_changes_its_subtree_and_the_nearest_scope_wins() {
         let app = Harness::rx(1000.0, 200.0, move |cx| {
                 let view: View<'_> = column()
             .child(narrow_row(0))
-            .child(with_layout(EQUAL, move |_| {
+            .child(env::provide(env::Layout, EQUAL, move |_| {
                 column()
                     .child(narrow_row(1))
-                    .child(with_layout(NONE, move |_| {
+                    .child(env::provide(env::Layout, NONE, move |_| {
                         probe.set(Some(layout_defaults()));
                         narrow_row(2)
                     }))
@@ -67,7 +67,7 @@ fn a_design_bundles_tokens_and_rules_and_parts_can_be_overridden() {
             probe.set(craft_ui::theme::theme().dark);
             column()
                 .child(narrow_row(0))
-                .child(with_layout(NONE, |_| narrow_row(1)))
+                .child(env::provide(env::Layout, NONE, |_| narrow_row(1)))
                 .into()
         });
                 view
@@ -116,16 +116,16 @@ fn terminals_are_the_root_or_a_value() {
                 let view: View<'_> = column()
             .child(narrow_row(0))
             // The built-in rules are a value: injected, not a source.
-            .child(with_layout(LayoutDefaults::CRAFT, |_| narrow_row(1)))
+            .child(env::provide(env::Layout, LayoutDefaults::CRAFT, |_| narrow_row(1)))
             .child(column().with_layout_edits(Inherit::From(Terminal::Value(LayoutDefaults::NONE))).child(narrow_row(2)))
             .into();
                 view
         });
-        set_layout_defaults(LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
+        env::set(env::Layout, LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
         assert_eq!(widths(&app, 0), [100.0, 100.0], "the window's (Root)");
         assert_eq!(widths(&app, 1), [150.0, 50.0], "craft's built-in rules, whatever the window says");
         assert_eq!(widths(&app, 2), [300.0, 100.0], "no implicit rule: items keep their size");
-        set_layout_defaults(LayoutDefaults::CRAFT);
+        env::set(env::Layout, LayoutDefaults::CRAFT);
     }
 }
 
@@ -133,7 +133,7 @@ fn terminals_are_the_root_or_a_value() {
 fn lookups_find_scopes_offering_nodes_and_parents() {
     {
         let app = Harness::rx(1000.0, 200.0, move |cx| {
-                let view: View<'_> = with_layout(EQUAL, |_| {
+                let view: View<'_> = env::provide(env::Layout, EQUAL, |_| {
             column()
                 // Inside the scope an element edits its subtree...
                 .with_layout_edits(LayoutEdit::new().row_items(NO))
@@ -177,7 +177,7 @@ fn a_childs_own_mode_overrides_its_parents_edit() {
 fn inside_a_scope_parents_still_edit_what_children_get() {
     {
         let app = Harness::rx(1000.0, 200.0, move |cx| {
-                let view: View<'_> = with_layout(EQUAL, |_| row_editing(0, LayoutEdit::new().row_items(NO)));
+                let view: View<'_> = env::provide(env::Layout, EQUAL, |_| row_editing(0, LayoutEdit::new().row_items(NO)));
                 view
         });
         assert_eq!(widths(&app, 0), [300.0, 100.0]);

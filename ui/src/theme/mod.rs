@@ -82,7 +82,7 @@ impl Theme {
     /// primary follow.
     ///
     /// It takes `&self`, so the current theme can be changed in one line:
-    /// `set_theme(theme().with_accent(color))`.
+    /// `env::set(env::Theme, theme().with_accent(color).into())`.
     pub fn with_accent(&self, accent: Rgba) -> Self {
         let mut this = self.clone();
         this.accent_in_place(accent);
@@ -131,12 +131,12 @@ impl PartialEq for ThemeRef {
 
 crate::local::ui_local! {
     // The window's theme. Who follows it reads `rx`'s theme version
-    // (bumped by `set_theme`).
+    // (bumped by `env::set(env::Theme, ..)`).
     static THEME: core::cell::RefCell<Option<Rc<Theme>>> = core::cell::RefCell::new(None);
 }
 
-/// A subtree's theme on the new API (`rx::with_theme`,
-/// `rx::with_theme_edits`): a maker that builds its inheritance node from
+/// A subtree's theme on the new API (`env::provide(env::Theme, ..)`,
+/// `env::refine(env::Theme, ..)`): a maker that builds its inheritance node from
 /// the window's theme now, through the subtrees above, so an edit over the
 /// window's theme follows a switch.
 #[derive(Clone)]
@@ -160,8 +160,8 @@ fn root_theme() -> Rc<Theme> {
     THEME.with(|t| t.borrow_mut().get_or_insert_with(|| Rc::new(Theme::light())).clone())
 }
 
-/// The theme that applies here: the subtree's being built (`rx::with_theme`,
-/// `with_theme_edits`), else the window's.
+/// The theme that applies here: the subtree's being built (`env::provide(env::Theme, ..)`,
+/// `env::refine(env::Theme, ..)`), else the window's.
 pub fn theme() -> Rc<Theme> {
     if let Some(theme) = crate::rx::context::<RxTheme>() {
         return theme.now();
@@ -177,9 +177,6 @@ pub struct ThemeEdit {
     pub radius: Option<f32>,
     pub dark: Option<bool>,
     pub motion: Option<crate::motion::MotionTokens>,
-    /// Where the edited theme starts (`None`: the mode above, else
-    /// `Inherit::DEFAULT`, the nearest offering provider's, else the window's).
-    pub inherit: Option<crate::inherit::Inherit<Rc<Theme>>>,
     /// Whether this subtree's theme is offered to the lookups below
     /// (`None`: yes).
     pub offers: Option<bool>,
@@ -208,11 +205,6 @@ impl ThemeEdit {
         self
     }
 
-    pub fn inherit(mut self, inherit: crate::inherit::Inherit<Rc<Theme>>) -> Self {
-        self.inherit = Some(inherit);
-        self
-    }
-
     pub fn offers(mut self, offers: bool) -> Self {
         self.offers = Some(offers);
         self
@@ -236,30 +228,15 @@ impl ThemeEdit {
     }
 }
 
-impl From<crate::inherit::Inherit<Rc<Theme>>> for ThemeEdit {
-    fn from(inherit: crate::inherit::Inherit<Rc<Theme>>) -> Self { ThemeEdit::new().inherit(inherit) }
-}
-
 /// The current theme, without subscribing.
 pub(crate) fn current_theme() -> Rc<Theme> {
     theme()
 }
 
-/// Switch the window's theme.
-pub fn set_theme(theme: Theme) {
+/// Switch the window's theme (`env::set(env::Theme, ..)`).
+pub(crate) fn set_theme(theme: Theme) {
     THEME.with(|t| *t.borrow_mut() = Some(Rc::new(theme)));
     crate::rx::env::changed(crate::rx::env::Env::Theme);
-}
-
-/// Switch between the default light and dark themes.
-/// Use the dark theme, or the light one.
-pub fn set_dark(on: bool) {
-    if theme().dark != on { toggle_dark() }
-}
-
-pub fn toggle_dark() {
-    let dark = theme().dark;
-    set_theme(if dark { Theme::light() } else { Theme::dark() });
 }
 
 #[cfg(test)]

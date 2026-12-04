@@ -2,7 +2,7 @@
 //! and resolution order, the inspector's layers, and the builder's size.
 //! Each style switches a height, which the layout reports.
 
-use craft_ui::condition::{AnyContainer, ContainerQueries, Pref, choose_pref, pref, set_pref};
+use craft_ui::condition::{AnyContainer, ContainerQueries, Pref};
 use craft_ui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -103,12 +103,12 @@ fn has_follows_any_descendant() {
 
 #[test]
 fn a_kit_preference_set_by_the_host() {
-    craft_ui::motion::set_reduced_motion(false);
+    env::set(env::ReducedMotion, false);
     let app = Harness::rx(200.0, 200.0, |_| column().id(Ids::A).h(px(10.0)).when_pref(Pref::ReducedMotion, |s| s.h(px(20.0))).into());
     assert_eq!(height(&app, Ids::A), 10.0);
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     assert_eq!(height(&app, Ids::A), 20.0);
-    set_pref(Pref::ReducedMotion, false);
+    env::set(env::Pref(Pref::ReducedMotion), false);
     assert_eq!(height(&app, Ids::A), 10.0);
 }
 
@@ -120,14 +120,16 @@ enum Density {
 impl Names<kind::Pref> for Density {}
 
 #[test]
-fn an_apps_preference_one_value_at_a_time() {
-    choose_pref(Density::Comfortable);
+fn an_apps_preference_switches_a_style() {
+    env::set(env::Pref(Density::Comfortable), true);
+    env::set(env::Pref(Density::Compact), false);
     let app = Harness::rx(200.0, 200.0, |_| column().id(Ids::A).h(px(40.0)).when_pref(Density::Compact, |s| s.h(px(28.0))).into());
     assert_eq!(height(&app, Ids::A), 40.0);
-    choose_pref(Density::Compact);
+    env::set(env::Pref(Density::Compact), true);
+    env::set(env::Pref(Density::Comfortable), false);
     assert_eq!(height(&app, Ids::A), 28.0);
-    assert!(!pref(Density::Comfortable), "choosing one turns the others off");
-    choose_pref(Density::Comfortable);
+    env::set(env::Pref(Density::Comfortable), true);
+    env::set(env::Pref(Density::Compact), false);
     assert_eq!(height(&app, Ids::A), 40.0);
 }
 
@@ -185,7 +187,7 @@ fn later_conditions_win_and_conditions_win_over_reactive() {
     drop(app);
     let app2 = Harness::rx(200.0, 200.0, |_| column().id(Ids::B).h(px(10.0)).state(Drop::Over, |_| true).when_state(Drop::Over, |s| s.h(px(20.0))).when_state(State::group(Card::Row, State::Hover), |s| s).when_state(Drop::Over, |s| s.w(px(5.0))).into());
     assert_eq!(app2.bounds(Ids::B).width, 5.0, "the same condition again merges into its first entry");
-    set_pref(Pref::Print, false);
+    env::set(env::Pref(Pref::Print), false);
 }
 
 #[test]

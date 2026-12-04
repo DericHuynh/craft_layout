@@ -338,16 +338,16 @@ impl Names<kind::Id> for Said {}
 /// key in the identity locale.
 #[test]
 fn a_message_is_found_by_its_key() {
-    use craft_ui::strings::{KitMessage, Locale, set_locale};
+    use craft_ui::strings::{KitMessage, Locale};
     let app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Said::Root).child(craft_ui::rx::view(|_| div().id(Said::Text).child(rx::msg(KitMessage::Next)).child(rx::components::Button::new(KitMessage::Close)).into())).into());
     assert!(app.exists(Role::Text.named(KitMessage::Next)), "found by its key");
     assert!(app.exists(Role::Button.named(KitMessage::Close)), "a button named by its message");
     assert_eq!(app.text(Said::Text), "Next Close");
-    set_locale(Locale::Identity);
+    env::set(env::Locale, Locale::Identity);
     rx::mount(Said::Root, |_| div().child(rx::msg(KitMessage::Previous)).into());
     assert!(app.exists(Role::Text.named(KitMessage::Previous)));
     assert!(app.accessibility().iter().any(|n| n.name.contains("KitMessage::Previous")), "its key in the identity locale");
-    set_locale(Locale::Translated);
+    env::set(env::Locale, Locale::Translated);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -361,15 +361,16 @@ impl Names<kind::Id> for Prefs {}
 /// A row styles itself by an app preference, chosen from a handler here.
 #[test]
 fn a_style_follows_a_preference() {
-    use craft_ui::condition::choose_pref;
-    choose_pref(Density::Comfortable);
+    env::set(env::Pref(Density::Comfortable), true);
+    env::set(env::Pref(Density::Compact), false);
     let mut app = Harness::rx(300.0, 200.0, |_| craft_ui::rx::column().id(Prefs::Root).items_start().child(craft_ui::rx::view(|cx| {
         let compact = cx.input(false);
         div()
             .child(div().id(Prefs::Row).h(px(40.0)).w(px(100.0)).when_pref(Density::Compact, |s| s.h(px(24.0))))
             .child(rx::components::Button::new(Text::fixed("density")).id(Prefs::Toggle).on_click(move |cx| {
                 cx[compact] = !cx[compact];
-                choose_pref(if cx[compact] { Density::Compact } else { Density::Comfortable });
+                env::set(env::Pref(Density::Compact), cx[compact]);
+                env::set(env::Pref(Density::Comfortable), !cx[compact]);
             }))
             .into()
     })).into());
@@ -378,10 +379,12 @@ fn a_style_follows_a_preference() {
     assert_eq!(app.bounds(Prefs::Row).height, 24.0, "compact");
     app.click(Prefs::Toggle);
     assert_eq!(app.bounds(Prefs::Row).height, 40.0, "comfortable again");
-    choose_pref(Density::Compact);
+    env::set(env::Pref(Density::Compact), true);
+    env::set(env::Pref(Density::Comfortable), false);
     app.advance(16.0);
     assert_eq!(app.bounds(Prefs::Row).height, 24.0, "chosen from outside");
-    choose_pref(Density::Comfortable);
+    env::set(env::Pref(Density::Comfortable), true);
+    env::set(env::Pref(Density::Compact), false);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -452,14 +455,14 @@ impl Names<kind::Id> for Themes {}
 /// stay fixed.
 #[test]
 fn styles_follow_the_theme_and_a_subtree_keeps_its_own() {
-    use craft_ui::theme::{Theme, set_theme};
-    set_theme(Theme::light());
+    use craft_ui::theme::Theme;
+    env::set(env::Theme, Theme::light().into());
     let mut app = Harness::rx(400.0, 400.0, |_| craft_ui::rx::column().id(Themes::Root).items_start().child(craft_ui::rx::view(|cx| {
         let rows = cx.input(Vec::<u32>::new());
         div()
             .child(div().id(Themes::Page).w(px(50.0)).h(px(20.0)).bg(colors().background))
             .child(div().id(Themes::Fixed).w(px(50.0)).h(px(20.0)).bg(rgb(0x123456)))
-            .child(rx::with_theme(Theme::dark, move |_| div().id(Themes::Dark).w(px(50.0)).h(px(20.0)).bg(colors().background)
+            .child(env::provide(env::Theme, Theme::dark().into(), move |_| div().id(Themes::Dark).w(px(50.0)).h(px(20.0)).bg(colors().background)
                 .child(for_each(move |cx| cx[rows].clone()).key(|i| *i).row(|_| div().id(Themes::Row).w(px(20.0)).h(px(10.0)).bg(colors().background).into())).into()))
             .child(rx::components::Button::new(Text::fixed("add")).id(Themes::Add).on_click(move |cx| cx[rows].push(1)))
             .into()
@@ -476,12 +479,12 @@ fn styles_follow_the_theme_and_a_subtree_keeps_its_own() {
     let fixed = fill(&app, Themes::Fixed);
     app.click(Themes::Add);
     assert_eq!(fill(&app, Themes::Row), dark, "a row mounted later is under it too");
-    set_theme(Theme::dark());
+    env::set(env::Theme, Theme::dark().into());
     app.advance(16.0);
     assert_eq!(fill(&app, Themes::Page), dark, "the page follows the window's theme");
     assert_eq!(fill(&app, Themes::Dark), dark);
     assert_eq!(fill(&app, Themes::Fixed), fixed);
-    set_theme(Theme::light());
+    env::set(env::Theme, Theme::light().into());
     app.advance(16.0);
     assert_eq!(fill(&app, Themes::Page), light, "and back");
     assert_eq!(fill(&app, Themes::Dark), dark, "the subtree kept its own");
@@ -561,11 +564,11 @@ impl Names<kind::Id> for Later {}
 /// subtree's theme.
 #[test]
 fn a_rule_that_runs_later_reads_its_subtrees_context() {
-    craft_ui::theme::set_theme(craft_ui::theme::Theme::light());
+    env::set(env::Theme, craft_ui::theme::Theme::light().into());
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let n = cx.input(0u32);
         rx::column()
-            .child(rx::with_theme(craft_ui::theme::Theme::dark, move |_| {
+            .child(env::provide(env::Theme, craft_ui::theme::Theme::dark().into(), move |_| {
                 div().id(Later::Dark).child(text(move |cx| format!("{} {}", cx[n], craft_ui::theme::theme().dark))).into()
             }))
             .child(rx::button().id(Later::Bump).on_click(move |cx| cx[n] += 1).child(Text::fixed("bump")))

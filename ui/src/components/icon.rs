@@ -172,7 +172,7 @@ pub trait IconSet: 'static {
 }
 
 /// A shared icon set: what a provider resolves to, and a `Terminal::Value`
-/// for `with_icons_as`.
+/// for `env::refine_from(env::Icons, ..)`.
 pub type SharedIcons = alloc::rc::Rc<dyn IconSet>;
 
 /// The kit's own icons (no override).
@@ -183,7 +183,7 @@ impl IconSet for KitIcons {
     fn path(&self, _icon: IconName) -> Option<&'static str> { None }
 }
 
-/// Icons over what the new API's context has above (`rx::with_icons`).
+/// Icons over what the new API's context has above (`env::refine(env::Icons, ..)`).
 pub(crate) fn rx_icons_node(inherit: Option<crate::inherit::Inherit<SharedIcons>>, icons: SharedIcons, scope: bool) -> impl core::any::Any {
     let above = crate::rx::context::<InstalledIcons>().map(|installed| installed.0.clone());
     InstalledIcons(crate::inherit::Node::under(above.as_ref(), inherit, alloc::rc::Rc::new(KitIcons) as SharedIcons, None, scope, |base| {
@@ -221,3 +221,8 @@ impl IconSet for LayeredIcons {
 
 /// The icon provider in a subtree (`crate::inherit::Node`).
 struct InstalledIcons(crate::inherit::Node<SharedIcons>);
+
+/// The icon set installed where a subtree is being built, if any.
+pub(crate) fn installed_icons() -> Option<SharedIcons> {
+    crate::rx::with_context::<InstalledIcons, _>(|icons| icons.0.resolved.clone())
+}

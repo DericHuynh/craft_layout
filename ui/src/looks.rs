@@ -12,7 +12,7 @@ use crate::style::{Styled, StyledExt, px};
 use crate::theme::colors;
 use crate::view::FluentBuilder;
 
-/// A [`Button`](crate::components::Button).
+/// A [`Button`](crate::rx::components::Button).
 pub struct Button;
 
 /// What a button's look depends on.
@@ -130,7 +130,7 @@ impl Recipe<FocusIndicator> for Kit {
     }
 }
 
-/// An [`Alert`](crate::components::Alert): the box, and the icon's color.
+/// An [`Alert`](crate::rx::components::Alert): the box, and the icon's color.
 pub struct Alert;
 
 /// What an alert's look depends on.
@@ -156,7 +156,7 @@ impl Recipe<Alert> for Kit {
     }
 }
 
-/// A [`Tag`](crate::components::Tag).
+/// A [`Tag`](crate::rx::components::Tag).
 pub struct Tag;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,7 +186,7 @@ impl Recipe<Tag> for Kit {
     }
 }
 
-/// [`Kbd`](crate::components::Kbd) key caps.
+/// [`Kbd`](crate::rx::components::Kbd) key caps.
 pub struct Kbd;
 
 impl Styleable for Kbd {
@@ -200,7 +200,7 @@ impl Recipe<Kbd> for Kit {
     }
 }
 
-/// A [`Link`](crate::components::Link).
+/// A [`Link`](crate::rx::components::Link).
 pub struct Link;
 
 impl Styleable for Link {
@@ -214,7 +214,7 @@ impl Recipe<Link> for Kit {
     }
 }
 
-/// A [`Progress`](crate::components::Progress) bar: its track, or the part
+/// A [`Progress`](crate::rx::components::Progress) bar: its track, or the part
 /// filled.
 pub struct Progress;
 
@@ -244,7 +244,7 @@ pub enum BadgeMark in badge_mark_views {
 }
 }
 
-/// A [`Badge`](crate::components::Badge)'s mark on its child.
+/// A [`Badge`](crate::rx::components::Badge)'s mark on its child.
 pub struct Badge;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -339,7 +339,7 @@ pub enum TabPart in tab_part_views {
 }
 }
 
-/// A [`TabBar`](crate::components::TabBar).
+/// A [`TabBar`](crate::rx::components::TabBar).
 pub struct Tabs;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -392,7 +392,7 @@ pub enum AccordionPart in accordion_part_views {
 }
 }
 
-/// An [`Accordion`](crate::components::Accordion).
+/// An [`Accordion`](crate::rx::components::Accordion).
 pub struct Accordion;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -432,7 +432,7 @@ pub enum SliderPart in slider_part_views {
 }
 }
 
-/// A [`Slider`](crate::components::Slider).
+/// A [`Slider`](crate::rx::components::Slider).
 pub struct Slider;
 
 impl Styleable for Slider {
@@ -463,7 +463,7 @@ pub enum GroupBoxPart in group_box_part_views {
 }
 }
 
-/// A [`GroupBox`](crate::components::GroupBox).
+/// A [`GroupBox`](crate::rx::components::GroupBox).
 pub struct GroupBox;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -507,7 +507,7 @@ pub enum EmptyPart in empty_part_views {
 }
 }
 
-/// An [`Empty`](crate::components::Empty) state.
+/// An [`Empty`](crate::rx::components::Empty) state.
 pub struct Empty;
 
 impl Styleable for Empty {
@@ -544,8 +544,8 @@ pub enum ListPart in list_part_views {
 }
 }
 
-/// The rows of a [`PopupMenu`](crate::components::PopupMenu) and a
-/// [`Select`](crate::components::Select)'s list.
+/// The rows of a [`PopupMenu`](crate::rx::components::PopupMenu) and a
+/// [`Select`](crate::rx::components::Select)'s list.
 pub struct List;
 
 impl Styleable for List {
@@ -579,7 +579,7 @@ pub enum SelectPart in select_part_views {
 }
 }
 
-/// A [`Select`](crate::components::Select)'s trigger.
+/// A [`Select`](crate::rx::components::Select)'s trigger.
 pub struct Select;
 
 impl Styleable for Select {
@@ -609,7 +609,7 @@ pub enum TextInputPart in text_input_part_views {
 }
 }
 
-/// A [`TextInput`](crate::components::TextInput) or text area.
+/// A [`TextInput`](crate::rx::components::TextInput) or text area.
 pub struct TextInput;
 
 impl Styleable for TextInput {
@@ -641,7 +641,7 @@ pub enum BreadcrumbPart in breadcrumb_part_views {
 }
 }
 
-/// A [`Breadcrumb`](crate::components::Breadcrumb).
+/// A [`Breadcrumb`](crate::rx::components::Breadcrumb).
 pub struct Breadcrumb;
 
 impl Styleable for Breadcrumb {
@@ -672,7 +672,7 @@ pub enum SeparatorPart in separator_part_views {
 }
 }
 
-/// A [`Separator`](crate::components::Separator).
+/// A [`Separator`](crate::rx::components::Separator).
 pub struct Separator;
 
 impl Styleable for Separator {
@@ -690,14 +690,14 @@ impl Recipe<Separator> for Kit {
 }
 
 crate::open_enum! {
-/// What an [`Avatar`](crate::components::Avatar) shows.
+/// What an [`Avatar`](crate::rx::components::Avatar) shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AvatarKind in avatar_kind_views {
     /// A name's initials, on one of eight colors picked by the name.
     Initials,
     /// No name: a person icon.
     Placeholder,
-    /// An [`AvatarGroup`](crate::components::AvatarGroup)'s `+n`.
+    /// An avatar group's `+n`.
     Count,
 }
 }
@@ -712,7 +712,7 @@ pub struct AvatarOptions {
     pub tint: u8,
 }
 
-/// An [`Avatar`](crate::components::Avatar).
+/// An [`Avatar`](crate::rx::components::Avatar).
 pub struct Avatar;
 
 impl Styleable for Avatar {
@@ -747,7 +747,7 @@ impl Recipe<Avatar> for Kit {
 }
 
 crate::open_enum! {
-/// The parts of a [`DescriptionList`](crate::components::DescriptionList).
+/// The parts of a [`DescriptionList`](crate::rx::components::DescriptionList).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DescriptionListPart in description_list_part_views {
     Root,
@@ -770,7 +770,7 @@ pub struct DescriptionListOptions {
     pub bordered: bool,
 }
 
-/// A [`DescriptionList`](crate::components::DescriptionList).
+/// A [`DescriptionList`](crate::rx::components::DescriptionList).
 pub struct DescriptionList;
 
 impl Styleable for DescriptionList {
@@ -791,7 +791,7 @@ impl Recipe<DescriptionList> for Kit {
     }
 }
 
-/// A [`Skeleton`](crate::components::Skeleton): the block (its pulse is the
+/// A [`Skeleton`](crate::rx::components::skeleton): the block (its pulse is the
 /// component's).
 pub struct Skeleton;
 
@@ -806,7 +806,7 @@ impl Recipe<Skeleton> for Kit {
 }
 
 crate::open_enum! {
-/// The parts of a [`Label`](crate::components::Label).
+/// The parts of a [`Label`](crate::rx::components::Label).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LabelPart in label_part_views {
     Root,
@@ -815,7 +815,7 @@ pub enum LabelPart in label_part_views {
 }
 }
 
-/// A [`Label`](crate::components::Label).
+/// A [`Label`](crate::rx::components::Label).
 pub struct Label;
 
 impl Styleable for Label {

@@ -3,6 +3,7 @@
 //! each key decodes as one of the gallery's messages.
 
 use craft_ui::name::Message;
+use craft_ui::env;
 use craft_ui::strings::{self, Locale};
 use craft_ui::web::WebApp;
 use craft_ui_gallery::GalleryMessage;
@@ -25,7 +26,7 @@ fn literal(run: &str) -> Option<String> {
 
 #[test]
 fn every_page_shows_only_messages() {
-    strings::set_locale(Locale::Identity);
+    env::set(env::Locale, Locale::Identity);
     let mut app = WebApp::rx(1280.0, 820.0, craft_ui_gallery::app);
     app.frame(0.0);
     let mut literals = Vec::new();
@@ -43,7 +44,7 @@ fn every_page_shows_only_messages() {
             literals.push(format!("{page:?}: fixed {text:?}"));
         }
     }
-    strings::set_locale(Locale::Translated);
+    env::set(env::Locale, Locale::Translated);
     literals.dedup();
     assert!(literals.is_empty(), "text that never went through a message:\n{}", literals.join("\n"));
 }

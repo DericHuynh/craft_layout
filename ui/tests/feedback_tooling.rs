@@ -22,7 +22,7 @@ impl Names<kind::Id> for Ids {}
 /// patching (see `FEEDBACK.md`).
 #[test]
 fn row82_design_edits_while_running_keep_the_interaction() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let mut app = Harness::rx(500.0, 300.0, |cx| {
         let draft = cx.input(String::new());
         let open = cx.input(false);
@@ -34,12 +34,12 @@ fn row82_design_edits_while_running_keep_the_interaction() {
     });
     app.click(Ids::Field).type_text("Ada L");
     app.click(Ids::Open);
-    craft_ui::theme::set_theme(craft_ui::theme::Theme::dark().with_accent(rgb(0xf59e0b).into()));
+    env::set(env::Theme, craft_ui::theme::Theme::dark().with_accent(rgb(0xf59e0b).into()).into());
     app.frame();
-    craft_ui::strings::set_locale(craft_ui::strings::Locale::Pseudo);
+    env::set(env::Locale, craft_ui::strings::Locale::Pseudo);
     app.frame();
-    craft_ui::strings::set_locale(craft_ui::strings::Locale::default());
-    craft_ui::theme::set_theme(craft_ui::theme::Theme::light());
+    env::set(env::Locale, craft_ui::strings::Locale::default());
+    env::set(env::Theme, craft_ui::theme::Theme::light().into());
     app.frame();
     assert!(app.exists(Ids::Panel), "the open popup survived the edits");
     assert_eq!(app.text(Ids::Status), "Ada L", "and so did the typed text");

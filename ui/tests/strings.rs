@@ -10,7 +10,6 @@ use craft_ui::exhaustive;
 use craft_ui::looks::{self, ButtonOptions};
 use craft_ui::name::Message;
 use craft_ui::prelude::*;
-use craft_ui::rx::with_strings;
 use craft_ui::recipe::{Kit, Look, Recipe};
 use craft_ui::strings::{self, KitMessage, Locale, Strings};
 
@@ -97,7 +96,7 @@ fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>)
     let open = cx.input(true);
     column()
         .child(with_recipe::<looks::Button>(recipe, move |_| {
-            with_strings::<KitMessage>(French, move |_| column().child(Button::new(Text::fixed("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(Text::fixed("Supprimer ?"))).into())
+            env::refine(env::Messages::<KitMessage>::KEY, French, move |_| column().child(Button::new(Text::fixed("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(Text::fixed("Supprimer ?"))).into())
         }))
         .child(Button::new(Text::fixed("Save")).id(Ids::Plain).primary())
         .into()
@@ -106,7 +105,7 @@ fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>)
 #[test]
 fn a_subtree_overrides_button_and_strings() {
     for recipe in [0, 1] {
-        craft_ui::motion::set_reduced_motion(true);
+        env::set(env::ReducedMotion, true);
         let app = Harness::rx(600.0, 400.0, move |cx| if recipe == 0 { branded_beside_plain(cx, Tall) } else { branded_beside_plain(cx, TallExhaustive) });
         assert_eq!(app.bounds(Ids::Branded).height, 77.0, "the provided recipe styles the subtree");
         assert_ne!(app.bounds(Ids::Plain).height, 77.0, "and nothing outside it");
@@ -118,15 +117,15 @@ fn a_subtree_overrides_button_and_strings() {
 
 #[test]
 fn outside_a_provided_scope_the_kit_speaks_english() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(Text::fixed("Delete?")).into() });
     assert!(app.exists("OK") && app.exists("Cancel"));
 }
 
 #[test]
 fn the_identity_locale_shows_keys_scripts_decode() {
-    craft_ui::motion::set_reduced_motion(true);
-    strings::set_locale(Locale::Identity);
+    env::set(env::ReducedMotion, true);
+    env::set(env::Locale, Locale::Identity);
     let _ = craft_ui::debug::take_warnings();
     let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(Text::data(&strings::text(&KitMessage::Pagination))).into() });
     assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
@@ -134,14 +133,14 @@ fn the_identity_locale_shows_keys_scripts_decode() {
     let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
     assert!(decoded.contains(&KitMessage::Ok) && decoded.contains(&KitMessage::Cancel), "{decoded:?}");
     assert_eq!(strings::identity_key("⟦KitMessage::Page(3)⟧").and_then(KitMessage::decode), Some(KitMessage::Page(3)));
-    strings::set_locale(Locale::Translated);
+    env::set(env::Locale, Locale::Translated);
 }
 
 #[test]
 fn a_tool_locale_warns() {
-    strings::set_locale(Locale::Pseudo);
+    env::set(env::Locale, Locale::Pseudo);
     assert!(craft_ui::debug::take_warnings().iter().any(|warning| warning.contains("Pseudo")));
-    strings::set_locale(Locale::Translated);
+    env::set(env::Locale, Locale::Translated);
 }
 
 #[test]
@@ -151,9 +150,9 @@ fn the_pseudo_locale_is_accented_and_longer() {
     assert!(pseudo.starts_with('[') && pseudo.ends_with(']'));
     assert!(pseudo.chars().count() as f32 >= english.chars().count() as f32 * 1.4, "{pseudo}");
     assert!(pseudo.contains('ô'), "{pseudo}");
-    strings::set_locale(Locale::Pseudo);
+    env::set(env::Locale, Locale::Pseudo);
     assert_eq!(strings::text(&KitMessage::NoMatches), pseudo);
-    strings::set_locale(Locale::Translated);
+    env::set(env::Locale, Locale::Translated);
 }
 
 craft_ui::messages! {
@@ -282,11 +281,10 @@ impl Names<kind::Id> for IconIds {}
 #[test]
 fn icons_are_the_apps_or_a_set_and_always_named() {
     use craft_ui::components::IconName;
-    use craft_ui::rx::with_icons;
     let app = Harness::rx(400.0, 200.0, |_| {
         column()
             .child(Button::new(Text::fixed("")).id(IconIds::Logo).icon(AppIcon::Logo))
-            .child(with_icons(Squares, |_| Button::new(Text::fixed("")).id(IconIds::Home).icon(IconName::House).into()))
+            .child(env::refine(env::Icons, Squares, |_| Button::new(Text::fixed("")).id(IconIds::Home).icon(IconName::House).into()))
             .child(Button::new(Text::fixed("")).id(IconIds::Plain).icon(IconName::House))
             .into()
     });
@@ -321,7 +319,7 @@ fn token_families_come_from_the_theme() {
     let app = Harness::rx(400.0, 200.0, |_| {
         with_recipe::<looks::Button>(Spaced, |_| {
             column()
-                .child(with_theme(|| Theme::light().with_space(SpaceToken::Xl, 40.0), |_| Button::new(Text::fixed("Roomy")).id(TokenIds::Roomy).into()))
+                .child(env::provide(env::Theme, Theme::light().with_space(SpaceToken::Xl, 40.0).into(), |_| Button::new(Text::fixed("Roomy")).id(TokenIds::Roomy).into()))
                 .child(Button::new(Text::fixed("Plain")).id(TokenIds::Plain))
                 .into()
         })

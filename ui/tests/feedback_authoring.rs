@@ -116,7 +116,7 @@ fn row12_an_unusual_accent_keeps_text_legible() {
         let theme = Theme::light().with_accent(accent.into());
         let fg = theme.color(ColorToken::PrimaryForeground);
         assert!(fg.contrast_ratio(theme.color(ColorToken::Primary)) >= 4.5, "text on the accent {accent:?}: {fg:?}");
-        let app = Harness::rx(400.0, 200.0, move |_| with_theme(move || Theme::light().with_accent(accent.into()), |_| column()
+        let app = Harness::rx(400.0, 200.0, move |_| env::provide(env::Theme, Theme::light().with_accent(accent.into()).into(), |_| column()
             .child(label(Text::fixed("Ordinary text")))
             .child(Button::new(Text::fixed("Selected")).selected(|_| true).id(Ids::Accent))
             .child(Button::new(Text::fixed("Save")).primary())
@@ -147,10 +147,10 @@ fn row13_selected_text_stays_readable_across_mixed_themes() {
             let inner2 = inner2.clone();
             column()
                 .child(craft_ui::rx::components::TextInput::new(a).id(Ids::Plain))
-                .child(with_theme(move || inner2.clone(), move |_| column().child(craft_ui::rx::components::TextInput::new(b).id(Ids::Accent)).into()))
+                .child(env::provide(env::Theme, inner2.clone().into(), move |_| column().child(craft_ui::rx::components::TextInput::new(b).id(Ids::Accent)).into()))
                 .into()
         });
-        craft_ui::theme::set_theme(outer.clone());
+        env::set(env::Theme, outer.clone().into());
         web.frame(0.0);
         for (id, theme) in [(Ids::Plain, &outer), (Ids::Accent, &inner)] {
             web.harness().click(id);
@@ -167,7 +167,7 @@ fn row13_selected_text_stays_readable_across_mixed_themes() {
             assert!(theme.color(ColorToken::Foreground).contrast_ratio(highlight) >= 4.5, "{}: readable selection", theme.name);
         }
     }
-    craft_ui::theme::set_theme(Theme::light());
+    env::set(env::Theme, Theme::light().into());
 }
 
 /// Sheet row 10, "Allow component-scoped visual rules": one component's
@@ -383,7 +383,7 @@ fn row08_valid_values_are_an_enum_matched_exhaustively() {
 #[test]
 fn row09_a_destructive_action_looks_the_same_on_a_page_and_in_a_dialog() {
     use craft_ui::rx::components::AlertDialog;
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let app = Harness::rx(700.0, 500.0, |cx| {
         let open = cx.input(true);
         column().p(px(20.0))

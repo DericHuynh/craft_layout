@@ -241,6 +241,10 @@ fn row23_editing_a_field_while_its_save_is_in_flight_is_safe() {
 #[derive(Clone)]
 struct Answer(HostCell<Option<u64>>);
 
+/// Where the answer is shared: provided at the top of the tree.
+struct Shared;
+impl env::EnvKey for Shared { type Value = Option<Answer>; fn default() -> Option<Answer> { None } }
+
 /// Sheet row 25, "Share results without threading plumbing through the
 /// tree": a calculation started deep in one panel shows in a sibling panel;
 /// the cell is provided once at the top, and nothing between passes it.
@@ -248,17 +252,18 @@ struct Answer(HostCell<Option<u64>>);
 fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
     fn keypad<'b>(depth: u32) -> View<'b> {
         if depth > 0 { return column().p(px(2.0)).child(keypad(depth - 1)).into(); }
-        view(|_| {
-            let out = context::<Answer>().expect("provided at the top").0.clone();
+        view(|cx| {
+            let out = env::get(cx.ctx(), Shared).expect("provided at the top").0;
             Button::new(Text::fixed("Compute")).id(Ids::Run).on_click(move |cx| {
                 let out = out.clone();
                 cx.task(async { craft_ui::tasks::sleep(50.0).await; (1..=20u64).product::<u64>() }, move |_, v| out.set(Some(v)));
             }).into()
         })
     }
-    let mut app = Harness::rx(600.0, 400.0, |_| provide(Answer(HostCell::new(None)), row()
+    let mut app = Harness::rx(600.0, 400.0, |_| env::provide(Shared, Some(Answer(HostCell::new(None))), |_| row()
         .child(column().child(keypad(6)))
-        .child(view(|_| { let out = context::<Answer>().expect("provided").0.clone(); text(move |cx| out.get(cx).map_or(String::from("–"), |v| v.to_string())).id(Ids::Result).into() }))));
+        .child(view(|cx| { let out = env::get(cx.ctx(), Shared).expect("provided").0; text(move |cx| out.get(cx).map_or(String::from("–"), |v| v.to_string())).id(Ids::Result).into() }))
+        .into()));
     app.click(Ids::Run);
     app.advance(100.0);
     assert_eq!(app.text(Ids::Result), "2432902008176640000");

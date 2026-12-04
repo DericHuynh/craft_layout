@@ -209,7 +209,7 @@ fn hover_restyles_only_the_hovered_element() {
 fn a_theme_switch_repaints_the_whole_canvas() {
     let mut app = Harness::rx(200.0, 100.0, |_| column().id(Ids::A).child(Text::fixed("text")).into());
     app.frame();
-    craft_ui::theme::toggle_dark();
+    env::set(env::Theme, Theme::dark().into());
     assert!(app.frame().full);
     assert!(!app.frame().full && app.frame().damage.is_empty(), "then idle frames send nothing");
 }
@@ -423,7 +423,7 @@ fn a_with_theme_applies_to_its_subtree_only() {
         // A subtree whose theme follows a cell: a branch per theme.
         .child(for_each(move |cx| { let d = dark_in.get(cx); vec![(d, d)] }).pairs().row(|row| {
             let dark = row.cx.ctx()[row.item];
-            with_theme(move || if dark { Theme::dark() } else { Theme::light() }, |_| column().id(Ids::Inside).size_8().bg(colors().background).into())
+            env::provide(env::Theme, (if dark { Theme::dark() } else { Theme::light() }).into(), |_| column().id(Ids::Inside).size_8().bg(colors().background).into())
         }))
         .into();
             view

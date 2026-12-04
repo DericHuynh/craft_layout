@@ -195,7 +195,7 @@ Inputs bind to any place, not only to cells:
 
 A `Binding` covers the rest: its own cell (`Binding::own(false)`), or a
 getter and a setter for values that need converting and settings kept
-outside cells (`Switch::new(Binding::split(|cx| dark(cx), |_, on| set_dark(on)))`).
+outside cells (`Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into())))`).
 Every value-taking component accepts a place or a `Binding`
 (`impl IntoBinding<'b, T>`).
 

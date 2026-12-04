@@ -235,19 +235,19 @@ fn layout_defaults_are_explicit_and_replaceable() {
         });
         assert_eq!(layout_defaults(), LayoutDefaults::CRAFT);
         close(widths(&app), [150.0, 50.0], "proportional by default");
-        set_layout_defaults(LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
+        env::set(env::Layout, LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT });
         close(widths(&app), [100.0, 100.0], "equal shares");
-        set_layout_defaults(LayoutDefaults { row_items: Shrink::None, ..LayoutDefaults::CRAFT });
+        env::set(env::Layout, LayoutDefaults { row_items: Shrink::None, ..LayoutDefaults::CRAFT });
         close(widths(&app), [300.0, 100.0], "no shrinking: the row overflows");
         // A content-sized column's stretched child counts its 40 toward the
         // column; off, the column sizes by its other child (20) alone.
-        set_layout_defaults(LayoutDefaults::CRAFT);
+        env::set(env::Layout, LayoutDefaults::CRAFT);
         assert_eq!([app.bounds(Ids::Word).width, app.bounds(Ids::Label).width], [40.0, 40.0]);
         // (With items keeping their content, the column would still stop
         // at the stretched child's 40, which it cannot give up.)
-        set_layout_defaults(LayoutDefaults { stretch_in_fitted_parent: false, row_items_keep_content: false, ..LayoutDefaults::CRAFT });
+        env::set(env::Layout, LayoutDefaults { stretch_in_fitted_parent: false, row_items_keep_content: false, ..LayoutDefaults::CRAFT });
         assert_eq!([app.bounds(Ids::Word).width, app.bounds(Ids::Label).width], [20.0, 20.0], "plain Fill");
-        set_layout_defaults(LayoutDefaults::CRAFT);
+        env::set(env::Layout, LayoutDefaults::CRAFT);
     }
 }
 

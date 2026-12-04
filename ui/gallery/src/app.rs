@@ -103,13 +103,15 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let first = cx.alloc(core::cell::Cell::new(true));
     cx.effect(move |cx| cx[dark], move |_, dark| {
         if !first.replace(false) {
-            set_theme(if dark { Theme::dark() } else { Theme::light() });
+            env::set(env::Theme, if dark { Theme::dark() } else { Theme::light() }.into());
         }
     });
     // Rows anywhere style themselves by the density preference.
-    choose_pref(Density::Comfortable);
     let compact = cx.input(false);
-    cx.effect(move |cx| cx[compact], |_, on| choose_pref(if on { Density::Compact } else { Density::Comfortable }));
+    cx.effect(move |cx| cx[compact], |_, on| {
+        env::set(env::Pref(Density::Compact), on);
+        env::set(env::Pref(Density::Comfortable), !on);
+    });
     // Notifications pushed from any page show in one corner.
     let toasts = rx::components::Toasts::new(cx);
     // The tasks outlive the Tasks page: they stay while you browse, and the

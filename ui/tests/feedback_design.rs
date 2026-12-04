@@ -22,7 +22,7 @@ fn focused(app: &Harness) -> Option<craft_ui::a11y::A11yNode> { app.accessibilit
 #[test]
 fn an_editable_ledger() {
     use craft_ui::intl::{self, Language};
-    intl::set_region(Language::english());
+    env::set(env::Region, Language::english());
     let descending = HostCell::new(false);
     let remote = HostCell::new(None::<(u32, f64)>);
     let (d, r) = (descending.clone(), remote.clone());
@@ -50,13 +50,13 @@ fn an_editable_ledger() {
     descending.set(true);
     app.frame();
     assert_eq!(focused(&app).map(|n| n.name).as_deref(), Some("Amount 3"), "the edited row kept focus through the sort of 100,000 rows");
-    intl::set_region(Language::parse("de").unwrap());
+    env::set(env::Region, Language::parse("de").unwrap());
     remote.set(Some((7, 1234.5)));
     app.frame();
     assert_eq!(amounts.borrow()[1], Some(1234.5), "the remote update landed in its row");
     app.type_text("5");
     assert_eq!(amounts.borrow()[0], Some(-12.55), "and the edit went on, in its own record");
-    intl::set_region(Language::english());
+    env::set(env::Region, Language::english());
 }
 
 /// "A reading-position-stable timeline": while composing a reply, prepend
@@ -135,7 +135,7 @@ fn an_international_text_field() {
 /// goes to the topmost, and Escape closes them one at a time.
 #[test]
 fn a_nested_input_surface() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let draft = cx.input(String::new());
         let mention = cx.input(false);
@@ -308,7 +308,7 @@ fn a_team_authored_control() {
 /// the close of an unsaved document cancelled.
 #[test]
 fn a_desktop_document_lifecycle() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let mut app = Harness::rx(700.0, 500.0, |cx| {
         let docs = cx.input(vec![(String::from("notes.md"), false)]);
         let asking = cx.input(false);

@@ -277,21 +277,20 @@ fn main() {
     app.hover(row);
     assert_ne!(app.computed_style(row).bg, plain, "hover sets the row's background");
     assert_eq!(app.computed_style(handle).opacity, 1.0, "the row's hover shows its handle (group condition)");
-    set_pref(Density::Compact, true);
+    env::set(env::Pref(Density::Compact), true);
     let compact = app.bounds(row).height;
-    set_pref(Density::Compact, false);
+    env::set(env::Pref(Density::Compact), false);
     let roomy = app.bounds(row).height;
     println!("   row height: {roomy} roomy, {compact} compact (a preference condition)");
     assert!(compact < roomy);
     if let Some(Background::Solid(c)) = app.computed_style(row).bg.as_ref() { println!("   hovered row background: {c:?} (the Accent token)") }
-    toggle_dark();
-    let name = |dark: bool| if dark { "dark" } else { "light" };
-    let (first, before) = (theme().dark, app.computed_style(at(Board::Left, Ids::Status)).text.color);
-    toggle_dark();
-    let after = app.computed_style(at(Board::Left, Ids::Status)).text.color;
-    toggle_dark();
-    println!("   the status line's MutedForeground token: {before:?} {}, {after:?} {}", name(first), name(!first));
-    assert_ne!(before, after, "tokens follow the theme");
+    env::set(env::Theme, Theme::dark().into());
+    let dark = app.computed_style(at(Board::Left, Ids::Status)).text.color;
+    env::set(env::Theme, Theme::light().into());
+    let light = app.computed_style(at(Board::Left, Ids::Status)).text.color;
+    env::set(env::Theme, Theme::dark().into());
+    println!("   the status line's MutedForeground token: {dark:?} dark, {light:?} light");
+    assert_ne!(dark, light, "tokens follow the theme");
 
     section(7, "Keyboard and accessibility");
     app.click(at(Board::Left, Ids::Draft));

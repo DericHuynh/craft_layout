@@ -224,9 +224,9 @@ fn scripted_edits_repaint_exactly() {
     frame(&mut app);
     app.harness().click(Ids::Inc);
     frame(&mut app);
-    craft_ui::theme::toggle_dark();
+    env::set(env::Theme, Theme::dark().into());
     frame(&mut app);
-    craft_ui::theme::toggle_dark();
+    env::set(env::Theme, Theme::light().into());
     frame(&mut app);
     state.layers.update(|layers| layers.reverse());
     frame(&mut app);

@@ -24,11 +24,16 @@
 //! change from outside the app does.
 //!
 //! The kit's keys: [`Theme`], [`Locale`], [`Region`], [`Layout`],
-//! [`ReducedMotion`], [`Pref`]. `set_theme`, `with_theme`, `set_region`,
-//! `with_region`, `set_locale`, `set_layout_defaults`, `with_layout`,
-//! `set_reduced_motion` and `set_pref` remain as shorthands for them. The
-//! locale and preferences are window-wide: their keys cannot be provided
-//! to a subtree (`EnvKey::SUBTREE`), and providing one is a compile error:
+//! [`ReducedMotion`], [`Pref`], [`Icons`] and [`Messages`]. Some keys'
+//! values are refined rather than replaced: [`refine`] puts an edit over
+//! the value above (a [`ThemeEdit`](crate::theme::ThemeEdit) over the
+//! inherited theme, an icon set over the icons above, a translation over
+//! the strings above), or, with [`refine_from`], over another base (an
+//! [`Inherit`] mode).
+//!
+//! The locale and preferences are window-wide: their keys cannot be
+//! provided to a subtree (`EnvKey::SUBTREE`), and providing one is a
+//! compile error:
 //!
 //! ```compile_fail
 //! use craft_ui::env;
@@ -39,6 +44,7 @@
 use crate::alloc_prelude::*;
 use crate::rx::{Ctx, Ui, View};
 use alloc::rc::Rc;
+use crate::inherit::Inherit;
 use core::any::{Any, TypeId};
 use core::cell::RefCell;
 use core::ptr::NonNull;
@@ -106,6 +112,40 @@ where K::Value: PartialEq {
     })
 }
 
+/// How an edit refines `K`'s value (`REDESIGN.md` 3.5, a key's merge):
+/// what [`refine`] takes. A theme edit refines [`Theme`], an icon set
+/// [`Icons`], a translation [`Messages`].
+pub trait Refine<K: EnvKey>: 'static {
+    /// `children`, built with the value refined over `base` (`None`: the
+    /// value above, by the mode above).
+    #[doc(hidden)]
+    fn refine_in<'b>(self, base: Option<Inherit<K::Value>>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>;
+}
+
+/// `children`, built with `key`'s value refined by `edit`: the value above
+/// with the edit over it (a radius changed, one icon redrawn, a few
+/// messages translated).
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// use craft_ui::theme::ThemeEdit;
+/// let _ = Harness::rx(200.0, 100.0, |_| env::refine(env::Theme, ThemeEdit::new().radius(2.0), |_| column().into()));
+/// ```
+pub fn refine<'b, K: EnvKey>(_key: K, edit: impl Refine<K>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
+    edit.refine_in(None, children)
+}
+
+/// As [`refine`], with the edit over `base` rather than the value above:
+/// the window's (`Inherit::From(Terminal::Root)`), a value, or the
+/// nearest offering provider or design scope (`Inherit::Nearest`). The
+/// subtree's providers below start from `base` too, unless they say
+/// otherwise.
+pub fn refine_from<'b, K: EnvKey>(_key: K, base: Inherit<K::Value>, edit: impl Refine<K>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
+    edit.refine_in(Some(base), children)
+}
+
 /// A provided value, found by its key's type.
 enum Provided<K: EnvKey> {
     Value(K::Value),
@@ -139,7 +179,8 @@ fn set_window_value<K: EnvKey>(value: K::Value) {
     crate::rx::env::changed(crate::rx::env::Env::App);
 }
 
-/// The window's theme; a subtree's with [`provide`] (`with_theme`).
+/// The window's theme; a subtree's with [`provide`], or the theme above
+/// edited with [`refine`] and a [`ThemeEdit`](crate::theme::ThemeEdit).
 pub struct Theme;
 impl EnvKey for Theme {
     type Value = Rc<crate::theme::Theme>;
@@ -151,7 +192,68 @@ impl EnvKey for Theme {
         crate::rx::subtree_theme().map(|t| { crate::rx::env::track(cx, crate::rx::env::Env::Theme); t.now() })
     }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
-        crate::rx::with_theme(move || (*value).clone(), children)
+        crate::rx::provide_theme(None, None, move |_| value.clone(), children)
+    }
+}
+
+impl Refine<Theme> for crate::theme::ThemeEdit {
+    fn refine_in<'b>(self, base: Option<Inherit<Rc<crate::theme::Theme>>>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        let offers = self.offers;
+        crate::rx::provide_theme(base, offers, move |above| if self.changes_tokens() { Rc::new(self.apply(&above)) } else { above }, children)
+    }
+}
+
+/// The icon set the kit's icons are drawn from; refined with [`refine`]
+/// and any [`IconSet`](crate::components::IconSet): its paths over those
+/// above.
+pub struct Icons;
+impl EnvKey for Icons {
+    type Value = crate::components::SharedIcons;
+    fn default() -> Self::Value { Rc::new(crate::components::KitIcons) }
+    fn window(&self) -> Self::Value { Self::default() }
+    fn set_window(&self, _: Self::Value) {}
+    fn track(&self, _: &Ctx) {}
+    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::components::icon::installed_icons() }
+    fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::provide_icons(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
+    }
+}
+
+impl<S: crate::components::IconSet> Refine<Icons> for S {
+    fn refine_in<'b>(self, base: Option<Inherit<crate::components::SharedIcons>>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::provide_icons(base, Rc::new(self), children)
+    }
+}
+
+/// The strings messages of type `M` are shown in (`env::Messages::<M>::KEY`,
+/// or [`messages`]); refined with [`refine`] and a translation (any
+/// [`Strings<M>`](crate::strings::Strings)): its words over those above.
+pub struct Messages<M>(core::marker::PhantomData<fn() -> M>);
+
+impl<M> Messages<M> {
+    /// The key.
+    pub const KEY: Self = Messages(core::marker::PhantomData);
+}
+
+/// [`Messages`]'s key for `M`, inferred from the translation it refines
+/// with: `env::refine(env::messages(), French, ..)`.
+pub const fn messages<M>() -> Messages<M> { Messages::KEY }
+
+impl<M: crate::name::Message> EnvKey for Messages<M> {
+    type Value = crate::strings::SharedStrings<M>;
+    fn default() -> Self::Value { Rc::new(crate::strings::English) }
+    fn window(&self) -> Self::Value { Self::default() }
+    fn set_window(&self, _: Self::Value) {}
+    fn track(&self, _: &Ctx) {}
+    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::strings::installed_strings::<M>() }
+    fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::provide_strings(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
+    }
+}
+
+impl<M: crate::name::Message, S: crate::strings::Strings<M>> Refine<Messages<M>> for S {
+    fn refine_in<'b>(self, base: Option<Inherit<crate::strings::SharedStrings<M>>>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::provide_strings::<M>(base, Rc::new(self), children)
     }
 }
 
@@ -168,7 +270,7 @@ impl EnvKey for Locale {
 }
 
 /// The formatting region (numbers, dates, lists); a subtree's with
-/// [`provide`] (`with_region`).
+/// [`provide`].
 pub struct Region;
 impl EnvKey for Region {
     type Value = crate::intl::Language;
@@ -178,12 +280,12 @@ impl EnvKey for Region {
     fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Region); }
     fn subtree(&self, cx: &Ctx) -> Option<Self::Value> { self.track(cx); Some(crate::intl::region()) }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
-        crate::rx::with_region(value, children)
+        crate::rx::provide_with(crate::intl::rx_region(value), children)
     }
 }
 
 /// The layout defaults (how items shrink, stretch and keep their content);
-/// a subtree's with [`provide`] (`with_layout`).
+/// a subtree's with [`provide`].
 pub struct Layout;
 impl EnvKey for Layout {
     type Value = crate::style::LayoutDefaults;
@@ -193,7 +295,7 @@ impl EnvKey for Layout {
     fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
     fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
-        crate::rx::with_layout(value, children)
+        crate::rx::provide_with(crate::style::ScopedLayout(crate::style::new_scope(value)), children)
     }
 }
 
@@ -210,8 +312,9 @@ impl EnvKey for ReducedMotion {
 }
 
 /// Whether preference `K` is on (`Pref(Density::Compact)`): the kit's
-/// (`condition::Pref`) or an app's own. Window-wide; setting one of an enum
-/// that chooses among its values (`choose_pref`) is the shorthand's.
+/// (`condition::Pref`) or an app's own. Window-wide. Each value of an
+/// enum is its own preference: choosing one sets it on and the others off
+/// (`env::set(Pref(Density::Compact), true)`, `env::set(Pref(Density::Comfortable), false)`).
 pub struct Pref<K>(pub K);
 impl<K: crate::name::Names<crate::name::kind::Pref>> EnvKey for Pref<K> {
     const SUBTREE: bool = false;

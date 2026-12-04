@@ -99,7 +99,7 @@ pub fn reduced_motion() -> bool {
 
 /// Set the reduced-motion preference: the host does, from the platform's
 /// setting (`prefers-reduced-motion` on the web).
-pub fn set_reduced_motion(reduced: bool) {
+pub(crate) fn set_reduced_motion(reduced: bool) {
     REDUCED.with(|r| r.set(reduced));
     // Styles ask for it as a preference (`when_pref(Pref::ReducedMotion, …)`).
     crate::condition::set_pref(crate::condition::Pref::ReducedMotion, reduced);

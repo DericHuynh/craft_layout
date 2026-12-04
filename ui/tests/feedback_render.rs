@@ -185,7 +185,7 @@ fn row76_sparse_and_structural_changes_measured_apart_and_checked() {
 #[test]
 fn row79_reduced_motion_reaches_menus_scrolling_and_transitions() {
     for reduced in [false, true] {
-        craft_ui::motion::set_reduced_motion(reduced);
+        env::set(env::ReducedMotion, reduced);
         let wide = HostCell::new(false);
         let w = wide.clone();
         let mut web = WebApp::rx(400.0, 400.0, move |_| column()
@@ -214,7 +214,7 @@ fn row79_reduced_motion_reaches_menus_scrolling_and_transitions() {
         let coasted = (web.harness().bounds("Item 0").y - lifted).abs();
         assert_eq!(coasted < 0.5, reduced, "scrolling: a fling coasts only without reduced motion ({coasted})");
     }
-    craft_ui::motion::set_reduced_motion(false);
+    env::set(env::ReducedMotion, false);
 }
 
 /// Sheet row 80, "Offer sufficient visual effects for product-specific

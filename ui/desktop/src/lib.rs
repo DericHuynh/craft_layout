@@ -129,9 +129,9 @@ pub fn run(options: Options, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> +
     craft_ui::text::set_font_source(craft_ui::text::system_font_source);
     // winit does not report the system's reduced-motion setting: take it from
     // the environment (`CRAFT_REDUCED_MOTION=1`).
-    craft_ui::motion::set_reduced_motion(std::env::var("CRAFT_REDUCED_MOTION").is_ok_and(|value| value == "1"));
+    craft_ui::env::set(craft_ui::env::ReducedMotion, std::env::var("CRAFT_REDUCED_MOTION").is_ok_and(|value| value == "1"));
     if let Some(locale) = options.locale {
-        craft_ui::strings::set_locale(locale);
+        craft_ui::env::set(craft_ui::env::Locale, locale);
     }
     let requests = match &options.serve {
         Some(address) => Some(serve(address)?),

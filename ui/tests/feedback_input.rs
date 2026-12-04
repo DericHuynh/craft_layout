@@ -92,10 +92,10 @@ fn row43_restyling_does_not_scroll_the_field_back_to_its_caret() {
     assert!(!caret_in_view(&mut web), "scrolled away from the caret: {away:?}");
     web.pointer_move(field.x + 30.0, field.y + 10.0, Modifiers::default());
     web.frame(48.0);
-    craft_ui::theme::set_theme(craft_ui::theme::Theme::dark());
+    env::set(env::Theme, craft_ui::theme::Theme::dark().into());
     web.frame(64.0);
     assert_eq!(web.ime_rect().unwrap(), away, "hover and a theme switch leave the scroll alone");
-    craft_ui::theme::set_theme(craft_ui::theme::Theme::light());
+    env::set(env::Theme, craft_ui::theme::Theme::light().into());
     web.key_down(Key::Char('!'), Modifiers::default());
     web.frame(80.0);
     assert!(caret_in_view(&mut web), "an edit brings the caret back");
@@ -167,7 +167,7 @@ fn row48_a_colored_name_moved_by_translation_keeps_its_color() {
     use craft_ui::view::span;
     let red = rgb(0xdc2626);
     for (n, expect) in [(0u32, "0 joueur : Ana a rejoint"), (1, "1 joueur : Ana a rejoint"), (7, "7 joueurs : Ana a rejoint")] {
-        let app = Harness::rx(600.0, 100.0, move |_| craft_ui::rx::with_strings::<Game>(French, move |_|
+        let app = Harness::rx(600.0, 100.0, move |_| env::refine(env::Messages::<Game>::KEY, French, move |_|
             craft_ui::rx::msg_styled(Game::Joined(String::from("Ana"), n), [(0, span("").text_color(red))]).id(Ids::Name).into()));
         assert_eq!(app.text(Ids::Name), expect);
         // The red glyphs are the name's, wherever the translation put it.
@@ -179,10 +179,10 @@ fn row48_a_colored_name_moved_by_translation_keeps_its_color() {
         assert_eq!(reds.len(), 3, "three red glyphs, for \"Ana\": {reds:?}");
         assert!(reds.iter().all(|x| *x > 30.0), "the name comes after the count, where French puts it (English starts with it): {reds:?}");
     }
-    craft_ui::strings::set_locale(craft_ui::strings::Locale::Identity);
+    env::set(env::Locale, craft_ui::strings::Locale::Identity);
     let app = Harness::rx(600.0, 100.0, |_| craft_ui::rx::msg(Game::Joined(String::from("Ana"), 2)).id(Ids::Name).into());
     assert_eq!(app.text(Ids::Name), "⟦Game::Joined(\"Ana\", 2)⟧", "the identity locale names the message, for finding what is untranslated");
-    craft_ui::strings::set_locale(craft_ui::strings::Locale::default());
+    env::set(env::Locale, craft_ui::strings::Locale::default());
 }
 
 /// Sheet row 49, "Expose the right semantic name on the right control": a
@@ -404,7 +404,7 @@ fn row55_right_from_save_lands_beside_it() {
 fn row57_a_partial_negative_and_a_decimal_comma_in_german() {
     use craft_ui::intl::{self, Language, Quantity};
     use craft_ui::rx::components::NumberInput;
-    intl::set_region(Language::parse("de").unwrap());
+    env::set(env::Region, Language::parse("de").unwrap());
     let seen = std::rc::Rc::new(std::cell::Cell::new(None::<f64>));
     let s = seen.clone();
     let mut app = Harness::rx(500.0, 200.0, move |cx| {
@@ -430,7 +430,7 @@ fn row57_a_partial_negative_and_a_decimal_comma_in_german() {
     assert!(display.contains("1.234,50"), "grouped the German way: {display}");
     app.press_with(Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
     assert_eq!(shown(&app), "-1234,5", "coming back shows the edit form again");
-    intl::set_region(Language::english());
+    env::set(env::Region, Language::english());
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

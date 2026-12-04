@@ -22,7 +22,7 @@
 //! }
 //! ```
 //!
-//! Install one for a subtree with `with_strings::<KitMessage>(French, |cx| …)`,
+//! Install one for a subtree with `env::refine(env::Messages::<KitMessage>::KEY, French, |cx| …)`,
 //! or for everything under a scope with `cx.provide_strings::<KitMessage>(French)`.
 //!
 //! Two locales replace every message's text, of every type, for tools:
@@ -87,7 +87,7 @@ pub trait Strings<M>: 'static {
 }
 
 /// Shared strings for `M`: what a provider resolves to, and a
-/// `Terminal::Value` for `with_strings_as`.
+/// `Terminal::Value` for `env::refine_from`.
 pub type SharedStrings<M> = Rc<dyn Strings<M>>;
 
 /// `own` over `base`: `own`'s text where it has one, `base`'s otherwise.
@@ -153,7 +153,7 @@ crate::local::ui_local! {
 
 /// Show every message in `locale` from now on (text already shown keeps
 /// its text). A tool locale logs a warning: screen readers would read keys.
-pub fn set_locale(locale: Locale) {
+pub(crate) fn set_locale(locale: Locale) {
     if locale != Locale::Translated {
         crate::log::warn(alloc::format!("the {locale:?} locale is active: messages show keys or pseudo-text, not translations"));
     }
@@ -169,8 +169,13 @@ pub fn locale() -> Locale {
 /// The strings provider for `M` in a subtree (`crate::inherit::Node`).
 struct Installed<M>(crate::inherit::Node<SharedStrings<M>>);
 
+/// The strings for `M` installed where a subtree is being built, if any.
+pub(crate) fn installed_strings<M: Message>() -> Option<SharedStrings<M>> {
+    crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone())
+}
+
 /// Strings for `M` over what the new API's context has above
-/// (`rx::with_strings`): the value to provide.
+/// (`env::refine(env::Messages::<M>::KEY, ..)`): the value to provide.
 pub(crate) fn rx_strings_node<M: Message>(inherit: Option<crate::inherit::Inherit<SharedStrings<M>>>, strings: SharedStrings<M>, scope: bool) -> impl core::any::Any {
     let above = crate::rx::context::<Installed<M>>().map(|installed| installed.0.clone());
     Installed::<M>(crate::inherit::Node::under(above.as_ref(), inherit, Rc::new(English) as SharedStrings<M>, None, scope, |base| {

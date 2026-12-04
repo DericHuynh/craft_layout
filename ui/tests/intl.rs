@@ -80,7 +80,7 @@ fn a_german_date_under_english_messages() {
     // a part of its own, so the date and the number inside them are German
     // under `with_region`, and English beside it.
     let app = Harness::rx(600.0, 200.0, move |_| column().items_start()
-        .child(with_region(language!("de"), move |_| column()
+        .child(env::provide(env::Region, language!("de"), move |_| column()
             .child(msg(TaskMsg::Due(day)).id(Ids::A))
             .child(msg(TaskMsg::Open(Quantity::from(12500u32))).id(Ids::B))
             .into()))
@@ -138,7 +138,7 @@ fn a_negotiated_chain_falls_back_message_by_message() {
     let day = Date::new(2026, 12, 1).unwrap();
     let app = Harness::rx(600.0, 200.0, move |_| {
         let strings = catalog().negotiate(&[language!("de-CH"), language!("fr")]);
-        with_strings::<TaskMsg>(strings, move |_| with_region(language!("de-CH"), move |_| column().items_start()
+        env::refine(env::Messages::<TaskMsg>::KEY, strings, move |_| env::provide(env::Region, language!("de-CH"), move |_| column().items_start()
             .child(msg(TaskMsg::Title).id(Ids::A))
             .child(msg(TaskMsg::Due(day)).id(Ids::B))
             .child(msg(TaskMsg::Archive).id(Ids::C))
@@ -199,7 +199,7 @@ fn a_message_carries_its_other_texts() {
     assert_eq!(save.english(), "Save notes.txt");
     // Translated together: the tooltip from German, the access key (which
     // German leaves out) from English.
-    let app = Harness::rx(600.0, 200.0, move |_| with_strings::<ToolMsg>(GermanTools, move |_| {
+    let app = Harness::rx(600.0, 200.0, move |_| env::refine(env::Messages::<ToolMsg>::KEY, GermanTools, move |_| {
         let save = ToolMsg::Save("notes.txt".into());
         column().items_start()
             .child(msg(save.clone()).id(Ids::A))
@@ -215,16 +215,16 @@ fn a_message_carries_its_other_texts() {
     assert_eq!(chain.part(&ToolMsg::Save("a".into()), MessagePart::Tooltip).map(|text| strings::strip_isolates(&text).0).as_deref(), Some("a auf die Festplatte schreiben"));
     assert_eq!(chain.part(&ToolMsg::Save("a".into()), MessagePart::AccessKey).as_deref(), Some("S"));
     // In the identity locale a text shows its message's key and its name.
-    strings::set_locale(strings::Locale::Identity);
+    env::set(env::Locale, strings::Locale::Identity);
     let key = strings::part(&ToolMsg::Save("a".into()), MessagePart::Tooltip);
-    strings::set_locale(strings::Locale::Translated);
+    env::set(env::Locale, strings::Locale::Translated);
     assert_eq!(key.as_deref(), Some(r#"⟦ToolMsg::Save("a").tooltip⟧"#));
 }
 
 #[test]
 fn a_button_takes_all_a_message_says() {
     use craft_ui::rx::components::Button;
-    let mut app = Harness::rx(600.0, 200.0, move |_| with_strings::<ToolMsg>(GermanTools, move |_| column().items_start()
+    let mut app = Harness::rx(600.0, 200.0, move |_| env::refine(env::Messages::<ToolMsg>::KEY, GermanTools, move |_| column().items_start()
         .child(Button::new(ToolMsg::Save("notes.txt".into())).id(Ids::A))
         .child(Button::new(ToolMsg::Close).id(Ids::B))
         .into()));

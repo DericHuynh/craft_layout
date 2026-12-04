@@ -34,9 +34,9 @@ fn a_shared_style_and_tokens_apply_like_inline_ones() {
 fn a_token_follows_the_theme() {
     let mut app = Harness::rx(200.0, 100.0, |_| column().child(column().id(Ids::Card).w(px(50.0)).h(px(50.0)).bg(ColorToken::Primary)).into());
     let before = app.paint();
-    toggle_dark();
+    env::set(env::Theme, Theme::dark().into());
     let after = app.paint();
-    toggle_dark();
+    env::set(env::Theme, Theme::light().into());
     assert_ne!(before, after, "a token resolves again when the theme changes");
     let _ = &mut app;
 }
@@ -66,11 +66,11 @@ fn hover_wins_over_a_condition_written_after_it() {
             _ => None,
         })
     };
-    set_pref(Density::Compact, true);
+    env::set(env::Pref(Density::Compact), true);
     assert_eq!(fill(&app), Some(rgb(0x00ff00).into()), "the condition over the base");
     app.hover(Ids::Card);
     assert_eq!(fill(&app), Some(rgb(0xff0000).into()), "hover over the condition, though written before it");
-    set_pref(Density::Compact, false);
+    env::set(env::Pref(Density::Compact), false);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

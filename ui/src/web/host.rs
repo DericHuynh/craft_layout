@@ -316,13 +316,12 @@ pub fn script() -> usize {
 /// queries: 0 dark, 1 reduced motion, 2 high contrast, 3 coarse pointer,
 /// 4 print.
 pub fn pref(code: u32, on: bool) {
-    use crate::condition::Pref;
     match code {
-        0 => crate::condition::set_pref(Pref::Dark, on),
-        1 => crate::motion::set_reduced_motion(on),
-        2 => crate::condition::set_pref(Pref::HighContrast, on),
-        3 => crate::condition::set_pref(Pref::CoarsePointer, on),
-        4 => crate::condition::set_pref(Pref::Print, on),
+        0 => crate::env::set(crate::env::Pref(crate::condition::Pref::Dark), on),
+        1 => crate::env::set(crate::env::ReducedMotion, on),
+        2 => crate::env::set(crate::env::Pref(crate::condition::Pref::HighContrast), on),
+        3 => crate::env::set(crate::env::Pref(crate::condition::Pref::CoarsePointer), on),
+        4 => crate::env::set(crate::env::Pref(crate::condition::Pref::Print), on),
         _ => {}
     }
 }
@@ -331,7 +330,7 @@ pub fn pref(code: u32, on: bool) {
 /// 2 pseudo.
 pub fn locale(code: u32) {
     use crate::strings::Locale;
-    crate::strings::set_locale(match code {
+    crate::env::set(crate::env::Locale, match code {
         1 => Locale::Identity,
         2 => Locale::Pseudo,
         _ => Locale::Translated,
@@ -526,7 +525,7 @@ macro_rules! export_app {
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_set_reduced_motion(reduced: bool) {
-                $crate::motion::set_reduced_motion(reduced)
+                $crate::env::set($crate::env::ReducedMotion, reduced)
             }
         }
     };

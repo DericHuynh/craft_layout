@@ -138,9 +138,9 @@ fn a_token_color_follows_the_theme() {
     let theme = craft_ui::theme::colors();
     let (before, base) = (painted(&app).0[1].color, painted(&app).0[0].color);
     assert_ne!(before, base, "the run has the token's color, not the element's");
-    craft_ui::theme::toggle_dark();
+    env::set(env::Theme, Theme::dark().into());
     let runs = painted(&app).0;
-    craft_ui::theme::toggle_dark();
+    env::set(env::Theme, Theme::light().into());
     assert_eq!(runs.len(), 2);
     assert_ne!(runs[1].color, before, "the run's color is resolved again with the theme");
     assert_ne!(runs[0].color, base, "as the element's is");

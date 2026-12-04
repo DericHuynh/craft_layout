@@ -53,7 +53,7 @@ fn the_kits_keys_follow_their_shorthands() {
         .child(text(|cx| format!("{:?}", env::get(cx, env::Locale))).id(Ids::Inner))
         .into());
     assert_eq!(app.text(Ids::Outer), "false");
-    set_theme(Theme::dark());
+    env::set(env::Theme, Theme::dark().into());
     app.advance(16.0);
     assert_eq!(app.text(Ids::Outer), "true", "set_theme is env::set(Theme, ..)");
     env::set(env::Theme, std::rc::Rc::new(Theme::light()));

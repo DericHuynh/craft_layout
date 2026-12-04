@@ -592,7 +592,7 @@ impl<'b> Element<'b> {
     pub fn group_focus_within(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::FocusWithin), f) }
     /// A style while the nearest ancestor in group `name` is pressed.
     pub fn group_active(self, name: impl crate::name::Names<crate::name::kind::Group>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self { self.when_state(crate::a11y::State::group(name, crate::a11y::State::Pressed), f) }
-    /// A style while preference `key` is on (`choose_pref`):
+    /// A style while preference `key` is on (`env::Pref`):
     /// `.when_pref(Density::Compact, |s| s.py_1())`.
     pub fn when_pref<K: crate::name::Names<crate::name::kind::Pref> + Copy + 'b>(self, key: K, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         // A condition on the graph's state, as the old API's: the frame

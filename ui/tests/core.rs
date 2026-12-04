@@ -146,8 +146,8 @@ fn scroll_containers_scroll() {
 fn theme_switches_restyle() {
     let app = Harness::rx(200.0, 100.0, |_| column().id(Ids::Box).size_10().bg(colors().primary).into());
     let light = app.paint();
-    toggle_dark();
+    env::set(env::Theme, Theme::dark().into());
     let dark = app.paint();
     assert_ne!(light, dark);
-    set_theme(Theme::light());
+    env::set(env::Theme, Theme::light().into());
 }

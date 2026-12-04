@@ -145,11 +145,11 @@ fn overlaps_on_every_page(widths: &[f32], rtl: bool) -> Vec<String> {
     let mut problems = Vec::new();
     for &width in widths {
         if rtl {
-            craft_ui::strings::set_locale(craft_ui::strings::Locale::PseudoRtl);
+            env::set(env::Locale, craft_ui::strings::Locale::PseudoRtl);
         }
         let mut app = WebApp::rx(width, 1100.0, gallery);
         if rtl {
-            set_layout_defaults(LayoutDefaults { dir: craft_ui::strings::Locale::PseudoRtl.dir(), ..LayoutDefaults::CRAFT });
+            env::set(env::Layout, LayoutDefaults { dir: craft_ui::strings::Locale::PseudoRtl.dir(), ..LayoutDefaults::CRAFT });
             app.check_frames();
         }
         app.frame(0.0);
@@ -180,9 +180,9 @@ fn overlaps_on_every_page(widths: &[f32], rtl: bool) -> Vec<String> {
 #[test]
 fn the_gallery_mirrors_right_to_left_with_no_overlap() {
     {
-        craft_ui::strings::set_locale(craft_ui::strings::Locale::PseudoRtl);
+        env::set(env::Locale, craft_ui::strings::Locale::PseudoRtl);
         let mut app = WebApp::rx(1280.0, 820.0, gallery);
-        set_layout_defaults(LayoutDefaults { dir: Dir::Rtl, ..LayoutDefaults::CRAFT });
+        env::set(env::Layout, LayoutDefaults { dir: Dir::Rtl, ..LayoutDefaults::CRAFT });
         app.check_frames();
         app.frame(0.0);
         let nav = app.harness().bounds(craft_ui_gallery::Page::Tasks);
@@ -192,7 +192,7 @@ fn the_gallery_mirrors_right_to_left_with_no_overlap() {
         assert!(app.harness().exists("#Ids::NewTask"), "its navigation works there");
     }
     let problems = overlaps_on_every_page(&[980.0, 1280.0], true);
-    craft_ui::strings::set_locale(craft_ui::strings::Locale::Translated);
+    env::set(env::Locale, craft_ui::strings::Locale::Translated);
     assert!(problems.is_empty(), "{} overlaps right to left:\n{}", problems.len(), problems.join("\n"));
 }
 

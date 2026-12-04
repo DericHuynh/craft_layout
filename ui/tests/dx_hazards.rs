@@ -69,19 +69,21 @@ fn repeated_keys_keep_their_own_rows() {
     assert_eq!(renders.get(), 4, "the existing rows were kept; only the new 1 was made");
 }
 
-/// Context is looked up by type and answers `Option`: a missing one is a
-/// value to handle, not a panic deep in a build. What a subtree must have
-/// is passed as an argument instead, so its absence does not compile.
+/// An environment key nobody provides reads its default: a missing value
+/// is a value to handle (`None` here), not a panic deep in a build. What a
+/// subtree must have is passed as an argument instead, so its absence does
+/// not compile.
 #[test]
-fn a_missing_context_is_none() {
+fn a_key_nobody_provides_reads_its_default() {
     struct Missing;
-    let seen = Rc::new(Cell::new(true));
+    impl env::EnvKey for Missing { type Value = Option<u32>; fn default() -> Option<u32> { None } }
+    let seen = Rc::new(Cell::new(Some(0)));
     let s = seen.clone();
-    let _h = Harness::rx(100.0, 100.0, move |_| {
-        s.set(craft_ui::rx::context::<Missing>().is_some());
+    let _h = Harness::rx(100.0, 100.0, move |cx| {
+        s.set(env::get(cx.ctx(), Missing));
         column().into()
     });
-    assert!(!seen.get(), "nothing provided it");
+    assert_eq!(seen.get(), None, "nothing provided it");
 }
 
 #[test]

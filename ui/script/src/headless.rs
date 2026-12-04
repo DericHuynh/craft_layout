@@ -9,7 +9,7 @@ use std::net::TcpListener;
 /// Serve `app` in a `width × height` window on `listener`, one connection
 /// at a time, until the listener closes. Starts in `locale`.
 pub fn serve(listener: TcpListener, width: f32, height: f32, locale: craft_ui::strings::Locale, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> std::io::Result<()> {
-    craft_ui::strings::set_locale(locale);
+    craft_ui::env::set(craft_ui::env::Locale, locale);
     let mut app = WebApp::rx(width, height, app);
     let mut now = 0.0;
     app.frame(now);

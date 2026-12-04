@@ -47,7 +47,7 @@ fn row60_a_document_and_a_deep_link_reach_the_running_app() {
 /// after saving, closing goes through.
 #[test]
 fn row61_closing_with_unsaved_changes_asks_and_cancel_keeps_the_document() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let dirty = cx.input(true);
         let asking = cx.input(false);
@@ -108,7 +108,7 @@ fn row62_files_drag_between_panes_and_drop_in_from_the_desktop() {
 /// and its rows carry file drag data.
 #[test]
 fn row63_a_file_browser_with_a_context_menu_clipboard_and_drag_data() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let _ = craft_ui::platform::take_clipboard_requests();
     let mut app = Harness::rx(500.0, 300.0, |_| column().children(["budget.xlsx", "plan.md"].iter().enumerate().map(|(i, name)| {
         let path = format!("/home/ada/{name}");

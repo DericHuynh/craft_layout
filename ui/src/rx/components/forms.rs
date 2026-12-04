@@ -129,7 +129,7 @@ impl Styled for Switch<'_> {
 
 impl<'b> Switch<'b> {
     /// A switch over `on`: a place, or a [`Binding`](super::Binding) (a setting
-    /// kept outside cells: `Switch::new(Binding::split(|cx| dark(cx), |_, on| set_dark(on)))`).
+    /// kept outside cells: `Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into())))`).
     pub fn new(on: impl super::IntoBinding<'b, bool>) -> Self { Switch { inner: Checkbox::new(on) } }
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.label(text); self }
     /// What assistive technology reads, instead of the visible label.

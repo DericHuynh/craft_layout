@@ -806,12 +806,19 @@ framework is never half-moved:
    over their subsystems; the locale, reduced motion and preferences are
    window-wide (`EnvKey::SUBTREE = false`, so providing one is a compile
    error), and the locale and layout defaults now re-run their readers
-   when set. `set_theme`, `with_theme`, `set_region`, `with_region`,
-   `set_locale`, `set_layout_defaults`, `with_layout`,
-   `set_reduced_motion` and `set_pref` stay as shorthands for the keys.
+   when set. *6b done 2026-12-04:* the setters and `with_*` providers
+   are gone, every caller migrated: `env::set` for the window,
+   `env::provide` for a subtree's value, and `env::refine(key, edit, ..)`
+   for an edit over the value above (a key's merge: a `ThemeEdit` over
+   the theme, an icon set over `env::Icons`, a translation over
+   `env::Messages::<M>::KEY`), with `env::refine_from(key, base, ..)`
+   taking an `Inherit` base in place of `ThemeEdit::inherit`,
+   `with_icons_as` and `with_strings_as`. `choose_pref` went with them (a
+   choice is a set per value); app `provide`/`context` are app keys.
    Left: the locale, preferences and the keymap per subtree (what reads
-   them today reads the window's), and the platform and font sources as
-   keys.
+   them today reads the window's), the platform and font sources as
+   keys, the look recipe as a key (with 3.7's looks), and `with_design`
+   as a bundle of refinements.
 7. **Regions** (3.3): `for_each` over today's region machinery
    (`region_erased` is already the shared core), then presence and
    virtualization as modifiers.

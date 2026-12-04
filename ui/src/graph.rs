@@ -193,7 +193,7 @@ pub(crate) fn clamp_offset(v: f32, max: f32) -> f32 {
 /// The styles stored most recently, shared by every element styled the same
 /// way: a list of rows built from one template stores its styles once.
 /// A token reader's static style: its refinement, the subtree theme it was
-/// built under (`with_theme`), and its layout scope.
+/// built under (`env::provide(env::Theme, ..)`), and its layout scope.
 pub(crate) struct Themed {
     pub base: Rc<crate::style::StyleRefinement>,
     pub theme: Option<crate::theme::RxTheme>,

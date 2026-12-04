@@ -134,7 +134,7 @@ pub(crate) fn animating() -> bool {
 }
 
 
-/// Whether preference `key` is on (`choose_pref`), tracked: a style or rule
+/// Whether preference `key` is on (`env::Pref`), tracked: a style or rule
 /// reading it follows the choice.
 pub fn pref(cx: &Ctx, key: impl crate::name::Names<crate::name::kind::Pref>) -> bool {
     super::env::track(cx, super::env::Env::Prefs);
@@ -142,7 +142,7 @@ pub fn pref(cx: &Ctx, key: impl crate::name::Names<crate::name::kind::Pref>) -> 
 }
 
 /// Whether the window's theme is dark, tracked: a rule reading it follows
-/// theme changes (`Switch::new(Binding::split(|cx| dark(cx), |_, on| set_dark(on)))`).
+/// theme changes (`Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into())))`).
 pub fn dark(cx: &Ctx) -> bool {
     super::env::track(cx, super::env::Env::Theme);
     crate::theme::theme().dark

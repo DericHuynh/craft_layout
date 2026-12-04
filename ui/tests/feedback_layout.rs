@@ -19,7 +19,7 @@ impl Names<kind::Id> for Ids {}
 /// to the left and fitted to the window, and its final item activated.
 #[test]
 fn row36_a_long_submenu_at_the_bottom_right_corner_stays_usable() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let chosen = Rc::new(Cell::new(None::<u32>));
     let c = chosen.clone();
     let mut app = Harness::rx(600.0, 400.0, move |_| {
@@ -211,7 +211,7 @@ fn row37_narrowing_to_one_pane_keeps_the_draft() {
 /// overlap, and paints above it.
 #[test]
 fn row38_a_world_anchored_label_under_a_screen_space_menu() {
-    craft_ui::motion::set_reduced_motion(true);
+    env::set(env::ReducedMotion, true);
     let angle = HostCell::new(0.0f32);
     let clicked = Rc::new(Cell::new(None::<&'static str>));
     let (a, c1, c2) = (angle.clone(), clicked.clone(), clicked.clone());

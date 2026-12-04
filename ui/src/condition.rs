@@ -32,7 +32,6 @@ use crate::alloc_prelude::*;
 use alloc::rc::Rc;
 use crate::a11y::State;
 use crate::name::{Names, kind, NameId};
-use core::any::TypeId;
 use core::cell::RefCell;
 
 /// When a style applies.
@@ -124,7 +123,7 @@ impl Condition {
         matches!(self.0, Kind::Own(_) | Kind::OwnEnabled(_))
     }
 
-    /// A preference is on (see [`set_pref`] and [`choose_pref`]).
+    /// A preference is on (`env::set(env::Pref(key), on)`).
     pub fn pref(key: impl Names<kind::Pref>) -> Condition {
         Condition(Kind::Pref(pref_signal(&key).0))
     }
@@ -236,7 +235,6 @@ crate::local::ui_local! {
 
 struct PrefSlot {
     name: NameId,
-    family: TypeId,
     on: Rc<core::cell::Cell<bool>>,
 }
 
@@ -265,30 +263,18 @@ fn pref_signal<K: Names<kind::Pref>>(key: &K) -> (NameId, Rc<core::cell::Cell<bo
             return (name, slot.on.clone());
         }
         let on = Rc::new(core::cell::Cell::new(false));
-        prefs.push(PrefSlot { name, family: TypeId::of::<K>(), on: on.clone() });
+        prefs.push(PrefSlot { name, on: on.clone() });
         (name, on)
     })
 }
 
 /// Turn preference `key` on or off.
-pub fn set_pref(key: impl Names<kind::Pref>, on: bool) {
+pub(crate) fn set_pref(key: impl Names<kind::Pref>, on: bool) {
     let (_, slot) = pref_signal(&key);
     if slot.get() != on {
         slot.set(on);
         { PREF_EPOCH.with(|e| e.set(e.get() + 1)); crate::rx::env::changed(crate::rx::env::Env::Prefs); }
     }
-}
-
-/// Choose `key` among its enum's values: it turns on and the others off
-/// (`choose_pref(Density::Compact)`).
-pub fn choose_pref<K: Names<kind::Pref>>(key: K) {
-    let (name, _) = pref_signal(&key);
-    let family = TypeId::of::<K>();
-    let others: Vec<(NameId, Rc<core::cell::Cell<bool>>)> = PREFS.with(|prefs| prefs.borrow().iter().filter(|slot| slot.family == family).map(|slot| (slot.name, slot.on.clone())).collect());
-    for (other, slot) in others {
-        slot.set(other == name);
-    }
-    { PREF_EPOCH.with(|e| e.set(e.get() + 1)); crate::rx::env::changed(crate::rx::env::Env::Prefs); }
 }
 
 /// Whether preference `key` is on (`rx::pref` follows it).
@@ -359,7 +345,7 @@ pub(crate) fn recording_layers() -> bool {
     RECORD_LAYERS.with(core::cell::Cell::get)
 }
 
-/// Bumped whenever a preference changes (`set_pref`, `choose_pref`).
+/// Bumped whenever a preference changes (`env::set(env::Pref(..), ..)`).
 pub(crate) fn pref_epoch() -> u64 {
     PREF_EPOCH.with(core::cell::Cell::get)
 }

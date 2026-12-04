@@ -80,6 +80,43 @@
 //! });
 //! ```
 //!
+//! ## Settings are environment keys
+//!
+//! The window's settings and a subtree's are one mechanism, `env`, with a
+//! key per setting (`env::Theme`, `Locale`, `Region`, `Layout`,
+//! `ReducedMotion`, `Pref(K)`, `Icons`, `Messages::<M>::KEY`) and an app's
+//! own keys the same way (`impl EnvKey`):
+//!
+//! | Before | After |
+//! |---|---|
+//! | `set_theme(t)` | `env::set(env::Theme, t.into())` |
+//! | `toggle_dark()`, `set_dark(on)` | `env::set(env::Theme, Theme::dark().into())` (or `light`) |
+//! | `set_locale(l)`, `set_region(r)`, `set_layout_defaults(d)`, `set_reduced_motion(b)` | `env::set(env::Locale, l)`, `env::set(env::Region, r)`, `env::set(env::Layout, d)`, `env::set(env::ReducedMotion, b)` |
+//! | `set_pref(K, on)` | `env::set(env::Pref(K), on)` |
+//! | `choose_pref(K::A)` | `env::set(env::Pref(K::A), true)` and the others `false` |
+//! | `with_theme(Theme::dark, c)` | `env::provide(env::Theme, Theme::dark().into(), c)` |
+//! | `with_region(r, c)`, `with_layout(d, c)` | `env::provide(env::Region, r, c)`, `env::provide(env::Layout, d, c)` |
+//! | `with_theme_edits(edit, c)` | `env::refine(env::Theme, edit, c)` |
+//! | `with_theme_edits(Inherit::…, c)` | `env::refine_from(env::Theme, Inherit::…, ThemeEdit::new(), c)` |
+//! | `with_icons(set, c)`, `with_icons_as(base, set, c)` | `env::refine(env::Icons, set, c)`, `env::refine_from(env::Icons, base, set, c)` |
+//! | `with_strings::<M>(s, c)`, `with_strings_as::<M>(base, s, c)` | `env::refine(env::Messages::<M>::KEY, s, c)`, `env::refine_from(..)` |
+//! | `provide(value, view)`, `context::<T>()` | a key: `env::provide(Key, value, c)`, `env::get(cx, Key)` |
+//!
+//! `ThemeEdit::inherit` and `ThemeEdit::from(Inherit)` are `refine_from`'s
+//! base.
+//!
+//! ```
+//! use craft_ui::prelude::*;
+//! /// Which API the app talks to.
+//! struct Server;
+//! impl env::EnvKey for Server { type Value = &'static str; fn default() -> &'static str { "prod" } }
+//! let app = Harness::rx(300.0, 100.0, |_| env::provide(Server, "staging", |_| {
+//!     text(|cx| String::from(env::get(cx, Server))).into()
+//! }));
+//! assert_eq!(app.texts(), ["staging"]);
+//! env::set(env::Theme, Theme::dark().into());
+//! ```
+//!
 //! ## A helper that takes a child takes `impl IntoView`
 //!
 //! `Element::child` and the components' slots take `impl IntoView<'b>`

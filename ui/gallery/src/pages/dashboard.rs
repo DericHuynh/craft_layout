@@ -168,5 +168,5 @@ fn dark_card<'b>() -> rx::View<'b> {
             .item(rx::div().text_sm().child(rx::msg(service)), |it| it.flex_1())
             .child(Kbd::new(Text::data(&craft_ui::shortcut!("cmd-enter").symbols()))));
     }
-    rx::with_theme(Theme::dark, move |_| c.into())
+    env::provide(env::Theme, Theme::dark().into(), move |_| c.into())
 }

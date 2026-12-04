@@ -564,7 +564,7 @@ pub struct Style {
     pub reading_order: ReadingOrder,
     /// Lines between the columns and between the rows (`column_rules`, `row_rules`).
     pub gap_rules: [Option<ResolvedRule>; 2],
-    /// The `with_layout` scope the element was built in; `None` outside one.
+    /// The layout scope (`env::provide(env::Layout, ..)`) the element was built in; `None` outside one.
     pub layout: Option<ScopeRules>,
     /// Changes to its own layout rules (`with_layout_edits`).
     pub layout_edit: LayoutEdit,
@@ -946,7 +946,7 @@ impl Default for LayoutDefaults {
     fn default() -> Self { Self::CRAFT }
 }
 
-/// The layout rules a `with_layout` scope provides, with the scope's
+/// The layout rules a layout scope (`env::provide(env::Layout, ..)`) provides, with the scope's
 /// identity: where an element's scope differs from its parent's, it enters
 /// the scope.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -955,22 +955,22 @@ pub struct ScopeRules {
     pub(crate) rules: LayoutDefaults,
 }
 
-/// The layout rules of the nearest enclosing `with_layout`, else the window's.
+/// The layout rules of the nearest enclosing layout scope, else the window's.
 pub fn layout_defaults() -> LayoutDefaults {
     scoped_layout().map(|scope| scope.rules).unwrap_or_else(|| crate::graph::with(|graph| graph.layout_defaults).unwrap_or_default())
 }
 
 /// Replace the window's layout rules (`Terminal::Root`): every element is
 /// laid out again.
-pub fn set_layout_defaults(defaults: LayoutDefaults) {
+pub(crate) fn set_layout_defaults(defaults: LayoutDefaults) {
     crate::graph::with(|graph| graph.set_layout_defaults(defaults));
     crate::rx::env::changed(crate::rx::env::Env::Settings);
 }
 
-/// What a `with_layout` scope provides in the view scope.
+/// What a layout scope (`env::provide(env::Layout, ..)`) provides in the view scope.
 pub(crate) struct ScopedLayout(pub(crate) ScopeRules);
 
-/// The nearest enclosing `with_layout`'s rules, if any.
+/// The nearest enclosing layout scope's rules, if any.
 pub(crate) fn scoped_layout() -> Option<ScopeRules> {
     crate::rx::with_context::<ScopedLayout, _>(|scoped| scoped.0)
 }

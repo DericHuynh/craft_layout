@@ -1,9 +1,9 @@
 //! A design system as one value (`STYLING.md` §5b): the tokens (`Theme`),
 //! the layout rules (`LayoutDefaults`), and the component looks, messages
-//! and icons, applied to a subtree with [`with_design`]. Each part stays its
+//! and icons, applied to a subtree with [`with_design`](crate::rx::with_design). Each part stays its
 //! own concept: a theme is values, a recipe is a rule per component. Deeper
-//! scopes still override any one part (`with_theme`, `with_layout`,
-//! `with_recipe`, `with_strings`, `with_icons`), the nearest scope winning
+//! scopes still override any one part (`env::provide(env::Theme, ..)`, `env::provide(env::Layout, ..)`,
+//! `with_recipe`, `env::Messages`, `env::refine(env::Icons, ..)`), the nearest scope winning
 //! per part.
 //!
 //! ```
@@ -48,7 +48,7 @@ impl Design {
     /// Nothing yet: every part from the enclosing scope.
     pub fn new() -> Self { Self::default() }
 
-    /// The tokens, made reactively as `with_theme`'s are.
+    /// The tokens, made reactively as `env::provide(env::Theme, ..)`'s are.
     pub fn theme(mut self, make: impl Fn() -> Theme + 'static) -> Self {
         self.theme = Some(Rc::new(make));
         self

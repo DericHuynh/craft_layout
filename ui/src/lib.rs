@@ -193,7 +193,7 @@ pub mod rx;
 pub mod prelude {
     pub use crate::app::{Harness, Target, animation_time, settle};
     pub use crate::a11y::{Role, Semantic, State};
-    pub use crate::condition::{AnyContainer, ContainerQueries, Fact, Pref, choose_pref, pref, set_pref};
+    pub use crate::condition::{AnyContainer, ContainerQueries, Fact, Pref, pref};
     pub use crate::keymap::{Action, KitAction, Shortcut};
     pub use crate::name::{Names, kind, Id, Message, Part};
     pub use crate::strings::{KitMessage, Strings};
@@ -201,15 +201,15 @@ pub mod prelude {
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};
     pub use crate::inherit::{Inherit, Lookup, Terminal};
-    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, LayoutDefaults, LayoutEdit, Shrink, Dir, layout_defaults, set_layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, tw};
+    pub use crate::style::{AreaError, AreaRect, GapRule, GridAreas, LayoutDefaults, LayoutEdit, Shrink, Dir, layout_defaults, ReadingOrder, RuleExtent, Color, Fill, FontWeight, Length, Rgba, StyleRefinement, Styled, StyledExt, TextAlign, conic_gradient, linear_gradient, px, radial_gradient, relative, rgb, tw};
     pub use crate::style::{Align, Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans};
     pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
     pub use crate::motion::{Motion, Props};
-    pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, set_theme, theme, toggle_dark};
+    pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem, Span, span};
     pub use crate::rx::{Ctx, Derived, Element, EntryRow, HostCell, Input, IntoView, Keyed, Row, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, msg, msg_part, msg_text, out_of_flow, portal, Presence, row, show, switch, text, text_spans, view};
     pub use crate::rx::components::{Binding, Control, Disable};
     pub use crate::rx::Text;
     pub use crate::env;
-    pub use crate::rx::{context, look, provide, provide_with, with_design, with_icons, with_icons_as, with_layout, with_region, with_strings, with_strings_as, with_theme, with_theme_edits};
+    pub use crate::rx::{look, with_design};
 }

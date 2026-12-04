@@ -40,25 +40,29 @@ fn a_nested_component_reaches_a_handle_passed_down() {
     assert!(app.exists("Saved"));
 }
 
-/// A section's label, shared by context.
-struct Section(&'static str);
+/// A section's label, an environment key of the app's.
+struct Section;
+impl env::EnvKey for Section { type Value = &'static str; fn default() -> &'static str { "none" } }
 
 #[test]
-fn the_nearest_provider_wins_and_absence_is_none() {
-    assert!(craft_ui::rx::context::<Section>().is_none(), "nothing provided");
+fn the_nearest_provider_wins_and_outside_reads_the_default() {
     let seen = std::rc::Rc::new(core::cell::RefCell::new(Vec::new()));
-    let (s1, s2) = (seen.clone(), seen.clone());
+    let (s0, s1, s2) = (seen.clone(), seen.clone(), seen.clone());
     let mut app = Harness::rx(300.0, 200.0, move |cx| {
         let rows = cx.input(0u32);
-        let read = move |into: &std::rc::Rc<core::cell::RefCell<Vec<&'static str>>>| into.borrow_mut().push(craft_ui::rx::context::<Section>().map_or("none", |s| s.0));
-        provide(Section("outer"), column()
-            .child(view(move |_| { read(&s1); View::empty() }))
-            .child(provide(Section("inner"), column()
-                // Rows mounted later see what their region was built under.
-                .child(for_each(move |cx| 0..cx[rows]).key(|i: &u32| *i).row(move |_| { read(&s2); View::empty() }))
-                .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| cx[rows] += 1)))))
+        let read = move |cx: &mut Ui<'_>, into: &std::rc::Rc<core::cell::RefCell<Vec<&'static str>>>| into.borrow_mut().push(env::get(cx.ctx(), Section));
+        column()
+            .child(view(move |cx| { read(cx, &s0); View::empty() }))
+            .child(env::provide(Section, "outer", move |_| column()
+                .child(view(move |cx| { read(cx, &s1); View::empty() }))
+                .child(env::provide(Section, "inner", move |_| column()
+                    // Rows mounted later see what their region was built under.
+                    .child(for_each(move |cx| 0..cx[rows]).key(|i: &u32| *i).row(move |row| { read(row.cx, &s2); View::empty() }))
+                    .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| cx[rows] += 1))
+                    .into()))
+                .into()))
+            .into()
     });
     app.click(Ids::Add);
-    assert_eq!(*seen.borrow(), ["outer", "inner"]);
-    assert!(craft_ui::rx::context::<Section>().is_none(), "nothing leaks outside");
+    assert_eq!(*seen.borrow(), ["none", "outer", "inner"]);
 }

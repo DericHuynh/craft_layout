@@ -10,7 +10,7 @@ use craft_ui::rx::components::TextInput;
 use craft_ui::motion::{self, Motion};
 use craft_ui::prelude::*;
 use std::rc::Rc;
-use craft_ui::theme::{Theme, set_theme};
+use craft_ui::theme::Theme;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -32,14 +32,14 @@ const ENTRANCES: [DialogEntrance; 4] = [DialogEntrance::SlideDown, DialogEntranc
 const REST: f32 = 96.0;
 
 fn motion_on() {
-    motion::set_reduced_motion(false);
-    set_theme(Theme::light());
+    env::set(env::ReducedMotion, false);
+    env::set(env::Theme, Theme::light().into());
     settle();
 }
 
 fn reduced() {
-    motion::set_reduced_motion(true);
-    set_theme(Theme::light());
+    env::set(env::ReducedMotion, true);
+    env::set(env::Theme, Theme::light().into());
     settle();
 }
 
@@ -160,10 +160,10 @@ fn reduced_motion_closes_in_a_single_frame() {
 #[test]
 fn zero_theme_duration_shows_and_closes_fade_entrances_immediately() {
     for entrance in [DialogEntrance::Fade, DialogEntrance::FadeSlide] {
-        motion::set_reduced_motion(false);
+        env::set(env::ReducedMotion, false);
         let mut theme = Theme::light();
         theme.motion.normal = 0.0;
-        set_theme(theme);
+        env::set(env::Theme, theme.into());
         settle();
         {
             let mut p = page(move |open| dialog(open, entrance));

@@ -28,6 +28,10 @@ struct Api {
     base: String,
 }
 
+/// Where the app finds its API client: provided at the top.
+struct ApiKey;
+impl env::EnvKey for ApiKey { type Value = Option<std::rc::Rc<Api>>; fn default() -> Self::Value { None } }
+
 /// A row: its item as a cell that follows it, the list to toggle it in.
 /// Nothing is cloned.
 fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static, Vec<Todo>>, id: u32) -> View<'c> {
@@ -43,7 +47,7 @@ fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static
 fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let todos = cx.input(vec![Todo { id: 1, title: "a".into(), done: false }]);
     let draft = cx.input(String::new());
-    let api = rx::context::<Api>().expect("an Api provided");
+    let api = env::get(cx.ctx(), ApiKey).expect("an Api provided");
     let count = cx.resource(|_| (), move |()| {
         let api = api.clone();
         async move {
@@ -71,7 +75,7 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
 
 #[test]
 fn the_app_composes() {
-    let mut h = Harness::rx(400.0, 300.0, |_| provide(Api { base: "https://x".into() }, view(app)));
+    let mut h = Harness::rx(400.0, 300.0, |_| env::provide(ApiKey, Some(std::rc::Rc::new(Api { base: "https://x".into() })), app));
     h.click(Ids::Draft);
     h.type_text("b");
     h.click(Ids::Add);

@@ -94,7 +94,7 @@ fn opacity_of(app: &Harness, id: Ids) -> f32 {
 
 #[test]
 fn declared_transitions_ease_and_land() {
-    craft_ui::motion::set_reduced_motion(false);
+    env::set(env::ReducedMotion, false);
     let shown = HostCell::new(true);
     let on = shown.clone();
     let mut app = Harness::rx(300.0, 100.0, move |_| column()

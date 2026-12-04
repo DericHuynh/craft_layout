@@ -35,7 +35,7 @@ pub fn respond(harness: &mut Harness, line: &str) -> String {
         },
         "locale" => match parse_locale(rest) {
             Some(locale) => {
-                crate::strings::set_locale(locale);
+                crate::env::set(crate::env::Locale, locale);
                 "ok".into()
             }
             None => alloc::format!("error: unknown locale {rest:?}"),

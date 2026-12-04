@@ -72,7 +72,7 @@ fn frame(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
 /// in place.
 #[test]
 fn row72_a_video_under_a_menu_updates_alone_and_stays_under_it() {
-    craft_ui::motion::set_reduced_motion(true);
+    craft_ui::env::set(craft_ui::env::ReducedMotion, true);
     let (vw, vh) = (64u32, 36u32);
     let video = image::add(vw, vh, frame(vw, vh, [200, 0, 0]));
     let mut app = WebApp::rx(400.0, 300.0, move |_| column().size_full()

@@ -83,7 +83,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
             let layout = crate::style::scoped_layout();
-            // Its theme: the subtree's ([`with_theme`]), else the window's.
+            // Its theme: the subtree's ([`env::provide`](crate::env::provide)), else the window's.
             let own_theme = subtree_theme();
             let theme_now = { let own_theme = own_theme.clone(); move || own_theme.as_ref().map_or_else(crate::theme::current_theme, |t| t.now()) };
             let resolve = { let theme_now = theme_now.clone(); move |refinement: &StyleRefinement| {

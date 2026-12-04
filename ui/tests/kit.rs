@@ -855,7 +855,7 @@ mod dialog {
     }
 
     fn page(dialog: impl for<'b> FnOnce(&mut Ui<'b>, &'b Input<'static, bool>) -> View<'b> + 'static) -> Page {
-        craft_ui::motion::set_reduced_motion(true);
+        env::set(env::ReducedMotion, true);
         let open = HostCell::new((0u32, false));
         let beneath = counter();
         let (host, b) = (open.clone(), beneath.clone());
