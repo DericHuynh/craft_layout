@@ -12,8 +12,11 @@ impl Graph {
         // In reading order (`reading_children`): an overlay is read under
         // what it is anchored to.
         let anchored = self.anchored_overlays();
+        // While a modal that traps focus is open, only it is exposed: what
+        // is behind it is out of reach, as `aria-modal` makes it.
+        let top = self.focus.modals.iter().rev().find(|(el, _, _, trap)| *trap && self.data(*el).is_some()).map(|(el, ..)| *el);
         // (element, nearest exposed ancestor, whether an ancestor names it)
-        let mut stack = alloc::vec![(self.body, None::<u64>, false)];
+        let mut stack = alloc::vec![(top.unwrap_or(self.body), None::<u64>, false)];
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) {

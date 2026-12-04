@@ -1001,10 +1001,26 @@ mod dialog {
         });
         p.set(true);
         p.app.click("More");
-        assert_eq!(nodes(&p.app, Role::Dialog).len(), 2);
+        let dialogs = |app: &Harness| nodes(app, Role::Dialog).into_iter().map(|n| n.name).collect::<Vec<_>>();
+        assert_eq!(dialogs(&p.app), ["Second"], "a modal over another: only the top one is exposed, as aria-modal makes it");
         p.app.press(Key::Escape);
         assert!(p.is_open() && p.app.text(Ids::SecondContent) == "false", "Escape closes the top one");
+        assert_eq!(dialogs(&p.app), ["First"], "and the one below is exposed again");
         assert_eq!(focused(&p.app).as_deref(), Some("More"), "focus returns to what opened it");
+    }
+
+    /// While a modal dialog is open, what is behind it is out of the
+    /// accessibility tree, and Tab stays inside the dialog.
+    #[test]
+    fn behind_a_modal_is_hidden_from_assistive_technology() {
+        let mut p = page(simple);
+        assert!(p.app.accessibility().iter().any(|n| n.name == "Beneath"));
+        p.set(true);
+        let names: Vec<_> = p.app.accessibility().into_iter().map(|n| n.name).collect();
+        assert!(!names.iter().any(|n| n == "Beneath"), "{names:?}");
+        for _ in 0..4 { p.app.press(Key::Tab); assert_ne!(focused(&p.app).as_deref(), Some("Beneath")); }
+        p.set(false);
+        assert!(p.app.accessibility().iter().any(|n| n.name == "Beneath"), "back once it closes");
     }
 
     #[test]
