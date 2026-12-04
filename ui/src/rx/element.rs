@@ -484,6 +484,29 @@ impl<'b> Element<'b> {
     pub fn on_mouse_move(self, f: impl Fn(&mut Ui<'b>, &crate::events::PointerEvent) + 'b) -> Self {
         self.bind(move |h, cx| { let id = cx.handler(f); h.mouse_move.push(Box::new(move |e| call(id, e))) })
     }
+    /// A drag that starts on this element: `f` hears its start (a left
+    /// press here), each move while the button is held, wherever the
+    /// pointer goes, with how far it has gone since the press, and its end.
+    /// The press is not passed on, so an element around this one with a
+    /// drag of its own (a frame around a shape) does not start one too.
+    pub fn on_drag(self, f: impl Fn(&mut Ui<'b>, &crate::events::Drag) + 'b) -> Self {
+        use crate::events::{Drag, DragPhase, MouseButton, PointerEvent};
+        self.bind(move |h, cx| {
+            let from: &'b core::cell::Cell<Option<(f32, f32)>> = cx.alloc(core::cell::Cell::new(None));
+            let f: &'b dyn Fn(&mut Ui<'b>, &Drag) = cx.alloc(f);
+            let drag = move |phase, e: &PointerEvent, at: (f32, f32)| Drag { phase, delta: (e.position.0 - at.0, e.position.1 - at.1), position: e.position, modifiers: e.modifiers };
+            let down = cx.handler(move |cx, e: &PointerEvent| {
+                from.set(Some(e.position));
+                e.stop_propagation();
+                f(cx, &drag(DragPhase::Start, e, e.position));
+            });
+            let moved = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.get() && e.pressed { f(cx, &drag(DragPhase::Move, e, at)) });
+            let up = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.take() { f(cx, &drag(DragPhase::End, e, at)) });
+            h.mouse_down.push((MouseButton::Left, Box::new(move |e| call(down, e))));
+            h.mouse_move.push(Box::new(move |e| call(moved, e)));
+            h.mouse_up.push((MouseButton::Left, Box::new(move |e| call(up, e))));
+        })
+    }
     pub fn on_hover(self, f: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
         self.bind(move |h, cx| { let id = cx.handler(move |cx, on: &bool| f(cx, *on)); h.hover.push(Box::new(move |on| call(id, &on))) })
     }

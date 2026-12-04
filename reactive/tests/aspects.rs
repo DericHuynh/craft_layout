@@ -153,3 +153,27 @@ fn an_entrys_field_is_tracked_alone() {
         assert_eq!(cx[title], "Back");
     });
 }
+
+/// An entry's cells from a `Scratch` write a field alone, as a row's own
+/// cells would, and make no nodes.
+#[test]
+fn an_entry_from_scratch_writes_its_field_alone() {
+    let (title_runs, body_runs) = (Cell::new(0), Cell::new(0));
+    root(|cx| {
+        let notes = cx.keyed::<u32, Note>();
+        cx.insert(notes, 1, note("Groceries"));
+        let one = cx.entry(notes, 1);
+        let title = cx.derive(|cx| { title_runs.set(title_runs.get() + 1); cx[one.title].clone() });
+        let body = cx.derive(|cx| { body_runs.set(body_runs.get() + 1); cx[one.body].len() });
+        let _ = (cx[title].clone(), cx[body]);
+        let before = cx.__node_count();
+        for _ in 0..3 {
+            let scratch = craft_reactive::Scratch::new();
+            let n = scratch.entry(notes, 1);
+            cx[n.body].push_str("ab");
+        }
+        assert_eq!((cx[title].clone(), cx[body]), ("Groceries".into(), 6));
+        assert_eq!((title_runs.get(), body_runs.get()), (1, 2), "the body's reader alone");
+        assert_eq!(cx.__node_count(), before, "scratch cells make no nodes");
+    });
+}

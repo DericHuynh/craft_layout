@@ -430,3 +430,26 @@ fn an_owner_runs_before_the_scopes_it_may_dispose() {
         cx.transaction(|cx| { cx.remove(records, &2); cx[selected] = None; });
     });
 }
+
+/// A selector wakes the rows of the old and the new choice alone.
+#[test]
+fn a_selector_runs_the_old_and_the_new_row_alone() {
+    let runs: Vec<Cell<u32>> = (0..20).map(|_| Cell::new(0)).collect();
+    root(|cx| {
+        let runs = &runs;
+        let chosen = cx.input(3u32);
+        let selected = cx.selector(move |cx| cx[chosen]);
+        let rows: Vec<_> = (0..20u32).map(|id| cx.derive(move |cx| { runs[id as usize].set(runs[id as usize].get() + 1); selected.is(cx, &id) })).collect();
+        macro_rules! shown { ($cx:expr) => { rows.iter().map(|r| $cx[*r]).collect::<Vec<_>>() } }
+        assert_eq!(shown!(cx).iter().filter(|b| **b).count(), 1);
+        let before: Vec<u32> = runs.iter().map(Cell::get).collect();
+        cx.transaction(|cx| cx[chosen] = 7);
+        assert!(shown!(cx)[7] && !shown!(cx)[3]);
+        let ran: Vec<usize> = runs.iter().enumerate().filter(|(i, r)| r.get() != before[*i]).map(|(i, _)| i).collect();
+        assert!(ran.contains(&3) && ran.contains(&7) && ran.len() <= 4, "only the old and new rows (and any sharing their bits): {ran:?}");
+        cx.transaction(|cx| cx[chosen] = 7);
+        let again: Vec<u32> = runs.iter().map(Cell::get).collect();
+        let _ = shown!(cx);
+        assert_eq!(runs.iter().map(Cell::get).collect::<Vec<_>>(), again, "an equal choice wakes nobody");
+    });
+}

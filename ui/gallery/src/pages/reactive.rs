@@ -66,6 +66,14 @@ pub enum ReactiveMsg in reactive_msg_views {
     MeasuredAt(u32) => "Measured after first layout: {0} px",
     NotYet => "Not measured yet",
     LiveWidth(u32) => "Width now: {0} px",
+    // Starter data.
+    Milk => "Milk",
+    Bread => "Bread",
+    Ada => "Ada",
+    Grace => "Grace",
+    Alan => "Alan",
+    Edsger => "Edsger",
+    Barbara => "Barbara",
 }
 }
 
@@ -97,7 +105,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use rx::components::{Button, Switch, spinner};
     use rx::text_input::TextInput;
     // The server's copy, and the resource that reads it.
-    let server: &'b RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![String::from("Milk"), String::from("Bread")]));
+    let server: &'b RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![t(M::Milk), t(M::Bread)]));
     let list = cx.resource(|_| (), move |()| async move { sleep(LATENCY / 2.0).await; server.borrow().clone() });
     // What shows: the server's list, or an action's optimistic one.
     let shown = cx.optimistic(move |cx| cx[list.value].clone().unwrap_or_default());
@@ -159,7 +167,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Avatar, Button};
-    let players = cx.input(vec![("Ada", 920u32), ("Grace", 870), ("Alan", 810), ("Edsger", 760), ("Barbara", 700)]);
+    let players = cx.input(vec![(t(M::Ada), 920u32), (t(M::Grace), 870), (t(M::Alan), 810), (t(M::Edsger), 760), (t(M::Barbara), 700)]);
     let round = cx.input(0u32);
     let shuffle = move |cx: &mut rx::Ui<'b>| {
         // New scores each round (the same round gives the same scores), and
@@ -175,14 +183,14 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         cx[players][last].1 = 900 + r % 90;
     };
     let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
-    let rows = rx::div().gap_1().child(rx::each(ranked, |p: &(&'static str, u32)| p.0, move |rx::Row { cx, item, index }| {
-        let name = cx.ctx().untracked(item).0;
+    let rows = rx::div().gap_1().child(rx::each(ranked, |p: &(String, u32)| p.0.clone(), move |rx::Row { cx, item, index }| {
+        let name = cx.ctx().untracked(item).0.clone();
         rx::row().items_center().gap_3().py_1()
             .child(rx::div().w(px(28.0)).text_sm().font_bold()
                 .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
                 .child(rx::text(move |cx| alloc::format!("#{}", cx[index] + 1))))
-            .child(Avatar::new().name(name).with_size(Size::Small))
-            .item(rx::div().text_sm().font_medium().child(rx::label(name)), |it| it.flex_1())
+            .child(Avatar::new().name(&name).with_size(Size::Small))
+            .item(rx::div().text_sm().font_medium().child(rx::label(&name)), |it| it.flex_1())
             .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| t(M::Points(cx[item].1)))))
             .into()
     }));

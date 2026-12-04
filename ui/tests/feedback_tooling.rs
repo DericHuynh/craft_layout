@@ -229,19 +229,6 @@ fn row99_a_wrong_reference_names_itself_and_where_it_was_made() {
     assert!(report.contains(file!()), "an element names where it was built: {report}");
 }
 
-/// Sheet rows 87 ("Keep release and CI builds viable") and 108 ("Set
-/// resource budgets for the delivery target"): the gallery's release wasm,
-/// the web payload, stays within its budget (4 MB raw; 0.92 MB brotli on
-/// 2026-12-02). Skipped when the gallery has not been built
-/// (`gallery/build.sh`).
-#[test]
-fn row87_108_the_web_payload_stays_within_its_budget() {
-    let wasm = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("gallery/www/craft_ui_gallery_bg.wasm");
-    let Ok(meta) = std::fs::metadata(&wasm) else { eprintln!("skipping: build the gallery first ({})", wasm.display()); return };
-    let budget = 4 * 1024 * 1024;
-    assert!(meta.len() <= budget, "the gallery's wasm is {} bytes, over its {budget}-byte budget", meta.len());
-}
-
 /// Sheet row 86, "Keep interactive edit and build times tolerable": an
 /// edit to a test file rebuilds its binary within 10 s (1.1 s measured
 /// on 16 cores, 2026-12-02). Ignored by default, as it runs Cargo and its

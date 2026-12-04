@@ -19,20 +19,9 @@ enum Ids {
 
 impl craft_ui::name::IdKey for Ids {}
 
-impl craft_ui::name::IdKey for Page {}
-
 craft_ui::messages! {
-/// What the shell says: page titles and settings.
+/// What the shell says beside the pages' titles: the product and settings.
 pub enum ShellMsg in shell_msg_views {
-    Dashboard => "Dashboard",
-    Tasks => "Tasks",
-    AsyncData => "Async data",
-    Overlays => "Overlays",
-    VirtualList => "Virtual list",
-    Reactivity => "Reactivity",
-    Notebook => "Notebook",
-    Design => "Design",
-    Controls => "Controls",
     Product => "craft_ui",
     PatternGallery => "Pattern gallery",
     DarkTheme => "Dark theme",
@@ -41,73 +30,60 @@ pub enum ShellMsg in shell_msg_views {
 }
 }
 
-craft_ui::message_root! {
-    /// Everything the gallery says: the kit's words and each page's.
-    pub enum GalleryMessage {
-        Kit(KitMessage),
-        Shell(ShellMsg),
-        Dashboard(crate::pages::dashboard::DashboardMsg),
-        Tasks(crate::pages::tasks::TasksMsg),
-        Data(crate::pages::data::DataMsg),
-        Overlays(crate::pages::overlays::OverlaysMsg),
-        OverlaysChoice(crate::pages::overlays::OverlaysChoice),
-        Lists(crate::pages::lists::ListsMsg),
-        Team(crate::pages::lists::Team),
-        Controls(crate::pages::controls::ControlsMsg),
-        Reactive(crate::pages::reactive::ReactiveMsg),
-        Notebook(crate::pages::notebook::NotebookMsg),
-        Design(crate::pages::design::DesignMsg),
-        DesignShape(crate::pages::design::DesignShape),
-    }
+/// What every page's view may take from the shell.
+struct Shared<'b> {
+    tasks: &'b rx::Input<'static, Vec<Task>>,
+    toasts: &'b rx::components::Toasts<'b>,
 }
 
+/// The pages, in the sidebar's order, each once: its id, its title, its
+/// icon, its view, and the messages it says. Adding a page is a module in
+/// `pages/` and a line here.
+macro_rules! pages {
+    ($( $page:ident => $title:literal, $icon:ident, |$cx:ident, $shared:ident| $view:expr, [$($msgs:ident($mty:ty)),*]; )*) => {
+        /// The gallery's pages, which are also the ids of their navigation
+        /// links (`Page::Controls`).
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Page { $($page),* }
 
-/// The gallery's pages, which are also the ids of their navigation links
-/// (`Page::Controls`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Page {
-    Dashboard,
-    Tasks,
-    Data,
-    Overlays,
-    Lists,
-    Controls,
-    Reactive,
-    Notebook,
-    Design,
+        impl craft_ui::name::IdKey for Page {}
+
+        craft_ui::messages! {
+            /// The pages' titles.
+            pub enum PageTitle in page_title_views { $($page => $title),* }
+        }
+
+        craft_ui::message_root! {
+            /// Everything the gallery says: the kit's words and each page's.
+            pub enum GalleryMessage {
+                Kit(KitMessage),
+                Shell(ShellMsg),
+                Title(PageTitle),
+                $($($msgs($mty),)*)*
+            }
+        }
+
+        impl Page {
+            pub const ALL: [Page; [$(Page::$page),*].len()] = [$(Page::$page),*];
+            fn title(self) -> PageTitle { match self { $(Page::$page => PageTitle::$page),* } }
+            fn icon(self) -> IconName { match self { $(Page::$page => IconName::$icon),* } }
+            fn view<'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c>) -> rx::View<'c> {
+                match self { $(Page::$page => (|$cx: &mut rx::Ui<'c>, $shared: &Shared<'c>| $view)(cx, shared)),* }
+            }
+        }
+    };
 }
 
-
-impl Page {
-    pub const ALL: [Page; 9] = [Page::Dashboard, Page::Tasks, Page::Notebook, Page::Design, Page::Controls, Page::Data, Page::Reactive, Page::Overlays, Page::Lists];
-
-    fn title(self) -> ShellMsg {
-        match self {
-            Page::Dashboard => ShellMsg::Dashboard,
-            Page::Tasks => ShellMsg::Tasks,
-            Page::Data => ShellMsg::AsyncData,
-            Page::Overlays => ShellMsg::Overlays,
-            Page::Lists => ShellMsg::VirtualList,
-            Page::Controls => ShellMsg::Controls,
-            Page::Reactive => ShellMsg::Reactivity,
-            Page::Notebook => ShellMsg::Notebook,
-            Page::Design => ShellMsg::Design,
-        }
-    }
-
-    fn icon(self) -> IconName {
-        match self {
-            Page::Dashboard => IconName::LayoutDashboard,
-            Page::Tasks => IconName::CircleCheck,
-            Page::Data => IconName::Globe,
-            Page::Overlays => IconName::PanelRight,
-            Page::Lists => IconName::ChartBar,
-            Page::Controls => IconName::Settings,
-            Page::Reactive => IconName::Clock,
-            Page::Notebook => IconName::BookOpen,
-            Page::Design => IconName::Palette,
-        }
-    }
+pages! {
+    Dashboard => "Dashboard", LayoutDashboard, |cx, _s| pages::dashboard::page(cx), [Dashboard(crate::pages::dashboard::DashboardMsg)];
+    Tasks => "Tasks", CircleCheck, |cx, s| pages::tasks::page(cx, s.tasks), [Tasks(crate::pages::tasks::TasksMsg)];
+    Notebook => "Notebook", BookOpen, |cx, _s| pages::notebook::page(cx), [Notebook(crate::pages::notebook::NotebookMsg)];
+    Design => "Design", Palette, |cx, _s| pages::design::page(cx), [Design(crate::pages::design::DesignMsg), DesignShape(crate::pages::design::DesignShape)];
+    Controls => "Controls", Settings, |cx, s| pages::controls::page(cx, s.toasts), [Controls(crate::pages::controls::ControlsMsg)];
+    Data => "Async data", Globe, |cx, _s| pages::data::page(cx), [Data(crate::pages::data::DataMsg)];
+    Reactive => "Reactivity", Clock, |cx, _s| pages::reactive::page(cx), [Reactive(crate::pages::reactive::ReactiveMsg)];
+    Overlays => "Overlays", PanelRight, |cx, _s| pages::overlays::page(cx), [Overlays(crate::pages::overlays::OverlaysMsg), OverlaysChoice(crate::pages::overlays::OverlaysChoice)];
+    Lists => "Virtual list", ChartBar, |cx, _s| pages::lists::page(cx), [Lists(crate::pages::lists::ListsMsg), Team(crate::pages::lists::Team)];
 }
 
 /// The gallery app (`craft_ui::rx`), for a host that runs one
@@ -149,17 +125,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // typed, where it scrolled) when you come back to it.
     let mut content = rx::div();
     for this in Page::ALL {
-        let mounted = rx::show(move |cx| cx[visited].contains(&this), move |cx| match this {
-            Page::Dashboard => pages::dashboard::page(cx),
-            Page::Tasks => pages::tasks::page(cx, tasks),
-            Page::Data => pages::data::page(cx),
-            Page::Overlays => pages::overlays::page(cx),
-            Page::Lists => pages::lists::page(cx),
-            Page::Controls => pages::controls::page(cx, toasts),
-            Page::Reactive => pages::reactive::page(cx),
-            Page::Notebook => pages::notebook::page(cx),
-            Page::Design => pages::design::page(cx),
-        });
+        let mounted = rx::show(move |cx| cx[visited].contains(&this), move |cx| this.view(cx, &Shared { tasks, toasts }));
         content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(mounted));
     }
     rx::row().items_center()

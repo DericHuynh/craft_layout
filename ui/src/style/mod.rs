@@ -1303,8 +1303,14 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         params.min_size[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
         params.max_size[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
         // A growing item with a basis takes at least its basis: its size is
-        // the basis, and its minimum its share of the line.
-        if main && basis.is_some() && style.grow > 0.0 && params.min_size[axis].is_none() {
+        // the basis, and its minimum its share of the line. Either way it is
+        // never wider than its line, as CSS shrinks an item whose basis
+        // overflows it (alone on a wrapped line, to the line).
+        let capped = main && basis.is_some() && style.grow > 0.0 && params.max_size[axis].is_none();
+        // An own pixel minimum no larger than the basis is no floor while
+        // the basis holds: the item grows from its basis as one without.
+        let small_min = matches!((basis, params.min_size[axis]), (Some(Size::Pixels(b)), Some(Size::Pixels(m))) if m <= b);
+        if main && basis.is_some() && style.grow > 0.0 && (params.min_size[axis].is_none() || small_min) {
             params.min_size[axis] = Some(Size::Fill);
         } else if main && style.grow > 0.0 && let Some(from) = basis && let Some(own) = params.min_size[axis] {
             // With a minimum of its own the minimum slot is taken, so it
@@ -1318,6 +1324,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
                 (_, own) => own,
             });
         }
+        if capped { params.max_size[axis] = Some(Size::Frac(crate::math::lu(1.0))); }
         // Whether it shrinks with its line: its own `flex_shrink`, or the
         // rule for its parent's axis when it has no size of its own (a
         // content-sized `Length::Fit` shrinks as an auto one does).

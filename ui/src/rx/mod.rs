@@ -91,7 +91,9 @@ use alloc::rc::Rc;
 use core::ptr::NonNull;
 use craft_reactive::{Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
-pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens, model};
+pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, Scratch, lens, model};
+/// Which key is chosen, read per key ([`Ui::selector`]).
+pub type Selector<'b, K> = craft_reactive::Selector<'b, 'static, K>;
 
 /// The context handlers and effects get: reads, writes, and re-entry.
 pub type Ctx = Cx<'static, 'static>;
@@ -140,6 +142,10 @@ impl<'b> Ui<'b> {
     pub fn entry<K: Ord + Clone + 'static, V: craft_reactive::Model + 'static>(&mut self, keyed: &'b craft_reactive::Keyed<'static, K, V>, key: K) -> &'b V::Cells<'b, craft_reactive::Entry<'b, 'static, K, V>> { self.0.entry(keyed, key) }
     /// A value computed from cells.
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx) -> T + 'b) -> &'b Derived<'static, T> { self.0.derive(rule(f)) }
+    /// The key `source` chooses, read per key (Solid's `createSelector`):
+    /// each row asks `selected.is(cx, &id)`, and a new choice runs the old
+    /// and the new row's rules, not every row's.
+    pub fn selector<K: PartialEq + Clone + core::hash::Hash + 'static>(&mut self, source: impl Fn(&Ctx) -> K + 'b) -> Selector<'b, K> { self.0.selector(rule(source)) }
     /// Runs `apply` with each new value `compute` gives.
     /// `apply` runs in this scope: it may start tasks and make cells here.
     pub fn effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {

@@ -661,7 +661,8 @@ owns; unbound, the component makes its own cell, as before:
 | `Select` | `.open(bool)`, `.query(String)` (search text) |
 | `TextInput` | `.caret(usize)`, `.anchor(usize)` (byte offsets) |
 | `Rating` | `.hovered(usize)`: the star under the pointer |
-| `Toggle`, `OtpInput`, `NumberInput` | `new(value)` |
+| `Toggle`, `OtpInput` | `new(value)` |
+| `NumberInput` | `new(value)`: any number (`f32`, `f64`, an integer) or an `Option` of one (`Numeric`) |
 
 The values every component already took (`Checkbox`, `Switch`,
 `RadioGroup`, `Slider`, `TabBar`, `Accordion`, `Pagination`, `Stepper`,
@@ -699,6 +700,45 @@ whole for a change every reader should hear (a reset, a load), so an app
 decides how fine its reactivity is without declaring anything more. An effect reading
 `cx[model].menu` computes again on every write to the model but applies
 only when its result changes (`reactive/DESIGN_LOG.md` entries 42 and 43).
+
+## Building apps: the tools the Design page asked for (2026-12-03)
+
+The gallery's Design page (a canvas editor) logged what got in the way in
+`FRICTION.md`; each item is now one of these:
+
+- **Writing a record's field by its key** (a handler with no handle to
+  it): `let scratch = rx::Scratch::new(); let p = scratch.entry(shapes,
+  id); cx[p.children].push(new);` marks `children` alone. The cells borrow
+  the scratch and go with it; `cx.entry` keeps its cells as long as the
+  scope, so it is for rows.
+- **A selection over many rows:** `let selected = cx.selector(move |cx|
+  cx[doc.selected]);` then `selected.is(cx, &id)` in each row. A new
+  selection runs the old and the new row's rules (and any sharing their
+  aspect bit, 1 in 64), not every row's, as Solid's `createSelector`.
+- **Each `style_with` is a rule of its own:** an element with several
+  computes each one's change apart and overlays them in order, so a drag
+  that reads `x` and `y` runs the rule that places it, not the one that
+  paints it. A rule gets an empty refinement and returns what it sets.
+- **Placing an element at insets that follow cells:**
+  `placed_with(move |cx, at| at.left(px(cx[x])).top(px(cx[y])))`.
+- **Dragging:** `on_drag(move |cx, d| ...)` hears `DragPhase::Start`, each
+  `Move` with `d.delta` (pixels since the press), and `End`. The press is
+  not passed on, so a frame around a dragged shape does not drag too.
+- **Icon buttons:** `Button::icon_only(IconName::Undo, Msg::Undo)`, named
+  by the message.
+- **Messages passed on twice:** a `messages!` enum whose arguments are all
+  `Copy` may say `#[derive(Copy)]`.
+- **Reading a field that never changes:** a row reads it at build
+  (`let kind = cx[s.kind];`), outside any rule, so nothing tracks it.
+- **Views that call themselves** (a frame's children, a tree's rows) take
+  two lifetimes, the row's and the shared state's:
+  `fn shape_view<'c, 'b: 'c>(cx: &mut Ui<'c>, env: &'b Env<'b>, id: u32) ->
+  View<'c>`. `View` is invariant in its lifetime, so with one lifetime the
+  compiler says a row's `'1` "must outlive `'c`".
+- **Effects run owners first:** a round delivers effects in the order they
+  were made, so a list's effect disposes a gone row before that row's
+  effects run (they may read a record that went with it); a keyed list
+  disposes gone rows before mounting new ones.
 
 ## Layout and style engines
 

@@ -548,7 +548,8 @@ pub fn split_key<'k>(key: &'k str, namespace: &str) -> Option<(&'k str, Vec<&'k 
 /// ```
 ///
 /// Arguments are [`MessageArg`]s: numbers, `String`, `IconName`, and other
-/// messages' enums.
+/// messages' enums. The enum is `Clone`; one whose arguments are all `Copy`
+/// may say `#[derive(Copy)]` too, and pass a message on without cloning.
 #[macro_export]
 macro_rules! messages {
     (

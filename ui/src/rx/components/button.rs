@@ -78,6 +78,14 @@ impl<'b> Button<'b> {
         b.message = Some(crate::rx::msg(message).into());
         b
     }
+    /// An icon button, named by `message`: its accessible name and its
+    /// tooltip (`Button::icon_only(IconName::Undo, EditMsg::Undo)`).
+    #[track_caller]
+    pub fn icon_only(icon: impl crate::components::IconKey, message: impl crate::name::Message) -> Self {
+        let mut b = Button::new("").icon(icon);
+        b.tooltip = Some(crate::strings::text(&message));
+        b
+    }
     pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
     pub fn primary(self) -> Self { self.with_variant(ButtonVariant::Primary) }
     /// An icon before the label; with no label, an icon button, named by

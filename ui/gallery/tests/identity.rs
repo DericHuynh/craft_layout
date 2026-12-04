@@ -29,13 +29,13 @@ fn every_page_shows_only_messages() {
     let mut app = WebApp::rx(1280.0, 820.0, craft_ui_gallery::app);
     app.frame(0.0);
     let mut literals = Vec::new();
-    for page in ["Dashboard", "Tasks", "Notebook", "Design", "Controls", "Data", "Overlays", "Lists"] {
-        app.harness().click(format!("#Page::{page}").as_str());
+    for page in craft_ui_gallery::Page::ALL {
+        app.harness().click(page);
         app.harness().advance(1000.0);
         app.frame(16.0);
         for run in app.harness().texts() {
             if let Some(text) = literal(&run) {
-                literals.push(format!("{page}: {text:?}"));
+                literals.push(format!("{page:?}: {text:?}"));
             }
         }
     }

@@ -10,6 +10,26 @@ use crate::paint::Bounds;
 use core::cell::Cell;
 use alloc::boxed::Box;
 
+/// Where a drag that started on an element is ([`Element::on_drag`](crate::rx::Element::on_drag)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drag {
+    pub phase: DragPhase,
+    /// How far the pointer has gone since the press, in pixels.
+    pub delta: (f32, f32),
+    /// The pointer in window coordinates.
+    pub position: (f32, f32),
+    pub modifiers: Modifiers,
+}
+
+/// A drag's start (the press), a move while the button is held, and its
+/// end (the release).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragPhase {
+    Start,
+    Move,
+    End,
+}
+
 /// Keyboard modifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {

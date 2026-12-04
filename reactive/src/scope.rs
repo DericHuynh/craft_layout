@@ -455,6 +455,15 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &*(cell as *const Derived<'s, T> as *const Writable<'s, T>) }
     }
 
+    /// The key `source` chooses, read per key, owned by this scope
+    /// ([`Cx::selector`]).
+    pub fn selector<K: PartialEq + Clone + core::hash::Hash + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> K + 'b) -> crate::Selector<'b, 's, K> {
+        let first = source(&self.cx);
+        let chosen = self.input(first);
+        self.effect(source, move |cx, new| crate::select(cx, chosen, new));
+        crate::Selector { chosen }
+    }
+
     /// An effect that stops when this scope ends ([`Cx::effect`]).
     pub fn effect<T: PartialEq + Clone + 's>(&mut self, compute: impl Fn(&Cx<'s, 'env>) -> T + 'b, apply: impl FnMut(&mut Cx<'s, 'env>, T) + 'b) -> Effect<'s> {
         const { assert!(core::mem::size_of::<T>() != 0, "an effect's compute must return the values its apply depends on (it returned a zero-sized value, which never changes)") };

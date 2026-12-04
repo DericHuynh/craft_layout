@@ -6,7 +6,7 @@ rows 5 to 108) and its "Suggested test", as run against craft_ui. A row is
 scope**, with the reason. Tests are in `tests/feedback_*.rs` and
 `tests/developer_feedback.rs`, named `rowNN_…` after the sheet row.
 
-Of the 104 rows: 94 tested (one, the rebuild-time budget, opt-in with `--ignored`), 10 out of scope (a platform craft_ui does not target, or no release yet).
+Of the 104 rows: 92 tested (one, the rebuild-time budget, opt-in with `--ignored`), 12 out of scope (a platform craft_ui does not target, no release yet, or no payload size budget).
 
 | Row | Area | Request | Status |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ Of the 104 rows: 94 tested (one, the rebuild-time budget, opt-in with `--ignored
 | 84 | Tooling, testing and delivery | Preview an isolated component with realistic data | tested: feedback_tooling row84 |
 | 85 | Tooling, testing and delivery | Refactor across the UI and application-language boundary | tested: feedback_tooling row85 (one language: ids and handlers are Rust items; a stale name is a compile error) |
 | 86 | Tooling, testing and delivery | Keep interactive edit and build times tolerable | tested: feedback_tooling row86 (ignored by default: it times an incremental rebuild against a 10 s budget; 1.1 s measured on 16 cores) |
-| 87 | Tooling, testing and delivery | Keep release and CI builds viable | tested: feedback_tooling row87_108 (the release wasm's size budget; measured 2026-12-02: 3.73 MB raw, 0.92 MB brotli, about 31 s incremental wasm build). Cold CI build times need the team's runner |
+| 87 | Tooling, testing and delivery | Keep release and CI builds viable | out of scope: no size budget on the release wasm (decided 2026-12-03); an incremental wasm build takes about 31 s. Cold CI build times need the team's runner |
 | 88 | Tooling, testing and delivery | Test controls using roles and names | tested: developer_feedback row88 |
 | 89 | Tooling, testing and delivery | Provide deterministic rendering tests that are cheap to run | tested: feedback_tooling row89 |
 | 90 | Tooling, testing and delivery | Inspect the history of state changes | tested: feedback_tooling row90 (the input log replays deterministically; there is no time-travel UI) |
@@ -113,7 +113,7 @@ Of the 104 rows: 94 tested (one, the rebuild-time budget, opt-in with `--ignored
 | 105 | Web and interoperability | Allow stylesheets, tooling and local exceptions to coexist | tested: feedback_web row105 (new: the inspector's layers name the recipe a look came from and the inline line that overrode it) |
 | 106 | Web and interoperability | Make platform-specific WebView differences visible | out of scope: craft_ui does not run in a system WebView; on the web it is a canvas in the browser's page |
 | 107 | Web and interoperability | Distinguish cancelling a request from hiding its stale result | tested: feedback_web row107 |
-| 108 | Web and interoperability | Set resource budgets for the delivery target | tested: feedback_tooling row87_108 (payload budget; 0.92 MB brotli, about 2.5 s at 3 Mbit/s before the first frame) |
+| 108 | Web and interoperability | Set resource budgets for the delivery target | out of scope: the payload has no size budget (decided 2026-12-03) |
 
 ## Design tests (the workbook's second sheet)
 

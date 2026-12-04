@@ -323,17 +323,15 @@ fn a_growing_item_with_its_own_minimum_still_grows() {
 /// An item whose basis is wider than its line shrinks to the line (CSS:
 /// `flex-shrink: 1` applies on every line; an item alone on a line too
 /// narrow for it shrinks to fit). A scroll container's automatic minimum is
-/// 0, so it shrinks past its content. Not yet: a growing item with a basis
-/// keeps its basis (its size is the basis, its minimum its share), where
-/// CSS would shrink it.
+/// 0, so it shrinks past its content.
 #[test]
 fn an_item_wider_than_its_line_shrinks_to_it() {
-    for (wrap, grow) in [(false, 0.0), (true, 0.0)] {
+    for (wrap, grow) in [(false, 0.0), (true, 0.0), (true, 4.0)] {
         let app = Harness::rx(300.0, 300.0, move |_| {
             let r = row().w(px(300.0));
             let r = if wrap { r.flex_wrap() } else { r };
             r.item(div().id(Ids::B).h(px(10.0)), |it| it.flex_basis(px(100.0)).grow(1.0))
-                .item(div().id(Ids::A).h(px(10.0)).overflow_scroll().child(div().w(px(500.0)).h(px(10.0))), move |it| it.flex_basis(px(440.0)).grow(grow))
+                .item(div().id(Ids::A).h(px(10.0)).min_w_0().overflow_scroll().child(div().w(px(500.0)).h(px(10.0))), move |it| it.flex_basis(px(440.0)).grow(grow))
                 .into()
         });
         let (a, b) = (app.bounds(Ids::A), app.bounds(Ids::B));

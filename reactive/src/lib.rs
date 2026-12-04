@@ -827,6 +827,113 @@ pub const fn __sum(widths: &[u32]) -> u32 {
     sum
 }
 
+/// Which key is chosen, as Solid's `createSelector`: `selected.is(cx, &id)`
+/// in each of a list's rows, and when the choice moves only the rows of
+/// the old and the new key run again, not every row. Made with
+/// [`Cx::selector`] or [`Scoped::selector`](crate::Scoped::selector).
+///
+/// A row reading `is(key)` tracks one of 64 aspect bits, the key's hash's;
+/// keys sharing a bit wake each other (they compare again and find nothing
+/// changed).
+pub struct Selector<'h, 's, K> { chosen: &'h Input<'s, K> }
+
+impl<K> Clone for Selector<'_, '_, K> { fn clone(&self) -> Self { *self } }
+impl<K> Copy for Selector<'_, '_, K> {}
+
+impl<'h, 's, K: PartialEq + core::hash::Hash> Selector<'h, 's, K> {
+    /// Whether `key` is the one chosen; in a rule, it runs again when
+    /// `key` becomes or stops being chosen.
+    pub fn is(&self, cx: &Cx<'s, '_>, key: &K) -> bool {
+        cx.read(&Masked { handle: self.chosen, aspects: key_bit(key) }, true) == key
+    }
+    /// The chosen key; in a rule, it runs again whenever the choice moves.
+    pub fn get<'a>(&self, cx: &'a Cx<'s, '_>) -> &'a K { cx.read(self.chosen, true) }
+}
+
+/// The aspect bit a [`Selector`]'s key reads.
+fn key_bit<K: core::hash::Hash + ?Sized>(key: &K) -> Aspects {
+    // FNV-1a: small, and spreads small integer keys over the bits.
+    struct Fnv(u64);
+    impl core::hash::Hasher for Fnv {
+        fn finish(&self) -> u64 { self.0 }
+        fn write(&mut self, bytes: &[u8]) { for b in bytes { self.0 = (self.0 ^ *b as u64).wrapping_mul(0x100_0000_01b3); } }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    key.hash(&mut h);
+    1 << (core::hash::Hasher::finish(&h) % 64)
+}
+
+/// A handle read and written as `aspects` of its cell alone.
+struct Masked<'h, H: ?Sized> { handle: &'h H, aspects: Aspects }
+
+impl<'s, H: Read<'s> + ?Sized> Read<'s> for Masked<'_, H> {
+    type Value = H::Value;
+    fn node(&self) -> u32 { self.handle.node() }
+    fn value_ptr(&self) -> *const H::Value { self.handle.value_ptr() }
+    fn held_ptr(&self, held: *const u8) -> *const H::Value { self.handle.held_ptr(held) }
+    fn outside_ptr(&self) -> Option<*const H::Value> { self.handle.outside_ptr() }
+    fn aspects(&self) -> Aspects { self.aspects }
+}
+
+impl<'s, H: Write<'s> + ?Sized> Write<'s> for Masked<'_, H> {
+    const DERIVED: bool = H::DERIVED;
+    fn value_mut(&self) -> *mut H::Value { self.handle.value_mut() }
+}
+
+/// The effect a [`Selector`] runs: the new choice, written as the old
+/// key's and the new key's bits.
+fn select<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Input<'s, K>, new: K) {
+    let old = cx.read(chosen, false);
+    if *old == new { return; }
+    let bits = key_bit(old) | key_bit(&new);
+    *PlaceMut::write_in(&Masked { handle: chosen, aspects: bits }, cx) = new;
+}
+
+/// Short-lived handles: an entry's cells kept until this drops, for code
+/// that holds no handle to a record (a handler editing one field of a
+/// parent by its key). The cells borrow it, so they cannot outlive it, and
+/// it frees them when it goes, where [`Cx::entry`] keeps its cells as
+/// long as the scope.
+///
+/// ```
+/// # use craft_reactive::{model, root, Scratch};
+/// # model! { #[derive(Clone, PartialEq)] pub struct Note: NoteCells { pub title: String, pub tags: Vec<String> } }
+/// root(|cx| {
+///     let notes = cx.keyed::<u32, Note>();
+///     cx.insert(notes, 1, Note { title: "Ideas".into(), tags: vec![] });
+///     let scratch = Scratch::new();
+///     let note = scratch.entry(notes, 1);
+///     cx[note.tags].push("draft".into()); // the tags' readers alone
+///     assert_eq!(cx[note.tags], ["draft"]);
+/// });
+/// ```
+#[derive(Default)]
+pub struct Scratch { owned: core::cell::RefCell<Vec<Owned>> }
+
+impl Scratch {
+    /// An empty one.
+    pub fn new() -> Self { Scratch::default() }
+    /// Entry `key` of `keyed` as its model's cells, as [`Cx::entry`] gives
+    /// them.
+    pub fn entry<'h, 's: 'h, K: Ord + Clone + 's, V: Model + 's>(&'h self, keyed: &'h Keyed<'s, K, V>, key: K) -> V::Cells<'h, Entry<'h, 's, K, V>> {
+        let mut owned = self.owned.borrow_mut();
+        let mut arena: Arena<'_, 'h> = Arena::new(&mut owned);
+        let entry = arena.keep(Entry::new(keyed, key));
+        V::cells(entry, &mut arena)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Newest first, as a scope frees what it kept.
+        for o in core::mem::take(self.owned.get_mut()).into_iter().rev() {
+            // SAFETY: each was boxed by `Arena::keep` and is dropped once;
+            // the cells pointing into them borrowed `self`, so they are gone.
+            unsafe { (o.drop)(o.ptr) }
+        }
+    }
+}
+
 /// Where a model's cells are kept: with the root or the scope that made
 /// them ([`Cx::model`], [`Scoped::model`](crate::Scoped::model)).
 pub struct Arena<'a, 'h> {
@@ -1863,6 +1970,14 @@ impl<'s, 'env> Cx<'s, 'env> {
         let entry = arena.keep(Entry::new(keyed, key));
         let cells = V::cells(entry, &mut arena);
         arena.keep(cells)
+    }
+
+    /// The key `source` chooses, read per key ([`Selector`]): a list's
+    /// rows ask `is(cx, &id)`, and a new choice runs two rows, not all.
+    pub fn selector<K: PartialEq + Clone + core::hash::Hash + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> K + 's) -> Selector<'s, 's, K> {
+        let chosen = self.input(source(self));
+        self.effect(source, move |cx, new| select(cx, chosen, new));
+        Selector { chosen }
     }
 
     /// Creates a derived cell and computes it once.

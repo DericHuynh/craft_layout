@@ -80,6 +80,15 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
         Inner::Element(element) => {
             let Element { kind, made_at, text, transition, arrangement: _, app_states, part, message, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
             use super::element::{Drawing, Overlay, Scrolling, Semantics};
+            // Several reactive styles: each its own rule, computing what it
+            // changes, so a change runs only the rules that read it; the
+            // element's style is their overlay, in order.
+            let reactive: Vec<Box<dyn Fn(&Ctx, StyleRefinement) -> StyleRefinement + 'b>> = if reactive.len() > 1 {
+                let parts: Vec<&'b craft_reactive::Derived<'static, StyleRefinement>> = reactive.into_iter().map(|f| cx.derive(move |cx| f(cx, StyleRefinement::default()))).collect();
+                alloc::vec![Box::new(move |cx: &Ctx, mut style: StyleRefinement| { for part in &parts { style.refine(&cx[*part]); } style })]
+            } else {
+                reactive
+            };
             let Semantics { role, label, label_message, description, live, href, value, value_text } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset } = scrolling.map(|p| *p).unwrap_or_default();

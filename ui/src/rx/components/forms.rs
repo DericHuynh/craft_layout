@@ -595,7 +595,35 @@ fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> V
     })).into()
 }
 
-/// A number field for a cell of `Option<f64>`, written the region's way
+/// A value a number field edits: a number (`f32`, `f64`, an integer), or
+/// an `Option` of one, which emptying the field makes `None`. A plain
+/// number keeps its value while the field is empty; an integer takes the
+/// typed number rounded.
+pub trait Numeric: Copy + PartialEq + 'static {
+    /// This value as the field shows it.
+    fn to_f64(self) -> Option<f64>;
+    /// What the field reads (`None`: emptied) as this type, or `None` to
+    /// leave the value as it is.
+    fn from_f64(v: Option<f64>) -> Option<Self>;
+}
+
+macro_rules! numeric {
+    ($($t:ty: $from:expr),*) => {$(
+        impl Numeric for $t {
+            fn to_f64(self) -> Option<f64> { Some(self as f64) }
+            fn from_f64(v: Option<f64>) -> Option<Self> { let f: fn(f64) -> $t = $from; v.map(f) }
+        }
+        impl Numeric for Option<$t> {
+            fn to_f64(self) -> Option<f64> { self.map(|v| v as f64) }
+            fn from_f64(v: Option<f64>) -> Option<Self> { let f: fn(f64) -> $t = $from; Some(v.map(f)) }
+        }
+    )*};
+}
+
+numeric!(f64: |v| v, f32: |v| v as f32, i32: |v| libm::round(v) as i32, i64: |v| libm::round(v) as i64, u32: |v| libm::round(v) as u32, u64: |v| libm::round(v) as u64, usize: |v| libm::round(v) as usize);
+
+/// A number field for a cell of a number or an `Option` of one
+/// ([`Numeric`]), written the region's way
 /// (`intl::region`). While it has focus it shows the edit form: no
 /// grouping, the region's decimal mark, a plain minus; what is typed stays
 /// as typed, and a partial entry (`-`, `12,`) leaves the value as it was
@@ -603,10 +631,21 @@ fn select<'b, T: Clone + PartialEq + 'b>(cx: &mut Ui<'b>, s: Select<'b, T>) -> V
 /// grouped, with `fraction_digits` digits, as `intl::number` writes it
 /// (`-1.234,50` in German, `-1,234.50` in English). Emptied, the value is
 /// `None`.
-pub struct NumberInput<'b> { value: super::Bound<'b, Option<f64>>, digits: u8, label: Option<String>, id: Option<crate::name::NameId> }
+pub struct NumberInput<'b> {
+    /// The value as the field shows it, and the write of what it reads.
+    get: Rule<'b, Option<f64>>,
+    set: Box<dyn Fn(&mut Ctx, Option<f64>) + 'b>,
+    digits: u8,
+    label: Option<String>,
+    id: Option<crate::name::NameId>,
+}
 
 impl<'b> NumberInput<'b> {
-    pub fn new(value: &'b (impl super::Bind<'b, Option<f64>> + ?Sized)) -> Self { NumberInput { value: value.bound(), digits: 2, label: None, id: None } }
+    pub fn new<T: Numeric>(value: &'b (impl super::Bind<'b, T> + ?Sized)) -> Self {
+        let value = value.bound();
+        let set = move |cx: &mut Ctx, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
+        NumberInput { get: Box::new(move |cx: &Ctx| cx[value].to_f64()), set: Box::new(set), digits: 2, label: None, id: None }
+    }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
     /// Its accessible name.
@@ -648,15 +687,16 @@ fn edit_form(value: f64, decimal: char) -> String {
 
 impl<'b> From<NumberInput<'b>> for View<'b> {
     fn from(n: NumberInput<'b>) -> View<'b> {
-        let NumberInput { value, digits, label, id } = n;
+        let NumberInput { get, set, digits, label, id } = n;
         crate::rx::view(move |cx| {
+            let (get, set) = (cx.alloc(get), cx.alloc(set));
             let display = move |v: Option<f64>| v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
-            let start = display(cx.ctx()[value]);
+            let start = display(get(cx.cx()));
             let draft = cx.input(start);
             let editing = cx.input(false);
             // Not editing: the field shows the display form of the value,
             // in the region now.
-            cx.effect(move |cx| (crate::rx::env::track(cx, crate::rx::env::Env::Region), cx[value], cx[editing]), move |cx, (_, v, on)| {
+            cx.effect(move |cx| (crate::rx::env::track(cx, crate::rx::env::Env::Region), get(cx), cx[editing]), move |cx, (_, v, on)| {
                 let cx = cx.ctx();
                 if !on { let shown = display(v); if cx[draft] != shown { cx[draft] = shown; } }
             });
@@ -665,8 +705,8 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 if !on { return; }
                 let cx = cx.ctx();
                 let (decimal, group) = number_marks();
-                if text.trim().is_empty() { if cx[value].is_some() { cx[value] = None; } return; }
-                if let Some(v) = parse_number(&text, decimal, group) && cx[value] != Some(v) { cx[value] = Some(v); }
+                if text.trim().is_empty() { set(cx, None); return; }
+                if let Some(v) = parse_number(&text, decimal, group) && get(cx) != Some(v) { set(cx, Some(v)); }
             });
             // Editing when the region changes: the edit form is written
             // again in the new region's marks, so what follows is read the
@@ -676,7 +716,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 let marks = number_marks();
                 if seen.replace(marks) == marks { return; }
                 let cx = cx.ctx();
-                if cx[editing] { cx[draft] = cx[value].map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
+                if cx[editing] { cx[draft] = get(cx).map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
             });
             let mut input = crate::rx::text_input::TextInput::new(draft);
             if let Some(l) = &label { input = input.label(l); }
@@ -684,7 +724,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 let cx = cx.ctx();
                 cx[editing] = on;
                 // Focus switches the field to the edit form of the value.
-                if on { let (decimal, _) = number_marks(); cx[draft] = cx[value].map(|v| edit_form(v, decimal)).unwrap_or_default(); }
+                if on { let (decimal, _) = number_marks(); cx[draft] = get(cx).map(|v| edit_form(v, decimal)).unwrap_or_default(); }
             }).child(input);
             root.id = id;
             root.into()
