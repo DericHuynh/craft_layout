@@ -114,6 +114,34 @@ Text shaping and paint tiling are the other candidates, and likely the larger on
 | P6 | Styling | interned styles in an arena; resolution by depth level; then shaping and tiling |
 | P7 | wasm threads | the `Workers` implementation on shared memory |
 
+## 4a. Refactors first
+
+An evaluation of the codebase (2026-12-04) found the attribute-grammar core sound and the layering around it costly: one grammar has four evaluators (the depth-first full solve, the batch scheduler, the ordered plan, the warm program) and about 8,300 lines of fast paths, each of which must be taught by hand to decline every new field (5 to 14 files per feature; a forgotten gate is silent). A parallel evaluator would be a fifth. So these refactors come before P2–P7, in order:
+
+| # | Refactor | Outcome |
+| --- | --- | --- |
+| R1 | Opt-in specializations | `LayoutParams::extensions()`: every field classified by an exhaustive destructuring (a new field does not compile until it is), the rare ones as bits by the phase they affect; each fast path states the bits it handles; anything unclaimed is declined. |
+| R2 | Pure slot evaluation | a slot reads an immutable view of its declared inputs and returns its value and effects; a commit writes them (P2). Locality by construction. |
+| R3 | Interned parameter parts | `LayoutParams` stored as its five interned parts (rules, measure, layout, item, node), items typed by their parent (`LAYOUT.md` §2.3); the flat item fields move into items; tracks out of line. |
+| R4 | One evaluator | the level/rank schedule over the captured graph evaluates every frame, sequential or parallel; the ordered plan and the warm program become precomputed schedules of it; the depth-first solve stays as a test oracle and for grid cycles where benchmarks require it. |
+| R4b | Graph kernel (evaluation scope) | see below. |
+| R5 | Arrangements own reads and equations | `LAYOUT.md` §2.2 finished: each arrangement states its reads and its equations together; dependency rows are derived from them. |
+
+### R4b. A shared graph kernel: evaluation scope
+
+**Question:** should craft_reactive's core run on the same verified graph machinery as layout?
+
+**Scope:**
+
+1. **Extract, cleanly, in the layout engine.** Out of R4's evaluator, a `craft_graph` crate (`no_std`, building on stable, on craft_reactive's pinned nightly, and under Verus): adjacency storage, the Pearce–Kelly and robust orders (`batch_order`, `robust_order`), the rank sweep (`dirty_sweep`), levels and `Workers`, with their proofs. Layout is its first client and keeps no copy: the batch scheduler calls the kernel through the existing `Adjacency`, `Scheduled`, `Plan` and `SweepStep` traits. The extraction is a refactor of layout in its own right, held to layout's gates (proofs, golden suites, conformance, benchmarks).
+2. **Prototype craft_reactive on it, outside the shipping engine.** Observed cells (effects and what they read) are swept in rank order by the kernel; unobserved derived cells keep today's lazy colored pull (Incremental's observer/necessity split). Edges recorded by each run feed the kernel's order as insertions and deletions.
+3. **Prove what is new.** A sweep whose edges change while it runs (a rule newly reading a cell ranked after it): every dirty or notified vertex is still visited once, readers after producers. The current sweep theorem assumes fixed edges.
+4. **Measure against craft_reactive's own bar.** `reactive/examples/bench.rs` (a rule re-run about 37 ns; no allocation in steady state; the read path's measured inline fast paths), its fuzz suites and Miri, run three times plus callgrind against a copied-tree baseline.
+
+**Decision rule:** craft_reactive switches to the kernel only if the prototype matches its speed and keeps every behavior its fuzz suites check. Otherwise it adopts only the kernel's levels and `Workers`, to run the pure rules over large collections (`filter_map`, `fold`) in parallel, and keeps its own propagation. Either way, the outcome and its numbers are recorded here.
+
+**What does not move:** craft_reactive's model (lazy reads, effects, async holds, scopes, collections) and its API. Layout does not run on craft_reactive: its dependencies are static and proved per slot, its cycles are intentional, and its cost per attribute is a packed word (see the evaluation record of 2026-12-04).
+
 ## 5. Verification
 
 - **P1:** depth strictly increases along every edge, so the sorted order is topological; the existing sweep theorem then holds for it.
@@ -123,4 +151,5 @@ Text shaping and paint tiling are the other candidates, and likely the larger on
 
 ## 6. Record
 
+- 2026-12-04: refactors R1–R5 and the R4b evaluation scope set before P2 (§4a). Layout stays off craft_reactive; craft_reactive may move onto the shared kernel if a prototype matches its speed.
 - 2026-12-04: P0. `LayoutTree::dependency_profile` and `real_workloads --graph` (with large documents); the measurements in §1.
