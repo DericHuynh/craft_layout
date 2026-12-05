@@ -149,7 +149,7 @@ An evaluation of the codebase (2026-12-04) found the attribute-grammar core soun
 
 **Increments** (each sequential, bit-identical, committed on its own):
 
-- R2a. Placement marks, warnings and chain memos returned as effects; the commit applies them after the slot.
+- R2a. Placement marks and warnings returned as effects; the commit applies them after the slot. Done: `SlotOutput`, `Host::begin_slot`/`mark_slot`/`commit_slot`, in batch evaluation (full and sweep) and the ordered evaluator; frame-level marks (edits, the grid memo) and warnings outside a slot go straight through. The chain memo (`lane_memos`) is a cache, not an output (a debug assertion checks it against recomputing, and chained items are ordered by their dependencies): it goes with measurement caches. Instructions unchanged (callgrind ±0.05%).
 - R2b. Measurement as a `&self` service.
 - R2c. Cycle cuts as view overrides.
 - R2d. Line writes and grid writes buffered in the output, read through it, applied at commit.

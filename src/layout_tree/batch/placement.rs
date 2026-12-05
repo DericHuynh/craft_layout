@@ -248,6 +248,33 @@ impl Frame {
 }
 
 impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
+    /// A slot starts: what it outputs besides its value collects until its
+    /// commit (`SlotOutput`).
+    pub(super) fn begin_slot(&mut self) {
+        self.output = Some(super::SlotOutput::default());
+    }
+
+    /// The slot's change to its node's placement, applied at its commit.
+    pub(super) fn mark_slot(&mut self, node: usize, mark: super::PlacementMark) {
+        if let Some(output) = &mut self.output {
+            output.mark = Some((node, mark));
+        }
+    }
+
+    /// Apply the slot's output, in its turn: its placement mark, then its
+    /// warnings, in the order it raised them.
+    pub(super) fn commit_slot(&mut self) {
+        let Some(output) = self.output.take() else { return };
+        match output.mark {
+            Some((node, super::PlacementMark::Final(axis))) => self.mark_final_output(node, axis),
+            Some((node, super::PlacementMark::Sized { affects_siblings })) => self.mark_sized_output(node, affects_siblings),
+            None => {}
+        }
+        for warning in output.warnings {
+            self.layout_warning(warning);
+        }
+    }
+
     pub(super) fn mark_sized_output(&mut self, node: usize, affects_siblings: bool) {
         self.mark_output(node, affects_siblings, None);
     }

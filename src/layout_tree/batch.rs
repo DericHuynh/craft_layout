@@ -1707,9 +1707,9 @@ impl Frame {
                     && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some();
                 if mark_placement {
                     if changed {
-                        host.mark_final_output(node, axis);
+                        host.mark_slot(node, PlacementMark::Final(axis));
                     } else if refresh_count_grid {
-                        host.mark_sized_output(node, false);
+                        host.mark_slot(node, PlacementMark::Sized { affects_siblings: false });
                     }
                 }
                 return (1, changed || refresh_count_grid);
@@ -1748,9 +1748,9 @@ impl Frame {
                             && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some())));
             if mark_placement && node < ordinary_placement {
                 if final_changed {
-                    host.mark_final_output(node, axis);
+                    host.mark_slot(node, PlacementMark::Final(axis));
                 } else if wrote_placement {
-                    host.mark_sized_output(node, margins_changed);
+                    host.mark_slot(node, PlacementMark::Sized { affects_siblings: margins_changed });
                 }
             }
             (1, changed_word || wrote_placement)
@@ -1760,18 +1760,24 @@ impl Frame {
         // The verified `inject` and `restore` (`crate::cycle_cut`) do both.
         let back_edges = &self.back_edges;
         let mut saved = Vec::new();
+        // Each slot evaluates, then commits its output (`SlotOutput`).
         let mut finish = |host: &mut Host<'_, A>, slot: ScheduledSlot| {
-            if back_edges.is_empty() {
-                return compute(host, slot);
-            }
-            let reader = slot.logical(vertices);
-            let (start, end) = crate::cycle_cut::reader_range(back_edges, reader);
-            if start == end {
-                return compute(host, slot);
-            }
-            crate::cycle_cut::inject(host, back_edges, start, end, &mut saved);
-            let result = compute(host, slot);
-            crate::cycle_cut::restore(host, back_edges, reader, start, end, &saved);
+            host.begin_slot();
+            let result = if back_edges.is_empty() {
+                compute(host, slot)
+            } else {
+                let reader = slot.logical(vertices);
+                let (start, end) = crate::cycle_cut::reader_range(back_edges, reader);
+                if start == end {
+                    compute(host, slot)
+                } else {
+                    crate::cycle_cut::inject(host, back_edges, start, end, &mut saved);
+                    let result = compute(host, slot);
+                    crate::cycle_cut::restore(host, back_edges, reader, start, end, &saved);
+                    result
+                }
+            };
+            host.commit_slot();
             result
         };
         if all_dirty {
@@ -2202,6 +2208,27 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     mark_final: bool,
     /// The summed stacks an ordered sweep keeps (`stack_sums`).
     sums: Option<&'a mut stack_sums::StackSums>,
+    /// The output of the slot being evaluated, applied by `commit_slot`
+    /// (`PARALLEL.md`, R2); `None` outside a slot, where warnings go
+    /// straight to the source.
+    output: Option<SlotOutput>,
+}
+
+/// What a slot's evaluation leaves for its commit, besides its value: the
+/// warnings it raised and the placement mark its change calls for, applied
+/// in the slot's turn (`Host::commit_slot`).
+#[derive(Default)]
+struct SlotOutput {
+    warnings: Vec<LayoutWarning<usize>>,
+    mark: Option<(usize, PlacementMark)>,
+}
+
+/// A slot's change to its node's placement: its Final moved on an axis, or
+/// another of its sizes (`affects_siblings` when siblings follow it).
+#[derive(Clone, Copy)]
+enum PlacementMark {
+    Final(Axis),
+    Sized { affects_siblings: bool },
 }
 
 struct GridFillTrack {
@@ -2231,6 +2258,7 @@ impl<'a, A> Host<'a, A> {
             prepare_wrap_output: false,
             mark_final: false,
             sums: None,
+            output: None,
         }
     }
 
@@ -2247,6 +2275,7 @@ impl<'a, A> Host<'a, A> {
             prepare_wrap_output: self.prepare_wrap_output,
             mark_final: self.mark_final,
             sums: self.sums,
+            output: self.output,
         }
     }
 }
@@ -2510,6 +2539,11 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
         }
     }
     fn layout_warning(&mut self, warning: LayoutWarning<usize>) {
+        // A slot's warnings are its output, forwarded at its commit.
+        if let Some(output) = &mut self.output {
+            output.warnings.push(warning);
+            return;
+        }
         let root = self.source.root();
         let warning = warning.map_node(|id| self.node(id).map_or(root, |node| node.key));
         self.source.layout_warning(warning);

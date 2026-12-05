@@ -608,12 +608,14 @@ impl<A: Kernel<NodeId = NodeKey>> plan::OrderedStep for Host<'_, A> {
         let (node, kind) = (slot.node, slot.kind);
         let axis = axis_of(slot.vertical);
         let previous = self.get_solved_value(node, axis, kind).to_bits();
+        self.begin_slot();
         compute(self, slot, &mut Xy::new(None, None));
         self.after_slot(slot);
         let changed = self.get_solved_value(node, axis, kind).to_bits() != previous;
         if changed && kind == Kind::Final && self.mark_final {
-            self.mark_final_output(node, axis);
+            self.mark_slot(node, super::PlacementMark::Final(axis));
         }
+        self.commit_slot();
         changed
     }
 
