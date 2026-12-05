@@ -108,13 +108,15 @@ fn run(path: &Path) -> Outcome {
     }
     let window = Xy::new(window.x.unwrap_or(UNBOUNDED), window.y.unwrap_or(UNBOUNDED));
     tree.solve_layout_with_measure(window, measure).unwrap();
-    // Two hints are no failures here, their outcome being CSS's: a
+    // Three hints are no failures here, their outcome being CSS's: a
     // content-sized box whose content gave it no size (an empty flex item
-    // from a zero basis), and percentages of a content-sized box that
-    // cannot all hold (CSS sizes the box treating them as `auto`, as
-    // craft's fallback does); the rectangles are compared all the same.
+    // from a zero basis), percentages of a content-sized box that cannot
+    // all hold (CSS sizes the box treating them as `auto`, as craft's
+    // fallback does), and a minimum above a maximum (the minimum wins, in
+    // both); the rectangles are compared all the same.
     if let Some(warning) = tree.warnings().iter().find(|w| !matches!(w,
-        craft_layout::LayoutWarning::FitContentCollapsed { .. } | craft_layout::LayoutWarning::ImpossibleFracChildren { .. }))
+        craft_layout::LayoutWarning::FitContentCollapsed { .. } | craft_layout::LayoutWarning::ImpossibleFracChildren { .. }
+            | craft_layout::LayoutWarning::MinAboveMax { .. }))
     {
         return Outcome::Fail(format!("warning: {warning}"));
     }

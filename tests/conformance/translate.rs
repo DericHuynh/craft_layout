@@ -649,8 +649,20 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     place[main.other()] = across;
                     Some(place)
                 }
+                // In a grid, it is aligned by its self-alignment in the
+                // container's padding box (css-grid §10.1), as below.
+                Parent::Grid { justify_items, align_items, .. } => {
+                    let unstretched = |align: Align| if align == Align::Stretch { Align::Start } else { align };
+                    let justify = match strip_safe(style.keyword("justify-self", "auto")).0 {
+                        "auto" => justify_items,
+                        "self-start" | "self-end" => return unsupported("justify-self=self-start on an absolute grid child"),
+                        raw => align(raw)?.unwrap_or(justify_items),
+                    };
+                    Some(Xy::new(unstretched(justify), unstretched(align_self.unwrap_or(align_items))))
+                }
                 _ => None,
             };
+            let grid_static = matches!(context, Parent::Grid { .. });
             // In a right-to-left parent the flipped frame measures from the
             // right; CSS's `left` and `right` stay physical.
             let flipped = matches!(context, Parent::Flex { rtl: true, .. } | Parent::Block { rtl: true } | Parent::Grid { rtl: true, .. });
@@ -767,6 +779,17 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     (a, Some(Value::Px(v))) if shrinks && auto(a) && params.margin[axis][1].as_px().is_some() => {
                         fold(&mut params, 1, v - pad_end)?;
                         if mirrored { (Pos::Start, Anchor::Start) } else { (Pos::End, Anchor::End) }
+                    }
+                    // In a grid: within the padding box, whose start is the
+                    // content box's less the padding on that side.
+                    (a, b) if auto(a) && auto(b) && grid_static => {
+                        let (logical_start, logical_end) = if mirrored { (pad_end, pad_start) } else { (pad_start, pad_end) };
+                        match static_place.map(|p| p[axis]) {
+                            Some(Align::Center) if pad_start == pad_end => (Pos::Center, Anchor::Center),
+                            Some(Align::Center) => return unsupported("absolute grid child centred in uneven padding"),
+                            Some(Align::End) => (Pos::PixelsFromEnd(-logical_end), Anchor::End),
+                            _ => (Pos::Pixels(-logical_start), Anchor::Start),
+                        }
                     }
                     (a, b) if auto(a) && auto(b) => match static_place.map(|p| p[axis]) {
                         Some(Align::Center) => (Pos::Center, Anchor::Center),
