@@ -317,7 +317,21 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             params.children_layout = match style.keyword("flex-wrap", "nowrap") {
                 "nowrap" => ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: None },
                 "wrap" => {
-                    if !matches!(style.keyword("align-content", "normal"), "flex-start" | "start") {
+                    // A cross size from the lines' own content leaves no free
+                    // space between them, where every `align-content` packs
+                    // them at the start: so for an `auto` cross size, without
+                    // bounds, of a box its parent sizes to content.
+                    let (size, min, max, start, end) = if main == Axis::X { ("height", "min-height", "max-height", "top", "bottom") } else { ("width", "min-width", "max-width", "left", "right") };
+                    let free = |name: &str| matches!(style.value(name), None | Some(Value::Auto));
+                    let positioned = style.keyword("position", "relative") == "absolute";
+                    let content_cross = free(size) && style.value(min).is_none() && style.value(max).is_none()
+                        && match context {
+                            Parent::Viewport { .. } => true,
+                            _ if positioned => free(start) || free(end),
+                            Parent::Block { .. } => main == Axis::X,
+                            _ => false,
+                        };
+                    if !content_cross && !matches!(style.keyword("align-content", "normal"), "flex-start" | "start") {
                         return unsupported("multi-line align-content");
                     }
                     ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: Some(craft_layout::Lines::new(cross_gap)) }
