@@ -1247,7 +1247,8 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
         },
         (Display::Block | Display::Flex, Some(axis)) if style.wrap => {
             let lines = craft_layout::Lines {
-                gap: crate::math::lu(gap[axis.other()]), balance: style.wrap_lines.balance, last_line: style.wrap_lines.last_line,
+                balance: style.wrap_lines.balance, last_line: style.wrap_lines.last_line,
+                ..craft_layout::Lines::new(crate::math::lu(gap[axis.other()]))
             };
             ChildrenLayout::Sequence { axis, arrange, spacing: crate::math::lu(gap[axis]), lines: Some(lines) }
         }
