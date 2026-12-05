@@ -24,7 +24,9 @@ pub enum Parent {
     /// stretched items are too.
     /// `justify`: its `justify-content` keyword and whether its direction
     /// is reversed, for an absolute child's static position.
-    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, definite_cross: bool, definite_main: bool, justify: (&'static str, bool) },
+    /// `cross_reversed`: `wrap-reverse`, whose flipped cross axis
+    /// `start` and `end` alignment does not follow.
+    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, cross_reversed: bool, definite_cross: bool, definite_main: bool, justify: (&'static str, bool) },
     Block { rtl: bool },
     /// A grid: its items stretch on both axes unless they align. `content`:
     /// whether its tracks on each axis read their items.
@@ -129,6 +131,15 @@ type Result<T> = std::result::Result<T, String>;
 
 fn unsupported<T>(what: impl Into<String>) -> Result<T> {
     Err(what.into())
+}
+
+/// `Start` and `End` exchanged.
+fn swapped(align: Align) -> Align {
+    match align {
+        Align::Start => Align::End,
+        Align::End => Align::Start,
+        other => other,
+    }
 }
 
 fn align(raw: &str) -> Result<Option<Align>> {
@@ -294,6 +305,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let mut own_flex_main = None;
     let mut own_justify_content = ("normal", false);
     let mut own_align = Align::Stretch;
+    let mut cross_reversed = false;
     let mut own_justify = Align::Stretch;
     let mut own_self_justify = None;
     match display {
@@ -323,7 +335,17 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
             params.children_layout = match style.keyword("flex-wrap", "nowrap") {
                 "nowrap" => ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: None },
-                "wrap" => {
+                wrap @ ("wrap" | "wrap-reverse") => {
+                    // `wrap-reverse` swaps cross-start and cross-end: the
+                    // lines stack, and items align, from the cross end.
+                    if wrap == "wrap-reverse" {
+                        let cross = main.other();
+                        params.children_origin_flipped[cross] = !params.children_origin_flipped[cross];
+                        cross_reversed = true;
+                        // `start` and `end` name the container's own sides,
+                        // which the reversal does not swap.
+                        if matches!(style.keyword("align-items", "normal"), "start" | "end") { own_align = swapped(own_align); }
+                    }
                     // A cross size from the lines' own content leaves no free
                     // space between them, where every `align-content` packs
                     // them at the start: so for an `auto` cross size, without
@@ -352,6 +374,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                         "space-around" => (Arrange::SpaceAround, false),
                         "space-evenly" => (Arrange::SpaceEvenly, false),
                         other => return unsupported(format!("align-content={other}")),
+                    };
+                    // `start` and `end` keep the container's sides under
+                    // `wrap-reverse`, as for `align-items`.
+                    let align = match (cross_reversed, style.keyword("align-content", "normal"), align) {
+                        (true, "start" | "end", Arrange::Start) => Arrange::End,
+                        (true, "start" | "end", Arrange::End) => Arrange::Start,
+                        (_, _, align) => align,
                     };
                     if stretch && !content_cross {
                         let parent_align = style.keyword("align-items", "normal");
@@ -487,6 +516,12 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let shrink = style.number("flex-shrink", Lu::ONE)?;
     let basis = style.value("flex-basis");
     let align_self = align(style.keyword("align-self", "auto"))?;
+    // Under `wrap-reverse`, `start`, `end`, `self-start` and `self-end` keep
+    // the container's sides while the flipped cross axis swaps them.
+    let align_self = match context {
+        Parent::Flex { cross_reversed: true, .. } if matches!(style.keyword("align-self", "auto"), "start" | "end" | "self-start" | "self-end") => align_self.map(swapped),
+        _ => align_self,
+    };
     let aspect = style.value("aspect-ratio");
 
     let mut declared = Xy::new(width, height);
@@ -860,6 +895,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             align_items: own_align,
             rtl,
             wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }),
+            cross_reversed,
             definite_cross: matches!(params_of_node.size[main.other()], Size::Pixels(_) | Size::Fill),
             definite_main: matches!(params_of_node.size[main], Size::Pixels(_) | Size::Fill),
             justify: own_justify_content,
