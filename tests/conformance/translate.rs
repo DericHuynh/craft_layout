@@ -447,12 +447,24 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     if matches!(params.min_size[axis], Some(Size::Frac(_))) { params.min_size[axis] = None; }
                     if matches!(params.max_size[axis], Some(Size::Frac(_))) { params.max_size[axis] = None; }
                 }
+                // An absolute root's `auto` width shrinks to fit the
+                // viewport less its margins (CSS 2 §10.3.7).
+                if definite[axis] && absolute && axis == Axis::X && declared[axis].is_none() && aspect.is_none() {
+                    declared[axis] = Some(Size::FitContent);
+                    if params.min_size[axis].is_none() { params.min_size[axis] = Some(Size::MinContent); }
+                    if params.max_size[axis].is_none() { params.max_size[axis] = Some(Size::Fill); }
+                }
                 if declared[axis].is_none() {
-                    declared[axis] = Some(if definite[axis] { Size::Fill } else { Size::FitContent });
+                    // An absolute root's `auto` height is its content's.
+                    let fills = definite[axis] && !(absolute && axis == Axis::Y);
+                    declared[axis] = Some(if fills { Size::Fill } else { Size::FitContent });
                 }
             }
             params.position = Xy::new(Pos::Start, Pos::Start);
             params.anchor = Xy::new(Anchor::Start, Anchor::Start);
+            // It is placed freely in the viewport, by its margins too.
+            params.free_placement = true;
+            params.free_margins = true;
         }
         _ if absolute => {
             params.free_placement = true;
@@ -511,7 +523,25 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     }
                     pair => pair,
                 };
+                // An `auto` width shrinks to fit (CSS 2 §10.3.7): its
+                // max-content, at most the space the insets and margins leave,
+                // at least its min-content. A single inset folds into the
+                // margin on its side, so the `Fill` maximum leaves it out.
+                let shrinks = axis == Axis::X && declared[axis].is_none() && aspect.is_none() && !(matches!(start_inset, Some(Value::Px(_))) && matches!(end_inset, Some(Value::Px(_))));
+                let fold = |params: &mut LayoutParams, side: usize, by: Lu| -> Result<()> {
+                    let m = params.margin[axis][side];
+                    params.margin[axis][side] = Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"))?;
+                    Ok(())
+                };
                 let (pos, anchor) = match (start_inset, end_inset) {
+                    (Some(Value::Px(v)), b) if shrinks && auto(b) && params.margin[axis][0].as_px().is_some() => {
+                        fold(&mut params, 0, v - pad_start)?;
+                        if mirrored { (Pos::End, Anchor::End) } else { (Pos::Start, Anchor::Start) }
+                    }
+                    (a, Some(Value::Px(v))) if shrinks && auto(a) && params.margin[axis][1].as_px().is_some() => {
+                        fold(&mut params, 1, v - pad_end)?;
+                        if mirrored { (Pos::Start, Anchor::Start) } else { (Pos::End, Anchor::End) }
+                    }
                     (a, b) if auto(a) && auto(b) => match static_place.map(|p| p[axis]) {
                         Some(Align::Center) => (Pos::Center, Anchor::Center),
                         Some(Align::End) => (Pos::End, Anchor::End),
@@ -538,6 +568,10 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 };
                 params.position[axis] = pos;
                 params.anchor[axis] = anchor;
+                if shrinks {
+                    if params.min_size[axis].is_none() { params.min_size[axis] = Some(Size::MinContent); }
+                    if params.max_size[axis].is_none() { params.max_size[axis] = Some(Size::Fill); }
+                }
                 if declared[axis].is_none() {
                     declared[axis] = Some(Size::FitContent);
                 }
