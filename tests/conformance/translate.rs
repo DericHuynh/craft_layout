@@ -567,7 +567,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 // line of a container whose cross size is definite, the line
                 // is that size and the stretched item is definite (§9.8):
                 // a plain `Fill`, which its percentages resolve against.
-                let stretch = alignment == Align::Stretch && aspect.is_none();
+                let stretch = alignment == Align::Stretch;
                 if stretch && params.max_size[cross].is_none() && (wraps || !definite_cross) {
                     declared[cross] = Some(Size::FitContent);
                     params.max_size[cross] = Some(Size::Fill);
@@ -656,13 +656,47 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     if let Some(aspect) = aspect {
         let Value::Number(ratio) = aspect else { return unsupported("aspect-ratio") };
         let free = [Axis::X, Axis::Y].into_iter().find(|&axis| matches!(declared[axis], Some(Size::FitContent)));
-        match free {
-            Some(axis) if !matches!(declared[axis.other()], Some(Size::FitContent)) => declared[axis] = Some(Size::AspectRatio(ratio)),
+        let derived = match free {
+            Some(axis) if !matches!(declared[axis.other()], Some(Size::FitContent)) => axis,
             // Neither axis given: the inline size comes from the content
             // and the block size from it through the ratio (css-sizing-4
             // §5.1).
-            Some(_) => declared[Axis::Y] = Some(Size::AspectRatio(ratio)),
+            Some(_) => Axis::Y,
             _ => return unsupported("aspect-ratio without a definite axis"),
+        };
+        declared[derived] = Some(Size::AspectRatio(ratio));
+        // Against unintentional overflow, the derived axis's automatic
+        // minimum is its min-content (css-sizing-4 §5.2), unless it
+        // scrolls; a flex item has flexbox's own minimum, and Chrome gives
+        // an absolute box none.
+        let flex_item = matches!(context, Parent::Flex { .. });
+        if !flex_item && !absolute && !params.scrolls[derived] && params.min_size[derived].is_none() && style.value(if derived == Axis::X { "min-width" } else { "min-height" }).is_none() {
+            params.min_size[derived] = Some(Size::MinContent);
+        }
+        // When the other axis's size is not the author's (`auto`: content
+        // or stretched), the derived axis's definite bounds transfer to it
+        // through the ratio (css-sizing-4 §5.2).
+        let other = derived.other();
+        let authored = !matches!(style.value(if other == Axis::X { "width" } else { "height" }), None | Some(Value::Auto));
+        if !authored {
+            // The ratio is width over height.
+            let across = |v: Lu| if derived == Axis::Y { v.mul(ratio) } else { v.div(ratio) };
+            if let Some(Size::Pixels(v)) = params.max_size[derived] {
+                let t = across(v);
+                params.max_size[other] = match params.max_size[other] {
+                    Some(Size::Pixels(m)) if m < t => Some(Size::Pixels(m)),
+                    None | Some(Size::Pixels(_)) => Some(Size::Pixels(t)),
+                    keep => keep,
+                };
+            }
+            if let Some(Size::Pixels(v)) = params.min_size[derived] {
+                let t = across(v);
+                params.min_size[other] = match params.min_size[other] {
+                    Some(Size::Pixels(m)) if m > t => Some(Size::Pixels(m)),
+                    None | Some(Size::Pixels(_)) | Some(Size::Automatic) => Some(Size::Pixels(t)),
+                    keep => keep,
+                };
+            }
         }
     }
     params.size = Xy::new(declared.x.unwrap_or(Size::FitContent), declared.y.unwrap_or(Size::FitContent));
