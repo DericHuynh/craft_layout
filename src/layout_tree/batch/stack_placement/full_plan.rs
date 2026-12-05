@@ -360,7 +360,7 @@ impl FullPlan {
             Flow::X => matches!(params.position.y, Pos::Start),
             Flow::Y => matches!(params.position.x, Pos::Start),
         };
-        if params.free_placement || params.offset != Xy::new(Lu::ZERO, Lu::ZERO) || params.auto_margins != Xy::new([false; 2], [false; 2]) || !usable {
+        if params.free_placement || params.offset != Xy::new(Lu::ZERO, Lu::ZERO) || params.auto_margins != Xy::new([false; 2], [false; 2]) || params.safe != Xy::new(false, false) || params.safe_arrange || !usable {
             return None;
         }
         let margin = StackMargins::from_params(params, flow);

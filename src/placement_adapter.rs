@@ -164,6 +164,7 @@ pub(crate) open spec fn stack_inputs<F: FrameFloat>(style: StackStyle, params: L
     &&& style.margin == [[F::margin_value(params.margin.x[0]), F::margin_value(params.margin.x[1])],
         [F::margin_value(params.margin.y[0]), F::margin_value(params.margin.y[1])]]
     &&& style.zero_margins == crate::placement::modes::no_margins(params)
+    &&& style.safe == [params.safe.x, params.safe.y]
 }
 }
 
@@ -178,6 +179,7 @@ pub(crate) fn stack_style<F: FrameFloat>(params: &LayoutParams) -> StackStyle {
         pos: [params.position.x, params.position.y], anchor: [params.anchor.x, params.anchor.y],
         margin: [[F::margin(left), F::margin(right)], [F::margin(top), F::margin(bottom)]],
         zero_margins: zero_margins(params),
+        safe: [params.safe.x, params.safe.y],
     }
 }
 
@@ -199,6 +201,7 @@ pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
             [(params.padding.y[0]), (params.padding.y[1])]],
         style.flipped == [params.children_origin_flipped.x, params.children_origin_flipped.y],
         style.contour == params.contour_spacing, style.items is None,
+        style.safe_arrange == params.safe_arrange,
     no_unwind
 ))]
 pub(crate) fn parent_style<F: FrameFloat>(params: &LayoutParams) -> ParentStyle {
@@ -208,6 +211,7 @@ pub(crate) fn parent_style<F: FrameFloat>(params: &LayoutParams) -> ParentStyle 
         flipped: [params.children_origin_flipped.x, params.children_origin_flipped.y],
         contour: params.contour_spacing,
         items: None,
+        safe_arrange: params.safe_arrange,
     }
 }
 

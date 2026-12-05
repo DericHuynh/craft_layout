@@ -813,6 +813,16 @@ pub struct LayoutParams {
     /// margin, zero for an automatic one. Elsewhere they are that margin.
     /// None by default.
     pub auto_margins: Xy<[bool; 2]>,
+    /// Where it is larger than the space its `position` places it in (a
+    /// stack's or line's cross extent, less its margins), it is placed at
+    /// that space's start instead (CSS's `safe` alignment). Placement only.
+    /// Off by default.
+    pub safe: Xy<bool>,
+    /// Where its children (as a stack, a wrap's line) are larger than its
+    /// inner extent on its axis, its arrangement starts them at the start
+    /// instead (CSS's `justify-content: safe …`). Placement only. Off by
+    /// default.
+    pub safe_arrange: bool,
     /// In a `Grid`, the tracks across its main axis (its rows, for a grid of
     /// columns; CSS `grid-template-rows`), sized from its inner size as the
     /// main axis's template is: fixed, `fr` and `minmax(px, fr)` tracks, and
@@ -989,6 +999,8 @@ impl LayoutParams {
         free_margins: false,
         offset: Xy { x: Lu::ZERO, y: Lu::ZERO },
         auto_margins: Xy { x: [false, false], y: [false, false] },
+        safe: Xy { x: false, y: false },
+        safe_arrange: false,
         grid_rows: None,
         subgrid_rows: false,
         implicit_tracks: Xy { x: None, y: None },

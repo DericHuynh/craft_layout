@@ -62,6 +62,7 @@ impl Frame {
                     !params.free_placement
                         && params.offset == Xy::new(Lu::ZERO, Lu::ZERO)
                         && params.auto_margins == Xy::new([false; 2], [false; 2])
+                        && params.safe == Xy::new(false, false) && !params.safe_arrange
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y
@@ -215,6 +216,7 @@ impl Frame {
                     !params.free_placement
                         && params.offset == Xy::new(Lu::ZERO, Lu::ZERO)
                         && params.auto_margins == Xy::new([false; 2], [false; 2])
+                        && params.safe == Xy::new(false, false) && !params.safe_arrange
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y

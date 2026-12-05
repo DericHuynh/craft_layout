@@ -156,3 +156,33 @@ fn stretched_lines_share_the_room_across_a_wrap() {
     assert_eq!(at(&tree, &wrap, &a)[1], Lu::px(45));
     assert_eq!(at(&tree, &wrap, &b)[1], Lu::px(40));
 }
+
+#[test]
+fn safe_alignment_starts_what_overflows() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    // A 50-wide row whose children overflow it, arranged at its end.
+    let bar = tree.add_node(&root, LayoutParams { safe_arrange: true, ..fixed_row(50, Arrange::End) }).unwrap();
+    let a = tree.add_node(&bar, sized(40, 10)).unwrap();
+    tree.add_node(&bar, sized(40, 10)).unwrap();
+    // Across a 10-high column, a 30-high child at the end stays at the start.
+    let column = tree.add_node(&root, LayoutParams {
+        size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(10))),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        ..LayoutParams::DEFAULT
+    }).unwrap();
+    let end = |safe| LayoutParams {
+        position: Xy::new(craft_layout::Pos::Start, craft_layout::Pos::End), anchor: Xy::new(craft_layout::Anchor::Start, craft_layout::Anchor::End),
+        safe: Xy::new(false, safe), ..sized(10, 30)
+    };
+    let unsafe_child = tree.add_node(&column, end(false)).unwrap();
+    let safe_child = tree.add_node(&column, end(true)).unwrap();
+    solve(&mut tree);
+    assert_eq!(at(&tree, &bar, &a)[0], Lu::ZERO, "a safe arrangement starts what overflows");
+    assert_eq!(at(&tree, &column, &unsafe_child)[1], Lu::px(-20));
+    assert_eq!(at(&tree, &column, &safe_child)[1], Lu::ZERO);
+    // With room, `safe` changes nothing.
+    tree.update_node_params(&bar, LayoutParams { safe_arrange: true, ..fixed_row(100, Arrange::End) }).unwrap();
+    solve(&mut tree);
+    assert_eq!(at(&tree, &bar, &a)[0], Lu::px(18));
+}

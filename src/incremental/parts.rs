@@ -59,7 +59,7 @@ impl Parts {
             size, min_size, max_size, size_rule, padding, scrolls,
             text, content_measure, image,
             children_layout, grid_rows, subgrid_rows, implicit_tracks, track_align, children_origin_flipped, containment, contour_spacing, children_clearance,
-            position, anchor, margin, fill_weight, grid_span, grid_start, free_placement, free_margins, offset, auto_margins, window_overflow,
+            position, anchor, margin, fill_weight, grid_span, grid_start, free_placement, free_margins, offset, auto_margins, safe, safe_arrange, window_overflow,
             disabled, turned, transform, outline,
         } = old;
         let mut parts = Parts::NONE;
@@ -85,7 +85,7 @@ impl Parts {
         if among.has(Parts::ITEM)
             && !(position.same_input(&new.position) && anchor.same_input(&new.anchor) && *margin == new.margin
                 && fill_weight.same_input(&new.fill_weight) && *grid_span == new.grid_span && *grid_start == new.grid_start
-                && *free_placement == new.free_placement && *free_margins == new.free_margins && offset.same_input(&new.offset) && *auto_margins == new.auto_margins
+                && *free_placement == new.free_placement && *free_margins == new.free_margins && offset.same_input(&new.offset) && *auto_margins == new.auto_margins && *safe == new.safe && *safe_arrange == new.safe_arrange
                 && *window_overflow == new.window_overflow)
         {
             parts = parts.with(Parts::ITEM);
@@ -137,6 +137,8 @@ impl Parts {
             into.free_margins = from.free_margins;
             into.offset = from.offset;
             into.auto_margins = from.auto_margins;
+            into.safe = from.safe;
+            into.safe_arrange = from.safe_arrange;
             into.window_overflow = from.window_overflow;
         }
         if part.has(Parts::NODE) {

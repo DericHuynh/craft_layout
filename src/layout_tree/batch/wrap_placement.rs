@@ -35,6 +35,7 @@ impl Frame {
                 if params.disabled
                     || params.free_placement
                     || params.offset != crate::Xy::new(crate::Lu::ZERO, crate::Lu::ZERO)
+                    || params.safe != crate::Xy::new(false, false)
                     || !nonnegative_pixels(params.size[axis])
                     || !(matches!(rise, Size::Fill) || nonnegative_pixels(rise))
                     || !unbounded(params)

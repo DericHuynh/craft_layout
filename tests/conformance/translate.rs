@@ -26,7 +26,8 @@ pub enum Parent {
     /// is reversed, for an absolute child's static position.
     /// `cross_reversed`: `wrap-reverse`, whose flipped cross axis
     /// `start` and `end` alignment does not follow.
-    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, cross_reversed: bool, definite_cross: bool, definite_main: bool, justify: (&'static str, bool) },
+    /// `align_safe`: its `align-items` is `safe`.
+    Flex { main: Axis, align_items: Align, align_safe: bool, rtl: bool, wraps: bool, cross_reversed: bool, definite_cross: bool, definite_main: bool, justify: (&'static str, bool) },
     Block { rtl: bool },
     /// A grid: its items stretch on both axes unless they align. `content`:
     /// whether its tracks on each axis read their items.
@@ -165,6 +166,14 @@ fn static_keyword(raw: &str) -> &'static str {
         "start" => "start",
         _ => "flex-start",
     }
+}
+
+/// An alignment keyword without its overflow mode, and whether it is `safe`
+/// (`unsafe` is the keyword itself).
+fn strip_safe(raw: &str) -> (&str, bool) {
+    if let Some(rest) = raw.strip_prefix("safe ") { (rest, true) }
+    else if let Some(rest) = raw.strip_prefix("unsafe ") { (rest, false) }
+    else { (raw, false) }
 }
 
 fn arrange(raw: &str) -> Result<Arrange> {
@@ -347,6 +356,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let mut own_justify_content = ("normal", false);
     let mut own_align = Align::Stretch;
     let mut cross_reversed = false;
+    let mut own_align_safe = false;
     let mut own_justify = Align::Stretch;
     let mut own_self_justify = None;
     match display {
@@ -371,9 +381,15 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 Axis::X => (gap("column-gap")?, gap("row-gap")?),
                 Axis::Y => (gap("row-gap")?, gap("column-gap")?),
             };
-            let arrange = arrange(style.keyword("justify-content", "normal"))?;
-            own_justify_content = (static_keyword(style.keyword("justify-content", "normal")), reverse);
-            own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
+            // `safe` falls back to `start` where the subject overflows
+            // (`LayoutParams::safe_arrange`, `LayoutParams::safe`).
+            let (justify_raw, justify_safe) = strip_safe(style.keyword("justify-content", "normal"));
+            let arrange = arrange(justify_raw)?;
+            params.safe_arrange = justify_safe;
+            own_justify_content = (static_keyword(justify_raw), reverse);
+            let (items_raw, items_safe) = strip_safe(style.keyword("align-items", "normal"));
+            own_align = align(items_raw)?.unwrap_or(Align::Stretch);
+            own_align_safe = items_safe;
             params.children_layout = match style.keyword("flex-wrap", "nowrap") {
                 "nowrap" => {
                     // A single-line container ignores `align-content`
@@ -390,7 +406,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                         cross_reversed = true;
                         // `start` and `end` name the container's own sides,
                         // which the reversal does not swap.
-                        if matches!(style.keyword("align-items", "normal"), "start" | "end") { own_align = swapped(own_align); }
+                        if matches!(strip_safe(style.keyword("align-items", "normal")).0, "start" | "end") { own_align = swapped(own_align); }
                     }
                     // A cross size from the lines' own content leaves no free
                     // space between them, where every `align-content` packs
@@ -455,7 +471,9 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // `align-content` aligns its content as one subject in its
             // height (css-align-3 §5.4); distribution falls back as for a
             // single subject. `align-items` does not apply to it.
-            let arrange = match style.keyword("align-content", "normal") {
+            let (content_raw, content_safe) = strip_safe(style.keyword("align-content", "normal"));
+            params.safe_arrange = content_safe;
+            let arrange = match content_raw {
                 "normal" | "start" | "flex-start" | "baseline" | "space-between" | "stretch" => Arrange::Start,
                 "center" | "space-around" | "space-evenly" => Arrange::Center,
                 "end" | "flex-end" => Arrange::End,
@@ -558,11 +576,12 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let grow = style.number("flex-grow", Lu::ZERO)?;
     let shrink = style.number("flex-shrink", Lu::ONE)?;
     let basis = style.value("flex-basis");
-    let align_self = align(style.keyword("align-self", "auto"))?;
+    let (self_raw, self_safe) = strip_safe(style.keyword("align-self", "auto"));
+    let align_self = align(self_raw)?;
     // Under `wrap-reverse`, `start`, `end`, `self-start` and `self-end` keep
     // the container's sides while the flipped cross axis swaps them.
     let align_self = match context {
-        Parent::Flex { cross_reversed: true, .. } if matches!(style.keyword("align-self", "auto"), "start" | "end" | "self-start" | "self-end") => align_self.map(swapped),
+        Parent::Flex { cross_reversed: true, .. } if matches!(self_raw, "start" | "end" | "self-start" | "self-end") => align_self.map(swapped),
         _ => align_self,
     };
     let aspect = style.value("aspect-ratio");
@@ -601,6 +620,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             params.free_margins = true;
         }
         _ if absolute => {
+            // A `safe` static position needs the box's overflow of its
+            // static-position rectangle: not yet.
+            if self_safe {
+                return unsupported("align=safe on an absolute box");
+            }
             params.free_placement = true;
             // Without insets on an axis, an absolute child of a flex
             // container sits at its static position: where it would be as
@@ -779,8 +803,9 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 }
             }
         }
-        Parent::Flex { main, align_items, wraps, definite_cross, definite_main, .. } => {
+        Parent::Flex { main, align_items, align_safe, wraps, definite_cross, definite_main, .. } => {
             let cross = main.other();
+            params.safe[cross] = if self_raw == "auto" { align_safe } else { self_safe };
             // A flex item (css-flexbox §9.7): its Regular size is its basis
             // (`flex-basis`, else under `auto` its main size, else its
             // content), `fill_weight` its `flex-grow`, the rule's `shrink`
@@ -874,11 +899,14 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 (false, false) => None,
             };
             // `self-start` and `self-end` follow the item's own direction.
-            let own = match style.keyword("justify-self", "auto") { "self-start" => Some(true), "self-end" => Some(false), "auto" => self_justify, _ => None };
+            let (justify_raw, justify_safe) = strip_safe(style.keyword("justify-self", "auto"));
+            let own = match justify_raw { "self-start" => Some(true), "self-end" => Some(false), "auto" => self_justify, _ => None };
             let justify = match own {
                 Some(start) => if start == (rtl == parent_rtl) { Align::Start } else { Align::End },
-                None => align(style.keyword("justify-self", "auto"))?.unwrap_or(justify_items),
+                None => align(justify_raw)?.unwrap_or(justify_items),
             };
+            // `safe` places an item larger than its area at the area's start.
+            params.safe = Xy::new(justify_safe, self_safe);
             let justify = auto_align(left_auto, right_auto).unwrap_or(justify);
             let alignment = auto_align(top_auto, bottom_auto).unwrap_or(align_self.unwrap_or(align_items));
             for (axis, how) in [(Axis::X, justify), (Axis::Y, alignment)] {
@@ -1005,6 +1033,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         (Some(main), _) => Parent::Flex {
             main,
             align_items: own_align,
+            align_safe: own_align_safe,
             rtl,
             wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }),
             cross_reversed,

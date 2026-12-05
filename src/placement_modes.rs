@@ -129,6 +129,8 @@ pub(crate) struct StackStyle {
     pub anchor: [Anchor; 2],
     pub margin: Edges,
     pub zero_margins: bool,
+    /// `LayoutParams::safe`.
+    pub safe: [bool; 2],
 }
 
 #[cfg(verus_keep_ghost)]
@@ -263,6 +265,8 @@ pub(crate) struct WrapCursor<I> {
     pub gap: Lu,
     /// What each line grows by across the wrap (`Lines::stretch`).
     pub line_extra: Lu,
+    /// `LayoutParams::safe_arrange`, along each line.
+    pub safe: bool,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -368,6 +372,8 @@ pub(crate) struct ParentStyle {
     /// Its sequence's middle items' cross-axis padding, when it keeps its
     /// items off its corners one by one (`geometry::item_insets`).
     pub items: Option<[Lu; 2]>,
+    /// `LayoutParams::safe_arrange`.
+    pub safe_arrange: bool,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -2194,9 +2200,13 @@ fn axes(x: bool) -> (usize, usize) {
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires axis < 2, no_unwind
 ))]
-fn aligned_axis<M: StackMath>(frame: &Frame, axis: usize, size: Lu, pos: Pos, anchor: Anchor, [start, end]: [Lu; 2]) -> [Lu; 2] {
+fn aligned_axis<M: StackMath>(frame: &Frame, axis: usize, size: Lu, pos: Pos, anchor: Anchor, [start, end]: [Lu; 2], safe: bool) -> [Lu; 2] {
     let [left, right] = geometry::inner_range::<M>(frame.edges[axis], frame.padding[axis]);
     let range = [M::with_margin(left, start), M::with_margin(right, M::negate(end))];
+    // Safe: larger than its space, it starts at the space's start.
+    if safe && size.0 > range[1].sub(range[0]).0 {
+        return geometry::resolve_position::<M>(range, Pos::Start, Anchor::Start, frame.flipped[axis], size);
+    }
     geometry::resolve_position::<M>(range, pos, anchor, frame.flipped[axis], size)
 }
 
@@ -2205,7 +2215,7 @@ fn aligned_axis<M: StackMath>(frame: &Frame, axis: usize, size: Lu, pos: Pos, an
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn stack_item<M: StackMath>(frame: &Frame, style: StackStyle, size: [Lu; 2], x: bool, position: &mut Lu, gap: Lu) -> Edges {
     let (main, cross) = axes(x);
-    let other = aligned_axis::<M>(frame, cross, size[cross], style.pos[cross], style.anchor[cross], style.margin[cross]);
+    let other = aligned_axis::<M>(frame, cross, size[cross], style.pos[cross], style.anchor[cross], style.margin[cross], style.safe[cross]);
     let range = geometry::inner_range::<M>(frame.edges[main], frame.padding[main]);
     let along = M::place(position, frame.flipped[main], range, size[main], style.margin[main], gap);
     if x { [along, other] } else { [other, along] }
@@ -2243,7 +2253,7 @@ fn forward_start_with_margin_matches_stack_edges_and_cursor() {
         let [cross_start, _] = geometry::inner_range::<RustFloat>(frame.edges[cross], frame.padding[cross]);
         let style = StackStyle {
             disabled: false, free: false, pos: [Pos::Start, Pos::Start], anchor: [Anchor::End; 2],
-            margin, zero_margins: false,
+            margin, zero_margins: false, safe: [false; 2],
         };
         let size = [Lu::ZERO, Lu::from_px(1.0 / 3.0)];
         let gap = Lu::from_px(1.0 / 7.0);
@@ -2612,7 +2622,7 @@ pub(crate) fn wrap<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds, const 
             // The last line (nothing after it) of several takes its own arrangement.
             let arrange = if cursor.lined && line.next.is_none() { cursor.last_arrange } else { cursor.arrange };
             cursor.lined = true;
-            let (position, gap) = geometry::line_start_and_gap::<M>(arrange, main_range, line.main, line.count, cursor.spacing);
+            let (position, gap) = safe_line_start::<M>(arrange, main_range, line.main, line.count, cursor.spacing, cursor.safe);
             cursor.main_position = position;
             cursor.gap = gap;
             cursor.cross_edges = M::place(
@@ -2641,7 +2651,7 @@ pub(crate) fn wrap<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds, const 
                     let along = M::place(
                         &mut cursor.main_position, frame.flipped[main], main_range, size[main], style.margin[main], cursor.gap,
                     );
-                    let other = aligned_axis::<M>(&line_frame, cross, size[cross], style.pos[cross], style.anchor[cross], style.margin[cross]);
+                    let other = aligned_axis::<M>(&line_frame, cross, size[cross], style.pos[cross], style.anchor[cross], style.margin[cross], style.safe[cross]);
                     if cursor.x { [along, other] } else { [other, along] }
                 })
             }
@@ -2749,8 +2759,8 @@ pub(crate) fn grid<I: Copy, T: GridTarget<I>, M: StackMath + FloatBounds, const 
                         padding: [[Lu::ZERO, Lu::ZERO], [Lu::ZERO, Lu::ZERO]], ..*frame
                     };
                     [
-                        aligned_axis::<M>(&bounds, 0, size[0], style.pos[0], style.anchor[0], style.margin[0]),
-                        aligned_axis::<M>(&bounds, 1, size[1], style.pos[1], style.anchor[1], style.margin[1]),
+                        aligned_axis::<M>(&bounds, 0, size[0], style.pos[0], style.anchor[0], style.margin[0], style.safe[0]),
+                        aligned_axis::<M>(&bounds, 1, size[1], style.pos[1], style.anchor[1], style.margin[1], style.safe[1]),
                     ]
                 }
             };
@@ -2825,7 +2835,7 @@ fn template_edges<M: StackMath + FloatBounds>(
     no_unwind
 ))]
 fn stack_start<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
-    tree: &T, first: I, frame: &Frame, x: bool, arrange: Arrange, spacing: Lu,
+    tree: &T, first: I, frame: &Frame, x: bool, arrange: Arrange, spacing: Lu, safe: bool,
 ) -> (Lu, Lu, Option<Lu>) {
     let (main, _) = axes(x);
     // A start arrangement learns the automatic margins' share as it meets
@@ -2865,8 +2875,21 @@ fn stack_start<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
     if autos > 0 && free.0 > 0 {
         return (range[0], spacing, Some(free.div(Lu::count(autos))));
     }
-    let (start, gap) = geometry::line_start_and_gap::<M>(arrange, range, total, count, spacing);
+    let (start, gap) = safe_line_start::<M>(arrange, range, total, count, spacing, safe);
     (start, gap, Some(Lu::ZERO))
+}
+
+/// `line_start_and_gap`, except that a safe arrangement whose children
+/// overflow starts them at the start (`LayoutParams::safe_arrange`).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures arrange is Start ==> result == (range[0], spacing),
+    no_unwind
+))]
+fn safe_line_start<M: FloatBounds>(arrange: Arrange, range: [Lu; 2], total: Lu, n: u32, spacing: Lu, safe: bool) -> (Lu, Lu) {
+    if safe && range[1].sub(range[0]).0 < total.0 { return (range[0], spacing); }
+    geometry::line_start_and_gap::<M>(arrange, range, total, n, spacing)
 }
 
 /// How many of a child's margins on the axis are automatic.
@@ -2926,14 +2949,14 @@ fn auto_space<I: Copy, T: StackTarget<I>, M: StackMath>(tree: &T, from: I, frame
 ))]
 fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T, branch: Branch<I>) -> Siblings<I, M> {
     let Branch { parent, first, rect, origin, partial } = branch;
-    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(parent);
+    let ParentStyle { layout, padding, flipped, contour, items, safe_arrange } = tree.parent_style(parent);
     let frame = Frame { edges: rect, origin, padding, flipped };
     // The parent's arrangement starts the chain its children are placed along.
     let mode = match arranged(&layout) {
         Arranged::Overlay(_) => Chain::Overlay,
         Arranged::Sequence(Sequence { axis, arrange, spacing, lines: None }) => {
             let x = matches!(axis, Axis::X);
-            let (position, gap, auto_share) = stack_start::<_, _, M>(tree, first, &frame, x, arrange, spacing);
+            let (position, gap, auto_share) = stack_start::<_, _, M>(tree, first, &frame, x, arrange, spacing, safe_arrange);
             // Contour spacing reads each child's shape after the one before:
             // neither the batch nor the paired leaves.
             let plain = !contour && items.is_none();
@@ -2964,7 +2987,7 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 x, arrange, last_arrange, lined: false, spacing: (spacing), line_spacing: (line_spacing), next_line: Some(first), cross_position,
                 ready_cross,
                 ready_start: ready_cross && !flipped[0] && !flipped[1] && tree.ready_wrap_start(parent),
-                cross_edges: [Lu::ZERO, Lu::ZERO], main_position: Lu::ZERO, gap: Lu::ZERO, line_extra,
+                cross_edges: [Lu::ZERO, Lu::ZERO], main_position: Lu::ZERO, gap: Lu::ZERO, line_extra, safe: safe_arrange,
             })
         }
         Arranged::Grid(Grid { spacing_x, spacing_y, columns, main_axis, lanes, .. }) => {
@@ -3369,7 +3392,7 @@ fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTI
 ))]
 fn place_pair<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &Branch<I>) -> bool {
     if branch.partial || !tree.ready_pair(branch.parent) { return false; }
-    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
+    let ParentStyle { layout, padding, flipped, contour, items, .. } = tree.parent_style(branch.parent);
     let contour = contour || items.is_some();
     let ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing, lines: None } = layout else { return false; };
     let spacing = spacing;
@@ -3428,7 +3451,7 @@ fn place_pair<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &
 fn place_packed_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &Branch<I>) -> bool {
     if branch.partial { return false; }
     let Some([start, end]) = tree.packed_leaf_span(branch.parent) else { return false; };
-    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
+    let ParentStyle { layout, padding, flipped, contour, items, .. } = tree.parent_style(branch.parent);
     let contour = contour || items.is_some();
     if contour { return false; }
     let (axis, wrap) = match layout {
@@ -3683,7 +3706,7 @@ fn emit_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath, const X: bool>
 fn replay_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(
     tree: &mut T, branch: &Branch<I>, size: [Lu; 2], rows: Vec<I>,
 ) -> bool {
-    let ParentStyle { layout, padding, flipped, contour, items } = tree.parent_style(branch.parent);
+    let ParentStyle { layout, padding, flipped, contour, items, .. } = tree.parent_style(branch.parent);
     let contour = contour || items.is_some();
     let mut placed = false;
     if let ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing, lines: None } = layout {
