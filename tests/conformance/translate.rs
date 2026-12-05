@@ -385,6 +385,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // (`LayoutParams::safe_arrange`, `LayoutParams::safe`).
             let (justify_raw, justify_safe) = strip_safe(style.keyword("justify-content", "normal"));
             let arrange = arrange(justify_raw)?;
+            // `start` and `end` name the container's own sides, which a
+            // reversed direction does not swap (unlike `flex-start`).
+            let arrange = match (reverse, justify_raw, arrange) {
+                (true, "start" | "end", Arrange::Start) => Arrange::End,
+                (true, "start" | "end", Arrange::End) => Arrange::Start,
+                (_, _, arrange) => arrange,
+            };
             params.safe_arrange = justify_safe;
             own_justify_content = (static_keyword(justify_raw), reverse);
             let (items_raw, items_safe) = strip_safe(style.keyword("align-items", "normal"));
@@ -829,6 +836,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         Parent::Flex { main, align_items, align_safe, wraps, definite_cross, definite_main, .. } => {
             let cross = main.other();
             params.safe[cross] = if self_raw == "auto" { align_safe } else { self_safe };
+            // `self-start` and `self-end` follow the item's own direction:
+            // on a horizontal cross axis, an item running the other way swaps.
+            let parent_rtl = matches!(context, Parent::Flex { rtl: true, .. });
+            let align_self = match align_self {
+                Some(own) if cross == Axis::X && rtl != parent_rtl && matches!(self_raw, "self-start" | "self-end") => Some(swapped(own)),
+                other => other,
+            };
             // A flex item (css-flexbox §9.7): its Regular size is its basis
             // (`flex-basis`, else under `auto` its main size, else its
             // content), `fill_weight` its `flex-grow`, the rule's `shrink`
