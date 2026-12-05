@@ -134,6 +134,8 @@ pub(super) struct State {
     /// Some node is turned (`LayoutParams::turned`): the fast paths that
     /// read children on their parent's axis step aside (`Frame::any_turned`).
     pub(super) any_turned: bool,
+    /// Evaluate slots in isolation (`Frame::isolated`).
+    isolated: bool,
     order: order::Order,
     repair: RepairScratch,
     capture: CaptureScratch,
@@ -156,6 +158,13 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Evaluate every slot in isolation (`PARALLEL.md`, R2): through working
+    /// copies of the records it changes, merged at its commit. Equal to
+    /// direct evaluation, bit for bit; the warm program steps aside.
+    pub(super) fn set_isolated_evaluation(&mut self, enabled: bool) {
+        self.isolated = enabled;
+    }
+
     pub(super) fn set_ordered_frames(&mut self, enabled: bool) {
         if self.schedule_all == enabled {
             self.schedule_all = !enabled;
@@ -429,9 +438,10 @@ impl State {
             Some(repaired) => Some(repaired),
             None => self.apply_tail_edit(source, population),
         };
-        let any_turned = self.any_turned;
+        let (any_turned, isolated) = (self.any_turned, self.isolated);
         if let Some(frame) = &mut self.frame {
             frame.any_turned = any_turned;
+            frame.isolated = isolated;
         }
         let window_changed = self
             .frame
@@ -912,6 +922,9 @@ struct Frame {
     /// retained stack placements and the prepared wrap placement read
     /// children on their parent's axis, so they step aside.
     any_turned: bool,
+    /// Copied from `State::isolated` each solve: each slot evaluates through
+    /// an overlay of the records it changes (`Overlay`).
+    isolated: bool,
     wrap_leaves: Option<wrap_leaves::Program>,
     warm_runs: warm::Runs,
     execution_ranks: Vec<usize>,
@@ -1630,7 +1643,8 @@ impl Frame {
             && !mark_placement
             && !skip_hidden
             && self.tail.is_none()
-            && !self.any_turned;
+            && !self.any_turned
+            && !self.isolated;
         if warm_sweep {
             self.prepare_warm();
         }
@@ -1643,6 +1657,7 @@ impl Frame {
             self.root,
         );
         host.text_widths = Some((&mut self.text_widths, &mut self.cached_text_widths));
+        if self.isolated { host.overlay = Some(Overlay::default()); }
         host.prepare_wrap_output = all_dirty && self.ready_wrap_placement;
         if host.prepare_wrap_output && !host.data.packed_stack_leaves.groups.is_empty() {
             host.data
@@ -1689,18 +1704,18 @@ impl Frame {
             let parent = slot.parent as usize;
             let fill = host.direct_fill(direct, node, parent, axis, &mut grid_tracks[axis]);
             if let Some(value) = fill {
-                host.records[node].publish_slot(slot.index(), value);
+                host.record_mut(node).publish_slot(slot.index(), value);
                 return (1, previous.is_none_or(|bits| bits != value.to_bits()));
             }
             let wrap_share = kind == Kind::EvenShare
                 && crate::arrangement::wrap(&host.node_layout_params(node).children_layout).is_some();
             if matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
-                && host.records[node].try_finish_unbounded_final::<RustFloat>(
+                && host.record_mut(node).try_finish_unbounded_final::<RustFloat>(
                     axis,
                     matches!(direct, DirectSize::IntrinsicFinal),
                 )
             {
-                let value = host.records[node].values[slot.index()];
+                let value = host.record(node).values[slot.index()];
                 let changed = previous.is_none_or(|bits| bits != value.to_bits());
                 let refresh_count_grid = rebuilt
                     && !all_dirty
@@ -2209,16 +2224,58 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     /// The summed stacks an ordered sweep keeps (`stack_sums`).
     sums: Option<&'a mut stack_sums::StackSums>,
     /// The output of the slot being evaluated, applied by `commit_slot`
-    /// (`PARALLEL.md`, R2); `None` outside a slot, where warnings go
-    /// straight to the source.
-    output: Option<SlotOutput>,
+    /// (`PARALLEL.md`, R2); kept across slots so its storage is reused.
+    output: SlotOutput,
+    /// Isolated evaluation (`PARALLEL.md`, R2): a slot writes a copy of
+    /// each record it changes, reads through them, and its commit merges
+    /// the changed words and bits back (`Overlay::commit`). `None` in
+    /// direct evaluation, which writes the records in place.
+    overlay: Option<Overlay>,
+}
+
+/// The records a slot changed in isolated evaluation: each one's state
+/// before the slot, and its working copy.
+#[derive(Default)]
+struct Overlay {
+    isolated: bool,
+    touched: Vec<(usize, NodeLayoutData, NodeLayoutData)>,
+}
+
+impl Overlay {
+    /// Merge into `records` exactly what each working copy changed: the
+    /// phase bits, the value and line words, and the other fields, so two
+    /// slots of one node that change different parts of its record both
+    /// land.
+    fn commit(&mut self, records: &mut [NodeLayoutData]) {
+        for (node, before, after) in self.touched.drain(..) {
+            let record = &mut records[node];
+            let changed = before.flags.0 ^ after.flags.0;
+            record.flags.0 = (record.flags.0 & !changed) | (after.flags.0 & changed);
+            for index in 0..N_SLOTS {
+                if before.values[index].to_bits() != after.values[index].to_bits() {
+                    record.values[index] = after.values[index];
+                }
+            }
+            for word in 0..2 {
+                if before.parent_flow[word] != after.parent_flow[word] {
+                    record.parent_flow[word] = after.parent_flow[word];
+                }
+            }
+            if before.placement != after.placement { record.placement = after.placement; }
+            if before.prepared_placement != after.prepared_placement { record.prepared_placement = after.prepared_placement; }
+            if before.n_placed_children != after.n_placed_children { record.n_placed_children = after.n_placed_children; }
+            if before.topology_index() != after.topology_index() { record.set_topology_index(after.topology_index()); }
+        }
+    }
 }
 
 /// What a slot's evaluation leaves for its commit, besides its value: the
 /// warnings it raised and the placement mark its change calls for, applied
-/// in the slot's turn (`Host::commit_slot`).
+/// in the slot's turn (`Host::commit_slot`). Outside a slot (`active`
+/// false), warnings go straight to the source.
 #[derive(Default)]
 struct SlotOutput {
+    active: bool,
     warnings: Vec<LayoutWarning<usize>>,
     mark: Option<(usize, PlacementMark)>,
 }
@@ -2258,7 +2315,8 @@ impl<'a, A> Host<'a, A> {
             prepare_wrap_output: false,
             mark_final: false,
             sums: None,
-            output: None,
+            output: SlotOutput::default(),
+            overlay: None,
         }
     }
 
@@ -2276,6 +2334,7 @@ impl<'a, A> Host<'a, A> {
             mark_final: self.mark_final,
             sums: self.sums,
             output: self.output,
+            overlay: self.overlay,
         }
     }
 }
@@ -2283,12 +2342,12 @@ impl<'a, A> Host<'a, A> {
 impl<A, const GRID_OUTPUT: bool> crate::cycle_cut::SlotValues for Host<'_, A, GRID_OUTPUT> {
     #[inline]
     fn value(&self, slot: usize) -> Lu {
-        self.records[slot / N_SLOTS].values[slot % N_SLOTS]
+        self.record(slot / N_SLOTS).values[slot % N_SLOTS]
     }
 
     #[inline]
     fn set_value(&mut self, slot: usize, value: Lu) {
-        self.records[slot / N_SLOTS].values[slot % N_SLOTS] = value;
+        self.record_mut(slot / N_SLOTS).values[slot % N_SLOTS] = value;
     }
 
     #[inline]
@@ -2298,6 +2357,37 @@ impl<A, const GRID_OUTPUT: bool> crate::cycle_cut::SlotValues for Host<'_, A, GR
 }
 
 impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
+    /// A node's record as this slot sees it: its working copy in isolated
+    /// evaluation, else the record.
+    #[inline(always)]
+    fn record(&self, id: usize) -> &NodeLayoutData {
+        if let Some(overlay) = &self.overlay
+            && let Some((_, _, working)) = overlay.touched.iter().find(|(node, _, _)| *node == id)
+        {
+            return working;
+        }
+        &self.records[id]
+    }
+
+    /// A node's record to write: in isolated evaluation during a slot, a
+    /// working copy made on first write.
+    #[inline(always)]
+    fn record_mut(&mut self, id: usize) -> &mut NodeLayoutData {
+        match &mut self.overlay {
+            Some(overlay) if overlay.isolated => {
+                let index = match overlay.touched.iter().position(|(node, _, _)| *node == id) {
+                    Some(index) => index,
+                    None => {
+                        overlay.touched.push((id, self.records[id], self.records[id]));
+                        overlay.touched.len() - 1
+                    }
+                };
+                &mut overlay.touched[index].2
+            }
+            _ => &mut self.records[id],
+        }
+    }
+
     #[inline(always)]
     fn node(&self, id: usize) -> Option<Node> {
         self.nodes.get(id).copied().flatten()
@@ -2494,11 +2584,11 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     }
     #[inline(always)]
     fn node_layout_data(&self, id: usize) -> &NodeLayoutData {
-        &self.records[id]
+        self.record(id)
     }
     #[inline(always)]
     fn node_layout_data_mut(&mut self, id: usize) -> &mut NodeLayoutData {
-        &mut self.records[id]
+        self.record_mut(id)
     }
     #[inline(always)]
     fn layout_data(&mut self) -> &mut LayoutData<usize> {
@@ -2540,8 +2630,8 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
     }
     fn layout_warning(&mut self, warning: LayoutWarning<usize>) {
         // A slot's warnings are its output, forwarded at its commit.
-        if let Some(output) = &mut self.output {
-            output.warnings.push(warning);
+        if self.output.active {
+            self.output.warnings.push(warning);
             return;
         }
         let root = self.source.root();

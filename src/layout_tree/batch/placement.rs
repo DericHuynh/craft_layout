@@ -250,29 +250,48 @@ impl Frame {
 impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     /// A slot starts: what it outputs besides its value collects until its
     /// commit (`SlotOutput`).
+    #[inline(always)]
     pub(super) fn begin_slot(&mut self) {
-        self.output = Some(super::SlotOutput::default());
+        self.output.active = true;
+        if let Some(overlay) = &mut self.overlay {
+            overlay.isolated = true;
+        }
     }
 
     /// The slot's change to its node's placement, applied at its commit.
+    #[inline(always)]
     pub(super) fn mark_slot(&mut self, node: usize, mark: super::PlacementMark) {
-        if let Some(output) = &mut self.output {
-            output.mark = Some((node, mark));
-        }
+        self.output.mark = Some((node, mark));
     }
 
     /// Apply the slot's output, in its turn: its placement mark, then its
     /// warnings, in the order it raised them.
+    #[inline(always)]
     pub(super) fn commit_slot(&mut self) {
-        let Some(output) = self.output.take() else { return };
-        match output.mark {
+        self.output.active = false;
+        // Most slots leave nothing but their value.
+        if self.overlay.is_some() || self.output.mark.is_some() || !self.output.warnings.is_empty() {
+            self.apply_slot_output();
+        }
+    }
+
+    #[inline(never)]
+    fn apply_slot_output(&mut self) {
+        // Isolated evaluation: the records the slot changed land first.
+        if let Some(overlay) = &mut self.overlay {
+            overlay.isolated = false;
+            overlay.commit(self.records);
+        }
+        match self.output.mark.take() {
             Some((node, super::PlacementMark::Final(axis))) => self.mark_final_output(node, axis),
             Some((node, super::PlacementMark::Sized { affects_siblings })) => self.mark_sized_output(node, affects_siblings),
             None => {}
         }
-        for warning in output.warnings {
+        let mut warnings = core::mem::take(&mut self.output.warnings);
+        for warning in warnings.drain(..) {
             self.layout_warning(warning);
         }
+        self.output.warnings = warnings;
     }
 
     pub(super) fn mark_sized_output(&mut self, node: usize, affects_siblings: bool) {

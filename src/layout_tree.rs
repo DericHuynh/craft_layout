@@ -497,6 +497,20 @@ impl<T> LayoutTree<T> {
         Ok(())
     }
 
+    /// Evaluates every sizing slot in isolation (`PARALLEL.md`, R2): each
+    /// through working copies of the records it changes, merged when it
+    /// commits. A check that isolated evaluation equals direct evaluation;
+    /// off by default.
+    #[doc(hidden)]
+    pub fn set_isolated_evaluation(&mut self, enabled: bool) -> Result<(), TreeError> {
+        if self.batch.is_empty() {
+            self.batch.try_reserve_exact(1).map_err(|_| TreeError::Capacity)?;
+            self.batch.push(batch::State::default());
+        }
+        self.batch[0].set_isolated_evaluation(enabled);
+        Ok(())
+    }
+
     /// Makes the next `solve_layout` measure and size every node again. Use it when the measure function changes, for example after a font change.
     pub fn invalidate(&mut self) {
         if let Some(batch) = self.batch.first_mut() { batch.invalidate(); }

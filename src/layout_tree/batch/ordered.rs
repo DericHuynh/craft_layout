@@ -522,6 +522,7 @@ impl Frame {
         }
         host.mark_final = mark_placement;
         host.sums = Some(&mut self.stack_sums);
+        if self.isolated { host.overlay = Some(super::Overlay::default()); }
         let mut marked = core::mem::take(&mut ordered.marked);
         for &node in &marked {
             if host.node_layout_params(node).disabled {
@@ -671,6 +672,7 @@ impl Frame {
         if assign {
             super::assign_count_grids(&mut host, &self.count_grids);
         }
+        if self.isolated { host.overlay = Some(super::Overlay::default()); }
         // Bucket the enabled rows by depth (`visible` lists the rows enabled
         // at the rebuild; visibility edits since only update the parameters).
         let mut rows = Vec::new();

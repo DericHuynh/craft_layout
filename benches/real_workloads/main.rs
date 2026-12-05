@@ -15,7 +15,7 @@ use craft_layout::Lu;
 
 const DEFAULT_FRAMES: usize = 120;
 const WARMUP_FRAMES: usize = 24;
-const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--phase-timings [--runs N]] [--cold [--runs N]] [--golden | --record-golden] [--scheduled] [--graph]";
+const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--phase-timings [--runs N]] [--cold [--runs N]] [--golden | --record-golden] [--scheduled] [--graph] [--isolated]";
 
 /// `--scheduled`: run every frame on the batch scheduler, even those whose
 /// sizing follows the tree (ordered frames), to compare the two evaluators.
@@ -288,6 +288,31 @@ fn cases() -> impl Iterator<Item = Case> {
         })
 }
 
+/// `--isolated`: each workload twice, one tree evaluating its slots in
+/// isolation (`LayoutTree::set_isolated_evaluation`), on both evaluators;
+/// every frame's rectangles must match bit for bit.
+fn isolated_check(filter: &str, frames: usize) -> Result<(), String> {
+    println!("workload\tevaluator\tframes\tstatus");
+    for scheduled in [false, true] {
+        SCHEDULED.store(scheduled, std::sync::atomic::Ordering::Relaxed);
+        for (mut direct, mut isolated) in cases().zip(cases()).filter(|(case, _)| case.name.contains(filter)) {
+            isolated.tree.set_isolated_evaluation(true).map_err(|error| error.to_string())?;
+            direct.layout_batch();
+            isolated.layout_batch();
+            verify(&direct, &isolated, "initial");
+            for frame in 0..frames {
+                direct.apply_frame(frame);
+                isolated.apply_frame(frame);
+                direct.layout_batch();
+                isolated.layout_batch();
+                verify(&direct, &isolated, &format!("frame {frame}"));
+            }
+            println!("{}\t{}\t{frames}\tequal", direct.name, if scheduled { "scheduled" } else { "ordered" });
+        }
+    }
+    Ok(())
+}
+
 /// `--graph`: each workload's first scheduled solve, as a dependency graph:
 /// slots, edges, critical path, and their ratio, the parallelism a
 /// dependency-ordered schedule has.
@@ -353,6 +378,7 @@ fn execute() -> Result<(), String> {
     let mut golden_mode: Option<bool> = None;
     let mut cold_mode = false;
     let mut graph = false;
+    let mut isolated = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // Cargo appends this argument to custom benchmark executables.
@@ -369,6 +395,7 @@ fn execute() -> Result<(), String> {
             "--cold" => cold_mode = true,
             "--scheduled" => SCHEDULED.store(true, std::sync::atomic::Ordering::Relaxed),
             "--graph" => graph = true,
+            "--isolated" => isolated = true,
             "--golden" => golden_mode = Some(false),
             "--record-golden" => golden_mode = Some(true),
             "--runs" => {
@@ -394,6 +421,9 @@ fn execute() -> Result<(), String> {
     }
     if graph {
         return graph_profiles(&filter);
+    }
+    if isolated {
+        return isolated_check(&filter, frames.get());
     }
     if telemetry {
         if verify_only {

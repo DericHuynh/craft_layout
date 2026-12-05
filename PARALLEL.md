@@ -150,10 +150,10 @@ An evaluation of the codebase (2026-12-04) found the attribute-grammar core soun
 **Increments** (each sequential, bit-identical, committed on its own):
 
 - R2a. Placement marks and warnings returned as effects; the commit applies them after the slot. Done: `SlotOutput`, `Host::begin_slot`/`mark_slot`/`commit_slot`, in batch evaluation (full and sweep) and the ordered evaluator; frame-level marks (edits, the grid memo) and warnings outside a slot go straight through. The chain memo (`lane_memos`) is a cache, not an output (a debug assertion checks it against recomputing, and chained items are ordered by their dependencies): it goes with measurement caches. Instructions unchanged (callgrind ±0.05%).
-- R2b. Measurement as a `&self` service.
-- R2c. Cycle cuts as view overrides.
-- R2d. Line writes and grid writes buffered in the output, read through it, applied at commit.
-- R2e. Values and phases published at commit; the host holds `&` to records during evaluation. Every frame then evaluates through view, output, commit.
+- R2b. Isolated evaluation (revised plan, 2026-12-04). The verified access traits stay as they are: a slot's measurement log (`measurement_requests`) is per-slot ghost state, so an access object that is a shared view plus the slot's own output can keep `&mut self`. What must not change during a slot is the shared state. Done: in isolated evaluation (`LayoutTree::set_isolated_evaluation`, hidden) a slot writes a working copy of each record it changes, reads through it, and its commit merges the changed phase bits and words back (`Overlay::commit`), so two slots of one node that write different parts of its record both land. Cycle cuts work unchanged: their injected values are restored before the commit, so they never land. Checked bit for bit: `real_workloads --isolated` (every workload, both evaluators, 40 frames) and `conformance --isolated` (5,062, unchanged). Direct evaluation keeps writing in place. Cost in direct evaluation: up to +1.7% instructions on product_catalog, +0.3–0.5% on the others (the overlay branch in the record accessors and the per-slot commit), accepted. The overlay's lookup is linear (a container's producer touched 48 records in one slot); it needs a map before the parallel path uses it.
+- R2c. Frame data in isolated evaluation: scratch buffers (`fills_scratch`, `occupied_scratch`) and the chain memo per slot or worker; the grid content tracks (`content_tracks`) as an output applied at commit; the flags (`has_flow`, `has_cycle`, `sizing_warned`) merged.
+- R2d. Measurement through a `&self` service with its own caches, so an isolated slot needs no `&mut` to the source.
+- R2e. A slot evaluates against `&` shared state: the host for an isolated slot holds the records, parameters and frame data by shared reference, and its output and overlay by value. The parallel solve (P3) runs these.
 
 ### R4b. A shared graph kernel: evaluation scope
 

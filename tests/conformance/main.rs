@@ -92,6 +92,9 @@ fn run(path: &Path) -> Outcome {
     let window = Xy::new(viewport_axis(viewport.attribute("width")), viewport_axis(viewport.attribute("height")));
 
     let mut tree = Tree::new();
+    if ISOLATED.load(std::sync::atomic::Ordering::Relaxed) {
+        tree.set_isolated_evaluation(true).expect("isolated evaluation");
+    }
     let root = tree.root();
     let Some(input_root) = input.first_element_child() else { return Outcome::Fail("empty input".into()) };
     let context = Parent::Viewport { definite: Xy::new(window.x.is_some(), window.y.is_some()) };
@@ -207,9 +210,14 @@ fn ledger(path: &Path) -> Vec<(String, String)> {
     entries
 }
 
+/// `--isolated`: every fixture evaluates its slots in isolation
+/// (`LayoutTree::set_isolated_evaluation`); the scores must not change.
+static ISOLATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
+    ISOLATED.store(flag("--isolated"), std::sync::atomic::Ordering::Relaxed);
     let filter = args.iter().position(|a| a == "--filter").and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
     let verbose = flag("--verbose");
     let list_unsupported = flag("--unsupported");
