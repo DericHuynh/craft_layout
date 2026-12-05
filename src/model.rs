@@ -12,7 +12,7 @@
 
 use crate::Lu;
 use crate::declarations::{
-    Axis, ChildrenLayout, ContentMeasure, GridTemplate, LastLine, LayoutParams, Lines, Margin, Size, SizeRule, TextContent,
+    Axis, ChildrenLayout, ContentMeasure, GridTemplate, LayoutParams, Lines, Margin, Size, SizeRule, TextContent,
     Xy,
 };
 use crate::placement_geometry::{Anchor, Arrange, Pos, WindowOverflow};

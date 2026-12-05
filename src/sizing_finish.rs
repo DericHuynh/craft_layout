@@ -1294,8 +1294,7 @@ pub(crate) open spec fn bound_word<A: FinishModel + ?Sized>(access: &A, slot: Re
         if kind is Min && resolved == Some(Size::Automatic) {
             // A content-based minimum is capped by a definite size, and by
             // the fixed tracks it spans.
-            let sized = if (sizing_requests::resolved_size(params, slot.vertical, Kind::Regular) matches Some(Size::Pixels(_)))
-                && (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base.caps_minimum() {
+            let sized = if sizing_requests::resolved_size(params, slot.vertical, Kind::Regular) matches Some(Size::Pixels(_)) {
                 A::Float::minimum(word, direct_regular(access, slot))
             } else { word };
             // And by a definite maximum (css-flexbox §4.5).
@@ -1335,13 +1334,13 @@ pub(crate) open spec fn stretches<A: FinishModel + ?Sized>(access: &A, slot: Req
     &&& (access.topology().stack_parent)(max).is_none()
 }
 
-/// A flex item's Final (css-flexbox §9.7): its basis (its Regular) plus
+/// A flex item's Final (css-flexbox §9.7): its basis (`SizeBase::basis_of`) plus
 /// its grow factor times its line's share, or its shrink factor times its
 /// basis times a negative share, clamped by its bounds.
 pub(crate) open spec fn flex_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> Lu {
     let share = line_share(access, slot, parent);
-    let basis = direct_regular(access, slot);
     let params = access.finish_layout(slot.node);
+    let basis = (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base.basis_of(direct_regular(access, slot));
     let shrink = match (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base {
         crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO,
     };
@@ -1422,8 +1421,7 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
             read_dependency(access, slot, input);
         }
         let word = read(access, input);
-        let sized = if matches!(access.declaration(regular), Some(Size::Pixels(_)))
-            && access.params(slot.node).size_rule.component(slot.axis()).base.caps_minimum() {
+        let sized = if matches!(access.declaration(regular), Some(Size::Pixels(_))) {
             #[cfg(verus_keep_ghost)]
             proof! {
                 is_final_input(access, slot, Kind::Regular);
@@ -1548,8 +1546,9 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
             };
             // Its grow factor when the line grows, its shrink factor times
             // its basis when it shrinks; then clamped (`FlexTerm::size`).
-            let weight = if share.0 < 0 { A::Float::multiply(shrink, initial) } else { access.params(slot.node).fill_weight };
-            let grown = A::Float::add(initial, A::Float::multiply(weight, share));
+            let basis = access.params(slot.node).size_rule.component(axis).base.basis_of(initial);
+            let weight = if share.0 < 0 { A::Float::multiply(shrink, basis) } else { access.params(slot.node).fill_weight };
+            let grown = A::Float::add(basis, A::Float::multiply(weight, share));
             return clamp::<A::Float>(grown, min, max);
         }
     }

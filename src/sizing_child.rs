@@ -120,11 +120,12 @@ pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
     };
     let min = match bound_input(inputs, vertical, Kind::Min, fractions) {
         Some(min) if declaration(inputs, vertical, Kind::Min) == Some(Size::Automatic)
-            && (declaration(inputs, vertical, Kind::Regular) matches Some(Size::Pixels(_)))
-            && rule_of(inputs, vertical).base.caps_minimum() => Some(F::minimum(min, size)),
+            && (declaration(inputs, vertical, Kind::Regular) matches Some(Size::Pixels(_))) => Some(F::minimum(min, size)),
         other => other,
     };
     let min = automatic_under_max::<F>(inputs, vertical, min, bound_input(inputs, vertical, Kind::Max, fractions));
+    // A flex item's hypothetical size starts from its basis.
+    let size = rule_of(inputs, vertical).base.basis_of(size);
     let capped = match bound_input(inputs, vertical, Kind::Max, fractions) {
         Some(max) => F::minimum(size, max),
         None => size,
@@ -165,11 +166,11 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
     inputs: ChildInputs, vertical: bool, weight: Lu,
 ) -> Terms<FillNumber<F>> {
     if flexes(inputs, vertical) {
-        let basis = seen_word::<F>(inputs, vertical, Kind::Regular);
+        let size = seen_word::<F>(inputs, vertical, Kind::Regular);
+        let basis = rule_of(inputs, vertical).base.basis_of(size);
         let min = match bound_input(inputs, vertical, Kind::Min, false) {
             Some(min) if declaration(inputs, vertical, Kind::Min) == Some(Size::Automatic)
-                && (declaration(inputs, vertical, Kind::Regular) matches Some(Size::Pixels(_)))
-                && rule_of(inputs, vertical).base.caps_minimum() => Some(F::minimum(min, basis)),
+                && (declaration(inputs, vertical, Kind::Regular) matches Some(Size::Pixels(_))) => Some(F::minimum(min, size)),
             other => other,
         };
         let min = automatic_under_max::<F>(inputs, vertical, min, bound_input(inputs, vertical, Kind::Max, false));
@@ -337,13 +338,14 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
     // An automatic minimum is capped by a definite size that is the
     // node's declared one, as its Final caps it (CSS's specified size
     // suggestion).
-    let rule = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
     let min = match min {
         Some(min) if matches!(declared_size(tree, node, vertical, Kind::Min), Some(Size::Automatic))
-            && matches!(declared, Some(Size::Pixels(_))) && rule.base.caps_minimum() => Some(F::min(min, size)),
+            && matches!(declared, Some(Size::Pixels(_))) => Some(F::min(min, size)),
         other => other,
     };
     let min = capped_automatic::<A, F>(tree, node, vertical, min, max);
+    // A flex item's hypothetical size starts from its basis.
+    let size = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).base.basis_of(size);
     let size = match max { Some(max) => F::min(size, max), None => size };
     match min { Some(min) => F::max(size, min), None => size }
 }
@@ -357,13 +359,13 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
     let rule = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
     if flex_item(tree, node, vertical) {
         let shrink = match rule.base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
-        let basis = read::<A, F>(tree, node, vertical, Kind::Regular);
-        // An automatic minimum is capped by a basis that is the declared
-        // size (`SizeBase::caps_minimum`), as its Final caps it.
+        let size = read::<A, F>(tree, node, vertical, Kind::Regular);
+        let basis = rule.base.basis_of(size);
+        // An automatic minimum is capped by a definite size (CSS's
+        // specified size suggestion), as its Final caps it.
         let min = match read_bound::<A, F>(tree, node, vertical, Kind::Min, false) {
             Some(min) if matches!(declared_size(tree, node, vertical, Kind::Min), Some(Size::Automatic))
-                && matches!(declared_size(tree, node, vertical, Kind::Regular), Some(Size::Pixels(_)))
-                && rule.base.caps_minimum() => Some(F::min(min, basis)),
+                && matches!(declared_size(tree, node, vertical, Kind::Regular), Some(Size::Pixels(_))) => Some(F::min(min, size)),
             other => other,
         };
         let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, false);

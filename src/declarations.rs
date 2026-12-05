@@ -341,19 +341,19 @@ pub enum SizeBase {
     /// free, for example for `MinContent`).
     Maximum,
     /// A flex item's size along its stack's main axis (css-flexbox §9.7):
-    /// its Regular size is its flex basis, and it takes its share of the
-    /// line's free space from there, `fill_weight` (its `flex-grow`) of it
-    /// when the line has room, `shrink` times its basis less when the line
-    /// overflows, then its minimum and maximum clamp it. Outside a stack's
-    /// main axis it is `Regular`.
+    /// from its flex basis it takes its share of the line's free space,
+    /// `fill_weight` (its `flex-grow`) of it when the line has room, `shrink`
+    /// times its basis less when the line overflows, then its minimum and
+    /// maximum clamp it. Its Regular size is its own (CSS's `width` or
+    /// `height`, else its content): its basis unless it declares one, and
+    /// what it contributes to a content-sized stack, clamped by the basis
+    /// (§9.9.1). Outside a stack's main axis it is `Regular`.
     Flex {
         /// Its `flex-shrink`.
         shrink: Lu,
-        /// Whether its basis is its declared size (CSS's `flex-basis:
-        /// auto` over a definite `width` or `height`): it then caps its
-        /// automatic minimum, as CSS's specified size suggestion. Another
-        /// basis (`flex-basis: 0`, content) does not.
-        sized: bool,
+        /// Its flex basis where it is a length of its own (`flex-basis:
+        /// 50px`); `None` for its Regular size (`auto`, `content`).
+        basis: Option<Lu>,
     },
 }
 
@@ -367,12 +367,34 @@ impl SizeBase {
         match self { SizeBase::Regular => 0, SizeBase::Maximum => 1, SizeBase::Flex { .. } => 2 }
     }
 
-    /// Whether a definite Regular caps the automatic minimum: always but
-    /// for a flex item whose basis is not its declared size.
+    /// A flex item's basis, given its Regular size: its own basis, else
+    /// the size; any other base's is the size.
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.caps_minimum(), no_unwind))]
-    pub(crate) const fn caps_minimum(self) -> bool { !matches!(self, SizeBase::Flex { sized: false, .. }) }
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.basis_of(size), no_unwind))]
+    pub(crate) const fn basis_of(self, size: Lu) -> Lu {
+        match self { SizeBase::Flex { basis: Some(basis), .. } => basis, _ => size }
+    }
+
+    /// What a flex item's size `size` contributes to a content-sized stack
+    /// along `vertical`. Along X, its intrinsic contribution (css-flexbox
+    /// §9.9.1): its basis caps it when it cannot grow (`grow`, its
+    /// `fill_weight`, zero), and floors it when it cannot shrink. Along Y,
+    /// the block axis, a stack sized by its content is as long as its
+    /// items' hypothetical sizes: its basis.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.contribution(size, grow, vertical), no_unwind))]
+    pub(crate) const fn contribution(self, size: Lu, grow: Lu, vertical: bool) -> Lu {
+        match self {
+            SizeBase::Flex { basis: Some(basis), .. } if vertical => basis,
+            SizeBase::Flex { basis: Some(basis), shrink } => {
+                let size = if grow.0 == 0 && basis.0 < size.0 { basis } else { size };
+                if shrink.0 == 0 && size.0 < basis.0 { basis } else { size }
+            }
+            _ => size,
+        }
+    }
 
     /// Whether it is a flex item's base.
     #[inline(always)]

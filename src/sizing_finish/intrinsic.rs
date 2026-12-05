@@ -128,11 +128,10 @@ pub(crate) open spec fn pre_grow_bound<A: FinishModel + ?Sized>(access: &A, chil
         Some(size) if !size.is_flex() => {
             let word = access.finish_values(child.node)[key(child).1 as int];
             let regular = target(child.node, child.vertical, Kind::Regular);
-            let rule = if child.vertical { access.finish_layout(child.node).size_rule.y } else { access.finish_layout(child.node).size_rule.x };
             // An automatic minimum is capped by a definite size that is
             // the child's declared one (CSS's specified size suggestion).
             let word = if child.kind is Min && size == Size::Automatic
-                && (child_declaration(access, regular) matches Some(Size::Pixels(_))) && rule.base.caps_minimum()
+                && (child_declaration(access, regular) matches Some(Size::Pixels(_)))
             {
                 A::Float::minimum(word, access.finish_values(regular.node)[key(regular).1 as int])
             } else { word };
@@ -180,7 +179,12 @@ pub(crate) open spec fn row_input<A: FinishModel + ?Sized>(access: &A, slot: Req
         && !(child_declaration(access, target(child, v, Kind::Regular)) matches Some(Size::Pixels(_))) {
         // Its minimum as bounded (`pre_grow_bound`): under a definite maximum.
         pre_grow_bound(access, min).unwrap()
-    } else { pre_grow_input(access, target(child, v, Kind::Regular)) }
+    } else {
+        // A flex item's size, clamped by its basis (`SizeBase::contribution`).
+        let params = access.finish_layout(child);
+        (if v { params.size_rule.y } else { params.size_rule.x }).base
+            .contribution(pre_grow_input(access, target(child, v, Kind::Regular)), params.fill_weight, v)
+    }
     }
 }
 
@@ -947,6 +951,9 @@ pub(crate) fn scanned_units<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) 
 fn automatic_under_max<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id, input: Request<A::Id>, word: Lu,
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
 ) -> Lu {
+    // The slot reads the maximum as an input; only the proof names it.
+    #[cfg(not(verus_keep_ghost))]
+    let _ = slot;
     let max = target(child, input.vertical, Kind::Max);
     if matches!(access.declaration(max), Some(Size::Pixels(_))) {
         #[cfg(verus_keep_ghost)]
@@ -978,7 +985,6 @@ fn intrinsic_bound<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A:
     // An automatic minimum is capped by a definite declared size.
     if matches!(kind, Kind::Min) && matches!(size, Size::Automatic)
         && matches!(access.declaration(regular), Some(Size::Pixels(_)))
-        && access.params(child).size_rule.component(input.axis()).base.caps_minimum()
     {
         #[cfg(verus_keep_ghost)]
         proof! { child_value_ready(access, slot, regular, cursor@); }
@@ -1025,6 +1031,11 @@ fn pre_grow<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id,
                 read(access, regular)
             }
         },
+    };
+    // A flex item's size, clamped by its basis (`SizeBase::contribution`).
+    let size = if min.is_some() && measured { size } else {
+        let params = access.params(child);
+        params.size_rule.component(regular.axis()).base.contribution(size, params.fill_weight, regular.vertical)
     };
     clamp::<A::Float>(size, min, max)
 }

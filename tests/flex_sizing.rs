@@ -329,13 +329,14 @@ fn changing_only_the_fill_unit_resizes() {
     assert_widths(&tree, &[&wide, &narrow], &[Lu::px(100), Lu::px(100)]);
 }
 
-/// A flex item (`SizeBase::Flex`): `basis` along the row, growing by
-/// `grow` and shrinking by `shrink` (css-flexbox §9.7).
+/// A flex item (`SizeBase::Flex`): `basis` along the row (its size, no
+/// basis of its own), growing by `grow` and shrinking by `shrink`
+/// (css-flexbox §9.7).
 fn flex(basis: Size, grow: Lu, shrink: Lu) -> LayoutParams {
     LayoutParams {
         size: Xy::new(basis, Size::Fill),
         fill_weight: grow,
-        size_rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink, sized: false }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
+        size_rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink, basis: None }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
         ..LayoutParams::DEFAULT
     }
 }
@@ -400,3 +401,33 @@ fn a_flex_item_grows_from_its_content() {
     assert_widths(&tree, &[&text, &other], &[Lu::px(4) * CHAR + half, Lu::px(40) + half]);
 }
 
+
+/// A basis of its own (`flex-basis: 50px`): a content-sized row sums what
+/// its items contribute, their sizes clamped by their bases (css-flexbox
+/// §9.9.1: a basis caps an item that cannot grow), then each flexes from
+/// its basis.
+#[test]
+fn a_content_sized_row_counts_sizes_clamped_by_bases() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let bar = tree.add_node(&root, LayoutParams {
+        size: Xy::new(Size::FitContent, Size::FitContent),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        ..LayoutParams::DEFAULT
+    }).unwrap();
+    let based = |size: Size, basis: i32, grow: Lu| LayoutParams {
+        size: Xy::new(size, Size::Pixels(Lu::px(10))),
+        fill_weight: grow,
+        size_rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink: Lu::ONE, basis: Some(Lu::px(basis)) }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
+        ..LayoutParams::DEFAULT
+    };
+    // Empty, basis 50, no growing: contributes min(0, 50) = 0.
+    let empty = tree.add_node(&bar, based(Size::FitContent, 50, Lu::ZERO)).unwrap();
+    // 30 wide, basis 0, growing: contributes its 30, then grows from 0.
+    let sized = tree.add_node(&bar, based(Size::Pixels(Lu::px(30)), 0, Lu::ONE)).unwrap();
+    tree.solve_layout_with_measure(WINDOW, measure_monospace_text).unwrap();
+    assert_eq!(width(&tree, &bar), Lu::px(30));
+    // The row is 30; bases 50 and 0 overflow it by 20, taken from the
+    // empty one (factor times basis 50 : 0), down to its size floor.
+    assert_widths(&tree, &[&empty, &sized], &[Lu::px(30), Lu::ZERO]);
+}

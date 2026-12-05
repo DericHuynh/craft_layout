@@ -197,6 +197,20 @@ fn px(style: &Style, name: &str) -> Result<Lu> {
     }
 }
 
+/// A box's parent's content size on `axis`, where it is in pixels (less a
+/// scrollbar gutter across it).
+fn parent_content(xml: roxmltree::Node, axis: Axis) -> Option<Lu> {
+    let parent = Style::new(xml.parent_element()?);
+    let (name, sides, across) = if axis == Axis::X { ("width", ["left", "right"], "overflow-y") } else { ("height", ["top", "bottom"], "overflow-x") };
+    let Some(Value::Px(size)) = parent.value(name) else { return None };
+    let sum = |kind: &str| sides.iter().map(|side| px(&parent, &format!("{kind}-{side}")).unwrap_or(Lu::ZERO)).fold(Lu::ZERO, |a, b| a + b);
+    let gutter = if parent.keyword(across, "visible") == "scroll" { parent.number("scrollbar-width", Lu::ZERO).unwrap_or(Lu::ZERO) } else { Lu::ZERO };
+    Some(match parent.keyword("box-sizing", "border-box") {
+        "content-box" => size,
+        _ => size - sum("padding") - sum("border"),
+    } - gutter)
+}
+
 /// The width of a box's containing block where it is in pixels: its
 /// parent's content box, or for an absolutely positioned box its padding
 /// box; less a scrollbar gutter.
@@ -849,29 +863,44 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 Some(own) if cross == Axis::X && rtl != parent_rtl && matches!(self_raw, "self-start" | "self-end") => Some(swapped(own)),
                 other => other,
             };
-            // A flex item (css-flexbox §9.7): its Regular size is its basis
-            // (`flex-basis`, else under `auto` its main size, else its
-            // content), `fill_weight` its `flex-grow`, the rule's `shrink`
-            // its `flex-shrink`, and its minimum CSS's automatic one
-            // (`min-width: auto`) unless it scrolls.
-            // Under `auto` a definite main size is the basis, and caps the
-            // automatic minimum (CSS's specified size suggestion).
-            let sized = matches!(basis, None | Some(Value::Auto)) && matches!(declared[main], Some(Size::Pixels(_)));
-            let basis = match basis {
-                None | Some(Value::Auto) => declared[main].unwrap_or(Size::FitContent),
-                Some(Value::Content) => Size::FitContent,
-                // A percentage of an indefinite container is `content`.
-                Some(Value::Percent(_)) if !definite_main => Size::FitContent,
-                other => size(other, "flex-basis", extra(main))?.unwrap_or(Size::FitContent),
-            };
-            declared[main] = Some(basis);
+            // A flex item (css-flexbox §9.7): its Regular size is its own
+            // (its main size, else its content), its basis `flex-basis` where
+            // that is a length (`SizeBase::Flex`), `fill_weight` its
+            // `flex-grow`, the rule's `shrink` its `flex-shrink`, and its
+            // minimum CSS's automatic one (`min-width: auto`) unless it
+            // scrolls.
+            let own = declared[main].unwrap_or(Size::FitContent);
+            declared[main] = Some(own);
             params.fill_weight = grow;
-            // A basis that fills its line (`stretch`) is the line's size: a
-            // `Fill` item; any other is a flex item's.
-            if basis == Size::Fill {
-                params.fill_weight = Lu::ONE;
-            } else {
-                params.size_rule[main].base = SizeBase::Flex { shrink, sized };
+            // A basis that is a length stays apart from the size; any other
+            // is the Regular size itself (then the size's own is not read).
+            let as_size = |basis: Size, declared: &mut Xy<Option<Size>>| { declared[main] = Some(basis); Some(None) };
+            let basis = match basis {
+                // `width: stretch` under an automatic basis fills its line.
+                None | Some(Value::Auto) if own == Size::Fill => None,
+                None | Some(Value::Auto) => Some(None),
+                // Along Y, a column's content height is its items' bases
+                // anyway: the basis is the Regular size, which a child's
+                // percentage then resolves against.
+                Some(Value::Px(v)) => Some(Some(v + extra(main))),
+                Some(Value::Percent(_)) => match parent_content(xml, main) {
+                    Some(room) => Some(Some(style.percent_of("flex-basis", room).ok_or("flex-basis")? + extra(main))),
+                    // A percentage of an indefinite container is `content`.
+                    None if !definite_main => as_size(Size::FitContent, &mut declared),
+                    None => as_size(size(basis, "flex-basis", extra(main))?.unwrap_or(Size::FitContent), &mut declared),
+                },
+                // A basis that fills its line (`stretch`): a `Fill` item.
+                Some(Value::Stretch) => None,
+                Some(Value::Content | Value::MaxContent) => as_size(Size::FitContent, &mut declared),
+                Some(Value::MinContent) => as_size(Size::MinContent, &mut declared),
+                Some(other) => return unsupported(format!("flex-basis={other:?}")),
+            };
+            match basis {
+                Some(basis) => params.size_rule[main].base = SizeBase::Flex { shrink, basis },
+                None => {
+                    declared[main] = Some(Size::Fill);
+                    params.fill_weight = Lu::ONE;
+                }
             }
             if params.min_size[main].is_none() && !params.scrolls[main] {
                 params.min_size[main] = Some(Size::Automatic);
