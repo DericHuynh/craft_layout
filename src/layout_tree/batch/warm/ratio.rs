@@ -147,7 +147,7 @@ impl RatioRun {
     pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         let Some(size) = finite_sizes::<RustFloat>(
             self.axis,
-            host.parent_inner(self.parent, self.axis),
+            crate::layout_tree::batch::direct::parent_inner(&*host, self.parent, self.axis),
             self.fraction,
             self.ratio,
         ) else {

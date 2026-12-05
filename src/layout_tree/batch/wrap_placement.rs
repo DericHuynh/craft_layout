@@ -57,7 +57,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     pub(super) fn reset_wrap_output(&mut self, node: usize) {
         crate::sizing_pass::reset_wrap_items(self, node);
         if self.prepare_wrap_output {
-            self.records[node].prepared_placement &= !NodeLayoutData::PREPARED_WRAP;
+            self.record_mut(node).prepared_placement &= !NodeLayoutData::PREPARED_WRAP;
         }
     }
 
@@ -66,10 +66,10 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     pub(super) fn finish_wrap_output(&mut self, node: usize, axis: Axis, kind: Kind) {
         if self.prepare_wrap_output
             && kind == Kind::Flow
-            && self.records[node].prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0
+            && self.record(node).prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0
             && crate::arrangement::wrap(&self.params[node].children_layout).is_some_and(|wrap| wrap.axis != axis)
         {
-            self.records[node].prepared_placement |= NodeLayoutData::PREPARED_WRAP;
+            self.record_mut(node).prepared_placement |= NodeLayoutData::PREPARED_WRAP;
         }
     }
 }

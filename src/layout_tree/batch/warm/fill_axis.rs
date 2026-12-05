@@ -63,7 +63,7 @@ impl FillAxis {
     pub(super) fn execute<A: Kernel<NodeId = NodeKey>>(&self, host: &mut Host<'_, A>) -> bool {
         let value = match self.input {
             Input::Parent(margin) => {
-                let inner = host.parent_inner(self.parent, self.axis);
+                let inner = crate::layout_tree::batch::direct::parent_inner(&*host, self.parent, self.axis);
                 if margin == Lu::ZERO {
                     inner
                 } else {

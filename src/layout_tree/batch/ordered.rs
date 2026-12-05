@@ -522,7 +522,7 @@ impl Frame {
         }
         host.mark_final = mark_placement;
         host.sums = Some(&mut self.stack_sums);
-        if self.isolated { host.overlay = Some(super::Overlay::default()); }
+        if self.isolated { host.begin_isolated(); }
         let mut marked = core::mem::take(&mut ordered.marked);
         for &node in &marked {
             if host.node_layout_params(node).disabled {
@@ -541,6 +541,7 @@ impl Frame {
         let mut wake = core::mem::take(&mut ordered.wake);
         let computed = ordered.pending.sweep::<_, RustVec>(&ordered.plan, &mut host, &mut wake);
         ordered.wake = wake;
+        host.end_isolated();
         computed
     }
 }
@@ -610,7 +611,7 @@ impl<A: Kernel<NodeId = NodeKey>> plan::OrderedStep for Host<'_, A> {
         let axis = axis_of(slot.vertical);
         let previous = self.get_solved_value(node, axis, kind).to_bits();
         self.begin_slot();
-        compute(self, slot, &mut Xy::new(None, None));
+        self.compute(slot);
         self.after_slot(slot);
         let changed = self.get_solved_value(node, axis, kind).to_bits() != previous;
         if changed && kind == Kind::Final && self.mark_final {
@@ -622,16 +623,36 @@ impl<A: Kernel<NodeId = NodeKey>> plan::OrderedStep for Host<'_, A> {
 
     #[inline(always)]
     fn evaluate(&mut self, slot: Request<usize>) {
-        compute(self, slot, &mut Xy::new(None, None));
+        if self.worker.is_some() {
+            // Each isolated slot commits its own output.
+            self.begin_slot();
+            self.compute(slot);
+            self.commit_slot();
+        } else {
+            self.compute(slot);
+        }
         self.after_slot(slot);
+    }
+}
+
+impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
+    /// Compute `slot` in place, or on an isolated slot host in isolated
+    /// evaluation (`slot_host`).
+    #[inline(always)]
+    fn compute(&mut self, slot: Request<usize>) {
+        if self.worker.is_some() {
+            super::slot_host::isolated(self, |isolated| compute(isolated, slot, &mut Xy::new(None, None)));
+        } else {
+            compute(self, slot, &mut Xy::new(None, None));
+        }
     }
 }
 
 /// Compute one slot whose inputs are solved, with the scheduler's own steps
 /// (`Frame::evaluate`): its direct Fill and unbounded Final paths, else the
 /// generic finish.
-fn compute<A: Kernel<NodeId = NodeKey>>(
-    host: &mut Host<'_, A>,
+fn compute<E: super::SlotEval>(
+    host: &mut E,
     slot: Request<usize>,
     grid_tracks: &mut Xy<Option<GridFillTrack>>,
 ) {
@@ -640,12 +661,13 @@ fn compute<A: Kernel<NodeId = NodeKey>>(
     let (direct, parent) = if kind == Kind::EvenShare {
         (DirectSize::Generic, 0)
     } else {
-        direct_size(host.nodes, host.params, node, axis, kind)
+        let (nodes, params) = host.frame_links();
+        direct_size(nodes, params, node, axis, kind)
     };
-    if let Some(value) = host.direct_fill(direct, node, parent as usize, axis, &mut grid_tracks[axis]) {
-        host.records[node].publish_slot(slot_index(axis, kind), value);
+    if let Some(value) = super::direct::direct_fill(&*host, direct, node, parent as usize, axis, &mut grid_tracks[axis]) {
+        host.record_mut(node).publish_slot(slot_index(axis, kind), value);
     } else if !(matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
-        && host.records[node]
+        && host.record_mut(node)
             .try_finish_unbounded_final::<RustFloat>(axis, matches!(direct, DirectSize::IntrinsicFinal)))
     {
         host.node_layout_data_mut(node).flags.set_state(axis, kind, UNSOLVED);
@@ -672,14 +694,16 @@ impl Frame {
         if assign {
             super::assign_count_grids(&mut host, &self.count_grids);
         }
-        if self.isolated { host.overlay = Some(super::Overlay::default()); }
+        if self.isolated { host.begin_isolated(); }
         // Bucket the enabled rows by depth (`visible` lists the rows enabled
         // at the rebuild; visibility edits since only update the parameters).
         let mut rows = Vec::new();
         if !ordered.plan.bucket::<_, RustVec>(&host, &mut ordered.starts, &mut ordered.cursor, &mut rows, &mut ordered.flags) {
             return 0;
         }
-        ordered.plan.walk(&mut host, &ordered.starts, &rows, &ordered.flags, rebuilt)
+        let computed = ordered.plan.walk(&mut host, &ordered.starts, &rows, &ordered.flags, rebuilt);
+        host.end_isolated();
+        computed
     }
 }
 

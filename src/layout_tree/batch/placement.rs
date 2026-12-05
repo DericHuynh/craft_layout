@@ -253,9 +253,6 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     #[inline(always)]
     pub(super) fn begin_slot(&mut self) {
         self.output.active = true;
-        if let Some(overlay) = &mut self.overlay {
-            overlay.isolated = true;
-        }
     }
 
     /// The slot's change to its node's placement, applied at its commit.
@@ -270,18 +267,13 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
     pub(super) fn commit_slot(&mut self) {
         self.output.active = false;
         // Most slots leave nothing but their value.
-        if self.overlay.is_some() || self.output.mark.is_some() || !self.output.warnings.is_empty() {
+        if self.output.mark.is_some() || !self.output.warnings.is_empty() {
             self.apply_slot_output();
         }
     }
 
     #[inline(never)]
     fn apply_slot_output(&mut self) {
-        // Isolated evaluation: the records the slot changed land first.
-        if let Some(overlay) = &mut self.overlay {
-            overlay.isolated = false;
-            overlay.commit(self.records);
-        }
         match self.output.mark.take() {
             Some((node, super::PlacementMark::Final(axis))) => self.mark_final_output(node, axis),
             Some((node, super::PlacementMark::Sized { affects_siblings })) => self.mark_sized_output(node, affects_siblings),

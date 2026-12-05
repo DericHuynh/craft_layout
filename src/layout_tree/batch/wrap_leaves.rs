@@ -194,7 +194,7 @@ impl Program {
         let leaves = &self.leaves[run.start..run.end];
         let main_slot = slot_index(run.axis, Kind::EvenShare);
         let flow_slot = slot_index(run.axis.other(), Kind::Flow);
-        let limit = host.parent_inner(run.parent, run.axis);
+        let limit = super::direct::parent_inner(&*host, run.parent, run.axis);
         let workspace = &mut host.data.packed_stack_leaves;
         let first_row = workspace.rows.len();
         let pack = host.data.pixel_scale.is_none()

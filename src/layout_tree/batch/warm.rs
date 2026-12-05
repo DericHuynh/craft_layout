@@ -293,13 +293,13 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                     Some(Size::Frac(fraction)) => {
                         let extent = match slot.op {
                             DirectSize::ViewportFrac => host.data.window_size[axis],
-                            DirectSize::ParentFrac => host.parent_inner(parent, axis),
+                            DirectSize::ParentFrac => super::direct::parent_inner(&*host, parent, axis),
                             _ => {
                                 let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(Lu::ZERO, |stack| stack.spacing);
                                 let count = host.records[parent].n_placed_children;
                                 let gaps =
                                     sizing_finish::stack_gap_total::<RustFloat>(spacing, count);
-                                RustFloat::max(host.parent_inner(parent, axis) - gaps, Lu::ZERO)
+                                RustFloat::max(super::direct::parent_inner(&*host, parent, axis) - gaps, Lu::ZERO)
                             }
                         };
                         Some(extent * fraction)
@@ -307,7 +307,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                     _ => None,
                 }
             }
-            mode => host.direct_fill(mode, node, parent, axis, &mut grid_tracks[axis]),
+            mode => super::direct::direct_fill(&*host, mode, node, parent, axis, &mut grid_tracks[axis]),
         };
         if let Some(value) = value {
             host.records[node].publish_slot(slot.index as usize, value);

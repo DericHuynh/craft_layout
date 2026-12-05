@@ -44,6 +44,7 @@ mod warm;
 mod wrap_leaves;
 mod wrap_placement;
 pub(super) use memo::MemoSource;
+mod slot_host;
 
 /// Failure to admit a layout to the batch solver. A rejected frame leaves
 /// its preceding published layout available.
@@ -1657,7 +1658,7 @@ impl Frame {
             self.root,
         );
         host.text_widths = Some((&mut self.text_widths, &mut self.cached_text_widths));
-        if self.isolated { host.overlay = Some(Overlay::default()); }
+        if self.isolated { host.begin_isolated(); }
         host.prepare_wrap_output = all_dirty && self.ready_wrap_placement;
         if host.prepare_wrap_output && !host.data.packed_stack_leaves.groups.is_empty() {
             host.data
@@ -1689,86 +1690,13 @@ impl Frame {
             return warm.len();
         }
         let vertices = &self.vertices;
+        let context = SlotContext { vertices, skip_hidden, all_dirty, rebuilt, mark_placement, ordinary_placement };
         let mut compute = |host: &mut Host<'_, A>, slot: ScheduledSlot| {
-            let node = slot.node(vertices);
-            if skip_hidden && host.node_layout_params(node).disabled {
-                return (0, false);
+            if host.worker.is_some() {
+                slot_host::isolated(host, |isolated| evaluate_slot(isolated, slot, &context, &mut grid_tracks))
+            } else {
+                evaluate_slot(host, slot, &context, &mut grid_tracks)
             }
-            if slot.prepared {
-                return (0, true);
-            }
-            let kind = slot.kind;
-            let axis = if slot.vertical { Axis::Y } else { Axis::X };
-            let previous = (!all_dirty).then(|| host.get_solved_value(node, axis, kind).to_bits());
-            let direct = slot.direct;
-            let parent = slot.parent as usize;
-            let fill = host.direct_fill(direct, node, parent, axis, &mut grid_tracks[axis]);
-            if let Some(value) = fill {
-                host.record_mut(node).publish_slot(slot.index(), value);
-                return (1, previous.is_none_or(|bits| bits != value.to_bits()));
-            }
-            let wrap_share = kind == Kind::EvenShare
-                && crate::arrangement::wrap(&host.node_layout_params(node).children_layout).is_some();
-            if matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
-                && host.record_mut(node).try_finish_unbounded_final::<RustFloat>(
-                    axis,
-                    matches!(direct, DirectSize::IntrinsicFinal),
-                )
-            {
-                let value = host.record(node).values[slot.index()];
-                let changed = previous.is_none_or(|bits| bits != value.to_bits());
-                let refresh_count_grid = rebuilt
-                    && !all_dirty
-                    && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some();
-                if mark_placement {
-                    if changed {
-                        host.mark_slot(node, PlacementMark::Final(axis));
-                    } else if refresh_count_grid {
-                        host.mark_slot(node, PlacementMark::Sized { affects_siblings: false });
-                    }
-                }
-                return (1, changed || refresh_count_grid);
-            }
-            let margins_changed = false;
-            {
-                host.node_layout_data_mut(node)
-                    .flags
-                    .set_state(axis, kind, UNSOLVED);
-                if wrap_share {
-                    host.reset_wrap_output(node);
-                }
-                if rebuilt {
-                    host.finish_slot(Slot { node, axis, kind });
-                } else {
-                    host.finish_numeric_slot(sizing_requests::target(node, slot.vertical, kind));
-                }
-                host.finish_wrap_output(node, axis, kind);
-            }
-            // Grid assignments and flow summaries are separate outputs of
-            // their producers. Always notify readers of those slots.
-            let changed_word = previous
-                .is_none_or(|bits| bits != host.get_solved_value(node, axis, kind).to_bits());
-            let final_changed = kind == Kind::Final && changed_word;
-            let wrote_placement = wrap_share
-                || margins_changed
-                || kind == Kind::Flow
-                // A link of its parent's chain: the next item's lane follows it.
-                || (kind == Kind::Final && host.chained_final(node, axis))
-                || (kind == Kind::Final
-                    && (host.width_grid_main_axis(node) == Some(axis)
-                        // A template grid's Final also writes its resolved tracks.
-                        || crate::grid_content::templated(*host.node_layout_params(node), axis == Axis::Y)
-                        || (rebuilt
-                            && !all_dirty
-                            && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some())));
-            if mark_placement && node < ordinary_placement {
-                if final_changed {
-                    host.mark_slot(node, PlacementMark::Final(axis));
-                } else if wrote_placement {
-                    host.mark_slot(node, PlacementMark::Sized { affects_siblings: margins_changed });
-                }
-            }
-            (1, changed_word || wrote_placement)
         };
         // A back edge's reader sees its producer's fresh provisional value, as
         // in the full solver's search, and the producer keeps its own value.
@@ -1796,12 +1724,14 @@ impl Frame {
             result
         };
         if all_dirty {
-            return self
+            let computed = self
                 .execution
                 .iter()
                 .copied()
                 .map(|slot| finish(&mut host, slot).0)
                 .sum();
+            host.end_isolated();
+            return computed;
         }
 
         // Readers are always later in the schedule, even in the same word.
@@ -1820,6 +1750,7 @@ impl Frame {
             &self.graph,
             &mut step,
         );
+        host.end_isolated();
         self.grid_memo.save(&host);
         computed
     }
@@ -2226,18 +2157,16 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     /// The output of the slot being evaluated, applied by `commit_slot`
     /// (`PARALLEL.md`, R2); kept across slots so its storage is reused.
     output: SlotOutput,
-    /// Isolated evaluation (`PARALLEL.md`, R2): a slot writes a copy of
-    /// each record it changes, reads through them, and its commit merges
-    /// the changed words and bits back (`Overlay::commit`). `None` in
-    /// direct evaluation, which writes the records in place.
-    overlay: Option<Overlay>,
+    /// Isolated evaluation (`PARALLEL.md`, R2): the frame data each slot
+    /// evaluates with (`slot_host::isolated`); `None` in direct evaluation,
+    /// which writes the frame in place.
+    worker: Option<alloc::boxed::Box<LayoutData<usize>>>,
 }
 
 /// The records a slot changed in isolated evaluation: each one's state
-/// before the slot, and its working copy.
+/// before the slot, and its working copy (`slot_host::SlotHost`).
 #[derive(Default)]
 struct Overlay {
-    isolated: bool,
     touched: Vec<(usize, NodeLayoutData, NodeLayoutData)>,
 }
 
@@ -2288,6 +2217,134 @@ enum PlacementMark {
     Sized { affects_siblings: bool },
 }
 
+/// The frame's settings a slot's evaluation reads (`evaluate_slot`).
+struct SlotContext<'a> {
+    vertices: &'a Vertices,
+    skip_hidden: bool,
+    all_dirty: bool,
+    rebuilt: bool,
+    mark_placement: bool,
+    ordinary_placement: usize,
+}
+
+/// What evaluating a slot needs of its host, besides the solver's tree
+/// interface: the batch frame's shortcuts and outputs. The frame's own
+/// `Host` writes in place; an isolated slot's host writes its own output.
+trait SlotEval: Kernel<NodeId = usize> {
+    fn record(&self, id: usize) -> &NodeLayoutData;
+    fn record_mut(&mut self, id: usize) -> &mut NodeLayoutData;
+    /// The window the frame is solved for.
+    fn window_size(&self) -> Xy<Lu>;
+    /// The frame's links and parameters (`direct_size`).
+    fn frame_links(&self) -> (&[Option<Node>], &ParamsColumn);
+    fn mark_slot(&mut self, node: usize, mark: PlacementMark);
+    fn reset_wrap_output(&mut self, node: usize);
+    fn finish_wrap_output(&mut self, node: usize, axis: Axis, kind: Kind);
+}
+
+impl<A: Kernel<NodeId = NodeKey>> SlotEval for Host<'_, A> {
+    #[inline(always)]
+    fn record(&self, id: usize) -> &NodeLayoutData { Host::record(self, id) }
+    #[inline(always)]
+    fn record_mut(&mut self, id: usize) -> &mut NodeLayoutData { Host::record_mut(self, id) }
+    #[inline(always)]
+    fn window_size(&self) -> Xy<Lu> { self.data.window_size }
+    #[inline(always)]
+    fn frame_links(&self) -> (&[Option<Node>], &ParamsColumn) { (self.nodes, self.params) }
+    #[inline(always)]
+    fn mark_slot(&mut self, node: usize, mark: PlacementMark) { Host::mark_slot(self, node, mark) }
+    #[inline(always)]
+    fn reset_wrap_output(&mut self, node: usize) { Host::reset_wrap_output(self, node) }
+    #[inline(always)]
+    fn finish_wrap_output(&mut self, node: usize, axis: Axis, kind: Kind) { Host::finish_wrap_output(self, node, axis, kind) }
+}
+
+/// Evaluate one scheduled slot on `host`: a direct size, an unbounded
+/// Final, or the verified finisher; then the placement mark its change
+/// calls for. Returns whether it ran and whether its readers must run.
+#[inline(always)]
+fn evaluate_slot<E: SlotEval>(host: &mut E, slot: ScheduledSlot, context: &SlotContext<'_>, grid_tracks: &mut Xy<Option<GridFillTrack>>) -> (usize, bool) {
+    let node = slot.node(context.vertices);
+    if context.skip_hidden && host.node_layout_params(node).disabled {
+        return (0, false);
+    }
+    if slot.prepared {
+        return (0, true);
+    }
+    let kind = slot.kind;
+    let axis = if slot.vertical { Axis::Y } else { Axis::X };
+    let previous = (!context.all_dirty).then(|| host.get_solved_value(node, axis, kind).to_bits());
+    let direct = slot.direct;
+    let parent = slot.parent as usize;
+    let fill = direct::direct_fill(&*host, direct, node, parent, axis, &mut grid_tracks[axis]);
+    if let Some(value) = fill {
+        host.record_mut(node).publish_slot(slot.index(), value);
+        return (1, previous.is_none_or(|bits| bits != value.to_bits()));
+    }
+    let wrap_share = kind == Kind::EvenShare
+        && crate::arrangement::wrap(&host.node_layout_params(node).children_layout).is_some();
+    if matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
+        && host.record_mut(node).try_finish_unbounded_final::<RustFloat>(
+            axis,
+            matches!(direct, DirectSize::IntrinsicFinal),
+        )
+    {
+        let value = host.record(node).values[slot.index()];
+        let changed = previous.is_none_or(|bits| bits != value.to_bits());
+        let refresh_count_grid = context.rebuilt
+            && !context.all_dirty
+            && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some();
+        if context.mark_placement {
+            if changed {
+                host.mark_slot(node, PlacementMark::Final(axis));
+            } else if refresh_count_grid {
+                host.mark_slot(node, PlacementMark::Sized { affects_siblings: false });
+            }
+        }
+        return (1, changed || refresh_count_grid);
+    }
+    let margins_changed = false;
+    {
+        host.node_layout_data_mut(node)
+            .flags
+            .set_state(axis, kind, UNSOLVED);
+        if wrap_share {
+            host.reset_wrap_output(node);
+        }
+        if context.rebuilt {
+            host.finish_slot(Slot { node, axis, kind });
+        } else {
+            host.finish_numeric_slot(sizing_requests::target(node, slot.vertical, kind));
+        }
+        host.finish_wrap_output(node, axis, kind);
+    }
+    // Grid assignments and flow summaries are separate outputs of
+    // their producers. Always notify readers of those slots.
+    let changed_word = previous
+        .is_none_or(|bits| bits != host.get_solved_value(node, axis, kind).to_bits());
+    let final_changed = kind == Kind::Final && changed_word;
+    let wrote_placement = wrap_share
+        || margins_changed
+        || kind == Kind::Flow
+        // A link of its parent's chain: the next item's lane follows it.
+        || (kind == Kind::Final && host.chained_final(node, axis))
+        || (kind == Kind::Final
+            && (host.width_grid_main_axis(node) == Some(axis)
+                // A template grid's Final also writes its resolved tracks.
+                || crate::grid_content::templated(*host.node_layout_params(node), axis == Axis::Y)
+                || (context.rebuilt
+                    && !context.all_dirty
+                    && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some())));
+    if context.mark_placement && node < context.ordinary_placement {
+        if final_changed {
+            host.mark_slot(node, PlacementMark::Final(axis));
+        } else if wrote_placement {
+            host.mark_slot(node, PlacementMark::Sized { affects_siblings: margins_changed });
+        }
+    }
+    (1, changed_word || wrote_placement)
+}
+
 struct GridFillTrack {
     parent: usize,
     track: sizing_finish::GridTrack,
@@ -2316,7 +2373,7 @@ impl<'a, A> Host<'a, A> {
             mark_final: false,
             sums: None,
             output: SlotOutput::default(),
-            overlay: None,
+            worker: None,
         }
     }
 
@@ -2334,7 +2391,7 @@ impl<'a, A> Host<'a, A> {
             mark_final: self.mark_final,
             sums: self.sums,
             output: self.output,
-            overlay: self.overlay,
+            worker: self.worker,
         }
     }
 }
@@ -2357,35 +2414,14 @@ impl<A, const GRID_OUTPUT: bool> crate::cycle_cut::SlotValues for Host<'_, A, GR
 }
 
 impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
-    /// A node's record as this slot sees it: its working copy in isolated
-    /// evaluation, else the record.
     #[inline(always)]
     fn record(&self, id: usize) -> &NodeLayoutData {
-        if let Some(overlay) = &self.overlay
-            && let Some((_, _, working)) = overlay.touched.iter().find(|(node, _, _)| *node == id)
-        {
-            return working;
-        }
         &self.records[id]
     }
 
-    /// A node's record to write: in isolated evaluation during a slot, a
-    /// working copy made on first write.
     #[inline(always)]
     fn record_mut(&mut self, id: usize) -> &mut NodeLayoutData {
-        match &mut self.overlay {
-            Some(overlay) if overlay.isolated => {
-                let index = match overlay.touched.iter().position(|(node, _, _)| *node == id) {
-                    Some(index) => index,
-                    None => {
-                        overlay.touched.push((id, self.records[id], self.records[id]));
-                        overlay.touched.len() - 1
-                    }
-                };
-                &mut overlay.touched[index].2
-            }
-            _ => &mut self.records[id],
-        }
+        &mut self.records[id]
     }
 
     #[inline(always)]
@@ -2393,9 +2429,16 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         self.nodes.get(id).copied().flatten()
     }
 
+}
+
+/// The batch frame's direct sizes, read through `SlotEval`: what a slot
+/// takes from its parent's space without the general finisher.
+mod direct {
+    use super::*;
+
     #[inline(always)]
-    fn direct_fill(
-        &self,
+    pub(super) fn direct_fill<E: SlotEval + ?Sized>(
+        host: &E,
         direct: DirectSize,
         node: usize,
         parent: usize,
@@ -2403,22 +2446,22 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
         grid_track: &mut Option<GridFillTrack>,
     ) -> Option<Lu> {
         match direct {
-            DirectSize::ViewportFill => Some(self.data.window_size[axis]),
-            DirectSize::ParentFill => Some(self.parent_inner(parent, axis)),
+            DirectSize::ViewportFill => Some(host.window_size()[axis]),
+            DirectSize::ParentFill => Some(parent_inner(host, parent, axis)),
             DirectSize::ParentFillMargins => Some(sizing_finish::inside_margins::<RustFloat>(
-                self.parent_inner(parent, axis),
-                crate::flow::margins(&self.params[node], axis),
+                parent_inner(host, parent, axis),
+                crate::flow::margins(host.node_layout_params(node), axis),
             )),
             DirectSize::StackFill => Some(
-                self.records[parent].values[slot_index(axis, Kind::EvenShare)]
-                    * self.params[node].fill_weight,
+                host.record(parent).values[slot_index(axis, Kind::EvenShare)]
+                    * host.node_layout_params(node).fill_weight,
             ),
             DirectSize::WrapMainFill => {
-                let record = &self.records[parent];
+                let record = host.record(parent);
                 let share = if record.flags.0 & NodeFlags::WRAP_CONTAINER == 0 {
                     record.values[slot_index(axis, Kind::EvenShare)]
                 } else {
-                    self.wrap_value(
+                    wrap_value(host, 
                         node,
                         parent,
                         axis,
@@ -2426,10 +2469,10 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
                         crate::flow::wrap_metrics::Metric::Share,
                     )
                 };
-                Some(share * self.params[node].fill_weight)
+                Some(share * host.node_layout_params(node).fill_weight)
             }
             DirectSize::WrapCrossFill => {
-                let extent = self.wrap_value(
+                let extent = wrap_value(host, 
                     node,
                     parent,
                     axis,
@@ -2438,26 +2481,26 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
                 );
                 Some(sizing_finish::inside_margins::<RustFloat>(
                     extent,
-                    crate::flow::margins(&self.params[node], axis),
+                    crate::flow::margins(host.node_layout_params(node), axis),
                 ))
             }
-            DirectSize::GridFill => self.grid_fill(node, parent, axis, grid_track),
+            DirectSize::GridFill => grid_fill(host, node, parent, axis, grid_track),
             _ => None,
         }
     }
 
     #[inline(always)]
-    fn wrap_value(
-        &self,
+    pub(super) fn wrap_value<E: SlotEval + ?Sized>(
+        host: &E,
         child: usize,
         parent: usize,
         axis: Axis,
         producer: Kind,
         metric: crate::flow::wrap_metrics::Metric,
     ) -> Lu {
-        if self.records[parent].flags.check_state(axis, producer) == SOLVED {
+        if host.record(parent).flags.check_state(axis, producer) == SOLVED {
             Lu::from_bits(crate::flow::wrap_metrics::read_metric(
-                &self.records[child].parent_flow,
+                &host.record(child).parent_flow,
                 metric,
             ))
         } else {
@@ -2466,28 +2509,28 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
     }
 
     #[inline(always)]
-    fn parent_inner(&self, parent: usize, axis: Axis) -> Lu {
-        let size = self.records[parent].values[slot_index(axis, Kind::Final)];
-        sizing_finish::content_of::<RustFloat>(&self.params[parent], axis, size)
+    pub(super) fn parent_inner<E: SlotEval + ?Sized>(host: &E, parent: usize, axis: Axis) -> Lu {
+        let size = host.record(parent).values[slot_index(axis, Kind::Final)];
+        sizing_finish::content_of::<RustFloat>(host.node_layout_params(parent), axis, size)
     }
 
     #[inline]
-    fn grid_fill(
-        &self,
+    pub(super) fn grid_fill<E: SlotEval + ?Sized>(
+        host: &E,
         node: usize,
         parent: usize,
         axis: Axis,
         cached: &mut Option<GridFillTrack>,
     ) -> Option<Lu> {
         if cached.as_ref().is_none_or(|entry| entry.parent != parent) {
-            let params = &self.params[parent];
+            let params = host.node_layout_params(parent);
             let ChildrenLayout::Grid {
                 spacing_x,
                 spacing_y, columns: _, main_axis: _, backfill: _, lanes: _ } = params.children_layout
             else {
                 return None;
             };
-            let record = &self.records[parent];
+            let record = host.record(parent);
             let size = record.values[slot_index(axis, Kind::Final)];
             let inner =
                 sizing_finish::inner::<RustFloat>(size, sizing_finish::padding(params, axis));
@@ -2509,7 +2552,7 @@ impl<A, const GRID_OUTPUT: bool> Host<'_, A, GRID_OUTPUT> {
             });
         }
         let entry = cached.as_ref()?;
-        let style = &self.params[node];
+        let style = host.node_layout_params(node);
         let span = style.grid_span[axis];
         let extent = if span <= 1 {
             entry.unit_extent

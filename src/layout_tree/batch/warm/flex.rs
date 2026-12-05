@@ -118,7 +118,7 @@ fn finish<A: Kernel<NodeId = NodeKey>, const VERTICAL: bool>(
         (Axis::X, Axis::Y)
     };
     let share = host.records[parent].values[slot_index(main, Kind::EvenShare)];
-    let available = host.parent_inner(parent, cross);
+    let available = crate::layout_tree::batch::direct::parent_inner(&*host, parent, cross);
     if uniform {
         let (x, y) = dimensions::<VERTICAL>(&host.params[start], share, available, cross);
         if x.is_finite() && y.is_finite() {
