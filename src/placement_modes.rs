@@ -535,9 +535,10 @@ enum Chain<I, M> {
     /// (`LayoutParams::auto_margins`), once known.
     Stack { x: bool, position: Lu, gap: Lu, batch: bool, paired_leaves: bool, contour: bool, items: Option<[Lu; 2]>, auto_share: Option<Lu> },
     Wrap(WrapCursor<I>),
-    /// `template`: the main axis's track template and that axis's index.
-    /// `lane_state`: where each lane ends so far.
-    Grid { parent: I, spacing: [Lu; 2], templates: [Option<crate::declarations::GridTracks>; 2], lanes: Option<usize>, lane_state: crate::lanes::Lanes<crate::length::Fl<M>> },
+    /// `lanes`: the main axis's index when its items stack into lanes.
+    /// `lane_state`: where each lane ends so far. The track templates are
+    /// the parent's, read per item (`grid_templates`): a cursor stays small.
+    Grid { parent: I, spacing: [Lu; 2], lanes: Option<usize>, lane_state: crate::lanes::Lanes<crate::length::Fl<M>> },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -2950,6 +2951,39 @@ fn auto_space<I: Copy, T: StackTarget<I>, M: StackMath>(tree: &T, from: I, frame
     if autos > 0 && free.0 > 0 { free.div(Lu::count(autos)) } else { Lu::ZERO }
 }
 
+
+/// A grid's spacing and track templates on each physical axis: the main
+/// axis's (its own, or a subgrid's parent's with its gap), and the rows
+/// across it (its own, or the parent's it spans with their gap).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
+fn grid_templates<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(
+    tree: &T, parent: I, layout: &ChildrenLayout,
+) -> ([Lu; 2], [Option<crate::declarations::GridTracks>; 2]) {
+    let ChildrenLayout::Grid { spacing_x, spacing_y, columns, main_axis, .. } = *layout else {
+        return ([Lu::ZERO, Lu::ZERO], [None, None]);
+    };
+    let mut spacing = [(spacing_x), (spacing_y)];
+    let along = match columns {
+        crate::declarations::MainAxisCellSize::Tracks(tracks) => Some(tracks),
+        crate::declarations::MainAxisCellSize::Subgrid => {
+            // The parent's tracks and gap along the main axis.
+            let (tracks, gap) = tree.subgrid_template(parent);
+            if main_axis.index() == 0 { spacing[0] = gap; } else { spacing[1] = gap; }
+            Some(tracks)
+        }
+        _ => None,
+    };
+    let across = match tree.subgrid_rows(parent) {
+        Some((tracks, gap)) => {
+            if main_axis.index() == 0 { spacing[1] = gap; } else { spacing[0] = gap; }
+            Some(tracks)
+        }
+        None => tree.grid_rows(parent),
+    };
+    (spacing, if main_axis.index() == 0 { [along, across] } else { [across, along] })
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     requires tree.links().finite(), tree.links().cost(Some(branch.first)) > 0,
@@ -3002,28 +3036,9 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 cross_edges: [Lu::ZERO, Lu::ZERO], main_position: Lu::ZERO, gap: Lu::ZERO, line_extra, safe: safe_arrange,
             })
         }
-        Arranged::Grid(Grid { spacing_x, spacing_y, columns, main_axis, lanes, .. }) => {
-            let mut spacing = [(spacing_x), (spacing_y)];
-            let along = match columns {
-                crate::declarations::MainAxisCellSize::Tracks(tracks) => Some(*tracks),
-                crate::declarations::MainAxisCellSize::Subgrid => {
-                    // The parent's tracks and gap along the main axis.
-                    let (tracks, gap) = tree.subgrid_template(parent);
-                    if main_axis.index() == 0 { spacing[0] = gap; } else { spacing[1] = gap; }
-                    Some(tracks)
-                }
-                _ => None,
-            };
-            // The templates on each physical axis: the main axis's, and the
-            // rows across it: its own, or the parent's it spans with their gap.
-            let across = match tree.subgrid_rows(parent) {
-                Some((tracks, gap)) => {
-                    if main_axis.index() == 0 { spacing[1] = gap; } else { spacing[0] = gap; }
-                    Some(tracks)
-                }
-                None => tree.grid_rows(parent),
-            };
-            let templates = if main_axis.index() == 0 { [along, across] } else { [across, along] };
+        Arranged::Grid(Grid { columns, main_axis, lanes, .. }) => {
+            let (spacing, templates) = grid_templates::<_, _, M>(tree, parent, &layout);
+            let along = templates[main_axis.index()];
             let lines = tree.grid_lines(parent);
             // Lanes: equal ones, or a template's tracks, its own or (a
             // subgrid) its parent's it spans, which sizing chains
@@ -3035,7 +3050,7 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 _ => (lanes, if main_axis.index() < 2 { lines[main_axis.index()] } else { Lu::ONE }),
             };
             let lane_state = crate::lanes::lanes_for::<M, crate::length::Fl<M>>(if laned { lane_count } else { Lu::ONE });
-            Chain::Grid { parent, spacing, templates, lanes: if laned { Some(main_axis.index()) } else { None }, lane_state }
+            Chain::Grid { parent, spacing, lanes: if laned { Some(main_axis.index()) } else { None }, lane_state }
         }
     };
     let out = Siblings { next: Some(first), frame, partial, mode };
@@ -3295,7 +3310,11 @@ fn dispatch<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds, const PARTI
     match mode {
         Chain::Overlay => free::<_, _, PARTIAL>(tree, next, frame),
         Chain::Wrap(cursor) => wrap::<_, _, M, PARTIAL>(tree, next, frame, cursor),
-        Chain::Grid { parent, spacing, templates, lanes, lane_state } => grid::<_, _, M, PARTIAL>(tree, *parent, next, frame, *spacing, *templates, *lanes, lane_state),
+        Chain::Grid { parent, spacing, lanes, lane_state } => {
+            let layout = tree.parent_style(*parent).layout;
+            let (_, templates) = grid_templates::<_, _, M>(&*tree, *parent, &layout);
+            grid::<_, _, M, PARTIAL>(tree, *parent, next, frame, *spacing, templates, *lanes, lane_state)
+        }
         Chain::Stack { x, position, gap, batch, paired_leaves, contour, items, auto_share } => {
             #[cfg(verus_keep_ghost)]
             let mut prefix = empty_staged_writes::<I>();

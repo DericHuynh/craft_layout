@@ -80,8 +80,8 @@ use craft_layout::*;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let mut tree: LayoutTree = LayoutTree::new();
-let row = tree.add_node(&tree.root(), LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT })?;
-let item = tree.add_node(&row, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT })?;
+let row = tree.add_node(&tree.root(), LayoutParams { rules: BoxRules::FIT, ..LayoutParams::DEFAULT })?;
+let item = tree.add_node(&row, LayoutParams { rules: BoxRules::sized(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT })?;
 tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600)));
 // Read the output rect for the "item" node
 let rect = tree.layout(&item)?;

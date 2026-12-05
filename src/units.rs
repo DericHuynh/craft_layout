@@ -259,6 +259,7 @@ impl Lu {
     pub const NEG_INFINITY: Lu = Lu(i64::MIN);
 
     /// Whether it is +∞ or −∞.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == is_inf(self), no_unwind))]
     pub fn is_infinite(self) -> bool {
         self.0 == i64::MAX || self.0 == i64::MIN
@@ -266,11 +267,18 @@ impl Lu {
 
     /// The sum, with infinities absorbing and finite results saturated
     /// short of them.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures value(r) == add_spec(self, other),
         no_unwind
     ))]
     pub fn add(self, other: Lu) -> Lu {
+        // Both below 2^62 units: finite, and the sum is too.
+        if -0x4000_0000_0000_0000 < self.0 && self.0 < 0x4000_0000_0000_0000
+            && -0x4000_0000_0000_0000 < other.0 && other.0 < 0x4000_0000_0000_0000
+        {
+            return Lu(self.0 + other.0);
+        }
         if self.0 == i64::MAX || other.0 == i64::MAX {
             Lu::INFINITY
         } else if self.0 == i64::MIN || other.0 == i64::MIN {
@@ -282,11 +290,18 @@ impl Lu {
 
     /// The difference, with infinities absorbing and finite results
     /// saturated short of them.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures value(r) == sub_spec(self, other),
         no_unwind
     ))]
     pub fn sub(self, other: Lu) -> Lu {
+        // Both below 2^62 units: finite, and the difference is too.
+        if -0x4000_0000_0000_0000 < self.0 && self.0 < 0x4000_0000_0000_0000
+            && -0x4000_0000_0000_0000 < other.0 && other.0 < 0x4000_0000_0000_0000
+        {
+            return Lu(self.0 - other.0);
+        }
         if self.0 == i64::MAX || other.0 == i64::MIN {
             Lu::INFINITY
         } else if self.0 == i64::MIN || other.0 == i64::MAX {
@@ -297,6 +312,7 @@ impl Lu {
     }
 
     /// The larger.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures value(r) == if value(self) >= value(other) { value(self) } else { value(other) },
         no_unwind
@@ -306,6 +322,7 @@ impl Lu {
     }
 
     /// The smaller.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures value(r) == if value(self) <= value(other) { value(self) } else { value(other) },
         no_unwind
@@ -318,6 +335,7 @@ impl Lu {
     /// infinities: ratios, percentages, weights. An infinity times a
     /// positive ratio stays itself, times a negative one flips, times zero
     /// is zero.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         requires 0 < den <= u32::MAX as i64, -(u32::MAX as int) <= num <= u32::MAX as int,
         ensures
@@ -330,6 +348,20 @@ impl Lu {
     pub(crate) fn scaled(self, num: i64, den: i64) -> Lu {
         if self.0 == i64::MAX || self.0 == i64::MIN {
             return if num == 0 { Lu::ZERO } else if num > 0 { self } else if self.0 == i64::MAX { Lu::NEG_INFINITY } else { Lu::INFINITY };
+        }
+        if -0x4000_0000 < self.0 && self.0 < 0x4000_0000 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(-0x4000_0000_0000_0000 <= (self.0 as int) * (num as int) <= 0x4000_0000_0000_0000) by (nonlinear_arith)
+                    requires -0x4000_0000 < self.0 < 0x4000_0000, -0x1_0000_0000 <= num <= 0x1_0000_0000;
+            }
+            let r = round_div_i64(self.0 * num, den);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(-0x4000_0000_0000_0000 <= r <= 0x4000_0000_0000_0000) by (nonlinear_arith)
+                    requires r as int == round_div(self.0 as int * num as int, den as int), -0x4000_0000_0000_0000 <= self.0 as int * num as int <= 0x4000_0000_0000_0000, den >= 1;
+            }
+            return Lu(r);
         }
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -439,6 +471,7 @@ impl Lu {
     /// The fixed-point product `self · other / PER_PX`, rounded half to
     /// even and saturated short of the infinities. An infinity times a
     /// nonzero value is the infinity of the product's sign; times zero, zero.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             !is_inf(self) && !is_inf(other) ==> value(r) == clamp_finite(round_div(value(self) * value(other), PER_PX as int)),
@@ -450,6 +483,22 @@ impl Lu {
         if !self.is_finite() || !other.is_finite() {
             return if self.0 == 0 || other.0 == 0 { Lu::ZERO }
                 else if (self.0 > 0) == (other.0 > 0) { Lu::INFINITY } else { Lu::NEG_INFINITY };
+        }
+        // Lengths below 2^31 units (32,768 px), the usual case: in `i64`.
+        if -0x8000_0000 < self.0 && self.0 < 0x8000_0000 && -0x8000_0000 < other.0 && other.0 < 0x8000_0000 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(-0x4000_0000_0000_0000 <= (self.0 as int) * (other.0 as int) <= 0x4000_0000_0000_0000) by (nonlinear_arith)
+                    requires -0x8000_0000 < self.0 < 0x8000_0000, -0x8000_0000 < other.0 < 0x8000_0000;
+            }
+            let product = self.0 * other.0;
+            let r = round_div_i64(product, PER_PX);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(-0x4000_0000_0000 <= r <= 0x4000_0000_0000) by (nonlinear_arith)
+                    requires r as int == round_div(product as int, 65536), -0x4000_0000_0000_0000 <= product <= 0x4000_0000_0000_0000;
+            }
+            return Lu(r);
         }
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -465,6 +514,7 @@ impl Lu {
     /// is the infinity of its sign, and zero over zero is zero. An infinity
     /// over a nonzero value is the infinity of the quotient's sign, and a
     /// finite value over an infinity is zero.
+    #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r =>
         ensures
             !is_inf(self) && !is_inf(other) && other.0 > 0 ==> value(r) == clamp_finite(round_div(value(self) * PER_PX as int, value(other))),
@@ -482,6 +532,24 @@ impl Lu {
         }
         if !other.is_finite() {
             return Lu::ZERO;
+        }
+        // A dividend below 2^46 units (2^30 px): in `i64`.
+        if -0x4000_0000_0000 < self.0 && self.0 < 0x4000_0000_0000 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(-0x4000_0000_0000_0000 <= (self.0 as int) * 65536 <= 0x4000_0000_0000_0000) by (nonlinear_arith)
+                    requires -0x4000_0000_0000 < self.0 < 0x4000_0000_0000;
+            }
+            let (n, d) = if other.0 > 0 { (self.0 * PER_PX, other.0) } else { (-(self.0 * PER_PX), -other.0) };
+            let r = round_div_i64(n, d);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, d as int);
+                assert(-0x4000_0000_0000_0001 <= r <= 0x4000_0000_0000_0001) by (nonlinear_arith)
+                    requires r as int == round_div(n as int, d as int), -0x4000_0000_0000_0000 <= n <= 0x4000_0000_0000_0000, d >= 1,
+                        n as int == d as int * (n as int / d as int) + (n as int % d as int), 0 <= (n as int % d as int) < (d as int);
+            }
+            return Lu(r);
         }
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -637,6 +705,60 @@ fn round_div_i128(n: i128, d: i128) -> i128 {
     if 2 * r < d {
         q
     } else if 2 * r > d {
+        q + 1
+    } else if q % 2 == 0 {
+        q
+    } else {
+        q + 1
+    }
+}
+
+/// `n / d` rounded half to even (`0 < d < 2^63`, `|n| <= 2^62`): the
+/// `i64` form of `round_div_i128`, which the arithmetic takes when its
+/// operands are small enough (all of layout's lengths are). With a constant
+/// `d` (`PER_PX`) the division compiles to shifts.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 < d <= 0x7fff_ffff_ffff_ffff, -0x4000_0000_0000_0000 <= n <= 0x4000_0000_0000_0000,
+    ensures r as int == round_div(n as int, d as int),
+    no_unwind
+))]
+fn round_div_i64(n: i64, d: i64) -> i64 {
+    let m: u64 = if n >= 0 { n as u64 } else { (-n) as u64 };
+    let du = d as u64;
+    let q0 = m / du;
+    let r0 = m % du;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m as int, du as int);
+        vstd::arithmetic::div_mod::lemma_mod_bound(m as int, du as int);
+        assert(q0 <= m) by (nonlinear_arith) requires m as int == du as int * q0 as int + r0 as int, du >= 1, r0 >= 0;
+    }
+    let (q, r): (i64, i64) = if n >= 0 {
+        (q0 as i64, r0 as i64)
+    } else if r0 == 0 {
+        (-(q0 as i64), 0)
+    } else {
+        (-(q0 as i64) - 1, d - r0 as i64)
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(q as int * d as int + r as int == n as int) by (nonlinear_arith)
+            requires
+                m as int == du as int * q0 as int + r0 as int,
+                du as int == d as int,
+                (n as int) >= 0 ==> (m as int) == (n as int) && (q as int) == (q0 as int) && (r as int) == (r0 as int),
+                (n as int) < 0 && (r0 as int) == 0 ==> (m as int) == -(n as int) && (q as int) == -(q0 as int) && (r as int) == 0,
+                (n as int) < 0 && (r0 as int) != 0 ==> (m as int) == -(n as int) && (q as int) == -(q0 as int) - 1 && (r as int) == (d as int) - (r0 as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(n as int, d as int, q as int, r as int);
+        assert(0 <= r < d);
+    }
+    // `2r` against `d` without doubling: `r < d`, so `d - r` is positive.
+    let rest = d - r;
+    if r < rest {
+        q
+    } else if r > rest {
         q + 1
     } else if q % 2 == 0 {
         q
