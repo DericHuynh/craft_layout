@@ -105,7 +105,7 @@ impl Program {
             return None;
         }
         let wrap = crate::arrangement::wrap(&frame.params[parent].children_layout)?;
-        if !crate::arrangement::greedy(&wrap.lines) {
+        if !frame.params.extensions(parent).placement_within(crate::specializations::GREEDY_WRAP) {
             return None;
         }
         let (axis, spacing, line_spacing) = (wrap.axis, wrap.spacing, (wrap.lines.gap));

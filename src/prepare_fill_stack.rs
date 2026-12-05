@@ -157,7 +157,7 @@ fn next_child<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opt
 fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) -> Option<&LayoutParams> {
     let p = tree.params(child);
     if UNIT && T::Float::bits(p.fill_weight) != T::Float::bits(Lu::ONE) { return None; }
-    if p.disabled || p.free_placement || p.reframed() || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
+    if p.disabled || p.free_placement || p.reframed() || !p.extensions().sizing_within(crate::specializations::SIZED_CHILD) || !matches!((p.size.x, p.size.y), (Size::Fill, Size::Fill))
         || !no_bounds(p) || !zero_margins(p)
         || !crate::arrangement::lineless(&p.children_layout)
         || crate::declarations::grid_searched(p)
@@ -425,7 +425,7 @@ fn return_uniform_ids<T: StartActions + ?Sized>(
 fn fixed_size<F: FrameFloat>(params: &LayoutParams, cross: Axis) -> Option<[Lu; 2]> {
     let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
     let (width, height) = ((width), (height));
-    if params.disabled || params.free_placement || params.reframed() || !no_bounds(params) || !zero_margins(params)
+    if params.disabled || params.free_placement || params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) || !no_bounds(params) || !zero_margins(params)
         || !crate::arrangement::lineless(&params.children_layout)
         || crate::declarations::grid_searched(params)
         || !matches!(*params.position.component(cross), Pos::Start)

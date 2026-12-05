@@ -151,5 +151,6 @@ An evaluation of the codebase (2026-12-04) found the attribute-grammar core soun
 
 ## 6. Record
 
+- 2026-12-04: R1 done. `LayoutParams::extensions()` classifies every field by an exhaustive destructuring (core, or one of 16 bits by the phase it affects); `src/specializations.rs` lists what each fast path claims, and every gate checks its claim (verified paths keep their own checks beside it; unverified batch paths dropped theirs, and `arrangement::greedy` is gone). The batch frame keeps each interned record's extensions (`ParamsColumn::extensions`). Claims reproduce today's tolerance, so behavior is unchanged (conformance 5,062, suites, golden); any new bit is declined everywhere. Cost: +0.2–0.8% instructions on the real workloads (callgrind, 20 frames), from computing each record's bits once when interned. `proofs/view.rs` 2,407 verified, 0 errors, both configurations.
 - 2026-12-04: refactors R1–R5 and the R4b evaluation scope set before P2 (§4a). Layout stays off craft_reactive; craft_reactive may move onto the shared kernel if a prototype matches its speed.
 - 2026-12-04: P0. `LayoutTree::dependency_profile` and `real_workloads --graph` (with large documents); the measurements in §1.

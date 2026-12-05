@@ -52,6 +52,9 @@ const RECENT: usize = 8;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParamsTable {
     entries: Vec<LayoutParams>,
+    /// Each entry's rare parameters (`LayoutParams::extensions`), computed
+    /// once when it is interned: what the batch fast paths check per node.
+    extensions: Vec<crate::declarations::Extensions>,
     counts: Vec<u32>,
     free: Vec<u32>,
     recent: [u32; RECENT],
@@ -81,11 +84,13 @@ impl ParamsTable {
         let slot = match self.free.pop() {
             Some(slot) => {
                 self.entries[slot as usize] = *params;
+                self.extensions[slot as usize] = params.extensions();
                 self.counts[slot as usize] = 1;
                 slot
             }
             None => {
                 self.entries.push(*params);
+                self.extensions.push(params.extensions());
                 self.counts.push(1);
                 (self.entries.len() - 1) as u32
             }
@@ -138,6 +143,13 @@ impl ParamsColumn {
     #[inline]
     pub(crate) fn get(&self, row: usize) -> Option<&LayoutParams> {
         self.ids.get(row).map(|&id| self.table.get(id))
+    }
+
+    /// Row `row`'s rare parameters (`LayoutParams::extensions`), kept with
+    /// its interned entry.
+    #[inline]
+    pub(crate) fn extensions(&self, row: usize) -> crate::declarations::Extensions {
+        self.table.extensions[self.ids[row].index()]
     }
 
     pub(crate) fn push(&mut self, params: &LayoutParams) {

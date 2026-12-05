@@ -39,7 +39,7 @@ pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: Lu, ratio: Lu) 
 
 pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross: Axis, inner: Lu) -> Option<Lu> {
     // A turned leaf reads its stack on its other axis: no shortcut.
-    if params.reframed() { None } else {
+    if params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) { None } else {
     match on_axis(params.size, cross) {
         Size::Fill => Some(subtract_margins::<F>(inner, margin_pair::<F>(params, cross))),
         Size::Frac(fraction) => Some(F::product(inner, fraction)),
@@ -99,7 +99,7 @@ pub(crate) open spec fn solved_axis_bits(axis: Axis) -> u32 {
     no_unwind
 ))]
 fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Lu) -> Option<Lu> {
-    if params.reframed() { return None; }
+    if params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) { return None; }
     let size = match *params.size.component(cross) {
         // In or out of the flow, a Fill is the parent's box less its
         // margins.
@@ -157,6 +157,7 @@ impl NodeLayoutData {
             || params.max_size.x.is_some() || params.max_size.y.is_some()
             // A flex item's Final adds its share to its Regular.
             || params.custom_size_rule()
+            || !params.extensions().sizing_within(crate::specializations::FIXED_CHILD)
         {
             return None;
         }

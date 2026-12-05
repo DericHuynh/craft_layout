@@ -80,6 +80,8 @@ pub mod placement;
 use placement::geometry::{Anchor, Arrange, Pos, WindowOverflow};
 #[path = "../src/declarations.rs"]
 mod declarations;
+#[path = "../src/specializations.rs"]
+mod specializations;
 #[path = "../src/geometry.rs"]
 mod geometry;
 #[path = "../src/node_flags.rs"]

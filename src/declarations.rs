@@ -417,7 +417,129 @@ pub enum FillUnit {
     Content,
 }
 
+/// `bit` when `on`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns bit(on, value), no_unwind))]
+pub(crate) const fn bit(on: bool, value: u32) -> u32 { if on { value } else { 0 } }
+
+/// The default size rule: a Regular base in pixels.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns default_rule(rule), no_unwind))]
+pub(crate) const fn default_rule(rule: SizeRule) -> bool {
+    matches!(rule.base, SizeBase::Regular) && matches!(rule.fill_unit, FillUnit::Pixels)
+}
+
+/// The rare parameters a node uses, one bit each (`LayoutParams::extensions`):
+/// what a specialization (a fast path of sizing or placement) must claim to
+/// take the node. A specialization lists the bits it handles; any other bit
+/// of its phase sends the node to the general path, so a new parameter is
+/// declined everywhere until a specialization claims it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct Extensions(pub(crate) u32);
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Extensions {
+    /// Turned a quarter (`turned`).
+    pub(crate) const TURNED: u32 = 1 << 0;
+    /// A layout transform (`transform`).
+    pub(crate) const TRANSFORM: u32 = 1 << 1;
+    /// A size rule other than the default (`custom_size_rule`).
+    pub(crate) const SIZE_RULE: u32 = 1 << 2;
+    /// Children kept off its corners (`containment`).
+    pub(crate) const CORNERS: u32 = 1 << 3;
+    /// Gaps between shapes (`contour_spacing`).
+    pub(crate) const CONTOUR: u32 = 1 << 4;
+    /// A clearance around its children (`children_clearance`).
+    pub(crate) const CLEARANCE: u32 = 1 << 5;
+    /// A shape other than its box (`outline`).
+    pub(crate) const OUTLINE: u32 = 1 << 6;
+    /// Balanced lines (`Lines::balance`).
+    pub(crate) const LINE_BREAKS: u32 = 1 << 7;
+    /// A relative offset (`offset`).
+    pub(crate) const OFFSET: u32 = 1 << 8;
+    /// Automatic margins (`auto_margins`).
+    pub(crate) const AUTO_MARGINS: u32 = 1 << 9;
+    /// Safe alignment of itself (`safe`).
+    pub(crate) const SAFE: u32 = 1 << 10;
+    /// Safe arrangement of its children (`safe_arrange`).
+    pub(crate) const SAFE_ARRANGE: u32 = 1 << 11;
+    /// A static position (`static_position`).
+    pub(crate) const STATIC_POSITION: u32 = 1 << 12;
+    /// Kept inside the window (`window_overflow`).
+    pub(crate) const WINDOW_OVERFLOW: u32 = 1 << 13;
+    /// Margins that move a free node (`free_margins`).
+    pub(crate) const FREE_MARGINS: u32 = 1 << 14;
+    /// Lines arranged otherwise than packed alike (`Lines::last_line`,
+    /// `Lines::align`, `Lines::stretch`).
+    pub(crate) const LINE_ARRANGE: u32 = 1 << 15;
+
+    /// The bits sizing reads.
+    pub(crate) const SIZING: u32 = Self::TURNED | Self::TRANSFORM | Self::SIZE_RULE | Self::CORNERS | Self::CONTOUR
+        | Self::CLEARANCE | Self::OUTLINE | Self::LINE_BREAKS;
+    /// The bits placement reads: those of sizing that shape a box or its
+    /// children's frame, and the placement-only ones.
+    pub(crate) const PLACEMENT: u32 = Self::TURNED | Self::TRANSFORM | Self::CORNERS | Self::CONTOUR | Self::CLEARANCE
+        | Self::OUTLINE | Self::LINE_BREAKS | Self::OFFSET | Self::AUTO_MARGINS | Self::SAFE | Self::SAFE_ARRANGE
+        | Self::STATIC_POSITION | Self::WINDOW_OVERFLOW | Self::FREE_MARGINS | Self::LINE_ARRANGE;
+
+    /// Whether a sizing specialization that handles `claimed` may take it.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.sizing_within(claimed), no_unwind))]
+    pub(crate) const fn sizing_within(self, claimed: u32) -> bool { self.0 & Self::SIZING & !claimed == 0 }
+
+    /// Whether a placement specialization that handles `claimed` may take it.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.placement_within(claimed), no_unwind))]
+    pub(crate) const fn placement_within(self, claimed: u32) -> bool { self.0 & Self::PLACEMENT & !claimed == 0 }
+}
+
 impl LayoutParams {
+    /// Its rare parameters (`Extensions`). Every field is classified here:
+    /// a core field, whose value each specialization checks for itself, or
+    /// an extension bit. A new field does not compile until it is.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.extensions(), no_unwind))]
+    pub(crate) fn extensions(&self) -> Extensions {
+        let LayoutParams {
+            // Core: checked by each specialization against its own shape.
+            position: _, size: _, min_size: _, max_size: _, padding: _, margin: _, children_layout,
+            free_placement: _, grid_rows: _, subgrid_rows: _, implicit_tracks: _, track_align: _, scrolls: _,
+            grid_span: _, grid_start: _, text: _, content_measure: _, image: _, anchor: _,
+            children_origin_flipped: _, fill_weight: _, disabled: _,
+            // Extensions.
+            turned, transform, size_rule, containment, contour_spacing, children_clearance, outline,
+            offset, auto_margins, safe, safe_arrange, static_position, window_overflow, free_margins,
+        } = *self;
+        let (breaks, arranged) = match children_layout {
+            ChildrenLayout::Sequence { lines: Some(lines), .. } =>
+                (lines.balance, !matches!(lines.last_line, LastLine::Same) || !matches!(lines.align, Arrange::Start) || lines.stretch),
+            _ => (false, false),
+        };
+        let ([clear_left, clear_right], [clear_top, clear_bottom]) = (children_clearance.x, children_clearance.y);
+        let cleared = clear_left.0 != 0 || clear_right.0 != 0 || clear_top.0 != 0 || clear_bottom.0 != 0;
+        let ([auto_left, auto_right], [auto_top, auto_bottom]) = (auto_margins.x, auto_margins.y);
+        Extensions(
+            bit(turned, Extensions::TURNED) | bit(transform.is_some(), Extensions::TRANSFORM)
+                | bit(!(default_rule(size_rule.x) && default_rule(size_rule.y)), Extensions::SIZE_RULE)
+                | bit(!matches!(containment, crate::geometry::Containment::Box), Extensions::CORNERS)
+                | bit(contour_spacing, Extensions::CONTOUR) | bit(cleared, Extensions::CLEARANCE)
+                | bit(!matches!(outline, crate::geometry::Outline::Rect), Extensions::OUTLINE)
+                | bit(breaks, Extensions::LINE_BREAKS)
+                | bit(offset.x.0 != 0 || offset.y.0 != 0, Extensions::OFFSET)
+                | bit(auto_left || auto_right || auto_top || auto_bottom, Extensions::AUTO_MARGINS)
+                | bit(safe.x || safe.y, Extensions::SAFE) | bit(safe_arrange, Extensions::SAFE_ARRANGE)
+                | bit(static_position, Extensions::STATIC_POSITION)
+                | bit(!(matches!(window_overflow.x, WindowOverflow::Ignore) && matches!(window_overflow.y, WindowOverflow::Ignore)), Extensions::WINDOW_OVERFLOW)
+                | bit(free_margins, Extensions::FREE_MARGINS) | bit(arranged, Extensions::LINE_ARRANGE)
+        )
+    }
+
     /// Whether it is a flex item along `axis` (`SizeBase::Flex`): its rule
     /// says so, its basis is not `Fill` (a basis is its own; a `Fill`
     /// Regular would read the share it feeds), and it has no layout

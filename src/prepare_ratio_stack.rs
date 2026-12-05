@@ -92,7 +92,7 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         let (Size::Frac(fraction), Size::AspectRatio(ratio)) = (*params.size.component(cross), *params.size.component(main))
             else { return None; };
         let unsupported = params.disabled | params.free_placement | params.reframed() | !no_bounds(params)
-            | !crate::arrangement::lineless(&params.children_layout);
+            | !crate::arrangement::lineless(&params.children_layout) | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD);
         if unsupported || tree.first(child).is_some() { return None; }
         let cross_size = T::Float::multiply(available, fraction);
         let main_size = aspect_size::<T::Float>(main, cross_size, ratio);

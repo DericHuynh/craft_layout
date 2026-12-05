@@ -338,6 +338,7 @@ fn plain_fill_share<T: Records + ?Sized>(
         if params.free_placement || params.reframed() || !matches!(*params.size.component(axis), Size::Fill)
             || params.min_size.component(axis).is_some() || params.max_size.component(axis).is_some()
             || !start.is_zero() || !end.is_zero() || !(params.fill_weight.0 > 0)
+            || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD)
         {
             return None;
         }
@@ -487,7 +488,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             return None;
         };
         let pixels = pixels;
-        let unsupported = params.disabled | params.free_placement | params.reframed() | params.min_size.x.is_some()
+        let unsupported = params.disabled | params.free_placement | params.reframed() | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) | params.min_size.x.is_some()
             | params.min_size.y.is_some() | params.max_size.x.is_some() | params.max_size.y.is_some()
             | !crate::arrangement::lineless(&params.children_layout)
             | !left.is_zero() | !right.is_zero() | !T::Float::finite(pixels) | (params.fill_weight.0 != crate::units::PER_PX);
@@ -634,7 +635,7 @@ fn prepare_cross_fill_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
             return None;
         };
         let pixels = pixels;
-        let unsupported = params.disabled | params.free_placement | params.reframed() | params.min_size.x.is_some()
+        let unsupported = params.disabled | params.free_placement | params.reframed() | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) | params.min_size.x.is_some()
             | params.min_size.y.is_some() | params.max_size.x.is_some() | params.max_size.y.is_some()
             | !crate::arrangement::lineless(&params.children_layout)
             | !T::Float::finite(pixels);
@@ -732,6 +733,7 @@ fn inherited_axis<F: FrameFloat, I>(frame: &PrepareFrame<I>, params: &LayoutPara
     let axis = known.own.axis;
     if params.disabled || params.free_placement || params.reframed() || !matches!(*params.size.component(axis), Size::Fill)
         || params.min_size.component(axis).is_some() || params.max_size.component(axis).is_some()
+        || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD)
         || frame.stack_axis.is_none() && *params.grid_span.component(axis) > 1
     {
         return None;

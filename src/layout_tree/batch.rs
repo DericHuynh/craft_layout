@@ -1871,7 +1871,7 @@ fn direct_size(
     // finisher's path (`sizing_finish::parent_slot`), not these shortcuts.
     if kind != Kind::Regular
         || !matches!(style.size[axis], Size::Fill)
-        || style.reframed()
+        || !params.extensions(node).sizing_within(crate::specializations::DIRECT_SIZE)
     {
         return (DirectSize::Generic, 0);
     }

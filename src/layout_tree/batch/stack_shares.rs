@@ -128,8 +128,9 @@ fn compile_share(
         if style.disabled || style.free_placement {
             continue;
         }
-        // Shares in units of content run on the general path.
-        if style.custom_size_rule() {
+        // Shares in units of content, and what no claim covers, run on the
+        // general path.
+        if !params.extensions(child).sizing_within(crate::specializations::STACK_SHARE_CHILD) {
             return None;
         }
         let [start, end] = style.margin[axis];

@@ -18,8 +18,7 @@ impl Frame {
                 continue;
             };
             if !matches!(params.size[axis.other()], Size::FitContent)
-                || !crate::arrangement::greedy(&lines)
-                || params.children_layout.last_line() != crate::LastLine::Same
+                || !self.params.extensions(parent).placement_within(crate::specializations::GREEDY_WRAP)
                 || params.children_origin_flipped.x
                 || params.children_origin_flipped.y
             {
@@ -34,8 +33,7 @@ impl Frame {
                 let rise = params.size[axis.other()];
                 if params.disabled
                     || params.free_placement
-                    || params.offset != crate::Xy::new(crate::Lu::ZERO, crate::Lu::ZERO)
-                    || params.safe != crate::Xy::new(false, false)
+                    || !self.params.extensions(child).placement_within(crate::specializations::WRAP_PLACEMENT_CHILD)
                     || !nonnegative_pixels(params.size[axis])
                     || !(matches!(rise, Size::Fill) || nonnegative_pixels(rise))
                     || !unbounded(params)

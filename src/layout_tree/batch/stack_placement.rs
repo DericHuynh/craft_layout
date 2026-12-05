@@ -57,12 +57,10 @@ impl Frame {
         }
         let placement = &mut self.stack_placement;
         let supported = *placement.eligible.get_or_insert_with(|| {
-            self.nodes.iter().zip(self.params.iter()).all(|(node, params)| {
+            self.nodes.iter().zip(self.params.iter()).enumerate().all(|(row, (node, params))| {
                 node.is_none_or(|node| {
                     !params.free_placement
-                        && params.offset == Xy::new(Lu::ZERO, Lu::ZERO)
-                        && params.auto_margins == Xy::new([false; 2], [false; 2])
-                        && params.safe == Xy::new(false, false) && !params.safe_arrange
+                        && self.params.extensions(row).placement_within(crate::specializations::STACK_PLACEMENT)
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y
@@ -211,12 +209,10 @@ impl Frame {
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
-            self.nodes.iter().zip(self.params.iter()).all(|(node, params)| {
+            self.nodes.iter().zip(self.params.iter()).enumerate().all(|(row, (node, params))| {
                 node.is_none_or(|node| {
                     !params.free_placement
-                        && params.offset == Xy::new(Lu::ZERO, Lu::ZERO)
-                        && params.auto_margins == Xy::new([false; 2], [false; 2])
-                        && params.safe == Xy::new(false, false) && !params.safe_arrange
+                        && self.params.extensions(row).placement_within(crate::specializations::STACK_PLACEMENT)
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y

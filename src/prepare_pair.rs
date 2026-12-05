@@ -70,6 +70,7 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
         || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
         || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.fill_weight) || params.custom_size_rule()
+        || !params.extensions().sizing_within(crate::specializations::FIXED_CHILD)
     {
         return None;
     }
@@ -259,6 +260,7 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
         || !crate::arrangement::lineless(&params.children_layout)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
         || !F::finite(cross_size) || !F::finite(params.fill_weight)
+        || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD)
     {
         return None;
     }

@@ -41,6 +41,7 @@ mod child_walk;
 #[macro_use]
 mod solve;
 mod declarations;
+mod specializations;
 mod geometry;
 /// Greedy line breaking with a width per line (`GEOMETRY.md` §6).
 pub mod shaped_lines;

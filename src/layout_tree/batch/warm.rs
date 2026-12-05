@@ -104,7 +104,7 @@ impl Frame {
             return (slot.direct, slot.parent);
         }
         if kind == Kind::Final
-            && !style.custom_size_rule()
+            && self.params.extensions(node).sizing_within(crate::specializations::WARM_FINAL)
             && !matches!(style.children_layout, ChildrenLayout::Grid {
                 main_axis, columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), spacing_x: _, spacing_y: _, backfill: _, lanes: _ } if main_axis == axis)
             && !crate::grid_content::templated(*style, axis == Axis::Y)

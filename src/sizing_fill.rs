@@ -121,6 +121,7 @@ impl<I> WrappedFill<I> {
         &&& on_axis(self.child_style.size, cross) is Fill
         &&& !self.child_style.free_placement && !self.child_style.reframed() && no_bounds(self.child_style, cross)
         &&& !self.child_style.containment.avoids_corners()
+        &&& self.child_style.extensions().sizing_within(crate::specializations::LOCAL_FILL_CHILD)
         &&& crate::arrangement::lineless(&self.child_style.children_layout)
         &&& phase(self.child_flags, cross, Kind::Regular) == UNSOLVED
         &&& phase(self.child_flags, cross, Kind::Final) == UNSOLVED
@@ -143,7 +144,7 @@ pub(crate) open spec fn wrapped_fill_at<A: RecordModel + ?Sized>(tree: &A, child
     // A turned leaf reads its parent on its other axis: not this shortcut.
     // A corner-avoiding leaf's Final is capped (`sizing_finish::capped_extent`): not this shortcut.
     if !(on_axis(params.size, cross) is Fill) || params.free_placement || params.reframed() || !no_bounds(params, cross)
-        || params.containment.avoids_corners()
+        || params.containment.avoids_corners() || !params.extensions().sizing_within(crate::specializations::LOCAL_FILL_CHILD)
         || !crate::arrangement::lineless(&params.children_layout)
         || (tree.order().first)(child).is_some()
         || phase(data.flags, cross, Kind::Regular) != UNSOLVED || phase(data.flags, cross, Kind::Final) != UNSOLVED
@@ -241,7 +242,7 @@ pub(crate) proof fn wrapped_fill_matches_declared_scalar<A: sizing_finish::Finis
 pub(crate) fn wrapped<A: sizing_pass::Access + ?Sized>(tree: &mut A, child: A::Id, cross: Axis) -> bool {
     let params = tree.params(child);
     if !matches!(params.size.component(cross), Size::Fill) || params.free_placement || params.reframed()
-        || params.containment.avoids_corners()
+        || params.containment.avoids_corners() || !params.extensions().sizing_within(crate::specializations::LOCAL_FILL_CHILD)
         || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
         || !crate::arrangement::lineless(&params.children_layout)
         || tree.first(child).is_some()
@@ -333,7 +334,7 @@ fn grid<A: Access + ?Sized>(tree: &mut A, node: A::Id, spacing: Xy<Lu>) -> bool 
         next = following(tree, node, child);
         if tree.params(child).disabled { continue; }
         let params = tree.params(child);
-        if params.free_placement || params.reframed() || !matches!(params.size.x, Size::Fill) || !matches!(params.size.y, Size::Fill)
+        if params.free_placement || params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) || !matches!(params.size.x, Size::Fill) || !matches!(params.size.y, Size::Fill)
             || params.min_size.x.is_some() || params.min_size.y.is_some()
             || params.max_size.x.is_some() || params.max_size.y.is_some()
             || !crate::arrangement::lineless(&params.children_layout)
@@ -386,7 +387,7 @@ struct LocalChild<I> {
 fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Axis) -> Option<LocalChild<A::Id>> {
     let params = tree.params(node);
     if params.disabled || params.free_placement || params.reframed() || !A::Float::finite(params.fill_weight) || params.custom_size_rule()
-        || params.containment.avoids_corners()
+        || params.containment.avoids_corners() || !params.extensions().sizing_within(crate::specializations::LOCAL_SHARE_CHILD)
         || !crate::arrangement::lineless(&params.children_layout)
     {
         return None;
@@ -649,7 +650,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
         if tree.params(child).disabled { continue; }
         let params = tree.params(child);
         let flags = tree.record(child).flags;
-        if params.free_placement || params.reframed() || !matches!(params.size.component(axis), Size::Fill)
+        if params.free_placement || params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) || !matches!(params.size.component(axis), Size::Fill)
             || flags.0 & (NodeFlags::DESCENDANTS_NEED_SOLVE | NodeFlags::WRAP_CONTAINER) != 0
             || matches!(tree.params(child).children_layout,
                 ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_), main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } if main_axis.index() == axis.index())
