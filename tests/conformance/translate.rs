@@ -339,7 +339,10 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
 
     // The node's own container behavior.
     let text = xml.first_element_child().is_none().then(|| xml.text()).flatten().map(str::trim);
-    let display = style.keyword("display", "flex");
+    // `flow-root` is a block container that starts a formatting context of
+    // its own (`BlockFlow::own_context`).
+    let flow_root = style.keyword("display", "flex") == "flow-root";
+    let display = if flow_root { "block" } else { style.keyword("display", "flex") };
     let mut own_flex_main = None;
     let mut own_justify_content = ("normal", false);
     let mut own_align = Align::Stretch;
@@ -995,6 +998,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     };
     if own_flex_main.is_none() && display == "block" {
         flow.container(&node);
+        if flow_root { flow.own_context(&node); }
     }
     flow.auto_margins(&node, if absolute { [false, false] } else { [left_auto, right_auto] });
     let child_context = match (own_flex_main, display) {

@@ -55,11 +55,12 @@ fn margins_collapse_between_siblings_and_through_an_empty_box() {
 }
 
 /// A box that is a formatting context of its own, empty or not, keeps its
-/// margins apart: an empty flex container (not marked a block container) and
-/// an empty scroll container both separate the margins around them.
+/// margins apart: an empty flex container (not marked a block container), an
+/// empty scroll container and an empty `flow-root` (`BlockFlow::own_context`)
+/// all separate the margins around them.
 #[test]
 fn a_formatting_context_of_its_own_does_not_let_margins_through() {
-    for scrolls in [false, true] {
+    for (scrolls, flow_root) in [(false, false), (true, false), (false, true)] {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::Fill, Size::FitContent), children_layout: column(), ..LayoutParams::DEFAULT }).unwrap();
@@ -73,14 +74,15 @@ fn a_formatting_context_of_its_own_does_not_let_margins_through() {
         let after = tree.add_node(&root, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(5))), margin: Xy::new(edges(Lu::ZERO, Lu::ZERO), edges(Lu::px(10), Lu::ZERO)), ..LayoutParams::DEFAULT }).unwrap();
         let mut flow = BlockFlow::new();
         flow.container(&root);
-        // Marked a block container only as a scroll container: without the
-        // mark it stands for a flex container.
-        if scrolls { flow.container(&empty); }
+        // Marked a block container only as a scroll container or a
+        // `flow-root`: without the mark it stands for a flex container.
+        if scrolls || flow_root { flow.container(&empty); }
+        if flow_root { flow.own_context(&empty); }
         flow.lower(&mut tree).unwrap();
         tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
         // 10 above it, then its bottom 10 and the next top 10 meet: 10.
-        assert_eq!(tree.layout(&empty).unwrap().y, [Lu::px(10), Lu::px(10)], "scrolls {scrolls}");
-        assert_eq!(tree.layout(&after).unwrap().y, [Lu::px(20), Lu::px(25)], "scrolls {scrolls}");
+        assert_eq!(tree.layout(&empty).unwrap().y, [Lu::px(10), Lu::px(10)], "scrolls {scrolls}, flow-root {flow_root}");
+        assert_eq!(tree.layout(&after).unwrap().y, [Lu::px(20), Lu::px(25)], "scrolls {scrolls}, flow-root {flow_root}");
     }
 }
 

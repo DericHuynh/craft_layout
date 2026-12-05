@@ -39,6 +39,9 @@ pub struct BlockFlow {
     containers: Vec<NodeId>,
     /// Items with `auto` inline margins: left, right (physical sides).
     autos: Vec<(NodeId, [bool; 2])>,
+    /// Boxes that start a block formatting context of their own besides
+    /// scroll containers (`display: flow-root`).
+    contexts: Vec<NodeId>,
 }
 
 impl BlockFlow {
@@ -50,6 +53,13 @@ impl BlockFlow {
     /// must arrange its children as a column (`Stack` along Y, no gap).
     pub fn container(&mut self, node: &NodeId) {
         self.containers.push(node.clone());
+    }
+
+    /// `node` starts a block formatting context of its own (CSS 2.2 §9.4.1,
+    /// `display: flow-root`): its margins collapse with its siblings' but
+    /// neither with its children's nor through itself.
+    pub fn own_context(&mut self, node: &NodeId) {
+        self.contexts.push(node.clone());
     }
 
     /// `node`, a block item, has `auto` margins on its left and right sides
@@ -81,6 +91,7 @@ impl BlockFlow {
             }
         };
         let is_container = |node: &NodeId| self.containers.iter().any(|c| c == node);
+        let starts_context = |node: &NodeId, params: &LayoutParams| own_context(params) || self.contexts.iter().any(|c| c == node);
         // The margins passing out of each lowered container, by its id.
         let mut outgoing: BTreeMap<usize, BlockMargins> = BTreeMap::new();
         let index_of = |node: &NodeId| self.containers.iter().position(|c| c == node);
@@ -92,7 +103,7 @@ impl BlockFlow {
             // with nothing of its own between them and its children.
             // A box that starts a block formatting context of its own (a
             // scroll container) keeps its children's margins inside.
-            let adjoins = block_item && can_collapse(&params) && !own_context(&params);
+            let adjoins = block_item && can_collapse(&params) && !starts_context(container, &params);
             let mut flow = Flow::new(
                 adjoins && params.padding.y[0] == Lu::ZERO,
                 adjoins && params.padding.y[1] == Lu::ZERO && params.size.y == Size::FitContent && zero_minimum(&params),
@@ -115,7 +126,7 @@ impl BlockFlow {
                     // Only a block box collapses through; a flex or grid
                     // container is a formatting context of its own, empty
                     // or not.
-                    is_container(child) && through_candidate(&child_params, nested, in_flow),
+                    is_container(child) && !starts_context(child, &child_params) && through_candidate(&child_params, nested, in_flow),
                     !in_flow,
                     nested,
                 );
