@@ -1,0 +1,15 @@
+<test name="block_percent_width_child_overflow__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div display="block" direction="ltr" position="absolute">
+      <div display="block" direction="ltr" position="relative" width="80px" height="10px"/>
+      <div display="block" direction="ltr" position="relative" width="150%" height="10px"/>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="80" height="20">
+      <node x="0" y="0" width="80" height="10"/>
+      <node x="0" y="10" width="120" height="10"/>
+    </node>
+  </expectations>
+</test>

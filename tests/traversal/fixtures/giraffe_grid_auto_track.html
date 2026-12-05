@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized grid with one auto column: a label and a paragraph.
+  </title>
+</head>
+<body>
+
+<!-- Grid items stretch in their track; the track's size comes from the items' max-content in Blink. -->
+<div id="test-root" style="display: grid; grid-template-columns: auto;">
+  <div>HHHHH</div>
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column: a 100px box and a child 50% wide holding 80px of text.
+  </title>
+</head>
+<body>
+
+<!-- CSS sizes the column treating the percentage as auto, then resolves it against the result. -->
+<div id="test-root" style="flex-direction: column; align-items: start;">
+  <div style="width: 100px; height: 10px;"></div>
+  <div style="width: 50%;">HHHHHHHH</div>
+</div>
+
+</body>
+</html>

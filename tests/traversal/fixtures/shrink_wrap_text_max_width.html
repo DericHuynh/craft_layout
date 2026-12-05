@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized box capped at 75px holding three 30px words.
+  </title>
+</head>
+<body>
+
+<!-- The lines are 60px wide; CSS's shrink-to-fit width is the cap, not the widest line. -->
+<div id="test-root" style="display: block; max-width: 75px;">HHH&#8203;HHH&#8203;HHH</div>
+
+</body>
+</html>

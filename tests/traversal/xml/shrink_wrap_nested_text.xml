@@ -1,0 +1,15 @@
+<test name="shrink_wrap_nested_text__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute" max-width="75px">
+      <text direction="ltr" position="relative">
+        HHH​HHH​HHH
+      </text>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="75" height="20">
+      <node x="0" y="0" width="75" height="20"/>
+    </node>
+  </expectations>
+</test>

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized grid with two 1fr columns holding 30px and 60px of text.
+  </title>
+</head>
+<body>
+
+<!-- fr tracks in an indefinite grid take the largest max-content per fr: both 60px. -->
+<div id="test-root" style="display: grid; grid-template-columns: 1fr 1fr;">
+  <div>HHH</div>
+  <div>HHHHHH</div>
+</div>
+
+</body>
+</html>

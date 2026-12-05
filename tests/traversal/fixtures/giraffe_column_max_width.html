@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column capped at 90px: a label and a stretched paragraph.
+  </title>
+</head>
+<body>
+
+<!-- Blink clamps the paragraph's max-content to the cap; the graph's column is the label's width, under the cap. -->
+<div id="test-root" style="flex-direction: column; max-width: 90px;">
+  <div>HHHHH</div>
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

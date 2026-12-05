@@ -45,6 +45,11 @@ path = "tests/conformance/main.rs"
 harness = false
 
 [[test]]
+name = "traversal"
+path = "tests/traversal/main.rs"
+harness = false
+
+[[test]]
 name = "incremental_fuzz"
 
 [[bench]]

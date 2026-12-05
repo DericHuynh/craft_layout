@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized grid with two auto columns and rows: a 60x40 box and a stretched box with aspect-ratio 1 in the same row.
+  </title>
+</head>
+<body>
+
+<!-- css-grid §12.1: columns are sized, then rows, then columns again if a contribution changed with the rows. The ratio box's width is known only after its row. -->
+<div id="test-root" style="display: grid; grid-template-columns: auto auto;">
+  <div style="width: 60px; height: 40px;"></div>
+  <div style="aspect-ratio: 1;"></div>
+</div>
+
+</body>
+</html>

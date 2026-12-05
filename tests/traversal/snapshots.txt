@@ -1,0 +1,221 @@
+# Craft's layout of each traversal fixture (tests/traversal), with Chrome's
+# rectangle beside any that differs. Rewrite with
+# `cargo test --test traversal -- --update` after reviewing the change.
+
+block_percent_width_child_overflow: same as chrome
+  root: 0 0 80x20
+  root.0: 0 0 80x10
+  root.1: 0 10 120x10
+
+block_percent_width_content_wider: differs from chrome
+  root: 0 0 60x30  (chrome 0 0 120x20)
+  root.0: 0 0 60x10
+  root.1: 0 10 60x20  (chrome 0 10 120x10)
+
+column_paragraph_height_from_stretch: differs from chrome
+  root: 0 0 60x30  (chrome 0 0 120x20)
+  root.0: 0 0 60x30  (chrome 0 0 120x20)
+  root.0.0: 0 0 60x10
+  root.0.1: 0 10 60x20  (chrome 0 10 120x10)
+
+column_wrap_container_width: same as chrome
+  root: 0 0 90x100
+  root.0: 0 0 30x60
+  root.1: 30 0 30x60
+  root.2: 60 0 30x60
+
+column_wrap_text_items: differs from chrome
+  root: 0 0 40x30
+  root.0: 0 0 0x10  (chrome 0 0 40x10)
+  root.1: 0 10 0x10  (chrome 0 10 40x10)
+  root.2: 0 20 0x10  (chrome 0 20 40x10)
+
+flex_column_min_content: same as chrome
+  root: 0 0 50x20
+  root.0: 0 0 50x10
+  root.1: 0 10 50x10
+
+flex_row_min_content: same as chrome
+  root: 0 0 40x20
+  root.0: 0 0 20x20
+  root.1: 20 0 20x20
+
+giraffe_block_paragraph: same as chrome
+  root: 0 0 120x20
+  root.0: 0 0 120x10
+  root.1: 0 10 120x10
+
+giraffe_column_align_start: same as chrome
+  root: 0 0 120x20
+  root.0: 0 0 50x10
+  root.1: 0 10 120x10
+
+giraffe_column_label_wider: same as chrome
+  root: 0 0 150x20
+  root.0: 0 0 150x10
+  root.1: 0 10 150x10
+
+giraffe_column_max_width: same as chrome
+  root: 0 0 90x30
+  root.0: 0 0 90x10
+  root.1: 0 10 90x20
+
+giraffe_column_min_content: differs from chrome
+  root: 0 0 120x20  (chrome 0 0 80x30)
+  root.0: 0 0 120x10  (chrome 0 0 80x10)
+  root.1: 0 10 120x10  (chrome 0 10 80x20)
+
+giraffe_column_stretched_paragraph: same as chrome
+  root: 0 0 120x20
+  root.0: 0 0 120x10
+  root.1: 0 10 120x10
+
+giraffe_full: differs from chrome
+  root: 0 0 240x180  (chrome 0 0 240x70)
+  root.0: 0 0 0x10  (chrome 0 0 240x10)
+  root.1: 0 10 0x120  (chrome 0 10 240x10)
+  root.2: 0 130 240x50  (chrome 0 20 240x50)
+
+giraffe_grid_auto_track: same as chrome
+  root: 0 0 120x20
+  root.0: 0 0 120x10
+  root.1: 0 10 120x10
+
+giraffe_nested_columns: same as chrome
+  root: 0 0 120x30
+  root.0: 0 0 120x20
+  root.0.0: 0 0 120x10
+  root.0.1: 0 10 120x10
+  root.1: 0 20 30x10
+
+giraffe_paragraph_padding: same as chrome
+  root: 0 0 140x40
+  root.0: 0 0 140x10
+  root.1: 0 10 140x30
+
+giraffe_ratio_height_from_label: differs from chrome
+  root: 0 0 100x60
+  root.0: 0 0 0x10  (chrome 0 0 100x10)
+  root.1: 0 10 100x50
+
+giraffe_ratio_stretched_in_column: same as chrome
+  root: 0 0 60x60
+  root.0: 0 0 60x30
+  root.1: 0 30 60x30
+
+giraffe_ratio_stretched_in_row: same as chrome
+  root: 0 0 30x60
+  root.0: 0 0 30x60
+  root.1: 30 0 0x60
+
+giraffe_row_growing_text: same as chrome
+  root: 0 0 170x20
+  root.0: 0 0 50x20
+  root.1: 50 0 120x20
+
+grid_fr_in_fit_content: same as chrome
+  root: 0 0 120x10
+  root.0: 0 0 60x10
+  root.1: 60 0 60x10
+
+grid_ratio_second_column_pass: differs from chrome
+  root: 0 0 60x40  (chrome 0 0 100x40)
+  root.0: 0 0 60x40
+  root.1: 60 0 0x0  (chrome 60 0 40x40)
+
+grid_spanning_paragraph: same as chrome
+  root: 0 0 120x20
+  root.0: 0 0 65x10
+  root.1: 65 0 55x10
+  root.2: 0 10 120x10
+
+grid_text_second_row_pass: same as chrome
+  root: 0 0 100x40
+  root.0: 0 0 70x30
+  root.1: 70 0 30x10
+  root.2: 0 30 70x10
+
+percent_flex_basis_in_fit_content: same as chrome
+  root: 0 0 100x10
+  root.0: 0 0 60x10
+  root.1: 60 0 40x10
+
+percent_height_in_auto_block: same as chrome
+  root: 0 0 100x50
+  root.0: 0 0 100x10
+  root.1: 0 10 100x40
+
+percent_height_in_flexed_item: same as chrome
+  root: 0 0 100x200
+  root.0: 0 0 100x160
+  root.0.0: 0 0 100x80
+  root.1: 0 160 100x40
+
+percent_height_in_stretched_item: same as chrome
+  root: 0 0 70x100
+  root.0: 0 0 30x100
+  root.1: 30 0 40x100
+  root.1.0: 0 0 20x50
+
+percent_margin_in_fit_content: unsupported: margin-left=Percent(Lu(16384))
+
+percent_padding_in_fit_content: unsupported: padding-left=Percent(Lu(32768))
+
+percent_tracks_in_fit_content: same as chrome
+  root: 0 0 80x10
+  root.0: 0 0 40x10
+  root.1: 40 0 40x10
+
+percent_width_content_wider: differs from chrome
+  root: 0 0 60x70  (chrome 0 0 120x30)
+  root.0: 0 0 60x10
+  root.1: 0 10 30x60  (chrome 0 10 60x20)
+
+percent_width_full_content_wider: differs from chrome
+  root: 0 0 60x30  (chrome 0 0 120x20)
+  root.0: 0 0 60x10
+  root.1: 0 10 60x20  (chrome 0 10 120x10)
+
+percent_width_in_fit_content: same as chrome
+  root: 0 0 100x20
+  root.0: 0 0 100x10
+  root.1: 0 10 50x10
+
+percent_width_in_stretched_column_item: same as chrome
+  root: 0 0 100x20
+  root.0: 0 0 100x10
+  root.1: 0 10 100x10
+  root.1.0: 0 0 50x10
+
+percent_width_overflow: same as chrome
+  root: 0 0 100x20
+  root.0: 0 0 100x10
+  root.1: 0 10 150x10
+
+ratio_in_row_definite_height: same as chrome
+  root: 0 0 120x50
+  root.0: 0 0 100x50
+  root.1: 100 0 20x50
+
+ratio_percent_width_in_fit_content: same as chrome
+  root: 0 0 80x50
+  root.0: 0 0 80x10
+  root.1: 0 10 80x40
+
+shrink_wrap_nested_text: same as chrome
+  root: 0 0 75x20
+  root.0: 0 0 75x20
+
+shrink_wrap_row_wrap: same as chrome
+  root: 0 0 100x30
+  root.0: 0 0 60x10
+  root.1: 0 10 60x10
+  root.2: 0 20 60x10
+
+shrink_wrap_text_max_width: same as chrome
+  root: 0 0 75x20
+
+wrap_row_text_line_heights: same as chrome
+  root: 0 0 100x20
+  root.0: 0 0 100x10
+  root.1: 0 10 100x10

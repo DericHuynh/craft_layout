@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    Two content-sized columns, the inner one holding a label and a stretched paragraph.
+  </title>
+</head>
+<body>
+
+<!-- The sideways read passes through two content-sized boxes. -->
+<div id="test-root" style="flex-direction: column;">
+  <div style="flex-direction: column;">
+    <div>HHHHH</div>
+    <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+  </div>
+  <div style="width: 30px; height: 10px;"></div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,17 @@
+<test name="giraffe_row_growing_text__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute">
+      <div direction="ltr" position="relative" width="50px" height="20px"/>
+      <text direction="ltr" position="relative" flex-grow="1" flex-basis="0%">
+        HH​HH​HH​HH​HH​HH
+      </text>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="170" height="20">
+      <node x="0" y="0" width="50" height="20"/>
+      <node x="50" y="0" width="120" height="20"/>
+    </node>
+  </expectations>
+</test>

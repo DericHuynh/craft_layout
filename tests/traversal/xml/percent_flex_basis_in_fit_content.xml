@@ -1,0 +1,17 @@
+<test name="percent_flex_basis_in_fit_content__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute">
+      <text direction="ltr" position="relative" flex-basis="50%">
+        HHHHHH
+      </text>
+      <div direction="ltr" position="relative" width="40px" height="10px"/>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="100" height="10">
+      <node x="0" y="0" width="60" height="10"/>
+      <node x="60" y="0" width="40" height="10"/>
+    </node>
+  </expectations>
+</test>

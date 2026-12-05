@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A min-content column of two text items: two 20px words, then one 50px word.
+  </title>
+</head>
+<body>
+
+<!-- A column's min-content width is the largest item min-content. -->
+<div id="test-root" style="flex-direction: column; width: min-content;">
+  <div>HH&#8203;HH</div>
+  <div>HHHHH</div>
+</div>
+
+</body>
+</html>

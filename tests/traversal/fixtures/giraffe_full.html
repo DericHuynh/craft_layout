@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    The giraffe: a content-sized column with a label, a stretched paragraph and a box 50px high with aspect-ratio 2.
+  </title>
+</head>
+<body>
+
+<!-- The paragraph fills the width the label and the ratio box give; Blink widens the column to the paragraph's max-content. -->
+<div id="test-root" style="flex-direction: column;">
+  <div>HHHHHHHH</div>
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+  <div style="height: 50px; aspect-ratio: 2;"></div>
+</div>
+
+</body>
+</html>

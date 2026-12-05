@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column: a one-word label and a stretched paragraph.
+  </title>
+</head>
+<body>
+
+<!-- The paragraph's width reads the column's, which reads the paragraph's. Blink sizes the column to the paragraph's unwrapped max-content; the graph gives the paragraph the width the label gives the column, and wraps it there. -->
+<div id="test-root" style="flex-direction: column;">
+  <div>HHHHH</div>
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

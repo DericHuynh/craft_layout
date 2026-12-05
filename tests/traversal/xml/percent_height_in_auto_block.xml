@@ -1,0 +1,17 @@
+<test name="percent_height_in_auto_block__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div display="block" direction="ltr" position="absolute" width="100px">
+      <text display="block" direction="ltr" position="relative" height="50%">
+        HH
+      </text>
+      <div display="block" direction="ltr" position="relative" height="40px"/>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="100" height="50">
+      <node x="0" y="0" width="100" height="10"/>
+      <node x="0" y="10" width="100" height="40"/>
+    </node>
+  </expectations>
+</test>

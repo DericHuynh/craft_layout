@@ -1,0 +1,23 @@
+<test name="grid_spanning_paragraph__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div display="grid" direction="ltr" position="absolute" grid-template-columns="auto auto">
+      <text direction="ltr" position="relative">
+        HHHH
+      </text>
+      <text direction="ltr" position="relative">
+        HHH
+      </text>
+      <text direction="ltr" position="relative" grid-column-start="span 2">
+        HH​HH​HH​HH​HH​HH
+      </text>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="120" height="20" resolved-rows="10px 10px" resolved-columns="65px 55px">
+      <node x="0" y="0" width="65" height="10"/>
+      <node x="65" y="0" width="55" height="10"/>
+      <node x="0" y="10" width="120" height="10"/>
+    </node>
+  </expectations>
+</test>

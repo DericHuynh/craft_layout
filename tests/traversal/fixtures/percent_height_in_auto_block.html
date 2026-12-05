@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A block of auto height: a child 50% high and a 40px sibling.
+  </title>
+</head>
+<body>
+
+<!-- A percentage of an indefinite height is auto in CSS. -->
+<div id="test-root" style="display: block; width: 100px;">
+  <div style="display: block; height: 50%;">HH</div>
+  <div style="display: block; height: 40px;"></div>
+</div>
+
+</body>
+</html>

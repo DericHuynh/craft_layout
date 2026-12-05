@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A grid 100px wide with two auto columns: a long paragraph and a 30px box, then a second row.
+  </title>
+</head>
+<body>
+
+<!-- The paragraph's height depends on its column's width, which is known after column sizing: rows read columns. -->
+<div id="test-root" style="display: grid; width: 100px; grid-template-columns: auto auto;">
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+  <div style="width: 30px; height: 10px;"></div>
+  <div style="height: 10px;"></div>
+</div>
+
+</body>
+</html>

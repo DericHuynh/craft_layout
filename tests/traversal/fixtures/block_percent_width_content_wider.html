@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A shrink-to-fit block: a 60px block and a block 100% wide holding a 120px paragraph.
+  </title>
+</head>
+<body>
+
+<!-- As percent_width_full_content_wider, in block flow. -->
+<div id="test-root" style="display: block;">
+  <div style="display: block; width: 60px; height: 10px;"></div>
+  <div style="display: block; width: 100%;">HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

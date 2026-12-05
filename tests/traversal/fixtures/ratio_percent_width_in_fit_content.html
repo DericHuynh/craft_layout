@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column: an 80px box and a child 100% wide with aspect-ratio 2.
+  </title>
+</head>
+<body>
+
+<!-- The percentage is cyclic while sizing the column (the child contributes as auto, nothing), then resolves: 80 wide, 40 high. -->
+<div id="test-root" style="flex-direction: column; align-items: start;">
+  <div style="width: 80px; height: 10px;"></div>
+  <div style="width: 100%; aspect-ratio: 2;"></div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column that wraps at 100px: three 30x60 items.
+  </title>
+</head>
+<body>
+
+<!-- Each item takes a column of its own. Blink's intrinsic width of a column-wrap container counts one column. -->
+<div id="test-root" style="flex-direction: column; flex-wrap: wrap; height: 100px;">
+  <div style="width: 30px; height: 60px;"></div>
+  <div style="width: 30px; height: 60px;"></div>
+  <div style="width: 30px; height: 60px;"></div>
+</div>
+
+</body>
+</html>

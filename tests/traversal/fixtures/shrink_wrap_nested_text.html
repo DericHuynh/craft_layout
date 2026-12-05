@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized row capped at 75px holding a text item of three 30px words.
+  </title>
+</head>
+<body>
+
+<!-- As shrink_wrap_text_max_width, through a flex item. -->
+<div id="test-root" style="max-width: 75px;">
+  <div>HHH&#8203;HHH&#8203;HHH</div>
+</div>
+
+</body>
+</html>

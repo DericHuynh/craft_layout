@@ -1,0 +1,15 @@
+<test name="giraffe_ratio_stretched_in_row__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute">
+      <div direction="ltr" position="relative" width="30px" height="60px"/>
+      <div direction="ltr" position="relative" aspect-ratio="1"/>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="30" height="60">
+      <node x="0" y="0" width="30" height="60"/>
+      <node x="30" y="0" width="0" height="60"/>
+    </node>
+  </expectations>
+</test>

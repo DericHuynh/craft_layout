@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column: a 100px box and a stretched item holding a child 50% wide.
+  </title>
+</head>
+<body>
+
+<!-- The stretched item's width is the column's, from its sibling; the child's percentage resolves against it. -->
+<div id="test-root" style="flex-direction: column;">
+  <div style="width: 100px; height: 10px;"></div>
+  <div>
+    <div style="width: 50%; height: 10px;"></div>
+  </div>
+</div>
+
+</body>
+</html>

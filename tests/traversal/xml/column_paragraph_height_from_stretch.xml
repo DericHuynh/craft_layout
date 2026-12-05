@@ -1,0 +1,21 @@
+<test name="column_paragraph_height_from_stretch__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute">
+      <div direction="ltr" position="relative" flex-direction="column">
+        <div direction="ltr" position="relative" width="60px" height="10px"/>
+        <text direction="ltr" position="relative" width="100%">
+          HH​HH​HH​HH​HH​HH
+        </text>
+      </div>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="120" height="20">
+      <node x="0" y="0" width="120" height="20">
+        <node x="0" y="0" width="60" height="10"/>
+        <node x="0" y="10" width="120" height="10"/>
+      </node>
+    </node>
+  </expectations>
+</test>

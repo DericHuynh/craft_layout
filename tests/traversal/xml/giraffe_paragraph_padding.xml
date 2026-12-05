@@ -1,0 +1,19 @@
+<test name="giraffe_paragraph_padding__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute" flex-direction="column">
+      <text direction="ltr" position="relative">
+        HHHHH
+      </text>
+      <text direction="ltr" position="relative" padding-top="10px" padding-left="10px" padding-bottom="10px" padding-right="10px">
+        HH​HH​HH​HH​HH​HH
+      </text>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="140" height="40">
+      <node x="0" y="0" width="140" height="10"/>
+      <node x="0" y="10" width="140" height="30"/>
+    </node>
+  </expectations>
+</test>

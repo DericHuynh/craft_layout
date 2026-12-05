@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column: a 60px box and a child 50% wide holding a 120px paragraph.
+  </title>
+</head>
+<body>
+
+<!-- CSS sizes the column with the percentage as auto (the paragraph's 120px), then resolves it: 60px, the paragraph wrapping. The graph's percentage reads the column the sibling sized. -->
+<div id="test-root" style="flex-direction: column; align-items: start;">
+  <div style="width: 60px; height: 10px;"></div>
+  <div style="width: 50%;">HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

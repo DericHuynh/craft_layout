@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized box whose child has 50% left padding and 40px of text.
+  </title>
+</head>
+<body>
+
+<!-- Percentage padding counts as zero for the intrinsic size, then resolves against it. -->
+<div id="test-root" style="flex-direction: column; align-items: start;">
+  <div style="padding-left: 50%;">HHHH</div>
+</div>
+
+</body>
+</html>

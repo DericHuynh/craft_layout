@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column: an 80px label and a box 50px high with aspect-ratio 2.
+  </title>
+</head>
+<body>
+
+<!-- The ratio transfers a definite height: both take its width from it. -->
+<div id="test-root" style="flex-direction: column;">
+  <div>HHHHHHHH</div>
+  <div style="height: 50px; aspect-ratio: 2;"></div>
+</div>
+
+</body>
+</html>

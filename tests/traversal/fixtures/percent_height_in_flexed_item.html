@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A 200px column: a growing item holding a child 50% high.
+  </title>
+</head>
+<body>
+
+<!-- css-flexbox §9.8: the item's flexed height is definite, so the percentage resolves. -->
+<div id="test-root" style="flex-direction: column; height: 200px; width: 100px;">
+  <div style="flex: 1; flex-direction: column;">
+    <div style="height: 50%;"></div>
+  </div>
+  <div style="height: 40px;"></div>
+</div>
+
+</body>
+</html>

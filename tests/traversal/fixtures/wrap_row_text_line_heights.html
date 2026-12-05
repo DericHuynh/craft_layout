@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A wrapping row 100px wide: two growing paragraphs that wrap within their lines.
+  </title>
+</head>
+<body>
+
+<!-- Each item's height depends on the width its line gives it, which depends on the items in the line. -->
+<div id="test-root" style="flex-wrap: wrap; width: 100px;">
+  <div style="flex: 1 1 60px;">HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+  <div style="flex: 1 1 60px;">HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

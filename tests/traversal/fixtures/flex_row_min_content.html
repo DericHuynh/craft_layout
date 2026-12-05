@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A min-content row of two text items, each two 20px words.
+  </title>
+</head>
+<body>
+
+<!-- A row's min-content is the sum of its items' min-content contributions (css-flexbox §9.9.1), not the largest. -->
+<div id="test-root" style="width: min-content;">
+  <div>HH&#8203;HH</div>
+  <div>HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

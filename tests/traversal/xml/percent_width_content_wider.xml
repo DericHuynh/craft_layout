@@ -1,0 +1,17 @@
+<test name="percent_width_content_wider__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div direction="ltr" position="absolute" flex-direction="column" align-items="start">
+      <div direction="ltr" position="relative" width="60px" height="10px"/>
+      <text direction="ltr" position="relative" width="50%">
+        HH​HH​HH​HH​HH​HH
+      </text>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="120" height="30">
+      <node x="0" y="0" width="60" height="10"/>
+      <node x="0" y="10" width="60" height="20"/>
+    </node>
+  </expectations>
+</test>

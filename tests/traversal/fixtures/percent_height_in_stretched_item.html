@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized row: a 30x100 box and a stretched item holding a child 50% high.
+  </title>
+</head>
+<body>
+
+<!-- css-flexbox §9.8: a stretched item's cross size is definite, so the child's percentage resolves against it after the line is sized. -->
+<div id="test-root">
+  <div style="width: 30px; height: 100px;"></div>
+  <div style="width: 40px;">
+    <div style="width: 20px; height: 50%;"></div>
+  </div>
+</div>
+
+</body>
+</html>

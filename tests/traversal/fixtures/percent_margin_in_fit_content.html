@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized box whose child has a 25% left margin and 40px of text.
+  </title>
+</head>
+<body>
+
+<!-- Percentage margins count as zero for the intrinsic size, then resolve against it. -->
+<div id="test-root" style="flex-direction: column; align-items: start;">
+  <div style="margin-left: 25%;">HHHH</div>
+</div>
+
+</body>
+</html>

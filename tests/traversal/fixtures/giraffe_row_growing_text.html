@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized row: a fixed box and a growing text item (flex: 1).
+  </title>
+</head>
+<body>
+
+<!-- A flex item's max-content contributes to its container in CSS whatever its grow factor. -->
+<div id="test-root">
+  <div style="width: 50px; height: 20px;"></div>
+  <div style="flex: 1;">HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

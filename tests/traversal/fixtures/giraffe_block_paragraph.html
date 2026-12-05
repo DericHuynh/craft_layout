@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A shrink-to-fit block: a one-word label block and a paragraph block.
+  </title>
+</head>
+<body>
+
+<!-- Block children fill their container's width. Blink's shrink-to-fit width is the largest max-content; the graph's is the label's, the paragraph filling it. -->
+<div id="test-root" style="display: block;">
+  <div style="display: block;">HHHHH</div>
+  <div style="display: block;">HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

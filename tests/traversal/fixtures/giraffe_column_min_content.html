@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A min-content column: an unbreakable label and a paragraph.
+  </title>
+</head>
+<body>
+
+<!-- min-content is the largest unbreakable piece in both models. -->
+<div id="test-root" style="flex-direction: column; width: min-content;">
+  <div>HHHHHHHH</div>
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

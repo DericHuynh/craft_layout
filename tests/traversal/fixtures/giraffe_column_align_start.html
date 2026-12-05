@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A content-sized column whose items do not stretch: a label and a paragraph.
+  </title>
+</head>
+<body>
+
+<!-- Without stretch nothing reads sideways: both size the column to the paragraph's max-content. -->
+<div id="test-root" style="flex-direction: column; align-items: start;">
+  <div>HHHHH</div>
+  <div>HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH&#8203;HH</div>
+</div>
+
+</body>
+</html>

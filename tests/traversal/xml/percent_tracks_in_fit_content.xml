@@ -1,0 +1,19 @@
+<test name="percent_tracks_in_fit_content__border_box_ltr" use-rounding="true">
+  <viewport width="max-content" height="max-content"/>
+  <input>
+    <div display="grid" direction="ltr" position="absolute" grid-template-columns="50% 50%">
+      <text direction="ltr" position="relative">
+        HHHHHH
+      </text>
+      <text direction="ltr" position="relative">
+        HH
+      </text>
+    </div>
+  </input>
+  <expectations>
+    <node x="0" y="0" width="80" height="10" resolved-rows="10px" resolved-columns="40px 40px">
+      <node x="0" y="0" width="40" height="10"/>
+      <node x="40" y="0" width="40" height="10"/>
+    </node>
+  </expectations>
+</test>

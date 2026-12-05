@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A row 50px high: a stretched box with aspect-ratio 2 and a 20px box.
+  </title>
+</head>
+<body>
+
+<!-- A definite container height lets the ratio transfer before the main axis is sized. -->
+<div id="test-root" style="height: 50px;">
+  <div style="aspect-ratio: 2;"></div>
+  <div style="width: 20px;"></div>
+</div>
+
+</body>
+</html>
