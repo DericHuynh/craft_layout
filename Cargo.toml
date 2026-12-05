@@ -50,6 +50,11 @@ path = "tests/traversal/main.rs"
 harness = false
 
 [[test]]
+name = "wpt"
+path = "tests/wpt/main.rs"
+harness = false
+
+[[test]]
 name = "incremental_fuzz"
 
 [[bench]]

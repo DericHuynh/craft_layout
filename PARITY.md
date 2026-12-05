@@ -61,6 +61,8 @@ Out of scope unless asked: `flex-wrap: balance` (116, a Chrome experiment, not i
 
 Each is a hypothesis until phase work reproduces Chrome's number exactly; only then is it stripped and listed.
 
+`tests/wpt` (2026-12-05) scores craft against web-platform-tests' check-layout tests, whose expected values are the authors' rather than a browser's: 2,196 of 15,798 cases pass, 492 fail, the rest need inline layout, writing modes, generated content or replaced elements (its README has the scoreboard).
+
 `tests/traversal` (2026-12-05) checks these against Chromium 156 directly: 43 hand-written fixtures of sideways and two-way dependencies, with craft's answers kept as snapshots beside Chrome's. Chrome now gives the wrapping half the CSS answer, as craft does. The ratio half in a row is where Chrome keeps a traversal artifact, which craft reproduces. Craft keeps the graph's answer for cyclic percentages, where CSS asks for Chrome's. The suite also found four likely defects (its README lists them).
 
 ## Record

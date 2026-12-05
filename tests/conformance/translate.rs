@@ -130,6 +130,22 @@ pub struct Built {
 
 type Result<T> = std::result::Result<T, String>;
 
+/// A text leaf's measurer: Taffy's convention, or with `breaks="spaces"`
+/// (web-platform-tests) its font size, line height and white space.
+fn text_of(style: &Style, text: &str) -> Result<AhemText> {
+    if style.get("breaks") != Some("spaces") {
+        return Ok(AhemText::new(text));
+    }
+    let glyph = style.number("font-size", Lu::px(10))?;
+    let line = style.number("line-height", glyph)?;
+    let nowrap = match style.keyword("white-space", "normal") {
+        "normal" => false,
+        "nowrap" => true,
+        other => return unsupported(format!("white-space={other}")),
+    };
+    Ok(AhemText::styled(text, glyph, line, nowrap))
+}
+
 fn unsupported<T>(what: impl Into<String>) -> Result<T> {
     Err(what.into())
 }
@@ -1086,6 +1102,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         };
     }
 
+    let measured = match text { Some(text) => Some(text_of(&style, text)?), None => None };
     let unread = style.unread();
     if !unread.is_empty() {
         return unsupported(unread.join(" "));
@@ -1093,7 +1110,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
 
     let params_of_node = params;
     let node: NodeId = match text {
-        Some(text) => (*tree.add_node_with_context(parent, params, AhemText::new(text)).map_err(|e| e.to_string())?).clone(),
+        Some(_) => (*tree.add_node_with_context(parent, params, measured.unwrap_or_else(|| AhemText::new(""))).map_err(|e| e.to_string())?).clone(),
         None => (*tree.add_node(parent, params).map_err(|e| e.to_string())?).clone(),
     };
     if own_flex_main.is_none() && display == "block" {
