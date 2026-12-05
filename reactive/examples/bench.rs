@@ -1,7 +1,11 @@
 //! The §21 workloads: `cargo run --release --example bench`
 //! (`BENCH=keyed` for the workloads whose names contain it).
 
-use craft_reactive::{root, Cx};
+use craft_reactive::{root, Cx, Model};
+
+/// An entry with fields, for the entry and `fields` workloads.
+#[derive(Model, Clone, PartialEq)]
+struct Row { label: String, score: u64 }
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -118,6 +122,105 @@ fn main() {
         time("filter_map: one entry changed + key reader", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
             black_box(cx[one]);
+        });
+    });
+    // One workload per collection method not timed above.
+    root(|cx| {
+        let rows = cx.keyed::<u32, u64>();
+        for k in 0..10_000 { cx.insert(rows, k, 0); }
+        let count = cx.derive(|cx| cx.len(rows));
+        time("remove + insert one key + len reader (per pair)", 1_000_000, || for i in 0..1_000_000u32 {
+            let k = i % 10_000;
+            cx.remove(rows, &k);
+            cx.insert(rows, k, i as u64);
+            black_box(cx[count]);
+        });
+        let keys = cx.derive(|cx| cx.keys(rows).count());
+        let _ = cx[keys];
+        time("keys reader, one value changed (keys not re-run)", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(rows, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[keys]);
+        });
+        let sum = cx.derive(|cx| cx.iter(rows).map(|(_, v)| *v).sum::<u64>());
+        time("iter over 10,000 re-run after one change", 10_000, || for i in 0..10_000u32 {
+            *cx.get_mut(rows, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[sum]);
+        });
+        let absent = cx.derive(|cx| cx.get(rows, &u32::MAX).copied());
+        let _ = cx[absent];
+        time("absent-key reader, other keys inserted and removed", 1_000_000, || for i in 0..1_000_000u32 {
+            let k = 10_000 + i % 1000;
+            cx.insert(rows, k, 1);
+            cx.remove(rows, &k);
+            black_box(cx[absent]);
+        });
+        time("absent key arrives and leaves, its reader re-runs", 1_000_000, || for i in 0..1_000_000u64 {
+            cx.insert(rows, u32::MAX, i);
+            black_box(cx[absent]);
+            cx.remove(rows, &u32::MAX);
+            black_box(cx[absent]);
+        });
+        let (_, mut since) = cx.changed_since(rows, 0);
+        time("changed_since after one change", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(rows, &(i % 10_000)).unwrap() += 1;
+            let (changed, now) = cx.changed_since(rows, since);
+            since = now;
+            black_box(changed);
+        });
+    });
+    root(|cx| {
+        let rows = cx.keyed::<u32, Row>();
+        for k in 0..10_000 { cx.insert(rows, k, Row { label: format!("row {k}"), score: 0 }); }
+        let scores: Vec<_> = (0..1000u32).map(|k| { let e = cx.entry(rows, k); cx.derive(move |cx| cx[e.score]) }).collect();
+        let labels: Vec<_> = (0..1000u32).map(|k| { let e = cx.entry(rows, k); cx.derive(move |cx| cx[e.label].len()) }).collect();
+        for (&s, &l) in scores.iter().zip(&labels) { black_box((cx[s], cx[l])); }
+        time("entry field write + its reader (label reader not re-run)", 1_000_000, || for i in 0..1_000_000u32 {
+            let k = i % 1000;
+            let e = cx.entry(rows, k);
+            cx[e.score] += 1;
+            black_box((cx[scores[k as usize]], cx[labels[k as usize]]));
+        });
+        time("fields: two fields of one entry at once", 1_000_000, || for i in 0..1_000_000u32 {
+            let k = i % 1000;
+            let e = cx.entry(rows, k);
+            { let RowMut { mut score, label } = cx.fields(e); *score += label.len() as u64; }
+            black_box(cx[scores[k as usize]]);
+        });
+    });
+    root(|cx| {
+        let chosen = cx.input(0u32);
+        let selected = cx.which(move |cx| cx[chosen]);
+        let rows: Vec<_> = (0..1000u32).map(|id| cx.derive(move |cx| selected.is(cx, &id))).collect();
+        for &r in &rows { black_box(cx[r]); }
+        time("which: move the selection among 1,000 rows", 1_000_000, || for i in 0..1_000_000u32 {
+            let (old, new) = (i % 1000, (i + 1) % 1000);
+            cx.transaction(|cx| cx[chosen] = new);
+            black_box((cx[rows[old as usize]], cx[rows[new as usize]]));
+        });
+    });
+    root(|cx| {
+        let at = cx.input(0u32);
+        let window = cx.project(move |cx, out| {
+            // A window of 1,000 keys moving through 2,000.
+            let n = cx[at];
+            out.remove(&((n + 1000) % 2000));
+            out.insert(n % 2000, n);
+        });
+        let newest = cx.derive(move |cx| cx.get(window, &(cx[at] % 2000)).copied());
+        time("project: insert one key, remove one (draft insert/remove)", 100_000, || for i in 1..=100_000u32 {
+            cx[at] = i;
+            black_box(cx[newest]);
+        });
+        let round = cx.input(0u32);
+        let refill = cx.project(move |cx, out| {
+            let r = cx[round];
+            out.clear();
+            for k in 0..100u32 { out.insert(k, r); }
+        });
+        let first = cx.derive(move |cx| cx.get(refill, &0).copied());
+        time("project: clear and refill 100 keys (per refill)", 100_000, || for i in 1..=100_000u32 {
+            cx[round] = i;
+            black_box(cx[first]);
         });
     });
         time("root setup and teardown (100 cells)", 10_000, || for _ in 0..10_000 {
