@@ -43,6 +43,48 @@ Empty boxes only, sized by CSS: the engines are compared on box layout, not on t
 
 Each comes at about 1,000 and about 10,000 boxes.
 
+## Verified fixtures
+
+The five synthetic workloads above, again across every case the test suites have verified craft lays out as Chrome does:
+- the Taffy fixtures in `tests/conformance/passing.txt`;
+- the web-platform-tests cases in `tests/wpt/passing.txt`;
+- the traversal fixtures (`tests/traversal`).
+
+```sh
+python3 benchmarks/chrome/fixtures.py target/chrome-fixtures             # cases: XML for craft, one HTML page of templates for Chrome
+taskset -c 4,5 node benchmarks/chrome/fixtures.mjs target/chrome-fixtures
+taskset -c 4 cargo bench --bench chrome_fixtures -- target/chrome-fixtures
+python3 benchmarks/chrome/fixtures_compare.py target/chrome-fixtures --markdown
+```
+
+**One description, two engines.** Each case is the translator's XML; Chrome gets the same tree as HTML, each attribute as an inline CSS property over Taffy's base stylesheet. Viewports are definite where the case's is, else 1,000,000 px wide, as craft's unbounded window.
+
+**Equal on the timed trees.** Both drivers record every box's rectangle on the tree they time. Chrome's are fractional, from `getBoundingClientRect`; craft runs without pixel rounding. `fixtures_compare.py` counts a case only when all of its rectangles agree within 0.05 px. A suite passing a case is not enough: its tolerance is wider, and its tree differs (rounded, or in the page's context).
+
+**What is timed.** As in the cold scenario above:
+- Chrome: a new copy of the case is attached (cloned from a `<template>` in the head, so the body holds nothing else); the forced layout's `Layout` trace events are timed, and its `UpdateLayoutTree` events separately as "with style".
+- craft: a new tree is built (untimed); its first `solve_layout_with_measure` is timed, dependency graph capture included.
+
+Both take the median of 15 runs after 2 warm-up runs.
+
+Recorded 2026-12-05 on the same machine, with Chromium 156.0.8078.79 and craft at the working tree on top of `319b8c6`. Times are medians per case in microseconds; ratios are geometric means over cases.
+
+| suite | cases | equal | boxes (median) | Chrome layout µs | with style | craft µs | Chrome layout / craft | with style / craft |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| conformance | 5,062 | 5,054 | 3 | 48.0 | 100.0 | 8.24 | 5.4× | 10.8× |
+| wpt | 2,236 | 2,211 | 4 | 46.0 | 99.0 | 10.27 | 4.8× | 9.9× |
+| traversal | 43 | 39 | 3 | 78.0 | 129.0 | 9.57 | 7.4× | 12.8× |
+| all | 7,341 | 7,304 | 3 | 48.0 | 99.0 | 8.73 | 5.2× | 10.6× |
+| 1–3 boxes | | 3,693 | 3 | 43.0 | 91.0 | 6.29 | 6.6× | 13.3× |
+| 4–7 boxes | | 3,030 | 5 | 50.0 | 103.0 | 11.04 | 4.5× | 9.1× |
+| 8–15 boxes | | 547 | 10 | 58.0 | 122.0 | 26.05 | 2.6× | 5.3× |
+| 16+ boxes | | 34 | 18 | 84.0 | 165.5 | 27.48 | 3.2× | 6.4× |
+
+The cases are small: most fixtures test one rule on a few boxes.
+- Chrome's first layout costs about 40 µs whatever the tree. That is a fixed cost of the document's layout pass.
+- craft's grows with the tree: about 2.5 µs a box at 10 boxes, against about 0.6 µs a box for the 1,000-box `list_1k` above. Capturing the dependency graph dominates on small trees.
+- The ratio therefore shrinks with size, and the synthetic workloads above measure the scale that matters for applications.
+
 ## Results
 
 Recorded 2026-12-01 on a Ryzen 7 5800H (Linux 7.3, performance governor), Chromium 156.0.8078.79 (Arch's package) and craft at the working tree of that day, built by `cargo bench` with the default profile (rustc 1.100 nightly). Medians, in microseconds.
