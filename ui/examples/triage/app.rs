@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | Words | `M`, `Prio`, `Stage`, `Duty`, `German` | messages, arguments, plurals, selects, terms, parts, `ALL`, translations, `language_pack!`, `messages_for!`, `Text::spans` |
 //! | Names | `#[name(..)]` | ids, groups, peers, containers, preferences, actions (`NamedAction`, `keymap`, `cx.enable`, `shortcut`, `run_action`) |
-//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, transactions, effects, `which` |
+//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, `fields`, transactions, effects, `which` |
 //! | Queries | `Tracker::insights` | `filter`, `sort_by`, `select`, `partition`, `count`, `sum`, `distinct`, `group_by`, `window`, `first`, `map`, `join`, `rows`, `family`, `filter_map`, `project`, `derive_in_place`, `writable`, `untracked` |
 //! | Server | `Server`, `Tracker::detail` | `resource`, `optimistic`, `action`, `loading`, `catch`, `task`, `enter`, `HostCell`, `Shared` |
 //! | Shell | `shell` | title bar, menu bar, sidebar, resizable panes, status bar, palette, toasts, window open/close requests |
@@ -424,15 +424,13 @@ impl<'b> Tracker<'b> {
         cx[issue.done] = true;
     }
 
-    /// Two fields of one issue written in turn, as one change: only these
-    /// two fields' readers run, once.
+    /// Two fields of one issue held mutably at once: the compiler checks
+    /// they are different fields, and only these two fields' readers run.
     fn mark_reviewed(self, cx: &mut Ctx, id: u32) {
         let issue = cx.entry(self.issues, id);
-        cx.transaction(|cx| {
-            cx[issue.stage] = Stage::Review;
-            let points = cx[issue.points].max(1);
-            cx[issue.points] = points;
-        });
+        let IssueMut { mut stage, mut points, .. } = cx.fields(issue);
+        *stage = Stage::Review;
+        *points = (*points).max(1);
     }
 
     fn delete(self, cx: &mut Ctx) {

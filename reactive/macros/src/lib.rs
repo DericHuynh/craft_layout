@@ -102,7 +102,8 @@ fn variants(data: &DataEnum, skip: impl Fn(&syn::Attribute) -> bool) -> Result<V
 /// A struct whose fields are cells of their own: a rule reading one field
 /// does not run for a change of another. `#[model]` marks a field whose
 /// type is a model too, so its own fields are cells as well. Makes
-/// `NameCells` (the handles).
+/// `NameCells` (the handles) and `NameMut` (every field borrowed mutably
+/// at once, for `Cx::fields`).
 #[proc_macro_derive(Model, attributes(model))]
 pub fn derive_model(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -124,8 +125,9 @@ fn model(input: &DeriveInput) -> Result<Tokens, Error> {
     }).collect::<Result<Vec<_>, Error>>()?;
     let (vis, name) = (&input.vis, &input.ident);
     let cells = format_ident!("{}Cells", name);
+    let muts = format_ident!("{}Mut", name);
     let path = reactive_path();
-    Ok(quote!(#path::__model_impl! { #vis #name : #cells { #(#fields),* } }))
+    Ok(quote!(#path::__model_impl! { #vis #name : #cells, #muts { #(#fields),* } }))
 }
 
 /// A public enum that can grow: `#[non_exhaustive]`, with exhaustive views

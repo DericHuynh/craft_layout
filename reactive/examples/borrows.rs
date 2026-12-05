@@ -22,7 +22,8 @@
 //! |---|---|
 //! | read several cells at once | `&cx[a]` and `&cx[b]` together |
 //! | write one cell | `cx[a] = ..`, `cx[a] += ..`, `&mut cx[a]` |
-//! | write two cells, or two fields | one after the other, or a transaction |
+//! | write two cells | one after the other, or a transaction |
+//! | write several fields of one model at once | `let AppMut { a, b, .. } = cx.fields(model);` |
 //! | use a value while writing another | read (clone) it first, then write |
 //! | write a model whole | `&mut cx[model]` (all its fields' readers run) |
 //! | write from a rule | not possible: a rule gets `&Cx`; use an effect or handler |
@@ -127,7 +128,25 @@ fn main() {
         // before the next, and each marks only its field's readers.
         cx[settings.enabled] = true;
         cx[settings.volume] += 0.25;
-        assert_eq!((cx[settings.enabled], cx[settings.volume]), (true, 0.5));
+        assert_eq!((cx[settings.enabled], cx[settings.volume]), (true, 1.0));
+
+        // Allowed: several fields at once with `cx.fields`, destructured as
+        // the model: each a `&mut` of its own, checked by the compiler as a
+        // struct's fields are. Only the fields written through are marked.
+        {
+            let SettingsMut { mut enabled, mut volume, name, .. } = cx.fields(settings);
+            *enabled = false;
+            *volume += name.len() as f32;
+        }
+        assert_eq!((cx[settings.enabled], cx[settings.volume]), (false, 4.0));
+
+        // Rejected: the same field twice, or `cx` while a field is lent.
+        //     let SettingsMut { mut volume, .. } = cx.fields(settings);
+        //     let (a, b) = (&mut *volume, &mut *volume);
+        // error[E0499]: cannot borrow `volume` as mutable more than once at a time
+        //     let SettingsMut { mut volume, .. } = cx.fields(settings);
+        //     *volume = cx[y] as f32;
+        // error[E0502]: cannot borrow `*cx` as immutable because it is also borrowed as mutable
 
         // Allowed: one value used to write another: read (a clone, for a
         // value that is not `Copy`) first, then write.

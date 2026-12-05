@@ -1,10 +1,15 @@
-//! The §21 workloads: `cargo run --release --example bench`.
+//! The §21 workloads: `cargo run --release --example bench`
+//! (`BENCH=keyed` for the workloads whose names contain it).
 
 use craft_reactive::{root, Cx};
 use std::hint::black_box;
 use std::time::Instant;
 
+/// `BENCH=<part of a name>` runs only the matching workloads' timed parts
+/// (their setup still runs), for profiling one at a time.
+#[inline(never)]
 fn time(name: &str, ops: u64, f: impl FnOnce()) {
+    if let Ok(only) = std::env::var("BENCH") && !name.contains(only.as_str()) { return; }
     let start = Instant::now();
     f();
     let ns = start.elapsed().as_nanos() as f64 / ops as f64;
@@ -27,6 +32,15 @@ fn main() {
         let derived: Vec<_> = inputs.iter().map(|&i| cx.derive(move |cx| cx[i] * 2)).collect();
         time("10,000 independent bindings: write all, read all", 10_000, || {
             for (k, &i) in inputs.iter().enumerate() { cx[i] = k as u64 + 1; }
+            for &d in &derived { black_box(cx[d]); }
+        });
+    });
+    root(|cx| {
+        // Past the caches: 200,000 inputs and as many derived cells.
+        let inputs: Vec<_> = (0..200_000u64).map(|i| cx.input(i)).collect();
+        let derived: Vec<_> = inputs.iter().map(|&i| cx.derive(move |cx| cx[i] * 2)).collect();
+        time("200,000 independent bindings: write all, read all", 200_000 * 5, || for round in 0..5 {
+            for (k, &i) in inputs.iter().enumerate() { cx[i] = k as u64 + round; }
             for &d in &derived { black_box(cx[d]); }
         });
     });
@@ -71,6 +85,8 @@ fn main() {
     root(|cx| {
         let rows = cx.keyed::<u32, u64>();
         time("keyed insertion", 100_000, || for k in 0..100_000 { cx.insert(rows, k, 0); });
+        // Filtered out (`BENCH`), the rows are still needed below.
+        if cx.get(rows, &0).is_none() { for k in 0..100_000 { cx.insert(rows, k, 0); } }
         let total = cx.fold(rows, |_, v| *v);
         let one = cx.derive(|cx| cx.get(rows, &500).copied());
         time("row mutation + fold + key reader", 1_000_000, || for i in 0..1_000_000u64 {

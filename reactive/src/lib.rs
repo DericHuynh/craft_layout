@@ -178,6 +178,7 @@ mod arena;
 mod cell;
 mod edges;
 mod scope;
+mod table;
 
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
@@ -210,10 +211,12 @@ pub use scope::{Child, HandlerId, Scope, Scoped};
 /// });
 /// ```
 ///
-/// It makes `AppCells` (the handles `cx.model` returns). Fields must not
-/// be zero-sized (each is named by its offset). A model's fields, nested ones counted one
-/// each, share 64 aspect bits; past 64 they share the last. A model is a
-/// struct with named fields and no generics:
+/// It makes `AppCells` (the handles `cx.model` returns) and `AppMut` (its
+/// fields borrowed mutably at once, [`Cx::fields`]). Fields must not be
+/// zero-sized (each is named by its offset). Each field is a range of the
+/// model's leaves (a nested model's fields counted one each), exact for
+/// any number of fields. A model is a struct with named fields and no
+/// generics:
 ///
 /// ```compile_fail
 /// #[derive(craft_reactive::Model)]
@@ -225,7 +228,7 @@ pub use craft_macros::Model;
 use alloc::boxed::Box;
 use core::future::Future;
 use core::task::{Context, Poll};
-use alloc::collections::BTreeMap;
+use alloc::collections::{btree_map, BTreeMap};
 use alloc::vec::Vec;
 use core::cell::{RefCell, UnsafeCell};
 use core::marker::PhantomData;
@@ -236,12 +239,55 @@ pub const ROUND_LIMIT: u32 = 64;
 
 type Invariant<'s> = PhantomData<fn(&'s ()) -> &'s ()>;
 
-/// Which parts of a value changed or were read: one bit per model field
-/// (§14). A whole value is every bit.
-pub type Aspects = u64;
+/// Which part of a value changed or was read (§14): a range of its
+/// leaves, `start..end`. A model's field is the range of its leaves (one
+/// for a plain field, its own fields' for a nested model), counted from
+/// the model's first; a whole value is every leaf. Ranges are exact for
+/// any model size: a write reaches the readers whose ranges meet its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Aspects { start: u32, end: u32 }
 
 /// Every aspect: the whole value.
-pub const ALL: Aspects = !0;
+pub const ALL: Aspects = Aspects { start: 0, end: u32::MAX };
+
+impl Aspects {
+    /// No aspect: nothing changed.
+    pub const NONE: Aspects = Aspects { start: 0, end: 0 };
+
+    /// Leaves `start..end`.
+    #[inline]
+    pub const fn range(start: u32, end: u32) -> Aspects { Aspects { start, end } }
+
+    /// Whether it holds no leaf.
+    #[inline]
+    pub const fn is_empty(self) -> bool { self.start >= self.end }
+
+    /// Whether the two share a leaf.
+    #[inline]
+    pub const fn meets(self, other: Aspects) -> bool {
+        self.start < other.end && other.start < self.end && !self.is_empty() && !other.is_empty()
+    }
+
+    /// The leaves of both.
+    #[inline]
+    pub const fn within(self, other: Aspects) -> Aspects {
+        let start = if self.start > other.start { self.start } else { other.start };
+        let end = if self.end < other.end { self.end } else { other.end };
+        Aspects { start, end }
+    }
+
+    /// The range covering both, if no leaf lies between them (they meet
+    /// or touch): a read of both is then exactly this range.
+    #[inline]
+    const fn join(self, other: Aspects) -> Option<Aspects> {
+        if self.is_empty() { return Some(other); }
+        if other.is_empty() { return Some(self); }
+        if self.start > other.end || other.start > self.end { return None; }
+        let start = if self.start < other.start { self.start } else { other.start };
+        let end = if self.end > other.end { self.end } else { other.end };
+        Some(Aspects { start, end })
+    }
+}
 
 /// Runs `f` with a new root context. Outputs still pending when `f`
 /// returns are delivered before `root` returns.
@@ -348,6 +394,8 @@ const KIND_DERIVED: u8 = 1;
 const KIND_OUTPUT: u8 = 2;
 const KIND_FREE: u8 = 3;
 
+/// Two to a cache line, never across two.
+#[repr(align(32))]
 struct Node {
     mark: Mark,
     /// Which [`Kind`] (`KIND_*`): read and set through `Graph::kind` and
@@ -364,8 +412,8 @@ struct Node {
     /// has nothing to keep). `MAPPED`: a [`Cx::filter_map`] entry, whose
     /// projection is its rule part's `owner`.
     bits: u8,
-    /// Readers (four in the node, more on the heap).
-    subscribers: edges::Edges<u32, 4>,
+    /// Readers (two in the node, more on the heap).
+    subscribers: edges::Edges<u32, 2>,
     /// The last run that read this node: its number, and where the read
     /// is in the reader's sources. Makes repeated reads O(1). A run's
     /// number names it (a nested run has a later one), so the reader is
@@ -494,6 +542,25 @@ struct Run {
     group: u32,
 }
 
+/// Adds a read of `aspects` to a source's range: joined when no leaf lies
+/// between them, else kept beside it in the rule's extra ranges.
+#[inline]
+fn join_read(extra: &mut BTreeMap<u32, Vec<(u32, Aspects)>>, rule: u32, source: &mut (u32, Aspects), aspects: Aspects) {
+    match source.1.join(aspects) {
+        Some(joined) => source.1 = joined,
+        None => join_extra(extra, rule, source.0, aspects),
+    }
+}
+
+#[cold]
+fn join_extra(extra: &mut BTreeMap<u32, Vec<(u32, Aspects)>>, rule: u32, id: u32, aspects: Aspects) {
+    let ranges = extra.entry(rule).or_default();
+    for range in ranges.iter_mut().filter(|r| r.0 == id) {
+        if let Some(joined) = range.1.join(aspects) { range.1 = joined; return; }
+    }
+    ranges.push((id, aspects));
+}
+
 /// Transition state bits. As in Solid 2.0:
 /// - `PENDING`: the value is the committed answer to an old question; a new
 ///   one is in a hold that has not committed ([`Cx::is_pending`]).
@@ -531,7 +598,7 @@ pub enum Diagnostic {
 }
 
 struct Graph<'s, 'env> {
-    nodes: Vec<Node>,
+    nodes: table::Table<Node>,
     /// The running cell and its run's epoch.
     /// The last run's number. The running cell is the top of `runs`.
     epoch: u32,
@@ -542,6 +609,9 @@ struct Graph<'s, 'env> {
     pending: Vec<usize>,
     /// Reused by `write`, so steady-state writes do not allocate.
     work: Vec<u32>,
+    /// The cells being checked, depth first, and how far through each
+    /// one's sources ([`Cx::refresh_stale`]); nested refreshes stack above.
+    checks: Vec<(u32, u32)>,
     /// Freed node ids, reused.
     free: Vec<u32>,
     /// Where each derived cell and effect was made, by node id: named in a
@@ -553,8 +623,14 @@ struct Graph<'s, 'env> {
     #[cfg(debug_assertions)]
     path: Vec<u32>,
     /// The rule parts of nodes that run ([`Rule`]), and freed ones to reuse.
-    rules: Vec<Rule<'s, 'env>>,
+    rules: table::Table<Rule<'s, 'env>>,
     free_rules: Vec<u32>,
+    /// Per rule, the ranges it read this run beyond each source's own
+    /// range, where no leaf lies between them would join them (a rule
+    /// that read `app.title` and `app.count` with `app.tags` between):
+    /// one edge per source stays, and these keep the read exact. Most
+    /// rules read one range of a cell and are never here.
+    extra: BTreeMap<u32, Vec<(u32, Aspects)>>,
     /// Cells that may have lost their last reader: collected at the end of
     /// the outermost transaction if they are family members.
     orphans: Vec<u32>,
@@ -708,7 +784,7 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
         // S4 no shared reference to its value is alive: a read of a computing
         // cell (a cycle) panics instead of handing one out.
         let value = unsafe { &mut *self.cell.value.get() };
-        if *value == new { 0 } else { cx.store(value, new); ALL }
+        if *value == new { Aspects::NONE } else { cx.store(value, new); ALL }
     }
 }
 
@@ -725,11 +801,11 @@ impl<'s, 'env, T: Clone, F: Fn(&Cx<'s, 'env>, &mut T) -> bool> Recompute<'s, 'en
         // shared reference to its value is alive (S4).
         let value = unsafe { &mut *self.cell.value.get() };
         let pending = cx.graph.borrow().runs.last().is_some_and(|run| run.hold & Hold::PENDING != 0);
-        if !pending { return if (self.f)(cx, value) { ALL } else { 0 }; }
+        if !pending { return if (self.f)(cx, value) { ALL } else { Aspects::NONE }; }
         // A pending run edits a copy, which `store` swaps in, keeping the
         // final value for reads outside rules.
         let mut next = value.clone();
-        if (self.f)(cx, &mut next) { cx.store(value, next); ALL } else { 0 }
+        if (self.f)(cx, &mut next) { cx.store(value, next); ALL } else { Aspects::NONE }
     }
 }
 
@@ -744,6 +820,22 @@ struct PathEntry<'a, 's, 'env>(&'a cell::GraphCell<Graph<'s, 'env>>);
 impl Drop for PathEntry<'_, '_, '_> {
     fn drop(&mut self) {
         if let Ok(mut graph) = self.0.try_borrow_mut() { graph.path.pop(); }
+    }
+}
+
+/// A check's part of `Graph::checks` (and in a debug build of
+/// `Graph::path`), cut back when the check ends: by a rule's panic, the
+/// entries it pushed are left for an outer check to step over.
+struct CheckStack<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, base: usize }
+
+impl Drop for CheckStack<'_, '_, '_> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Ok(mut graph) = self.graph.try_borrow_mut() && graph.checks.len() > self.base {
+            #[cfg(debug_assertions)]
+            { let extra = graph.checks.len() - self.base; let keep = graph.path.len().saturating_sub(extra); graph.path.truncate(keep); }
+            graph.checks.truncate(self.base);
+        }
     }
 }
 
@@ -777,7 +869,7 @@ impl<'s, 'env, T: PartialEq + Clone, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'e
         // SAFETY: only `apply`, under `&mut Cx`, otherwise touches the
         // slots, and never while this runs.
         let last = unsafe { &mut *self.last.get() };
-        if last.as_ref() == Some(&value) { return 0; }
+        if last.as_ref() == Some(&value) { return Aspects::NONE; }
         *last = Some(value.clone());
         unsafe { *self.value.get() = Some(value) };
         ALL
@@ -808,19 +900,19 @@ pub trait Read<'s> {
     /// field's.
     #[doc(hidden)]
     fn aspects(&self) -> Aspects { ALL }
-    /// Where this handle's value's own aspect bits start: 0 for a cell, a
+    /// Where this handle's value's own leaves start: 0 for a cell, a
     /// field's first bit for a field (a nested model's fields number from
     /// there).
     #[doc(hidden)]
     fn aspect_base(&self) -> u32 { 0 }
 }
 
-/// One field of a model: which field, its type, and its aspect bits.
+/// One field of a model: which field, its type, and its leaves.
 /// Implemented by `#[derive(Model)]`.
 pub trait FieldOf<M> {
     /// The field's type.
     type Value;
-    /// The field's first aspect bit, counted from its model's first.
+    /// The field's first leaf, counted from its model's first.
     const START: u32;
     /// How many bits it spans: 1, or a nested model's [`Model::LEAVES`].
     const WIDTH: u32;
@@ -831,14 +923,10 @@ pub trait FieldOf<M> {
     unsafe fn project(model: *mut M) -> *mut Self::Value;
 }
 
-/// The aspect bits `start..start + width`. A cell has 64: what lies past
-/// them shares the last bit, so a write there reaches more readers than
-/// it must, never fewer.
+/// The leaves `start..start + width`.
 #[doc(hidden)]
 pub const fn __aspect_range(start: u32, width: u32) -> Aspects {
-    let end = start + width;
-    let low = if start >= 64 { 0 } else if end >= 64 { ALL << start } else { ((1u64 << width) - 1) << start };
-    if end > 64 { low | 1 << 63 } else { low }
+    Aspects::range(start, start.saturating_add(width))
 }
 
 /// A field projection of a cell, `&'s Field<Input<App>, Title>`: reads and
@@ -955,7 +1043,7 @@ impl<P, G> Project for Part<P, G> {
 /// Marks a model's field: `FieldAt<App, OFFSET>`, the field at `OFFSET`.
 pub struct FieldAt<M, const OFFSET: usize>(PhantomData<fn() -> M>);
 
-/// The first aspect bit of the field at `offset`: the widths of the fields
+/// The first leaf of the field at `offset`: the widths of the fields
 /// declared before it.
 #[doc(hidden)]
 pub const fn __start_of(offsets: &[usize], widths: &[u32], offset: usize) -> u32 {
@@ -980,9 +1068,9 @@ pub const fn __sum(widths: &[u32]) -> u32 {
 /// the old and the new key run again, not every row. Made with
 /// [`Cx::which`] or [`Scoped::which`](crate::Scoped::which).
 ///
-/// A row reading `is(key)` tracks one of 64 aspect bits, the key's hash's;
-/// keys sharing a bit wake each other (they compare again and find nothing
-/// changed).
+/// A row reading `is(key)` tracks one leaf at its key's 32-bit hash;
+/// only keys whose hashes collide wake each other (they compare again and
+/// find nothing changed).
 pub struct Which<'h, 's, K> { chosen: &'h Input<'s, K> }
 
 impl<K> Clone for Which<'_, '_, K> { fn clone(&self) -> Self { *self } }
@@ -998,7 +1086,8 @@ impl<'h, 's, K: PartialEq + core::hash::Hash> Which<'h, 's, K> {
     pub fn get<'a>(&self, cx: &'a Cx<'s, '_>) -> &'a K { cx.read(self.chosen, true) }
 }
 
-/// The aspect bit a [`Which`]'s key reads.
+/// The aspect a [`Which`]'s key reads: one leaf at the key's hash, so two
+/// keys share it only if their 32-bit hashes collide.
 fn key_bit<K: core::hash::Hash + ?Sized>(key: &K) -> Aspects {
     // FNV-1a: small, and spreads small integer keys over the bits.
     struct Fnv(u64);
@@ -1008,7 +1097,8 @@ fn key_bit<K: core::hash::Hash + ?Sized>(key: &K) -> Aspects {
     }
     let mut h = Fnv(0xcbf2_9ce4_8422_2325);
     key.hash(&mut h);
-    1 << (core::hash::Hasher::finish(&h) % 64)
+    let leaf = (core::hash::Hasher::finish(&h) % (u32::MAX as u64 - 1)) as u32;
+    Aspects::range(leaf, leaf + 1)
 }
 
 /// A handle read and written as `aspects` of its cell alone.
@@ -1033,8 +1123,10 @@ impl<'s, H: Write<'s> + ?Sized> Write<'s> for Masked<'_, H> {
 fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Input<'s, K>, new: K) {
     let old = cx.read(chosen, false);
     if *old == new { return; }
-    let bits = key_bit(old) | key_bit(&new);
-    *PlaceMut::write_in(&Masked { handle: chosen, aspects: bits }, cx) = new;
+    let (was, now) = (key_bit(old), key_bit(&new));
+    // Two keys, as two writes: the old key's readers, then the new key's.
+    let _ = PlaceMut::write_in(&Masked { handle: chosen, aspects: was }, cx);
+    *PlaceMut::write_in(&Masked { handle: chosen, aspects: now }, cx) = new;
 }
 
 /// What `#[derive(Model)]` makes of a struct (the struct itself is the
@@ -1044,7 +1136,16 @@ fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Inp
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_impl {
-    ($vis:vis $name:ident : $cells:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+    ($vis:vis $name:ident : $cells:ident, $muts:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+        /// The model's fields borrowed mutably at once ([`Cx::fields`]):
+        /// destructure it as the model, each field a `Mut` of its own.
+        $vis struct $muts<'a> {
+            $(
+                /// This field, lent.
+                $fvis $field: $crate::__model_mut_ty!([$($kind)?] 'a, $ty),
+            )*
+        }
+
         impl $name {
             #[doc(hidden)]
             pub const __FIELD_OFFSETS: &'static [usize] = &[$(::core::mem::offset_of!($name, $field)),*];
@@ -1089,6 +1190,12 @@ macro_rules! __model_impl {
                 let _ = &store;
                 $cells { $($field: $crate::__model_make!([$($kind)?] whole, store, $name, $ty, $field),)* __whole: whole }
             }
+            type Mut<'a> = $muts<'a> where Self: 'a;
+            fn split<'a>(value: &'a mut Self, base: u32, marker: $crate::Marker<'a>) -> $muts<'a> {
+                // Safe destructuring: the compiler splits the borrow.
+                let $name { $($field),* } = value;
+                $muts { $($field: $crate::__model_mut_make!([$($kind)?] $field, base + <$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }> as $crate::FieldOf<$name>>::START, $ty, marker),)* }
+            }
         }
 
         impl<'h, 's, C: $crate::Project + $crate::Place<'s, Value = $name> + 'h> $crate::Place<'s> for $cells<'h, C> {
@@ -1103,7 +1210,29 @@ macro_rules! __model_impl {
             fn write_aspects<'a, 'env>(&self, cx: &'a mut $crate::Cx<'s, 'env>, aspects: $crate::Aspects) -> &'a mut $name { $crate::PlaceMut::write_aspects(self.__whole, cx, aspects) }
         }
 
+        impl<'h, 's, C: $crate::Project + $crate::Lend<'s> + $crate::PlaceMut<'s, Value = $name> + 'h> $crate::Lend<'s> for $cells<'h, C> {
+            fn marker<'a, 'env>(&self, cx: &'a $crate::Cx<'s, 'env>) -> $crate::Marker<'a> { $crate::Lend::marker(self.__whole, cx) }
+        }
+
     };
+}
+
+/// A lent field's type: a plain field's [`Mut`], a nested model's own
+/// `…Mut` struct.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_mut_ty {
+    ([] $a:lifetime, $ty:ty) => { $crate::Mut<$a, $ty> };
+    ([model] $a:lifetime, $ty:ty) => { <$ty as $crate::Model>::Mut<$a> };
+}
+
+/// A lent field: a plain field's [`Mut`] over its one leaf, a nested
+/// model's fields from its first leaf.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_mut_make {
+    ([] $value:expr, $start:expr, $ty:ty, $marker:expr) => { $crate::Mut::new($value, $crate::__aspect_range($start, 1), $marker) };
+    ([model] $value:expr, $start:expr, $ty:ty, $marker:expr) => { <$ty as $crate::Model>::split($value, $start, $marker) };
 }
 
 #[doc(hidden)]
@@ -1138,7 +1267,7 @@ macro_rules! __model_make {
 
 /// A struct with `#[derive(Model)]`: its cell's handles, a field each.
 pub trait Model: Sized {
-    /// Its fields, nested models' counted one each: the aspect bits it
+    /// Its fields, nested models' counted one each: the leaves it
     /// spans.
     const LEAVES: u32;
     /// The handles: one per field (a nested model's, its cells), and the
@@ -1148,6 +1277,125 @@ pub trait Model: Sized {
     /// is `whole` itself seen as that field), nested models' cells kept in
     /// `store` with their parent's.
     fn cells<'h, C: Project + 'h>(whole: &'h C, store: &mut Store<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
+    /// Its fields borrowed mutably at once ([`Cx::fields`]): one [`Mut`]
+    /// per field, a nested model's own `Mut` struct for a nested model.
+    type Mut<'a> where Self: 'a;
+    /// The fields of `value`, its leaves starting at `base`, each marking
+    /// through `marker` when first written.
+    #[doc(hidden)]
+    fn split<'a>(value: &'a mut Self, base: u32, marker: Marker<'a>) -> Self::Mut<'a>;
+}
+
+/// What a field lent by [`Cx::fields`] marks when first written: its
+/// place's node (and, for a collection's entry, the collection), captured
+/// before the fields are lent so that marking reads nothing they cover.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Marker<'a> {
+    place: MarkedPlace,
+    mark: unsafe fn(MarkedPlace, Aspects),
+    _borrow: PhantomData<&'a ()>,
+}
+
+/// The place a [`Marker`] marks: its context, node, and collection and
+/// slot for an entry.
+#[derive(Clone, Copy)]
+struct MarkedPlace {
+    cx: *const (),
+    node: u32,
+    keyed: *const (),
+    slot: u32,
+}
+
+impl Marker<'_> {
+    /// The same marker, tied to a longer borrow of its context: the caller
+    /// keeps that borrow (`Cx::fields`, whose result holds `&'a mut Cx`).
+    fn outlive<'b>(self) -> Marker<'b> {
+        Marker { place: self.place, mark: self.mark, _borrow: PhantomData }
+    }
+}
+
+/// One field of a model, borrowed mutably beside its siblings
+/// ([`Cx::fields`]). It dereferences to the field: reading marks nothing,
+/// and the first write through it marks its field changed, before the
+/// reference is handed out, so only that field's readers run again.
+pub struct Mut<'a, T> {
+    value: &'a mut T,
+    aspects: Aspects,
+    marker: Marker<'a>,
+    marked: bool,
+}
+
+impl<'a, T> Mut<'a, T> {
+    #[doc(hidden)]
+    pub fn new(value: &'a mut T, aspects: Aspects, marker: Marker<'a>) -> Self { Mut { value, aspects, marker, marked: false } }
+}
+
+impl<T> core::ops::Deref for Mut<'_, T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T { self.value }
+}
+
+impl<T> core::ops::DerefMut for Mut<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        if !self.marked {
+            self.marked = true;
+            // SAFETY: the marker's context is borrowed (exclusively, by
+            // `Cx::fields`) for as long as this field; marking touches the
+            // graph and the collection's bookkeeping, nothing a field covers.
+            unsafe { (self.marker.mark)(self.marker.place, self.aspects) };
+        }
+        self.value
+    }
+}
+
+impl<T: core::fmt::Debug> core::fmt::Debug for Mut<'_, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { self.value.fmt(f) }
+}
+
+/// A place whose model's fields [`Cx::fields`] can lend: a cell, a model
+/// field, a collection's entry or an entry's field. Not a [`lens`] (its
+/// value's fields are not leaves of the cell it reads).
+pub trait Lend<'s>: PlaceMut<'s> {
+    #[doc(hidden)]
+    fn marker<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> Marker<'a>;
+}
+
+/// Marks `aspects` of a cell's node.
+unsafe fn mark_cell<'s, 'env: 's>(marker: MarkedPlace, aspects: Aspects) {
+    // SAFETY: `marker.cx` is the `Cx<'s, 'env>` the marker was made from,
+    // borrowed for the marker's life.
+    let cx = unsafe { &*(marker.cx as *const Cx<'s, 'env>) };
+    cx.graph.borrow_mut().write(marker.node, aspects);
+}
+
+/// Marks `aspects` of a collection's entry, as `Cx::keyed_write_aspects`
+/// does, without reaching the entries.
+unsafe fn mark_entry<'s, 'env: 's, K, V>(marker: MarkedPlace, aspects: Aspects) {
+    // SAFETY: as in `mark_cell`; `marker.keyed` is the entry's collection.
+    let (cx, keyed) = unsafe { (&*(marker.cx as *const Cx<'s, 'env>), &*(marker.keyed as *const Keyed<'s, K, V>)) };
+    let mut graph = cx.graph.borrow_mut();
+    if marker.node != NO_NODE { graph.write(marker.node, aspects); }
+    graph.write(keyed.changes, ALL);
+    drop(graph);
+    // SAFETY: the folds list only, not the entries (one may be lent); folds
+    // are owned by the context and outlive the collection's use.
+    let folds = unsafe { &*core::ptr::addr_of!((*keyed.inner.get()).folds) };
+    for &fold in folds { unsafe { (*fold).touch(marker.slot) }; }
+    ChangeLog::note(&keyed.log, marker.slot);
+}
+
+impl<'s, H: Write<'s> + ?Sized> Lend<'s> for H {
+    fn marker<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> Marker<'a> {
+        let place = MarkedPlace { cx: cx as *const Cx<'s, 'env> as *const (), node: self.node(), keyed: core::ptr::null(), slot: 0 };
+        Marker { place, mark: mark_cell::<'s, 'env>, _borrow: PhantomData }
+    }
+}
+
+impl<'s, T: 's, P: Lend<'s> + PlaceMut<'s, Value = T>, F: FieldOf<T>> Lend<'s> for Part<P, F> {
+    fn marker<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> Marker<'a> { self.place.marker(cx) }
 }
 
 /// Where a model's cells are kept: with the cell's scope ([`Cx::model`]),
@@ -1283,7 +1531,7 @@ impl<'s, 'env, S: PartialEq, T: 's> Recompute<'s, 'env> for ResourceState<'s, S,
         // deliveries, which hold `&mut Cx` (S4).
         let (committed, staged) = unsafe { (&mut *res.committed.get(), &mut *res.staged.get()) };
         let mut graph = cx.graph.borrow_mut();
-        let mut changed = 0;
+        let mut changed = Aspects::NONE;
         if res.staged_group.get() != 0 && !graph.open(res.staged_group.get()) {
             if let Some(answer) = staged.take() { *committed = Some(answer); }
             res.staged_group.set(0);
@@ -1311,7 +1559,7 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
         let new = (self.step)(cx);
         // SAFETY: as in `Compute::recompute`.
         let value = unsafe { &mut *(*self.cell).value.get() };
-        if *value == new { 0 } else { cx.store(value, new); ALL }
+        if *value == new { Aspects::NONE } else { cx.store(value, new); ALL }
     }
 }
 
@@ -1626,7 +1874,7 @@ impl<'c, 's, 'env, K: Ord + Clone, V: 's> DraftOps<K, V> for Ops<'c, 's, 'env, K
 fn report<K, V>(cx: &Cx<'_, '_>, keyed: &Keyed<'_, K, V>, any: bool, structural: bool) -> Aspects {
     if any { flag_of(cx, keyed.changes).changed.set(true); }
     if structural { flag_of(cx, keyed.structure).changed.set(true); }
-    if any { ALL } else { 0 }
+    if any { ALL } else { Aspects::NONE }
 }
 
 struct ProjectRule<'s, K, V, F> {
@@ -1694,7 +1942,7 @@ trait EntryRule<'s, 'env> {
 impl<'s, 'env> Recompute<'s, 'env> for EntryCell<'s, 'env> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
         // SAFETY: the rule owns this entry and outlives it.
-        if unsafe { (*self.rule).run(cx, self.slot) } { ALL } else { 0 }
+        if unsafe { (*self.rule).run(cx, self.slot) } { ALL } else { Aspects::NONE }
     }
 }
 
@@ -1886,7 +2134,7 @@ impl<'s, 'env, K: Ord, V: PartialEq> Recompute<'s, 'env> for MemberCompute<'s, K
         let new = unsafe { (*self.family.rule).compute(cx as *const Cx<'s, 'env> as *const (), self.family, &self.key) };
         // SAFETY: as in `Compute::recompute`.
         let value = unsafe { &mut *(*self.cell).value.get() };
-        if *value == new { 0 } else { cx.store(value, new); ALL }
+        if *value == new { Aspects::NONE } else { cx.store(value, new); ALL }
     }
 }
 
@@ -2015,7 +2263,7 @@ impl<'s, 'env, K, V, A: Group, F: Fn(&K, &V) -> A> Recompute<'s, 'env> for FoldS
                 contributions[slot as usize] = Some(new);
             }
         }
-        if *value == total { 0 } else { cx.store(value, total); ALL }
+        if *value == total { Aspects::NONE } else { cx.store(value, total); ALL }
     }
 }
 
@@ -2032,14 +2280,14 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
         // skips the check phase, so the driver must be refreshed here.
         cx.refresh(self.driver);
         cx.track(self.driver, ALL);
-        if self.changed.replace(false) { ALL } else { 0 }
+        if self.changed.replace(false) { ALL } else { Aspects::NONE }
     }
 }
 
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: cell::GraphCell::new(Graph { nodes: Vec::new(), epoch: 0, runs: Vec::new(), pool: Vec::new(), pending: Vec::new(), work: Vec::new(), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: table::Table::with_capacity(16), free_rules: Vec::new(), extra: BTreeMap::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Arena::new(4096),
@@ -2914,7 +3162,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         // alive; the storage lives as long as the context.
         let inner = unsafe { &mut *keyed.inner.get() };
         // No aspects: nothing changed.
-        if aspects == 0 { return inner; }
+        if aspects.is_empty() { return inner; }
         // An entry no rule has read has no node, and no reader to mark.
         let node = inner.slots[slot as usize].node.get();
         if node != NO_NODE { graph.write(node, aspects); }
@@ -2930,17 +3178,17 @@ impl<'s, 'env> Cx<'s, 'env> {
     pub fn insert<K: Ord + Clone, V>(&mut self, keyed: &Keyed<'s, K, V>, key: K, value: V) -> Option<V> {
         // SAFETY: `&mut self`: no shared reference into the collection is alive.
         let inner = unsafe { &mut *keyed.inner.get() };
-        let slot = match inner.index.get(&key) {
-            Some(&slot) => slot,
-            None => {
-                let adopted = keyed.absent.borrow_mut().remove(&key);
+        // One search: the key's place in the index, found or made.
+        let slot = match inner.index.entry(key) {
+            btree_map::Entry::Occupied(entry) => *entry.get(),
+            btree_map::Entry::Vacant(entry) => {
                 // A node only if a rule read the key while absent; else one
                 // when a rule first reads it.
-                let node = adopted.unwrap_or(NO_NODE);
-                let inner = unsafe { &mut *keyed.inner.get() };
+                let mut absent = keyed.absent.borrow_mut();
+                let node = if absent.is_empty() { NO_NODE } else { absent.remove(entry.key()).unwrap_or(NO_NODE) };
                 let slot = inner.slots.len() as u32;
-                inner.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
-                inner.index.insert(key, slot);
+                inner.slots.push(Slot { node: core::cell::Cell::new(node), key: entry.key().clone(), value: None });
+                entry.insert(slot);
                 slot
             }
         };
@@ -3294,6 +3542,88 @@ impl<'s, 'env> Cx<'s, 'env> {
         }
     }
 
+    /// A model's fields, each borrowed mutably at once: destructure the
+    /// result as the model (`let AppMut { title, mut count, .. } =
+    /// cx.fields(app);`) and use each field as a `&mut` of its own. The
+    /// compiler checks they are different fields, as for any struct's.
+    /// Reading a field marks nothing; the first write through one marks
+    /// that field alone, so only its readers run again. A nested model's
+    /// fields are its own `…Mut` struct, destructured in the same pattern.
+    ///
+    /// ```
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct Settings { pub volume: u32, pub muted: bool }
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct App { pub title: String, pub count: u32, #[model] pub settings: Settings }
+    ///
+    /// fn bump(n: &mut u32) { *n += 1; }
+    ///
+    /// craft_reactive::root(|cx| {
+    ///     let app = cx.model(App { title: "a".into(), count: 0, settings: Settings { volume: 5, muted: false } });
+    ///     let AppMut { title, mut count, settings: SettingsMut { mut volume, .. }, .. } = cx.fields(app);
+    ///     *count = 7;
+    ///     bump(&mut count);
+    ///     *volume += title.len() as u32;
+    ///     assert_eq!((cx[app.count], cx[app.settings.volume]), (8, 6));
+    /// });
+    /// ```
+    ///
+    /// The same field twice does not compile, nor does `cx` while a field
+    /// is borrowed:
+    ///
+    /// ```compile_fail,E0499
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct App { pub title: String, pub count: u32 }
+    ///
+    /// craft_reactive::root(|cx| {
+    ///     let app = cx.model(App { title: "a".into(), count: 0 });
+    ///     let AppMut { mut count, .. } = cx.fields(app);
+    ///     let a = &mut *count;
+    ///     let b = &mut *count;
+    ///     *a += *b;
+    /// });
+    /// ```
+    ///
+    /// ```compile_fail,E0502
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct App { pub title: String, pub count: u32 }
+    ///
+    /// craft_reactive::root(|cx| {
+    ///     let app = cx.model(App { title: "a".into(), count: 0 });
+    ///     let AppMut { mut count, .. } = cx.fields(app);
+    ///     let title = cx[app.title].len();
+    ///     *count = title as u32;
+    /// });
+    /// ```
+    ///
+    /// A [`lens`] is not lent from (its value's fields are not the cell's):
+    ///
+    /// ```compile_fail,E0277
+    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
+    /// pub struct App { pub title: String, pub count: u32 }
+    ///
+    /// craft_reactive::root(|cx| {
+    ///     let pair = cx.input((App { title: "a".into(), count: 0 }, 1u32));
+    ///     let app = craft_reactive::lens(pair, |p| &p.0, |p| &mut p.0);
+    ///     let AppMut { mut count, .. } = cx.fields(&app);
+    ///     *count += 1;
+    /// });
+    /// ```
+    pub fn fields<'a, H: Lend<'s, Value = T> + ?Sized, T: Model + 's>(&'a mut self, handle: &H) -> T::Mut<'a> {
+        let base = Place::aspect_base(handle);
+        // The value, brought up to date (a writable derive) with nothing
+        // marked yet. It lives outside the context's own bytes.
+        let value: *mut T = handle.write_aspects(self, Aspects::NONE);
+        // Then the marker, which reads the place's bookkeeping before any
+        // field is lent and keeps a pointer to the context: taken last, so
+        // no later use of `self` invalidates it, and the result borrows
+        // `self` for `'a`.
+        let marker = handle.marker(self).outlive();
+        // SAFETY: `self` stays borrowed exclusively for `'a` by the result,
+        // and the value lives in its place for as long as the context.
+        T::split(unsafe { &mut *value }, base, marker)
+    }
+
     /// Writes `value` unless it equals the current one.
     pub fn set<H: Write<'s, Value = T> + ?Sized, T: PartialEq>(&mut self, place: &H, value: T) {
         if self[place] != value { self[place] = value; }
@@ -3418,54 +3748,99 @@ impl<'s, 'env> Cx<'s, 'env> {
     }
 
     /// Brings a derived cell up to date. Panics if it is computing (a cycle).
+    #[inline]
     fn refresh(&self, id: u32) {
-        let (mark, was) = {
-            let graph = self.graph.borrow();
-            let node = &graph.nodes[id as usize];
-            // A plain cell, or a derived one up to date: nothing to do.
-            if !node.is_derived() || node.mark == Mark::Clean { return; }
-            (node.mark, node.hold)
-        };
-        // A reference to the old value would outlive the cell's run: a rule
-        // can reach a suspended outer rule's context (through a scoped
-        // thread-local, say), so the reference need not end inside this
-        // run, and the write after it would invalidate it.
-        if mark == Mark::Computing { self.graph.borrow().cycle(id) }
-        #[cfg(debug_assertions)]
-        self.graph.borrow_mut().path.push(id);
-        #[cfg(debug_assertions)]
-        let _path = PathEntry(&self.graph);
-        if mark == Mark::Check {
-            // Bring the sources up to date first; a changed one raises this
-            // cell to dirty. Only a derived source that is not clean can
-            // change now: a written cell marked its readers dirty itself.
-            // Indexed, not cloned: a cell's sources change only when it
-            // runs, and it is not running.
-            let mut i = 0;
-            loop {
-                let next = {
-                    let graph = self.graph.borrow();
-                    let sources = graph.sources(id);
-                    loop {
-                        let Some(&(source, _)) = sources.get(i) else { break None };
-                        i += 1;
-                        let node = &graph.nodes[source as usize];
-                        if node.is_derived() && node.mark != Mark::Clean { break Some(source); }
-                    }
-                };
-                let Some(source) = next else { break };
-                self.refresh(source);
-                if self.graph.borrow().nodes[id as usize].mark == Mark::Dirty { break; }
-            }
-        }
-        let compute = {
-            let mut graph = self.graph.borrow_mut();
-            if graph.nodes[id as usize].mark == Mark::Check {
-                graph.nodes[id as usize].mark = Mark::Clean;
+        // A plain cell, or a derived one up to date: nothing to do.
+        let stale = { let graph = self.graph.borrow(); let node = &graph.nodes[id as usize]; node.is_derived() && node.mark != Mark::Clean };
+        if stale { self.refresh_stale(id); }
+    }
+
+    /// Brings a derived cell that is not clean up to date. Its sources are
+    /// checked depth first on an explicit stack (`Graph::checks`), not by
+    /// recursion: a check runs no rule, and a long chain of cells to check
+    /// would otherwise take a stack frame each. Only running a rule, whose
+    /// reads may refresh other cells, recurses.
+    #[inline(never)]
+    fn refresh_stale(&self, id: u32) {
+        let mut graph = self.graph.borrow_mut();
+        match graph.nodes[id as usize].mark {
+            // A reference to the old value would outlive the cell's run: a
+            // rule can reach a suspended outer rule's context (through a
+            // scoped thread-local, say), so the reference need not end
+            // inside this run, and the write after it would invalidate it.
+            Mark::Computing => graph.cycle(id),
+            Mark::Dirty => {
+                #[cfg(debug_assertions)]
+                graph.path.push(id);
+                drop(graph);
+                #[cfg(debug_assertions)]
+                let _path = PathEntry(&self.graph);
+                self.run(id);
                 return;
             }
+            _ => {}
+        }
+        // Checking: the cells on the stack are "check" or, once a source
+        // changed, "dirty"; each entry is a cell and how far through its
+        // sources the check has come. A cell runs once it is dirty, which
+        // marks its readers dirty if its value changed; a cell whose
+        // sources are all clean and unchanged is clean.
+        let base = graph.checks.len();
+        graph.checks.push((id, 0));
+        #[cfg(debug_assertions)]
+        graph.path.push(id);
+        drop(graph);
+        let _stack = CheckStack { graph: &self.graph, base };
+        loop {
+            let mut graph = self.graph.borrow_mut();
+            let Graph { nodes, rules, checks, .. } = &mut *graph;
+            let top = checks.len() - 1;
+            let (cell, from) = checks[top];
+            if nodes[cell as usize].mark == Mark::Dirty {
+                drop(graph);
+                self.run(cell);
+                let mut graph = self.graph.borrow_mut();
+                graph.checks.pop();
+                #[cfg(debug_assertions)]
+                graph.path.pop();
+                if graph.checks.len() == base { return; }
+                continue;
+            }
+            // Only a derived source that is not clean can change now: a
+            // written cell marked its readers dirty itself. A cell's
+            // sources change only when it runs, and it is not running.
+            let sources = &rules[nodes[cell as usize].rule as usize].sources;
+            let mut next = None;
+            for (i, &(source, _)) in sources.iter().enumerate().skip(from as usize) {
+                let node = &nodes[source as usize];
+                if node.is_derived() && node.mark != Mark::Clean { next = Some((i as u32, source, node.mark)); break; }
+            }
+            match next {
+                None => {
+                    nodes[cell as usize].mark = Mark::Clean;
+                    checks.pop();
+                    #[cfg(debug_assertions)]
+                    graph.path.pop();
+                    if graph.checks.len() == base { return; }
+                }
+                Some((i, source, mark)) => {
+                    checks[top].1 = i + 1;
+                    if mark == Mark::Computing { graph.cycle(source) }
+                    checks.push((source, 0));
+                    #[cfg(debug_assertions)]
+                    graph.path.push(source);
+                }
+            }
+        }
+    }
+
+    /// Runs a dirty derived cell's rule and settles the result: the cell
+    /// clean, and its readers dirty if its value changed.
+    fn run(&self, id: u32) {
+        let (compute, was) = {
+            let graph = self.graph.borrow();
             let Kind::Derived(compute) = graph.kind(id) else { unreachable!("a derived cell") };
-            compute
+            (compute, graph.nodes[id as usize].hold)
         };
         self.begin_run(id);
         // If the rule panics, the cell keeps its previous value and is left
@@ -3480,7 +3855,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         graph.settle(id, state);
         graph.nodes[id as usize].mark = Mark::Clean;
         if state.0 == was {
-            if changed != 0 { graph.changed(id, changed); }
+            if !changed.is_empty() { graph.changed(id, changed); }
             return;
         }
         drop(graph);
@@ -3523,6 +3898,8 @@ impl<'s, 'env> Cx<'s, 'env> {
         if graph.epoch == u32::MAX { graph.renumber(); }
         graph.epoch += 1;
         let epoch = graph.epoch;
+        // This run's reads replace the last run's extra ranges.
+        if !graph.extra.is_empty() { graph.extra.remove(&rule); }
         graph.runs.push(Run { reader: id, epoch, rule, cursor: 0, tail: None, hold: 0, group: 0 });
         graph.nodes[id as usize].mark = Mark::Computing;
     }
@@ -3684,8 +4061,29 @@ impl<'s, 'env> Graph<'s, 'env> {
     }
 
     /// Records that the running cell read `aspects` of `id`.
-    #[inline]
+    #[inline(always)]
     fn track(&mut self, id: u32, aspects: Aspects) {
+        // Outside a rule: nothing to record.
+        let Some(run) = self.runs.last_mut() else { return };
+        // The usual read, inline: the same source as last run, in the same
+        // place, in no transition. A source is in a rule's list once, so
+        // one at the cursor was not read earlier in this run.
+        if run.tail.is_none() {
+            let sources = &mut self.rules[run.rule as usize].sources;
+            let cursor = run.cursor as usize;
+            let node = &mut self.nodes[id as usize];
+            if node.hold == 0 && let Some(source) = sources.get_mut(cursor) && source.0 == id {
+                source.1 = aspects;
+                run.cursor += 1;
+                node.stamp = (run.epoch, cursor as u32);
+                return;
+            }
+        }
+        self.track_any(id, aspects);
+    }
+
+    #[inline(never)]
+    fn track_any(&mut self, id: u32, aspects: Aspects) {
         if self.nodes[id as usize].hold != 0 && self.runs.last().is_some_and(|run| run.reader != id) { self.track_hold(id); }
         self.track_quiet(id, aspects);
     }
@@ -3696,19 +4094,19 @@ impl<'s, 'env> Graph<'s, 'env> {
     fn track_quiet(&mut self, id: u32, aspects: Aspects) {
         // The fields apart, so the run, its sources and the read node are
         // borrowed together.
-        let Graph { nodes, rules, runs, pool, .. } = self;
+        let Graph { nodes, rules, runs, pool, extra, .. } = self;
         let Some(run) = runs.last_mut() else { return };
-        let (reader, epoch) = (run.reader, run.epoch);
+        let (reader, epoch, rule) = (run.reader, run.epoch, run.rule);
         if reader == id { return; }
-        let sources = &mut rules[run.rule as usize].sources;
+        let sources = &mut rules[rule as usize].sources;
         let (e, at) = nodes[id as usize].stamp;
         // Read before in this run: its aspects join the earlier read's.
-        if e == epoch && let Some(s) = sources.get_mut(at as usize) && s.0 == id { s.1 |= aspects; return; }
+        if e == epoch && let Some(s) = sources.get_mut(at as usize) && s.0 == id { join_read(extra, rule, s, aspects); return; }
         if e > epoch {
             // A nested run since this one started overwrote the stamp: look.
             let confirmed = if run.tail.is_none() { run.cursor as usize } else { sources.len() };
             if let Some(index) = sources[..confirmed].iter().position(|s| s.0 == id) {
-                sources[index].1 |= aspects;
+                join_read(extra, rule, &mut sources[index], aspects);
                 nodes[id as usize].stamp = (epoch, index as u32);
                 return;
             }
@@ -3744,9 +4142,21 @@ impl<'s, 'env> Graph<'s, 'env> {
     }
 
     /// Ends a run: unsubscribes from the sources it no longer read.
-    #[inline]
     /// Returns the run's transition state and hold group.
+    #[inline(always)]
     fn end_run(&mut self, id: u32) -> (u8, u32) {
+        // The usual run, inline: the same sources as last time, in order.
+        if let Some(run) = self.runs.last() && run.tail.is_none() && self.rules[run.rule as usize].sources.len() == run.cursor as usize {
+            let pending = (run.hold, run.group);
+            // SAFETY: `last` just found it; a `Run` without a tail owns nothing.
+            unsafe { self.runs.set_len(self.runs.len() - 1) };
+            return pending;
+        }
+        self.end_run_changed(id)
+    }
+
+    #[inline(never)]
+    fn end_run_changed(&mut self, id: u32) -> (u8, u32) {
         let run = self.runs.pop().expect("a run is active");
         let epoch = run.epoch;
         let pending = (run.hold, run.group);
@@ -3883,6 +4293,14 @@ impl<'s, 'env> Graph<'s, 'env> {
         self.sources(reader).iter().find(|s| s.0 == id).map_or(ALL, |s| s.1)
     }
 
+    /// Whether `reader` read a range of `id` beyond its source's own that
+    /// meets `aspects` ([`Graph::extra`]).
+    #[cold]
+    fn reads_extra(&self, reader: u32, id: u32, aspects: Aspects) -> bool {
+        let rule = self.nodes[reader as usize].rule;
+        self.extra.get(&rule).is_some_and(|ranges| ranges.iter().any(|&(source, read)| source == id && read.meets(aspects)))
+    }
+
     /// Whether `reader` read any of `aspects` of `id`. A whole change
     /// (`ALL`) reaches every reader without looking: only a field write
     /// asks which aspects each read, which scans the reader's sources (a
@@ -3890,7 +4308,7 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// write).
     #[inline]
     fn reads(&self, reader: u32, id: u32, aspects: Aspects) -> bool {
-        aspects == ALL || self.read_by(reader, id) & aspects != 0
+        aspects == ALL || self.read_by(reader, id).meets(aspects) || (!self.extra.is_empty() && self.reads_extra(reader, id, aspects))
     }
 
     /// What `id` read last run (nothing, for a plain cell).
@@ -3951,7 +4369,7 @@ impl<'s, 'env> Graph<'s, 'env> {
     fn renumber(&mut self) {
         let base = self.runs.first().map_or(self.epoch, |run| run.epoch - 1);
         assert!(base > 0, "more than four billion nested runs");
-        for node in &mut self.nodes {
+        for node in self.nodes.iter_mut() {
             node.stamp.0 = if node.stamp.0 > base { node.stamp.0 - base } else { 0 };
         }
         for run in &mut self.runs { run.epoch -= base; }
@@ -4006,7 +4424,7 @@ impl<'s, 'env> Graph<'s, 'env> {
             Kind::Free => {
                 self.nodes[id as usize].tag = KIND_FREE;
                 let rule = core::mem::replace(&mut self.nodes[id as usize].rule, NO_RULE);
-                if rule != NO_RULE { self.rules[rule as usize].sources.clear(); self.free_rules.push(rule); }
+                if rule != NO_RULE { self.rules[rule as usize].sources.clear(); self.extra.remove(&rule); self.free_rules.push(rule); }
                 return;
             }
             Kind::Derived(rule) => { self.nodes[id as usize].tag = KIND_DERIVED; KindPayload { rule } }
@@ -4040,30 +4458,50 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// downstream at least "check"; outputs reached are queued.
     fn write(&mut self, id: u32, aspects: Aspects) {
         // No aspects: nothing changed.
-        if aspects == 0 { return; }
+        if aspects.is_empty() { return; }
         if self.log_writes { self.written.push(id); }
         if self.nodes[id as usize].subscribers.is_empty() { return; }
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
-            if self.reads(sub, id, aspects) && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
+            if self.reads(sub, id, aspects) { self.raise_queued(sub, Mark::Dirty); }
         }
         self.propagate();
     }
 
+    /// Raises a node's mark, and queues it to mark its readers "check" if
+    /// it was clean and has any.
+    #[inline(always)]
+    fn raise_queued(&mut self, id: u32, to: Mark) {
+        if self.raise(id, to) && !self.nodes[id as usize].subscribers.is_empty() { self.work.push(id); }
+    }
+
     /// Marks everything downstream of the nodes in `work` "check".
+    #[inline(always)]
     fn propagate(&mut self) {
+        if !self.work.is_empty() { self.propagate_work(); }
+    }
+
+    #[inline(never)]
+    fn propagate_work(&mut self) {
         while let Some(node) = self.work.pop() {
             for i in 0..self.nodes[node as usize].subscribers.len() {
                 let sub = self.nodes[node as usize].subscribers[i];
-                if self.raise(sub, Mark::Check) { self.work.push(sub); }
+                self.raise_queued(sub, Mark::Check);
             }
         }
     }
 
+    #[inline]
     fn changed(&mut self, id: u32, aspects: Aspects) {
+        if self.nodes[id as usize].subscribers.is_empty() { return; }
+        self.changed_readers(id, aspects);
+    }
+
+    #[inline(never)]
+    fn changed_readers(&mut self, id: u32, aspects: Aspects) {
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
-            if self.reads(sub, id, aspects) && self.raise(sub, Mark::Dirty) { self.work.push(sub); }
+            if self.reads(sub, id, aspects) { self.raise_queued(sub, Mark::Dirty); }
         }
         // Normally empty: a subscriber of a cell that was not clean is not
         // clean either.
@@ -4099,7 +4537,7 @@ impl<'s, 'env> Graph<'s, 'env> {
             let (driver, queue) = &mut self.maps[owner as usize];
             queue.push(id);
             let driver = *driver;
-            if self.raise(driver, Mark::Dirty) { self.work.push(driver); }
+            self.raise_queued(driver, Mark::Dirty);
         }
     }
 }
@@ -4118,7 +4556,7 @@ pub trait Place<'s> {
     /// that cannot narrow tracks it whole.
     #[doc(hidden)]
     fn read_aspects<'a, 'env>(&self, cx: &'a Cx<'s, 'env>, aspects: Aspects) -> &'a Self::Value { let _ = aspects; self.read_in(cx) }
-    /// Where its parts' aspect bits start ([`Read::aspect_base`]).
+    /// Where its parts' leaves start ([`Read::aspect_base`]).
     #[doc(hidden)]
     fn aspect_base(&self) -> u32 { 0 }
 }
@@ -4162,7 +4600,7 @@ impl<'s, H: Write<'s> + ?Sized> PlaceMut<'s> for H {
     fn write_aspects<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>, aspects: Aspects) -> &'a mut H::Value {
         if H::DERIVED { cx.refresh(self.node()); cx.release(self.node()); }
         cx.collect_if_many();
-        cx.graph.get_mut().write(self.node(), aspects & self.aspects());
+        cx.graph.get_mut().write(self.node(), aspects.within(self.aspects()));
         // SAFETY: as in `write_in`.
         unsafe { &mut *self.value_mut() }
     }
@@ -4207,6 +4645,17 @@ impl<'h, 's, K: Ord + Clone + 's, V: 's> Place<'s> for Entry<'h, 's, K, V> {
         // freed, only through `&mut Cx`; the shared borrow of `cx` for `'a`
         // keeps both from happening, as it does for a cell (`Cx::read`).
         unsafe { &*value }
+    }
+}
+
+impl<'h, 's, K: Ord + Clone + 's, V: 's> Lend<'s> for Entry<'h, 's, K, V> {
+    fn marker<'a, 'env>(&self, cx: &'a Cx<'s, 'env>) -> Marker<'a> {
+        // SAFETY: read before any field is lent (`Cx::fields`), with `cx` borrowed.
+        let inner = unsafe { &*self.keyed.inner.get() };
+        let slot = inner.index.get(&self.key).copied();
+        let node = slot.map_or(NO_NODE, |slot| inner.slots[slot as usize].node.get());
+        let place = MarkedPlace { cx: cx as *const Cx<'s, 'env> as *const (), node, keyed: self.keyed as *const Keyed<'s, K, V> as *const (), slot: slot.unwrap_or(0) };
+        Marker { place, mark: mark_entry::<'s, 'env, K, V>, _borrow: PhantomData }
     }
 }
 
@@ -4295,16 +4744,17 @@ impl<'s, 'env> Drop for Cx<'s, 'env> {
 mod layout {
     use core::mem::size_of;
 
-    /// What a plain cell costs in the graph: its node is 40 bytes on a
-    /// 64-bit target (a rule's sources and pointer live apart, in
-    /// `Rule`, for the nodes that run), and its edge lists are the size of
-    /// a `Vec` while holding a few edges in place.
+    /// What a plain cell costs in the graph: its node is 32 bytes on a
+    /// 64-bit target, two to a cache line (a rule's sources and pointer
+    /// live apart, in `Rule`, for the nodes that run), and its readers'
+    /// list holds two in place.
     #[test]
-    fn a_node_is_40_bytes() {
+    fn a_node_is_32_bytes() {
         if size_of::<usize>() == 8 {
-            assert_eq!(size_of::<super::Node>(), 40);
+            assert_eq!(size_of::<super::Node>(), 32);
+            assert_eq!(core::mem::align_of::<super::Node>(), 32);
             assert_eq!(size_of::<super::Rule<'static, 'static>>(), 48);
-            assert_eq!(size_of::<super::edges::Edges<u32, 4>>(), 24);
+            assert_eq!(size_of::<super::edges::Edges<u32, 2>>(), 16);
         }
     }
 

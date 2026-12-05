@@ -532,7 +532,7 @@ gets `&Ctx` (it may not write), a handler `&mut Ui`.
 
 **Cells by value.** Model cells become `Copy` values that hold their
 place and compute field handles at compile time (field offsets and
-aspect bits are already constants, `FieldOf::START/WIDTH`):
+leaf ranges are already constants, `FieldOf::START/WIDTH`):
 
 ```rust
 let note = cx.entry(notes, id);      // a value: (collection, key); no allocation

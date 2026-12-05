@@ -39,7 +39,7 @@ fn every_mistake_is_explained_and_nothing_else() {
         ("read_while_writing", "E0502", &["craft: `&cx[x]` keeps all of `cx` borrowed"]),
         ("scope_handle_escapes", "E0521", &["craft: a handle borrows the root or scope"]),
         ("two_cells", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
-        ("two_fields", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two fields", "write `cx[settings.enabled]`, then `cx[settings.volume]`"]),
+        ("two_fields", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two fields", "cx.fields(settings)"]),
         ("ui_handler", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
         ("ui_handler", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
         ("ui_handler", "E0596", &["craft: a rule (`derive`"]),

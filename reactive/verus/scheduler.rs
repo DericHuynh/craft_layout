@@ -1,6 +1,7 @@
 //! The engine's marking step, `Graph::write_compared` without the `is`
 //! readers, as a Verus model over plain vectors: marks and subscriber
-//! lists. Each edge carries the aspects its reader read; the engine keeps
+//! lists. Each edge carries the aspects its reader read, a range of leaves
+//! `(start, end)`; the engine keeps
 //! them with the reader (`Graph::read_by`), the model with the subscriber,
 //! which is the same function of the edge. It proves the invariant the scheduler relies on:
 //!
@@ -20,7 +21,7 @@ pub const CHECK: u8 = 1;
 pub const DIRTY: u8 = 2;
 pub const COMPUTING: u8 = 3;
 
-pub type Subs = Seq<Vec<(usize, u64)>>;
+pub type Subs = Seq<Vec<(usize, (u32, u32))>>;
 
 pub open spec fn wf(marks: Seq<u8>, subs: Subs) -> bool {
     &&& marks.len() == subs.len()
@@ -61,10 +62,22 @@ proof fn lemma_marked_bounded(marks: Seq<u8>)
     lemma_len_subset(marked(marks), all);
 }
 
+/// Whether two leaf ranges share a leaf (`Aspects::meets`).
+pub open spec fn meets(a: (u32, u32), b: (u32, u32)) -> bool {
+    a.0 < b.1 && b.0 < a.1 && a.0 < a.1 && b.0 < b.1
+}
+
+/// `Aspects::meets`, as the engine computes it.
+fn meets_exec(a: (u32, u32), b: (u32, u32)) -> (r: bool)
+    ensures r == meets(a, b),
+{
+    a.0 < b.1 && b.0 < a.1 && a.0 < a.1 && b.0 < b.1
+}
+
 pub struct Graph {
     pub marks: Vec<u8>,
     /// Per node, its subscribers and the aspects each reads.
-    pub subscribers: Vec<Vec<(usize, u64)>>,
+    pub subscribers: Vec<Vec<(usize, (u32, u32))>>,
 }
 
 impl Graph {
@@ -91,13 +104,13 @@ impl Graph {
 
     /// `Graph::write`: marks the readers of `aspects` dirty and everything
     /// downstream at least check.
-    pub fn write(&mut self, id: usize, aspects: u64)
+    pub fn write(&mut self, id: usize, aspects: (u32, u32))
         requires wf(old(self).marks@, old(self).subscribers@), closed(old(self).marks@, old(self).subscribers@), id < old(self).marks.len(),
         ensures
             final(self).subscribers@ == old(self).subscribers@,
             closed(final(self).marks@, final(self).subscribers@),
             rises(old(self).marks@, final(self).marks@),
-            forall|i: int| 0 <= i < old(self).subscribers[id as int].len() && #[trigger] old(self).subscribers[id as int][i].1 & aspects != 0
+            forall|i: int| 0 <= i < old(self).subscribers[id as int].len() && meets(#[trigger] old(self).subscribers[id as int][i].1, aspects)
                 && old(self).marks[old(self).subscribers[id as int][i].0 as int] != COMPUTING
                 ==> final(self).marks[old(self).subscribers[id as int][i].0 as int] == DIRTY,
     {
@@ -112,12 +125,12 @@ impl Graph {
                 closed_except(self.marks@, subs, work@),
                 rises(start, self.marks@),
                 forall|k: int| 0 <= k < work.len() ==> #[trigger] work[k] < self.marks.len() && self.marks[work[k] as int] != CLEAN,
-                forall|j: int| 0 <= j < i && #[trigger] subs[id as int][j].1 & aspects != 0 && start[subs[id as int][j].0 as int] != COMPUTING
+                forall|j: int| 0 <= j < i && meets(#[trigger] subs[id as int][j].1, aspects) && start[subs[id as int][j].0 as int] != COMPUTING
                     ==> self.marks[subs[id as int][j].0 as int] == DIRTY,
             decreases count - i,
         {
             let (sub, read) = self.subscribers[id][i];
-            if read & aspects != 0 {
+            if meets_exec(read, aspects) {
                 let ghost before = self.marks@;
                 let ghost work_before = work@;
                 let raised = self.raise(sub, DIRTY);
@@ -141,7 +154,7 @@ impl Graph {
                 closed_except(self.marks@, subs, work@),
                 rises(start, self.marks@),
                 forall|k: int| 0 <= k < work.len() ==> #[trigger] work[k] < self.marks.len() && self.marks[work[k] as int] != CLEAN,
-                forall|j: int| 0 <= j < count && #[trigger] subs[id as int][j].1 & aspects != 0 && start[subs[id as int][j].0 as int] != COMPUTING
+                forall|j: int| 0 <= j < count && meets(#[trigger] subs[id as int][j].1, aspects) && start[subs[id as int][j].0 as int] != COMPUTING
                     ==> self.marks[subs[id as int][j].0 as int] == DIRTY,
                 count == subs[id as int].len(),
             decreases self.marks.len() - marked(self.marks@).len(), work.len(),
@@ -167,7 +180,7 @@ impl Graph {
                     rises(start, self.marks@),
                     rises(before_iter, self.marks@),
                     forall|q: int| 0 <= q < work.len() ==> #[trigger] work[q] < self.marks.len() && self.marks[work[q] as int] != CLEAN,
-                    forall|j: int| 0 <= j < count && #[trigger] subs[id as int][j].1 & aspects != 0 && start[subs[id as int][j].0 as int] != COMPUTING
+                    forall|j: int| 0 <= j < count && meets(#[trigger] subs[id as int][j].1, aspects) && start[subs[id as int][j].0 as int] != COMPUTING
                         ==> self.marks[subs[id as int][j].0 as int] == DIRTY,
                     count == subs[id as int].len(),
                     // Termination: the queue grows only when a node is marked.

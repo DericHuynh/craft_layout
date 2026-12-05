@@ -308,3 +308,103 @@ fn an_entrys_fields_are_written_in_turn() {
         assert_eq!((cx[reader], runs.get()), (0.2, 2));
     });
 }
+
+/// `cx.fields`: several fields borrowed mutably at once, destructured as
+/// the model. Only the fields written through are marked, a field only
+/// read is not, and a nested model's field marks its own leaf alone.
+#[test]
+fn fields_lent_together_mark_only_what_is_written() {
+    let (enabled_runs, volume_runs, name_runs, wrap_runs, whole_runs) = (Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0));
+    root(|cx| {
+        let s = cx.model(Sound { enabled: false, volume: 0.5, name: "a".into(), editor: Editor { wrap: true, size: 14, font: "Inter".into() } });
+        let enabled = cx.derive(|cx| { enabled_runs.set(enabled_runs.get() + 1); cx[s.enabled] });
+        let volume = cx.derive(|cx| { volume_runs.set(volume_runs.get() + 1); cx[s.volume] });
+        let name = cx.derive(|cx| { name_runs.set(name_runs.get() + 1); cx[s.name].len() });
+        let wrap = cx.derive(|cx| { wrap_runs.set(wrap_runs.get() + 1); cx[s.editor.wrap] });
+        let whole = cx.derive(|cx| { whole_runs.set(whole_runs.get() + 1); cx[s].editor.size });
+        macro_rules! read { ($cx:expr) => { ($cx[enabled], $cx[volume], $cx[name], $cx[wrap], $cx[whole]) } }
+        let runs = || (enabled_runs.get(), volume_runs.get(), name_runs.get(), wrap_runs.get(), whole_runs.get());
+        let _ = read!(cx);
+        {
+            let SoundMut { mut enabled, mut volume, name, .. } = cx.fields(s);
+            *enabled = true;
+            *volume += name.len() as f32 * 0.25;
+            fn halve(v: &mut f32) { *v /= 2.0; }
+            halve(&mut volume);
+        }
+        assert_eq!(read!(cx), (true, 0.375, 1, true, 14));
+        assert_eq!(runs(), (2, 2, 1, 1, 2), "the two written fields' readers and the whole's; the name only read");
+        {
+            let SoundMut { editor: EditorMut { mut wrap, .. }, .. } = cx.fields(s);
+            *wrap = false;
+        }
+        assert_eq!(read!(cx), (true, 0.375, 1, false, 14));
+        assert_eq!(runs(), (2, 2, 1, 2, 3), "a nested model's field: its reader and the whole's");
+        { let SoundMut { volume, .. } = cx.fields(s); let _ = *volume; }
+        let _ = read!(cx);
+        assert_eq!(runs(), (2, 2, 1, 2, 3), "nothing written: nothing marked");
+    });
+}
+
+/// A collection's entry: its fields lent together; a written field marks
+/// the entry's readers of it, and the collection's iteration and folds.
+#[test]
+fn an_entrys_fields_are_lent_together() {
+    let (volume_runs, enabled_runs) = (Cell::new(0), Cell::new(0));
+    root(|cx| {
+        let sounds = cx.keyed::<u32, Sound>();
+        let sound = |volume: f32| Sound { enabled: false, volume, name: "x".into(), editor: Editor { wrap: false, size: 1, font: String::new() } };
+        cx.insert(sounds, 1, sound(0.1));
+        cx.insert(sounds, 2, sound(0.3));
+        let one = cx.entry(sounds, 1);
+        let volume = cx.derive(|cx| { volume_runs.set(volume_runs.get() + 1); cx[one.volume] });
+        let enabled = cx.derive(|cx| { enabled_runs.set(enabled_runs.get() + 1); cx[one.enabled] });
+        let loudest = cx.derive(|cx| cx.iter(sounds).map(|(_, s)| (s.volume * 10.0) as u32).max());
+        let size = cx.fold(sounds, |_, s| s.editor.size);
+        assert_eq!((cx[volume], cx[enabled], cx[loudest], cx[size]), (0.1, false, Some(3), 2));
+        {
+            let SoundMut { mut volume, editor: EditorMut { mut size, .. }, .. } = cx.fields(one);
+            *volume = 0.9;
+            *size += 4;
+        }
+        assert_eq!((cx[volume], cx[enabled], cx[loudest], cx[size]), (0.9, false, Some(9), 6));
+        assert_eq!((volume_runs.get(), enabled_runs.get()), (2, 1), "the volume's reader; not the enabled field's");
+    });
+}
+
+/// A writable derive is brought up to date before its fields are lent,
+/// so the write holds over what changed before it.
+#[test]
+fn a_writable_models_fields_are_lent_after_a_refresh() {
+    root(|cx| {
+        let level = cx.input(2u32);
+        let editor = cx.writable(move |cx| Editor { wrap: true, size: cx[level], font: "Inter".into() });
+        cx[level] = 5;
+        {
+            let EditorMut { mut size, .. } = cx.fields(editor);
+            assert_eq!(*size, 5, "the derive ran before its fields were lent");
+            *size += 1;
+        }
+        assert_eq!(cx[editor].size, 6);
+    });
+}
+
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Wide { pub f0: u32, pub f1: u32, pub f2: u32, pub f3: u32, pub f4: u32, pub f5: u32, pub f6: u32, pub f7: u32, pub f8: u32, pub f9: u32, pub f10: u32, pub f11: u32, pub f12: u32, pub f13: u32, pub f14: u32, pub f15: u32, pub f16: u32, pub f17: u32, pub f18: u32, pub f19: u32, pub f20: u32, pub f21: u32, pub f22: u32, pub f23: u32, pub f24: u32, pub f25: u32, pub f26: u32, pub f27: u32, pub f28: u32, pub f29: u32, pub f30: u32, pub f31: u32, pub f32: u32, pub f33: u32, pub f34: u32, pub f35: u32, pub f36: u32, pub f37: u32, pub f38: u32, pub f39: u32, pub f40: u32, pub f41: u32, pub f42: u32, pub f43: u32, pub f44: u32, pub f45: u32, pub f46: u32, pub f47: u32, pub f48: u32, pub f49: u32, pub f50: u32, pub f51: u32, pub f52: u32, pub f53: u32, pub f54: u32, pub f55: u32, pub f56: u32, pub f57: u32, pub f58: u32, pub f59: u32, pub f60: u32, pub f61: u32, pub f62: u32, pub f63: u32, pub f64: u32, pub f65: u32, pub f66: u32, pub f67: u32, pub f68: u32, pub f69: u32 }
+
+/// Leaf ranges are exact past 64 fields: a write to one late field runs its
+/// readers only, not every late field's.
+#[test]
+fn a_wide_models_late_fields_are_tracked_alone() {
+    let (a_runs, b_runs) = (Cell::new(0), Cell::new(0));
+    root(|cx| {
+        let w = cx.model(Wide { f0: 0, f1: 0, f2: 0, f3: 0, f4: 0, f5: 0, f6: 0, f7: 0, f8: 0, f9: 0, f10: 0, f11: 0, f12: 0, f13: 0, f14: 0, f15: 0, f16: 0, f17: 0, f18: 0, f19: 0, f20: 0, f21: 0, f22: 0, f23: 0, f24: 0, f25: 0, f26: 0, f27: 0, f28: 0, f29: 0, f30: 0, f31: 0, f32: 0, f33: 0, f34: 0, f35: 0, f36: 0, f37: 0, f38: 0, f39: 0, f40: 0, f41: 0, f42: 0, f43: 0, f44: 0, f45: 0, f46: 0, f47: 0, f48: 0, f49: 0, f50: 0, f51: 0, f52: 0, f53: 0, f54: 0, f55: 0, f56: 0, f57: 0, f58: 0, f59: 0, f60: 0, f61: 0, f62: 0, f63: 0, f64: 0, f65: 0, f66: 0, f67: 0, f68: 0, f69: 0 });
+        let a = cx.derive(|cx| { a_runs.set(a_runs.get() + 1); cx[w.f66] });
+        let b = cx.derive(|cx| { b_runs.set(b_runs.get() + 1); cx[w.f69] });
+        let _ = (cx[a], cx[b]);
+        cx[w.f69] = 3;
+        { let WideMut { mut f68, .. } = cx.fields(w); *f68 = 1; }
+        assert_eq!((cx[a], cx[b]), (0, 3));
+        assert_eq!((a_runs.get(), b_runs.get()), (1, 2), "f69 and f68 pass f66's reader by");
+    });
+}
