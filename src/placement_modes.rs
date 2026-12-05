@@ -2362,8 +2362,20 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
             let staged = saved_staged_writes(&batch);
             let rect = match style {
                 Some(style) if style.free_placement => {
+                    let static_position = style.static_position;
                     if let Some(buffer) = &mut batch { flush(tree, buffer, frame.origin); }
-                    Some(free_rect(tree, id, frame, size))
+                    let rect = free_rect(tree, id, frame, size);
+                    // At its static position: moved along the stack by how
+                    // far its cursor has come (the frame's way if flipped).
+                    let along: usize = if x { 0 } else { 1 };
+                    Some(if static_position {
+                        let [start, _] = geometry::inner_range::<M>(frame.edges[along], frame.padding[along]);
+                        let moved = M::subtract(*position, start);
+                        let moved = if frame.flipped[along] { M::negate(moved) } else { moved };
+                        let mut rect = rect;
+                        rect[along] = [M::add(rect[along][0], moved), M::add(rect[along][1], moved)];
+                        rect
+                    } else { rect })
                 }
                 _ => {
                     // A middle item of a sequence that keeps its items off

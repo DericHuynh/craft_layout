@@ -823,6 +823,12 @@ pub struct LayoutParams {
     /// instead (CSS's `justify-content: safe …`). Placement only. Off by
     /// default.
     pub safe_arrange: bool,
+    /// Placed freely in a stack (`free_placement`), its position on the
+    /// stack's axis counts from where the stack has reached when its turn
+    /// comes, its in-flow siblings before it laid out, instead of from the
+    /// stack's start (CSS's static position of an absolutely positioned
+    /// box). Placement only. Off by default.
+    pub static_position: bool,
     /// In a `Grid`, the tracks across its main axis (its rows, for a grid of
     /// columns; CSS `grid-template-rows`), sized from its inner size as the
     /// main axis's template is: fixed, `fr` and `minmax(px, fr)` tracks, and
@@ -1001,6 +1007,7 @@ impl LayoutParams {
         auto_margins: Xy { x: [false, false], y: [false, false] },
         safe: Xy { x: false, y: false },
         safe_arrange: false,
+        static_position: false,
         grid_rows: None,
         subgrid_rows: false,
         implicit_tracks: Xy { x: None, y: None },

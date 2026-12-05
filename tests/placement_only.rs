@@ -186,3 +186,29 @@ fn safe_alignment_starts_what_overflows() {
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &a)[0], Lu::px(18));
 }
+
+#[test]
+fn a_free_child_at_its_static_position_follows_the_stack() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let column = tree.add_node(&root, LayoutParams {
+        size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(100))),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        ..LayoutParams::DEFAULT
+    }).unwrap();
+    tree.add_node(&column, sized(50, 30)).unwrap();
+    let free = |static_position| LayoutParams {
+        free_placement: true, static_position,
+        position: Xy::new(craft_layout::Pos::Start, craft_layout::Pos::Start),
+        anchor: Xy::new(craft_layout::Anchor::Start, craft_layout::Anchor::Start),
+        ..sized(10, 10)
+    };
+    let placed = tree.add_node(&column, free(true)).unwrap();
+    let plain = tree.add_node(&column, free(false)).unwrap();
+    let after = tree.add_node(&column, sized(50, 20)).unwrap();
+    solve(&mut tree);
+    // Below the 30 before it; it takes no room, so the next follows the 30.
+    assert_eq!(at(&tree, &column, &placed)[1], Lu::px(30));
+    assert_eq!(at(&tree, &column, &plain)[1], Lu::ZERO);
+    assert_eq!(at(&tree, &column, &after)[1], Lu::px(30));
+}

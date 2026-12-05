@@ -798,6 +798,12 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                             _ => (Pos::Pixels(-logical_start), Anchor::Start),
                         }
                     }
+                    // In block flow: below the in-flow boxes before it
+                    // (`static_position`), down the column.
+                    (a, b) if auto(a) && auto(b) && axis == Axis::Y && matches!(context, Parent::Block { .. }) => {
+                        params.static_position = true;
+                        (Pos::Start, Anchor::Start)
+                    }
                     (a, b) if auto(a) && auto(b) => match static_place.map(|p| p[axis]) {
                         Some(Align::Center) => (Pos::Center, Anchor::Center),
                         Some(Align::End) => (Pos::End, Anchor::End),
