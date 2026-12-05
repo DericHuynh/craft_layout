@@ -43,6 +43,50 @@ Empty boxes only, sized by CSS: the engines are compared on box layout, not on t
 
 Each comes at about 1,000 and about 10,000 boxes.
 
+### Again on 2026-12-05
+
+Same machine and Chromium. craft is the working tree on top of `810d876`; the rectangles agree on every workload. To remove run-order effects, each workload ran in its own craft process (`--filter`): the heap state earlier workloads leave makes `list_1k`'s cold time about 25% slower in a full run. Times are medians in microseconds. Geometric means: cold 1.6×, resize 4.4×, edit 2.6× (3.0×, 7.0× and 5.0× on 2026-12-01).
+
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| `list_1k` | 1,000 | cold | 1,913 | 3,940 | 772.3 | 2.5× |
+| `list_1k` | 1,000 | resize | 854 | 875 | 259.0 | 3.3× |
+| `list_1k` | 1,000 | edit | 140 | 164 | 108.2 | 1.3× |
+| `list_10k` | 10,000 | cold | 18,192 | 36,576 | 13,178.0 | 1.4× |
+| `list_10k` | 10,000 | resize | 10,122 | 10,185 | 2,189.8 | 4.6× |
+| `list_10k` | 10,000 | edit | 772 | 797 | 1,051.3 | 0.7× |
+| `panels_1k` | 1,093 | cold | 1,426 | 3,669 | 1,448.2 | 1.0× |
+| `panels_1k` | 1,093 | resize | 1,490 | 1,512 | 236.6 | 6.3× |
+| `panels_1k` | 1,093 | edit | 47 | 76 | 4.7 | 9.9× |
+| `panels_10k` | 9,841 | cold | 12,026 | 30,569 | 16,481.0 | 0.7× |
+| `panels_10k` | 9,841 | resize | 14,128 | 14,184 | 2,426.5 | 5.8× |
+| `panels_10k` | 9,841 | edit | 93 | 121 | 5.7 | 16.2× |
+| `chips_1k` | 1,004 | cold | 1,432 | 3,464 | 913.7 | 1.6× |
+| `chips_1k` | 1,004 | resize | 684 | 704 | 224.6 | 3.0× |
+| `chips_1k` | 1,004 | edit | 693 | 714 | 220.8 | 3.1× |
+| `chips_10k` | 10,004 | cold | 14,145 | 33,566 | 13,210.3 | 1.1× |
+| `chips_10k` | 10,004 | resize | 7,233 | 7,291 | 2,458.4 | 2.9× |
+| `chips_10k` | 10,004 | edit | 7,256 | 7,311 | 2,419.8 | 3.0× |
+| `cards_1k` | 1,003 | cold | 3,368 | 5,534 | 1,530.0 | 2.2× |
+| `cards_1k` | 1,003 | resize | 1,515 | 1,539 | 280.6 | 5.4× |
+| `cards_1k` | 1,003 | edit | 216 | 238 | 185.2 | 1.2× |
+| `cards_10k` | 10,012 | cold | 31,718 | 51,395 | 18,892.7 | 1.7× |
+| `cards_10k` | 10,012 | resize | 16,852 | 16,902 | 3,585.0 | 4.7× |
+| `cards_10k` | 10,012 | edit | 1,714 | 1,742 | 2,829.9 | 0.6× |
+| `app_1k` | 1,047 | cold | 2,682 | 4,986 | 1,172.6 | 2.3× |
+| `app_1k` | 1,047 | resize | 764 | 788 | 209.1 | 3.7× |
+| `app_1k` | 1,047 | edit | 822 | 842 | 218.2 | 3.8× |
+| `app_10k` | 9,747 | cold | 25,032 | 44,416 | 12,654.2 | 2.0× |
+| `app_10k` | 9,747 | resize | 9,392 | 9,440 | 2,262.8 | 4.2× |
+| `app_10k` | 9,747 | edit | 9,516 | 9,570 | 2,336.8 | 4.1× |
+
+craft is slower than on 2026-12-01, and the cause is craft's, not the comparison's. Measured back to back on `list_1k` (`--filter`, separate builds, cold and edit in µs):
+- `88b9850` (recorded above): 655, 56.
+- **`db40ce9`, the engine's lengths switched to `Lu` (integer units): 800, 108.** The edit doubles here.
+- Cold creeps up from `e06b708` (740) to `41be9ee` (1,035).
+- R3a (`8420ad8`, nested parameter parts): 1,330 cold. The working tree is about 1,070.
+
+Wall-clock time of cold runs varies by build (binary layout, allocator state) well beyond the 4% seen on larger runs. Compare builds by instruction counts (callgrind) before acting on a cold difference. Between the working tree and `810d876` they are within 0.5%.
+
 ## Verified fixtures
 
 The five synthetic workloads above, again across every case the test suites have verified craft lays out as Chrome does:
